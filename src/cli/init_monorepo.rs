@@ -389,12 +389,21 @@ pub(crate) fn propose(report: &MonorepoReport, thresholds: &Thresholds) -> Vec<P
             confident: true,
         });
     }
-    let (excluded_files, excluded_kept_docs) = out
+    let (excluded_files, excluded_docs, excluded_kept_docs) = out
         .iter()
         .filter(|p| p.setting == Setting::ScanExclude && p.confident)
-        .fold((0, 0), |(files, kept), p| (files + p.files, kept + p.kept_docs));
-    let scope_files = report.scan_files.saturating_sub(excluded_files);
+        .fold((0, 0, 0), |(files, docs, kept), p| {
+            (files + p.files, docs + p.docs, kept + p.kept_docs)
+        });
     let kept_docs = report.kept_documents.saturating_sub(excluded_kept_docs);
+    let rejected_docs = report
+        .document_files
+        .saturating_sub(excluded_docs)
+        .saturating_sub(kept_docs);
+    let scope_files = report
+        .scan_files
+        .saturating_sub(excluded_files)
+        .saturating_sub(rejected_docs);
     let dominated =
         kept_docs >= EMBED_OFF_MIN_DOCS || (kept_docs >= EMBED_OFF_MIN_SHARE_DOCS && kept_docs * 2 > scope_files);
     if dominated {
@@ -825,6 +834,20 @@ mod tests {
                 kept_docs: 0,
                 bytes: 1,
             }],
+            ..MonorepoReport::default()
+        };
+        let proposals = propose(&with_kept(&report, 600), &SMALL);
+        assert!(
+            proposals.iter().any(|p| p.setting == Setting::EmbedOff),
+            "{proposals:?}"
+        );
+    }
+
+    #[test]
+    fn rejected_document_like_files_do_not_dilute_the_embedding_share() {
+        let report = MonorepoReport {
+            scan_files: 3000,
+            document_files: 3000,
             ..MonorepoReport::default()
         };
         let proposals = propose(&with_kept(&report, 600), &SMALL);
