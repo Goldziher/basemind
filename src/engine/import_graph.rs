@@ -762,22 +762,27 @@ pub(crate) fn import_graph_held(ws: &Workspace, store: &crate::store::Store) -> 
 fn build_from(store: &crate::store::Store, shared: Option<&GraphPool>) -> Result<Arc<ImportGraph>, EngineError> {
     let view = index_view(store)?;
     let probes_complete = view.import_probes_complete();
-    let build = || {
+    let build = |rows: Vec<(RelPath, FileEdges)>| {
         let files = store
             .index
             .files
             .iter()
             .map(|(path, entry)| (path, entry.language.as_str()));
-        ImportGraph::build(view.file_edge_rows(), files, has_resolver, probes_complete)
+        ImportGraph::build(rows, files, has_resolver, probes_complete)
     };
     match shared {
-        Some(pool) => pool.get_or_build(graph_key_of(store, &*view, probes_complete), || Ok(build())),
-        None => Ok(Arc::new(build())),
+        Some(pool) => {
+            // One read of the rows feeds both the key and the graph stored under it.
+            let rows: Vec<_> = view.file_edge_rows().collect();
+            let key = graph_key_of(store, &rows, probes_complete);
+            pool.get_or_build(key, || Ok(build(rows)))
+        }
+        None => Ok(Arc::new(build(view.file_edge_rows().collect()))),
     }
 }
 
-/// The [`graph_key`] of the content `store` indexes and the edge rows `view` holds.
-fn graph_key_of(store: &crate::store::Store, view: &dyn IndexView, probes_complete: bool) -> GraphKey {
+/// The [`graph_key`] of the content `store` indexes and the edge `rows` read from its view.
+fn graph_key_of(store: &crate::store::Store, rows: &[(RelPath, FileEdges)], probes_complete: bool) -> GraphKey {
     let files = store.index.files.iter().map(|(path, entry)| KeyedFile {
         path,
         hash_hex: &entry.hash_hex,
@@ -789,7 +794,12 @@ fn graph_key_of(store: &crate::store::Store, view: &dyn IndexView, probes_comple
         .doc_files
         .iter()
         .map(|(path, entry)| (path, entry.hash_hex.as_str()));
-    graph_key(files, documents, view.file_edge_rows(), probes_complete)
+    graph_key(
+        files,
+        documents,
+        rows.iter().map(|(path, edges)| (path, edges)),
+        probes_complete,
+    )
 }
 
 /// Whether a resolver that writes file-edge rows is compiled in for `language`.

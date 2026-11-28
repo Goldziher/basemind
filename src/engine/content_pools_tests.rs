@@ -225,7 +225,7 @@ fn digest(files: &[(&str, &str, u16)], documents: &[(&str, &str)], probes_comple
                 extract_epoch: *extract_epoch,
             }),
         documents.iter().zip(&doc_paths).map(|((_, hash), path)| (path, *hash)),
-        [],
+        std::iter::empty::<(RelPath, FileEdges)>(),
         probes_complete,
     )
 }
@@ -334,7 +334,7 @@ fn the_graph_key_tells_apart_two_languages_assigned_to_the_same_content() {
                 extract_epoch: 1,
             }],
             [],
-            [],
+            std::iter::empty::<(RelPath, FileEdges)>(),
             true,
         )
     };
