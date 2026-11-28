@@ -668,9 +668,11 @@ fn implementor_from_ancestor(node: Node, source: &[u8]) -> Option<String> {
 /// The node a definition's range starts at: the one after its leading `attributes` field, which
 /// Rust's grammar nests inside the item, so a symbol starts at `pub fn`, not at `#[test]`.
 fn after_attributes(node: Node<'_>) -> Node<'_> {
-    node.child_by_field_name("attributes")
-        .and_then(|attributes| attributes.next_sibling())
-        .unwrap_or(node)
+    let mut next = node.child_by_field_name("attributes").and_then(|a| a.next_sibling());
+    while let Some(sibling) = next.filter(|n| n.is_extra()) {
+        next = sibling.next_sibling();
+    }
+    next.unwrap_or(node)
 }
 
 fn build_import(q: &Query, m: &QueryMatch, source: &[u8]) -> Option<Import> {

@@ -655,3 +655,17 @@ impl<T> Tr for (
     let rows: Vec<u32> = map.implementations.iter().map(|i| i.start_row).collect();
     assert_eq!(rows, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "each at its `impl` line");
 }
+
+#[test]
+fn a_symbol_starts_at_its_declaration_past_attributes_and_comments() {
+    let src = "#[test]\n// why\n#[ignore]\npub fn checked() {}\n";
+    let map = l1(src);
+    let sym = map
+        .symbols
+        .iter()
+        .find(|s| s.name == "checked")
+        .expect("checked symbol");
+    assert_eq!(&src[sym.start_byte as usize..], "pub fn checked() {}\n");
+    assert_eq!((sym.start_row, sym.start_col), (3, 0));
+    assert_eq!(sym.signature.as_deref(), Some("pub fn checked()"));
+}
