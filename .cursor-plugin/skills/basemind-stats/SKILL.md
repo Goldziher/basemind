@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:27d6c7c017fcdba15618eded825ee3fe9f445b656b3f065da3ffb38da95f2930
-Source-Hash: blake3:d118b1c7470f237f43e9e210d0386613ff4ce9eac9f642c99c769b049869702d
+Content-Hash: blake3:6c9b28b1f9aa3b6ccbded2c58bff3c9f8337fecdf20815ea3ce94adb8c75a3b1
+Source-Hash: blake3:4c96948887c166e331fa524bea9ca1710e873dbd2bdc06083c9b4280149834cd
 Schema-Version: v1
 -->
 
@@ -20,7 +20,7 @@ Run `basemind admin telemetry --json` and render the result as a markdown report
 is a CLI command, not an MCP tool; it reads the same telemetry log the server writes, with or
 without a running server. Launch it through the plugin's version-matched binary,
 `"${CLAUDE_PLUGIN_ROOT:-$CURSOR_PLUGIN_ROOT}/scripts/mcp-launch.sh" admin telemetry --json` (quoted so a root with
-spaces stays one argument; bare `basemind` from `PATH` when neither plugin root variable is set).
+spaces stays one argument; bare `basemind` from `PATH` when neither plugin root variable is set or that launcher file does not exist).
 
 ## When to use
 

@@ -7,8 +7,8 @@ name: bm-stats
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:c181d5b5944f499bab5a56262cbae23ebd21cf573a6a73ddc41383224dddc31b
-Source-Hash: blake3:d118b1c7470f237f43e9e210d0386613ff4ce9eac9f642c99c769b049869702d
+Content-Hash: blake3:16845e7b6e8d7e42f1c45523e934612d573a86d03f3e8636dcda9dd919fa510f
+Source-Hash: blake3:4c96948887c166e331fa524bea9ca1710e873dbd2bdc06083c9b4280149834cd
 Schema-Version: v1
 -->
 
@@ -40,7 +40,7 @@ Invoke `/bm-stats` (default window `today`) or `/bm-stats <today|1h|24h|all>`. W
 
 - Both are CLI commands with no MCP tool; they read the same data with or without a running
   server. Run them through the plugin launcher, `"${CLAUDE_PLUGIN_ROOT:-$CURSOR_PLUGIN_ROOT}/scripts/mcp-launch.sh" <args>`
-  (bare `basemind` from `PATH` when neither plugin root variable is set).
+  (bare `basemind` from `PATH` when neither plugin root variable is set or that launcher file does not exist).
 - If the CLI is not reachable, say so plainly and point at `/bm-doctor`.
 - Always end with a one-sentence disclosure that the savings number is heuristic: tools without a
   realistic baseline (memory, document search, git wrappers) report 0 saved.

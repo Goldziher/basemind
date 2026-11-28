@@ -6,8 +6,8 @@ description: Show the basemind dashboard — resource footprint (disk + RAM) and
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:56c86d295734e89d7aff37ec50e54f167a4041466c3b483f044a401f4d21a7a0
-Source-Hash: blake3:d118b1c7470f237f43e9e210d0386613ff4ce9eac9f642c99c769b049869702d
+Content-Hash: blake3:dca225e5bc0ece3bb29794c1b7f60345e37c24d6e29886583468d95182f3377a
+Source-Hash: blake3:4c96948887c166e331fa524bea9ca1710e873dbd2bdc06083c9b4280149834cd
 Schema-Version: v1
 -->
 
@@ -39,7 +39,7 @@ Invoke `/bm-stats` (default window `today`) or `/bm-stats <today|1h|24h|all>`. W
 
 - Both are CLI commands with no MCP tool; they read the same data with or without a running
   server. Run them through the plugin launcher, `"${CLAUDE_PLUGIN_ROOT:-$CURSOR_PLUGIN_ROOT}/scripts/mcp-launch.sh" <args>`
-  (bare `basemind` from `PATH` when neither plugin root variable is set).
+  (bare `basemind` from `PATH` when neither plugin root variable is set or that launcher file does not exist).
 - If the CLI is not reachable, say so plainly and point at `/bm-doctor`.
 - Always end with a one-sentence disclosure that the savings number is heuristic: tools without a
   realistic baseline (memory, document search, git wrappers) report 0 saved.
