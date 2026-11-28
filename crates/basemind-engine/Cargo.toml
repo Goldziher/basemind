@@ -178,7 +178,18 @@ streaming-iterator = "0.1"
 strsim = "0.11"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "io-util", "io-std", "time", "net", "fs", "process"] }
+tokio = { version = "1", features = [
+  "rt-multi-thread",
+  "macros",
+  "signal",
+  "sync",
+  "io-util",
+  "io-std",
+  "time",
+  "net",
+  "fs",
+  "process",
+] }
 toml = "1.2"
 # ~keep TOON text answers (ADR-0053); `cli` (the default) pulls a TUI and a tokenizer.
 toon-format = { version = "0.7", default-features = false }
