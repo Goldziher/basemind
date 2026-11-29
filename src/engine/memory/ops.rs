@@ -435,6 +435,8 @@ pub(crate) fn merge_core(
             && existing.tags == incoming.tags
             && existing.updated_at == incoming.updated_at;
         if same {
+            // An earlier attempt may have written the record and failed to sync it.
+            sync_memory(idx)?;
             return Ok(Merged::Unchanged);
         }
         if !replaces(policy, existing.updated_at, incoming.updated_at) {

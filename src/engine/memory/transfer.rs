@@ -297,7 +297,7 @@ impl Workspace {
             // A replaced note's old vector row holds the old text; the next search by meaning embeds
             // the written notes, as after a save that could not embed.
             for key in replaced {
-                vectors::delete_vector_row(self, params.visibility, owner, key);
+                vectors::purge_vector_rows(self, params.visibility, owner, key);
             }
             vectors::not_level(self, vis_byte, owner);
             vectors::owe_rows(&self.root);
