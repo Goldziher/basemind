@@ -1,4 +1,5 @@
-//! The memory notes of a repo group: `memory_save`, `memory_search` and `basemind memory delete`.
+//! The memory notes of a repo group: `memory_save`, `memory_search`, `basemind memory delete`, and
+//! `basemind memory export|import` ([`transfer`]).
 //!
 //! The Fjall `memory_by_key` record is the truth for a note ([`ops`]); its vector row, which
 //! `memory_search` by meaning reads, is derived from it ([`vectors`]). A search no model can embed
@@ -8,6 +9,7 @@ pub(crate) mod lexical;
 pub(crate) mod ops;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub(crate) mod transfer;
 pub(crate) mod vectors;
 
 use std::path::Path;
@@ -42,7 +44,7 @@ use super::workspace::Workspace;
 /// mutex and the two no longer serialize — a window only reachable when more
 /// than [`MEMORY_PUT_LOCK_CAP`] distinct keys are written between two racing
 /// puts on the same key.
-const MEMORY_PUT_LOCK_CAP: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4096).unwrap();
+const MEMORY_PUT_LOCK_CAP: std::num::NonZeroUsize = std::num::NonZeroUsize::new(4096).expect("4096 is non-zero");
 
 type MemoryPutLockKey = (String, u8, String, String);
 
@@ -273,10 +275,7 @@ impl Workspace {
     /// One page of a namespace's notes, values preview-truncated.
     pub(crate) fn memory_list(&self, params: MemoryListParams) -> Result<MemoryListResponse, EngineError> {
         let started = std::time::Instant::now();
-        let limit = params
-            .limit
-            .unwrap_or(super::ops::SEARCH_LIMIT_DEFAULT)
-            .min(super::ops::SEARCH_LIMIT_MAX) as usize;
+        let (limit, limit_clamped) = super::ops::search_limit(params.limit, super::ops::SEARCH_LIMIT_DEFAULT);
         let (vis_byte, owner) = self.memory_namespace(params.visibility);
         let key_prefix_filter = params.prefix.clone().unwrap_or_default();
         let cursor_bytes = params.cursor.as_ref().map(Cursor::decode_fjall).transpose()?;
@@ -288,6 +287,7 @@ impl Workspace {
             total: page.total as usize,
             truncated,
             truncated_reason: truncated.then_some("scan_cap"),
+            limit_clamped,
             entries: page.entries.into_iter().map(wire_to_entry).collect(),
             next_cursor: page.next_cursor.as_deref().map(Cursor::encode_fjall),
             elapsed_us: elapsed_us(started),

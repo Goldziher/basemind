@@ -212,16 +212,18 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                 return None;
             }
             kind = Some(match SymbolKind::from_capture_suffix(suffix) {
-                SymbolKind::Field if is_static_final(node) => SymbolKind::Const,
+                SymbolKind::Field if is_static_final(node, source) => SymbolKind::Const,
                 other => other,
             });
-            start_byte = node.start_byte() as u32;
+            let begin = after_attributes(node);
+            start_byte = begin.start_byte() as u32;
             end_byte = node.end_byte() as u32;
-            let p = node.start_position();
+            let p = begin.start_position();
             start_row = p.row as u32;
             start_col = p.column as u32;
             if let Ok(text) = node.utf8_text(source) {
-                signature = signature_slice(header_text(node, text));
+                let text = text.get(begin.start_byte() - node.start_byte()..).unwrap_or(text);
+                signature = signature_slice(header_text(node, begin.start_byte(), text));
                 if matches!(kind, Some(SymbolKind::Method))
                     && ACCESSOR_NODES.contains(&node.kind())
                     && let Some(promoted) = detect_accessor(text)
@@ -316,9 +318,9 @@ fn shared_spec_member_signature(keyword: &str, name_node: Node, spec: Node, sour
 }
 
 /// True when a field declaration's `modifiers` child holds both `static` and `final` (a Java
-/// constant), in either order. Read from the grammar's keyword nodes rather than a query: a
-/// separate `const` pattern would tie with the `field` one in [`dedupe_symbols`].
-fn is_static_final(node: Node) -> bool {
+/// constant), in either order. Read from the keyword nodes' text, not a query: a separate `const`
+/// pattern would tie with the `field` one in [`dedupe_symbols`].
+fn is_static_final(node: Node, source: &[u8]) -> bool {
     let mut cursor = node.walk();
     let Some(modifiers) = node.children(&mut cursor).find(|c| c.kind() == "modifiers") else {
         return false;
@@ -326,7 +328,7 @@ fn is_static_final(node: Node) -> bool {
     let mut cursor = modifiers.walk();
     let (mut is_static, mut is_final) = (false, false);
     for keyword in modifiers.children(&mut cursor) {
-        match keyword.kind() {
+        match keyword.utf8_text(source).unwrap_or_default() {
             "static" => is_static = true,
             "final" => is_final = true,
             _ => {}
@@ -477,9 +479,9 @@ fn detect_accessor(slice: &str) -> Option<SymbolKind> {
 /// languages: a Python `def` has no `{`, so its whole body (up to the first dict literal or `;`)
 /// became the "signature", several times larger than the declaration it summarises. A `body` field
 /// ends the header exactly where the grammar says the body begins.
-fn header_text<'a>(node: Node, text: &'a str) -> &'a str {
+fn header_text<'a>(node: Node, origin: usize, text: &'a str) -> &'a str {
     node.child_by_field_name("body")
-        .map(|body| body.start_byte().saturating_sub(node.start_byte()))
+        .map(|body| body.start_byte().saturating_sub(origin))
         .or_else(|| super::sql_header::header_len(node.kind(), text))
         .or_else(|| super::starlark_header::header_len(node.kind(), text))
         .and_then(|len| text.get(..len))
@@ -663,6 +665,16 @@ fn implementor_from_ancestor(node: Node, source: &[u8]) -> Option<String> {
     None
 }
 
+/// The node a definition's range starts at: the one after its leading `attributes` field, which
+/// Rust's grammar nests inside the item, so a symbol starts at `pub fn`, not at `#[test]`.
+fn after_attributes(node: Node<'_>) -> Node<'_> {
+    let mut next = node.child_by_field_name("attributes").and_then(|a| a.next_sibling());
+    while let Some(sibling) = next.filter(|n| n.is_extra()) {
+        next = sibling.next_sibling();
+    }
+    next.unwrap_or(node)
+}
+
 fn build_import(q: &Query, m: &QueryMatch, source: &[u8]) -> Option<Import> {
     let mut range_node = None;
     let mut module: Option<String> = None;
@@ -689,312 +701,5 @@ fn build_import(q: &Query, m: &QueryMatch, source: &[u8]) -> Option<Import> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::extract::RationaleKind;
-
-    /// The pruned walk counts exactly what a walk of every node counts.
-    #[test]
-    fn error_count_matches_a_walk_of_every_node() {
-        fn every_node(root: Node) -> u32 {
-            let mut cursor = root.walk();
-            let mut stack = vec![root];
-            let mut count = 0;
-            while let Some(node) = stack.pop() {
-                count += u32::from(node.is_error() || node.is_missing());
-                stack.extend(node.children(&mut cursor));
-            }
-            count
-        }
-        let src = b"fn ok() {}\nfn a( { let = ; }\nstruct S { x: }\nfn b() { if { }\nfn ok2() -> u8 { 1 }\n";
-        let tree = crate::lang::with_parser("rust", |p| p.parse(src, None))
-            .expect("rust grammar")
-            .expect("parse");
-        let root = tree.root_node();
-        assert!(every_node(root) >= 2, "the fixture must contain several error markers");
-        assert_eq!(count_error_nodes(root), every_node(root));
-    }
-
-    #[test]
-    fn extract_implementation_rust_trait_impl() {
-        let src = br#"
-trait Drawable {
-    fn draw(&self);
-}
-
-struct Beta {
-    x: i32,
-}
-
-impl Drawable for Beta {
-    fn draw(&self) {}
-}
-"#;
-        let map = extract_l1("rust", src).expect("extract");
-        let impls = &map.implementations;
-        assert!(!impls.is_empty(), "expected at least one Implementation; got none");
-        let found = impls
-            .iter()
-            .find(|i| i.trait_name == "Drawable" && i.impl_type == "Beta");
-        assert!(
-            found.is_some(),
-            "expected Implementation {{ trait_name: \"Drawable\", impl_type: \"Beta\" }}; got {impls:?}"
-        );
-    }
-
-    #[test]
-    fn extract_basic_rust() {
-        let src = br#"
-pub fn hello() {}
-
-pub struct Foo {
-    x: i32,
-}
-
-use std::collections::HashMap;
-
-const N: u32 = 42;
-"#;
-        let map = extract_l1("rust", src).expect("extract");
-        let names: Vec<&str> = map.symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(names.contains(&"hello"));
-        assert!(names.contains(&"Foo"));
-        assert!(names.contains(&"N"));
-        assert!(!map.imports.is_empty(), "expected at least one import");
-        assert!(!map.had_errors, "clean source must not flag errors");
-        assert_eq!(map.error_count, 0);
-    }
-
-    #[test]
-    fn python_signature_stops_at_the_body_instead_of_the_first_brace() {
-        let src = b"def handler(context, key):\n    data = {\"a\": 1}\n    return data\n";
-        let map = extract_l1("python", src).expect("extract");
-        let sig = map
-            .symbols
-            .iter()
-            .find(|s| s.name == "handler")
-            .and_then(|s| s.signature.as_deref())
-            .expect("handler signature");
-        assert_eq!(sig, "def handler(context, key):");
-    }
-
-    #[test]
-    fn extract_recovers_from_syntax_errors() {
-        let src = br#"
-pub fn good_one() {}
-
-pub fn broken( {
-    let x = ;
-}
-
-pub fn good_two() {}
-"#;
-        let map = extract_l1("rust", src).expect("extract should not fail on partial parse");
-        assert!(map.had_errors, "had_errors should be true for syntax errors");
-        assert!(
-            map.error_count > 0,
-            "error_count should be > 0; got {}",
-            map.error_count
-        );
-        let names: Vec<&str> = map.symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(
-            names.contains(&"good_one") || names.contains(&"good_two"),
-            "at least one well-formed sibling symbol should be recovered; got {names:?}"
-        );
-    }
-
-    #[test]
-    fn extract_rationale_markers_and_citations_from_rust_comments() {
-        let src = br#"
-// WHY: keep the lock tight
-pub fn locked() {}
-
-// TODO: refactor
-pub fn old() {}
-
-pub fn danger() {
-    // SAFETY: ptr is valid
-    let _x = 1;
-}
-
-// see ADR-1 and RFC-2119
-pub fn cited() {}
-"#;
-        let map = extract_l1("rust", src).expect("extract");
-        let rationale = &map.rationale;
-        assert_eq!(rationale.len(), 4, "expected 4 rationale records; got {rationale:?}");
-
-        let why = rationale
-            .iter()
-            .find(|r| r.kind == RationaleKind::Why)
-            .expect("why record");
-        assert_eq!(why.text, "keep the lock tight");
-        assert!(why.citations.is_empty());
-
-        let todo = rationale
-            .iter()
-            .find(|r| r.kind == RationaleKind::Todo)
-            .expect("todo record");
-        assert_eq!(todo.text, "refactor");
-
-        let safety = rationale
-            .iter()
-            .find(|r| r.kind == RationaleKind::Safety)
-            .expect("safety record");
-        assert_eq!(safety.text, "ptr is valid");
-
-        let cited = rationale
-            .iter()
-            .find(|r| r.citations.contains(&"ADR-0001".to_string()))
-            .expect("cited record");
-        assert_eq!(cited.kind, RationaleKind::Note);
-        assert_eq!(cited.text, "see ADR-1 and RFC-2119");
-        assert_eq!(cited.citations, vec!["ADR-0001".to_string(), "RFC-2119".to_string()]);
-    }
-
-    #[test]
-    fn extract_rationale_from_block_comment_rust() {
-        let src = br#"
-/**
- * WHY: keep the lock tight; see ADR-0001
- */
-pub fn locked() {}
-"#;
-        let map = extract_l1("rust", src).expect("extract");
-        let rationale = &map.rationale;
-        let record = rationale
-            .iter()
-            .find(|r| r.kind == RationaleKind::Why)
-            .expect("expected a WHY record from the block comment");
-        assert_eq!(record.text, "keep the lock tight; see ADR-0001");
-        assert_eq!(record.citations, vec!["ADR-0001".to_string()]);
-    }
-
-    #[test]
-    fn extract_symbol_when_tslp_pattern_leads_with_doc_capture() {
-        let src = b"# adds two numbers\ndef add(a, b)\n  a + b\nend\n";
-        let Ok(map) = extract_l1("ruby", src) else {
-            return;
-        };
-        let names: Vec<&str> = map.symbols.iter().map(|s| s.name.as_str()).collect();
-        assert!(
-            names.contains(&"add"),
-            "the commented Ruby method `add` must be extracted despite the leading @doc capture; got {names:?}"
-        );
-    }
-
-    fn names_of(map: &FileMapL1) -> Vec<&str> {
-        map.symbols.iter().map(|s| s.name.as_str()).collect()
-    }
-
-    #[test]
-    fn python_function_locals_are_not_symbols() {
-        let src = b"LIMIT = 3\n\nclass A:\n    field = 1\n    def m(self):\n        inner = 2\n        return inner\n\ndef f():\n    local = 1\n    def nested():\n        pass\n    return local\n";
-        let map = extract_l1("python", src).expect("extract");
-        let names = names_of(&map);
-        for want in ["LIMIT", "A", "field", "m", "f"] {
-            assert!(names.contains(&want), "{want} missing from {names:?}");
-        }
-        for bad in ["inner", "local", "nested"] {
-            assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
-        }
-    }
-
-    #[test]
-    fn javascript_function_locals_are_not_symbols() {
-        let src = b"const TOP = 1;\nfunction f() { const a = 1; function g() {} const h = () => 1; return a; }\nclass C { m() { const b = 2; return b; } }\nconst arrow = () => { const c = 3; return c; };\n";
-        let map = extract_l1("javascript", src).expect("extract");
-        let names = names_of(&map);
-        for want in ["TOP", "f", "C", "m", "arrow"] {
-            assert!(names.contains(&want), "{want} missing from {names:?}");
-        }
-        for bad in ["a", "g", "h", "b", "c"] {
-            assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
-        }
-    }
-
-    #[test]
-    fn typescript_function_locals_are_not_symbols() {
-        let src = b"export const TOP: number = 1;\nexport function f(): void { const a = 1; }\nexport class C { x = 1; m(): void { const b = 2; } }\n";
-        let map = extract_l1("typescript", src).expect("extract");
-        let names = names_of(&map);
-        for want in ["TOP", "f", "C", "m"] {
-            assert!(names.contains(&want), "{want} missing from {names:?}");
-        }
-        for bad in ["a", "b"] {
-            assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
-        }
-    }
-
-    #[test]
-    fn rust_function_locals_are_not_symbols() {
-        let src = b"const TOP: u32 = 1;\nstruct S { f: u32 }\nimpl S { fn m(&self) { const LOCAL: u32 = 2; fn inner() {} } }\nfn free() { let x = 1; fn nested() {} }\n";
-        let map = extract_l1("rust", src).expect("extract");
-        let names = names_of(&map);
-        for want in ["TOP", "S", "m", "free", "inner", "nested"] {
-            assert!(names.contains(&want), "{want} missing from {names:?}");
-        }
-        for bad in ["LOCAL", "x"] {
-            assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
-        }
-    }
-
-    #[test]
-    fn go_function_locals_are_not_symbols() {
-        let src = b"package p\n\nvar Top = 1\n\nfunc F() {\n\tvar local = 2\n\t_ = local\n}\n\nfunc (s S) M() {\n\tconst c = 3\n}\n\ntype S struct{}\n";
-        let map = extract_l1("go", src).expect("extract");
-        let names = names_of(&map);
-        for want in ["Top", "F", "M", "S"] {
-            assert!(names.contains(&want), "{want} missing from {names:?}");
-        }
-        for bad in ["local", "c"] {
-            assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
-        }
-    }
-
-    #[test]
-    fn java_function_locals_are_not_symbols() {
-        let src = b"class A {\n  int field = 1;\n  void m() { int local = 2; }\n}\n";
-        let map = extract_l1("java", src).expect("extract");
-        let names = names_of(&map);
-        assert!(names.contains(&"A") && names.contains(&"m"), "{names:?}");
-        assert!(!names.contains(&"local"), "{names:?}");
-    }
-
-    #[test]
-    fn c_function_locals_are_not_symbols() {
-        let src = b"int top = 1;\nint f(void) { int local = 2; return local; }\nchar *g(void) { return 0; }\n";
-        let _ = crate::lang::ensure_grammars();
-        if !matches!(crate::lang::try_get_combined_l1_query("c"), Ok(Some(_))) {
-            crate::testing::unavailable(
-                "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
-                "the c grammar or its symbol query is unavailable",
-            );
-            return;
-        }
-        let map = extract_l1("c", src).expect("extract");
-        let names = names_of(&map);
-        assert!(names.contains(&"f") && names.contains(&"g"), "{names:?}");
-        assert!(!names.contains(&"local"), "{names:?}");
-    }
-
-    #[test]
-    fn const_signatures_keep_the_name_and_cap_length() {
-        let long = "x".repeat(300);
-        let src = format!("MAX_RETRIES = 3\nBIG = make({long})\n");
-        let map = extract_l1("python", src.as_bytes()).expect("extract");
-        let sig = |n: &str| {
-            map.symbols
-                .iter()
-                .find(|s| s.name == n)
-                .and_then(|s| s.signature.clone())
-                .unwrap_or_default()
-        };
-        assert_eq!(sig("MAX_RETRIES"), "const MAX_RETRIES = 3");
-        assert!(
-            sig("BIG").chars().count() <= VALUE_SIGNATURE_MAX_CHARS + 1,
-            "{}",
-            sig("BIG")
-        );
-    }
-}
+#[path = "l1_tests.rs"]
+mod tests;

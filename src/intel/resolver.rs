@@ -632,7 +632,9 @@ pub(crate) mod java {
     //! layout (`src/main/java`, `src/test/java`, `src`, and the directory itself) under every
     //! directory holding a `pom.xml`, `build.gradle` or `build.gradle.kts` and holding the import's
     //! top-level package directory, the nearest to the importer first, then the same layout at the
-    //! repository root. The first `.java` file that exists on disk is the target. Wildcard imports
+    //! repository root. The first `.java` file that exists on disk is the target. A nested-type
+    //! import (`com.example.Outer.Inner`) falls back to shorter prefixes, so it resolves to the file
+    //! of its enclosing top-level type (`com/example/Outer.java`). Wildcard imports
     //! (`com.example.*`) resolve to `None` (no single target).
     //!
     //! The project directories are found once per resolver, by walking the repository. A project
@@ -682,12 +684,17 @@ pub(crate) mod java {
             if parts.len() < 2 || parts.iter().any(|p| p.is_empty() || *p == "*") {
                 return None;
             }
-            let rel_java = format!("{}.java", parts.join("/"));
-            for source_root in self.source_roots(root, importer_rel, parts[0]) {
-                let mut base = root.to_path_buf();
-                base.extend(source_root.split('/').filter(|segment| !segment.is_empty()));
-                if let Some(hit) = probe_file(root, &base.join(&rel_java), probes) {
-                    return Some(hit);
+            let source_roots = self.source_roots(root, importer_rel, parts[0]);
+            // The full name first, then shorter prefixes: `com.acme.Outer.Inner` names a nested
+            // type declared in `com/acme/Outer.java`.
+            for len in (2..=parts.len()).rev() {
+                let rel_java = format!("{}.java", parts[..len].join("/"));
+                for source_root in &source_roots {
+                    let mut base = root.to_path_buf();
+                    base.extend(source_root.split('/').filter(|segment| !segment.is_empty()));
+                    if let Some(hit) = probe_file(root, &base.join(&rel_java), probes) {
+                        return Some(hit);
+                    }
                 }
             }
             None

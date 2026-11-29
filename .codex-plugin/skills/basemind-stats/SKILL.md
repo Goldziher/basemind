@@ -1,5 +1,5 @@
 ---
-description: 'Show a quick dashboard of basemind activity in this session: how many code-map tool calls have run, the per-tool histogram, and the estimated tokens saved vs a hypothetical grep+Read baseline. Use when the user asks "what has basemind done?", "how much is basemind helping?", "show me basemind stats", or invokes `/bm-stats` directly.'
+description: 'Show a quick dashboard of basemind activity today: how many code-map tool calls have run, the per-tool histogram, and the estimated tokens saved vs a hypothetical grep+Read baseline. Use when the user asks "what has basemind done?", "how much is basemind helping?", "show me basemind stats", or invokes `/bm-stats` directly.'
 name: basemind-stats
 license: MIT
 metadata:
@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:b905b3219fdcef28a70eadb00998025895c89c0ea380dd77cc4a3d67de8917de
-Source-Hash: blake3:1f14402d1840126cf7337c9a7a6a73d47e87cb3514a182fbf7b927a76a3322f9
+Content-Hash: blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda
+Source-Hash: blake3:607e3840e47d250c023513008342b4e723eff1841b0530d2a109acaf0dc5dbc6
 Schema-Version: v1
 -->
 
@@ -19,8 +19,8 @@ Schema-Version: v1
 Run `basemind admin telemetry --json` and render the result as a markdown report. The usage summary
 is a CLI command, not an MCP tool; it reads the same telemetry log the server writes, with or
 without a running server. Launch it through the plugin's version-matched binary,
-`${CLAUDE_PLUGIN_ROOT}/scripts/mcp-launch.sh admin telemetry --json` (bare `basemind` from `PATH`
-when no plugin launcher exists).
+`"${CLAUDE_PLUGIN_ROOT:-$CURSOR_PLUGIN_ROOT}/scripts/mcp-launch.sh" admin telemetry --json` (quoted so a root with
+spaces stays one argument; bare `basemind` from `PATH` when neither plugin root variable is set or that launcher file does not exist).
 
 ## When to use
 
@@ -57,7 +57,7 @@ stats", or invokes `/bm-stats` directly. This skill is strictly user-invoked —
 If they invoke `/bm-stats --explain` or ask how the savings number is
 derived, include the per-baseline breakdown from the `per_baseline` field of the
 response and call out which tools fall into which bucket. The estimator lives in
-`src/mcp/savings.rs` if they want to read the code.
+`src/engine/savings.rs` if they want to read the code.
 
 ## Notes
 

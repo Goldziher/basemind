@@ -1,4 +1,6 @@
 #![allow(missing_docs)]
+// Test modules behind an extra feature gate are not recognised by `allow-unwrap-in-tests`.
+#![cfg_attr(test, allow(clippy::unwrap_used))]
 
 pub mod alloc_tag;
 pub mod allocator;
@@ -18,6 +20,7 @@ pub mod daemon_lock;
 pub mod data_root;
 pub mod deps_docs;
 pub mod disk_space;
+pub(crate) mod dispatch;
 pub mod embed_progress;
 #[cfg(feature = "intelligence")]
 pub mod embeddings;

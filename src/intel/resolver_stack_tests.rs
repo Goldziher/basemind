@@ -156,6 +156,28 @@ fn java_fqn_resolves_under_maven_root() {
 }
 
 #[test]
+fn java_nested_type_import_resolves_to_the_enclosing_type_file() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "src/main/java/com/acme/Outer.java",
+        "package com.acme;\nclass Outer { static class Inner {} }\n",
+    );
+    let resolver = SpecifierResolver::for_language("java").unwrap();
+    let got = resolve_unprobed(
+        &resolver,
+        root,
+        "src/main/java/com/acme/User.java",
+        &import("com.acme.Outer.Inner", None),
+    );
+    assert_eq!(
+        got.and_then(|r| r.as_str().map(str::to_string)),
+        Some("src/main/java/com/acme/Outer.java".to_string())
+    );
+}
+
+#[test]
 fn java_fqn_resolves_at_repo_root() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
