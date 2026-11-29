@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:607e3840e47d250c023513008342b4e723eff1841b0530d2a109acaf0dc5dbc6",
+  "source_hash": "blake3:ef36cefb85347319c3a123be5d8d37e5a5fa36bbd84486c82d46c200509e1c8d",
   "outputs": {
     ".claude-plugin/plugin.json": {
       "content_hash": "blake3:980598aea9696c126be192b0983f7be62f3583f032499b3c383a32c2bb81fe35",
@@ -31,7 +31,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/commands/bm.md": {
-      "content_hash": "blake3:c39c72885e994b746e48b6bfc262b54f5509c7f6bb68be5960d7b7ce447996ed",
+      "content_hash": "blake3:f896f15673139bff84e6ac752c51a3dd793a3af5eed3a7e2510cbf9fdd269f94",
       "mode": "0644"
     },
     ".cursor-plugin/hooks/hooks.json": {
@@ -43,7 +43,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-cli/index.md": {
@@ -51,7 +51,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-code-search/index.md": {
@@ -67,7 +67,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-doctor/index.md": {
@@ -83,7 +83,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-git-history/index.md": {
@@ -107,7 +107,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-stats/index.md": {
@@ -115,7 +115,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind/index.md": {
@@ -155,7 +155,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/commands/bm.md": {
-      "content_hash": "blake3:c39c72885e994b746e48b6bfc262b54f5509c7f6bb68be5960d7b7ce447996ed",
+      "content_hash": "blake3:f896f15673139bff84e6ac752c51a3dd793a3af5eed3a7e2510cbf9fdd269f94",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/hermes.py": {
@@ -167,7 +167,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-cli/index.md": {
@@ -175,7 +175,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-code-search/index.md": {
@@ -191,7 +191,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-doctor/index.md": {
@@ -207,7 +207,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-git-history/index.md": {
@@ -231,7 +231,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-stats/index.md": {
@@ -239,7 +239,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind/index.md": {
@@ -271,7 +271,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/commands/bm.md": {
-      "content_hash": "blake3:c39c72885e994b746e48b6bfc262b54f5509c7f6bb68be5960d7b7ce447996ed",
+      "content_hash": "blake3:f896f15673139bff84e6ac752c51a3dd793a3af5eed3a7e2510cbf9fdd269f94",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/hermes.py": {
@@ -283,7 +283,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-cli/index.md": {
@@ -291,7 +291,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-code-search/index.md": {
@@ -307,7 +307,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-doctor/index.md": {
@@ -323,7 +323,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-git-history/index.md": {
@@ -347,7 +347,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-stats/index.md": {
@@ -355,7 +355,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind/index.md": {
@@ -395,7 +395,7 @@
       "mode": "0644"
     },
     ".opencode/commands/bm.md": {
-      "content_hash": "blake3:c39c72885e994b746e48b6bfc262b54f5509c7f6bb68be5960d7b7ce447996ed",
+      "content_hash": "blake3:f896f15673139bff84e6ac752c51a3dd793a3af5eed3a7e2510cbf9fdd269f94",
       "mode": "0644"
     },
     ".opencode/plugins/basemind.js": {
@@ -403,7 +403,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     ".opencode/skills/basemind-cli/index.md": {
@@ -411,7 +411,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     ".opencode/skills/basemind-code-search/index.md": {
@@ -427,7 +427,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     ".opencode/skills/basemind-doctor/index.md": {
@@ -443,7 +443,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     ".opencode/skills/basemind-git-history/index.md": {
@@ -467,7 +467,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     ".opencode/skills/basemind-stats/index.md": {
@@ -475,7 +475,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     ".opencode/skills/basemind/index.md": {
@@ -503,11 +503,11 @@
       "mode": "0644"
     },
     ".pi/prompts/bm.md": {
-      "content_hash": "blake3:a308775de78208b3fea4b033c74e064cdc600a4abc6a355d9cdb3ac0700b3eb3",
+      "content_hash": "blake3:b705c53d39926e8769a862e2087eff2b58e60d089f719e77dfa693a99c902920",
       "mode": "0644"
     },
     ".pi/skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     ".pi/skills/basemind-cli/index.md": {
@@ -515,7 +515,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     ".pi/skills/basemind-code-search/index.md": {
@@ -531,7 +531,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     ".pi/skills/basemind-doctor/index.md": {
@@ -547,7 +547,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     ".pi/skills/basemind-git-history/index.md": {
@@ -571,7 +571,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     ".pi/skills/basemind-stats/index.md": {
@@ -579,7 +579,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     ".pi/skills/basemind/index.md": {
@@ -643,11 +643,11 @@
       "mode": "0644"
     },
     "commands/bm.md": {
-      "content_hash": "blake3:c39c72885e994b746e48b6bfc262b54f5509c7f6bb68be5960d7b7ce447996ed",
+      "content_hash": "blake3:f896f15673139bff84e6ac752c51a3dd793a3af5eed3a7e2510cbf9fdd269f94",
       "mode": "0644"
     },
     "commands/bm.toml": {
-      "content_hash": "blake3:705cdc0f62b35c50a758e9c230ca39dfcc8b09f8bd4a2588580e508902f68bb2",
+      "content_hash": "blake3:872a72553a26e0436a5e64977295e608b7241095d0b2df9fc5a3df67b112f6e7",
       "mode": "0644"
     },
     "gemini-extension.json": {
@@ -711,7 +711,7 @@
       "mode": "0755"
     },
     "skills/basemind-cli/SKILL.md": {
-      "content_hash": "blake3:439d48d0428b07e96e93af0a2b384652575fa82c960ff4f244cfa2c5aad95cc9",
+      "content_hash": "blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5",
       "mode": "0644"
     },
     "skills/basemind-cli/index.md": {
@@ -719,7 +719,7 @@
       "mode": "0644"
     },
     "skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:b1a97da7a87f2a9700cfd130056c5373295e5a14a9e7ecb4ed5ef0a03d3f3747",
+      "content_hash": "blake3:45e9f87976d75a0a2fb48fda2301602ce8fed1044046327649464cefe7605cd9",
       "mode": "0644"
     },
     "skills/basemind-code-search/index.md": {
@@ -735,7 +735,7 @@
       "mode": "0644"
     },
     "skills/basemind-doctor/SKILL.md": {
-      "content_hash": "blake3:83b5000579dd4c2aaba6771417eda7ec8b4b2950c8c35f8cb1a3a2d7ab626e57",
+      "content_hash": "blake3:2d3a29fe702d102e913f61b63a2a32a1c02a0e916d57f4ca4b9ef85230f6bfe8",
       "mode": "0644"
     },
     "skills/basemind-doctor/index.md": {
@@ -751,7 +751,7 @@
       "mode": "0644"
     },
     "skills/basemind-git-history/SKILL.md": {
-      "content_hash": "blake3:b0950be911f013ca357e4427590c291b08d620ffc3e80c32ffd0a834df433b7c",
+      "content_hash": "blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4",
       "mode": "0644"
     },
     "skills/basemind-git-history/index.md": {
@@ -775,7 +775,7 @@
       "mode": "0644"
     },
     "skills/basemind-stats/SKILL.md": {
-      "content_hash": "blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda",
+      "content_hash": "blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5",
       "mode": "0644"
     },
     "skills/basemind-stats/index.md": {
@@ -783,7 +783,7 @@
       "mode": "0644"
     },
     "skills/basemind/SKILL.md": {
-      "content_hash": "blake3:f89e7f39aa81ca4f2d64805dc374ca4170bafe340c8431cda787cb9085a196e8",
+      "content_hash": "blake3:c3366d16e5180f4cbadf9d7722d7448b2003e39f23c4b86f2258fd17381b5916",
       "mode": "0644"
     },
     "skills/basemind/index.md": {
