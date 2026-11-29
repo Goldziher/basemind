@@ -4,13 +4,13 @@
 version = 1
 ai_rulez_version = '5.15.0'
 scope = 'all'
-tree = 'sha256:14c90acc5c02c53a402307e438d2f1cbfd6802dde26738bb22576012af0c8948'
+tree = 'sha256:da134e6f30e6e27e4f18205a046af51e16c0428fe7de236460d34d12a9138100'
 
 [[item]]
 kind = 'command'
 id = 'bm'
 path = 'commands/bm.md'
-digest = 'sha256:01e9bc6b8431a012bda35724e1a772223ce123a7dc6ada6cae79d201b6f3e4c8'
+digest = 'sha256:cb4342665aaf1a76129849b1d5a69b1bc38aa0d358d1ecfca649e612429bf5b2'
 
 [[item]]
 kind = 'command'
@@ -46,19 +46,19 @@ digest = 'sha256:97e4cf0bb225e72bab95c0e967264d9176013f89c8c8a7f98fae1ebe1cc6721
 kind = 'skill'
 id = 'basemind'
 path = 'skills/basemind'
-digest = 'sha256:d1ab1eba151eba063e962a6f5b5f374977adc1d80e31f39c749597b454f0f9bb'
+digest = 'sha256:447ff47a7661fdc22c8a2086bd447325f482ce16d50094c8935eaf6a096ec080'
 
 [[item]]
 kind = 'skill'
 id = 'basemind-cli'
 path = 'skills/basemind-cli'
-digest = 'sha256:8867ddb3d8356bf6eac5c9d9ab5c3f66cc438e30cdc32e0901564b57f7e74e88'
+digest = 'sha256:19b647f6041e0aa1c00f0fd876ee67691a6c70b238e0989950f50ebd8f82cd5c'
 
 [[item]]
 kind = 'skill'
 id = 'basemind-code-search'
 path = 'skills/basemind-code-search'
-digest = 'sha256:e71d7321e8913cc2bcd2beebf9a9b5d9268f4d313f40dce62eccfd51b15bf565'
+digest = 'sha256:67b6e6ad4b120ab8c497dcb73cb83adaad00ee16135abe2c555631850083b44b'
 
 [[item]]
 kind = 'skill'
@@ -70,7 +70,7 @@ digest = 'sha256:0fedc31126f0b718536a81c6e800717f0812f43d9bdd8777a6d94c2510e19df
 kind = 'skill'
 id = 'basemind-doctor'
 path = 'skills/basemind-doctor'
-digest = 'sha256:e1b92684896ffa0e7882e122738942c42abd8cbda63f8cd060cc45f51dce9caa'
+digest = 'sha256:b8df1848b97152268330f89619aee26750d24d0892b83f798887d3912ea94d50'
 
 [[item]]
 kind = 'skill'
@@ -82,7 +82,7 @@ digest = 'sha256:8fa0e7f0183b643d3d4489f11208adb56361c6fe32b3214a3a27127c6b99deb
 kind = 'skill'
 id = 'basemind-git-history'
 path = 'skills/basemind-git-history'
-digest = 'sha256:6a0a18dfe5a50c0a97df8fc361f23217b8c090da2c56b478f08f00648bc7f98f'
+digest = 'sha256:7152a3ff505ff9fccc0c6ad4266964e42f57626a1bfa2acb1007a24d66ab4d93'
 
 [[item]]
 kind = 'skill'
@@ -100,4 +100,4 @@ digest = 'sha256:3b4d1d0ea541723fa8157d27eb9978766024cfdd4b9d526e73b60a49d8a71fe
 kind = 'skill'
 id = 'basemind-stats'
 path = 'skills/basemind-stats'
-digest = 'sha256:b53a788e676a0958c27c752e5e3a89ddca37a8d55a804b2cfcc9df1c6113dd4f'
+digest = 'sha256:32ca09f395ff9ce06827c4e013183d54d7d0e1620bb767809e2d8ccf00b9f421'

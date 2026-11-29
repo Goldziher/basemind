@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:d14dc83f6412d127902cc99cd89932d178c9ee73fffcd9a88aaf820339bc2eda
-Source-Hash: blake3:607e3840e47d250c023513008342b4e723eff1841b0530d2a109acaf0dc5dbc6
+Content-Hash: blake3:b9900e80ecac780ff6fe6cdc810c866a8c57869b5afe387e4c4fcae1fe3d9fe5
+Source-Hash: blake3:ef36cefb85347319c3a123be5d8d37e5a5fa36bbd84486c82d46c200509e1c8d
 Schema-Version: v1
 -->
 
@@ -57,7 +57,7 @@ stats", or invokes `/bm-stats` directly. This skill is strictly user-invoked —
 If they invoke `/bm-stats --explain` or ask how the savings number is
 derived, include the per-baseline breakdown from the `per_baseline` field of the
 response and call out which tools fall into which bucket. The estimator lives in
-`src/engine/savings.rs` if they want to read the code.
+`crates/basemind-engine/src/engine/savings.rs` if they want to read the code.
 
 ## Notes
 

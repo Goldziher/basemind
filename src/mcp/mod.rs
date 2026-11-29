@@ -19,6 +19,7 @@ pub(crate) mod background_pool;
 mod cli_only;
 mod completions;
 pub mod lead_tools;
+#[cfg(test)]
 pub(crate) use crate::engine::cursor;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 mod daemon_forward;
@@ -29,8 +30,6 @@ mod code_refs_hosted_tests;
 mod code_refs_tests;
 #[cfg(feature = "test-support")]
 pub mod in_memory;
-#[cfg(test)]
-mod index_view_tests;
 #[cfg(all(test, feature = "memory"))]
 mod memory_tests;
 mod notifications;
