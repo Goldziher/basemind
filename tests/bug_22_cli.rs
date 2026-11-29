@@ -29,6 +29,20 @@ fn run(root: &Path, args: &[&str]) -> std::process::Output {
         .expect("run basemind")
 }
 
+/// The scans leave a background embed worker holding the index lock until it finishes; the clear
+/// refuses while it does, so retry for as long as that is the only reason it fails.
+fn clear_once_the_embed_worker_is_gone(root: &Path, args: &[&str]) -> std::process::Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let out = run(root, args);
+        let busy = String::from_utf8_lossy(&out.stderr).contains("embed-worker");
+        if out.status.success() || !busy || std::time::Instant::now() >= deadline {
+            return out;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[test]
 fn cache_clear_single_view_leaves_others_intact() {
     basemind::store::init_isolated_cache();
@@ -51,10 +65,8 @@ fn cache_clear_single_view_leaves_others_intact() {
         .find(|n| n.starts_with("rev-"))
         .expect("a rev-* view exists after `scan --rev`");
 
-    let out = run(
-        root,
-        &["cache", "clear", "--component", &format!("views:{rev_view}"), "--yes"],
-    );
+    let clear = ["cache", "clear", "--component", &format!("views:{rev_view}"), "--yes"];
+    let out = clear_once_the_embed_worker_is_gone(root, &clear);
     assert!(
         out.status.success(),
         "single-view clear failed: {}",
