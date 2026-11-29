@@ -176,3 +176,37 @@ fn only_a_private_cache_forgets_superseded_content() {
         assert_eq!(cache.holds(&hash), kept);
     }
 }
+
+/// Two stacks over one shared cache report the same resident bytes and budget but each its own
+/// file count; the resident bytes stay within the budget.
+#[test]
+fn outline_status_reports_shared_bytes_once_and_each_stacks_own_files() {
+    let (left, right) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (left_store, right_store) = (scan_corpus(left.path(), "left"), scan_corpus(right.path(), "right"));
+    let shared = SharedOutlines::default();
+    let left_map = MapCache::build(&left_store, Outlines::shared(&shared, ONE_MIB));
+    let right_map = MapCache::build(&right_store, Outlines::shared(&shared, ONE_MIB));
+    left_map.for_each(|_, _| {});
+    right_map.for_each(|_, _| {});
+
+    let (left_status, right_status) = (left_map.outline_status(), right_map.outline_status());
+    assert!(left_status.shared && right_status.shared);
+    assert_eq!(left_status.resident_bytes, right_status.resident_bytes);
+    assert_eq!(left_status.outlines, right_status.outlines);
+    assert!(left_status.resident_bytes > 0 && left_status.resident_bytes <= ONE_MIB);
+    assert_eq!(left_status.budget_bytes, ONE_MIB);
+    assert_eq!(left_status.stack_files, left_map.len());
+    assert_eq!(right_status.stack_files, right_map.len());
+}
+
+/// A map with a cache of its own reports it as not shared.
+#[test]
+fn outline_status_of_a_private_cache_is_not_shared() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = scan_corpus(dir.path(), "solo");
+    let map = MapCache::build(&store, 0);
+    let status = map.outline_status();
+    assert!(!status.shared);
+    assert_eq!(status.budget_bytes, 0);
+    assert_eq!(status.stack_files, map.len());
+}

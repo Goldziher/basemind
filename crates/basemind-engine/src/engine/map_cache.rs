@@ -123,6 +123,14 @@ impl MapCache {
         }
     }
 
+    /// The outline cache this map reads through and the files its own view covers.
+    pub(crate) fn outline_status(&self) -> crate::engine::types::index::OutlineCacheStatus {
+        crate::engine::types::index::OutlineCacheStatus {
+            stack_files: self.files.len(),
+            ..self.l1.residency()
+        }
+    }
+
     /// Number of indexed files this map covers.
     pub fn len(&self) -> usize {
         self.files.len()

@@ -187,6 +187,7 @@ impl Workspace {
                 head_short_sha: identity.head_short_sha,
                 elapsed_us: elapsed_us(body),
                 admission: None,
+                outline_cache: None,
             });
         };
         let mut by_lang_ref: BTreeMap<&str, usize> = BTreeMap::new();
@@ -248,6 +249,7 @@ impl Workspace {
             head_short_sha: identity.head_short_sha,
             elapsed_us: elapsed_us(body),
             admission: None,
+            outline_cache: Some(self.cache.load().outline_status()),
         })
     }
 

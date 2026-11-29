@@ -42,6 +42,7 @@ use lru::LruCache;
 
 use crate::engine::content_pools::{ContentPools, StrPool};
 use crate::engine::paged_map::PagedMap;
+use crate::engine::types::index::OutlineCacheStatus;
 use crate::extract::FileMapL1;
 use crate::path::RelPath;
 
@@ -337,6 +338,19 @@ impl L1Cache {
     #[cfg(test)]
     pub(crate) fn charged_bytes(&self) -> u64 {
         self.lock().charged
+    }
+
+    /// What the cache holds now: charged bytes, byte ceiling (`0` = unbounded), decoded outlines
+    /// and whether several read stacks share it.
+    pub(crate) fn residency(&self) -> OutlineCacheStatus {
+        let guard = self.lock();
+        OutlineCacheStatus {
+            shared: !self.forgets_superseded,
+            resident_bytes: guard.charged,
+            budget_bytes: self.budget_bytes.load(Ordering::Relaxed),
+            outlines: guard.lru.len(),
+            stack_files: 0,
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
