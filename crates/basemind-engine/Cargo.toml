@@ -46,7 +46,7 @@ path = "src/lib.rs"
 [features]
 default = []
 
-intelligence = ["dep:xberg", "dep:lancedb", "dep:futures", "xberg/embeddings"]
+intelligence = ["dep:anyhow", "dep:xberg", "dep:lancedb", "dep:futures", "xberg/embeddings"]
 
 # Just the real o200k tokenizer (`xberg::chunking::count_tokens`), used by `basemind admin tokens`
 # and `src/engine/savings.rs`. `xberg/chunking-tokenizers` is a pure-Rust `tokenizers` crate underneath
@@ -124,7 +124,7 @@ test-support = []
 
 [dependencies]
 ahash = "0.8"
-anyhow = "1"
+anyhow = { version = "1", optional = true }
 arc-swap = "1.9.5"
 blake3 = "1"
 bstr = { version = "1", features = ["serde"] }
