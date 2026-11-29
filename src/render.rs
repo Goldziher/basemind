@@ -161,6 +161,15 @@ pub fn render_file(w: &mut impl Write, res: &FileResult, verbosity: Verbosity) {
     let _ = writeln!(w, "{line}");
 }
 
+/// `updated` followed by how many of those updates reused an existing extraction. The reused count
+/// is a subset of `updated`, so it is shown inside it, and only when there is one.
+fn updated_with_reused(updated: &str, reused: usize) -> String {
+    if reused == 0 {
+        return updated.to_string();
+    }
+    format!("{updated} ({reused} reused)")
+}
+
 pub fn render_summary(w: &mut impl Write, stats: &ScanStats, verbosity: Verbosity) {
     if verbosity == Verbosity::Quiet
         && stats.read_failed == 0
@@ -189,10 +198,9 @@ pub fn render_summary(w: &mut impl Write, stats: &ScanStats, verbosity: Verbosit
     };
 
     let line = format!(
-        "{scanned}  {updated}  {reused}  {warn}  {unchanged}  {failed}  {skipped}  {removed}",
+        "{scanned}  {updated}  {warn}  {unchanged}  {failed}  {skipped}  {removed}",
         scanned = pair("scanned", stats.scanned, Style::new()),
-        updated = pair("updated", stats.updated, style_ok),
-        reused = pair("reused", stats.reused_extraction, Style::new()),
+        updated = updated_with_reused(&pair("updated", stats.updated, style_ok), stats.reused_extraction),
         warn = pair("warn", stats.updated_with_warnings, style_warn),
         unchanged = pair("unchanged", stats.skipped_unchanged, Style::new()),
         failed = pair("failed", stats.read_failed + stats.extract_failed, style_fail),
@@ -631,7 +639,7 @@ const _: usize = COL_PATH;
 
 #[cfg(test)]
 mod tests {
-    use super::{WarnTally, format_elapsed, phase_peaks_line, sanitize_path};
+    use super::{WarnTally, format_elapsed, phase_peaks_line, sanitize_path, updated_with_reused};
     use crate::scan_phase_peaks::PhasePeak;
     use crate::scanner::{FileResult, FileStatus};
 
@@ -723,5 +731,11 @@ mod tests {
     #[test]
     fn sanitize_path_leaves_plain_paths_unchanged() {
         assert_eq!(sanitize_path("src/render.rs"), "src/render.rs");
+    }
+
+    #[test]
+    fn reused_extractions_are_shown_inside_the_updated_count() {
+        assert_eq!(updated_with_reused("updated 162", 162), "updated 162 (162 reused)");
+        assert_eq!(updated_with_reused("updated 3", 0), "updated 3");
     }
 }

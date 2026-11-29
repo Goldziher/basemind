@@ -32,7 +32,9 @@ pub use documents::{
 #[cfg(feature = "intelligence")]
 pub(crate) use documents_validate::MAX_ABANDONED_EXTRACTIONS;
 pub use layered::{ConfigLayers, LoadedConfig, NoOverrides, OverrideLayer, defaults_only, merge_layers};
-pub use resources::{DocumentModelProfile, FootprintKeyword, MaxFootprint, OnnxProvider, ResourcesConfig};
+pub use resources::{
+    DEFAULT_EMBED_BATCH_TOKENS, DocumentModelProfile, FootprintKeyword, MaxFootprint, OnnxProvider, ResourcesConfig,
+};
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};

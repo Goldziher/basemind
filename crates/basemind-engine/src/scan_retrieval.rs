@@ -46,6 +46,8 @@ pub struct EmbedderSpec<'a> {
     pub max_threads: usize,
     /// Texts per model call.
     pub batch_size: usize,
+    /// Padded token positions per model call (`[resources] embed_batch_tokens`).
+    pub batch_tokens: usize,
     /// ONNX execution provider.
     pub provider: OnnxProvider,
 }
