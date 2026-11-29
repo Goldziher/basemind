@@ -20,6 +20,7 @@
 //! entry per live value, swept when it doubles. The string pool holds its strings strongly and
 //! drops the ones no file map names any more at the same doubling.
 
+use std::borrow::Borrow;
 use std::sync::{Arc, Weak};
 
 use ahash::{AHashMap, AHashSet};
@@ -169,10 +170,10 @@ pub(crate) struct KeyedFile<'a> {
 /// included, so two workspaces with equal digests build the same graph. The digest does not depend
 /// on the order of the files and documents; `edge_rows` are taken in the order the index lists them
 /// (by importer).
-pub(crate) fn graph_key<'a>(
+pub(crate) fn graph_key<'a, R: Borrow<RelPath>, E: Borrow<FileEdges>>(
     files: impl IntoIterator<Item = KeyedFile<'a>>,
     documents: impl IntoIterator<Item = (&'a RelPath, &'a str)>,
-    edge_rows: impl IntoIterator<Item = (RelPath, FileEdges)>,
+    edge_rows: impl IntoIterator<Item = (R, E)>,
     probes_complete: bool,
 ) -> GraphKey {
     let mut files: Vec<KeyedFile<'a>> = files.into_iter().collect();
@@ -195,6 +196,7 @@ pub(crate) fn graph_key<'a>(
         update_field(&mut hasher, hash_hex.as_bytes());
     }
     for (importer, edges) in edge_rows {
+        let (importer, edges) = (importer.borrow(), edges.borrow());
         update_field(&mut hasher, importer.as_bytes());
         hasher.update(&edges.external.to_le_bytes());
         hasher.update(&edges.unresolved.to_le_bytes());
