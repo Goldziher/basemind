@@ -226,6 +226,7 @@ pub(crate) fn chunk_and_embed(
             .resources
             .effective_embed_threads(config.documents.embed_max_threads),
         batch_size: config.resources.embed_batch_size,
+        batch_tokens: config.resources.embed_batch_tokens,
         provider: config.resources.onnx_provider,
     };
     let embedder = filters.retrieval.embedder;

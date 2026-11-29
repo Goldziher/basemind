@@ -72,6 +72,15 @@ pub struct ResourcesConfig {
     #[serde(default = "ResourcesConfig::default_embed_batch_size")]
     #[schemars(range(min = 1))]
     pub embed_batch_size: usize,
+    /// Cap on the padded token positions of one embedding call: the call's texts times the longest
+    /// of them (the model pads every text to the longest), estimated from the text length. It
+    /// bounds a call's activation memory independently of `embed_batch_size`, which alone lets 32
+    /// chunks of ~500 tokens (16k positions) through at once. The default (4096) holds eight
+    /// full-length chunks; lower it to cut peak memory further, at the price of more, smaller calls.
+    /// A single text over the cap is still embedded, alone. Applies to the code-search embedder.
+    #[serde(default = "ResourcesConfig::default_embed_batch_tokens")]
+    #[schemars(range(min = 1))]
+    pub embed_batch_tokens: usize,
     /// Ceiling on process memory footprint, in mebibytes. Accepts a positive
     /// integer (an explicit ceiling), `0` or `"auto"` (derive one from the
     /// environment — the default), or `"off"` (no ceiling at all).
@@ -132,11 +141,19 @@ pub struct ResourcesConfig {
     pub onnx_provider: OnnxProvider,
 }
 
+/// Default `[resources] embed_batch_tokens`: the padded token positions of one embedding call, eight
+/// full-length (512-token) chunks.
+pub const DEFAULT_EMBED_BATCH_TOKENS: usize = 4096;
+
 impl ResourcesConfig {
     /// Default embedding batch size. 32 balances ONNX per-call amortisation
     /// against the transient memory spike of a larger batch.
     fn default_embed_batch_size() -> usize {
         32
+    }
+
+    fn default_embed_batch_tokens() -> usize {
+        DEFAULT_EMBED_BATCH_TOKENS
     }
 
     /// Default read-stack outline-cache budget. 256 MiB holds roughly 180k
@@ -170,6 +187,7 @@ impl Default for ResourcesConfig {
             embed_threads: 0,
             max_concurrent_documents: 0,
             embed_batch_size: Self::default_embed_batch_size(),
+            embed_batch_tokens: Self::default_embed_batch_tokens(),
             max_footprint_mb: MaxFootprint::default(),
             hard_footprint_percent: 0,
             max_map_cache_mb: Self::default_max_map_cache_mb(),
@@ -369,9 +387,16 @@ mod tests {
         assert_eq!(cfg.embed_threads, 0);
         assert_eq!(cfg.max_concurrent_documents, 0);
         assert_eq!(cfg.embed_batch_size, 32);
+        assert_eq!(cfg.embed_batch_tokens, 4096);
         assert_eq!(cfg.max_footprint_mb, MaxFootprint::Mebibytes(0));
         assert_eq!(cfg.max_map_cache_mb, 256);
         assert_eq!(cfg.document_models, DocumentModelProfile::Full);
+    }
+
+    #[test]
+    fn embed_batch_tokens_toml_override_is_honoured() {
+        let cfg: ResourcesConfig = toml::from_str("embed_batch_tokens = 1024\n").expect("parse [resources] body");
+        assert_eq!(cfg.embed_batch_tokens, 1024);
     }
 
     #[test]

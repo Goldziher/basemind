@@ -3,6 +3,9 @@
 use std::sync::OnceLock;
 
 mod residency;
+mod windows;
+
+pub use windows::DEFAULT_BATCH_TOKENS;
 
 use residency::Use;
 
@@ -261,6 +264,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
         SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)
+            .map(|embedder| embedder.with_batch_tokens(spec.batch_tokens))
             .and_then(|embedder| embedder.embed_batch(texts))
             .map_err(|error| crate::scan_retrieval::RetrievalError(format!("{error:#}")))
     }
@@ -276,6 +280,9 @@ pub struct SharedEmbedder {
     /// auto heuristic inside `resolve_embed_threads`; first caller wins for the
     /// global pool.
     max_embed_threads: usize,
+    /// Padded-token budget of one model call (`[resources] embed_batch_tokens`); see
+    /// [`windows::plan_windows`].
+    batch_tokens: usize,
     /// A stand-in for the model: tests exercise the callers of an embedder without loading one.
     #[cfg(any(test, feature = "test-support"))]
     fake: Option<FakeEmbed>,
@@ -329,9 +336,17 @@ impl SharedEmbedder {
             dim,
             model_name: preset.to_string(),
             max_embed_threads,
+            batch_tokens: DEFAULT_BATCH_TOKENS,
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
         })
+    }
+
+    /// This embedder with a per-call padded-token budget of `batch_tokens` (`[resources]
+    /// embed_batch_tokens`; `0` counts as `1`) in place of [`DEFAULT_BATCH_TOKENS`].
+    pub fn with_batch_tokens(mut self, batch_tokens: usize) -> Self {
+        self.batch_tokens = batch_tokens.max(1);
+        self
     }
 
     /// Vector dimension produced by this embedder.
@@ -388,9 +403,10 @@ impl SharedEmbedder {
     /// The texts are not checked here: xberg refuses a batch holding an empty text, failing the
     /// whole call. An empty batch returns an empty vector without touching the model.
     ///
-    /// At most `batch_size` texts (`[resources] embed_batch_size`) reach the model per call: a
-    /// longer input is embedded window by window, which bounds peak memory by the window, not by
-    /// the number of chunks a file produced.
+    /// At most `batch_size` texts (`[resources] embed_batch_size`) and, padded to the longest of
+    /// them, at most `batch_tokens` token positions (`[resources] embed_batch_tokens`) reach the
+    /// model per call: a longer input is embedded window by window, which bounds peak memory by
+    /// the window, not by the number of chunks a file produced.
     ///
     /// The call is routed through the process-wide bounded [`embed_pool`] so it
     /// cannot saturate the global rayon pool used by the code-map scanner.
@@ -403,7 +419,7 @@ impl SharedEmbedder {
             return texts.iter().map(|text| fake(text)).collect();
         }
         load_failure::recent(&self.model_name)?;
-        embed_in_windows(texts, self.config.batch_size, |window| {
+        embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
             load_failure::remember(
@@ -461,18 +477,24 @@ impl SharedEmbedder {
     }
 }
 
-/// Embed `texts` through `embed_window` at most `batch_size` texts at a time (`0` counts as `1`),
+/// Embed `texts` through `embed_window` one [`windows::plan_windows`] window at a time (at most
+/// `batch_size` texts, `0` counting as `1`, and `batch_tokens` padded token positions each),
 /// concatenating the vectors in input order. A caller handing over every chunk of a file at once
 /// therefore never makes the model hold more than one window's activations, and each window is a
 /// separate call on the embed pool, so memory is returned between windows. The first failing
 /// window fails the whole call.
-fn embed_in_windows<F>(texts: &[&str], batch_size: usize, mut embed_window: F) -> Result<Vec<Vec<f32>>>
+fn embed_in_windows<F>(
+    texts: &[&str],
+    batch_size: usize,
+    batch_tokens: usize,
+    mut embed_window: F,
+) -> Result<Vec<Vec<f32>>>
 where
     F: FnMut(&[&str]) -> Result<Vec<Vec<f32>>>,
 {
     let mut vectors = Vec::with_capacity(texts.len());
-    for window in texts.chunks(batch_size.max(1)) {
-        vectors.extend(embed_window(window)?);
+    for window in windows::plan_windows(texts, batch_size, batch_tokens) {
+        vectors.extend(embed_window(&texts[window])?);
     }
     Ok(vectors)
 }
@@ -796,7 +818,7 @@ mod tests {
 
     fn windowed(texts: &[&str], batch_size: usize) -> (Vec<usize>, Result<Vec<Vec<f32>>>) {
         let mut sizes = Vec::new();
-        let result = embed_in_windows(texts, batch_size, |window| {
+        let result = embed_in_windows(texts, batch_size, usize::MAX, |window| {
             sizes.push(window.len());
             Ok(window.iter().map(|text| vec![text.len() as f32]).collect())
         });
@@ -834,7 +856,7 @@ mod tests {
     fn embed_in_windows_stops_at_the_first_failing_window() {
         let texts = ["a", "b", "c", "d", "e"];
         let mut calls = 0;
-        let error = embed_in_windows(&texts, 2, |window| {
+        let error = embed_in_windows(&texts, 2, usize::MAX, |window| {
             calls += 1;
             if calls == 2 {
                 return Err(anyhow!("window failed"));

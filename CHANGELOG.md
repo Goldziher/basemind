@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `[resources] embed_batch_tokens` caps the padded token positions of one code-search embedding call (default 4096, eight full-length chunks), so peak memory during `[code_search] embed = true` scans no longer scales with `embed_batch_size` times chunk length; the manual documents the cost and the knobs (#442)
 - `basemind memory export` writes the notes of one tier to a versioned JSON-lines file and `basemind memory import` merges one into a repository by key (the later `updated_at` wins; `--overwrite` and `--skip` choose otherwise), so notes move between clones and moved repositories; both are CLI only; an export fails, naming the cause, when the file would be longer than an import reads or a stored note cannot be read, rather than omitting notes (#319)
 - `code_outline`, `code_symbols`, `code_grep`, `code_refs` and a `memory_search` listing answer `limit_clamped: true` when they lowered an over-large `limit` to their maximum (1000 rows), as `find_files` (5000) already did; the field is absent when `limit` was kept (#261)
 - `code_grep` stops a sweep after 10 seconds and answers the matches it found with `truncated_reason: time_budget`, a `notice` and a `next_cursor` resuming at the first file it did not read; the manual documents `skipped_files` and `skipped_reasons` and why the first search after a start is slower (#477)
@@ -31,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `basemind scan` summary prints reused extractions as a subset of `updated` (`updated 162 (162 reused)`) instead of a sibling count that read as a contradiction (#442)
 - `code_grep` no longer waits for a running scan to release the index before it starts: it searches without the trigram prefilter instead, so the first search after a change is not held up for the length of the scan (#477)
 - `embed_batch_size` now bounds every embedding call: a code file or document with more chunks than the batch size is embedded in windows of that size instead of in one call, so peak memory during `[code_search] embed = true` follows the batch size and not the largest file's chunk count; lower `embed_batch_size` to trade scan time for a smaller peak (#442)
 - Memory notes saved before the repository's `origin` was added, removed or changed are no longer hidden: the first memory call of a session files every note of the store under the current scope, the newer note winning on a clash (#319)

@@ -14,7 +14,7 @@ where each knob lives. Exact keys and defaults are in [Configuration](/reference
 | Layer | What it bounds | Controlled by |
 |---|---|---|
 | Scanner pool | Threads parsing code | `[resources] scan_threads` |
-| Embedder | Threads and batch size of the ONNX embedding pool | `embed_threads`, `embed_batch_size` |
+| Embedder | Threads and batch size of the ONNX embedding pool | `embed_threads`, `embed_batch_size`, `embed_batch_tokens` |
 | Document tier | Documents extracted at once, and total footprint | `max_concurrent_documents`, `max_footprint_mb`, `[documents] max_file_bytes` |
 | Model families | Which models run on documents | `document_models` |
 | ONNX provider | Which runtime backend the models use | `onnx_provider` (default `cpu`) |

@@ -414,6 +414,7 @@
         "embed_threads": 0,
         "max_concurrent_documents": 0,
         "embed_batch_size": 32,
+        "embed_batch_tokens": 4096,
         "max_footprint_mb": 0,
         "hard_footprint_percent": 0,
         "max_map_cache_mb": 256,
@@ -1619,6 +1620,13 @@
           "format": "uint",
           "minimum": 1,
           "default": 32
+        },
+        "embed_batch_tokens": {
+          "description": "Cap on the padded token positions of one embedding call: the call's texts times the longest\nof them (the model pads every text to the longest), estimated from the text length. It\nbounds a call's activation memory independently of `embed_batch_size`, which alone lets 32\nchunks of ~500 tokens (16k positions) through at once. The default (4096) holds eight\nfull-length chunks; lower it to cut peak memory further, at the price of more, smaller calls.\nA single text over the cap is still embedded, alone. Applies to the code-search embedder.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "default": 4096
         },
         "max_footprint_mb": {
           "description": "Ceiling on process memory footprint, in mebibytes. Accepts a positive\ninteger (an explicit ceiling), `0` or `\"auto\"` (derive one from the\nenvironment — the default), or `\"off\"` (no ceiling at all).\n\nThe best-effort backpressure gate\n([`crate::backpressure::FootprintGate`]) samples\n[`crate::sysres::phys_footprint`] at each admit point and parks the\nworker while the process is over the ceiling, shaving the scan's peak.\nIt stays best-effort: an unreadable sample or a sustained overshoot\nadmits anyway to guarantee forward progress, so the ceiling shapes the\npeak rather than enforcing a hard invariant; `hard_footprint_percent` opts in to one.\n\n**`0` used to mean \"disabled\" and now means \"auto\".** A config carrying\nthe old default therefore gains a ceiling on upgrade; `\"off\"` restores\nthe previous behaviour. See [`MaxFootprint::auto_ceiling_bytes`] for the\narithmetic.",

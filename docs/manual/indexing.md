@@ -43,6 +43,31 @@ are paid by a background pass, and the summary says so with an `embeddings: pend
   without vectors. `BASEMIND_EMBED_BACKGROUND=false` stops the scan from starting the worker.
 - `scan --staged` and `scan --rev` embed as they go, as `basemind rescan` does.
 
+### What embedding costs
+
+Embedding code (`[code_search] embed = true`) runs a general-purpose model of about 110 million
+parameters on the CPU over every chunk of every embedded file, so it is the slowest part of an
+index: on the order of a second of CPU per chunk of a few hundred tokens, minutes for a tree of a
+few hundred files. Leave `embed` off unless you want the vector lane; the keyword lane serves
+natural-language queries over the same text without a model.
+
+Memory is bounded by the model calls in flight, not by the size of the tree:
+
+- A file's chunks go to the model in windows of at most `[resources] embed_batch_size` chunks
+  (default 32) whose padded size, the number of chunks times the longest of them, is at most
+  `[resources] embed_batch_tokens` (default 4096, eight full-length chunks). The model pads every
+  chunk of a call to the longest, so this, and not the chunk count, is what a call's memory follows.
+- At most `[resources] embed_threads` calls run at once (auto: a quarter of the cores, at least
+  two). Peak embedding memory is about that count times the cost of one window, plus the model.
+- Each ONNX session keeps no retained arena and uses at most its share of the cores as threads.
+- `[code_search] max_characters` sets the chunk size: smaller chunks are cheaper per call and
+  cost more calls. `[code_search] embed_include` and `embed_exclude` narrow what is embedded.
+- `[resources] max_footprint_mb` parks workers before an embed call while the process is over the
+  ceiling.
+
+To cut peak memory further lower `embed_batch_tokens` (for example 2048) or `embed_threads`; to
+finish sooner on a machine with room, raise them.
+
 ## The git-history index builds in the background
 
 A working-tree `basemind scan` does not build the git-history index from scratch before it returns:
