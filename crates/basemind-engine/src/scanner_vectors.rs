@@ -1,5 +1,5 @@
 //! The LanceDB side of the scan: [`LanceVectors`] implements the core
-//! [`VectorStore`](crate::scan_retrieval::VectorStore) seam, so the scan writes, deletes and maintains
+//! [`VectorStore`] seam, so the scan writes, deletes and maintains
 //! vector rows without naming LanceDB or the embedding presets (ADR-0023 rule 1).
 
 #![cfg(any(feature = "documents", feature = "code-search"))]

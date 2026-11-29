@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:597d106840581b4c46250bde69ed6c6e5dd67df61cc48fbb44fc5059323617d4
-Source-Hash: blake3:ef36cefb85347319c3a123be5d8d37e5a5fa36bbd84486c82d46c200509e1c8d
+Content-Hash: blake3:efbabb156aca5ad29b775a794888eaed5985cd24f7262b73385febe409193f41
+Source-Hash: blake3:b8d77f21b3c7b754ed674b0afbd1114f2ce13485b074ebe3238c3ed600962dea
 Schema-Version: v1
 -->
 
@@ -30,19 +30,19 @@ the question (staging, rebasing, anything that mutates history).
 | Question | MCP call | CLI |
 |---|---|---|
 | "What changed recently?" | `git_log {}` | `basemind git log` |
-| "Which commits touched file F?" | `git_log {"path":"crates/basemind-engine/src/store.rs","limit":5}` | `basemind git log --path crates/basemind-engine/src/store.rs --limit 5` |
+| "Which commits touched file F?" | `git_log {"path":"src/store.rs","limit":5}` | `basemind git log --path src/store.rs --limit 5` |
 | "Which commits touched a directory?" | `git_log {"path":"src/mcp/"}` | `basemind git log --path src/mcp/` |
 | "Which commit mentions X?" | `git_log {"query":"fix race"}` | `basemind git log --query "fix race"` |
 | "What did this author commit?" | `git_log {"author":"ada"}` | `basemind git log --author ada` |
-| "When did symbol X change?" | `git_log {"path":"crates/basemind-engine/src/store.rs","symbol":"open"}` | `basemind git log --path crates/basemind-engine/src/store.rs --symbol open` |
+| "When did symbol X change?" | `git_log {"path":"src/store.rs","symbol":"open"}` | `basemind git log --path src/store.rs --symbol open` |
 | "Show one commit in full" | `git_log {"rev":"HEAD~1"}` | `basemind git log --rev HEAD~1` |
-| "Who wrote this file's lines?" | `git_blame {"path":"crates/basemind-engine/src/store.rs"}` | `basemind git blame crates/basemind-engine/src/store.rs` |
-| "Who wrote these lines?" | `git_blame {"path":"crates/basemind-engine/src/store.rs","line":120,"end_line":160}` | `basemind git blame crates/basemind-engine/src/store.rs --line 120 --end-line 160` |
-| "Who wrote this symbol?" | `git_blame {"path":"crates/basemind-engine/src/store.rs","symbol":"open"}` | `basemind git blame crates/basemind-engine/src/store.rs --symbol open` |
+| "Who wrote this file's lines?" | `git_blame {"path":"src/store.rs"}` | `basemind git blame src/store.rs` |
+| "Who wrote these lines?" | `git_blame {"path":"src/store.rs","line":120,"end_line":160}` | `basemind git blame src/store.rs --line 120 --end-line 160` |
+| "Who wrote this symbol?" | `git_blame {"path":"src/store.rs","symbol":"open"}` | `basemind git blame src/store.rs --symbol open` |
 | "What's dirty in the working tree?" | `git_diff {}` | `basemind git diff` |
-| "What did I change in file F?" | `git_diff {"path":"crates/basemind-engine/src/store.rs"}` | `basemind git diff crates/basemind-engine/src/store.rs` |
-| "Diff a file between revisions?" | `git_diff {"path":"crates/basemind-engine/src/store.rs","from":"HEAD~1","to":"HEAD"}` | `basemind git diff crates/basemind-engine/src/store.rs --from HEAD~1 --to HEAD` |
-| "What symbols were added or removed?" | `git_diff {"path":"crates/basemind-engine/src/store.rs","from":"HEAD~5","structural":true}` | `basemind git diff crates/basemind-engine/src/store.rs --from HEAD~5 --structural` |
+| "What did I change in file F?" | `git_diff {"path":"src/store.rs"}` | `basemind git diff src/store.rs` |
+| "Diff a file between revisions?" | `git_diff {"path":"src/store.rs","from":"HEAD~1","to":"HEAD"}` | `basemind git diff src/store.rs --from HEAD~1 --to HEAD` |
+| "What symbols were added or removed?" | `git_diff {"path":"src/store.rs","from":"HEAD~5","structural":true}` | `basemind git diff src/store.rs --from HEAD~5 --structural` |
 | "What's HEAD / branch?" | `index_status {}` | `basemind status` |
 | "Where's the churn?" | CLI only | `basemind git churn` |
 | "Commits whose changed paths match a regex?" | CLI only | `basemind git by-path <regex>` |

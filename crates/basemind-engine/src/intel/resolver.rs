@@ -1,10 +1,10 @@
-//! Per-language module-specifier resolution: map an [`ImportEdge`] to the repo-relative target
+//! Per-language module-specifier resolution: map an `ImportEdge` to the repo-relative target
 //! file that satisfies it.
 //!
 //! The cross-file stitch ([`crate::intel::xfile`]) resolves an importer's module specifier to a
 //! target file, then joins the imported name against that file's exports. Historically the resolve
 //! step was hardcoded to JS/TS via [`oxc_resolver`]. This module generalizes that step behind a
-//! [`SpecifierResolver`] chosen by the importer's language, so Python and Java imports can resolve
+//! `SpecifierResolver` chosen by the importer's language, so Python and Java imports can resolve
 //! to their target files too.
 //!
 //! Each variant is feature-gated to the backend it needs:
@@ -72,7 +72,7 @@ impl ProbeSet {
 }
 
 /// A per-language resolver for import module specifiers. Pick the variant with [`for_language`];
-/// then call [`resolve`](SpecifierResolver::resolve) to map an [`ImportEdge`] to its target file.
+/// then call [`resolve`](SpecifierResolver::resolve) to map an `ImportEdge` to its target file.
 ///
 /// The enum is `#[non_exhaustive]`-in-spirit through feature gates: which variants exist depends on
 /// the enabled features, and a language with no compiled-in resolver yields `None` from

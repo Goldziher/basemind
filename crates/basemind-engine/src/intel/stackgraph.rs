@@ -1,25 +1,25 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python or Java file into precise intra-file [`FileResolvedRefs`] by executing the
+//! Turns a Python or Java file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
-//! per-file [`StackGraph`], and running the [`ForwardPartialPathStitcher`] to resolve every
+//! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
 //!
 //! The `.tsg` rulesets are the same ones tree-sitter-stack-graphs ships upstream. They are
-//! compiled into a [`StackGraphLanguage`] **once per language** and cached, because parsing +
+//! compiled into a `StackGraphLanguage` **once per language** and cached, because parsing +
 //! validating the DSL is expensive relative to per-file work.
 //!
 //! ## Byte-span extraction
 //!
-//! Each resolved (reference, definition) pair is mapped to a [`ResolvedEdge`] of BYTE offsets.
-//! A stack-graph node carries a [`lsp_positions::Span`] in its `SourceInfo`; each endpoint is a
+//! Each resolved (reference, definition) pair is mapped to a `ResolvedEdge` of BYTE offsets.
+//! A stack-graph node carries a `lsp_positions::Span` in its `SourceInfo`; each endpoint is a
 //! `Position { column: Offset { utf8_offset }, containing_line: Range<usize>, .. }`, so the
 //! absolute byte offset of a position is `containing_line.start + column.utf8_offset`.
 //!
 //! ## Imports / exports
 //!
 //! `imports` and `exports` are derived from small dedicated per-language tree-sitter queries (see
-//! [`extract_imports`] / [`extract_exports`]) rather than mined from the stack graph: the queries
+//! `extract_imports` / `extract_exports`) rather than mined from the stack graph: the queries
 //! capture the local-name / export identifier nodes directly, so `local_start` / `name_start` are
 //! byte-precise, and this avoids re-deriving fiddly root/jump-to-scope reachability from the graph.
 //! `intra` — the hard part — comes from the stack graph.
@@ -389,9 +389,9 @@ fn span_bytes(graph: &StackGraph, node: Handle<Node>) -> Option<(u32, u32)> {
 ///   wrong anchor for the cross-file join: `goto_definition` would land on the keyword and
 ///   `resolved_callers_page`'s identifier-byte containment check would miss. The query captures the
 ///   `name:` identifier of each module-level definition, which is exactly the `name_start` an
-///   [`ExportEdge`] needs (and the byte the resolver's intra `def_start` shares).
+///   `ExportEdge` needs (and the byte the resolver's intra `def_start` shares).
 /// - **Imports** capture the local-name identifier node, since L1's `Import` only records the
-///   whole-statement range, not the per-name local span an [`ImportEdge`] needs.
+///   whole-statement range, not the per-name local span an `ImportEdge` needs.
 ///
 /// Both are best-effort: a parse or query failure leaves the (already-valid) `intra`-only record
 /// untouched.
@@ -434,7 +434,7 @@ fn extract_exports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
 
 /// Extract import local-name bindings with a cached per-language tree-sitter query.
 ///
-/// Each match yields one [`ImportEdge`] from three captures: `@local` (required) is the identifier
+/// Each match yields one `ImportEdge` from three captures: `@local` (required) is the identifier
 /// the import binds in this file, `@module` the module specifier, and `@imported` the name bound in
 /// that module. A match without `@imported` imports the module itself (Python `import a.b`), so its
 /// `imported` is `None`.

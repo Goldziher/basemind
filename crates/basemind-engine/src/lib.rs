@@ -3,6 +3,9 @@
 //! (ADR-0039); the `basemind` crate puts the CLI, the MCP adapter and the daemon on top.
 
 #![allow(missing_docs)]
+// Module docs name the crate-private items they describe; the links serve readers of the source, and
+// the published docs render them as plain text.
+#![allow(rustdoc::private_intra_doc_links)]
 
 pub mod alloc_tag;
 pub mod allocator;

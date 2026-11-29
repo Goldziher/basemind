@@ -2,7 +2,7 @@
 //! `Embedder` for code chunks, a `VectorStore` the chunk rows are written to, and a
 //! `DocumentSink` that extracts, embeds and stores documents. The scan names no LanceDB, embedding
 //! or extraction type; the implementations live in the retrieval modules and are bound once per
-//! [`Filters`](crate::scanner_filter::Filters), so a scan resolves them once, never per file.
+//! `Filters`, so a scan resolves them once, never per file.
 //!
 //! The traits are synchronous and carry no runtime type: whatever the retrieval side runs on (its
 //! own tokio runtime) stays behind them.

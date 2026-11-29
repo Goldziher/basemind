@@ -6,7 +6,7 @@
 //! bytes are unchanged skips re-analysis on the next scan.
 //!
 //! What is deliberately NOT stored here is any *cross-file* resolved edge: the second pass
-//! recomputes only the join (an importer's [`ImportEdge`] → the matching [`ExportEdge`] in the
+//! recomputes only the join (an importer's `ImportEdge` → the matching `ExportEdge` in the
 //! resolved target file) each scan and writes the result straight to the Fjall `refs_by_def`
 //! index. That keeps the blob valid even when an unchanged file's *dependency* moved.
 //!
@@ -102,7 +102,7 @@ pub struct NamedReexport {
 }
 
 impl ReexportEdge {
-    /// The module request behind this re-export, as the `module_only` [`ImportEdge`] a
+    /// The module request behind this re-export, as the `module_only` `ImportEdge` a
     /// `crate::intel::resolver::SpecifierResolver` resolves.
     pub fn module_request(&self) -> ImportEdge {
         ImportEdge {

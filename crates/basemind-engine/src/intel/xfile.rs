@@ -7,12 +7,12 @@
 //!
 //! The join is:
 //!
-//! 1. For each importer file, pick the [`SpecifierResolver`] for its language and resolve every
-//!    runtime (`is_type == false`) [`ImportEdge`]'s module `specifier` to a repo-relative target
+//! 1. For each importer file, pick the `SpecifierResolver` for its language and resolve every
+//!    runtime (`is_type == false`) `ImportEdge`'s module `specifier` to a repo-relative target
 //!    file (JS/TS: Node/tsconfig resolution via oxc; Python/Java: package/source-root path
 //!    arithmetic). An importer whose language has no compiled-in resolver is skipped.
 //! 2. Require that target to be an indexed file.
-//! 3. In the target file's export list, find the [`ExportEdge`] whose `name` matches the import's
+//! 3. In the target file's export list, find the `ExportEdge` whose `name` matches the import's
 //!    `imported` name (or `"default"` for default / namespace imports, whose `imported` is `None`).
 //!    A target that only forwards the name (a barrel's re-import, `export { x } from` or
 //!    `export * from`) is followed to the file that defines it.
@@ -23,9 +23,9 @@
 //! per resolved import binding, and in `importers_by_probe` every path the resolver consulted (hit
 //! targets, re-export hop files, failed candidates, `tsconfig.json` / `package.json`). That reverse
 //! map is what lets the incremental pass re-stitch exactly the importers a changed path can affect.
-//! It also records the importer's file-level edges ([`FileEdges`]): every indexed file an import
+//! It also records the importer's file-level edges (`FileEdges`): every indexed file an import
 //! resolves to at the first hop, whether or not the name binds an export there (a barrel forwards
-//! it), plus the imports that resolved to none. Each edge carries the [`EdgeKinds`] of the imports
+//! it), plus the imports that resolved to none. Each edge carries the `EdgeKinds` of the imports
 //! behind it: a type-only import, or a JS side-effect import, namespace import or `export … from`
 //! re-export (a `module_only` import, which joins no export), is flagged as such. A Python `from`
 //! import whose name binds no export of the package it names (`from . import views`) names a
@@ -354,7 +354,7 @@ fn indexed_submodule(
 ///
 /// `importers` holds the facts of the files being (re)stitched; a file reached only as a re-export
 /// hop is loaded from its blob on demand. Each importer's language (from the primary index)
-/// selects a [`SpecifierResolver`]; importers in a language with no compiled-in resolver are
+/// selects a `SpecifierResolver`; importers in a language with no compiled-in resolver are
 /// skipped. Resolvers are built once per language and cached for the duration of the stitch.
 pub fn stitch_cross_file_edges(
     root: &Path,
@@ -492,7 +492,7 @@ pub fn stitch_cross_file_edges(
     committed
 }
 
-/// Collects one importer's [`FileEdges`] while its imports resolve. Shared with the file-level
+/// Collects one importer's `FileEdges` while its imports resolve. Shared with the file-level
 /// module stitch ([`crate::intel::module_resolver`]), whose resolvers classify a miss themselves.
 #[derive(Default)]
 pub struct FileEdgesBuilder {
