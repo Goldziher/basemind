@@ -251,7 +251,7 @@ rmp-serde = "1"
 # ~keep Internal components of ruff with no stable API: pinned exactly, used only in `resolver_python_ty.rs`.
 ruff_db = { version = "=0.0.23", default-features = false, optional = true }
 ruff_python_ast = { version = "=0.0.23", default-features = false, optional = true }
-salsa = { version = "0.28.6", default-features = false, features = ["macros"], optional = true }
+salsa = { version = "0.28.7", default-features = false, features = ["macros"], optional = true }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
