@@ -170,6 +170,26 @@ pub struct StatusResponse {
     /// many run and how many wait. Absent when no server answered (an in-process engine call).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<AdmissionStatus>,
+    /// The decoded-outline cache behind this workspace's read stack: its resident bytes against its
+    /// budget, and how much of it is this stack's own. Absent while the read stack is still booting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline_cache: Option<OutlineCacheStatus>,
+}
+
+/// The outline cache a read stack reads through. When `shared`, the bytes are one daemon-wide pool
+/// that every worktree of the host charges together, not this stack's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct OutlineCacheStatus {
+    /// Whether several read stacks share this cache.
+    pub shared: bool,
+    /// Bytes of decoded outlines resident in the cache, shared or not.
+    pub resident_bytes: u64,
+    /// The cache's byte ceiling; `0` means unbounded.
+    pub budget_bytes: u64,
+    /// Decoded outlines resident in the cache.
+    pub outlines: usize,
+    /// Files this stack's own index view covers: the part of the stack's footprint that is not shared.
+    pub stack_files: usize,
 }
 
 /// How the MCP server admits its expensive calls: `heavy` (`index_rescan`, `code_search`,
