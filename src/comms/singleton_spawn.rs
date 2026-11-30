@@ -127,6 +127,11 @@ const INHERITED_IDENTITY_VARS: [&str; 5] = [
 /// with.
 const INHERITED_CWD_VARS: [&str; 2] = ["PWD", "OLDPWD"];
 
+/// The W3C trace context of the process that started the daemon. The daemon is long-lived and
+/// serves every session, so it must not be parented on whichever command happened to start it: each
+/// request carries its own trace context instead.
+const INHERITED_TRACE_VARS: [&str; 2] = ["TRACEPARENT", "TRACESTATE"];
+
 /// Grants that widen what the daemon does for every session on the machine: admit any root, extra
 /// roots or dependency roots, follow symlinks, index credential files, open the HTTP transport and
 /// where it binds. A
@@ -221,7 +226,11 @@ fn daemon_command(exe: &Path, paths: &CommsPaths, grants: Grants) -> std::proces
     }
     // Targeted removals, never `env_clear`: the daemon needs PATH, HOME, the XDG dirs, the proxy
     // variables and the model configuration to function at all.
-    for key in INHERITED_IDENTITY_VARS.iter().chain(INHERITED_CWD_VARS.iter()) {
+    for key in INHERITED_IDENTITY_VARS
+        .iter()
+        .chain(INHERITED_CWD_VARS.iter())
+        .chain(INHERITED_TRACE_VARS.iter())
+    {
         command.env_remove(key);
     }
     if grants == Grants::Withheld {
@@ -488,7 +497,11 @@ mod tests {
             .filter(|(_, value)| value.is_none())
             .map(|(key, _)| key)
             .collect();
-        for key in INHERITED_IDENTITY_VARS.iter().chain(INHERITED_CWD_VARS.iter()) {
+        for key in INHERITED_IDENTITY_VARS
+            .iter()
+            .chain(INHERITED_CWD_VARS.iter())
+            .chain(INHERITED_TRACE_VARS.iter())
+        {
             assert!(
                 removed.contains(&std::ffi::OsStr::new(key)),
                 "{key} must not reach the daemon; removed: {removed:?}"
@@ -507,9 +520,33 @@ mod tests {
         );
         assert_eq!(
             removed.len(),
-            INHERITED_IDENTITY_VARS.len() + INHERITED_CWD_VARS.len() + INHERITED_GRANT_VARS.len(),
+            INHERITED_IDENTITY_VARS.len()
+                + INHERITED_CWD_VARS.len()
+                + INHERITED_TRACE_VARS.len()
+                + INHERITED_GRANT_VARS.len(),
             "nothing the daemon needs (PATH, HOME, XDG, proxy, model vars) may be swept up: {removed:?}"
         );
+    }
+
+    /// The daemon never inherits the starter's trace context, with or without grants.
+    #[test]
+    fn the_daemon_is_started_without_the_trace_context() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for grants in [Grants::Withheld, Grants::Passed] {
+            let command = daemon_command(
+                std::path::Path::new("/usr/local/bin/basemind"),
+                &paths_at(dir.path()),
+                grants,
+            );
+            for key in ["TRACEPARENT", "TRACESTATE"] {
+                assert!(
+                    command
+                        .get_envs()
+                        .any(|(name, value)| name == std::ffi::OsStr::new(key) && value.is_none()),
+                    "{key} must be removed from the daemon's environment"
+                );
+            }
+        }
     }
 
     /// The daemon gets the spawner's installed data home, whatever the inherited variable says.

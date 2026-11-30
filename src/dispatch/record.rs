@@ -1,7 +1,7 @@
 //! Telemetry-row recording for tool calls: the `record_call_to` hook the engine adapter runs
 //! around every verb-tool call.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::engine::savings;
 use crate::engine::telemetry::Telemetry;
+use crate::metrics::{self, Outcome};
 
 /// The response text of a tool result, so telemetry can route it through the real tokenizer; the
 /// byte length is recovered as `.len()` for the rows that report raw response bytes. Image /
@@ -39,10 +40,52 @@ fn result_text(result: &CallToolResult) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Record one tool-call row to `.basemind/telemetry.jsonl`, costed against `corpus` bytes. Best-effort:
-/// errors are logged via `tracing::warn!` and swallowed so a misbehaving telemetry write can never
-/// break a tool response. Only successful calls produce rows — error responses don't carry a
-/// meaningful "saved" number.
+/// How one tool call ended, for the metrics facade: recorded for every call, failures included,
+/// unlike the telemetry row.
+struct CallOutcome {
+    tool: &'static str,
+    elapsed: Duration,
+    outcome: Outcome,
+    response_bytes: u64,
+}
+
+impl CallOutcome {
+    fn of(tool: &'static str, elapsed: Duration, result: &Result<CallToolResult, McpError>) -> Self {
+        let (outcome, response_bytes) = match result {
+            Ok(r) => {
+                let outcome = if r.is_error == Some(true) {
+                    Outcome::ToolError
+                } else {
+                    Outcome::Ok
+                };
+                (outcome, result_text(r).len() as u64)
+            }
+            Err(_) => (Outcome::Error, 0),
+        };
+        Self {
+            tool,
+            elapsed,
+            outcome,
+            response_bytes,
+        }
+    }
+
+    fn emit(&self) {
+        tracing::debug!(
+            tool = self.tool,
+            outcome = self.outcome.as_str(),
+            response_bytes = self.response_bytes,
+            "tool call finished"
+        );
+        metrics::record_tool_call(self.tool, self.outcome, self.elapsed);
+    }
+}
+
+/// Record one tool-call row to `.basemind/telemetry.jsonl`, costed against `corpus` bytes, and report
+/// the call's outcome to [`metrics`]. The row is best-effort: errors are logged via `tracing::warn!`
+/// and swallowed so a misbehaving telemetry write can never break a tool response. Only successful
+/// calls produce rows — error responses don't carry a meaningful "saved" number — while every call
+/// reaches the metrics.
 pub(crate) fn record_call_to(
     telemetry: &Telemetry,
     corpus: u64,
@@ -51,8 +94,10 @@ pub(crate) fn record_call_to(
     started: Instant,
     result: &Result<CallToolResult, McpError>,
 ) {
+    let elapsed = started.elapsed();
+    CallOutcome::of(tool, elapsed, result).emit();
     let Ok(r) = result else { return };
-    let elapsed_us: u64 = started.elapsed().as_micros().try_into().unwrap_or(u64::MAX);
+    let elapsed_us: u64 = elapsed.as_micros().try_into().unwrap_or(u64::MAX);
     let resp_text = result_text(r);
     let resp_bytes = resp_text.len() as u64;
     let savings = if r.is_error == Some(true) {
@@ -62,3 +107,7 @@ pub(crate) fn record_call_to(
     };
     telemetry.record(tool, params, resp_bytes, elapsed_us, &savings);
 }
+
+#[cfg(test)]
+#[path = "record_tests.rs"]
+mod tests;

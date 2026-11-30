@@ -61,7 +61,7 @@ fn scripted_broker(delays: Vec<std::time::Duration>) -> (CommsPaths, tokio::task
                     proto_ver: PROTO_VER,
                     daemon_version: "test".to_string(),
                 }),
-                CommsRequest::Call { id, request } => {
+                CommsRequest::Call { id, request, .. } => {
                     if let Some(d) = delays.get(served) {
                         tokio::time::sleep(*d).await;
                     }

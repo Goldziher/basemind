@@ -47,6 +47,7 @@ impl ScanOutput {
         embeddings: Option<EmbeddingsHandOff>,
         history: Option<HistoryHandOff>,
     ) -> Result<()> {
+        record_scan_metrics(report);
         if self.json {
             let mut value = basemind::cli::rescan::scan_json(report, started.elapsed(), root)?;
             insert_embeddings(&mut value, embeddings);
@@ -81,6 +82,20 @@ impl ScanOutput {
         render_embeddings(out, embeddings, self.verbosity);
         Ok(())
     }
+}
+
+/// Report a finished scan's phase times and file counts to the metrics facade.
+fn record_scan_metrics(report: &basemind::scanner::ScanReport) {
+    for peak in &report.phase_peaks {
+        basemind::metrics::record_scan_phase(peak.phase, std::time::Duration::from_millis(peak.millis));
+    }
+    let stats = &report.stats;
+    basemind::metrics::record_scan_counts(
+        stats.scanned,
+        stats.skipped_unchanged,
+        stats.updated,
+        stats.read_failed + stats.extract_failed,
+    );
 }
 
 /// What a working-tree scan left owed for the embedding pass, and where it was handed.

@@ -166,6 +166,10 @@ pub enum CommsRequest {
     Call {
         /// Client-chosen id, unique per link and echoed in the reply.
         id: u64,
+        /// The W3C `traceparent` of the span the client sent the request under, so the daemon's
+        /// work joins that trace. Absent when the client has no trace; an older daemon ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        traceparent: Option<String>,
         /// The wrapped request.
         request: Box<CommsRequest>,
     },
@@ -464,6 +468,59 @@ mod tests {
         for req in requests {
             assert_eq!(round_trip(&req), req);
         }
+    }
+
+    fn call(traceparent: Option<&str>) -> CommsRequest {
+        CommsRequest::Call {
+            id: 7,
+            traceparent: traceparent.map(str::to_string),
+            request: Box::new(CommsRequest::Ping),
+        }
+    }
+
+    const TRACEPARENT: &str = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    #[test]
+    fn a_call_round_trips_with_and_without_a_traceparent() {
+        for req in [call(None), call(Some(TRACEPARENT))] {
+            assert_eq!(round_trip(&req), req);
+            let json = serde_json::to_string(&req).expect("json");
+            assert_eq!(serde_json::from_str::<CommsRequest>(&json).expect("from json"), req);
+        }
+    }
+
+    #[test]
+    fn an_absent_traceparent_is_not_serialized() {
+        let json = serde_json::to_value(call(None)).expect("json");
+        assert!(json["params"].get("traceparent").is_none());
+        let json = serde_json::to_value(call(Some(TRACEPARENT))).expect("json");
+        assert_eq!(json["params"]["traceparent"], TRACEPARENT);
+    }
+
+    /// A client built before trace propagation sends a `Call` without the field.
+    #[test]
+    fn a_call_from_an_older_client_decodes_without_a_traceparent() {
+        let old = serde_json::json!({
+            "method": "call",
+            "params": { "id": 7, "request": { "method": "ping" } }
+        });
+        let bytes = rmp_serde::to_vec_named(&old).expect("encode");
+        assert_eq!(rmp_serde::from_slice::<CommsRequest>(&bytes).expect("decode"), call(None));
+        assert_eq!(serde_json::from_value::<CommsRequest>(old).expect("json"), call(None));
+    }
+
+    /// A daemon built before trace propagation sees the field as an unknown key and ignores it: the
+    /// request types do not deny unknown fields.
+    #[test]
+    fn a_call_shape_without_the_field_ignores_an_added_one() {
+        #[derive(Deserialize, PartialEq, Debug)]
+        struct OldCall {
+            id: u64,
+            request: Box<CommsRequest>,
+        }
+        let params = serde_json::to_value(call(Some(TRACEPARENT))).expect("json")["params"].clone();
+        let old: OldCall = serde_json::from_value(params).expect("an older daemon decodes the call");
+        assert_eq!(old, OldCall { id: 7, request: Box::new(CommsRequest::Ping) });
     }
 
     #[test]

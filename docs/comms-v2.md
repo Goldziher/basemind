@@ -117,6 +117,12 @@ envelope carries the optional sub-name. The daemon builds the caller (actor, rep
 from those; nothing in a request body names the sender. A root whose repository cannot be derived
 makes agent requests fail, naming the root and the reason.
 
+A call's envelope also carries an optional `traceparent`, the W3C trace context of the span the
+client sent it under. The daemon parents the span that serves the call on it, so a tool call and the
+daemon's work share one trace. The field is omitted when the client has no sampled trace, an older
+daemon ignores it and an older client's call decodes without it, so the protocol version does not
+change.
+
 ### Hook-injected `as`
 
 The plugin's `PreToolUse` hook matches the three agent tools and, when the call has no `as`, injects

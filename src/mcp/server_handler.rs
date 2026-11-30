@@ -9,6 +9,7 @@ use rmcp::model::{
     PaginatedRequestParams, ServerCapabilities, ServerConfig,
 };
 use rmcp::tool_handler;
+use tracing::Instrument;
 
 use super::cli_only::CLI_ONLY;
 use super::{BasemindServer, tasks};
@@ -34,38 +35,18 @@ impl BasemindServer {
             other => other,
         })
     }
-}
 
-#[tool_handler(router = self.tool_router.clone())]
-impl ServerHandler for BasemindServer {
-    /// `tools/list`: every tool of the static router, with the SEP-2549 cache hints the generated
-    /// body lacks. The macro detects this hand-written method and skips generating its own.
-    async fn list_tools(
-        &self,
-        _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
-        Ok(
-            rmcp::model::ListToolsResult::with_all_items(self.tool_router.list_all())
-                .with_ttl_ms(LIST_CACHE_TTL_MS)
-                .with_cache_scope(CacheScope::Public),
-        )
-    }
-
-    /// `tools/call`: dispatch through the static router as the macro would, under the call's
-    /// admission (see `super::admission::holding`).
-    ///
-    /// SEP-2663 Tasks: a call that can run long (`tasks::SLOW_CALLS`), made by a client that
-    /// declared the tasks extension, is answered inline when it finishes within
-    /// `tasks::TASK_THRESHOLD` and with a pollable task handle only when it is still running
-    /// after it. Every other case takes the normal path.
-    async fn call_tool(
+    /// The body of `tools/call`, run inside the span [`ServerHandler::call_tool`] opens for the call.
+    async fn call_tool_in(
         &self,
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         let work_class = super::admission::WorkClass::of(&request.name, request.arguments.as_ref());
-        let admission = match self.heavy_admission.admit(work_class).await {
+        let admission_started = std::time::Instant::now();
+        let admitted = self.heavy_admission.admit(work_class).await;
+        crate::metrics::record_admission_wait(admission_started.elapsed());
+        let admission = match admitted {
             Ok(admission) => admission,
             Err(busy) if self.cli => return Err(busy.into_cli_error()),
             Err(busy) => return Ok(rmcp::model::CallToolResponse::Complete(busy.into_tool_result())),
@@ -102,6 +83,81 @@ impl ServerHandler for BasemindServer {
             };
         }
         super::admission::holding(std::sync::Arc::new(admission), self.route(tcc)).await
+    }
+}
+
+/// The W3C `traceparent` a request carries in its `_meta`: the params' own map first, then the one
+/// the transport lifted into the request context. `None` when neither holds one.
+fn traceparent_of<'a>(
+    params: Option<&'a rmcp::model::RequestMetaObject>,
+    context: &'a rmcp::model::RequestMetaObject,
+) -> Option<&'a str> {
+    params
+        .and_then(|meta| meta.get_traceparent())
+        .or_else(|| context.get_traceparent())
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+
+    fn meta(traceparent: Option<&str>) -> rmcp::model::RequestMetaObject {
+        let mut meta = rmcp::model::RequestMetaObject::new();
+        if let Some(traceparent) = traceparent {
+            meta.set_traceparent(traceparent);
+        }
+        meta
+    }
+
+    #[test]
+    fn the_traceparent_comes_from_the_params_then_the_context() {
+        let params = meta(Some("params-value"));
+        let context = meta(Some("context-value"));
+        assert_eq!(traceparent_of(Some(&params), &context), Some("params-value"));
+        assert_eq!(traceparent_of(None, &context), Some("context-value"));
+        assert_eq!(traceparent_of(Some(&meta(None)), &context), Some("context-value"));
+    }
+
+    #[test]
+    fn no_traceparent_is_none() {
+        assert_eq!(traceparent_of(None, &meta(None)), None);
+        assert_eq!(traceparent_of(Some(&meta(None)), &meta(None)), None);
+    }
+}
+
+#[tool_handler(router = self.tool_router.clone())]
+impl ServerHandler for BasemindServer {
+    /// `tools/list`: every tool of the static router, with the SEP-2549 cache hints the generated
+    /// body lacks. The macro detects this hand-written method and skips generating its own.
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        Ok(
+            rmcp::model::ListToolsResult::with_all_items(self.tool_router.list_all())
+                .with_ttl_ms(LIST_CACHE_TTL_MS)
+                .with_cache_scope(CacheScope::Public),
+        )
+    }
+
+    /// `tools/call`: dispatch through the static router as the macro would, under the call's
+    /// admission (see `super::admission::holding`).
+    ///
+    /// SEP-2663 Tasks: a call that can run long (`tasks::SLOW_CALLS`), made by a client that
+    /// declared the tasks extension, is answered inline when it finishes within
+    /// `tasks::TASK_THRESHOLD` and with a pollable task handle only when it is still running
+    /// after it. Every other case takes the normal path.
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let span = crate::spans::op(&request.name);
+        if let Some(traceparent) = traceparent_of(request.meta.as_ref(), &context.meta) {
+            crate::trace_context::set_parent(&span, traceparent);
+        }
+        self.call_tool_in(request, context).instrument(span).await
     }
 
     /// SEP-2663 `tasks/get`: report the current state of a spawned task. Thin delegation to the
