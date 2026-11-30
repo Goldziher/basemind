@@ -8,14 +8,14 @@ use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::files::SizedFile;
 use crate::engine::types::index::{
-    IndexRescanParams, IndexStatusParams, LargeFiles, RescanResponse, StatusResponse, WatchStatus,
+    IndexRescanParams, IndexStatusParams, LargeFiles, RescanResponse, ScanPhase, StatusResponse, WatchStatus,
 };
 use crate::engine::workspace::Workspace;
-use crate::scanner::{EmbedMode, ScanStats};
+use crate::scanner::{EmbedMode, ScanReport, ScanStats};
 
 /// The counts a [`RescanResponse`] reports, from a scan into the workspace's own store or one a
 /// writer in another process ran for it (which reports no per-file skip breakdown, so those read 0).
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub struct RescanStats {
     pub scanned: usize,
     pub updated: usize,
@@ -27,6 +27,8 @@ pub struct RescanStats {
     pub skipped_unchanged: usize,
     pub skipped_no_lang: usize,
     pub extract_failed: usize,
+    /// Per-phase wall time and peak memory; empty when the scan ran elsewhere and did not report them.
+    pub phases: Vec<ScanPhase>,
 }
 
 impl From<&ScanStats> for RescanStats {
@@ -42,6 +44,16 @@ impl From<&ScanStats> for RescanStats {
             skipped_unchanged: stats.skipped_unchanged,
             skipped_no_lang: stats.skipped_no_lang,
             extract_failed: stats.extract_failed,
+            phases: Vec::new(),
+        }
+    }
+}
+
+impl From<&ScanReport> for RescanStats {
+    fn from(report: &ScanReport) -> Self {
+        Self {
+            phases: report.phase_peaks.iter().map(ScanPhase::from).collect(),
+            ..Self::from(&report.stats)
         }
     }
 }
@@ -63,6 +75,7 @@ impl RescanResponse {
             extract_failed: stats.extract_failed,
             elapsed_ms,
             root,
+            phases: stats.phases,
         }
     }
 }
@@ -285,7 +298,7 @@ impl Workspace {
     /// pass, with the named targets' blobs validated.
     pub fn rescan_own_store(&self, scoped_paths: Option<Vec<PathBuf>>) -> Result<RescanStats, EngineError> {
         let report = self.rescan(scoped_paths, EmbedMode::Inline, true)?;
-        Ok(RescanStats::from(&report.stats))
+        Ok(RescanStats::from(&report))
     }
 
     /// Where basemind keeps this workspace's index, views and caches.

@@ -48,13 +48,13 @@ impl ScanOutput {
         history: Option<HistoryHandOff>,
     ) -> Result<()> {
         if self.json {
-            let mut value = basemind::cli::rescan::scan_json(&report.stats, started.elapsed(), root)?;
+            let mut value = basemind::cli::rescan::scan_json(report, started.elapsed(), root)?;
             insert_embeddings(&mut value, embeddings);
             insert_history(&mut value, history);
             return basemind::cli::render::render_json(&value, &mut std::io::stdout().lock());
         }
         render::render_summary(out, &report.stats, self.verbosity);
-        render::render_phase_peaks(out, &report.phase_peaks, self.verbosity);
+        render::render_phase_timings(out, &report.phase_peaks, self.verbosity);
         render_embeddings(out, embeddings, self.verbosity);
         render_history(out, history, self.verbosity);
         Ok(())

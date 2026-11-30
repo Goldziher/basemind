@@ -27,9 +27,9 @@ pub fn resolve_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>> {
 }
 
 /// The `--json` answer of a `basemind scan` or `basemind rescan` of `root` this process ran: the
-/// `index_rescan` response for `stats`, taking `elapsed`.
-pub fn scan_json(stats: &crate::scanner::ScanStats, elapsed: Duration, root: &Path) -> Result<serde_json::Value> {
-    response_json(RescanStats::from(stats), elapsed.as_millis(), root)
+/// `index_rescan` response for `report`, taking `elapsed`.
+pub fn scan_json(report: &crate::scanner::ScanReport, elapsed: Duration, root: &Path) -> Result<serde_json::Value> {
+    response_json(RescanStats::from(report), elapsed.as_millis(), root)
 }
 
 /// The `--json` answer of a `basemind scan` or `basemind rescan` of `root` the daemon ran: the
@@ -117,7 +117,11 @@ mod tests {
             docs_indexed: 5,
             ..crate::scanner::ScanStats::default()
         };
-        let value = scan_json(&stats, Duration::from_millis(42), Path::new("/repo")).expect("json");
+        let report = crate::scanner::ScanReport {
+            stats,
+            ..crate::scanner::ScanReport::default()
+        };
+        let value = scan_json(&report, Duration::from_millis(42), Path::new("/repo")).expect("json");
         assert_eq!(
             value,
             serde_json::json!({
@@ -134,6 +138,23 @@ mod tests {
                 "elapsed_ms": 42,
                 "root": "/repo",
             })
+        );
+    }
+
+    #[test]
+    fn the_scan_response_lists_each_phase_with_its_time_and_peak() {
+        let report = crate::scanner::ScanReport {
+            phase_peaks: vec![crate::scan_phase_peaks::PhasePeak {
+                phase: "extract",
+                peak_bytes: 2048,
+                millis: 17,
+            }],
+            ..crate::scanner::ScanReport::default()
+        };
+        let value = scan_json(&report, Duration::from_millis(42), Path::new("/repo")).expect("json");
+        assert_eq!(
+            value["phases"],
+            serde_json::json!([{"phase": "extract", "millis": 17, "peak_bytes": 2048}])
         );
     }
 

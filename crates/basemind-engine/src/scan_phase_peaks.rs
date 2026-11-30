@@ -10,7 +10,8 @@
 //! boundary, so a transient shorter than the sampling interval can still be missed.
 //!
 //! Each phase also carries the wall time spent in it, so a slow scan names its slow phase the same
-//! way a large one names its large phase.
+//! way a large one names its large phase. A phase gets a row from its time alone, so a platform with
+//! no memory reading still reports where the scan spent its time (with a peak of 0).
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -20,7 +21,7 @@ use std::time::Instant;
 pub struct PhasePeak {
     /// One of the `PHASE_*` names in [`crate::scan_evidence`].
     pub phase: &'static str,
-    /// Highest footprint sampled during the phase, in bytes.
+    /// Highest footprint sampled during the phase, in bytes; 0 when no reading was available.
     pub peak_bytes: u64,
     /// Wall time spent in the phase so far, in milliseconds.
     pub millis: u64,
@@ -55,10 +56,8 @@ impl Inner {
         let spent = u64::try_from(now.duration_since(self.entered).as_millis()).unwrap_or(u64::MAX);
         self.entered = now;
         let phase = self.current;
-        // Only a phase that has a footprint reading is reported, so time alone never adds a row. ~keep
-        if let Some(peak) = self.peaks.iter_mut().find(|p| p.phase == phase) {
-            peak.millis = peak.millis.saturating_add(spent);
-        }
+        let peak = self.peak_mut(phase);
+        peak.millis = peak.millis.saturating_add(spent);
     }
 }
 
@@ -155,6 +154,20 @@ mod tests {
             snap.iter().find(|p| p.phase == "flush").map(|p| p.peak_bytes),
             Some(u64::MAX)
         );
+    }
+
+    #[test]
+    fn a_phase_with_no_memory_reading_still_gets_a_timing_row() {
+        let peaks = PhasePeaks::default();
+        {
+            let mut inner = peaks.lock();
+            inner.current = "extract";
+            inner.entered = Instant::now() - std::time::Duration::from_millis(50);
+        }
+        let snap = peaks.snapshot();
+        let row = snap.iter().find(|p| p.phase == "extract").expect("a timing row");
+        assert_eq!(row.peak_bytes, 0);
+        assert!(row.millis >= 50, "got {}", row.millis);
     }
 
     #[test]

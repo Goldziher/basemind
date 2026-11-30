@@ -271,6 +271,27 @@ pub struct QueuedScan {
     pub whole_tree: bool,
 }
 
+/// Wall time and peak memory of one scan phase.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScanPhase {
+    /// Phase name: `candidates`, `extract`, `purge`, `flush`, `resolve` or `lanes`.
+    pub phase: String,
+    /// Wall time spent in the phase, in milliseconds.
+    pub millis: u64,
+    /// Highest process footprint sampled during the phase, in bytes; 0 when the platform gave no reading.
+    pub peak_bytes: u64,
+}
+
+impl From<&crate::scan_phase_peaks::PhasePeak> for ScanPhase {
+    fn from(peak: &crate::scan_phase_peaks::PhasePeak) -> Self {
+        Self {
+            phase: peak.phase.to_owned(),
+            millis: peak.millis,
+            peak_bytes: peak.peak_bytes,
+        }
+    }
+}
+
 /// Response of `index_rescan`.
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct RescanResponse {
@@ -299,4 +320,8 @@ pub struct RescanResponse {
     pub extract_failed: usize,
     pub elapsed_ms: u128,
     pub root: String,
+    /// Wall time and peak memory per scan phase, in the order the phases ran. Absent when the scan
+    /// ran in another process that did not report them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phases: Vec<ScanPhase>,
 }
