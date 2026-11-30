@@ -155,13 +155,16 @@ pub fn engine_releases() -> usize {
 /// and no embedding is still running: a one-shot scan frees the model it loaded, while a daemon
 /// serving searches keeps it across passes. Anything left resident is released once the engine has
 /// been idle for [`residency::IDLE_RELEASE_AFTER`].
+///
+/// Carries an `embed_pass` span (see [`crate::spans`]) that closes with the guard; it is never
+/// entered, so the guard may move between threads.
 #[must_use = "the engines are released when this guard drops"]
-pub struct EmbedPass(());
+pub struct EmbedPass(tracing::Span);
 
 /// Register the start of an embedding pass; see [`EmbedPass`].
 pub fn begin_embed_pass() -> EmbedPass {
     residency::state().begin_pass();
-    EmbedPass(())
+    EmbedPass(crate::spans::embed_pass())
 }
 
 impl Drop for EmbedPass {

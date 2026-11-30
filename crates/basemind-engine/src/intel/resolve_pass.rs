@@ -295,9 +295,12 @@ fn resolve_in_chunks(
 /// write distinct paths and `write_bytes_atomic` makes duplicate-content writes idempotent. Only
 /// the small [`FileResolvedRefs`] is retained per file; source bytes are dropped immediately.
 fn compute_facts(root: &Path, store: &Store, files: &[FileSnapshot], precise: bool) -> Vec<(String, FileResolvedRefs)> {
+    let parent = tracing::Span::current();
     files
         .par_iter()
-        .filter_map(|snapshot| {
+        .map_init(
+            || parent.clone().entered(),
+            |_in_scan, snapshot| {
             let rel_str = snapshot.rel.as_str();
             let refs = match store.read_resolved_by_hex(&snapshot.hash_hex) {
                 Ok(Some(cached)) => cached,
@@ -325,7 +328,9 @@ fn compute_facts(root: &Path, store: &Store, files: &[FileSnapshot], precise: bo
                 }
             };
             Some((rel_str.to_string(), refs))
-        })
+            },
+        )
+        .flatten()
         .collect()
 }
 

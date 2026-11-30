@@ -44,6 +44,7 @@ pages!(
     "data",
     "exit-codes",
     "environment",
+    "tracing",
     "troubleshooting",
 );
 

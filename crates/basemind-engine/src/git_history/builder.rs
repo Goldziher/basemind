@@ -61,6 +61,7 @@ pub fn sync_with(
     basemind_dir: &Path,
     control: &dyn BuildControl,
 ) -> Result<RebuildOutcome, GitHistoryError> {
+    let _span = crate::spans::git_history_build().entered();
     let _building = index
         .local()
         .build_lock
@@ -72,7 +73,7 @@ pub fn sync_with(
     // Under thread exhaustion the pool cannot be built; degrade to the caller's thread (slower, and on
     // rayon's global pool) rather than panicking.
     let outcome = match history_pool() {
-        Some(pool) => pool.install(|| sync_inner(index, repo, control)),
+        Some(pool) => pool.install(crate::spans::carry(|| sync_inner(index, repo, control))),
         None => sync_inner(index, repo, control),
     };
     if outcome.is_ok() {

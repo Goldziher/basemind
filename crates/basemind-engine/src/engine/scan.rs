@@ -133,6 +133,7 @@ impl Workspace {
     /// then pays whatever the batches could not reach (a dependency's documentation, an extra root,
     /// a document added since) and settles the progress record.
     pub fn resume_embedding(&self) -> Result<ScanReport, EngineError> {
+        let _span = crate::spans::embed_pass().entered();
         #[cfg(feature = "documents")]
         self.embed_owed_documents(RESUME_BATCH_DOCUMENTS, &mut |_| {})?;
         self.rescan(None, EmbedMode::Inline, false)

@@ -103,7 +103,7 @@ pub(crate) fn run_candidates(
         0 => pool.current_num_threads(),
         n => n.min(pool.current_num_threads()),
     };
-    pool.install(|| {
+    pool.install(crate::spans::carry(|| {
         claim_each(
             candidates,
             workers,
@@ -141,7 +141,7 @@ pub(crate) fn run_candidates(
         .into_iter()
         .flat_map(WorkerIndexBatch::finish)
         .collect()
-    })
+    }))
 }
 
 /// Run `step` over `items` with at most `workers` jobs on the current rayon pool. Each job owns one
@@ -169,10 +169,13 @@ where
     }
     let next = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
+    let parent = tracing::Span::current();
     (0..workers.clamp(1, items.len()))
         .into_par_iter()
         .with_max_len(1)
         .map(|_| {
+            // One entry per job, not per item: a rayon worker starts with no tracing context. ~keep
+            let _in_scan = parent.enter();
             let mut acc = init();
             while !stopped.load(Ordering::Relaxed) {
                 let Some(item) = items.get(next.fetch_add(1, Ordering::Relaxed)) else {

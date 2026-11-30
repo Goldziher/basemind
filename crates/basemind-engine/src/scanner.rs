@@ -492,6 +492,8 @@ pub fn scan_with_observer(
 ) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
+    let _scan_span = crate::spans::scan(root, &store.view).entered();
+    let mut phase_span = crate::spans::PhaseSpan::default();
     // Held for the whole pass and dropped on every exit — the two cancellation returns, the `?` on ~keep
     // a walk that hit the candidate ceiling, an unwinding panic. That is what makes a surviving ~keep
     // record mean "this process never ran a destructor", i.e. a hard kill (issue #62). Only the ~keep
@@ -512,13 +514,19 @@ pub fn scan_with_observer(
     filters.reflush_embeds = policy.as_ref().is_some_and(|p| p.reflush);
     filters.verify_blobs = crate::scan_evidence::blobs_need_verifying(&store.basemind_dir);
     filters.vector_rows_unsure = filters.verify_blobs;
-    advance(&mut breadcrumb, &phase_peaks, PHASE_CANDIDATES, None);
+    advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
     let (candidates, listed) = (walked.keys, walked.listed);
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
     crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates)?;
     store.reap_legacy_index()?;
-    advance(&mut breadcrumb, &phase_peaks, PHASE_EXTRACT, Some(candidates.len()));
+    advance(
+        &mut breadcrumb,
+        &mut phase_span,
+        &phase_peaks,
+        PHASE_EXTRACT,
+        Some(candidates.len()),
+    );
 
     let scope = derive_scope(root, &source);
     let mut report = ScanReport::default();
@@ -571,7 +579,7 @@ pub fn scan_with_observer(
         return Ok(report);
     }
 
-    advance(&mut breadcrumb, &phase_peaks, PHASE_PURGE, None);
+    advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_PURGE, None);
     // The walk saw every list-only file of a whole working-tree pass, so its set replaces the
     // recorded one: a deleted or newly indexed file leaves it. A staged or revision pass has no
     // stat to record and leaves the working view's set alone.
@@ -650,7 +658,7 @@ pub fn scan_with_observer(
         }
     }
 
-    advance(&mut breadcrumb, &phase_peaks, PHASE_FLUSH, None);
+    advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_FLUSH, None);
     // A whole pass re-indexed every file: the rebuild the emptied file map asked for is done. ~keep
     store.index.rebuild_done();
     store.index_rebuild_needed = false;
@@ -686,20 +694,20 @@ pub fn scan_with_observer(
     }
 
     if matches!(source, ScanSource::WorkingTree) {
-        advance(&mut breadcrumb, &phase_peaks, PHASE_RESOLVE, None);
+        advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
         let pool = scanner_pool(config.resources.scan_threads)?;
         run_optional_lane(LANE_RESOLVE, || {
-            resolved = pool.install(|| {
+            resolved = pool.install(crate::spans::carry(|| {
                 crate::intel::resolve_pass::resolve_pass(root, store, precise, config.resources.max_footprint_mb)
-            });
+            }));
         });
         finish_resolve(store, resolved)?;
     }
 
-    advance(&mut breadcrumb, &phase_peaks, PHASE_LANES, None);
+    advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);
     flush_vector_lanes(store, config, &filters, &scope, doc_batches, code_batches, REQUEUE_ALL)?;
     run_optional_lane(LANE_CODE_REMOVALS, || {
         flush_code_removals_if_any(store, config, &filters, &stale);
@@ -800,15 +808,17 @@ fn settle_cancelled_embed_progress(
     }
 }
 
-/// Move the pass's breadcrumb (and the per-phase memory tally) to `phase`, if one could be written at all. Folding the `Option` in
+/// Move the pass's breadcrumb, phase span and per-phase memory tally to `phase`, if one could be written at all. Folding the `Option` in
 /// here keeps every phase boundary a single line and keeps "no breadcrumb" from being a condition
 /// the scan branches on: evidence is never a precondition for the work.
 fn advance(
     breadcrumb: &mut Option<ScanBreadcrumb>,
+    span: &mut crate::spans::PhaseSpan,
     peaks: &crate::scan_phase_peaks::PhasePeaks,
     phase: &'static str,
     candidates: Option<usize>,
 ) {
+    span.enter(phase);
     peaks.enter(phase);
     if let Some(crumb) = breadcrumb.as_mut() {
         crumb.advance(phase, candidates);
