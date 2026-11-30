@@ -1,0 +1,158 @@
+//! The persisted per-file resolution cache: which resolution output may be reused, and under what key.
+//!
+//! ## What is cached, and why that part is safe
+//!
+//! [`resolve_file`](crate::intel::resolve::resolve_file) is a pure function of one file: its bytes,
+//! its language, the `precise_resolution` switch, and (JS/TS only) the dialect its extension picks.
+//! It reads no other file. Its output ([`FileResolvedRefs`]: intra-file edges from the stack-graph /
+//! oxc / `locals` engines plus the file's own import, export and re-export lists) is therefore
+//! cached in the file's `.rref` blob, keyed by
+//!
+//! | key part | where it lives |
+//! |---|---|
+//! | content hash | the blob's file name |
+//! | language | `FileResolvedRefs::language` |
+//! | `precise` switch | `FileResolvedRefs::precise` |
+//! | JS/TS dialect | `FileResolvedRefs::dialect` |
+//! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
+//!
+//! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
+//! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
+//! recomputes and rewrites it. A file that yields no facts is cached too, as an empty blob, so the
+//! files that resolve to nothing (or that the engines cannot parse) are not re-analysed on every scan.
+//!
+//! ## What is deliberately not cached here
+//!
+//! Everything that depends on other files: the cross-file join (an importer's `ImportEdge` to the
+//! export it binds to), the module-edge stitch, workspace roots, `tsconfig.json` / `package.json` /
+//! `Cargo.toml` lookups and the facts catalogue's re-export hops. Those inputs change without the
+//! importer's bytes changing, so the pass recomputes the join on every scan (and the incremental
+//! pass re-stitches the importers of changed paths, see `resolve_pass`). They run over the cached
+//! facts, which is cheap next to building a stack graph.
+//!
+//! One result is time-dependent: the stack-graph engine abandons a file that exceeds its wall-clock
+//! budget and the pass falls back to `locals` facts. That fallback is cached like any other result;
+//! bump [`RESOLVER_VERSION`](crate::intel::model::RESOLVE_EPOCH) to recompute such files.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::intel::model::{FileResolvedRefs, RESOLVE_EPOCH};
+use crate::lang::LangId;
+use crate::store::Store;
+
+/// The resolver version half of the cache key: bump [`RESOLVE_EPOCH`] when an engine change (oxc,
+/// the vendored `.tsg` rules, a `locals` query, the import/export queries) alters what an unchanged
+/// file resolves to. Every blob stamped with an older version then misses.
+pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
+
+/// What one lookup found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// A blob with the requested key was read; the engines did not run.
+    Hit,
+    /// No usable blob: the engines ran (or the file could not be read) and the result was stored.
+    Miss,
+}
+
+/// The identity of one file's cacheable resolution output.
+#[derive(Clone, Debug)]
+pub(crate) struct CacheKey<'a> {
+    pub hash_hex: &'a str,
+    pub lang: LangId,
+    pub precise: bool,
+    /// Lower-cased extension for JS/TS (which picks module/script and JSX parsing), empty otherwise.
+    pub dialect: String,
+    pub version: u16,
+}
+
+impl<'a> CacheKey<'a> {
+    /// The key of the file with content hash `hash_hex`, language `lang` and extension `ext`,
+    /// under the current [`RESOLVER_VERSION`].
+    pub(crate) fn new(hash_hex: &'a str, lang: LangId, precise: bool, ext: Option<&str>) -> Self {
+        let dialect = match lang {
+            "javascript" | "typescript" | "tsx" => ext.map(str::to_ascii_lowercase).unwrap_or_default(),
+            _ => String::new(),
+        };
+        Self {
+            hash_hex,
+            lang,
+            precise,
+            dialect,
+            version: RESOLVER_VERSION,
+        }
+    }
+
+    /// Whether `refs` was computed under exactly this key.
+    fn accepts(&self, refs: &FileResolvedRefs) -> bool {
+        refs.language == self.lang
+            && refs.precise == self.precise
+            && refs.dialect == self.dialect
+            && refs.resolve_epoch == self.version
+    }
+
+    /// Record this key's stamps on freshly computed facts.
+    pub(crate) fn stamp(&self, refs: &mut FileResolvedRefs) {
+        refs.precise = self.precise;
+        refs.dialect.clone_from(&self.dialect);
+        refs.resolve_epoch = self.version;
+    }
+}
+
+/// `key`'s cached facts, or `None` on any miss: no blob, a different key, or an unreadable blob.
+pub(crate) fn lookup(store: &Store, key: &CacheKey<'_>) -> Option<FileResolvedRefs> {
+    match store.read_resolved_by_hex(key.hash_hex) {
+        Ok(Some(refs)) if key.accepts(&refs) => Some(refs),
+        Ok(_) => None,
+        Err(error) => {
+            tracing::debug!(%error, "resolve cache: unreadable entry, recomputing");
+            None
+        }
+    }
+}
+
+/// The facts for `key`: the cached ones when present, else whatever `compute` yields, stamped with
+/// the key and stored. `compute` is the engine boundary (it reads the source and runs the
+/// resolver); it is not called on a hit. A failed store is logged and costs only a later recompute.
+pub(crate) fn resolve_cached(
+    store: &Store,
+    key: &CacheKey<'_>,
+    compute: impl FnOnce() -> Option<FileResolvedRefs>,
+) -> (Option<FileResolvedRefs>, Outcome) {
+    if let Some(hit) = lookup(store, key) {
+        return (Some(hit), Outcome::Hit);
+    }
+    let Some(mut computed) = compute() else {
+        return (None, Outcome::Miss);
+    };
+    key.stamp(&mut computed);
+    if let Err(error) = store.write_resolved_hex(key.hash_hex, &computed) {
+        tracing::debug!(%error, "resolve cache: could not store the entry");
+    }
+    (Some(computed), Outcome::Miss)
+}
+
+/// Hit and miss counts of one resolve pass, shared by the compute workers.
+#[derive(Default)]
+pub(crate) struct Tally {
+    hits: AtomicUsize,
+    misses: AtomicUsize,
+}
+
+impl Tally {
+    pub(crate) fn record(&self, outcome: Outcome) {
+        let counter = match outcome {
+            Outcome::Hit => &self.hits,
+            Outcome::Miss => &self.misses,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Cache hits and misses recorded so far.
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        (self.hits.load(Ordering::Relaxed), self.misses.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
+#[path = "resolve_cache_tests.rs"]
+mod tests;

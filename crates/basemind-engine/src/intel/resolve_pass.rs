@@ -54,12 +54,14 @@ use crate::config::MaxFootprint;
 use crate::index::IndexDb;
 use crate::index::view::IndexView;
 use crate::intel::model::FileResolvedRefs;
+use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::module_resolver;
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::lang;
 use crate::path::RelPath;
-use crate::scanner_lanes::contain_panic;
+use crate::scanner_lanes::{LANE_RESOLVE_CATALOGUE, LANE_RESOLVE_CHUNK, LANE_RESOLVE_WRITE, contain_panic};
+use crate::spans;
 use crate::store::Store;
 
 /// Files staged into one Fjall write batch before committing. Mirrors the primary scan's
@@ -133,8 +135,7 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut cross_file);
         });
-        let stitched = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &cross_file)
-            & module_resolver::stitch_module_edges(root, store, index_db, &modules);
+        let stitched = stitch_in_span(root, store, index_db, &cross_file, &modules);
         if staged
             && stitched
             && let Err(error) = index_db.set_import_probes_complete(true)
@@ -224,9 +225,23 @@ pub(crate) fn resolve_with_probe_view(
     });
     let complete = changed_complete
         && affected_complete
-        && crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers)
-            & module_resolver::stitch_module_edges(root, store, index_db, &modules);
+        && stitch_in_span(root, store, index_db, &importers, &modules);
     (complete, affected)
+}
+
+/// The cross-file join over `importers` and the module-edge stitch over `modules`, under the
+/// `resolve_catalogue` span: the join loads re-export hops' facts from the catalogue as it goes.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+fn stitch_in_span(
+    root: &Path,
+    store: &Store,
+    index_db: &IndexDb,
+    importers: &ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
+    modules: &[String],
+) -> bool {
+    let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
+    crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, importers)
+        & module_resolver::stitch_module_edges(root, store, index_db, modules)
 }
 
 /// Snapshots of the indexed files among `rels`.
@@ -265,6 +280,7 @@ fn resolve_in_chunks(
     // admits after its max wait to guarantee progress -- so the hard bound on one file's memory
     // remains the per-file budgets in `intel::stackgraph`.
     let gate = FootprintGate::new(footprint);
+    let tally = Tally::default();
     let mut all_committed = true;
     drive_chunks_governed(
         &mut (),
@@ -279,38 +295,50 @@ fn resolve_in_chunks(
             Some(resolve_chunk_cut())
         },
         |(), snapshot| snapshot.size_bytes,
-        |(), chunk| compute_facts(root, store, chunk, precise),
+        |(), chunk| {
+            let _chunk = spans::scan_lane(LANE_RESOLVE_CHUNK).entered();
+            compute_facts(root, store, chunk, precise, &tally)
+        },
         |(), facts| {
+            let _write = spans::scan_lane(LANE_RESOLVE_WRITE).entered();
             all_committed &= stage_facts(index_db, &facts);
             harvest(facts);
         },
     );
+    let (hits, misses) = tally.counts();
+    tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");
     all_committed && index_db.fatal_fault().is_none()
 }
 
-/// Parallel-compute the resolution facts for `files`, respecting the blob cache. Returns the
-/// `(rel, facts)` pairs to stage; files whose language can't be interned or whose bytes can't be
-/// read are dropped (mirrors the original serial pass's `continue`). Blob WRITES for cache-miss
-/// recomputes happen inside this parallel phase — the store is content-addressed, so distinct files
-/// write distinct paths and `write_bytes_atomic` makes duplicate-content writes idempotent. Only
-/// the small [`FileResolvedRefs`] is retained per file; source bytes are dropped immediately.
-fn compute_facts(root: &Path, store: &Store, files: &[FileSnapshot], precise: bool) -> Vec<(String, FileResolvedRefs)> {
+/// Parallel-compute the resolution facts for `files` through the per-file cache
+/// ([`crate::intel::resolve_cache`]). Returns the `(rel, facts)` pairs to stage; files whose
+/// language can't be interned or whose bytes can't be read are dropped (mirrors the original serial
+/// pass's `continue`). Blob WRITES for cache-miss recomputes happen inside this parallel phase — the
+/// store is content-addressed, so distinct files write distinct paths and `write_bytes_atomic`
+/// makes duplicate-content writes idempotent. Only the small [`FileResolvedRefs`] is retained per
+/// file; source bytes are dropped immediately, and an unchanged file's source is never read.
+fn compute_facts(
+    root: &Path,
+    store: &Store,
+    files: &[FileSnapshot],
+    precise: bool,
+    tally: &Tally,
+) -> Vec<(String, FileResolvedRefs)> {
     let parent = tracing::Span::current();
     files
         .par_iter()
         .map_init(
             || parent.clone().entered(),
             |_in_scan, snapshot| {
-            let rel_str = snapshot.rel.as_str();
-            let refs = match store.read_resolved_by_hex(&snapshot.hash_hex) {
-                Ok(Some(cached)) => cached,
-                _ => {
-                    let lang = lang::intern(&snapshot.language)?;
-                    let abs = root.join(rel_str);
+                let rel_str = snapshot.rel.as_str();
+                let lang = lang::intern(&snapshot.language)?;
+                let abs = root.join(rel_str);
+                let ext = abs.extension().and_then(|ext| ext.to_str());
+                let key = CacheKey::new(&snapshot.hash_hex, lang, precise, ext);
+                let (refs, outcome) = resolve_cached(store, &key, || {
                     let bytes = std::fs::read(&abs).ok()?;
-                    let computed = match contain_panic(|| crate::intel::resolve::resolve_file(lang, &abs, &bytes, precise))
-                    {
-                        Ok(computed) => computed,
+                    match contain_panic(|| crate::intel::resolve::resolve_file(lang, &abs, &bytes, precise)) {
+                        Ok(computed) => Some(computed),
                         Err(reason) => {
                             tracing::warn!(
                                 path = rel_str,
@@ -318,16 +346,12 @@ fn compute_facts(root: &Path, store: &Store, files: &[FileSnapshot], precise: bo
                                 reason,
                                 "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
                             );
-                            return None;
+                            None
                         }
-                    };
-                    if !computed.is_empty() {
-                        let _ = store.write_resolved_hex(&snapshot.hash_hex, &computed);
                     }
-                    computed
-                }
-            };
-            Some((rel_str.to_string(), refs))
+                });
+                tally.record(outcome);
+                Some((rel_str.to_string(), refs?))
             },
         )
         .flatten()
