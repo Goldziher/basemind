@@ -47,7 +47,7 @@ where
     };
     let (layer, guard) = tracing_chrome::ChromeLayerBuilder::new()
         .writer(std::io::BufWriter::new(file))
-        .include_args(false)
+        .include_args(true)
         .include_locations(false)
         .build();
     Some((layer.with_filter(tracing_subscriber::filter::filter_fn(admits)), guard))
