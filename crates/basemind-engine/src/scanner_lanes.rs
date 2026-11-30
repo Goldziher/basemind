@@ -72,8 +72,10 @@ fn inject_fault(_lane: &str) {}
 /// Run one optional post-extraction lane, containing any panic it raises.
 ///
 /// The code map is already durable on disk by the time a lane runs, so a lane that dies degrades
-/// only its own tier. The failure is logged at WARN with the lane name and the panic message.
+/// only its own tier. The failure is logged at WARN with the lane name and the panic message. The
+/// lane runs under a `scan_lane` span (see [`crate::spans`]) that closes with it, panic or not.
 pub(crate) fn run_optional_lane(lane: &str, body: impl FnOnce()) {
+    let _in_lane = crate::spans::scan_lane(lane).entered();
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         inject_fault(lane);
         body();

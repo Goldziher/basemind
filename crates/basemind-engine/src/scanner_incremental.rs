@@ -298,7 +298,7 @@ fn scan_paths_inner(
     let precise = config.code_intel.precise_resolution;
     let pool = scanner_pool(config.resources.scan_threads)?;
     run_optional_lane(LANE_RESOLVE, || {
-        pool.install(|| {
+        pool.install(crate::spans::carry(|| {
             crate::intel::resolve_pass::resolve_pass_incremental(
                 root,
                 store,
@@ -310,7 +310,7 @@ fn scan_paths_inner(
                 precise,
                 config.resources.max_footprint_mb,
             )
-        });
+        }));
     });
 
     flush_vector_lanes(
