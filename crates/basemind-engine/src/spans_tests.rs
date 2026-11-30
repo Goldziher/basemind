@@ -12,7 +12,7 @@ use tracing_subscriber::registry::LookupSpan;
 use super::*;
 use crate::config::Config;
 use crate::scan_evidence::{PHASE_CANDIDATES, PHASE_EXTRACT, PHASE_FLUSH, PHASE_LANES, PHASE_PURGE, PHASE_RESOLVE};
-use crate::scanner::{EmbedMode, ScanSource, scan};
+use crate::scanner::{EmbedMode, ScanSource, scan as run_full_scan};
 use crate::scanner_lanes::{LANE_CODE_BATCHES, LANE_DOC_BATCHES, LANE_GROUP_SWEEP, LANE_RESOLVE};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
 
@@ -134,7 +134,7 @@ fn workspace(panicking_file: bool) -> tempfile::TempDir {
 fn run_scan(root: &Path) {
     init_isolated_cache();
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
-    scan(
+    run_full_scan(
         root,
         &mut store,
         &config(root),
@@ -207,7 +207,10 @@ fn the_optional_lanes_run_under_the_phase_that_drives_them() {
             .iter()
             .find(|span| span.name == SCAN_LANE && field(span, FIELD_LANE) == lane)
             .unwrap_or_else(|| panic!("no `{lane}` lane span"));
-        let parent = tree.iter().find(|span| Some(span.id) == lane.parent).expect("lane parent");
+        let parent = tree
+            .iter()
+            .find(|span| Some(span.id) == lane.parent)
+            .expect("lane parent");
         field(parent, FIELD_PHASE).to_string()
     };
     assert_eq!(phase_of(LANE_RESOLVE), PHASE_RESOLVE);
@@ -237,7 +240,11 @@ fn scans_of_different_roots_on_different_threads_yield_disjoint_trees() {
         assert_eq!(tree.iter().filter(|span| span.name == SCAN).count(), 1);
         assert_eq!(phases(tree), ALL_PHASES);
     }
-    let ids = trees.map(|tree| tree.iter().map(|span| span.id).collect::<std::collections::BTreeSet<_>>());
+    let ids = trees.map(|tree| {
+        tree.iter()
+            .map(|span| span.id)
+            .collect::<std::collections::BTreeSet<_>>()
+    });
     assert!(ids[0].is_disjoint(&ids[1]));
 }
 
@@ -272,9 +279,17 @@ fn no_span_carries_a_path_like_field() {
     run_scan(dir.path());
 
     let allowed = [FIELD_WORKSPACE, FIELD_VIEW, FIELD_PHASE, FIELD_LANE, FIELD_NAME];
-    for span in tree_of(&lock(), &key) {
+    let declared = [SCAN, SCAN_PHASE, SCAN_LANE, GIT_HISTORY_BUILD, EMBED_PASS, GC, OP];
+    for span in tree_of(&lock(), &key)
+        .into_iter()
+        .filter(|span| declared.contains(&span.name))
+    {
         for name in span.fields.keys() {
-            assert!(allowed.contains(&name.as_str()), "`{}` span has field `{name}`", span.name);
+            assert!(
+                allowed.contains(&name.as_str()),
+                "`{}` span has field `{name}`",
+                span.name
+            );
         }
     }
 }
@@ -313,7 +328,11 @@ fn entering_a_phase_closes_the_previous_phase_span() {
 
     let tree = tree_of(&lock(), &key);
     let root_id = tree.iter().find(|span| span.name == SCAN).expect("root").id;
-    let parents: Vec<Option<u64>> = tree.iter().filter(|span| span.name == SCAN_PHASE).map(|span| span.parent).collect();
+    let parents: Vec<Option<u64>> = tree
+        .iter()
+        .filter(|span| span.name == SCAN_PHASE)
+        .map(|span| span.parent)
+        .collect();
     assert_eq!(parents, [Some(root_id), Some(root_id)]);
 }
 

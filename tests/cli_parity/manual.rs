@@ -145,6 +145,11 @@ fn every_tool_the_manual_names_is_advertised_with_those_arguments() {
     let mut failures = Vec::new();
     let mut mentioned = BTreeSet::new();
     for (page, text) in pages() {
+        // The tracing page names spans and lane values (`git_history_build`, `code_batches`) that share
+        // a tool family's prefix without being tools.
+        if page == "tracing" {
+            continue;
+        }
         for span in code_spans(text) {
             let Some((name, arguments)) = tool_mention(&span) else {
                 continue;
