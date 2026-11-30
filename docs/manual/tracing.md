@@ -74,6 +74,15 @@ A call that has to wait for a slot records the wait on its `op` span as `waited_
 medium lane of the MCP server, for the blob-GC gate a sweep holds, and the parking of a scan
 worker in the memory footprint gate. A call that was admitted at once records nothing.
 
+### Stack-graph resolve counters
+
+After the resolve pass the engine can report how the stack-graph engine handled its Python and Java
+files, as one `debug` event with the fields `stackgraph` (files it resolved), `fallback_large` (files
+over 512 KiB or minified, sent to the tree-sitter locals engine), `fallback_budget` (files whose build
+was abandoned for the time, step, path or phase budget and fell back) and `slot_wait_ms` (milliseconds
+workers queued for the memory-weighted admission). The event carries no paths. The counters come from
+`intel::stackgraph::take_stats`, which resets them.
+
 The names and fields are constants of the engine's `spans` module; its tests pin them.
 
 A build with the `profiling` feature can write these spans to a trace file: `basemind manual trace-file`.

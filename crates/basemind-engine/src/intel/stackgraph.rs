@@ -40,6 +40,10 @@ use crate::intel::model::{FileResolvedRefs, ResolvedEdge};
 use crate::lang::LangId;
 use crate::once_map::OnceMap;
 
+#[path = "stackgraph_admission.rs"]
+mod admission;
+pub use admission::{ResolveStats, snapshot_stats, take_stats};
+
 /// The vendored Python name-binding rules.
 const PYTHON_TSG: &str = include_str!("tsg/python.tsg");
 /// The vendored Java name-binding rules.
@@ -119,20 +123,67 @@ fn build_engine(lang: LangId) -> Option<Arc<LangEngine>> {
     Some(Arc::new(LangEngine { sgl }))
 }
 
+/// Largest source the stack-graph engine builds. A 100-200 KB file already holds 1-2 GB while it
+/// stitches; beyond this the cost is out of proportion to the intra-file edges gained, and the
+/// tree-sitter `locals` engine (the fallback) resolves the file cheaply.
+pub(crate) const MAX_STACKGRAPH_BYTES: usize = 512 * 1024;
+
+/// A line longer than this marks a minified or generated file: hand-written Python and Java do not
+/// have 20 KB lines.
+pub(crate) const MINIFIED_LINE_BYTES: usize = 20_000;
+
+/// Files at least this large whose average line is longer than [`MINIFIED_AVG_LINE_BYTES`] are
+/// treated as generated even when no single line passes [`MINIFIED_LINE_BYTES`].
+pub(crate) const MINIFIED_MIN_BYTES: usize = 4 * 1024;
+
+/// Average line length that marks a large file as generated.
+pub(crate) const MINIFIED_AVG_LINE_BYTES: usize = 1_000;
+
+/// True when `src` is too large, or too much like minified or generated code, for the stack-graph
+/// engine to add value over the locals fallback.
+pub(crate) fn skips_stackgraph(src: &str) -> bool {
+    if src.len() > MAX_STACKGRAPH_BYTES {
+        return true;
+    }
+    if src.len() < MINIFIED_MIN_BYTES {
+        return false;
+    }
+    let (lines, longest) = src
+        .split('\n')
+        .fold((0usize, 0usize), |(n, max), line| (n + 1, max.max(line.len())));
+    longest > MINIFIED_LINE_BYTES || src.len() / lines > MINIFIED_AVG_LINE_BYTES
+}
+
+/// Set the admission budget from the resolved footprint ceiling in MiB (`0` keeps the default).
+/// The resolve pass calls this once before it fans out.
+pub fn configure_admission_budget(footprint_limit_mb: u64) {
+    admission::ADMISSION.set_budget(admission::budget_for_footprint_mb(footprint_limit_mb));
+}
+
 /// Resolve a single file's intra-file references via its stack graph. Returns `None` on any
-/// failure so the dispatcher can fall back to the tree-sitter `locals` engine.
+/// failure, or when the file is too large or minified for the engine, so the dispatcher can fall
+/// back to the tree-sitter `locals` engine.
 pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRefs> {
     let src = std::str::from_utf8(source).ok()?;
+    if skips_stackgraph(src) {
+        admission::record(admission::Outcome::FallbackLarge);
+        return None;
+    }
     let engine = engine(lang)?;
 
-    let _slot = ResolveSlot::acquire();
-    let intra = match resolve_intra(&engine, lang, src) {
+    let intra = {
+        let _permit = admission::ADMISSION.acquire(admission::weight_for(src.len()));
+        resolve_intra(&engine, lang, src)
+    };
+    let intra = match intra {
         Ok(edges) => edges,
         Err(err) => {
+            admission::record(admission::Outcome::FallbackBudget);
             tracing::debug!(lang, bytes = source.len(), error = %err, "stackgraph: intra-file resolution failed");
             return None;
         }
     };
+    admission::record(admission::Outcome::Resolved);
 
     let mut out = FileResolvedRefs::new(lang);
     out.intra = intra;
@@ -175,41 +226,6 @@ const MAX_STITCH_PHASES: usize = 4_096;
 
 /// The `at` label the vendored stitcher passes to its cancellation flag once per phase.
 const STITCH_PHASE_CHECK: &str = "finding complete partial paths";
-
-/// Stack-graph builds that may run at once. Large legitimate files (100-200 KB of Python) each hold
-/// ~1-2 GB while stitching, so every scan worker resolving in parallel put the process at 9-13 GB;
-/// the rest of the pipeline keeps its parallelism and only this step queues.
-const MAX_CONCURRENT_RESOLVES: usize = 2;
-
-static RESOLVE_SLOTS: std::sync::LazyLock<(std::sync::Mutex<usize>, std::sync::Condvar)> =
-    std::sync::LazyLock::new(|| {
-        (
-            std::sync::Mutex::new(MAX_CONCURRENT_RESOLVES),
-            std::sync::Condvar::new(),
-        )
-    });
-
-struct ResolveSlot;
-
-impl ResolveSlot {
-    fn acquire() -> Self {
-        let (lock, cv) = &*RESOLVE_SLOTS;
-        let mut free = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *free == 0 {
-            free = cv.wait(free).unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        *free -= 1;
-        Self
-    }
-}
-
-impl Drop for ResolveSlot {
-    fn drop(&mut self) {
-        let (lock, cv) = &*RESOLVE_SLOTS;
-        *lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-        cv.notify_one();
-    }
-}
 
 /// A shared wall-clock deadline implementing both the `stack_graphs` and `tree_sitter_stack_graphs`
 /// `CancellationFlag` traits (identical `check` shape, distinct error types), so one budget covers
@@ -878,3 +894,7 @@ mod tests {
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_import_tests.rs"]
 mod import_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_skip_tests.rs"]
+mod skip_tests;
