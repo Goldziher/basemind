@@ -293,6 +293,7 @@ pub fn gc_blobs(referenced: &LiveBlobs) -> Result<GcReport, GcError> {
 /// or each other. Unreferenced blobs younger than `grace` are kept (see [`BLOB_GC_GRACE`]);
 /// legacy split-tier blobs are dead format and reaped regardless of age.
 fn gc_blobs_in(blobs_dir: &Path, referenced: &LiveBlobs, grace: Duration) -> Result<GcReport, GcError> {
+    let _forget = crate::store_blob_presence::InvalidateOnDrop(blobs_dir);
     let now = SystemTime::now();
     let mut report = GcReport::default();
     if !blobs_dir.exists() {

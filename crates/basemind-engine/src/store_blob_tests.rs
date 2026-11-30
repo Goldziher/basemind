@@ -548,3 +548,70 @@ fn a_blob_written_over_a_displaced_one_replaces_it_instead_of_leaving_a_twin() {
     assert!(!displaced.exists(), "no twin is left in the other layout");
     assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap(), Some(sample_l1()));
 }
+
+#[test]
+fn a_store_reports_blob_presence_through_its_cache_and_sees_its_own_writes() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = "c".repeat(64);
+    assert!(!store.filemap_blob_present(&hash_hex));
+
+    store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
+
+    assert!(store.filemap_blob_present(&hash_hex));
+    assert_eq!(
+        store.filemap_blob_present(&hash_hex),
+        store.blob_path_fm_hex(&hash_hex).exists(),
+        "the cached answer equals the uncached one"
+    );
+    let probes = store.blob_presence.filesystem_probes();
+    assert!(store.filemap_blob_present(&hash_hex));
+    assert_eq!(
+        store.blob_presence.filesystem_probes(),
+        probes,
+        "a present blob costs no probe"
+    );
+}
+
+#[test]
+fn a_torn_filemap_blob_is_present_but_not_intact() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = "d".repeat(64);
+    store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
+    assert!(store.filemap_blob_is_intact(&hash_hex));
+
+    let path = store.blob_path_fm_hex(&hash_hex);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+
+    assert!(
+        store.filemap_blob_present(&hash_hex),
+        "presence says only that the file exists"
+    );
+    assert!(
+        !store.filemap_blob_is_intact(&hash_hex),
+        "the guard still reads and rejects it"
+    );
+}
+
+#[test]
+fn a_blob_in_place_is_read_and_a_blob_of_the_other_layout_is_moved_then_read() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = "e".repeat(64);
+    store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
+    let placed = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");
+    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");
+
+    assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap().map(|m| m.size_bytes), Some(42));
+
+    std::fs::create_dir_all(displaced.parent().unwrap()).unwrap();
+    std::fs::rename(&placed, &displaced).unwrap();
+    assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap().map(|m| m.size_bytes), Some(42));
+    assert!(placed.is_file(), "the read moved the blob into place");
+    assert!(!displaced.exists());
+}

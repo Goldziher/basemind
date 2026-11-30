@@ -303,6 +303,9 @@ pub struct Store {
     /// exactly once. Per-workspace state (views, LanceDB, lock) lives under [`Store::basemind_dir`].
     /// See [`global_blobs_dir`].
     pub blobs_dir: PathBuf,
+    /// Which blobs of [`Store::blobs_dir`] are in place, answered from memory
+    /// ([`crate::store_blob_presence`]); shared with the sweeps that delete blobs.
+    pub(crate) blob_presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
     /// The data home this store was opened under: where the other workspaces of its group live.
     pub data_root: crate::data_root::DataRoot,
     /// Always `true` since the blob store went global: a standalone Store references only ONE
@@ -448,6 +451,7 @@ impl Store {
         let mut store = Self {
             root: root.to_path_buf(),
             basemind_dir,
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
             blobs_dir,
             data_root,
             blobs_shared,
@@ -583,6 +587,7 @@ impl Store {
         let store = Self {
             root: root.to_path_buf(),
             basemind_dir,
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
             blobs_dir,
             data_root,
             blobs_shared,
@@ -850,6 +855,7 @@ fn ensure_dir(p: &Path) -> Result<(), StoreError> {
 /// schema bump: `Store::open` refreshes blobs durably in place (re-extract overwrites stale blobs;
 /// orphans are reclaimed by `store_gc::run_gc`) rather than destroying the cache.
 pub(crate) fn wipe_blobs_in(blobs_dir: &Path) -> Result<(), StoreError> {
+    let _forget = crate::store_blob_presence::InvalidateOnDrop(blobs_dir);
     if blobs_dir.exists() {
         std::fs::remove_dir_all(blobs_dir).map_err(|source| StoreError::Io {
             path: blobs_dir.to_path_buf(),

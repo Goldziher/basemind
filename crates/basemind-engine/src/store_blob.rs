@@ -26,7 +26,7 @@ use crate::store_blob_codec::{
     BlobKind, CompressedPayload, checked_u32_len, compress_payload, corrupt_blob, decompress_payload, encode_prefix,
     envelope_prefix, read_u32,
 };
-use crate::store_blob_layout::locate_blob;
+use crate::store_blob_layout::{blob_path, locate_blob};
 
 const SINGLE_HEADER_LEN: usize = 16;
 const FILEMAP_HEADER_LEN: usize = 24;
@@ -63,6 +63,11 @@ struct BlobSchemaPeek {
 
 /// Filename suffix of the combined-filemap blob.
 const FM_SUFFIX: &str = ".fm.msgpack";
+/// Filename suffix of the resolution blob.
+const RREF_SUFFIX: &str = ".rref.msgpack";
+/// Filename suffix of the code-chunk sidecar.
+#[cfg(feature = "code-search")]
+const CHUNK_SUFFIX: &str = ".chunk.msgpack";
 
 /// Read a file's bytes, mapping a missing file to `Ok(None)`. One `read` syscall instead of
 /// the `exists()` + `read` TOCTOU pair the blob readers used before.
@@ -77,6 +82,18 @@ pub(crate) fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, StoreError>
     }
 }
 
+/// Read the blob `<hash_hex><suffix>` of `blobs_dir`, returning the path it was read from. The path
+/// in this binary's layout is opened directly, so a blob in place costs the one open; only when it
+/// is absent there does [`locate_blob`] look for (and move into place) a blob of the other layout.
+fn read_blob_located(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> Result<Option<(PathBuf, Vec<u8>)>, StoreError> {
+    let placed = blob_path(blobs_dir, hash_hex, suffix);
+    if let Some(bytes) = read_if_exists(&placed)? {
+        return Ok(Some((placed, bytes)));
+    }
+    let located = locate_blob(blobs_dir, hash_hex, suffix);
+    Ok(read_if_exists(&located)?.map(|bytes| (located, bytes)))
+}
+
 /// Read one file's L1 outline straight out of the global blob directory.
 ///
 /// Blobs are content-addressed, so `blobs_dir` + the hash is the whole identity of the read — no
@@ -84,8 +101,7 @@ pub(crate) fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, StoreError>
 /// L1 cache (`crate::engine::l1_cache`) serve a miss from a `&self` method on a shared, lock-free
 /// handle instead of having to reach back through the async `RwLock<Store>` every reader holds.
 pub fn read_l1_blob_in(blobs_dir: &Path, hash_hex: &str) -> Result<Option<FileMapL1>, StoreError> {
-    let path = locate_blob(blobs_dir, hash_hex, FM_SUFFIX);
-    let Some(bytes) = read_if_exists(&path)? else {
+    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX)? else {
         return Ok(None);
     };
     let map = parse_filemap_l1(&path, &bytes)?;
@@ -96,8 +112,7 @@ pub fn read_l1_blob_in(blobs_dir: &Path, hash_hex: &str) -> Result<Option<FileMa
 /// Read one file's L2 calls straight out of the global blob directory — the [`Store`]-free twin of
 /// [`read_l1_blob_in`]. `Ok(None)` when the blob is absent or carries no L2 tier.
 pub fn read_l2_blob_in(blobs_dir: &Path, hash_hex: &str) -> Result<Option<FileMapL2>, StoreError> {
-    let path = locate_blob(blobs_dir, hash_hex, FM_SUFFIX);
-    let Some(bytes) = read_if_exists(&path)? else {
+    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX)? else {
         return Ok(None);
     };
     match parse_filemap_l2(&path, &bytes)? {
@@ -513,6 +528,7 @@ impl Store {
     /// persist its work, and must stop and read partial as it does when an index commit hits a full
     /// disk.
     fn write_blob(&self, path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
+        let noted = path.clone();
         #[cfg(test)]
         let written = if self
             .index_db
@@ -531,7 +547,22 @@ impl Store {
         if let (Err(error), Some(db)) = (&written, self.index_db.as_ref()) {
             db.record_write_error(error);
         }
+        if written.is_ok() {
+            self.blob_presence.note_written(&noted);
+        }
         written
+    }
+
+    /// Whether the combined-filemap blob for `hash_hex` is in place, answered from the presence
+    /// cache ([`crate::store_blob_presence`]) without a filesystem call when the blob is listed.
+    pub fn filemap_blob_present(&self, hash_hex: &str) -> bool {
+        self.blob_presence.contains(hash_hex, FM_SUFFIX)
+    }
+
+    /// [`Self::filemap_blob_present`] for the code-chunk sidecar.
+    #[cfg(feature = "code-search")]
+    pub fn chunk_blob_present(&self, hash_hex: &str) -> bool {
+        self.blob_presence.contains(hash_hex, CHUNK_SUFFIX)
     }
 
     pub fn blob_path_fm(&self, hash: &Hash) -> PathBuf {
@@ -683,7 +714,7 @@ impl Store {
     /// facts (intra-file resolved edges + import/export list). A sibling of the `.fm`/`.doc`
     /// blobs, content-addressed by source hash and stored as compressed single-map msgpack.
     pub fn blob_path_rref_hex(&self, hash_hex: &str) -> PathBuf {
-        locate_blob(&self.blobs_dir, hash_hex, ".rref.msgpack")
+        locate_blob(&self.blobs_dir, hash_hex, RREF_SUFFIX)
     }
 
     /// Write a file's resolution facts. Always overwrites: the resolve pass writes only after a
@@ -705,8 +736,7 @@ impl Store {
         &self,
         hash_hex: &str,
     ) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-        let path = self.blob_path_rref_hex(hash_hex);
-        let Some(bytes) = read_if_exists(&path)? else {
+        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, RREF_SUFFIX)? else {
             return Ok(None);
         };
         let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
@@ -724,7 +754,7 @@ impl Store {
     /// state remains in the plain envelope header for the unchanged-file fast path.
     #[cfg(feature = "code-search")]
     pub fn blob_path_chunk_hex(&self, hash_hex: &str) -> PathBuf {
-        locate_blob(&self.blobs_dir, hash_hex, ".chunk.msgpack")
+        locate_blob(&self.blobs_dir, hash_hex, CHUNK_SUFFIX)
     }
 
     /// Write a file's code-chunk sidecar. Always overwrites: unlike the other content-addressed
@@ -743,8 +773,7 @@ impl Store {
     /// re-chunks rather than trusting a stale blob.
     #[cfg(feature = "code-search")]
     pub fn read_chunks_by_hex(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkBlob>, StoreError> {
-        let path = self.blob_path_chunk_hex(hash_hex);
-        let Some(bytes) = read_if_exists(&path)? else {
+        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, CHUNK_SUFFIX)? else {
             return Ok(None);
         };
         let decoded = decode_chunk_or_legacy(&path, &bytes)?;
@@ -757,8 +786,7 @@ impl Store {
     /// [`read_chunks_by_hex`](Self::read_chunks_by_hex); backs `code_search` hit hydration.
     #[cfg(feature = "code-search")]
     pub fn read_chunk_texts_by_hex(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkTexts>, StoreError> {
-        let path = self.blob_path_chunk_hex(hash_hex);
-        let Some(bytes) = read_if_exists(&path)? else {
+        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, CHUNK_SUFFIX)? else {
             return Ok(None);
         };
         let decoded = decode_chunk_or_legacy(&path, &bytes)?;
@@ -775,10 +803,18 @@ impl Store {
     /// `embed_state_satisfied` unchanged-file fast path.
     #[cfg(feature = "code-search")]
     pub fn peek_chunk_state(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkBlobPeek>, StoreError> {
-        let path = self.blob_path_chunk_hex(hash_hex);
-        let Some((bytes, total_len, enveloped)) = read_chunk_header_prefix(&path)? else {
-            return Ok(None);
+        let placed = blob_path(&self.blobs_dir, hash_hex, CHUNK_SUFFIX);
+        let (path, header) = match read_chunk_header_prefix(&placed)? {
+            Some(header) => (placed, header),
+            None => {
+                let located = self.blob_path_chunk_hex(hash_hex);
+                match read_chunk_header_prefix(&located)? {
+                    Some(header) => (located, header),
+                    None => return Ok(None),
+                }
+            }
         };
+        let (bytes, total_len, enveloped) = header;
         let peek = if enveloped {
             public_chunk_peek(chunk_header(&path, &bytes, total_len)?.peek)
         } else {

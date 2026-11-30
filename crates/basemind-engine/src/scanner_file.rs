@@ -239,11 +239,11 @@ fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters
     let filemap_exists = if filters.verify_blobs {
         store.filemap_blob_is_intact(hash_hex)
     } else {
-        store.blob_path_fm_hex(hash_hex).exists()
+        store.filemap_blob_present(hash_hex)
     };
     #[cfg(feature = "code-search")]
     {
-        filemap_exists && (!crate::scanner_code::should_chunk(config) || store.blob_path_chunk_hex(hash_hex).exists())
+        filemap_exists && (!crate::scanner_code::should_chunk(config) || store.chunk_blob_present(hash_hex))
     }
     #[cfg(not(feature = "code-search"))]
     {

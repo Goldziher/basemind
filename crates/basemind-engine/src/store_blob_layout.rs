@@ -84,7 +84,6 @@ pub(crate) fn flat_blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> 
 
 /// The path the blob `<hash_hex><suffix>` has under `blobs_dir` in this binary's layout, where a
 /// writer creates it. Pure: touches no file.
-#[cfg(test)]
 pub(crate) fn blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
     current_layout().path(blobs_dir, hash_hex, suffix)
 }
@@ -98,9 +97,11 @@ pub(crate) fn displaced_blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str
 
 /// The path to read or probe the blob `<hash_hex><suffix>` under `blobs_dir`: always its path in
 /// this binary's layout, after moving a blob of that name from the other layout
-/// into place when it is absent there. The probe costs one `stat` for a blob already in place; a
-/// blob that exists in neither layout costs two and yields the (absent) path in place, where a
-/// writer then creates it.
+/// into place when it is absent there. The probe costs one `stat` for a blob already in place (the
+/// other layout is not touched); a blob that exists in neither layout costs two and yields the
+/// (absent) path in place, where a writer then creates it. A caller that goes on to read the blob
+/// opens [`blob_path`] first instead and calls this only when that open finds nothing
+/// (`store_blob::read_blob_located`), so a blob in place costs the open alone.
 ///
 /// A move that loses a race (another reader moved the blob first) or fails (read-only cache) is not
 /// an error: the path in place is returned if it now exists, else the other one, so the caller

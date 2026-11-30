@@ -453,6 +453,7 @@ impl L1Cache {
                 Ok(replaced) => return replaced,
                 Err(again) if is_damage(&again) => {
                     let dropped = remove_if_still(&path, failed);
+                    crate::store_blob_presence::invalidate_dir(&self.blobs_dir);
                     self.forget(hash_hex);
                     tracing::warn!(hash = hash_hex, %error, dropped, "damaged blob for an indexed file; rescan to rebuild it");
                 }
