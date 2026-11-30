@@ -34,6 +34,8 @@ pub(crate) mod module_rust_crates;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
 pub mod resolve;
+/// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
+pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via

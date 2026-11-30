@@ -23,6 +23,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Intra-file + cross-file reference resolution (`intel::resolve_pass`).
 pub const LANE_RESOLVE: &str = "resolve";
+/// One bounded compute chunk of the resolve pass: per-file cache lookups and, on a miss, resolution.
+pub const LANE_RESOLVE_CHUNK: &str = "resolve_chunk";
+/// Staging of one resolve chunk's facts into the index and their projection for the cross-file join.
+pub const LANE_RESOLVE_WRITE: &str = "resolve_write";
+/// The cross-file join of the resolve pass, which loads each re-export hop's facts from the catalogue.
+pub const LANE_RESOLVE_CATALOGUE: &str = "resolve_catalogue";
 /// Document batches → LanceDB (`scanner_docs::flush_document_batches`).
 pub const LANE_DOC_BATCHES: &str = "doc_batches";
 /// Code-chunk batches → LanceDB (`scanner_vectors::flush_code_batches`).

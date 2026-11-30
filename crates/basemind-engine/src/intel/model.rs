@@ -2,8 +2,10 @@
 //!
 //! These are the per-file **facts** the scanner's second pass caches as a content-addressed
 //! `<hash>.rref.msgpack` blob: intra-file resolved edges plus this file's own import/export list.
-//! They are a pure function of the file's bytes, so content-addressing is valid — a file whose
-//! bytes are unchanged skips re-analysis on the next scan.
+//! They are a pure function of the file's bytes, its language, the `precise_resolution` switch, the
+//! JS/TS dialect its extension picks and the resolver version, so a blob is reusable exactly when
+//! all of those match (see [`crate::intel::resolve_cache`]) — a file whose key is unchanged skips
+//! re-analysis on the next scan.
 //!
 //! What is deliberately NOT stored here is any *cross-file* resolved edge: the second pass
 //! recomputes only the join (an importer's `ImportEdge` → the matching `ExportEdge` in the
@@ -32,7 +34,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   imports (`import a.b as n`, `from m import x as y`) record theirs bound to the alias.
 /// - 3: JS/TS `export { a as b } from` and `export * from` re-exports are recorded as
 ///   [`ReexportEdge`]s, which the cross-file join follows through barrel files.
-pub const RESOLVE_EPOCH: u16 = 3;
+/// - 4: the blob is stamped with the `precise` switch and the JS/TS dialect it was computed under,
+///   and a file that yields no facts is recorded as an empty blob instead of no blob.
+pub const RESOLVE_EPOCH: u16 = 4;
 
 /// A resolved intra-file reference edge: a use identifier binds to a definition in the SAME file.
 /// Both endpoints are byte spans into the file. Cross-file edges are never stored here (see the
@@ -133,6 +137,15 @@ pub struct FileResolvedRefs {
     #[serde(default)]
     pub resolve_epoch: u16,
     pub language: String,
+    /// Whether the facts came from the precise engines (`[code_intel] precise_resolution`); facts
+    /// computed without them are not what a precise run should serve. Part of the cache key, see
+    /// [`crate::intel::resolve_cache`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub precise: bool,
+    /// The JS/TS source dialect (the lower-cased file extension, which picks module/script and JSX
+    /// parsing); empty for every other language. Part of the cache key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dialect: String,
     /// Intra-file resolved reference edges (use span → in-file definition span).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intra: Vec<ResolvedEdge>,
@@ -154,6 +167,8 @@ impl FileResolvedRefs {
             schema_ver: SCHEMA_VER,
             resolve_epoch: RESOLVE_EPOCH,
             language: language.into(),
+            precise: false,
+            dialect: String::new(),
             intra: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
@@ -161,8 +176,8 @@ impl FileResolvedRefs {
         }
     }
 
-    /// True when this file yielded no resolution facts at all — the second pass can skip writing
-    /// a blob and any index entries for it.
+    /// True when this file yielded no resolution facts at all — the second pass writes no index
+    /// entries for it.
     pub fn is_empty(&self) -> bool {
         self.intra.is_empty() && self.imports.is_empty() && self.exports.is_empty() && self.reexports.is_empty()
     }

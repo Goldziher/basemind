@@ -381,8 +381,10 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
 - **Intra-file resolution** links a use to its definition within the same file (a `ResolvedEdge`:
   `use_start..use_end` → `def_start..def_end`, byte spans). Computed per file by
   `intel::resolve::resolve_file` and cached in a content-addressed `<hash>.rref.msgpack` blob
-  (`intel::model::FileResolvedRefs`) alongside the L1/L2 blobs — a file whose bytes are
-  unchanged skips re-analysis on the next scan.
+  (`intel::model::FileResolvedRefs`) alongside the L1/L2 blobs. The blob is reused only when its
+  content hash, language, `precise_resolution` switch, JS/TS dialect and resolver version all match
+  (`intel::resolve_cache`), so an unchanged file skips re-analysis on the next scan, including a
+  file that yields no facts (an empty blob). An unreadable blob is recomputed, never an error.
 - **Cross-file resolution** links an importer's local binding to the definition it actually
   refers to in another file. `intel::xfile::stitch_cross_file_edges` runs once per scan: for
   each importer, it resolves the module specifier via a per-language
