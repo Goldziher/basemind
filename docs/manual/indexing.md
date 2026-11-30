@@ -107,7 +107,10 @@ server runs at once, how many run now and how many wait; a call that waits too l
 - A file edited since the scan is re-read as it is now and the answer carries `stale`; a file
   deleted since the scan is an error naming `index_rescan`.
 - `basemind scan --staged` indexes the git staging area and `basemind scan --rev <rev>` one
-  revision, each as its own view; `--view` on a query command selects it.
+  revision, each as its own view; `--view` on a query command selects it. In a revision view
+  `code_read` and `code_grep` read file content from that commit's git objects, not the working
+  tree; a path that is not in the revision is an error naming it, and a blob past
+  `scan.max_file_bytes` is not read.
 - After a scan the git-history index is updated, or its build is handed to the background (see
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.

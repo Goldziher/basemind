@@ -15,6 +15,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Sweep};
 use crate::engine::filters::{Filters, parse_path};
 use crate::engine::grep_text::{LINE_TEXT_MAX, annotate_symbols, clip_line, line_text};
+use crate::engine::rev_source::{RevReadError, RevSource};
 use crate::engine::types::LifecycleNotice;
 use crate::engine::types::grep::{
     CodeGrepParams, GREP_CONTEXT_MAX, GrepHit, GrepHits, GrepTruncation, SkippedBreakdown, WorkspaceGrepParams,
@@ -203,14 +204,16 @@ fn workspace_grep(
     let (scanned, byte_budget_hit) = apply_byte_budget(window);
 
     let root = ws.root.as_path();
-    let files = IndexedFiles::of(ws);
+    let rev = RevSource::of(ws, "code_grep")?;
+    let files = IndexedFiles::of(ws).at_rev(rev.as_ref());
     let paths: Vec<&RelPath> = scanned.iter().map(|(path, _)| *path).collect();
     // Documents have no bloom row: they sit after the code files and are always read.
     let code_files = scanned.partition_point(|(_, meta)| !meta.hash_hex.is_empty());
     // A scan holds the store's write side for its whole run: waiting for it would stall the first grep
     // after a change for as long as the scan takes. Without the view the sweep reads every file, which
     // is always correct, so a busy store only costs the prefilter.
-    let index = bloom_prefilter_enabled()
+    // A revision view's blooms describe its commit, which the working tree at `root` need not match.
+    let index = (bloom_prefilter_enabled() && rev.is_none())
         .then(|| ws.try_store_read().ok().and_then(|store| store.read_index_view()))
         .flatten();
     // Files the per-file trigram blooms prove cannot match are never opened. They keep their slot in
@@ -461,9 +464,12 @@ fn count_all(
             if cancelled() || skip.is_some_and(|s| s.get(i).copied().unwrap_or(false)) {
                 return Ok(0);
             }
-            with_indexed_bytes(sweep.path(path), sweep.max_file_bytes(), |bytes| {
-                count_matches(bytes, re, literal)
-            })
+            match sweep.rev() {
+                Some(rev) => with_rev_bytes(rev, path, |bytes| count_matches(bytes, re, literal)),
+                None => with_indexed_bytes(sweep.path(path), sweep.max_file_bytes(), |bytes| {
+                    count_matches(bytes, re, literal)
+                }),
+            }
         })
         .collect();
     let mut skipped = SkippedBreakdown::default();
@@ -559,6 +565,21 @@ fn with_indexed_bytes<R>(
         }
         result
     })
+}
+
+/// [`with_indexed_bytes`] for a file of a revision view: its blob is read from the commit's git
+/// objects. A path absent from the revision, an oversized blob and a failed read are skipped and
+/// counted as the working-tree reads are.
+fn with_rev_bytes<R>(rev: &RevSource, path: &RelPath, f: impl FnOnce(&[u8]) -> R) -> Result<R, SkipReason> {
+    match rev.read(path) {
+        Ok(bytes) => Ok(f(&bytes)),
+        Err(RevReadError::Absent) => Err(SkipReason::Unavailable),
+        Err(RevReadError::TooLarge) => Err(SkipReason::TooLarge),
+        Err(RevReadError::Unreadable(error)) => {
+            tracing::debug!(%path, %error, "workspace_grep: skipping unreadable revision blob");
+            Err(SkipReason::Unreadable)
+        }
+    }
 }
 
 /// Matches of `re` in a file's bytes read as [`crate::source_text::as_text`]. A file the literal
@@ -729,7 +750,8 @@ fn select_hits(counts: &[u32], limit: usize, skip_files: usize, skip_hits: u32) 
 /// budget uses it to page a dropped tail exactly.
 ///
 /// `is_fresh(file_idx, file, bytes)` says whether the bytes just read from `file` are the content
-/// the index holds for it; only then may a hit be laid over the indexed outline.
+/// the index holds for it; only then may a hit be laid over the indexed outline. A revision view's
+/// blobs are the indexed content by construction, so they are always fresh.
 fn materialize(
     files: IndexedFiles<'_>,
     scanned: &[&RelPath],
@@ -743,12 +765,20 @@ fn materialize(
         .par_iter()
         .map(|sel| {
             let path = scanned[sel.file_idx];
-            let file = files.indexed_path(path);
-            with_indexed_bytes(file.clone(), files.max_file_bytes, |bytes| {
+            let hits_of = |bytes: &[u8], fresh: bool| {
                 let source = crate::source_text::as_text(bytes);
-                let fresh = file.as_deref().is_some_and(|file| is_fresh(sel.file_idx, file, bytes));
                 collect_hits(path, &source, fresh, re, sel, context, skip_files + sel.file_idx)
-            })
+            };
+            match files.rev {
+                Some(rev) => with_rev_bytes(rev, path, |bytes| hits_of(bytes, true)),
+                None => {
+                    let file = files.indexed_path(path);
+                    with_indexed_bytes(file.clone(), files.max_file_bytes, |bytes| {
+                        let fresh = file.as_deref().is_some_and(|file| is_fresh(sel.file_idx, file, bytes));
+                        hits_of(bytes, fresh)
+                    })
+                }
+            }
             .unwrap_or_default()
         })
         .collect();

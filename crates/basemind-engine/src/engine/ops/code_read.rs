@@ -2,7 +2,8 @@
 
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
-use crate::engine::freshness::{self, Unloadable};
+use crate::engine::rev_source::RevSource;
+use crate::engine::freshness::{self, Live, Unloadable};
 use crate::engine::ops::index::LARGE_FILE_LINES;
 use crate::engine::pick::pick_symbol;
 use crate::engine::types::code::{
@@ -61,7 +62,8 @@ fn code_read(ws: &Workspace, p: CodeReadParams) -> Result<CodeReadResult, Engine
     }
 }
 
-/// Read lines `line..=end_line` of an indexed file (code or document) from the working tree.
+/// Read lines `line..=end_line` of an indexed file (code or document): from the working tree, or from
+/// the revision's git objects in a revision view.
 fn read_span(
     ws: &Workspace,
     path: &crate::path::RelPath,
@@ -74,9 +76,18 @@ fn read_span(
         )));
     }
     // Only the store's file map is consulted: a span never waits for the in-RAM map to build.
-    let file = indexed_file(ws, &ws.store_read(), "code_read", path)?;
-    let span =
-        read_lines(&file, line, end_line).map_err(|_| freshness::unloadable("code_read", path, Unloadable::Gone, 0))?;
+    let span = match RevSource::of(ws, "code_read")? {
+        Some(rev) => {
+            rev.require_indexed(&ws.store_read(), "code_read", path)?;
+            let bytes = rev.load("code_read", path)?;
+            read_lines(bytes.as_slice(), line, end_line)
+        }
+        None => {
+            let file = indexed_file(ws, &ws.store_read(), "code_read", path)?;
+            std::fs::File::open(file).and_then(|file| read_lines(file, line, end_line))
+        }
+    }
+    .map_err(|_| freshness::unloadable("code_read", path, Unloadable::Gone, 0))?;
     let total_lines = span.total_lines;
     if line > total_lines.max(1) {
         return Err(EngineError::invalid_argument(format!(
@@ -120,14 +131,11 @@ struct LineSpan {
     total_lines: u32,
 }
 
-/// Stream `file` once, keeping the head of lines `line..=end_line` and counting every line.
+/// Stream `reader` once, keeping the head of lines `line..=end_line` and counting every line.
 ///
 /// A response carries at most [`EXPAND_BODY_CAP`] bytes of the span, so the file is never held
 /// whole: ten lines out of a generated file of any size cost its IO and a few kilobytes of RAM.
-fn read_lines(file: &std::path::Path, line: u32, end_line: u32) -> std::io::Result<LineSpan> {
-    use std::io::Read;
-
-    let mut reader = std::fs::File::open(file)?;
+fn read_lines(mut reader: impl std::io::Read, line: u32, end_line: u32) -> std::io::Result<LineSpan> {
     let mut chunk = vec![0u8; 64 * 1024];
     let mut head: Vec<u8> = Vec::new();
     let (mut bytes, mut current, mut newlines) = (0usize, 1u32, 0u32);
@@ -215,9 +223,17 @@ fn cap_body(head: &[u8], bytes: usize, line: u32) -> (String, bool, u32) {
     (String::from_utf8_lossy(kept).into_owned(), truncated, last_line)
 }
 
+/// Where a symbol read takes the file's bytes from.
+enum Source {
+    /// The file in the working tree.
+    WorkingTree(std::path::PathBuf),
+    /// The file's blob in the revision a revision view indexes.
+    Rev(RevSource),
+}
+
 /// Resolve one symbol by `(path, name[, kind][, line])` and return its raw source body. The outline
 /// is the indexed one while the file still holds the indexed content, else a fresh parse of the
-/// file as it is now.
+/// file as it is now. A revision view reads the revision's blob, never the working tree.
 ///
 /// A name that several definitions share is an error listing each with its line span (see
 /// [`pick_symbol`]), never a silent first match.
@@ -229,18 +245,30 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
         .transpose()
         .map_err(|e| EngineError::invalid_argument(format!("`code_read`: invalid kind {:?}: {e}", params.kind)))?;
 
-    let (indexed, entry, file) = {
+    let rev = RevSource::of(ws, "code_read")?;
+    let (indexed, entry, source) = {
         let store = ws.store_read();
         let not_indexed = || not_indexed_in(&store, &ws.root, "code_read", &params.path);
         let l1 = query::file_outline(&store, &params.path).map_err(|_| not_indexed())?;
         let entry = store.lookup(&params.path).cloned().ok_or_else(not_indexed)?;
-        (l1, entry, indexed_file(ws, &store, "code_read", &params.path)?)
+        let source = match rev {
+            Some(rev) => Source::Rev(rev),
+            None => Source::WorkingTree(indexed_file(ws, &store, "code_read", &params.path)?),
+        };
+        (l1, entry, source)
     };
     let max_bytes = ws.config.scan.max_file_bytes;
     // The indexed spans locate a symbol only in the bytes that were indexed. In an edited file the
-    // symbol is found by parsing what is there now, never by cutting at the old offsets.
-    let live = freshness::load(&file, (&entry).into(), max_bytes)
-        .map_err(|reason| freshness::unloadable("code_read", &params.path, reason, max_bytes))?;
+    // symbol is found by parsing what is there now, never by cutting at the old offsets. A revision
+    // view reads its commit's blob, which is the indexed content by construction.
+    let live = match &source {
+        Source::Rev(rev) => Live {
+            bytes: rev.load("code_read", &params.path)?,
+            fresh: true,
+        },
+        Source::WorkingTree(file) => freshness::load(file, (&entry).into(), max_bytes)
+            .map_err(|reason| freshness::unloadable("code_read", &params.path, reason, max_bytes))?,
+    };
     let l1 = if live.fresh {
         std::sync::Arc::new(indexed)
     } else {
@@ -289,7 +317,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let file = dir.path().join("f.txt");
         std::fs::write(&file, contents).expect("write");
-        let span = read_lines(&file, line, end_line).expect("read");
+        let span = read_lines(std::fs::File::open(&file).expect("open"), line, end_line).expect("read");
         (span.head, span.bytes, span.total_lines)
     }
 
