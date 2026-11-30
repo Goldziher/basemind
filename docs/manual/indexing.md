@@ -14,7 +14,10 @@ unchanged file is never extracted twice, across worktrees and repositories alike
 | Build the index from scratch | none | `basemind scan` |
 
 `basemind scan --json` and `basemind rescan --json` print only the response `index_rescan` gives
-(the counts, `elapsed_ms` and `root`), for a scan run here or forwarded to the daemon. A
+(the counts, `elapsed_ms`, `root` and `phases`), for a scan run here or forwarded to the daemon.
+`phases` lists each scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`) in the order it ran with its wall time
+(`millis`) and peak process footprint (`peak_bytes`, 0 when the platform gives no reading); it is absent
+when the daemon ran the scan, and the human summary prints the same figures as one `phases` line. A
 working-tree `scan --json` that left vectors owed adds `embeddings`: `pending_documents`,
 `pending_code`, `pending_policy` and `background` (`started`, `already_running`, `disabled` or
 `unavailable`), and one that handed the git-history build to the background adds a git-history object holding

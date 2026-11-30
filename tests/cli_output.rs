@@ -280,6 +280,19 @@ fn scan_and_rescan_print_the_index_rescan_response_as_json() {
             .and_then(|map| map.remove("elapsed_ms"))
             .unwrap_or_else(|| panic!("{args:?} has no elapsed_ms"));
         assert!(elapsed.is_u64(), "{args:?}: elapsed_ms {elapsed}");
+        let phases = value.as_object_mut().and_then(|map| map.remove("phases"));
+        if args.contains(&"scan") {
+            let phases = phases.unwrap_or_else(|| panic!("{args:?} has no phases"));
+            let phases = phases.as_array().unwrap_or_else(|| panic!("{args:?}: phases {phases}"));
+            assert!(!phases.is_empty(), "{args:?}: a full scan reports at least one phase");
+            for phase in phases {
+                assert!(phase["phase"].as_str().is_some_and(|name| !name.is_empty()), "{phase}");
+                assert!(phase["millis"].is_u64(), "{args:?}: millis of {phase}");
+                assert!(phase["peak_bytes"].is_u64(), "{args:?}: peak_bytes of {phase}");
+            }
+        } else {
+            assert!(phases.is_none(), "{args:?}: an incremental rescan records no phases");
+        }
         value
     };
     let counts = |scanned: u64, updated: u64, skipped_unchanged: u64| {

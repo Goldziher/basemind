@@ -277,10 +277,11 @@ pub fn render_deps_unavailable(
     }
 }
 
-/// Peak footprint per scan phase, one dimmed line (`peak memory  extract 512.0MB  resolve 5.5GB`).
-/// Silent under `--quiet` and when the scan recorded none.
-pub fn render_phase_peaks(w: &mut impl Write, peaks: &[PhasePeak], verbosity: Verbosity) {
-    let Some(line) = phase_peaks_line(peaks) else {
+/// Wall time and peak footprint per scan phase, one dimmed line
+/// (`phases  extract 41.2s/512.0MB  resolve 3.5m/5.5GB`). Silent under `--quiet` and when the scan
+/// recorded none.
+pub fn render_phase_timings(w: &mut impl Write, peaks: &[PhasePeak], verbosity: Verbosity) {
+    let Some(line) = phase_timings_line(peaks) else {
         return;
     };
     if verbosity == Verbosity::Quiet {
@@ -290,15 +291,22 @@ pub fn render_phase_peaks(w: &mut impl Write, peaks: &[PhasePeak], verbosity: Ve
     let _ = writeln!(w, "{dim}{line}{reset}", reset = Reset.render());
 }
 
-fn phase_peaks_line(peaks: &[PhasePeak]) -> Option<String> {
+fn phase_timings_line(peaks: &[PhasePeak]) -> Option<String> {
     if peaks.is_empty() {
         return None;
     }
     let cells: Vec<String> = peaks
         .iter()
-        .map(|p| format!("{} {}", p.phase, human_bytes(p.peak_bytes)))
+        .map(|p| {
+            let memory = if p.peak_bytes == 0 {
+                "-".to_owned()
+            } else {
+                human_bytes(p.peak_bytes)
+            };
+            format!("{} {}/{memory}", p.phase, format_elapsed(p.millis))
+        })
         .collect();
-    Some(format!("peak memory  {}", cells.join("  ")))
+    Some(format!("phases  {}", cells.join("  ")))
 }
 
 /// Print what the post-scan blob cleanup reclaimed. Silent when nothing was orphaned.
@@ -625,8 +633,7 @@ fn row_for(res: &FileResult, verbosity: Verbosity) -> Option<Row<'_>> {
     }
 }
 
-/// Compact per-document duration: `850ms` under a second, `1.2s` under a minute, `3m05s` beyond.
-#[cfg(any(feature = "documents", test))]
+/// Compact duration: `850ms` under a second, `1.2s` under a minute, `3m05s` beyond.
 fn format_elapsed(ms: u64) -> String {
     match ms {
         0..1000 => format!("{ms}ms"),
@@ -639,7 +646,7 @@ const _: usize = COL_PATH;
 
 #[cfg(test)]
 mod tests {
-    use super::{WarnTally, format_elapsed, phase_peaks_line, sanitize_path, updated_with_reused};
+    use super::{WarnTally, format_elapsed, phase_timings_line, sanitize_path, updated_with_reused};
     use crate::scan_phase_peaks::PhasePeak;
     use crate::scanner::{FileResult, FileStatus};
 
@@ -671,23 +678,28 @@ mod tests {
     }
 
     #[test]
-    fn phase_peaks_line_lists_each_phase_and_is_absent_when_empty() {
-        assert_eq!(phase_peaks_line(&[]), None);
+    fn phase_timings_line_pairs_each_phase_time_with_its_peak_memory() {
+        assert_eq!(phase_timings_line(&[]), None);
         let peaks = [
             PhasePeak {
                 phase: "extract",
                 peak_bytes: 512 * 1024 * 1024,
-                millis: 0,
+                millis: 41_200,
             },
             PhasePeak {
                 phase: "resolve",
                 peak_bytes: 3 * 1024 * 1024 * 1024,
-                millis: 0,
+                millis: 212_000,
+            },
+            PhasePeak {
+                phase: "lanes",
+                peak_bytes: 0,
+                millis: 850,
             },
         ];
         assert_eq!(
-            phase_peaks_line(&peaks).as_deref(),
-            Some("peak memory  extract 512.0MB  resolve 3.0GB")
+            phase_timings_line(&peaks).as_deref(),
+            Some("phases  extract 41.2s/512.0MB  resolve 3m32s/3.0GB  lanes 850ms/-")
         );
     }
 
