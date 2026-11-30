@@ -29,6 +29,12 @@ pub const LANE_RESOLVE_CHUNK: &str = "resolve_chunk";
 pub const LANE_RESOLVE_WRITE: &str = "resolve_write";
 /// The cross-file join of the resolve pass, which loads each re-export hop's facts from the catalogue.
 pub const LANE_RESOLVE_CATALOGUE: &str = "resolve_catalogue";
+/// The cross-file binding join of the resolve pass, under [`LANE_RESOLVE_CATALOGUE`]: every importer's
+/// imports resolved to the exports they bind, in parallel chunks, and the edges staged in order.
+pub const LANE_RESOLVE_XFILE_STITCH: &str = "resolve_xfile_stitch";
+/// The file-level module stitch of the resolve pass (Rust, Go, proto, Starlark), under
+/// [`LANE_RESOLVE_CATALOGUE`].
+pub const LANE_RESOLVE_MODULE_STITCH: &str = "resolve_module_stitch";
 /// Document batches → LanceDB (`scanner_docs::flush_document_batches`).
 pub const LANE_DOC_BATCHES: &str = "doc_batches";
 /// Code-chunk batches → LanceDB (`scanner_vectors::flush_code_batches`).

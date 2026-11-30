@@ -33,6 +33,8 @@ use crate::intel::resolver::ProbeSet;
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::intel::xfile::FileEdgesBuilder;
 use crate::path::RelPath;
+use crate::scanner_lanes::LANE_RESOLVE_MODULE_STITCH;
+use crate::spans;
 use crate::store::Store;
 
 /// Importers staged into one Fjall write batch, as in the binding stitch.
@@ -41,6 +43,10 @@ const COMMIT_BATCH: usize = 256;
 /// Importers resolved per parallel round. Their resolved imports and probes are staged and dropped
 /// before the next round, so what is held at once is bounded by this, not by the corpus.
 const RESOLVE_CHUNK_IMPORTERS: usize = 1024;
+
+/// Importers a parallel split resolves at least, so the resolver caches a split builds (a parsed
+/// `Cargo.toml`, a `go.mod`, a package listing) serve many importers instead of a few.
+const MIN_IMPORTERS_PER_SPLIT: usize = 32;
 
 /// What one import resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,7 +168,9 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
     if importers.is_empty() {
         return true;
     }
+    let _lane = spans::scan_lane(LANE_RESOLVE_MODULE_STITCH).entered();
     let started = std::time::Instant::now();
+    let span = tracing::Span::current();
     let mut keys: Vec<&String> = importers.iter().collect();
     keys.sort_unstable();
     keys.dedup();
@@ -171,8 +179,9 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
     for chunk in keys.chunks(RESOLVE_CHUNK_IMPORTERS) {
         let resolved: Vec<(&String, Vec<ModuleImport>, ProbeSet)> = chunk
             .par_iter()
+            .with_min_len(MIN_IMPORTERS_PER_SPLIT)
             .map_init(AHashMap::new, |resolvers, importer| {
-                resolve_importer(root, store, resolvers, importer)
+                span.in_scope(|| resolve_importer(root, store, resolvers, importer))
             })
             .flatten()
             .collect();
