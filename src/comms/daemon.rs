@@ -24,6 +24,7 @@ use anyhow::Context;
 use tokio::sync::Mutex;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 use super::agents_hub::AgentHub;
 use super::git_history_ops::HistoryEntry;
@@ -696,10 +697,20 @@ impl Broker {
     /// [`CommsOut::Response`]. `gone` is cancelled when the client hangs up mid-request.
     pub async fn handle_framed(&self, req: CommsRequest, session: &mut Session, gone: &CancellationToken) -> CommsOut {
         match req {
-            CommsRequest::Call { id, request } => CommsOut::Reply {
+            CommsRequest::Call {
                 id,
-                response: self.handle(*request, session, gone).await,
-            },
+                traceparent,
+                request,
+            } => {
+                let span = crate::spans::op(request.method());
+                if let Some(traceparent) = traceparent.as_deref() {
+                    crate::trace_context::set_parent(&span, traceparent);
+                }
+                CommsOut::Reply {
+                    id,
+                    response: self.handle(*request, session, gone).instrument(span).await,
+                }
+            }
             bare => CommsOut::Response(self.handle(bare, session, gone).await),
         }
     }

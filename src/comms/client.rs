@@ -432,6 +432,7 @@ impl CommsClient {
         self.send_and_await(
             CommsRequest::Call {
                 id,
+                traceparent: crate::trace_context::current_traceparent(),
                 request: Box::new(req),
             },
             Some(id),
