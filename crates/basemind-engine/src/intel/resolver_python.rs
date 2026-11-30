@@ -28,12 +28,12 @@
 //! answer, and one it misses falls back to the path arithmetic here.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use ahash::AHashSet;
 
 use super::roots::{self, SourceRoot};
-use super::{ProbeSet, probe_file};
+use super::{FsProbeCache, ProbeSet, probe_file};
 use crate::intel::model::ImportEdge;
 use crate::path::RelPath;
 
@@ -52,6 +52,8 @@ const SOURCE_KINDS: [(&str, &str); 2] = [(".py", "__init__.py"), (".pyi", "__ini
 #[derive(Default)]
 pub struct PythonResolver {
     roots: OnceLock<Vec<SourceRoot>>,
+    /// The probe cache the candidate files are checked through.
+    fs: Arc<FsProbeCache>,
     /// ty's module resolver over the indexed Python files, asked first; `None` resolves by path
     /// arithmetic alone.
     #[cfg(feature = "code-intel-python")]
@@ -59,6 +61,11 @@ pub struct PythonResolver {
 }
 
 impl PythonResolver {
+    /// This resolver, probing files through `fs`, a cache shared with other resolvers.
+    pub(crate) fn with_fs(self, fs: Arc<FsProbeCache>) -> Self {
+        Self { fs, ..self }
+    }
+
     /// A resolver that asks ty's module resolver over `files` (the indexed repo-relative paths)
     /// first, and falls back to path arithmetic when ty misses or cannot be built.
     #[cfg(feature = "code-intel-python")]
@@ -116,7 +123,7 @@ impl PythonResolver {
                 return None;
             }
             let package_dir = root.join(package.as_str()?).parent()?.to_path_buf();
-            return module_file(root, &package_dir, &dotted_to_parts(name)?, true, probes);
+            return module_file(root, &package_dir, &dotted_to_parts(name)?, true, probes, &self.fs);
         }
         let specifier = submodule_specifier(&import.specifier, name);
         self.resolve_specifier(root, importer_rel, &specifier, probes)
@@ -152,7 +159,7 @@ impl PythonResolver {
             } else {
                 root.join(&pkg_root)
             };
-            if let Some(hit) = module_file(root, &base, &rel_parts, false, probes) {
+            if let Some(hit) = module_file(root, &base, &rel_parts, false, probes, &self.fs) {
                 return Some(hit);
             }
         }
@@ -195,7 +202,7 @@ impl PythonResolver {
         } else {
             dotted_to_parts(tail)?
         };
-        module_file(root, &base, &parts, false, probes)
+        module_file(root, &base, &parts, false, probes, &self.fs)
     }
 }
 
@@ -262,10 +269,11 @@ fn module_file(
     parts: &[&str],
     package_first: bool,
     probes: &mut ProbeSet,
+    fs: &FsProbeCache,
 ) -> Option<RelPath> {
     SOURCE_KINDS
         .iter()
-        .find_map(|&(suffix, init)| module_source(root, base, parts, (suffix, init), package_first, probes))
+        .find_map(|&(suffix, init)| module_source(root, base, parts, (suffix, init), package_first, probes, fs))
 }
 
 /// [`module_file`] for one source kind: `<base>/<parts...><suffix>` or `<base>/<parts...>/<init>`.
@@ -276,19 +284,20 @@ fn module_source(
     (suffix, init): (&str, &str),
     package_first: bool,
     probes: &mut ProbeSet,
+    fs: &FsProbeCache,
 ) -> Option<RelPath> {
     let mut dir = base.to_path_buf();
     let Some((last, parents)) = parts.split_last() else {
-        return probe_file(root, &dir.join(init), probes);
+        return probe_file(root, &dir.join(init), probes, fs);
     };
     dir.extend(parents);
     let module: PathBuf = dir.join(format!("{last}{suffix}"));
     let package: PathBuf = dir.join(last).join(init);
     if package_first {
         // Both are probed, so a module file that appears beside a package re-stitches its importers.
-        let package_hit = probe_file(root, &package, probes);
-        let module_hit = probe_file(root, &module, probes);
+        let package_hit = probe_file(root, &package, probes, fs);
+        let module_hit = probe_file(root, &module, probes, fs);
         return package_hit.or(module_hit);
     }
-    probe_file(root, &module, probes).or_else(|| probe_file(root, &package, probes))
+    probe_file(root, &module, probes, fs).or_else(|| probe_file(root, &package, probes, fs))
 }
