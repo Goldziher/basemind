@@ -140,6 +140,12 @@ pub struct CacheStats {
     /// which case live git-tool results are cached in RAM and legitimately leave no disk
     /// footprint. It is not, on its own, evidence that the git cache is unused.
     pub git_cache_bytes: u64,
+    /// Recursive byte size of the sha-keyed `commit_files/` tier that this workspace shares with
+    /// the other worktrees of its repository, kept under the main worktree's workspace directory.
+    /// `0` for a main worktree or a workspace outside a repository, whose tier is already part of
+    /// [`Self::git_cache_bytes`]. Not part of [`Self::total_bytes`]: the bytes belong to the main
+    /// worktree's workspace and are counted there.
+    pub git_cache_shared_bytes: u64,
     /// Byte size of `telemetry.jsonl` and its rotated generation `telemetry.jsonl.1`.
     pub telemetry_bytes: u64,
     /// Recursive byte size of the precomputed git-history index (`git-history.fjall/`). Added in
@@ -402,6 +408,7 @@ pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Res
     };
     let lance_bytes = dir_size(&basemind_dir.join("lance"))? + group_lance_bytes;
     let git_cache_bytes = dir_size(&basemind_dir.join(crate::git_cache::GIT_CACHE_DIR))?;
+    let git_cache_shared_bytes = shared_commit_files_bytes(basemind_dir)?;
     let telemetry_bytes =
         file_size(&basemind_dir.join(TELEMETRY_FILENAME))? + file_size(&basemind_dir.join(TELEMETRY_ROTATED_FILENAME))?;
     let git_history_bytes = dir_size(&basemind_dir.join(crate::git_history::GIT_HISTORY_DIR))?;
@@ -433,6 +440,7 @@ pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Res
         memory_vectors_bytes,
         memory_dir,
         git_cache_bytes,
+        git_cache_shared_bytes,
         telemetry_bytes,
         git_history_bytes,
         total_bytes,
@@ -451,6 +459,23 @@ pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Res
         legacy_indexes: legacy.count,
         legacy_index_bytes: legacy.bytes,
     })
+}
+
+/// Size of the `commit_files/` tier a linked worktree shares with its repository, `0` when the
+/// workspace owns its tier or its marker names no root.
+fn shared_commit_files_bytes(basemind_dir: &Path) -> Result<u64, GcError> {
+    let Some(marker) = crate::store::read_workspace_marker(basemind_dir) else {
+        return Ok(0);
+    };
+    let shared = crate::git_history::shared_history_basemind_dir(&marker.root);
+    if shared == basemind_dir {
+        return Ok(0);
+    }
+    dir_size(
+        &shared
+            .join(crate::git_cache::GIT_CACHE_DIR)
+            .join(crate::git_cache_disk::Subdir::CommitFiles.name()),
+    )
 }
 
 /// What [`cache_stats`] says about `repos/`.

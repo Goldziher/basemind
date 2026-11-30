@@ -773,3 +773,49 @@ fn count_blob_files_counts_a_namespace_in_both_layouts() {
 
     assert_eq!(count_blob_files(&fx.basemind_dir.join(BLOBS_DIR)).expect("count"), 2);
 }
+
+fn run_git(dir: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .expect("spawn git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+/// A linked worktree's `cache stats` reports the `commit_files/` tier it shares with its
+/// repository, which lives under the main worktree's workspace directory, and a workspace with no
+/// marker reports none.
+#[test]
+fn cache_stats_reports_the_commit_files_tier_shared_with_the_main_worktree() {
+    crate::store::init_isolated_cache();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let main = tmp.path().join("main");
+    fs::create_dir_all(&main).expect("mk main");
+    run_git(&main, &["init", "-q"]);
+    run_git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let linked = tmp.path().join("linked");
+    run_git(&main, &["worktree", "add", "-q", linked.to_str().expect("utf-8")]);
+
+    let shared = crate::git_history::shared_history_basemind_dir(&linked);
+    let entries = shared
+        .join(crate::git_cache::GIT_CACHE_DIR)
+        .join(crate::git_cache_disk::Subdir::CommitFiles.name());
+    fs::create_dir_all(&entries).expect("mk shared commit_files");
+    let payload = b"shared-commit-files-entry";
+    fs::write(entries.join("abc.msgpack"), payload).expect("write entry");
+
+    let fx = build_fixture();
+    let unmarked = cache_stats_in(&fx.basemind_dir, &fx.blobs()).expect("stats without a marker");
+    assert_eq!(unmarked.git_cache_shared_bytes, 0);
+
+    crate::store::ensure_workspace_marker(&fx.basemind_dir, &linked);
+    let stats = cache_stats_in(&fx.basemind_dir, &fx.blobs()).expect("stats of a linked worktree");
+    assert!(
+        stats.git_cache_shared_bytes >= payload.len() as u64,
+        "the shared tier is reported, got {}",
+        stats.git_cache_shared_bytes
+    );
+    assert_eq!(stats.git_cache_bytes, 0, "the shared tier is not this workspace's own");
+}
