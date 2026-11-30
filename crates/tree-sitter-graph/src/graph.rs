@@ -40,7 +40,24 @@ use crate::execution::error::ExecutionError;
 /// so the set of distinct strings is small and bounded.
 static KIND_INTERNER: LazyLock<Mutex<HashMap<String, &'static str>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+thread_local! {
+    /// Per-thread front of [`KIND_INTERNER`], so the hot path takes no lock: every captured syntax
+    /// node interns its kind, and the shared mutex serialised every worker building a graph.
+    static LOCAL_KINDS: std::cell::RefCell<HashMap<String, &'static str>> = std::cell::RefCell::new(HashMap::new());
+}
+
 fn intern_kind(kind: &str) -> &'static str {
+    LOCAL_KINDS.with(|local| {
+        if let Some(static_kind) = local.borrow().get(kind) {
+            return *static_kind;
+        }
+        let static_kind = intern_kind_shared(kind);
+        local.borrow_mut().insert(kind.to_owned(), static_kind);
+        static_kind
+    })
+}
+
+fn intern_kind_shared(kind: &str) -> &'static str {
     let mut interned = KIND_INTERNER.lock().expect("kind interner lock poisoned");
     if let Some(static_kind) = interned.get(kind) {
         return static_kind;

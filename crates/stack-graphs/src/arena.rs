@@ -176,11 +176,22 @@ impl<T> Arena<T> {
         }
     }
 
-    /// Clear the arena, keeping underlying allocated capacity.  After this, all previous handles into
-    /// the arena are invalid.
-    #[inline(always)]
+    /// Clear the arena, dropping every instance but keeping the underlying allocated capacity.
+    /// After this, all previous handles into the arena are invalid.
     pub fn clear(&mut self) {
-        self.items.truncate(1);
+        // The slots are `MaybeUninit`, so truncating alone would leak whatever the instances own.
+        // The length is cut first so that a panicking `Drop` cannot cause a second drop.
+        let dropped = self.items.len() - 1;
+        unsafe {
+            let first = self.items.as_mut_ptr().add(1).cast::<T>();
+            self.items.set_len(1);
+            std::ptr::slice_from_raw_parts_mut(first, dropped).drop_in_place();
+        }
+    }
+
+    /// Returns the number of instances this arena can hold without reallocating.
+    pub fn capacity(&self) -> usize {
+        self.items.capacity()
     }
 
     /// Adds a new instance to this arena, returning a stable handle to it.
@@ -279,11 +290,21 @@ impl<H, T> SupplementalArena<H, T> {
         }
     }
 
-    /// Clear the supplemantal arena, keeping underlying allocated capacity.  After this,
-    /// all previous handles into the arena are invalid.
-    #[inline(always)]
+    /// Clear the supplemantal arena, dropping every item but keeping the underlying allocated
+    /// capacity.  After this, all previous handles into the arena are invalid.
     pub fn clear(&mut self) {
-        self.items.truncate(1);
+        // See `Arena::clear`: the slots are `MaybeUninit`, so they must be dropped explicitly.
+        let dropped = self.items.len() - 1;
+        unsafe {
+            let first = self.items.as_mut_ptr().add(1).cast::<T>();
+            self.items.set_len(1);
+            std::ptr::slice_from_raw_parts_mut(first, dropped).drop_in_place();
+        }
+    }
+
+    /// Returns the number of items this arena can hold without reallocating.
+    pub fn capacity(&self) -> usize {
+        self.items.capacity()
     }
 
     /// Creates a new, empty supplemental arena, preallocating enough space to store supplemental

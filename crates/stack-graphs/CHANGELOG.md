@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+This crate is vendored in the basemind repository and changed there; the upstream MIT OR Apache-2.0 licence files and copyright notices are kept unchanged.
+
+### Added
+
+- `StackGraph::clear`, `PartialPaths::clear` and `Database::clear` empty a value while keeping its allocations, so one thread can build and stitch many graphs without reallocating, and `retained_capacity` on each reports what is kept so a caller can drop a value that grew too large.
+- `Arena::capacity` and `SupplementalArena::capacity`.
+
+### Fixed
+
+- `Arena::clear` and `SupplementalArena::clear` truncated their storage without dropping the stored items, leaking whatever they owned; they now drop them.
+
+### Changed
+
+- `find_minimal_partial_path_set_in_file` and `find_all_complete_partial_paths` record `Stats::accepted_path_length` only when `StitcherConfig::collect_stats` is set; it was recorded, with a hash map update per accepted path, even when nothing read it.
+
 ## v0.14.1 -- 2024-12-12
 
 ### Fixed

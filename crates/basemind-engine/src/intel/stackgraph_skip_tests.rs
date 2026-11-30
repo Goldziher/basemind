@@ -86,7 +86,7 @@ fn admitted_resolution_matches_the_unadmitted_reference() {
             return;
         }
         let engine = engine(lang).expect("engine builds");
-        let reference = resolve_intra(&engine, lang, src).expect("reference resolves");
+        let (reference, _tree) = resolve_intra(&engine, lang, src).expect("reference resolves");
         assert!(!reference.is_empty(), "{lang} sample must have edges: {src:?}");
         let admitted = resolve_stackgraph(lang, src.as_bytes()).expect("admitted resolves");
         assert_eq!(format!("{reference:?}"), format!("{:?}", admitted.intra), "{lang}: {src:?}");

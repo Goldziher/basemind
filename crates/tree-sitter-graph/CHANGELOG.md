@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+This crate is vendored in the basemind repository and changed there; the upstream MIT OR Apache-2.0 licence files and copyright notices are kept unchanged.
+
+### Changed
+
+- Every executed statement used to render its text with `Display` for its error context, and each lazy value, scoped variable and thunk evaluation cloned that context; a `scan`, `cond` or `for` rendered its whole body each time. The text of every statement is now rendered once per `ast::File` on first execution and shared (`StatementContext::statement` is an `Arc<str>`, `node_kind` a `&'static str`), so a context is reference-count bumps. Error messages are unchanged.
+- Interning a syntax node's kind no longer takes a process-wide lock on every captured node: each thread keeps a front cache of the shared interner.
+- `Location` implements `Hash`.
+
 ## v0.12.0 -- 2024-12-12
 
 Upgraded the `tree-sitter` dependency to version 0.24.

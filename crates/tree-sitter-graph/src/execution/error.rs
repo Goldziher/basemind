@@ -4,7 +4,9 @@
 // Please see the LICENSE-APACHE or LICENSE-MIT files in this distribution for license details.
 // ------------------------------------------------------------------------------------------------
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use thiserror::Error;
 
 use crate::Location;
@@ -82,27 +84,74 @@ pub enum Context {
 
 #[derive(Clone, Debug)]
 pub struct StatementContext {
-    pub statement: String,
+    pub statement: Arc<str>,
     pub statement_location: Location,
     pub stanza_location: Location,
     pub source_location: Location,
-    pub node_kind: String,
+    pub node_kind: &'static str,
 }
 
 impl StatementContext {
-    pub(crate) fn new(stmt: &Statement, stanza: &Stanza, source_node: &tree_sitter::Node) -> Self {
+    pub(crate) fn new(
+        stmt: &Statement,
+        stanza: &Stanza,
+        source_node: &tree_sitter::Node,
+        texts: Option<&StatementTexts>,
+    ) -> Self {
         Self {
-            statement: format!("{}", stmt),
+            statement: StatementTexts::text_of(texts, stmt),
             statement_location: stmt.location(),
             stanza_location: stanza.range.start,
             source_location: Location::from(source_node.range().start_point),
-            node_kind: source_node.kind().to_string(),
+            node_kind: source_node.kind(),
         }
     }
 
-    pub(crate) fn update_statement(&mut self, stmt: &Statement) {
-        self.statement = format!("{}", stmt);
+    pub(crate) fn update_statement(&mut self, stmt: &Statement, texts: Option<&StatementTexts>) {
+        self.statement = StatementTexts::text_of(texts, stmt);
         self.statement_location = stmt.location();
+    }
+}
+
+/// The rendered text of every statement of a graph DSL file, keyed by the statement's location.
+///
+/// Every executed statement carries its text for error reporting. Rendering it with `Display` for
+/// each execution costs a formatted string per statement and per matched node, and a `scan`, `cond`
+/// or `for` renders its whole body; rendering each statement once per file and sharing the result
+/// makes a context a handful of reference-count bumps.
+#[derive(Debug, Default)]
+pub struct StatementTexts {
+    texts: HashMap<Location, Arc<str>>,
+}
+
+impl StatementTexts {
+    /// Renders every statement of `stanzas`, nested ones included.
+    pub(crate) fn for_stanzas(stanzas: &[Stanza]) -> Self {
+        let mut texts = Self::default();
+        for stanza in stanzas {
+            texts.collect(&stanza.statements);
+        }
+        texts
+    }
+
+    fn collect(&mut self, statements: &[Statement]) {
+        for stmt in statements {
+            self.texts.insert(stmt.location(), Arc::from(format!("{}", stmt)));
+            match stmt {
+                Statement::Scan(scan) => scan.arms.iter().for_each(|arm| self.collect(&arm.statements)),
+                Statement::If(cond) => cond.arms.iter().for_each(|arm| self.collect(&arm.statements)),
+                Statement::ForIn(for_in) => self.collect(&for_in.statements),
+                _ => {}
+            }
+        }
+    }
+
+    /// The text of `stmt` from `texts`, rendered on the spot when there is no cache or no entry.
+    pub(crate) fn text_of(texts: Option<&StatementTexts>, stmt: &Statement) -> Arc<str> {
+        texts
+            .and_then(|texts| texts.texts.get(&stmt.location()))
+            .cloned()
+            .unwrap_or_else(|| Arc::from(format!("{}", stmt)))
     }
 }
 

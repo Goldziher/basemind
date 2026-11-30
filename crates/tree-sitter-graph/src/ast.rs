@@ -10,12 +10,14 @@ use regex::Regex;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::OnceLock;
 use tree_sitter::CaptureQuantifier;
 use tree_sitter::Language;
 use tree_sitter::Query;
 
 use crate::Identifier;
 use crate::Location;
+use crate::execution::error::StatementTexts;
 use crate::parser::Range;
 
 /// A graph DSL file
@@ -32,9 +34,17 @@ pub struct File {
     pub stanzas: Vec<Stanza>,
     /// Attribute shorthands defined in the file
     pub shorthands: AttributeShorthands,
+    /// Rendered statement text for error contexts, built on first execution
+    statement_texts: OnceLock<StatementTexts>,
 }
 
 impl File {
+    /// The rendered text of every statement, built once per file.
+    pub(crate) fn statement_texts(&self) -> &StatementTexts {
+        self.statement_texts
+            .get_or_init(|| StatementTexts::for_stanzas(&self.stanzas))
+    }
+
     pub fn new(language: Language) -> File {
         File {
             language,
@@ -43,6 +53,7 @@ impl File {
             query: None,
             stanzas: Vec::new(),
             shorthands: AttributeShorthands::new(),
+            statement_texts: OnceLock::new(),
         }
     }
 }
