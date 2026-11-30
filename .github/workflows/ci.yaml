@@ -108,7 +108,9 @@ jobs:
         # ~keep `comms documents code-intel memory` is the Windows leg for the heavier tiers: the
         # ~keep Windows archive ships `full`, so this runs the documents, code-intel, memory and comms
         # ~keep tests there on every pull request, next to the `comms` leg.
-        features: ["", "full", "comms documents", "comms", "comms documents code-intel memory"]
+        # ~keep `otel` is the opt-in OpenTelemetry export; it is Linux only, since the exporter has no
+        # ~keep platform code and its tests talk to a loopback receiver.
+        features: ["", "full", "comms documents", "comms", "comms documents code-intel memory", "otel"]
         exclude:
           - { os: ubuntu-latest, features: "comms" }
           - { os: macos-26, features: "comms documents" }
@@ -118,10 +120,13 @@ jobs:
           - { os: windows-latest, features: "comms documents" }
           - { os: ubuntu-latest, features: "comms documents code-intel memory" }
           - { os: macos-26, features: "comms documents code-intel memory" }
+          - { os: macos-26, features: "otel" }
+          - { os: windows-latest, features: "otel" }
           - os: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'macos-26' || 'none' }}
           - os: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'windows-latest' || 'none' }}
           - features: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'full' || 'none' }}
           - features: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'comms documents' || 'none' }}
+          - features: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && 'otel' || 'none' }}
     steps:
       - uses: actions/checkout@v7
 
