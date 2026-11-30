@@ -431,7 +431,7 @@ impl AgentHub {
     ) -> Result<PostReply, CommsError> {
         self.ready(Some(gone)).await?;
         let hub = Arc::clone(self);
-        joined(tokio::task::spawn_blocking(move || hub.ops().post(&caller, body)).await)
+        joined(tokio::task::spawn_blocking(crate::spans::carry(move || hub.ops().post(&caller, body))).await)
     }
 
     /// Query threads, on the blocking pool.
@@ -442,7 +442,7 @@ impl AgentHub {
     ) -> Result<ThreadsReply, CommsError> {
         self.ready(None).await?;
         let hub = Arc::clone(self);
-        joined(tokio::task::spawn_blocking(move || hub.ops().threads_query(&caller, query)).await)
+        joined(tokio::task::spawn_blocking(crate::spans::carry(move || hub.ops().threads_query(&caller, query))).await)
     }
 
     /// Change a thread, on the blocking pool. `gone` is cancelled when the client has gone.
@@ -454,7 +454,7 @@ impl AgentHub {
     ) -> Result<ThreadsReply, CommsError> {
         self.ready(Some(gone)).await?;
         let hub = Arc::clone(self);
-        joined(tokio::task::spawn_blocking(move || hub.ops().threads_update(&caller, update)).await)
+        joined(tokio::task::spawn_blocking(crate::spans::carry(move || hub.ops().threads_update(&caller, update))).await)
     }
 
     /// One read, on the blocking pool, with the daemon's notices added.
@@ -479,7 +479,12 @@ impl AgentHub {
         let writes = body.kind().is_ok_and(|kind| kind.writes());
         self.ready(writes.then_some(gone)).await?;
         let (hub, caller) = (Arc::clone(self), caller.clone());
-        joined(tokio::task::spawn_blocking(move || hub.store().and_then(|store| store.inbox(&caller, body))).await)
+        joined(
+            tokio::task::spawn_blocking(crate::spans::carry(move || {
+                hub.store().and_then(|store| store.inbox(&caller, body))
+            }))
+            .await,
+        )
     }
 
     /// `reply` with the daemon's notices for `caller` appended.
@@ -732,7 +737,7 @@ impl AgentHub {
         self.ready(Some(gone)).await?;
         let hub = Arc::clone(self);
         joined(
-            tokio::task::spawn_blocking(move || {
+            tokio::task::spawn_blocking(crate::spans::carry(move || {
                 let store = hub.store()?;
                 let mut report = AgentCleanupReport::default();
                 for thread in threads {
@@ -746,7 +751,7 @@ impl AgentHub {
                 report.swept = swept.messages + swept.threads + swept.replays + swept.seen;
                 report.more = swept.more;
                 Ok(report)
-            })
+            }))
             .await,
         )
     }
@@ -756,13 +761,13 @@ impl AgentHub {
         let Some(Ok(store)) = self.store.current() else {
             return;
         };
-        let swept = tokio::task::spawn_blocking(move || {
+        let swept = tokio::task::spawn_blocking(crate::spans::carry(move || {
             let swept = match rules::check_writable(store.store_version()) {
                 Ok(()) => store.sweep().map(Some),
                 Err(_) => Ok(None),
             };
             (swept, store.flush())
-        })
+        }))
         .await;
         match swept {
             Ok((Ok(Some(report)), flushed)) => {

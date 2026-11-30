@@ -61,9 +61,10 @@ impl BackgroundPool {
     }
 
     /// Queue `job`. It runs inside the Tokio runtime the caller runs in, if any, so it can spawn
-    /// tasks and blocking work of its own.
+    /// tasks and blocking work of its own, and inside the span current at this call.
     pub(crate) fn spawn(&self, job: impl FnOnce() + Send + 'static) {
         let runtime = tokio::runtime::Handle::try_current().ok();
+        let job = crate::spans::carry(job);
         let job: Job = Box::new(move || {
             let _entered = runtime.as_ref().map(tokio::runtime::Handle::enter);
             job();

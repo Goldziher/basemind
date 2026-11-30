@@ -429,7 +429,7 @@ impl Broker {
             None
         } else {
             let (hub, root) = (Arc::clone(&self.agents), hello.root.clone());
-            let repo = tokio::task::spawn_blocking(move || hub.repo_for(&root)).await;
+            let repo = tokio::task::spawn_blocking(crate::spans::carry(move || hub.repo_for(&root))).await;
             match repo {
                 Ok(Ok(repo)) => Some(Arc::new(crate::mcp::AgentContext::new(
                     Arc::clone(&self.agents),
@@ -665,12 +665,12 @@ impl Broker {
     ) -> Result<crate::store_gc::GcReport, crate::store_gc::GcError> {
         let _working = self.begin_work();
         let gate = self.workspaces.blob_gc_gate();
-        let swept = tokio::task::spawn_blocking(move || {
+        let swept = tokio::task::spawn_blocking(crate::spans::carry(move || {
             let Some(_sweeping) = gate.try_sweep(lock_timeout) else {
                 return Err(crate::store_gc::GcError::Starved(lock_timeout));
             };
             crate::store_gc::reap_gc_and_enforce_budget(&crate::data_root::DataRoot::current())
-        });
+        }));
         let result = match swept.await {
             Ok(result) => result,
             Err(join) => Err(crate::store_gc::GcError::Join(join.to_string())),

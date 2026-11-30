@@ -513,7 +513,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             "git_churn",
             tools
                 .call("git_churn", HotFilesParams { window, top_k }, async |s, p| {
-                    s.cli_op(p, Workspace::git_churn).await
+                    s.cli_op("git_churn", p, Workspace::git_churn).await
                 })
                 .await,
         ),
@@ -527,7 +527,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 "git_hotspots",
                 tools
                     .call("git_hotspots", p, async |s, p| {
-                        s.cli_op(p, Workspace::git_hotspots).await
+                        s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
                     })
                     .await,
             )
@@ -551,7 +551,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                         max_tokens,
                         include_files: false,
                     },
-                    async |s, p| s.cli_op(p, Workspace::git_by_path).await,
+                    async |s, p| s.cli_op("git_by_path", p, Workspace::git_by_path).await,
                 )
                 .await,
         ),

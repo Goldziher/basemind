@@ -227,13 +227,14 @@ impl BasemindServer {
     }
 
     /// Run the engine operation `op` for a CLI-only command (`git churn`, `git by-path`): no MCP
-    /// tool, so no cursor binding and no telemetry row ([`adapter::run`]).
-    pub(crate) async fn cli_op<P, R>(&self, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
+    /// tool, so no cursor binding and no telemetry row ([`adapter::run`]). `name` is the operation's
+    /// name in its `op` span.
+    pub(crate) async fn cli_op<P, R>(&self, name: &'static str, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
     where
         P: Send + 'static,
         R: serde::Serialize + 'static,
     {
-        adapter::run(&self.state.shared, p, op).await
+        adapter::run(&self.state.shared, name, p, op).await
     }
 
     /// Body of `code_outline`, shared with `basemind code outline`.
@@ -282,6 +283,6 @@ impl BasemindServer {
         &self,
         p: crate::engine::types::search::GetChunkParams,
     ) -> Result<CallToolResult, McpError> {
-        self.cli_op(p, Workspace::code_chunk).await
+        self.cli_op("code_chunk", p, Workspace::code_chunk).await
     }
 }

@@ -178,7 +178,8 @@ pub(super) fn forward_scan(
         .enable_all()
         .build()
         .context("build tokio runtime")?;
-    runtime.block_on(async {
+    let span = basemind::spans::op_in_view("scan_forward", root, basemind::store::VIEW_WORKING);
+    let forwarded = async {
         let Route::Daemon { mut client, pid, .. } = route(root).await else {
             return Ok(false);
         };
@@ -216,7 +217,8 @@ pub(super) fn forward_scan(
             }
         }
         Ok(true)
-    })
+    };
+    runtime.block_on(tracing::Instrument::instrument(forwarded, span))
 }
 
 /// Hand what the daemon's scan of `root` left owed to the background worker, which forwards the

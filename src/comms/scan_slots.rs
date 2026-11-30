@@ -25,10 +25,10 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     let permit = acquire(slots).await;
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(crate::spans::carry(move || {
         let _permit = permit;
         f()
-    })
+    }))
     .await
 }
 
@@ -51,10 +51,10 @@ where
             return;
         };
         let run = Arc::clone(&run);
-        let ran = tokio::task::spawn_blocking(move || {
+        let ran = tokio::task::spawn_blocking(crate::spans::carry(move || {
             let _permit = permit;
             run(pass)
-        })
+        }))
         .await;
         if let Err(error) = ran {
             tracing::error!(%error, "queued watcher scan panicked");
@@ -62,12 +62,19 @@ where
     }
 }
 
+/// Take a slot, recording on the current `op` span how long the call waited for one when none was free.
 async fn acquire(slots: &'static tokio::sync::Semaphore) -> tokio::sync::SemaphorePermit<'static> {
+    if let Ok(permit) = slots.try_acquire() {
+        return permit;
+    }
+    let started = std::time::Instant::now();
     // The semaphores are statics that are never closed. ~keep
-    slots
+    let permit = slots
         .acquire()
         .await
-        .unwrap_or_else(|_| unreachable!("scan slots are never closed"))
+        .unwrap_or_else(|_| unreachable!("scan slots are never closed"));
+    crate::spans::record_wait(started.elapsed());
+    permit
 }
 
 #[cfg(test)]

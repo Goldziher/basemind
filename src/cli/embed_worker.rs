@@ -346,8 +346,11 @@ pub fn run(root: &Path, config: &Config) -> anyhow::Result<Option<WorkerReport>>
         return Ok(None);
     };
     lower_priority();
+    let _op = crate::spans::op("embed_worker", root).entered();
     #[cfg(feature = "intelligence")]
-    let _pass = crate::embeddings::begin_embed_pass();
+    let pass = crate::embeddings::begin_embed_pass();
+    #[cfg(feature = "intelligence")]
+    let _pass_span = pass.span().clone().entered();
     if super::rescan::daemon_is_up() {
         return via_daemon(root).map(Some);
     }
@@ -601,7 +604,7 @@ impl YieldPoll {
         let watching = Arc::clone(&done);
         let thread = std::thread::Builder::new()
             .name("bm-embed-yield".to_string())
-            .spawn(move || {
+            .spawn(crate::spans::carry(move || {
                 while !watching.load(Ordering::Relaxed) {
                     if asks.asked() {
                         cancel.cancel();
@@ -609,7 +612,7 @@ impl YieldPoll {
                     }
                     std::thread::sleep(YIELD_POLL);
                 }
-            })
+            }))
             .map_err(
                 |error| tracing::warn!(%error, "no yield poll: the pass runs to its end before a writer gets the lock"),
             )

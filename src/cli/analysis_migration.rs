@@ -42,7 +42,7 @@ pub(super) async fn call(tools: &CliContext, cmd: MigrationCmd) -> (&'static str
             };
             let result = tools
                 .call(TOOL, params, async |s, p| {
-                    s.cli_op(p, Workspace::code_migration_check).await
+                    s.cli_op("code_migration_check", p, Workspace::code_migration_check).await
                 })
                 .await;
             (TOOL, result)

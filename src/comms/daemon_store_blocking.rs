@@ -17,7 +17,7 @@ impl Broker {
         F: FnOnce(&mut MachineRegistry) -> T + Send + 'static,
     {
         let mut guard = Arc::clone(&self.machine_registry).lock_owned().await;
-        match tokio::task::spawn_blocking(move || f(&mut guard)).await {
+        match tokio::task::spawn_blocking(crate::spans::carry(move || f(&mut guard))).await {
             Ok(value) => value,
             Err(join) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
             // Only a runtime shutdown cancels a blocking task; the caller is being torn down too.

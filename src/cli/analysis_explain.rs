@@ -45,7 +45,7 @@ pub(super) async fn call(tools: &CliContext, args: ExplainArgs) -> Result<CallTo
     };
     tools
         .call("code_explain", p, async |s, p| {
-            s.cli_op(p, Workspace::code_explain).await
+            s.cli_op("code_explain", p, Workspace::code_explain).await
         })
         .await
 }

@@ -46,7 +46,7 @@ pub(super) async fn call(tools: &CliContext, args: DeadcodeArgs) -> Result<CallT
         limit: args.limit,
     };
     tools
-        .call(TOOL, p, async |s, p| s.cli_op(p, Workspace::code_deadcode).await)
+        .call(TOOL, p, async |s, p| s.cli_op("code_deadcode", p, Workspace::code_deadcode).await)
         .await
 }
 

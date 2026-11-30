@@ -65,7 +65,7 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
         }
     }
     tools
-        .call("code_impact", p, async |s, p| s.cli_op(p, Workspace::code_impact).await)
+        .call("code_impact", p, async |s, p| s.cli_op("code_impact", p, Workspace::code_impact).await)
         .await
 }
 

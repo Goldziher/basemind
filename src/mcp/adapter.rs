@@ -11,6 +11,7 @@ use std::sync::Arc;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
+use tracing::Instrument;
 
 use super::ServerState;
 use crate::dispatch;
@@ -28,10 +29,10 @@ pub(crate) use crate::engine::BUSY_DATA;
 /// handler.
 pub(super) async fn blocking<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
     let held = super::admission::held();
-    match tokio::task::spawn_blocking(move || {
+    match tokio::task::spawn_blocking(crate::spans::carry(move || {
         let _held = held;
         body()
-    })
+    }))
     .await
     {
         Ok(value) => value,
@@ -46,10 +47,10 @@ async fn blocking_answer(
     body: impl FnOnce() -> Result<CallToolResult, McpError> + Send + 'static,
 ) -> Result<CallToolResult, McpError> {
     let held = super::admission::held();
-    tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(crate::spans::carry(move || {
         let _held = held;
         body()
-    })
+    }))
     .await
     .unwrap_or_else(|join| Err(dispatch::task_failed(&join)))
 }
@@ -64,7 +65,10 @@ where
 {
     let ws = Arc::clone(&state.shared);
     let telemetry = Arc::clone(&state.telemetry);
-    blocking_answer(move || dispatch::paged_call(&ws, &telemetry, p, op)).await
+    let span = crate::spans::op(P::TOOL, &ws.root);
+    blocking_answer(move || dispatch::paged_call(&ws, &telemetry, p, op))
+        .instrument(span)
+        .await
 }
 
 /// [`call`] for a verb tool that pages nothing ([`dispatch::unpaged_call`]).
@@ -76,18 +80,29 @@ where
 {
     let ws = Arc::clone(&state.shared);
     let telemetry = Arc::clone(&state.telemetry);
-    blocking_answer(move || dispatch::unpaged_call(&ws, &telemetry, p, op)).await
+    let span = crate::spans::op(P::TOOL, &ws.root);
+    blocking_answer(move || dispatch::unpaged_call(&ws, &telemetry, p, op))
+        .instrument(span)
+        .await
 }
 
 /// `op`'s answer with no cursor binding and no telemetry row, its text compact JSON: a CLI-only
 /// command is not a tool call.
-pub(super) async fn run<P, R>(ws: &Arc<Workspace>, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
+pub(super) async fn run<P, R>(
+    ws: &Arc<Workspace>,
+    name: &'static str,
+    p: P,
+    op: Op<P, R>,
+) -> Result<CallToolResult, McpError>
 where
     P: Send + 'static,
     R: Serialize + 'static,
 {
     let ws = Arc::clone(ws);
-    blocking_answer(move || dispatch::plain_call(&ws, p, op)).await
+    let span = crate::spans::op(name, &ws.root);
+    blocking_answer(move || dispatch::plain_call(&ws, p, op))
+        .instrument(span)
+        .await
 }
 
 /// [`run`] for a resource read: it answers as the tool it mirrors, its text in that tool's encoding
@@ -98,7 +113,10 @@ where
     R: Serialize + 'static,
 {
     let ws = Arc::clone(ws);
-    blocking_answer(move || dispatch::mirror_call(&ws, p, op)).await
+    let span = crate::spans::op(P::TOOL, &ws.root);
+    blocking_answer(move || dispatch::mirror_call(&ws, p, op))
+        .instrument(span)
+        .await
 }
 
 #[cfg(test)]
@@ -106,6 +124,28 @@ mod tests {
     use rmcp::model::ErrorCode;
 
     use super::*;
+    use crate::dispatch::span_recorder_tests as recorder;
+
+    /// A blocking hop runs its body under the span that was current where it was awaited, so the
+    /// spans the body opens stay in the call's tree.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blocking_hop_keeps_the_span_current_at_the_call() {
+        recorder::install();
+        let parent = crate::spans::scan_lane("adapter_hop_parent");
+        blocking(|| drop(crate::spans::scan_phase("adapter_hop_child")))
+            .instrument(parent)
+            .await;
+
+        let parent = recorder::named(crate::spans::SCAN_LANE)
+            .into_iter()
+            .find(|span| span.field(crate::spans::FIELD_LANE) == "adapter_hop_parent")
+            .expect("the parent span");
+        let child = recorder::named(crate::spans::SCAN_PHASE)
+            .into_iter()
+            .find(|span| span.field(crate::spans::FIELD_PHASE) == "adapter_hop_child")
+            .expect("the child span");
+        assert_eq!(child.parent, Some(parent.id));
+    }
 
     /// A panic in a tool body (the `index_rescan` scan, say) is an internal error the shim reports as
     /// an `isError` result, not an unwind into the request handler.

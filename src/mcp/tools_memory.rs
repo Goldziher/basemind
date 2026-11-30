@@ -103,11 +103,11 @@ impl BasemindServer {
 
     /// Delete one note. No MCP tool: `basemind memory delete`.
     pub(crate) async fn memory_delete_call(&self, p: MemoryDeleteParams) -> Result<CallToolResult, McpError> {
-        self.cli_op(p, Workspace::memory_delete).await
+        self.cli_op("memory_delete", p, Workspace::memory_delete).await
     }
 
     /// Remove every note of the repository group. No MCP tool: `basemind memory clear`.
     pub(crate) async fn memory_clear_call(&self, p: MemoryClearParams) -> Result<CallToolResult, McpError> {
-        self.cli_op(p, Workspace::memory_clear).await
+        self.cli_op("memory_clear", p, Workspace::memory_clear).await
     }
 }
