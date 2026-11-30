@@ -36,3 +36,5 @@ scans of different roots running at once yield two separate trees.
 | `op` | debug | `name` | Reserved for a named operation outside a scan. |
 
 The names and fields are constants of the engine's `spans` module; its tests pin them.
+
+A build with the `profiling` feature can write these spans to a trace file: `basemind manual trace-file`.
