@@ -62,6 +62,7 @@ impl ast::File {
             location_attr: config.location_attr.clone(),
             variable_name_attr: config.variable_name_attr.clone(),
             match_node_attr: config.match_node_attr.clone(),
+            statement_texts: Some(self.statement_texts()),
         };
 
         let mut locals = VariableMap::new();
@@ -194,7 +195,7 @@ impl ast::Stanza {
         debug!("match {:?} at {}", node, self.range.start);
         trace!("{{");
         for statement in &self.statements {
-            let error_context = { StatementContext::new(statement, self, &node) };
+            let error_context = { StatementContext::new(statement, self, &node, config.statement_texts) };
             let mut exec = ExecutionContext {
                 source,
                 graph,
@@ -389,8 +390,9 @@ impl ast::Scan {
             };
 
             for statement in &arm.statements {
-                arm_exec.error_context.statement = format!("{}", statement);
-                arm_exec.error_context.statement_location = statement.location();
+                arm_exec
+                    .error_context
+                    .update_statement(statement, exec.config.statement_texts);
                 statement
                     .execute_lazy(&mut arm_exec)
                     .with_context(|| format!("matching {} with arm \"{}\"", match_string, arm.regex,).into())
@@ -449,8 +451,9 @@ impl ast::If {
                     cancellation_flag: exec.cancellation_flag,
                 };
                 for stmt in &arm.statements {
-                    arm_exec.error_context.statement = format!("{}", stmt);
-                    arm_exec.error_context.statement_location = stmt.location();
+                    arm_exec
+                        .error_context
+                        .update_statement(stmt, exec.config.statement_texts);
                     stmt.execute_lazy(&mut arm_exec)?;
                 }
                 break;
@@ -496,8 +499,9 @@ impl ast::ForIn {
             };
             self.variable.add_lazy(&mut loop_exec, value.into(), false)?;
             for stmt in &self.statements {
-                loop_exec.error_context.statement = format!("{}", stmt);
-                loop_exec.error_context.statement_location = stmt.location();
+                loop_exec
+                    .error_context
+                    .update_statement(stmt, exec.config.statement_texts);
                 stmt.execute_lazy(&mut loop_exec)?;
             }
         }

@@ -64,7 +64,9 @@ fn a_filemap_write_interrupted_at_any_byte_is_never_read_as_intact_and_is_repair
                 "a write cut at byte {cut} of {} (l2: {with_l2}) does not read as a map",
                 full.len()
             );
-            store.write_filemap_hex(&hash, &l1(), with_l2.then(l2).as_ref()).unwrap();
+            store
+                .write_filemap_hex(&hash, &l1(), with_l2.then(l2).as_ref())
+                .unwrap();
             assert!(store.filemap_blob_is_intact(&hash), "the cut at byte {cut} is repaired");
             assert_eq!(std::fs::read(&path).unwrap(), full, "the repair writes the whole blob");
         }
@@ -101,7 +103,10 @@ fn a_written_filemap_round_trips_through_the_direct_write() {
     assert_eq!(store.read_l2_by_hex(&hash).unwrap(), Some(l2()));
     assert!(store.filemap_blob_is_intact(&hash));
     let leftovers = tmp_files_named(&store.blobs_dir, &hash);
-    assert!(leftovers.is_empty(), "the direct write leaves no tmp file: {leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "the direct write leaves no tmp file: {leftovers:?}"
+    );
 }
 
 /// The tmp files under `blobs_dir` whose name contains `fragment`.
@@ -128,12 +133,22 @@ fn a_legacy_blob_still_reads_and_is_replaced_by_a_current_one() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, &legacy).unwrap();
 
-    assert_eq!(store.read_l1_by_hex(&hash).unwrap(), Some(l1()), "the legacy blob reads");
-    assert!(!store.filemap_blob_is_intact(&hash), "a legacy blob is not a current one");
+    assert_eq!(
+        store.read_l1_by_hex(&hash).unwrap(),
+        Some(l1()),
+        "the legacy blob reads"
+    );
+    assert!(
+        !store.filemap_blob_is_intact(&hash),
+        "a legacy blob is not a current one"
+    );
 
     store.write_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
 
-    assert!(store.filemap_blob_is_intact(&hash), "the write replaced the legacy blob");
+    assert!(
+        store.filemap_blob_is_intact(&hash),
+        "the write replaced the legacy blob"
+    );
     assert_eq!(store.read_l2_by_hex(&hash).unwrap(), Some(l2()));
 }
 
@@ -191,9 +206,18 @@ fn concurrent_writers_of_one_name_all_succeed_and_leave_a_whole_blob() {
             handles.into_iter().map(|handle| handle.join().unwrap()).collect()
         });
 
-        assert!(results.iter().all(Result::is_ok), "{case}: every writer succeeds: {results:?}");
+        assert!(
+            results.iter().all(Result::is_ok),
+            "{case}: every writer succeeds: {results:?}"
+        );
         let written = std::fs::read(&path).unwrap();
-        assert!(payloads.contains(&written), "{case}: the blob is one writer's whole bytes");
-        assert!(tmp_files_named(tmp.path(), "").is_empty(), "{case}: no tmp file is left");
+        assert!(
+            payloads.contains(&written),
+            "{case}: the blob is one writer's whole bytes"
+        );
+        assert!(
+            tmp_files_named(tmp.path(), "").is_empty(),
+            "{case}: no tmp file is left"
+        );
     }
 }

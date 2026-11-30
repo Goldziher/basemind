@@ -35,10 +35,9 @@
 //! failure warns but never aborts the scan. Idempotency across re-scans is documented on
 //! [`crate::index::writer::IndexWriter::upsert_cross_file_edge`].
 
-use std::cell::RefCell;
 use std::ops::Deref;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use ahash::AHashMap;
 
@@ -46,7 +45,7 @@ use crate::index::IndexDb;
 use crate::index::keys::{EdgeKinds, FileEdge, FileEdges, MAX_UNRESOLVED_SPECIFIERS};
 use crate::intel::model::{ExportEdge, ImportEdge, ReexportEdge, ResolvedEdge};
 use crate::intel::resolver::{ProbeSet, SpecifierResolver};
-use crate::intel::stage_budget::BudgetedWriter;
+use crate::once_map::OnceMap;
 use crate::store::Store;
 
 /// Import/export facts for one file, harvested during the resolve pass's per-file loop so the
@@ -67,8 +66,8 @@ pub struct FileFacts {
 /// Commit the cross-file edge batch in bounded chunks, matching the primary scan's
 /// `INDEX_COMMIT_BATCH`: caps peak memory and periodically releases Fjall's write lock so a
 /// concurrent MCP reader isn't blocked for the whole stitch. A count of edges is not itself a
-/// memory bound — [`BudgetedWriter`] adds the byte bounds, including the process-wide staged-byte
-/// ceiling this staging was previously invisible to.
+/// memory bound — [`crate::intel::stage_budget::BudgetedWriter`] adds the byte bounds, including
+/// the process-wide staged-byte ceiling this staging was previously invisible to.
 const COMMIT_BATCH: usize = 256;
 
 /// How far the join follows a re-export chain before giving up. A name imported through a package
@@ -81,17 +80,20 @@ const MAX_REEXPORT_HOPS: usize = 8;
 /// otherwise the file's persisted `.rref` blob, read at most once. The blob path is what keeps the
 /// incremental pass O(affected): a re-export hop file that is not itself being re-stitched is loaded
 /// on demand instead of the whole corpus being loaded up front.
+///
+/// Shared by the stitch's worker threads: each blob is read, and each export map built, once per
+/// pass by whichever worker reaches it first; concurrent workers wait for that one build.
 struct FactsCatalog<'a> {
     store: &'a Store,
     resident: &'a AHashMap<String, FileFacts>,
-    loaded: RefCell<AHashMap<String, Option<Rc<FileFacts>>>>,
-    export_maps: RefCell<AHashMap<String, Rc<AHashMap<String, u32>>>>,
+    loaded: OnceMap<String, Option<Arc<FileFacts>>>,
+    export_maps: OnceMap<String, Option<Arc<AHashMap<String, u32>>>>,
 }
 
 /// A borrowed-or-shared view of one file's [`FileFacts`].
 enum Facts<'a> {
     Resident(&'a FileFacts),
-    Loaded(Rc<FileFacts>),
+    Loaded(Arc<FileFacts>),
 }
 
 impl Deref for Facts<'_> {
@@ -110,8 +112,8 @@ impl<'a> FactsCatalog<'a> {
         Self {
             store,
             resident,
-            loaded: RefCell::default(),
-            export_maps: RefCell::default(),
+            loaded: OnceMap::default(),
+            export_maps: OnceMap::default(),
         }
     }
 
@@ -122,10 +124,7 @@ impl<'a> FactsCatalog<'a> {
             return Some(Facts::Resident(facts));
         }
         self.loaded
-            .borrow_mut()
-            .entry(key.to_string())
-            .or_insert_with(|| self.load(key).map(Rc::new))
-            .clone()
+            .get_or_init(key.to_string(), || self.load(key).map(Arc::new))
             .map(Facts::Loaded)
     }
 
@@ -145,17 +144,12 @@ impl<'a> FactsCatalog<'a> {
 
     /// The `name_start` of `key`'s export called `name`.
     fn export_start(&self, key: &str, name: &str) -> Option<u32> {
-        let cached = self.export_maps.borrow().get(key).cloned();
-        let map = match cached {
-            Some(map) => map,
-            None => {
-                let facts = self.facts(key)?;
-                let map: Rc<AHashMap<String, u32>> =
-                    Rc::new(facts.exports.iter().map(|e| (e.name.clone(), e.name_start)).collect());
-                self.export_maps.borrow_mut().insert(key.to_string(), Rc::clone(&map));
-                map
-            }
-        };
+        let map = self.export_maps.get_or_init(key.to_string(), || {
+            let facts = self.facts(key)?;
+            Some(Arc::new(
+                facts.exports.iter().map(|e| (e.name.clone(), e.name_start)).collect(),
+            ))
+        })?;
         map.get(name).copied()
     }
 }
@@ -355,141 +349,16 @@ fn indexed_submodule(
 /// `importers` holds the facts of the files being (re)stitched; a file reached only as a re-export
 /// hop is loaded from its blob on demand. Each importer's language (from the primary index)
 /// selects a `SpecifierResolver`; importers in a language with no compiled-in resolver are
-/// skipped. Resolvers are built once per language and cached for the duration of the stitch.
+/// skipped. Importers resolve in parallel chunks (see [`parallel`]); each worker builds a resolver per
+/// language once and reuses it, and all of them share one per-pass memo of file-system probes. The
+/// edges are staged serially, in importer order, so the rows are those of a sequential run.
 pub fn stitch_cross_file_edges(
     root: &Path,
     store: &Store,
     index_db: &IndexDb,
     importers: &AHashMap<String, FileFacts>,
 ) -> bool {
-    if importers.is_empty() {
-        return true;
-    }
-    let catalog = FactsCatalog::new(store, importers);
-    let mut resolvers: AHashMap<String, Option<SpecifierResolver>> = AHashMap::new();
-    let mut batch = BudgetedWriter::new(index_db, COMMIT_BATCH, "cross-file stitch");
-    let mut edges = 0usize;
-
-    let mut importer_keys: Vec<&String> = importers.keys().collect();
-    importer_keys.sort_unstable();
-    for importer_key in importer_keys {
-        let importer_facts = &importers[importer_key];
-        if importer_facts.imports.is_empty() {
-            continue;
-        }
-        let Some(language) = store.lookup(importer_key.as_str()).map(|e| e.language.clone()) else {
-            continue;
-        };
-        let resolver = resolvers
-            .entry(language)
-            .or_insert_with_key(|lang| SpecifierResolver::for_stitch(lang, store));
-        let Some(resolver) = resolver.as_ref() else {
-            continue;
-        };
-        resolver.begin_importer();
-        let importer_rel = crate::path::RelPath::from(importer_key.as_str());
-        let mut probes = ProbeSet::default();
-        let mut targets: Vec<(u32, crate::path::RelPath, u32)> = Vec::new();
-        let mut file_edges = FileEdgesBuilder::default();
-
-        for import in &importer_facts.imports {
-            let resolved = resolver.resolve(root, importer_key, import, &mut probes);
-            let target_rel = resolved.clone().filter(|target| store.lookup(target).is_some());
-            let Some(target_rel) = target_rel else {
-                // The module's file decides whether it has submodules, indexed or not. ~keep
-                let package = resolved.as_ref();
-                match indexed_submodule(root, store, resolver, importer_key, package, import, &mut probes) {
-                    Some(submodule) => file_edges.hit(submodule, import),
-                    None => {
-                        tracing::debug!(
-                            importer = %importer_rel,
-                            specifier = %import.specifier,
-                            "cross-file stitch: specifier did not resolve to an indexed file — skipping"
-                        );
-                        file_edges.miss(import);
-                    }
-                }
-                continue;
-            };
-            // A file is never its own import target: `from . import a` in `pkg/__init__.py` resolves the
-            // package to the importer itself. It records no file edge, but the name still binds to the
-            // package's own exports first and falls back to a submodule when none does.
-            if target_rel.as_str() != Some(importer_key.as_str()) {
-                file_edges.hit(target_rel.clone(), import);
-            }
-            if import.is_type || import.module_only {
-                continue;
-            }
-
-            let Some(wanted) = import.imported.as_deref().or_else(|| resolver.default_export_name()) else {
-                continue;
-            };
-            let bound =
-                resolve_export_transitively(root, store, &catalog, resolver, target_rel.clone(), wanted, &mut probes);
-            let (def_rel, name_start) = match bound {
-                Ok(bound) => bound,
-                Err(Unbound::Module) => continue,
-                Err(Unbound::Absent) => continue,
-                Err(Unbound::Package(package, name)) => {
-                    let terminal = ImportEdge {
-                        imported: Some(name),
-                        ..import.clone()
-                    };
-                    if let Some(submodule) = indexed_submodule(
-                        root,
-                        store,
-                        resolver,
-                        importer_key,
-                        Some(&package),
-                        &terminal,
-                        &mut probes,
-                    ) {
-                        file_edges.hit(submodule, import);
-                    }
-                    continue;
-                }
-            };
-            targets.push((import.local_start, def_rel.clone(), name_start));
-            let mut use_starts: Vec<u32> = vec![import.local_start];
-            for edge in &importer_facts.import_uses {
-                if edge.def_start == import.local_start && !use_starts.contains(&edge.use_start) {
-                    use_starts.push(edge.use_start);
-                }
-            }
-            for use_start in use_starts {
-                let staged = batch
-                    .writer()
-                    .upsert_cross_file_edge(&def_rel, name_start, &importer_rel, use_start);
-                match staged {
-                    Ok(()) => {
-                        edges += 1;
-                        batch.item_staged();
-                    }
-                    Err(error) => tracing::warn!(
-                        importer = %importer_rel,
-                        target = %def_rel,
-                        %error,
-                        "cross-file stitch: failed to stage edge — skipping"
-                    ),
-                }
-            }
-        }
-
-        if !probes.is_empty() || !targets.is_empty() {
-            batch
-                .writer()
-                .upsert_import_probes(&importer_rel, &targets, &probes.hashes());
-            batch.item_staged();
-        }
-        batch.writer().upsert_file_edges(&importer_rel, &file_edges.finish());
-        batch.item_staged();
-    }
-
-    let committed = batch.finish();
-    if committed {
-        tracing::debug!(edges, "cross-file stitch: staged cross-file resolved edges");
-    }
-    committed
+    parallel::stitch(root, store, index_db, importers, parallel::Exec::Parallel)
 }
 
 /// Collects one importer's `FileEdges` while its imports resolve. Shared with the file-level
@@ -593,3 +462,10 @@ impl FileEdgesBuilder {
         }
     }
 }
+
+#[path = "xfile_parallel.rs"]
+mod parallel;
+
+#[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
+#[path = "xfile_parallel_tests.rs"]
+mod parallel_tests;

@@ -22,6 +22,8 @@
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use std::path::Path;
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+use std::sync::Arc;
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::model::ImportEdge;
@@ -29,6 +31,8 @@ use crate::intel::model::ImportEdge;
 use crate::intel::resolver_io::{self, Coverage};
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::path::RelPath;
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) use fs_cache::FsProbeCache;
 
 /// Every repo-relative path a resolver consulted while resolving one importer's imports: hit
 /// targets, failed probe candidates, and the config files (`tsconfig.json`, `package.json`) it read.
@@ -104,32 +108,42 @@ impl SpecifierResolver {
     ///
     /// To merely ask *whether* a language is resolvable, use [`supports`](Self::supports): it
     /// answers without constructing anything.
+    #[cfg(test)]
     pub(crate) fn for_language(language: &str) -> Option<Self> {
+        Self::for_language_cached(language, &Arc::default())
+    }
+
+    /// [`for_language`](Self::for_language) over a probe cache shared with other resolvers: every
+    /// path probe any of them makes reaches the file system once per cache.
+    pub(crate) fn for_language_cached(language: &str, fs: &Arc<FsProbeCache>) -> Option<Self> {
         match language {
             #[cfg(feature = "code-intel-js")]
-            "javascript" | "typescript" | "tsx" => Some(Self::Js(Box::new(js::JsResolver::new()))),
+            "javascript" | "typescript" | "tsx" => Some(Self::Js(Box::new(js::JsResolver::new(Arc::clone(fs))))),
             #[cfg(feature = "code-intel-stack")]
-            "python" => Some(Self::Python(python::PythonResolver::default())),
+            "python" => Some(Self::Python(python::PythonResolver::default().with_fs(Arc::clone(fs)))),
             #[cfg(feature = "code-intel-stack")]
-            "java" => Some(Self::Java(java::JavaResolver::default())),
+            "java" => Some(Self::Java(java::JavaResolver::default().with_fs(Arc::clone(fs)))),
             _ => None,
         }
     }
 
     /// The resolver the cross-file stitch uses for `language`: [`for_language`](Self::for_language),
     /// except that with feature `code-intel-python` a Python import is first resolved by ty's module
-    /// resolver over the files indexed in `store`. Build it once per stitch, like the JS resolver.
+    /// resolver over the files indexed in `store`. Build it once per worker of a stitch, like the JS
+    /// resolver, over the stitch's shared probe cache `fs`.
     #[cfg_attr(
         not(feature = "code-intel-python"),
         allow(unused_variables, reason = "only the ty-backed Python resolver reads the index")
     )]
-    pub(crate) fn for_stitch(language: &str, store: &crate::store::Store) -> Option<Self> {
+    pub(crate) fn for_stitch(language: &str, store: &crate::store::Store, fs: &Arc<FsProbeCache>) -> Option<Self> {
         #[cfg(feature = "code-intel-python")]
         if language == "python" {
             let files = store.index.files.keys().filter_map(RelPath::as_str);
-            return Some(Self::Python(python::PythonResolver::with_ty(files)));
+            return Some(Self::Python(
+                python::PythonResolver::with_ty(files).with_fs(Arc::clone(fs)),
+            ));
         }
-        Self::for_language(language)
+        Self::for_language_cached(language, fs)
     }
 
     /// Whether a resolver is compiled in for `language` — the capability check, with no resolver
@@ -296,10 +310,12 @@ mod relative_to_root_tests {
 /// Record `candidate` as consulted and return its repo-relative path when it is a regular file.
 /// Used by the path-arithmetic resolvers, whose every probe is an `is_file` on a computed candidate.
 #[cfg(feature = "code-intel-stack")]
-fn probe_file(root: &Path, candidate: &Path, probes: &mut ProbeSet) -> Option<RelPath> {
+fn probe_file(root: &Path, candidate: &Path, probes: &mut ProbeSet, fs: &FsProbeCache) -> Option<RelPath> {
     let rel = to_repo_relative(root, candidate)?;
     probes.insert_rel(&rel);
-    resolver_io::is_file(candidate, Coverage::Probed).then_some(rel)
+    let exists = fs.is_file(candidate);
+    resolver_io::probe(candidate, exists, Coverage::Probed);
+    exists.then_some(rel)
 }
 
 #[cfg(feature = "code-intel-js")]
@@ -331,13 +347,12 @@ pub(crate) mod js {
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, OnceLock};
 
-    use ahash::AHashMap;
     use oxc_resolver::{
         FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
     };
 
     use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST, Workspace};
-    use super::{ProbeSet, to_repo_relative};
+    use super::{FsProbeCache, ProbeSet, to_repo_relative};
     use crate::intel::model::ImportEdge;
     use crate::intel::resolver_io::{self, Coverage};
     use crate::path::RelPath;
@@ -367,24 +382,23 @@ pub(crate) mod js {
     /// so the log is the complete input set of a resolution. A successful directory `metadata` is
     /// not logged: directories carry no state beyond the files in them, and those are logged.
     ///
-    /// Reads are memoised for the life of the resolver. [`JsResolver::begin_importer`] empties oxc's
-    /// own cache for every importer so its probes reach the log, which would otherwise make each
-    /// importer re-read every `package.json` and `tsconfig` `extends` chain from disk; the memo
-    /// serves those bytes again while the path is still logged on every read, so probes stay complete.
+    /// Every answer is memoised in the stitch's shared [`FsProbeCache`]. [`JsResolver::begin_importer`]
+    /// empties oxc's own cache for every importer so its probes reach the log, which would otherwise
+    /// make each importer stat its candidates and re-read every `package.json` and `tsconfig`
+    /// `extends` chain from disk; the shared memo serves those answers again while the path is still
+    /// logged on every call, so probes stay complete.
     struct RecordingFs {
         inner: FileSystemOs,
         log: ProbeLog,
-        /// Bytes of each file read so far, `None` for one that does not exist. Other errors are
-        /// not memoised.
-        reads: Mutex<AHashMap<PathBuf, Option<Arc<[u8]>>>>,
+        cache: Arc<FsProbeCache>,
     }
 
     impl RecordingFs {
-        fn with_log(log: ProbeLog) -> Self {
+        fn with_log(log: ProbeLog, cache: Arc<FsProbeCache>) -> Self {
             Self {
                 inner: <FileSystemOs as FileSystem>::new(),
                 log,
-                reads: Mutex::default(),
+                cache,
             }
         }
 
@@ -400,39 +414,20 @@ pub(crate) mod js {
             }
         }
 
-        /// The bytes at `path`, read from disk once per resolver.
+        /// The bytes at `path`, read from disk once per pass; the read is recorded on every call.
         fn read_memoised(&self, path: &Path) -> io::Result<Arc<[u8]>> {
             self.log.note(path);
-            if let Some(known) = self.reads.lock().ok().and_then(|reads| reads.get(path).cloned()) {
-                return known.ok_or_else(|| io::ErrorKind::NotFound.into());
-            }
-            let read = FileSystem::read(&self.inner, path);
-            resolver_io::note_read(path, read.as_ref().ok().map(Vec::as_slice), Coverage::Probed);
-            match read {
-                Ok(bytes) => {
-                    let bytes: Arc<[u8]> = bytes.into();
-                    self.remember(path, Some(Arc::clone(&bytes)));
-                    Ok(bytes)
-                }
-                Err(err) => {
-                    if err.kind() == io::ErrorKind::NotFound {
-                        self.remember(path, None);
-                    }
-                    Err(err)
-                }
-            }
-        }
-
-        fn remember(&self, path: &Path, bytes: Option<Arc<[u8]>>) {
-            if let Ok(mut reads) = self.reads.lock() {
-                reads.insert(path.to_path_buf(), bytes);
-            }
+            let read = self
+                .cache
+                .read(path, || FileSystem::read(&self.inner, path).map(Arc::from));
+            resolver_io::note_read(path, read.as_ref().ok().map(|bytes| &bytes[..]), Coverage::Probed);
+            read
         }
     }
 
     impl FileSystem for RecordingFs {
         fn new() -> Self {
-            Self::with_log(ProbeLog::default())
+            Self::with_log(ProbeLog::default(), Arc::default())
         }
 
         fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -446,14 +441,16 @@ pub(crate) mod js {
         }
 
         fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-            let result = FileSystem::metadata(&self.inner, path);
+            let result = self.cache.metadata(path, || FileSystem::metadata(&self.inner, path));
             self.note_unless_dir(path, &result);
             Self::record_probe(path, &result);
             result
         }
 
         fn symlink_metadata(&self, path: &Path) -> io::Result<FileMetadata> {
-            let result = FileSystem::symlink_metadata(&self.inner, path);
+            let result = self
+                .cache
+                .symlink_metadata(path, || FileSystem::symlink_metadata(&self.inner, path));
             self.note_unless_dir(path, &result);
             result
         }
@@ -472,7 +469,9 @@ pub(crate) mod js {
 
         fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
             self.log.note(path);
-            let canonical = FileSystem::canonicalize(&self.inner, path);
+            let canonical = self
+                .cache
+                .canonicalize(path, || FileSystem::canonicalize(&self.inner, path));
             resolver_io::link(
                 path,
                 canonical.as_ref().ok().map(PathBuf::as_path),
@@ -505,11 +504,11 @@ pub(crate) mod js {
         /// `./util.js` specifier maps back to `util.ts` (TS's rewritten-extension convention), the
         /// standard import/require conditions are enabled for `package.json` `exports` maps, and
         /// tsconfig `baseUrl` / `paths` are discovered per importing file (see the module docs).
-        pub(crate) fn new() -> Self {
+        pub(crate) fn new(cache: Arc<FsProbeCache>) -> Self {
             let ext_alias = |from: &str, to: &[&str]| (from.to_string(), to.iter().map(|s| (*s).to_string()).collect());
             let log = ProbeLog::default();
             let inner = ResolverGeneric::new_with_file_system(
-                RecordingFs::with_log(log.clone()),
+                RecordingFs::with_log(log.clone(), cache),
                 ResolveOptions {
                     extensions: RESOLVE_EXTENSIONS.iter().map(|e| (*e).to_string()).collect(),
                     extension_alias: vec![
@@ -539,7 +538,7 @@ pub(crate) mod js {
         /// Forget everything oxc has cached and everything recorded so far. oxc memoises every stat
         /// and parsed config, so without this a second importer would hit the cache for the paths
         /// the first one consulted and its probes would never reach the log. Config bytes stay
-        /// memoised in [`RecordingFs`], so each config file is read from disk once per resolver.
+        /// memoised in the shared probe cache, so each config file is read from disk once per pass.
         ///
         /// Invariant: an importer's probes are exactly the paths its own resolution consulted, a
         /// function of that importer and the tree alone. The incremental re-stitch reaches an
@@ -621,6 +620,10 @@ pub(crate) mod js {
     }
 }
 
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[path = "resolver_fs_cache.rs"]
+pub(crate) mod fs_cache;
+
 #[cfg(feature = "code-intel-js")]
 #[path = "resolver_js_workspace.rs"]
 mod js_workspace;
@@ -672,12 +675,12 @@ pub(crate) mod java {
     //! no cross-file resolution today (a miss, never a wrong answer).
 
     use std::path::Path;
-    use std::sync::OnceLock;
+    use std::sync::{Arc, OnceLock};
 
     use ahash::AHashSet;
 
     use super::roots::{self, SourceRoot};
-    use super::{ProbeSet, probe_file};
+    use super::{FsProbeCache, ProbeSet, probe_file};
     use crate::intel::model::ImportEdge;
     use crate::intel::resolver_io;
     use crate::path::RelPath;
@@ -694,9 +697,15 @@ pub(crate) mod java {
     #[derive(Default)]
     pub struct JavaResolver {
         roots: OnceLock<Vec<SourceRoot>>,
+        fs: Arc<FsProbeCache>,
     }
 
     impl JavaResolver {
+        /// This resolver, probing files through `fs`, a cache shared with other resolvers.
+        pub(crate) fn with_fs(self, fs: Arc<FsProbeCache>) -> Self {
+            Self { fs, ..self }
+        }
+
         /// Resolve `import`'s fully-qualified name (`com.example.Foo`) to `<root>/com/example/Foo.java`
         /// under some source root. `None` for wildcard imports or when no matching file exists.
         pub(crate) fn resolve(
@@ -719,7 +728,7 @@ pub(crate) mod java {
                 for source_root in &source_roots {
                     let mut base = root.to_path_buf();
                     base.extend(source_root.split('/').filter(|segment| !segment.is_empty()));
-                    if let Some(hit) = probe_file(root, &base.join(&rel_java), probes) {
+                    if let Some(hit) = probe_file(root, &base.join(&rel_java), probes, &self.fs) {
                         return Some(hit);
                     }
                 }

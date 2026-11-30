@@ -287,6 +287,33 @@ impl Database {
         }
     }
 
+    /// Empties this database, keeping its allocations, so one thread can reuse it across graphs.
+    /// Every handle into the database is invalid afterwards.
+    pub fn clear(&mut self) {
+        self.partial_paths.clear();
+        self.local_nodes.clear();
+        self.symbol_stack_keys.clear();
+        self.symbol_stack_key_cache.clear();
+        self.paths_by_start_node.clear();
+        self.root_paths_by_precondition_prefix.clear();
+        self.root_paths_by_precondition_with_variable.clear();
+        self.root_paths_by_precondition_without_variable.clear();
+        self.incoming_paths.clear();
+    }
+
+    /// The number of slots [`clear`][Self::clear] keeps. A caller that reuses a `Database` compares
+    /// it with a bound and drops one that grew past it.
+    pub fn retained_capacity(&self) -> usize {
+        self.partial_paths.capacity()
+            + self.symbol_stack_keys.capacity()
+            + self.symbol_stack_key_cache.capacity()
+            + self.paths_by_start_node.capacity()
+            + self.root_paths_by_precondition_prefix.capacity()
+            + self.root_paths_by_precondition_with_variable.capacity()
+            + self.root_paths_by_precondition_without_variable.capacity()
+            + self.incoming_paths.capacity()
+    }
+
     /// Adds a partial path to this database.  We do not deduplicate partial paths in any way; it's
     /// your responsibility to only add each partial path once.
     pub fn add_partial_path(
@@ -1067,6 +1094,7 @@ impl ForwardPartialPathStitcher<Edge> {
         config.apply(&mut stitcher);
         stitcher.set_check_only_join_nodes(true);
 
+        let collect_stats = config.collect_stats();
         let mut accepted_path_length = FrequencyDistribution::default();
         while !stitcher.is_complete() {
             cancellation_flag.check("finding complete partial paths")?;
@@ -1076,7 +1104,9 @@ impl ForwardPartialPathStitcher<Edge> {
             );
             for path in stitcher.previous_phase_partial_paths() {
                 if as_complete_as_necessary(graph, path) {
-                    accepted_path_length.record(path.edges.len());
+                    if collect_stats {
+                        accepted_path_length.record(path.edges.len());
+                    }
                     visit(graph, partials, path);
                 }
             }
@@ -1130,6 +1160,7 @@ impl<H: Clone> ForwardPartialPathStitcher<H> {
         config.apply(&mut stitcher);
         stitcher.set_check_only_join_nodes(true);
 
+        let collect_stats = config.collect_stats();
         let mut accepted_path_length = FrequencyDistribution::default();
         while !stitcher.is_complete() {
             cancellation_flag.check("finding complete partial paths")?;
@@ -1140,7 +1171,9 @@ impl<H: Clone> ForwardPartialPathStitcher<H> {
             let (graph, partials, _) = candidates.get_graph_partials_and_db();
             for path in stitcher.previous_phase_partial_paths() {
                 if path.is_complete(graph) {
-                    accepted_path_length.record(path.edges.len());
+                    if collect_stats {
+                        accepted_path_length.record(path.edges.len());
+                    }
                     visit(graph, partials, path);
                 }
             }

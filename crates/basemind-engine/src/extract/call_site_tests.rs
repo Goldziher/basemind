@@ -9,7 +9,12 @@ fn calls(lang: &'static str, src: &str) -> Vec<(String, String)> {
     calls.sort_by_key(|c| c.start_byte);
     calls
         .iter()
-        .map(|c| (c.callee.clone(), src[c.start_byte as usize..c.end_byte as usize].to_string()))
+        .map(|c| {
+            (
+                c.callee.clone(),
+                src[c.start_byte as usize..c.end_byte as usize].to_string(),
+            )
+        })
         .collect()
 }
 
@@ -28,21 +33,17 @@ fn constructor_jsx_method_reference_and_generic_uses_are_call_sites() {
             "class B extends A { constructor() { super(1); } }\n",
             &[("super", "super(1)")],
         ),
-        ("typescript", "const w = new (getClass())();\n", &[("getClass", "getClass()")]),
+        (
+            "typescript",
+            "const w = new (getClass())();\n",
+            &[("getClass", "getClass()")],
+        ),
         ("typescript", "const s = tag`x${1}`;\n", &[("tag", "tag`x${1}`")]),
         ("tsx", "const t = <Tile />;\n", &[("Tile", "Tile />")]),
-        (
-            "tsx",
-            "const t = <Tile a={1}>x</Tile>;\n",
-            &[("Tile", "Tile a={1}>")],
-        ),
+        ("tsx", "const t = <Tile a={1}>x</Tile>;\n", &[("Tile", "Tile a={1}>")]),
         ("tsx", "const t = <ui.Tile />;\n", &[("Tile", "Tile />")]),
         ("tsx", "const t = <div><span /></div>;\n", &[]),
-        (
-            "java",
-            "class A { void f() { new Foo(1); } }\n",
-            &[("Foo", "Foo(1)")],
-        ),
+        ("java", "class A { void f() { new Foo(1); } }\n", &[("Foo", "Foo(1)")]),
         (
             "java",
             "class A { void f() { new Foo<String>(); new Foo<>(); } }\n",
@@ -58,8 +59,16 @@ fn constructor_jsx_method_reference_and_generic_uses_are_call_sites() {
             "class A { void f() { run(Widget::build); } }\n",
             &[("run", "run(Widget::build)"), ("build", "build")],
         ),
-        ("java", "class A { void f() { g(this::m); } }\n", &[("g", "g(this::m)"), ("m", "m")]),
-        ("java", "class A { void f() { g(Widget::new); } }\n", &[("g", "g(Widget::new)"), ("Widget", "Widget::new")]),
+        (
+            "java",
+            "class A { void f() { g(this::m); } }\n",
+            &[("g", "g(this::m)"), ("m", "m")],
+        ),
+        (
+            "java",
+            "class A { void f() { g(Widget::new); } }\n",
+            &[("g", "g(Widget::new)"), ("Widget", "Widget::new")],
+        ),
         (
             "go",
             "package m\nfunc u() int { return Make[int](3) }\n",
@@ -85,9 +94,21 @@ fn constructor_jsx_method_reference_and_generic_uses_are_call_sites() {
 fn plain_calls_are_unchanged_by_the_use_patterns() {
     let cases: &[(&str, &str, &[(&str, &str)])] = &[
         ("typescript", "a.b(1);\nc();\n", &[("b", "b(1)"), ("c", "c()")]),
-        ("tsx", "a.b(1);\nc();\nconst t = <div>{c()}</div>;\n", &[("b", "b(1)"), ("c", "c()"), ("c", "c()")]),
-        ("java", "class A { void f() { a.b(1); c(); } }\n", &[("b", "b(1)"), ("c", "c()")]),
-        ("go", "package m\nfunc u() { a.B(1); c() }\n", &[("B", "B(1)"), ("c", "c()")]),
+        (
+            "tsx",
+            "a.b(1);\nc();\nconst t = <div>{c()}</div>;\n",
+            &[("b", "b(1)"), ("c", "c()"), ("c", "c()")],
+        ),
+        (
+            "java",
+            "class A { void f() { a.b(1); c(); } }\n",
+            &[("b", "b(1)"), ("c", "c()")],
+        ),
+        (
+            "go",
+            "package m\nfunc u() { a.B(1); c() }\n",
+            &[("B", "B(1)"), ("c", "c()")],
+        ),
     ];
     for (lang, src, want) in cases {
         assert_eq!(calls(lang, src), pairs(want), "{lang}");

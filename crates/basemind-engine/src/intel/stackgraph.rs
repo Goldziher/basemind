@@ -31,8 +31,7 @@ use std::sync::{Arc, LazyLock};
 
 use stack_graphs::arena::Handle;
 use stack_graphs::graph::{Node, StackGraph};
-use stack_graphs::partial::PartialPaths;
-use stack_graphs::stitching::{Database, DatabaseCandidates, ForwardPartialPathStitcher, StitcherConfig};
+use stack_graphs::stitching::{DatabaseCandidates, ForwardPartialPathStitcher, StitcherConfig};
 use tree_sitter_graph::Variables;
 use tree_sitter_stack_graphs::StackGraphLanguage;
 
@@ -42,6 +41,8 @@ use crate::once_map::OnceMap;
 
 #[path = "stackgraph_admission.rs"]
 mod admission;
+#[path = "stackgraph_scratch.rs"]
+mod scratch;
 pub use admission::{ResolveStats, snapshot_stats, take_stats};
 
 /// The vendored Python name-binding rules.
@@ -110,7 +111,14 @@ fn build_engine(lang: LangId) -> Option<Arc<LangEngine>> {
     };
     let source = tsg_source(lang)?;
     let sgl = match StackGraphLanguage::from_str(ts_language, &source) {
-        Ok(sgl) => sgl,
+        Ok(mut sgl) => {
+            // Resolution reads spans, symbols and edges only. The per-node debug attributes (a
+            // formatted string each) and the containing-line, syntax-type and definiens metadata
+            // (an interned string each) are never read, so building them is wasted work.
+            sgl.set_debug_attributes(false);
+            sgl.set_source_metadata(false);
+            sgl
+        }
         Err(err) => {
             tracing::warn!(
                 lang,
@@ -175,8 +183,8 @@ pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRef
         let _permit = admission::ADMISSION.acquire(admission::weight_for(src.len()));
         resolve_intra(&engine, lang, src)
     };
-    let intra = match intra {
-        Ok(edges) => edges,
+    let (intra, tree) = match intra {
+        Ok(built) => built,
         Err(err) => {
             admission::record(admission::Outcome::FallbackBudget);
             tracing::debug!(lang, bytes = source.len(), error = %err, "stackgraph: intra-file resolution failed");
@@ -187,7 +195,7 @@ pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRef
 
     let mut out = FileResolvedRefs::new(lang);
     out.intra = intra;
-    populate_imports_exports(lang, source, &mut out);
+    populate_from_tree(lang, source, tree.root_node(), &mut out);
     Some(out)
 }
 
@@ -306,23 +314,38 @@ fn stitcher_config() -> StitcherConfig {
 }
 
 /// Build the stack graph for `src` and stitch reference→definition partial paths, keeping only
-/// edges whose definition lands in THIS file.
-fn resolve_intra(engine: &LangEngine, lang: LangId, src: &str) -> Result<Vec<ResolvedEdge>, String> {
-    let mut graph = StackGraph::new();
+/// edges whose definition lands in THIS file. Returns the edges with the parse tree the graph was
+/// built from, so the import and export queries need no second parse.
+///
+/// Runs in this thread's reusable [`scratch::Scratch`], which is empty on entry and emptied again on
+/// exit.
+fn resolve_intra(
+    engine: &LangEngine,
+    lang: LangId,
+    src: &str,
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), String> {
+    scratch::with_scratch(|scratch| stitch_file(engine, lang, src, scratch))
+}
+
+fn stitch_file(
+    engine: &LangEngine,
+    lang: LangId,
+    src: &str,
+    scratch: &mut scratch::Scratch,
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), String> {
+    let scratch::Scratch { graph, partials, db } = scratch;
     let file = graph.get_or_create_file("<file>");
     let globals = Variables::new();
     let deadline = Deadline::start(STACKGRAPH_BUDGET);
 
-    engine
+    let tree = engine
         .sgl
-        .build_stack_graph_into(&mut graph, file, src, &globals, &deadline)
+        .build_stack_graph_into_with_tree(graph, file, src, &globals, &deadline)
         .map_err(|e| format!("build_stack_graph_into: {e}"))?;
 
-    let mut partials = PartialPaths::new();
-    let mut db = Database::new();
     ForwardPartialPathStitcher::find_minimal_partial_path_set_in_file(
-        &graph,
-        &mut partials,
+        graph,
+        partials,
         file,
         stitcher_config(),
         &deadline,
@@ -343,7 +366,7 @@ fn resolve_intra(engine: &LangEngine, lang: LangId, src: &str) -> Result<Vec<Res
     let mut edges: Vec<ResolvedEdge> = Vec::new();
     let mut seen: ahash::AHashSet<(u32, u32, u32, u32)> = ahash::AHashSet::new();
     ForwardPartialPathStitcher::find_all_complete_partial_paths(
-        &mut DatabaseCandidates::new(&graph, &mut partials, &mut db),
+        &mut DatabaseCandidates::new(graph, partials, db),
         references,
         stitcher_config(),
         &deadline,
@@ -378,7 +401,7 @@ fn resolve_intra(engine: &LangEngine, lang: LangId, src: &str) -> Result<Vec<Res
         budget = %deadline.summary(),
         "stackgraph: resolved"
     );
-    Ok(edges)
+    Ok((edges, tree))
 }
 
 /// Absolute (start, end) byte offsets of a node's source span, or `None` for nodes with no source
@@ -395,7 +418,7 @@ fn span_bytes(graph: &StackGraph, node: Handle<Node>) -> Option<(u32, u32)> {
     Some((start as u32, end as u32))
 }
 
-/// Fill `imports`/`exports` best-effort.
+/// Fill `imports`/`exports` best-effort from the file's parse tree.
 ///
 /// Both sides are extracted with small per-language tree-sitter queries that capture the **identifier
 /// node** directly, so `name_start` / `local_start` are byte-precise:
@@ -409,17 +432,23 @@ fn span_bytes(graph: &StackGraph, node: Handle<Node>) -> Option<(u32, u32)> {
 /// - **Imports** capture the local-name identifier node, since L1's `Import` only records the
 ///   whole-statement range, not the per-name local span an `ImportEdge` needs.
 ///
-/// Both are best-effort: a parse or query failure leaves the (already-valid) `intra`-only record
-/// untouched.
+/// The tree is the one the stack-graph build already parsed, so a file is parsed once.
+fn populate_from_tree(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    extract_exports(lang, source, root, out);
+    extract_imports(lang, source, root, out);
+}
+
+/// Reference implementation of the imports/exports extraction that parses `source` itself, as the
+/// engine did before it shared the stack-graph build's parse tree. Tests compare the shared-tree
+/// path against it; a parse or query failure leaves `out` untouched.
+#[cfg(test)]
 fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {
         return;
     };
-    let root = tree.root_node();
-    extract_exports(lang, source, root, out);
-    extract_imports(lang, source, root, out);
+    populate_from_tree(lang, source, tree.root_node(), out);
 }
 
 /// Extract module-level export identifiers with a cached per-language tree-sitter query. Captures
@@ -898,3 +927,7 @@ mod import_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_skip_tests.rs"]
 mod skip_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_reuse_tests.rs"]
+mod reuse_tests;

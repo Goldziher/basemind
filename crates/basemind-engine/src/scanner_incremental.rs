@@ -203,10 +203,10 @@ fn scan_paths_inner(
     // Owed from here until the pass below completes, unless a pass the scan owed earlier is
     // still outstanding: that one this batch does not settle.
     let resolve_was_owed = store.index_db.as_ref().is_none_or(|db| db.resolve_dirty());
-    if let Some(db) = store.index_db.as_ref().filter(|_| !resolve_was_owed) {
-        if let Err(error) = db.set_resolve_dirty(true) {
-            tracing::warn!(%error, "resolve pass: could not mark the pass owed");
-        }
+    if let Some(db) = store.index_db.as_ref().filter(|_| !resolve_was_owed)
+        && let Err(error) = db.set_resolve_dirty(true)
+    {
+        tracing::warn!(%error, "resolve pass: could not mark the pass owed");
     }
     let drive = ScanDrive {
         root,

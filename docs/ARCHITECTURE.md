@@ -151,7 +151,8 @@ src/
 │   │                         (feature code-intel-python)
 │   ├── xfile.rs            — cross-file stitch (importer binding → export site)
 │   ├── js.rs               — JS/TS via oxc (feature code-intel-js)
-│   ├── stackgraph.rs       — Python/Java via vendored .tsg stack-graphs
+│   ├── stackgraph.rs       — Python/Java via vendored .tsg stack-graphs (one parse per file)
+│   ├── stackgraph_scratch.rs — per-thread reusable graph/partial-path/database state
 │   │                         (feature code-intel-stack)
 │   └── tsg/{python,java}.tsg — vendored stack-graph name-binding rulesets
 ├── git_history/            — precomputed git-history index (`git-history.fjall/` in the workspace cache,
@@ -938,7 +939,9 @@ Other bounds that are not `[resources]` keys:
 - **Stack-graph resolution** (`src/intel/stackgraph.rs`) abandons a file past 600,000 steps, 50,000
   partial paths or a 3 s budget (degrading to the `locals` fallback) and runs at most 2 builds at a
   time; a wall-clock budget alone let parallel workers stitching 100-200 KB files take a large-monorepo
-  scan from ~2 GB to 9-13 GB.
+  scan from ~2 GB to 9-13 GB. Each file is parsed once (the graph build returns its tree to the
+  import/export queries), and each worker thread reuses one emptied graph/partial-path/database set
+  (`src/intel/stackgraph_scratch.rs`), dropped rather than kept when a file grew it past about 25 MB.
 - **Panicking embed jobs** are contained (`catch_unwind`) so a panic surfaces as an error instead of
   aborting the process through rayon.
 - **Allocator.** `mimalloc` is the global allocator (it returns freed pages to the OS;

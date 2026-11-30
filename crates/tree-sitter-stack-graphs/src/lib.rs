@@ -379,6 +379,51 @@ pub use tree_sitter_graph::Variables;
 
 const MAX_PARSE_ERRORS: usize = 5;
 
+thread_local! {
+    static PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// The calling thread's parser, reused across files so each build does not allocate a new one.
+    static PARSER: std::cell::RefCell<Parser> = std::cell::RefCell::new(Parser::new());
+}
+
+/// Parses `source` with the calling thread's reusable parser, polling `cancellation_flag` while it
+/// runs.
+fn parse_source(
+    language: &tree_sitter::Language,
+    source: &str,
+    cancellation_flag: &dyn CancellationFlag,
+) -> Result<tree_sitter::Tree, BuildError> {
+    PARSER.with(|cell| -> Result<tree_sitter::Tree, BuildError> {
+        let mut parser = cell.borrow_mut();
+        parser.set_language(language)?;
+        let mut progress = |_: &tree_sitter::ParseState| -> std::ops::ControlFlow<()> {
+            if cancellation_flag.check("parsing").is_err() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        };
+        let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
+        let bytes = source.as_bytes();
+        let len = bytes.len();
+        let mut read = |i: usize, _: tree_sitter::Point| -> &[u8] { if i < len { &bytes[i..] } else { &[] } };
+        let tree = parser.parse_with_options(&mut read, None, Some(options));
+        if tree.is_none() {
+            // A cancelled parse keeps its partial state and would resume on the next file.
+            parser.reset();
+        }
+        tree.ok_or(BuildError::ParseError)
+    })
+}
+
+/// Number of source parses [`Builder`] has started on the calling thread. A test hook: a caller
+/// that must parse each file once compares it before and after a build.
+pub fn parses_on_this_thread() -> usize {
+    PARSE_COUNT.with(std::cell::Cell::get)
+}
+
 static DROP_SCOPES_TYPE: &str = "drop_scopes";
 static POP_SCOPED_SYMBOL_TYPE: &str = "pop_scoped_symbol";
 static POP_SYMBOL_TYPE: &str = "pop_symbol";
@@ -444,6 +489,8 @@ pub struct StackGraphLanguage {
     tsg_path: PathBuf,
     tsg_source: std::borrow::Cow<'static, str>,
     functions: Functions,
+    debug_attributes: bool,
+    source_metadata: bool,
 }
 
 impl StackGraphLanguage {
@@ -457,6 +504,8 @@ impl StackGraphLanguage {
             tsg_path: PathBuf::from("<tsg>"),
             tsg_source: Cow::from(String::new()),
             functions: Self::default_functions(),
+            debug_attributes: true,
+            source_metadata: true,
         }
     }
 
@@ -471,6 +520,8 @@ impl StackGraphLanguage {
             tsg_path: PathBuf::from("<missing tsg path>"),
             tsg_source: Cow::from(tsg_source.to_string()),
             functions: Self::default_functions(),
+            debug_attributes: true,
+            source_metadata: true,
         })
     }
 
@@ -486,6 +537,23 @@ impl StackGraphLanguage {
         let mut sgl = Self::from_str(language, tsg_source)?;
         sgl.tsg_path = tsg_path;
         Ok(sgl)
+    }
+
+    /// Enables or disables the `debug_*` node and edge attributes (TSG location, variable name and
+    /// match node) that graph construction records for diagnostics. They are on by default. Turning
+    /// them off skips one formatted string per created node and edge and leaves the resulting
+    /// stack graph identical apart from its debug info, so callers that never read that info
+    /// should disable them.
+    pub fn set_debug_attributes(&mut self, enabled: bool) {
+        self.debug_attributes = enabled;
+    }
+
+    /// Enables or disables loading the descriptive source metadata of nodes: the interned text of
+    /// the containing line, the `syntax_type` string and the definiens span. They are on by default.
+    /// Node spans are always loaded. Path stitching never reads the metadata, so a caller that only
+    /// needs spans and resolved paths saves one string interning per node by disabling it.
+    pub fn set_source_metadata(&mut self, enabled: bool) {
+        self.source_metadata = enabled;
     }
 
     pub fn set_tsg_info(&mut self, path: PathBuf, source: Cow<'static, str>) {
@@ -552,6 +620,22 @@ impl StackGraphLanguage {
             .build(globals, cancellation_flag)
     }
 
+    /// Like [`build_stack_graph_into`][Self::build_stack_graph_into], but hands back the syntax
+    /// tree the graph was built from, so a caller that needs the parse tree too does not parse the
+    /// source a second time. The tree has no parse errors: a source with parse errors fails the
+    /// build instead.
+    pub fn build_stack_graph_into_with_tree<'a>(
+        &'a self,
+        stack_graph: &'a mut StackGraph,
+        file: Handle<File>,
+        source: &'a str,
+        globals: &'a Variables<'a>,
+        cancellation_flag: &'a dyn CancellationFlag,
+    ) -> Result<tree_sitter::Tree, BuildError> {
+        self.builder_into_stack_graph(stack_graph, file, source)
+            .build_returning_tree(globals, cancellation_flag)
+    }
+
     /// Create a builder that will execute the graph construction rules for this language against
     /// a source file, creating new nodes and edges in `stack_graph`.  Any new nodes created during
     /// execution will belong to `file`.  (The source file must be implemented in this language,
@@ -593,29 +677,18 @@ impl<'a> Builder<'a> {
     }
 
     /// Executes this builder.
-    pub fn build(
+    pub fn build(self, globals: &'a Variables<'a>, cancellation_flag: &dyn CancellationFlag) -> Result<(), BuildError> {
+        self.build_returning_tree(globals, cancellation_flag).map(|_| ())
+    }
+
+    /// Executes this builder and returns the syntax tree it parsed the source into.
+    pub fn build_returning_tree(
         mut self,
         globals: &'a Variables<'a>,
         cancellation_flag: &dyn CancellationFlag,
-    ) -> Result<(), BuildError> {
-        let tree = {
-            let mut parser = Parser::new();
-            parser.set_language(&self.sgl.language)?;
-            let mut progress = |_: &tree_sitter::ParseState| -> std::ops::ControlFlow<()> {
-                if cancellation_flag.check("parsing").is_err() {
-                    std::ops::ControlFlow::Break(())
-                } else {
-                    std::ops::ControlFlow::Continue(())
-                }
-            };
-            let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-            let bytes = self.source.as_bytes();
-            let len = bytes.len();
-            let mut read = |i: usize, _: tree_sitter::Point| -> &[u8] { if i < len { &bytes[i..] } else { &[] } };
-            parser
-                .parse_with_options(&mut read, None, Some(options))
-                .ok_or(BuildError::ParseError)?
-        };
+    ) -> Result<tree_sitter::Tree, BuildError> {
+        PARSE_COUNT.with(|count| count.set(count.get() + 1));
+        let tree = parse_source(&self.sgl.language, self.source, cancellation_flag)?;
         let parse_errors = ParseError::into_all(tree);
         if !parse_errors.errors().is_empty() {
             return Err(BuildError::ParseErrors(parse_errors));
@@ -639,24 +712,26 @@ impl<'a> Builder<'a> {
                 .expect("Failed to set FILE_PATH");
         }
 
-        let config = ExecutionConfig::new(&self.sgl.functions, &globals)
-            .lazy(true)
-            .debug_attributes(
+        let mut config = ExecutionConfig::new(&self.sgl.functions, &globals).lazy(true);
+        if self.sgl.debug_attributes {
+            config = config.debug_attributes(
                 [DEBUG_ATTR_PREFIX, "tsg_location"].concat().as_str().into(),
                 [DEBUG_ATTR_PREFIX, "tsg_variable"].concat().as_str().into(),
                 [DEBUG_ATTR_PREFIX, "tsg_match_node"].concat().as_str().into(),
             );
+        }
 
-        let tree: &'a tree_sitter::Tree = unsafe { transmute(&tree) };
+        let tree_ref: &'a tree_sitter::Tree = unsafe { transmute(&tree) };
         self.sgl.tsg.execute_into(
             &mut self.graph,
-            tree,
+            tree_ref,
             self.source,
             &config,
             &(cancellation_flag as &dyn CancellationFlag),
         )?;
 
-        self.load(cancellation_flag)
+        self.load(cancellation_flag)?;
+        Ok(tree)
     }
 
     /// Create a graph node to represent the stack graph node. It is the callers responsibility to
@@ -1110,14 +1185,22 @@ impl<'a> Builder<'a> {
             } {
                 source_span.end = source_span.start.clone();
             }
-            let containing_line = &self.source[source_span.start.containing_line.clone()];
-            let containing_line = self.stack_graph.add_string(containing_line);
+            let containing_line = self.sgl.source_metadata.then(|| {
+                let line = &self.source[source_span.start.containing_line.clone()];
+                self.stack_graph.add_string(line)
+            });
             let source_info = self.stack_graph.source_info_mut(node_handle);
             source_info.span = source_span;
-            source_info.containing_line = ControlledOption::some(containing_line);
+            if let Some(containing_line) = containing_line {
+                source_info.containing_line = ControlledOption::some(containing_line);
+            }
         }
 
-        if let Some(syntax_type) = node.attributes.get(SYNTAX_TYPE_ATTR) {
+        if let Some(syntax_type) = node
+            .attributes
+            .get(SYNTAX_TYPE_ATTR)
+            .filter(|_| self.sgl.source_metadata)
+        {
             let syntax_type = syntax_type.as_str()?;
             let syntax_type = self.stack_graph.add_string(syntax_type);
             let source_info = self.stack_graph.source_info_mut(node_handle);
@@ -1128,6 +1211,9 @@ impl<'a> Builder<'a> {
     }
 
     fn load_definiens_info(&mut self, node_ref: GraphNodeRef, node_handle: Handle<Node>) -> Result<(), BuildError> {
+        if !self.sgl.source_metadata {
+            return Ok(());
+        }
         let node = &self.graph[node_ref];
         let definiens_node = match node.attributes.get(DEFINIENS_NODE_ATTR) {
             Some(Value::Null) => return Ok(()),

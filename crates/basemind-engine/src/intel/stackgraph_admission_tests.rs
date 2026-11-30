@@ -82,7 +82,9 @@ fn a_queued_large_file_is_not_starved_by_later_small_ones() {
             "a small file must not pass a queued large one"
         );
         drop(held);
-        done_rx.recv_timeout(GUARD).expect("the large file is admitted once the budget frees");
+        done_rx
+            .recv_timeout(GUARD)
+            .expect("the large file is admitted once the budget frees");
     });
 }
 

@@ -74,6 +74,7 @@ pub(super) struct Permit<'a> {
 
 impl Permit<'_> {
     /// The weight this permit holds, after clamping to the budget.
+    #[cfg(test)]
     pub(super) fn weight(&self) -> usize {
         self.weight
     }
@@ -150,7 +151,10 @@ impl Admission {
             let nanos = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
             self.waited_nanos.fetch_add(nanos, Relaxed);
         }
-        Permit { admission: self, weight }
+        Permit {
+            admission: self,
+            weight,
+        }
     }
 
     /// Take `weight` now if it fits and nobody is queued; never blocks.
@@ -162,7 +166,10 @@ impl Admission {
             return None;
         }
         state.used += weight;
-        Some(Permit { admission: self, weight })
+        Some(Permit {
+            admission: self,
+            weight,
+        })
     }
 }
 

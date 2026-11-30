@@ -82,6 +82,7 @@ impl File {
             location_attr: config.location_attr.clone(),
             variable_name_attr: config.variable_name_attr.clone(),
             match_node_attr: config.match_node_attr.clone(),
+            statement_texts: None,
         };
 
         let mut locals = VariableMap::new();
@@ -182,7 +183,7 @@ impl Stanza {
                     .nodes_for_capture_index(self.full_match_stanza_capture_index as u32)
                     .next()
                     .expect("missing full capture");
-                StatementContext::new(statement, self, &node)
+                StatementContext::new(statement, self, &node, config.statement_texts)
             };
             let mut exec = ExecutionContext {
                 source,
@@ -414,7 +415,9 @@ impl Scan {
             };
 
             for statement in &arm.statements {
-                arm_exec.error_context.update_statement(statement);
+                arm_exec
+                    .error_context
+                    .update_statement(statement, exec.config.statement_texts);
                 statement
                     .execute(&mut arm_exec)
                     .with_context(|| format!("matching {} with arm \"{}\"", match_string, arm.regex,).into())
@@ -468,7 +471,9 @@ impl If {
                     cancellation_flag: exec.cancellation_flag,
                 };
                 for stmt in &arm.statements {
-                    arm_exec.error_context.update_statement(stmt);
+                    arm_exec
+                        .error_context
+                        .update_statement(stmt, exec.config.statement_texts);
                     stmt.execute(&mut arm_exec)
                         .with_context(|| arm_exec.error_context.clone().into())?;
                 }
@@ -512,7 +517,9 @@ impl ForIn {
             };
             self.variable.add(&mut loop_exec, value, false)?;
             for stmt in &self.statements {
-                loop_exec.error_context.update_statement(stmt);
+                loop_exec
+                    .error_context
+                    .update_statement(stmt, exec.config.statement_texts);
                 stmt.execute(&mut loop_exec)
                     .with_context(|| loop_exec.error_context.clone().into())?;
             }

@@ -93,6 +93,18 @@ impl InternedStringArena {
         }
     }
 
+    /// Forgets every string, keeping the current buffer's capacity for reuse. Every
+    /// [`InternedStringContent`] handed out before this is dangling afterwards.
+    fn reset(&mut self) {
+        self.full_buffers.clear();
+        self.current_buffer.clear();
+    }
+
+    /// Bytes this arena has allocated across its buffers.
+    fn capacity(&self) -> usize {
+        self.current_buffer.capacity() + self.full_buffers.iter().map(Vec::capacity).sum::<usize>()
+    }
+
     fn add(&mut self, value: &str) -> InternedStringContent {
         let value = value.as_bytes();
         let len = value.len();
@@ -1391,6 +1403,47 @@ impl StackGraph {
     /// Creates a new, initially empty stack graph.
     pub fn new() -> StackGraph {
         StackGraph::default()
+    }
+
+    /// Empties this stack graph back to the state [`new`][Self::new] returns, keeping the
+    /// allocations it grew so one thread can build many graphs without reallocating. Every handle
+    /// into the graph is invalid afterwards. Use [`retained_capacity`][Self::retained_capacity] to
+    /// decide whether the kept allocations are worth keeping.
+    pub fn clear(&mut self) {
+        // The hash maps key on `&'static str` slices of the interned strings; empty them before the
+        // strings go.
+        self.symbol_handles.clear();
+        self.string_handles.clear();
+        self.file_handles.clear();
+        self.symbols.clear();
+        self.strings.clear();
+        self.files.clear();
+        self.nodes.clear();
+        self.nodes.add(RootNode::new().into());
+        self.nodes.add(JumpToNode::new().into());
+        self.source_info.clear();
+        self.node_id_handles.files.clear();
+        self.outgoing_edges.clear();
+        self.incoming_edges.clear();
+        self.node_debug_info.clear();
+        self.edge_debug_info.clear();
+        self.interned_strings.reset();
+    }
+
+    /// An estimate, in slots and bytes, of the memory [`clear`][Self::clear] keeps. A caller that
+    /// reuses a graph compares it with a bound and drops a graph that grew past it.
+    pub fn retained_capacity(&self) -> usize {
+        self.interned_strings.capacity()
+            + self.symbols.capacity()
+            + self.strings.capacity()
+            + self.files.capacity()
+            + self.nodes.capacity()
+            + self.source_info.capacity()
+            + self.node_id_handles.files.capacity()
+            + self.outgoing_edges.capacity()
+            + self.incoming_edges.capacity()
+            + self.node_debug_info.capacity()
+            + self.edge_debug_info.capacity()
     }
 
     /// Copies the given stack graph into this stack graph. Panics if any of the files

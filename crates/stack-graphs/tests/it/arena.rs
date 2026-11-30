@@ -246,3 +246,37 @@ fn can_use_supplemental_arena_after_clear() {
     x[h] = 7;
     assert_eq!(Some(7), x.get(h).cloned());
 }
+
+#[test]
+fn clear_drops_arena_items_and_keeps_capacity() {
+    let tracked = std::rc::Rc::new(());
+    let mut a = Arena::new();
+    for _ in 0..100 {
+        a.add(tracked.clone());
+    }
+    assert_eq!(101, std::rc::Rc::strong_count(&tracked));
+    let capacity = a.capacity();
+
+    a.clear();
+    assert_eq!(1, std::rc::Rc::strong_count(&tracked));
+    assert!(a.is_empty());
+    assert_eq!(capacity, a.capacity());
+}
+
+#[test]
+fn clear_drops_supplemental_arena_items_and_keeps_capacity() {
+    let tracked = std::rc::Rc::new(());
+    let mut a = Arena::new();
+    let handles = (0..50).map(|i| a.add(i)).collect::<Vec<_>>();
+    let mut x = SupplementalArena::new();
+    for handle in &handles {
+        x[*handle] = Some(tracked.clone());
+    }
+    assert_eq!(51, std::rc::Rc::strong_count(&tracked));
+    let capacity = x.capacity();
+
+    x.clear();
+    assert_eq!(1, std::rc::Rc::strong_count(&tracked));
+    assert!(x.is_empty());
+    assert_eq!(capacity, x.capacity());
+}
