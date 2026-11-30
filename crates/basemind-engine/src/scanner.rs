@@ -713,6 +713,10 @@ pub fn scan_with_observer(
         let mut resolved = false;
         let pool = scanner_pool(config.resources.scan_threads)?;
         if let Some((config_digest, before)) = resolve_inputs {
+            #[cfg(feature = "code-intel-stack")]
+            crate::intel::resolve::configure_stack_budget(
+                crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+            );
             run_optional_lane(LANE_RESOLVE, || {
                 let (complete, mode) = pool.install(crate::spans::carry(|| {
                     crate::intel::resolve_state::resolve_for_scan(
@@ -727,6 +731,8 @@ pub fn scan_with_observer(
                 resolved = complete;
                 report.resolve_mode = Some(mode);
             });
+            #[cfg(feature = "code-intel-stack")]
+            crate::intel::resolve::report_stack_stats();
         }
         finish_resolve(store, resolved)?;
     }
