@@ -60,7 +60,9 @@ use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::lang;
 use crate::path::RelPath;
-use crate::scanner_lanes::{LANE_RESOLVE_CATALOGUE, LANE_RESOLVE_CHUNK, LANE_RESOLVE_WRITE, contain_panic};
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+use crate::scanner_lanes::LANE_RESOLVE_CATALOGUE;
+use crate::scanner_lanes::{LANE_RESOLVE_CHUNK, LANE_RESOLVE_WRITE, contain_panic};
 use crate::spans;
 use crate::store::Store;
 

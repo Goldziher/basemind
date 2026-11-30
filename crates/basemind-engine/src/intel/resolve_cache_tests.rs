@@ -10,11 +10,20 @@ const PYTHON_SRC: &[u8] = b"import os\n\ndef outer(a):\n    count = 1\n    retur
 const TS_SRC: &[u8] =
     b"import { helper } from './util';\nexport function f() {\n  const x = 1;\n  return x + helper();\n}\n";
 
+thread_local! {
+    /// The salt of the test running on this thread: the blob namespace is shared by every test of the
+    /// process, so each test's hashes carry a salt of their own.
+    static SALT: Cell<u64> = const { Cell::new(0) };
+}
+
 fn hash(c: char) -> String {
-    c.to_string().repeat(64)
+    format!("{:016x}{}", SALT.with(Cell::get), c.to_string().repeat(48))
 }
 
 fn store() -> (tempfile::TempDir, Store) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_SALT: AtomicU64 = AtomicU64::new(1);
+    SALT.with(|salt| salt.set(NEXT_SALT.fetch_add(1, Ordering::Relaxed)));
     init_isolated_cache();
     let tmp = tempfile::tempdir().expect("tempdir");
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
@@ -206,14 +215,19 @@ fn cached_results_equal_the_uncached_path_for_real_sources() {
         let cache_key = CacheKey::new(&hash_hex, lang, true, ext);
         let mut uncached = resolve_file(lang, path, src, true);
         cache_key.stamp(&mut uncached);
+        uncached.intra.sort_by_key(|edge| (edge.use_start, edge.use_end));
 
         let calls = Cell::new(0);
         let compute = || {
             calls.set(calls.get() + 1);
             Some(resolve_file(lang, path, src, true))
         };
-        let (miss, miss_outcome) = resolve_cached(&store, &cache_key, compute);
-        let (hit, hit_outcome) = resolve_cached(&store, &cache_key, compute);
+        let (mut miss, miss_outcome) = resolve_cached(&store, &cache_key, compute);
+        let (mut hit, hit_outcome) = resolve_cached(&store, &cache_key, compute);
+        // The engines list edges in no fixed order, so the comparison fixes one.
+        for refs in miss.iter_mut().chain(hit.iter_mut()) {
+            refs.intra.sort_by_key(|edge| (edge.use_start, edge.use_end));
+        }
 
         assert_eq!((miss_outcome, hit_outcome), (Outcome::Miss, Outcome::Hit), "{lang}");
         assert_eq!(calls.get(), 1, "{lang}: the resolver ran once");
