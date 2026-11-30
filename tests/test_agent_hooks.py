@@ -441,6 +441,35 @@ class HookTimeoutTests(unittest.TestCase):
                     self.assertGreaterEqual(hook["timeout"], 10 * unit)
 
 
+class CursorNativeHooksTests(unittest.TestCase):
+    """The generated Cursor bundle declares its hooks the way Cursor reads them."""
+
+    HOOKS = ROOT / "plugin/.cursor-plugin/hooks/hooks.json"
+
+    def test_events_are_camel_case_and_entries_are_flat(self) -> None:
+        manifest = json.loads(self.HOOKS.read_text())
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(set(manifest["hooks"]), {"sessionStart", "beforeSubmitPrompt", "preToolUse"})
+        for event, entries in manifest["hooks"].items():
+            for entry in entries:
+                with self.subTest(event=event, command=entry["command"]):
+                    self.assertNotIn("hooks", entry)
+                    self.assertNotIn("type", entry)
+                    self.assertIn("/hooks/run-hook.cmd", entry["command"])
+
+    def test_the_pre_tool_matchers_survive_and_session_events_have_none(self) -> None:
+        hooks = json.loads(self.HOOKS.read_text())["hooks"]
+        matchers = {entry["command"].rsplit(" ", 1)[1]: entry["matcher"] for entry in hooks["preToolUse"]}
+        self.assertEqual(matchers["pre-tool-guard"], "Grep|Glob|Bash")
+        self.assertIn("agent_", matchers["agent-as"])
+        for event in ("sessionStart", "beforeSubmitPrompt"):
+            self.assertTrue(all("matcher" not in entry for entry in hooks[event]), event)
+
+    def test_the_manifest_names_the_hooks_file(self) -> None:
+        manifest = json.loads((ROOT / "plugin/.cursor-plugin/plugin.json").read_text())
+        self.assertEqual(manifest["hooks"], "./hooks/hooks.json")
+
+
 @unittest.skipIf(os.name == "nt", "the manifests' commands are POSIX shell")
 class HookRootTests(unittest.TestCase):
     """A hook resolves its script against the host's plugin root, never the session's directory."""

@@ -72,6 +72,17 @@ class SessionRelativeHookTests(unittest.TestCase):
                 EXPORTS.session_relative_hooks(root), [f"plugin/.cursor-plugin/hooks/hooks.json: {command}"]
             )
 
+    def test_a_literal_root_fallback_in_a_flat_cursor_entry_is_reported(self) -> None:
+        command = '"${CURSOR_PLUGIN_ROOT:-.}/hooks/run-hook.cmd" session-start'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest = root / "plugin/.cursor-plugin/hooks/hooks.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"version": 1, "hooks": {"sessionStart": [{"command": command}]}}))
+            self.assertEqual(
+                EXPORTS.session_relative_hooks(root), [f"plugin/.cursor-plugin/hooks/hooks.json: {command}"]
+            )
+
     def test_a_fallback_to_another_root_or_a_required_root_is_accepted(self) -> None:
         commands = (
             '"${PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?basemind: the host set no plugin root}}/hooks/run-hook.cmd" x',
