@@ -36,3 +36,9 @@ scans of different roots running at once yield two separate trees.
 | `op` | debug | `name` | Reserved for a named operation outside a scan. |
 
 The names and fields are constants of the engine's `spans` module; its tests pin them.
+
+## Export
+
+A build with the `otel` feature can export these spans as OpenTelemetry data; the observability page
+of this manual covers the variables, the metrics and the file exporter. The export sees the spans at
+`debug` whatever `RUST_LOG` says, and carries no field beyond the ones in the table above.
