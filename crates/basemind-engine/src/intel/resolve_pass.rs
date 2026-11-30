@@ -31,6 +31,16 @@
 //! wholesale pass that never finished) lacks the `import_probe_ver` stamp; the incremental pass then
 //! runs the wholesale one once.
 //!
+//! ## Which pass a scan runs
+//!
+//! A working-tree `scan` does not always pay for the wholesale pass. [`crate::intel::resolve_state`]
+//! compares the scan's own change set (the file map before and after the drive), the resolver state
+//! the last completed pass recorded (resolver version, `precise_resolution`, a digest of the
+//! resolver-config files) and the import-probe stamp, and picks one of three modes: *skipped* (nothing
+//! changed under the recorded state: no pass runs), *incremental* (this module's scoped pass over the
+//! scan's changed and removed files) or *wholesale*, whenever equivalence is not provable. The mode
+//! and, for a wholesale pass, the reason are logged as one `debug` event.
+//!
 //! ## Why the pass is chunked
 //!
 //! [`FileResolvedRefs::intra`] carries one edge per resolved identifier use, which makes it by far
@@ -167,27 +177,30 @@ pub(crate) fn probed_only(view: &dyn IndexView, candidates: Vec<String>) -> Vec<
     candidates.into_iter().filter(|rel| view.is_probed(rel)).collect()
 }
 
-/// Incremental resolve pass for the watcher: only `delta.changed` files' intra facts are restaged,
-/// and only the affected importer set is re-stitched (see the module docs).
+/// Incremental resolve pass: only `delta.changed` files' intra facts are restaged, and only the
+/// affected importer set is re-stitched (see the module docs). Used by the watcher and, when
+/// `intel::resolve_state` proves it equivalent, by a working-tree scan.
+///
+/// Returns whether every index commit succeeded. A caller that records the pass as complete must
+/// check it.
 pub(crate) fn resolve_pass_incremental(
     root: &Path,
     store: &Store,
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
-) {
+) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
-        return;
+        return true;
     };
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     if !index_db.view().import_probes_complete() {
         tracing::info!("resolve pass: import-probe index not built yet — running the wholesale pass once");
-        resolve_pass(root, store, precise, footprint);
-        return;
+        return resolve_pass(root, store, precise, footprint);
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    resolve_with_probe_view(root, store, delta, precise, footprint, &index_db.view());
+    return resolve_with_probe_view(root, store, delta, precise, footprint, &index_db.view()).0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -197,7 +210,7 @@ pub(crate) fn resolve_pass_incremental(
         precise,
         footprint,
         drop,
-    );
+    )
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]

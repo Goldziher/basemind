@@ -200,6 +200,14 @@ fn scan_paths_inner(
     // Before `begin_rows`: its purge of unlisted rows deletes forward rows too. ~keep
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, false);
     crate::scanner_integrity::begin_rows(store)?;
+    // Owed from here until the pass below completes, unless a pass the scan owed earlier is
+    // still outstanding: that one this batch does not settle.
+    let resolve_was_owed = store.index_db.as_ref().is_none_or(|db| db.resolve_dirty());
+    if let Some(db) = store.index_db.as_ref().filter(|_| !resolve_was_owed) {
+        if let Err(error) = db.set_resolve_dirty(true) {
+            tracing::warn!(%error, "resolve pass: could not mark the pass owed");
+        }
+    }
     let drive = ScanDrive {
         root,
         filters: filter.filters(),
@@ -298,7 +306,7 @@ fn scan_paths_inner(
     let precise = config.code_intel.precise_resolution;
     let pool = scanner_pool(config.resources.scan_threads)?;
     run_optional_lane(LANE_RESOLVE, || {
-        pool.install(crate::spans::carry(|| {
+        let complete = pool.install(crate::spans::carry(|| {
             crate::intel::resolve_pass::resolve_pass_incremental(
                 root,
                 store,
@@ -311,6 +319,13 @@ fn scan_paths_inner(
                 config.resources.max_footprint_mb,
             )
         }));
+        if complete
+            && !resolve_was_owed
+            && let Some(db) = store.index_db.as_ref()
+            && let Err(error) = db.set_resolve_dirty(false)
+        {
+            tracing::warn!(%error, "resolve pass: could not clear the owed mark");
+        }
     });
 
     flush_vector_lanes(

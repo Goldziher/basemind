@@ -425,6 +425,17 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   no blob outside it is read. An index without the `import_probe_ver` stamp in `meta` (created
   before the probe keyspaces, or a wholesale pass that did not finish) runs the wholesale pass
   once instead.
+- A working-tree `scan` picks between them in `intel::resolve_state`. Each completed pass records,
+  in `meta` (`resolve_state`), the resolver epoch and build, the `precise_resolution` setting and a
+  digest over the path, size and modification time of the resolver-config files (`package.json`,
+  `tsconfig*.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, ...) in the scan's candidate list; a
+  `resolve_dirty` mark is set once a scan has changed the indexed set and cleared when a pass
+  covered it. The scan compares its file map before and after the drive: with the probe stamp
+  complete, the mark clear, the record equal to the current state and the config digest unchanged,
+  it skips the pass when nothing changed and runs `resolve_pass_incremental` over the changed and
+  removed files when at most a quarter of the indexed files moved. Anything else (a first scan,
+  a changed config file, a flipped `precise_resolution`, a missing record, an interrupted pass,
+  a larger change) runs the wholesale pass. The watcher sets the mark around its own pass.
 
 ### The honest contract: name scan is the floor, resolution only annotates
 
