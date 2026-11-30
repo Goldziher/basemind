@@ -114,6 +114,7 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
 | `BASEMIND_BLAME_MAX_LINES` | `5000` | CLI, daemon | A file with more lines is not blamed. |
 | `BASEMIND_GIT_CACHE_LOG_MAX_BYTES` | `268435456` | CLI, daemon | Disk budget of each git-cache directory; `0` disables eviction. |
+| `BASEMIND_TRACE` | unset | CLI | With a build that has the `profiling` feature, the file a Chrome trace of the engine's spans is written to; `basemind manual trace-file`. Ignored by any other build. |
 
 ## Document overrides
 

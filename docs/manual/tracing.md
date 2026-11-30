@@ -37,6 +37,8 @@ scans of different roots running at once yield two separate trees.
 
 The names and fields are constants of the engine's `spans` module; its tests pin them.
 
+A build with the `profiling` feature can write these spans to a trace file: `basemind manual trace-file`.
+
 ## Propagation
 
 A trace context is a W3C `traceparent` string; this build carries it opaquely and a build with the

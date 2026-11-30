@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, prelude::*};
 
 use basemind::config::overrides::DocumentsCliOverrides;
 use basemind::config::{self, Config};
@@ -402,12 +402,19 @@ fn run() -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let verbosity = Verbosity::from_flags(cli.quiet, cli.verbose);
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_log_directive(verbosity))),
+    // The guard flushes the trace file when `run` returns, on success, error or cancellation alike.
+    let (chrome_layer, _trace_guard) = basemind::chrome_trace::layer().unzip();
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .with_filter(
+                    EnvFilter::try_from_default_env()
+                        .unwrap_or_else(|_| EnvFilter::new(default_log_directive(verbosity))),
+                ),
         )
-        .with_target(false)
-        .with_writer(std::io::stderr)
+        .with(chrome_layer)
         .init();
     // Before any command touches the data home: every layer below reads this, not the environment.
     // The status line and the hooks run on every prompt and tool call; their output is not the

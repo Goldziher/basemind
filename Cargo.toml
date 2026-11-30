@@ -111,6 +111,10 @@ code-search = ["basemind-engine/code-search", "intelligence"]
 
 memory = ["basemind-engine/memory", "intelligence"]
 
+# Self-profiling: `BASEMIND_TRACE=<path>` writes the engine's spans as a Chrome/Perfetto trace file
+# (`src/chrome_trace.rs`). Off by default and not part of `full`: a diagnostic, not a product feature.
+profiling = ["dep:tracing-chrome"]
+
 comms = [
   "basemind-engine/comms",
   "dep:basemind-agents",
@@ -207,6 +211,7 @@ tokio = { version = "1", features = [
 tokio-util = { version = "0.7", features = ["codec"] }
 toml = "1.2"
 tracing = "0.1"
+tracing-chrome = { version = "0.7", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 xberg = { version = "1.5.4", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
 zstd = "0.14.5"

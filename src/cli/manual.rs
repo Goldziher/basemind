@@ -46,6 +46,7 @@ pages!(
     "environment",
     "tracing",
     "profiling",
+    "trace-file",
     "troubleshooting",
 );
 

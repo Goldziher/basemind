@@ -7,6 +7,7 @@
 
 pub use basemind_engine::*;
 
+pub mod chrome_trace;
 pub mod cli;
 pub mod comms;
 pub mod config;

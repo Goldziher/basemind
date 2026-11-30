@@ -108,11 +108,14 @@ jobs:
         # ~keep `comms documents code-intel memory` is the Windows leg for the heavier tiers: the
         # ~keep Windows archive ships `full`, so this runs the documents, code-intel, memory and comms
         # ~keep tests there on every pull request, next to the `comms` leg.
-        features: ["", "full", "comms documents", "comms", "comms documents code-intel memory"]
+        # ~keep `profiling` is the Chrome-trace layer (`BASEMIND_TRACE`), built and tested on Linux only.
+        features: ["", "full", "comms documents", "comms", "comms documents code-intel memory", "profiling"]
         exclude:
           - { os: ubuntu-latest, features: "comms" }
           - { os: macos-26, features: "comms documents" }
           - { os: macos-26, features: "comms" }
+          - { os: macos-26, features: "profiling" }
+          - { os: windows-latest, features: "profiling" }
           - { os: windows-latest, features: "" }
           - { os: windows-latest, features: "full" }
           - { os: windows-latest, features: "comms documents" }
