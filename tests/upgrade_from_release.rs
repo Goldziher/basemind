@@ -635,7 +635,7 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
         assert!(again.contains("updated 0"), "re-upgrade converges:\n{again}");
         return (maps_prose, minor);
     }
-    env.ok(old, &["scan"], &[]);
+    let downgrade_scan = env.ok(old, &["scan"], &[]);
     let mut downgraded = env.code_paths(old);
     let mut expected = before.clone();
     downgraded.sort();
@@ -643,7 +643,7 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
     assert_eq!(
         downgraded,
         expected,
-        "{}: after a downgrade the old release must hold exactly the paths it held before the upgrade",
+        "{}: after a downgrade the old release must hold exactly the paths it held before the upgrade; its scan said:\n{downgrade_scan}",
         old.display()
     );
     assert_eq!(
