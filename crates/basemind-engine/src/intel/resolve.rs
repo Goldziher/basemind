@@ -66,6 +66,26 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     resolve_via_locals(lang, source)
 }
 
+/// Size the stack-graph admission budget from the resolved footprint ceiling in MiB (`0` keeps the
+/// default). Call once before the resolve pass fans out.
+#[cfg(feature = "code-intel-stack")]
+pub fn configure_stack_budget(footprint_limit_mb: u64) {
+    crate::intel::stackgraph::configure_admission_budget(footprint_limit_mb);
+}
+
+/// Emit, and reset, the stack-graph counters as one debug event. Call after the resolve pass.
+#[cfg(feature = "code-intel-stack")]
+pub fn report_stack_stats() {
+    let stats = crate::intel::stackgraph::take_stats();
+    tracing::debug!(
+        stackgraph = stats.stackgraph,
+        fallback_large = stats.fallback_large,
+        fallback_budget = stats.fallback_budget,
+        slot_wait_ms = stats.slot_wait_ms,
+        "resolve: stack-graph counters"
+    );
+}
+
 /// oxc-backed resolution for JS/TS. Returns `None` when the source isn't UTF-8 or the path isn't
 /// a recognized JS/TS extension (the dispatcher then falls back to locals).
 #[cfg(feature = "code-intel-js")]

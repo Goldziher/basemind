@@ -1,0 +1,231 @@
+//! Memory-weighted admission for stack-graph builds, and the counters the resolve pass reports.
+//!
+//! A stack-graph build plus its partial-path stitching holds memory in proportion to the file, and
+//! a few large files stitching at once grew the process from ~2 GB to >11 GB. A fixed slot count
+//! bounded that by serialising every file, small ones included, so on a many-core machine most
+//! workers idled on the slot. Here each build holds a *permit weighted by its estimated cost*
+//! against a byte budget: small files pass in parallel up to the budget, and only large ones queue.
+//!
+//! Rules that keep it correct:
+//!
+//! - A permit larger than the whole budget is clamped to the budget, and a permit is always
+//!   admitted when nothing else is held, so an oversized file runs alone and never deadlocks.
+//! - Waiters are admitted in arrival order, so a large file cannot be starved by a stream of small
+//!   ones slipping past it.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Budget used until the scan configures one from the footprint setting: the memory the previous
+/// two-slot rule allowed for stitching (about 1 GB each).
+pub(super) const DEFAULT_BUDGET_BYTES: usize = 2 << 30;
+
+/// Smallest budget a configured footprint may yield, so a tiny footprint setting still lets
+/// ordinary files through side by side.
+const MIN_BUDGET_BYTES: usize = 256 << 20;
+
+/// Divisor applied to the footprint ceiling: stitching may hold a quarter of the process budget,
+/// leaving the rest to extraction, parsing and the index.
+const FOOTPRINT_SHARE: u64 = 4;
+
+/// Estimated transient bytes held per source byte while a file is built and stitched. Measured
+/// large files (100-200 KB) hold 1-2 GB, about 10 KB per byte; the estimate is deliberately a little
+/// under that because the step, path and phase caps bound the pathological tail.
+pub(super) const BYTES_PER_SOURCE_BYTE: usize = 8 * 1024;
+
+/// The budget for a footprint ceiling of `limit_mb` MiB; `0` (no ceiling known) is the default.
+pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
+    if limit_mb == 0 {
+        return DEFAULT_BUDGET_BYTES;
+    }
+    let bytes = limit_mb.saturating_mul(1 << 20) / FOOTPRINT_SHARE;
+    usize::try_from(bytes).unwrap_or(usize::MAX).max(MIN_BUDGET_BYTES)
+}
+
+/// Estimated admission weight of a file of `source_len` bytes.
+pub(super) fn weight_for(source_len: usize) -> usize {
+    source_len.saturating_mul(BYTES_PER_SOURCE_BYTE)
+}
+
+#[derive(Default)]
+struct State {
+    /// Sum of the weights currently held.
+    used: usize,
+    /// Next arrival ticket to hand out.
+    next_ticket: u64,
+    /// Ticket that may be admitted next.
+    serving: u64,
+}
+
+/// A byte budget shared by concurrent stack-graph builds.
+pub(super) struct Admission {
+    budget: AtomicUsize,
+    state: Mutex<State>,
+    freed: Condvar,
+    waited_nanos: AtomicU64,
+}
+
+/// Weight held against an [`Admission`] until dropped.
+pub(super) struct Permit<'a> {
+    admission: &'a Admission,
+    weight: usize,
+}
+
+impl Permit<'_> {
+    /// The weight this permit holds, after clamping to the budget.
+    pub(super) fn weight(&self) -> usize {
+        self.weight
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        let mut state = self.admission.lock();
+        state.used = state.used.saturating_sub(self.weight);
+        drop(state);
+        self.admission.freed.notify_all();
+    }
+}
+
+impl Admission {
+    pub(super) const fn new(budget: usize) -> Self {
+        Self {
+            budget: AtomicUsize::new(budget),
+            state: Mutex::new(State {
+                used: 0,
+                next_ticket: 0,
+                serving: 0,
+            }),
+            freed: Condvar::new(),
+            waited_nanos: AtomicU64::new(0),
+        }
+    }
+
+    /// Replace the budget. Permits already held keep their weight.
+    pub(super) fn set_budget(&self, budget: usize) {
+        self.budget.store(budget.max(1), Relaxed);
+        self.freed.notify_all();
+    }
+
+    pub(super) fn budget(&self) -> usize {
+        self.budget.load(Relaxed)
+    }
+
+    /// Total time callers spent parked in [`Admission::acquire`].
+    pub(super) fn waited(&self) -> Duration {
+        Duration::from_nanos(self.waited_nanos.load(Relaxed))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A weight clamped into `1..=budget`, so any file can eventually be admitted.
+    fn clamp(&self, weight: usize) -> usize {
+        weight.clamp(1, self.budget().max(1))
+    }
+
+    /// Whether `weight` fits beside what is held: always when nothing is held.
+    fn fits(&self, state: &State, weight: usize) -> bool {
+        state.used == 0 || state.used.saturating_add(weight) <= self.budget()
+    }
+
+    /// Block until `weight` fits, in arrival order, and hold it until the permit drops.
+    pub(super) fn acquire(&self, weight: usize) -> Permit<'_> {
+        let weight = self.clamp(weight);
+        let mut state = self.lock();
+        let ticket = state.next_ticket;
+        state.next_ticket += 1;
+        let mut parked_since: Option<Instant> = None;
+        while state.serving != ticket || !self.fits(&state, weight) {
+            parked_since.get_or_insert_with(Instant::now);
+            state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        state.used += weight;
+        state.serving += 1;
+        drop(state);
+        self.freed.notify_all();
+        if let Some(since) = parked_since {
+            let nanos = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            self.waited_nanos.fetch_add(nanos, Relaxed);
+        }
+        Permit { admission: self, weight }
+    }
+
+    /// Take `weight` now if it fits and nobody is queued; never blocks.
+    #[cfg(test)]
+    pub(super) fn try_acquire(&self, weight: usize) -> Option<Permit<'_>> {
+        let weight = self.clamp(weight);
+        let mut state = self.lock();
+        if state.serving != state.next_ticket || !self.fits(&state, weight) {
+            return None;
+        }
+        state.used += weight;
+        Some(Permit { admission: self, weight })
+    }
+}
+
+/// The process-wide admission every stack-graph build passes through.
+pub(super) static ADMISSION: Admission = Admission::new(DEFAULT_BUDGET_BYTES);
+
+/// Why a file skipped the stack-graph engine, or how the engine ended, counted per process.
+static RESOLVED: AtomicU64 = AtomicU64::new(0);
+static FALLBACK_LARGE: AtomicU64 = AtomicU64::new(0);
+static FALLBACK_BUDGET: AtomicU64 = AtomicU64::new(0);
+
+/// Counts of how the stack-graph engine handled files since the last [`take_stats`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResolveStats {
+    /// Files resolved by the stack-graph engine.
+    pub stackgraph: u64,
+    /// Files sent to the tree-sitter locals engine for being large or minified.
+    pub fallback_large: u64,
+    /// Files whose stack-graph build was abandoned for a time, step, path or phase budget, or any
+    /// other failure, and fell back to the locals engine.
+    pub fallback_budget: u64,
+    /// Milliseconds workers spent queued for admission.
+    pub slot_wait_ms: u64,
+}
+
+/// Outcome recorded for one file.
+#[derive(Clone, Copy)]
+pub(super) enum Outcome {
+    Resolved,
+    FallbackLarge,
+    FallbackBudget,
+}
+
+pub(super) fn record(outcome: Outcome) {
+    let counter = match outcome {
+        Outcome::Resolved => &RESOLVED,
+        Outcome::FallbackLarge => &FALLBACK_LARGE,
+        Outcome::FallbackBudget => &FALLBACK_BUDGET,
+    };
+    counter.fetch_add(1, Relaxed);
+}
+
+/// The counters now, without resetting them.
+pub fn snapshot_stats() -> ResolveStats {
+    ResolveStats {
+        stackgraph: RESOLVED.load(Relaxed),
+        fallback_large: FALLBACK_LARGE.load(Relaxed),
+        fallback_budget: FALLBACK_BUDGET.load(Relaxed),
+        slot_wait_ms: u64::try_from(ADMISSION.waited().as_millis()).unwrap_or(u64::MAX),
+    }
+}
+
+/// The counters now, reset to zero so the next resolve pass starts from nothing.
+pub fn take_stats() -> ResolveStats {
+    ResolveStats {
+        stackgraph: RESOLVED.swap(0, Relaxed),
+        fallback_large: FALLBACK_LARGE.swap(0, Relaxed),
+        fallback_budget: FALLBACK_BUDGET.swap(0, Relaxed),
+        slot_wait_ms: u64::try_from(Duration::from_nanos(ADMISSION.waited_nanos.swap(0, Relaxed)).as_millis())
+            .unwrap_or(u64::MAX),
+    }
+}
+
+#[cfg(test)]
+#[path = "stackgraph_admission_tests.rs"]
+mod tests;
