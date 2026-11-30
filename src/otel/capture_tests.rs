@@ -53,5 +53,8 @@ fn the_exported_spans_and_fields_are_the_ones_the_engine_declares() {
             "op"
         ]
     );
-    assert_eq!(ALLOWED_FIELDS, ["workspace", "view", "phase", "lane", "op", "waited_ms"]);
+    assert_eq!(
+        ALLOWED_FIELDS,
+        ["workspace", "view", "phase", "lane", "op", "waited_ms"]
+    );
 }
