@@ -37,7 +37,10 @@ fn a_request_past_the_cap_is_dropped_and_counted_and_the_closing_record_still_la
         max_bytes: RESERVED_BYTES + 20,
     });
     assert!(sink.write(&request("fits"), 3).is_none());
-    assert!(sink.write(&request("does not fit in the room that is left"), 4).is_none());
+    assert!(
+        sink.write(&request("does not fit in the room that is left"), 4)
+            .is_none()
+    );
     assert_eq!(sink.dropped(), 4);
     assert!(sink.finish(&request("closing")).is_none());
     assert_eq!(lines(&path), [r#"{"text":"fits"}"#, r#"{"text":"closing"}"#]);

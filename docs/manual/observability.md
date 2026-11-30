@@ -59,7 +59,7 @@ tracing page of this manual lists, at `debug` level; the export sees them whatev
 and `RUST_LOG` still governs the stderr output alone.
 
 Only those spans and only the fields of that page leave the process: `workspace` (a hash of the
-repository path, never the path), `view`, `phase`, `lane` and `name`. Any other span, and any other
+repository path, never the path), `view`, `phase`, `lane`, `op` and `waited_ms`. Any other span, and any other
 field of those spans, is dropped before export. The resource carries `service.name`,
 `service.version` and what `OTEL_RESOURCE_ATTRIBUTES` adds.
 

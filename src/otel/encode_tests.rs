@@ -24,7 +24,10 @@ fn a_trace_request_names_the_fields_of_the_otlp_json_encoding() {
     assert_eq!(span["parentSpanId"], "03".repeat(8));
     assert_eq!(span["name"], "scan_phase");
     assert_eq!(span["startTimeUnixNano"], "10");
-    assert_eq!(span["attributes"], json!([{"key": "phase", "value": {"stringValue": "extract"}}]));
+    assert_eq!(
+        span["attributes"],
+        json!([{"key": "phase", "value": {"stringValue": "extract"}}])
+    );
     assert_eq!(
         value["resourceSpans"][0]["resource"]["attributes"],
         json!([{"key": "service.name", "value": {"stringValue": "basemind"}}])
@@ -36,7 +39,11 @@ fn a_root_span_has_no_parent_span_id() {
     let mut root = sample();
     root.parent_span_id = None;
     let value = trace_request(&[], &[root]).to_json();
-    assert!(value["resourceSpans"][0]["scopeSpans"][0]["spans"][0].get("parentSpanId").is_none());
+    assert!(
+        value["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+            .get("parentSpanId")
+            .is_none()
+    );
 }
 
 #[test]

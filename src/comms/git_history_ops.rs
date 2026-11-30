@@ -119,10 +119,13 @@ impl Broker {
         let _working = matches!(op, GitHistoryOp::Sync).then(|| self.begin_work());
         let index = Arc::clone(&entry.index);
         let err_dir = dir.clone();
-        let name = if matches!(op, GitHistoryOp::Sync) { "git_history_sync" } else { "git_history_read" };
-        let job = crate::spans::op(name, &root).in_scope(|| {
-            crate::spans::carry(move || run_git_history_op(&index, &root, &dir, op))
-        });
+        let name = if matches!(op, GitHistoryOp::Sync) {
+            "git_history_sync"
+        } else {
+            "git_history_read"
+        };
+        let job = crate::spans::op(name, &root)
+            .in_scope(|| crate::spans::carry(move || run_git_history_op(&index, &root, &dir, op)));
         tokio::task::spawn_blocking(job)
             .await
             .map_err(|join| GitHistoryError::Io {

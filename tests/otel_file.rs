@@ -45,7 +45,10 @@ fn the_file_holds_one_export_request_per_line_under_the_traceparent() {
 
     let lines = read_lines(&path);
     assert!(!lines.is_empty());
-    assert!(lines.iter().all(|line| line.get("resourceSpans").is_some()), "{lines:#?}");
+    assert!(
+        lines.iter().all(|line| line.get("resourceSpans").is_some()),
+        "{lines:#?}"
+    );
     let spans = spans(&lines);
     assert!(spans.iter().all(|span| span["traceId"] == TRACE_ID), "{spans:#?}");
     let roots: Vec<_> = spans
@@ -100,7 +103,11 @@ fn past_the_cap_spans_are_dropped_and_the_count_is_the_last_record() {
         .as_array()
         .and_then(|attributes| attributes.iter().find(|a| a["key"] == "basemind.otel.dropped_spans"))
         .unwrap_or_else(|| panic!("no dropped count in {last}"));
-    let dropped: u64 = attribute["value"]["intValue"].as_str().expect("int64 string").parse().expect("number");
+    let dropped: u64 = attribute["value"]["intValue"]
+        .as_str()
+        .expect("int64 string")
+        .parse()
+        .expect("number");
     assert!(dropped > 0);
 }
 
@@ -121,7 +128,7 @@ fn the_file_carries_no_path_symbol_or_query() {
             assert!(!text.contains(secret), "`{secret}` is in {}", file.display());
         }
     }
-    let allowed = ["workspace", "view", "phase", "lane", "name"];
+    let allowed = ["workspace", "view", "phase", "lane", "op", "waited_ms"];
     for span in spans(&read_lines(&path)) {
         for attribute in span["attributes"].as_array().into_iter().flatten() {
             let key = attribute["key"].as_str().expect("key");

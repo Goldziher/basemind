@@ -44,7 +44,8 @@ const ALLOWED_FIELDS: &[&str] = &[
     spans::FIELD_VIEW,
     spans::FIELD_PHASE,
     spans::FIELD_LANE,
-    spans::FIELD_NAME,
+    spans::FIELD_OP,
+    spans::FIELD_WAITED_MS,
 ];
 
 struct Live {
@@ -176,7 +177,9 @@ where
 
     fn on_record(&self, id: &Id, values: &Record<'_>, _ctx: Context<'_, S>) {
         let mut table = live();
-        let Some(span) = table.get_mut(&id.into_u64()) else { return };
+        let Some(span) = table.get_mut(&id.into_u64()) else {
+            return;
+        };
         let mut fields = Fields::default();
         values.record(&mut fields);
         for (key, value) in fields.attributes {
@@ -186,7 +189,9 @@ where
     }
 
     fn on_close(&self, id: Id, _ctx: Context<'_, S>) {
-        let Some(span) = live().remove(&id.into_u64()) else { return };
+        let Some(span) = live().remove(&id.into_u64()) else {
+            return;
+        };
         let Some(state) = super::state() else { return };
         if !span.sampled {
             return;
@@ -228,9 +233,8 @@ pub(super) fn parse_traceparent(text: &str) -> Option<TraceContext> {
     let trace_id = lower_hex::<16>(parts.next()?)?;
     let span_id = lower_hex::<8>(parts.next()?)?;
     let flags = parts.next()?;
-    let known_version = version.len() == 2
-        && version != "ff"
-        && version.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    let known_version =
+        version.len() == 2 && version != "ff" && version.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
     let flag_bits = u8::from_str_radix(flags, 16).ok().filter(|_| flags.len() == 2)?;
     let exact = version != "00" || parts.next().is_none();
     (known_version && exact).then_some(TraceContext {
@@ -264,7 +268,11 @@ pub(crate) fn current_traceparent() -> Option<String> {
     let id = Span::current().id()?;
     let table = live();
     let span = table.get(&id.into_u64()).filter(|span| span.sampled)?;
-    Some(format!("00-{}-{}-01", hex::encode(span.trace_id), hex::encode(span.span_id)))
+    Some(format!(
+        "00-{}-{}-01",
+        hex::encode(span.trace_id),
+        hex::encode(span.span_id)
+    ))
 }
 
 #[cfg(test)]

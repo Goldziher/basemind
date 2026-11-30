@@ -97,34 +97,6 @@ fn traceparent_of<'a>(
         .or_else(|| context.get_traceparent())
 }
 
-#[cfg(test)]
-mod trace_tests {
-    use super::*;
-
-    fn meta(traceparent: Option<&str>) -> rmcp::model::RequestMetaObject {
-        let mut meta = rmcp::model::RequestMetaObject::new();
-        if let Some(traceparent) = traceparent {
-            meta.set_traceparent(traceparent);
-        }
-        meta
-    }
-
-    #[test]
-    fn the_traceparent_comes_from_the_params_then_the_context() {
-        let params = meta(Some("params-value"));
-        let context = meta(Some("context-value"));
-        assert_eq!(traceparent_of(Some(&params), &context), Some("params-value"));
-        assert_eq!(traceparent_of(None, &context), Some("context-value"));
-        assert_eq!(traceparent_of(Some(&meta(None)), &context), Some("context-value"));
-    }
-
-    #[test]
-    fn no_traceparent_is_none() {
-        assert_eq!(traceparent_of(None, &meta(None)), None);
-        assert_eq!(traceparent_of(Some(&meta(None)), &meta(None)), None);
-    }
-}
-
 #[tool_handler(router = self.tool_router.clone())]
 impl ServerHandler for BasemindServer {
     /// `tools/list`: every tool of the static router, with the SEP-2549 cache hints the generated
@@ -153,7 +125,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
-        let span = crate::spans::op(&request.name);
+        let span = crate::spans::op_unscoped(&request.name);
         if let Some(traceparent) = traceparent_of(request.meta.as_ref(), &context.meta) {
             crate::trace_context::set_parent(&span, traceparent);
         }
@@ -319,4 +291,32 @@ pub(super) fn server_config() -> ServerConfig {
          needed only when collaborating with other agents in this repository. They carry threads of \
          messages; reading marks read, and a subagent passes `as` to keep its own inbox.",
     )
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+
+    fn meta(traceparent: Option<&str>) -> rmcp::model::RequestMetaObject {
+        let mut meta = rmcp::model::RequestMetaObject::new();
+        if let Some(traceparent) = traceparent {
+            meta.set_traceparent(traceparent);
+        }
+        meta
+    }
+
+    #[test]
+    fn the_traceparent_comes_from_the_params_then_the_context() {
+        let params = meta(Some("params-value"));
+        let context = meta(Some("context-value"));
+        assert_eq!(traceparent_of(Some(&params), &context), Some("params-value"));
+        assert_eq!(traceparent_of(None, &context), Some("context-value"));
+        assert_eq!(traceparent_of(Some(&meta(None)), &context), Some("context-value"));
+    }
+
+    #[test]
+    fn no_traceparent_is_none() {
+        assert_eq!(traceparent_of(None, &meta(None)), None);
+        assert_eq!(traceparent_of(Some(&meta(None)), &meta(None)), None);
+    }
 }

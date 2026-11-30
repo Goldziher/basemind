@@ -55,7 +55,9 @@ pub(super) async fn call(tools: &CliContext, args: CyclesArgs) -> Result<CallToo
         include_module_decls: args.include_module_decls,
     };
     tools
-        .call("code_cycles", p, async |s, p| s.cli_op("code_cycles", p, Workspace::code_cycles).await)
+        .call("code_cycles", p, async |s, p| {
+            s.cli_op("code_cycles", p, Workspace::code_cycles).await
+        })
         .await
 }
 

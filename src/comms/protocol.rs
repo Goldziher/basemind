@@ -505,7 +505,10 @@ mod tests {
             "params": { "id": 7, "request": { "method": "ping" } }
         });
         let bytes = rmp_serde::to_vec_named(&old).expect("encode");
-        assert_eq!(rmp_serde::from_slice::<CommsRequest>(&bytes).expect("decode"), call(None));
+        assert_eq!(
+            rmp_serde::from_slice::<CommsRequest>(&bytes).expect("decode"),
+            call(None)
+        );
         assert_eq!(serde_json::from_value::<CommsRequest>(old).expect("json"), call(None));
     }
 
@@ -520,7 +523,13 @@ mod tests {
         }
         let params = serde_json::to_value(call(Some(TRACEPARENT))).expect("json")["params"].clone();
         let old: OldCall = serde_json::from_value(params).expect("an older daemon decodes the call");
-        assert_eq!(old, OldCall { id: 7, request: Box::new(CommsRequest::Ping) });
+        assert_eq!(
+            old,
+            OldCall {
+                id: 7,
+                request: Box::new(CommsRequest::Ping)
+            }
+        );
     }
 
     #[test]

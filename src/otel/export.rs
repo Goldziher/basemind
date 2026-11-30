@@ -129,7 +129,11 @@ impl Worker {
         if let Some(problem) = problem {
             tracing::warn!("{problem}; the file export is dropped");
         }
-        let sinks = if traces { &mut self.file_traces } else { &mut self.file_metrics };
+        let sinks = if traces {
+            &mut self.file_traces
+        } else {
+            &mut self.file_metrics
+        };
         sinks.push(Target::new(sink));
     }
 
@@ -138,7 +142,11 @@ impl Worker {
         let mut next_metrics = Instant::now() + self.metric_interval;
         let exports_metrics = !self.http_metrics.is_empty() || !self.file_metrics.is_empty();
         loop {
-            let deadline = if exports_metrics { next_batch.min(next_metrics) } else { next_batch };
+            let deadline = if exports_metrics {
+                next_batch.min(next_metrics)
+            } else {
+                next_batch
+            };
             match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(Message::Span(span)) => {
                     self.pending.push(*span);
@@ -174,8 +182,8 @@ impl Worker {
     fn finish(&mut self) {
         self.export_spans();
         self.export_metrics();
-        let dropped = self.dropped.load(Ordering::Relaxed)
-            + self.file_traces.iter().map(|sink| sink.kind.dropped()).sum::<u64>();
+        let dropped =
+            self.dropped.load(Ordering::Relaxed) + self.file_traces.iter().map(|sink| sink.kind.dropped()).sum::<u64>();
         let record = encode::dropped_record(&self.resource, dropped);
         if dropped == 0 {
             return;

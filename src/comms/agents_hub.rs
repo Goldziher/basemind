@@ -454,7 +454,9 @@ impl AgentHub {
     ) -> Result<ThreadsReply, CommsError> {
         self.ready(Some(gone)).await?;
         let hub = Arc::clone(self);
-        joined(tokio::task::spawn_blocking(crate::spans::carry(move || hub.ops().threads_update(&caller, update))).await)
+        joined(
+            tokio::task::spawn_blocking(crate::spans::carry(move || hub.ops().threads_update(&caller, update))).await,
+        )
     }
 
     /// One read, on the blocking pool, with the daemon's notices added.

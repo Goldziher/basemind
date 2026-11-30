@@ -144,9 +144,16 @@ fn a_worker_ends_when_its_workspace_is_gone() {
 #[cfg(all(feature = "comms", any(unix, windows)))]
 #[test]
 fn the_worker_command_keeps_the_inherited_trace_context() {
-    let command = worker_command(Path::new("/usr/local/bin/basemind"), Path::new("/repo"), Path::new("/cache"));
+    let command = worker_command(
+        Path::new("/usr/local/bin/basemind"),
+        Path::new("/repo"),
+        Path::new("/cache"),
+    );
     let removed: Vec<_> = command.get_envs().filter(|(_, value)| value.is_none()).collect();
-    assert!(removed.is_empty(), "nothing is removed from the worker's environment: {removed:?}");
+    assert!(
+        removed.is_empty(),
+        "nothing is removed from the worker's environment: {removed:?}"
+    );
     assert!(
         command
             .get_envs()

@@ -106,7 +106,9 @@ impl Sampler {
             "parentbased_always_off" => Self::ParentBased(Box::new(Self::AlwaysOff)),
             "parentbased_traceidratio" => Self::ParentBased(Box::new(ratio())),
             other => {
-                warnings.push(format!("OTEL_TRACES_SAMPLER `{other}` is not supported; using parentbased_always_on"));
+                warnings.push(format!(
+                    "OTEL_TRACES_SAMPLER `{other}` is not supported; using parentbased_always_on"
+                ));
                 Self::default()
             }
         }
@@ -277,7 +279,9 @@ fn key_values(name: &str, raw: &str, warnings: &mut Vec<String>) -> Vec<(String,
         .map(str::trim)
         .filter(|pair| !pair.is_empty())
         .filter_map(|pair| match pair.split_once('=') {
-            Some((key, value)) if !key.trim().is_empty() => Some((key.trim().to_string(), percent_decode(value.trim()))),
+            Some((key, value)) if !key.trim().is_empty() => {
+                Some((key.trim().to_string(), percent_decode(value.trim())))
+            }
             _ => {
                 warnings.push(format!("{name} has a pair without a key or an `=`; skipped"));
                 None

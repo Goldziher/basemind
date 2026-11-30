@@ -111,7 +111,12 @@ fn headers_are_percent_decoded_and_malformed_pairs_skipped() {
         traces.headers,
         [("authorization".to_string(), "Bearer abc".to_string())]
     );
-    assert!(settings.warnings.iter().any(|w| w.contains("OTEL_EXPORTER_OTLP_HEADERS")));
+    assert!(
+        settings
+            .warnings
+            .iter()
+            .any(|w| w.contains("OTEL_EXPORTER_OTLP_HEADERS"))
+    );
 }
 
 #[test]
@@ -133,7 +138,10 @@ fn the_service_name_variable_wins_over_the_resource_attributes() {
 #[test]
 fn the_service_name_defaults_to_basemind() {
     let settings = settings(&[]);
-    assert_eq!(settings.resource[0], ("service.name".to_string(), "basemind".to_string()));
+    assert_eq!(
+        settings.resource[0],
+        ("service.name".to_string(), "basemind".to_string())
+    );
 }
 
 #[test]

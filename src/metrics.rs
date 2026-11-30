@@ -58,7 +58,12 @@ pub fn record_scan_phase(phase: &'static str, elapsed: Duration) {
 /// The file counts of one finished scan: files seen, left unchanged, read and failed.
 pub fn record_scan_counts(scanned: usize, unchanged: usize, read: usize, failed: usize) {
     #[cfg(feature = "otel")]
-    for (state, count) in [("scanned", scanned), ("unchanged", unchanged), ("read", read), ("failed", failed)] {
+    for (state, count) in [
+        ("scanned", scanned),
+        ("unchanged", unchanged),
+        ("read", read),
+        ("failed", failed),
+    ] {
         crate::otel::metrics::scan_files(state, count as u64);
     }
     #[cfg(not(feature = "otel"))]

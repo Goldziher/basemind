@@ -98,7 +98,11 @@ fn a_failing_command_exits_the_same_with_and_without_export() {
     let repo = repo();
     let receiver = Receiver::start();
     let plain = run(repo.path(), &["code", "outline", "no/such/file.rs"], &[]);
-    let exporting = run(repo.path(), &["code", "outline", "no/such/file.rs"], &export_env(&receiver));
+    let exporting = run(
+        repo.path(),
+        &["code", "outline", "no/such/file.rs"],
+        &export_env(&receiver),
+    );
     assert_eq!(plain.status.code(), exporting.status.code());
 }
 
@@ -127,7 +131,7 @@ fn what_is_posted_carries_no_path_symbol_or_query() {
             assert!(!contains(&request.body, secret), "`{secret}` was posted: {request:?}");
         }
     }
-    let allowed = ["workspace", "view", "phase", "lane", "name"];
+    let allowed = ["workspace", "view", "phase", "lane", "op", "waited_ms"];
     for span in exported_spans(&receiver) {
         for (key, _) in &span.attributes {
             assert!(allowed.contains(&key.as_str()), "attribute `{key}` of {span:?}");

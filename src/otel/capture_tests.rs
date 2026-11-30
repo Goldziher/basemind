@@ -42,7 +42,16 @@ fn a_later_version_may_carry_more_fields() {
 fn the_exported_spans_and_fields_are_the_ones_the_engine_declares() {
     assert_eq!(
         ALLOWED_SPANS,
-        ["command", "scan", "scan_phase", "scan_lane", "git_history_build", "embed_pass", "gc", "op"]
+        [
+            "command",
+            "scan",
+            "scan_phase",
+            "scan_lane",
+            "git_history_build",
+            "embed_pass",
+            "gc",
+            "op"
+        ]
     );
-    assert_eq!(ALLOWED_FIELDS, ["workspace", "view", "phase", "lane", "name"]);
+    assert_eq!(ALLOWED_FIELDS, ["workspace", "view", "phase", "lane", "op", "waited_ms"]);
 }

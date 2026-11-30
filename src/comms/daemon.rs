@@ -702,7 +702,7 @@ impl Broker {
                 traceparent,
                 request,
             } => {
-                let span = crate::spans::op(request.method());
+                let span = crate::spans::op_unscoped(request.method());
                 if let Some(traceparent) = traceparent.as_deref() {
                     crate::trace_context::set_parent(&span, traceparent);
                 }

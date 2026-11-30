@@ -30,7 +30,9 @@ pub(super) async fn run(tools: &CliContext, args: OverviewArgs, opts: &Emit, out
         limit: args.limit,
     };
     let result = tools
-        .call("overview", p, async |s, p| s.cli_op("overview", p, Workspace::overview).await)
+        .call("overview", p, async |s, p| {
+            s.cli_op("overview", p, Workspace::overview).await
+        })
         .await;
     let r = run_tool("overview", result)?;
     emit("overview", &r, opts, out)

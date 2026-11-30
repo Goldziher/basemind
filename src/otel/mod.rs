@@ -35,9 +35,9 @@ mod transport;
 mod wire;
 
 #[cfg(feature = "otel")]
-use active::{metrics_enabled, state};
-#[cfg(feature = "otel")]
 pub use active::{CommandGuard, Guard, enter_command, guard, layer};
+#[cfg(feature = "otel")]
+use active::{metrics_enabled, state};
 #[cfg(feature = "otel")]
 pub(crate) use capture::{current_traceparent, set_parent, traceparent_from_env};
 

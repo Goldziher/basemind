@@ -32,13 +32,16 @@ pub type Guard = ();
 #[cfg(feature = "profiling")]
 pub fn layer<S>() -> Option<(impl Layer<S>, Guard)>
 where
-    S: Subscriber + for<'a> LookupSpan<'a>,
+    S: Subscriber + for<'a> LookupSpan<'a> + Send + Sync,
 {
     let path = std::env::var_os(ENV_TRACE).filter(|path| !path.is_empty())?;
     let file = match std::fs::File::create(&path) {
         Ok(file) => file,
         Err(error) => {
-            eprintln!("warning: {ENV_TRACE}: cannot create {}: {error}", path.to_string_lossy());
+            eprintln!(
+                "warning: {ENV_TRACE}: cannot create {}: {error}",
+                path.to_string_lossy()
+            );
             return None;
         }
     };

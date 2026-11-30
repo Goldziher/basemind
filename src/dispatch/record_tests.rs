@@ -11,7 +11,14 @@ fn record(result: &Result<CallToolResult, McpError>) -> (Vec<(String, Outcome)>,
     let dir = tempfile::tempdir().expect("tempdir");
     let telemetry = Telemetry::new(dir.path());
     recorded::take_tool_calls();
-    record_call_to(&telemetry, 0, "code_grep", &serde_json::json!({}), Instant::now(), result);
+    record_call_to(
+        &telemetry,
+        0,
+        "code_grep",
+        &serde_json::json!({}),
+        Instant::now(),
+        result,
+    );
     let calls = recorded::take_tool_calls()
         .into_iter()
         .map(|(tool, outcome, _)| (tool, outcome))

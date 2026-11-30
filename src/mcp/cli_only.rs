@@ -99,7 +99,10 @@ impl BasemindServer {
                 Err(error) => Err(error),
             },
             "code_migration_check" => match params::<MigrationCheckParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_migration_check", p, Workspace::code_migration_check).await,
+                Ok(p) => {
+                    self.cli_op("code_migration_check", p, Workspace::code_migration_check)
+                        .await
+                }
                 Err(error) => Err(error),
             },
             "code_explain" => match params::<ExplainParams>(name, arguments) {

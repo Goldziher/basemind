@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-
 use super::encode::{Attr, key_value, resource, scope};
 use super::wire::{Node, Val};
 
@@ -212,7 +211,10 @@ pub(crate) fn record_store_size(root: &Path) {
         crate::store_layout::group_lance_dir_of(&workspace),
         crate::store_layout::group_code_lance_dir_of(&workspace),
     ];
-    store_size(dir_bytes(&workspace), vectors.iter().flatten().map(|dir| dir_bytes(dir)).sum());
+    store_size(
+        dir_bytes(&workspace),
+        vectors.iter().flatten().map(|dir| dir_bytes(dir)).sum(),
+    );
 }
 
 /// Best-effort sum of the file sizes under `dir`; what cannot be read counts as nothing.
@@ -220,7 +222,9 @@ fn dir_bytes(dir: &Path) -> u64 {
     let mut total = 0u64;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&current) else { continue };
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
         for entry in entries.flatten() {
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(entry.path()),
@@ -283,15 +287,19 @@ fn metric(spec: &Spec, points: Vec<Node>) -> Node {
                     .with(3, "isMonotonic", Val::Bool(true)),
             ),
         ),
-        Kind::Gauge => node.with(5, "gauge", Val::Msg(Node::new().with(1, "dataPoints", Val::List(points)))),
+        Kind::Gauge => node.with(
+            5,
+            "gauge",
+            Val::Msg(Node::new().with(1, "dataPoints", Val::List(points))),
+        ),
         Kind::Histogram => node.with(
             9,
             "histogram",
-            Val::Msg(
-                Node::new()
-                    .with(1, "dataPoints", Val::List(points))
-                    .with(2, "aggregationTemporality", Val::Enum(CUMULATIVE)),
-            ),
+            Val::Msg(Node::new().with(1, "dataPoints", Val::List(points)).with(
+                2,
+                "aggregationTemporality",
+                Val::Enum(CUMULATIVE),
+            )),
         ),
     }
 }

@@ -100,7 +100,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> tracing_subscriber::Layer<S> for Re
     fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         values.record(&mut fields);
-        let Some(key) = ctx.span(id).as_ref().and_then(seq_of) else { return };
+        let Some(key) = ctx.span(id).as_ref().and_then(seq_of) else {
+            return;
+        };
         if let Some(span) = lock().spans.iter_mut().find(|span| span.id == key) {
             span.fields.extend(fields.0);
         }
@@ -287,7 +289,14 @@ fn no_span_carries_a_path_like_field() {
     let key = crate::store_layout::workspace_key(dir.path());
     run_scan(dir.path());
 
-    let allowed = [FIELD_WORKSPACE, FIELD_VIEW, FIELD_PHASE, FIELD_LANE, FIELD_OP, FIELD_WAITED_MS];
+    let allowed = [
+        FIELD_WORKSPACE,
+        FIELD_VIEW,
+        FIELD_PHASE,
+        FIELD_LANE,
+        FIELD_OP,
+        FIELD_WAITED_MS,
+    ];
     let declared = [SCAN, SCAN_PHASE, SCAN_LANE, GIT_HISTORY_BUILD, EMBED_PASS, GC, OP];
     for span in tree_of(&lock(), &key)
         .into_iter()

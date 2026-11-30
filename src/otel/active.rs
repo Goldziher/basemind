@@ -8,11 +8,11 @@ use tracing_subscriber::Layer;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::registry::LookupSpan;
 
+use super::ExportLayer;
 use super::capture::OtelLayer;
 use super::config::{Sampler, Settings};
 use super::encode::FinishedSpan;
 use super::export::Exporter;
-use super::ExportLayer;
 
 /// What the environment asked for, and the exporter that serves it.
 pub(super) struct State {

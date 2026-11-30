@@ -92,17 +92,23 @@ pub fn gc() -> Span {
 /// The span of the operation `name` on the workspace at `root`. The workspace key is computed only
 /// when the span is enabled, so a build that traces nothing pays no path canonicalization.
 pub fn op(name: &str, root: &Path) -> Span {
-    let span = tracing::debug_span!(
+    let span = op_unscoped(name);
+    if !span.is_disabled() {
+        span.record(FIELD_WORKSPACE, crate::store_layout::workspace_key(root).as_str());
+    }
+    span
+}
+
+/// The span of the operation `name` when the caller has no workspace yet: the daemon and the MCP
+/// server open it before the request names one.
+pub fn op_unscoped(name: &str) -> Span {
+    tracing::debug_span!(
         "op",
         op = name,
         workspace = tracing::field::Empty,
         view = tracing::field::Empty,
         waited_ms = tracing::field::Empty,
-    );
-    if !span.is_disabled() {
-        span.record(FIELD_WORKSPACE, crate::store_layout::workspace_key(root).as_str());
-    }
-    span
+    )
 }
 
 /// [`op`] for an operation that writes or reads one named `view`.

@@ -78,7 +78,9 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> tracing_subscriber::Layer<S> for Re
     fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
         let mut fields = Fields::default();
         values.record(&mut fields);
-        let Some(key) = ctx.span(id).as_ref().and_then(seq_of) else { return };
+        let Some(key) = ctx.span(id).as_ref().and_then(seq_of) else {
+            return;
+        };
         if let Some(span) = recording().iter_mut().find(|span| span.id == key) {
             span.fields.extend(fields.0);
         }
@@ -97,9 +99,4 @@ pub(crate) fn install() {
 /// Every span recorded so far whose name is `name`, in creation order.
 pub(crate) fn named(name: &str) -> Vec<SpanRecord> {
     recording().iter().filter(|span| span.name == name).cloned().collect()
-}
-
-/// The span recorded under the key `id`.
-pub(crate) fn by_id(id: u64) -> Option<SpanRecord> {
-    recording().iter().find(|span| span.id == id).cloned()
 }

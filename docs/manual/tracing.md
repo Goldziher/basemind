@@ -93,7 +93,7 @@ A trace context is a W3C `traceparent` string; this build carries it opaquely an
   it on that value, so a tool call and the daemon's work share one trace. The field is omitted when
   there is none, and the protocol version is unchanged.
 
-The `op` span's `name` is the tool name or the request method; like every span it carries no path,
+The `op` span's `op` field is the tool name or the request method; like every span it carries no path,
 symbol or query text.
 ## Export
 

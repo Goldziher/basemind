@@ -75,7 +75,9 @@ impl LocalEngine {
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
         let span = self.op_span(P::TOOL);
-        blocking(move || paged_call(&ws, &telemetry, p, op)).instrument(span).await
+        blocking(move || paged_call(&ws, &telemetry, p, op))
+            .instrument(span)
+            .await
     }
 
     /// [`op`](Self::op) for a verb tool that pages nothing: no cursor to bind, the same telemetry row.
@@ -90,7 +92,9 @@ impl LocalEngine {
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
         let span = self.op_span(P::TOOL);
-        blocking(move || unpaged_call(&ws, &telemetry, p, op)).instrument(span).await
+        blocking(move || unpaged_call(&ws, &telemetry, p, op))
+            .instrument(span)
+            .await
     }
 
     /// Run the engine operation `op`, named `name` in its `op` span, for a CLI-only command
