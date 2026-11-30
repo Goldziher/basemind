@@ -223,3 +223,18 @@ the last column is the multiplier `savings.rs` used at the time. `savings.rs` is
 `references`, `callers` and `dependents` all run `code_refs`, which claims 1x; `code_outline` stays at 1.2x,
 `code_symbols` at 25x and `docs_search` at 2.5x. Generated `grep` tasks now set `regex: true`, because
 `code_grep` reads a pattern as literal text by default.
+
+## Harden baselines
+
+`harden-baselines.json` holds the scan timings `scripts/harden.sh` compares a run with
+(`scripts/harden_baseline.py`; see `docs/hardening.md`). It is keyed by machine label and cargo
+features; each repository maps measurement keys to milliseconds:
+
+- `scan_ms`: the cold scan.
+- `git_build_ms`: the git-history build.
+- `rescan_ms`: the warm rescan with nothing changed.
+- `phase.<name>.millis`: one scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`).
+
+A repository entry lists only the keys measured for it; the comparison skips a key the baseline lacks.
+Add the new keys by pasting the candidate entry the script prints for a machine with no baseline, from a
+real run on that machine.

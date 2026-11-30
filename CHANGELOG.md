@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The hardening harness records per-phase scan time and peak bytes, a warm no-change rescan, CPU seconds and peak resident set per repository; `scripts/harden_baseline.py` compares `rescan_ms` and each `phase.<name>.millis` beside the scan time, and the nightly job summary tabulates them and uploads `results.ndjson` and, when a build writes one, a Chrome trace
 - `basemind scan` and `rescan` print wall time next to peak memory per phase on one `phases` line, and `scan --json`, `rescan --json` and `index_rescan` carry a `phases` array of `{phase, millis, peak_bytes}`, so a slow scan names its slow phase; a phase with no memory reading still reports its time
 - A scan opens `tracing` spans at `debug` level: a `scan` root (`workspace`, `view`), one `scan_phase` per phase and one `scan_lane` per optional lane, with the work it hands to its worker pool kept under the same root, so a subscriber can compute per-phase and per-lane latency; `git_history_build` and `embed_pass` spans cover the history build and the embedding pass, and no span carries a path, a symbol or query text. The default output is unchanged; the manual's tracing page lists every span (#545)
 - `[resources] embed_batch_tokens` caps the padded token positions of one code-search embedding call (default 4096, eight full-length chunks), so peak memory during `[code_search] embed = true` scans no longer scales with `embed_batch_size` times chunk length; the manual documents the cost and the knobs (#442)

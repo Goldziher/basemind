@@ -91,5 +91,79 @@ class CompareTests(unittest.TestCase):
         )
 
 
+PHASE_BASELINES = {
+    "threshold_pct": 20,
+    "min_abs_ms": 500,
+    "machines": {
+        "box": {
+            "features": "full",
+            "repos": {"big": {"scan_ms": 10000, "rescan_ms": 4000, "phase.extract.millis": 6000}},
+        },
+    },
+}
+
+
+class PhaseTests(unittest.TestCase):
+    """Per-phase and warm-rescan times are read from a record and judged by the scan's rules."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.baselines = Path(self.dir.name) / "baselines.json"
+        self.baselines.write_text(json.dumps(PHASE_BASELINES))
+        self.results = Path(self.dir.name) / "results.ndjson"
+
+    def record(self, rescan_ms: int, extract_ms: int) -> dict[str, object]:
+        return {
+            "repo_name": "big",
+            "scan_elapsed_ms": 10000,
+            "rescan_elapsed_ms": rescan_ms,
+            "phases": [
+                {"phase": "candidates", "millis": 900, "peak_bytes": 5},
+                {"phase": "extract", "millis": extract_ms, "peak_bytes": 7},
+            ],
+        }
+
+    def run_main(self, record: dict[str, object], machine: str = "box") -> str:
+        self.results.write_text(json.dumps(record) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.module.main(
+                [str(self.results), "--baselines", str(self.baselines), "--machine", machine, "--features", "full"]
+            )
+        return out.getvalue()
+
+    def test_measurements_read_rescan_and_every_phase(self) -> None:
+        self.results.write_text(json.dumps(self.record(4100, 6100)) + "\n")
+        self.assertEqual(
+            self.module.measurements(self.results)["big"],
+            {"scan_ms": 10000, "rescan_ms": 4100, "phase.candidates.millis": 900, "phase.extract.millis": 6100},
+        )
+
+    def test_a_record_without_phases_still_reads(self) -> None:
+        self.results.write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 5}) + "\n")
+        self.assertEqual(self.module.measurements(self.results)["big"], {"scan_ms": 5})
+
+    def test_a_slow_rescan_is_flagged(self) -> None:
+        out = self.run_main(self.record(5200, 6000))
+        self.assertIn("REGRESSION big: warm rescan 5200 ms vs baseline 4000 ms (+30%", out)
+
+    def test_a_slow_phase_is_flagged_by_name(self) -> None:
+        out = self.run_main(self.record(4000, 8000))
+        self.assertIn("REGRESSION big: phase extract 8000 ms vs baseline 6000 ms (+33%", out)
+        self.assertNotIn("warm rescan", out)
+
+    def test_a_phase_the_baseline_does_not_list_is_not_judged(self) -> None:
+        out = self.run_main(self.record(4000, 6000))
+        self.assertNotIn("REGRESSION", out)
+
+    def test_the_candidate_entry_carries_the_new_keys(self) -> None:
+        out = self.run_main(self.record(4100, 6100), machine="elsewhere")
+        repo = json.loads(out[out.index("{") :])["elsewhere"]["repos"]["big"]
+        self.assertEqual(repo["rescan_ms"], 4100)
+        self.assertEqual(repo["phase.extract.millis"], 6100)
+
+
 if __name__ == "__main__":
     unittest.main()
