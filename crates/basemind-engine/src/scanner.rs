@@ -523,7 +523,7 @@ pub fn scan_with_observer(
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
     let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {
         (
-            crate::intel::resolve_state::config_digest(root, &store.view, &candidates, &listed),
+            crate::intel::resolve_state::named_configs(root, &candidates, &listed),
             crate::intel::resolve_state::IndexedSnapshot::capture(store),
         )
     });
@@ -712,7 +712,7 @@ pub fn scan_with_observer(
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
         let pool = scanner_pool(config.resources.scan_threads)?;
-        if let Some((config_digest, before)) = resolve_inputs {
+        if let Some((named, before)) = resolve_inputs {
             #[cfg(feature = "code-intel-stack")]
             crate::intel::resolve::configure_stack_budget(
                 crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
@@ -725,7 +725,7 @@ pub fn scan_with_observer(
                         precise,
                         config.resources.max_footprint_mb,
                         &before,
-                        config_digest,
+                        named,
                     )
                 }));
                 resolved = complete;
@@ -766,7 +766,10 @@ pub fn scan_with_observer(
 /// Mark the resolve pass owed when this working-tree scan has moved the indexed set.
 fn mark_resolve_owed(
     store: &Store,
-    inputs: Option<&([u8; 32], crate::intel::resolve_state::IndexedSnapshot)>,
+    inputs: Option<&(
+        crate::intel::resolve_state::NamedConfigs,
+        crate::intel::resolve_state::IndexedSnapshot,
+    )>,
 ) {
     if let Some((_, before)) = inputs {
         crate::intel::resolve_state::mark_owed_if_changed(store, before);

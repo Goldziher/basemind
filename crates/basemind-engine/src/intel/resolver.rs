@@ -25,6 +25,8 @@ use std::path::Path;
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::model::ImportEdge;
+#[cfg(feature = "code-intel-stack")]
+use crate::intel::resolver_io::{self, Coverage};
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::path::RelPath;
 
@@ -297,7 +299,7 @@ mod relative_to_root_tests {
 fn probe_file(root: &Path, candidate: &Path, probes: &mut ProbeSet) -> Option<RelPath> {
     let rel = to_repo_relative(root, candidate)?;
     probes.insert_rel(&rel);
-    candidate.is_file().then_some(rel)
+    resolver_io::is_file(candidate, Coverage::Probed).then_some(rel)
 }
 
 #[cfg(feature = "code-intel-js")]
@@ -337,6 +339,7 @@ pub(crate) mod js {
     use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST, Workspace};
     use super::{ProbeSet, to_repo_relative};
     use crate::intel::model::ImportEdge;
+    use crate::intel::resolver_io::{self, Coverage};
     use crate::path::RelPath;
 
     /// Paths the file system was asked about, in call order. Shared between the resolver's
@@ -391,13 +394,21 @@ pub(crate) mod js {
             }
         }
 
+        fn record_probe(path: &Path, result: &io::Result<FileMetadata>) {
+            if !result.as_ref().is_ok_and(|meta| meta.is_dir()) {
+                resolver_io::probe(path, result.as_ref().is_ok_and(|meta| meta.is_file()), Coverage::Probed);
+            }
+        }
+
         /// The bytes at `path`, read from disk once per resolver.
         fn read_memoised(&self, path: &Path) -> io::Result<Arc<[u8]>> {
             self.log.note(path);
             if let Some(known) = self.reads.lock().ok().and_then(|reads| reads.get(path).cloned()) {
                 return known.ok_or_else(|| io::ErrorKind::NotFound.into());
             }
-            match FileSystem::read(&self.inner, path) {
+            let read = FileSystem::read(&self.inner, path);
+            resolver_io::note_read(path, read.as_ref().ok().map(Vec::as_slice), Coverage::Probed);
+            match read {
                 Ok(bytes) => {
                     let bytes: Arc<[u8]> = bytes.into();
                     self.remember(path, Some(Arc::clone(&bytes)));
@@ -437,6 +448,7 @@ pub(crate) mod js {
         fn metadata(&self, path: &Path) -> io::Result<FileMetadata> {
             let result = FileSystem::metadata(&self.inner, path);
             self.note_unless_dir(path, &result);
+            Self::record_probe(path, &result);
             result
         }
 
@@ -448,12 +460,26 @@ pub(crate) mod js {
 
         fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
             self.log.note(path);
-            FileSystem::read_link(&self.inner, path)
+            let target = FileSystem::read_link(&self.inner, path);
+            resolver_io::link(
+                path,
+                target.as_ref().ok().map(PathBuf::as_path),
+                false,
+                Coverage::Probed,
+            );
+            target
         }
 
         fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
             self.log.note(path);
-            FileSystem::canonicalize(&self.inner, path)
+            let canonical = FileSystem::canonicalize(&self.inner, path);
+            resolver_io::link(
+                path,
+                canonical.as_ref().ok().map(PathBuf::as_path),
+                true,
+                Coverage::Probed,
+            );
+            canonical
         }
     }
 
@@ -653,6 +679,7 @@ pub(crate) mod java {
     use super::roots::{self, SourceRoot};
     use super::{ProbeSet, probe_file};
     use crate::intel::model::ImportEdge;
+    use crate::intel::resolver_io;
     use crate::path::RelPath;
 
     /// Source roots of one project and of the repository root, most-specific first. Covers the
@@ -715,7 +742,7 @@ pub(crate) mod java {
 
     /// The names of the subdirectories of `dir`: the top-level packages it holds.
     fn package_dirs(dir: &Path) -> AHashSet<String> {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+        let Ok(entries) = resolver_io::read_dir(dir) else {
             return AHashSet::new();
         };
         entries

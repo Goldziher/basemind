@@ -43,6 +43,10 @@ pub mod resolve_state;
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.
 pub(crate) mod resolver;
+/// Records the non-indexed files the resolvers read, so a scan can tell when the next pass would
+/// see different input.
+#[cfg_attr(not(any(feature = "code-intel-js", feature = "code-intel-stack")), allow(dead_code))]
+pub(crate) mod resolver_io;
 /// Stack-graph resolution engine (feature `code-intel-stack`): runs `.tsg` name-binding rules to
 /// produce precise intra-file resolution for Python and Java, plus the import/export facts the
 /// cross-file join consumes.

@@ -10,6 +10,8 @@ use std::path::Path;
 
 use ahash::AHashSet;
 
+use crate::intel::resolver_io;
+
 /// A directory modules are imported from, and the top-level names it holds.
 pub(super) struct SourceRoot {
     /// Repo-relative, forward-slashed.
@@ -28,9 +30,7 @@ pub(super) fn discover(
     skip: &[&str],
     names: fn(&Path) -> AHashSet<String>,
 ) -> Vec<SourceRoot> {
-    let projects: BTreeSet<String> = ignore::WalkBuilder::new(root)
-        .build()
-        .filter_map(Result::ok)
+    let projects: BTreeSet<String> = resolver_io::walk(ignore::WalkBuilder::new(root), root)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter(|entry| entry.file_name().to_str().is_some_and(|name| manifests.contains(&name)))
         .filter_map(|entry| {

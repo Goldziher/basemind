@@ -19,6 +19,8 @@ use std::path::Path;
 use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use serde_json::Value;
 
+use crate::intel::resolver_io::{self, Coverage};
+
 /// The root files the workspace declaration is read from.
 pub(super) const PNPM_WORKSPACE: &str = "pnpm-workspace.yaml";
 pub(super) const ROOT_MANIFEST: &str = "package.json";
@@ -42,12 +44,12 @@ impl Workspace {
             return Self::default();
         };
         let mut packages = BTreeMap::new();
-        let manifests = ignore::WalkBuilder::new(root)
-            .filter_entry(|entry| entry.file_name() != "node_modules")
-            .build()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-            .filter(|entry| entry.file_name() == ROOT_MANIFEST);
+        let manifests = resolver_io::walk(
+            ignore::WalkBuilder::new(root).filter_entry(|entry| entry.file_name() != "node_modules"),
+            root,
+        )
+        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .filter(|entry| entry.file_name() == ROOT_MANIFEST);
         for entry in manifests {
             let Some(dir) = entry
                 .path()
@@ -90,7 +92,7 @@ struct DirMatcher {
 impl DirMatcher {
     /// The matcher for the declaration at the root of `root`, or `None` when it declares nothing.
     fn declared(root: &Path) -> Option<Self> {
-        let mut patterns = std::fs::read_to_string(root.join(PNPM_WORKSPACE))
+        let mut patterns = resolver_io::read_to_string(&root.join(PNPM_WORKSPACE), Coverage::Unprobed)
             .map(|yaml| pnpm_packages(&yaml))
             .unwrap_or_default();
         if let Some(manifest) = read_json(&root.join(ROOT_MANIFEST)) {
@@ -197,7 +199,7 @@ fn condition_target(entry: &Value) -> Option<String> {
 
 /// The parsed JSON file at `path`, or `None` when it is missing or not JSON.
 pub(super) fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    serde_json::from_slice(&resolver_io::read(path, Coverage::Unprobed).ok()?).ok()
 }
 
 fn string_field(manifest: &Value, field: &str) -> Option<String> {

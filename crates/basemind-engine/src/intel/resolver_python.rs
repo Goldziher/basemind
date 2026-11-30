@@ -35,6 +35,7 @@ use ahash::AHashSet;
 use super::roots::{self, SourceRoot};
 use super::{ProbeSet, probe_file};
 use crate::intel::model::ImportEdge;
+use crate::intel::resolver_io;
 use crate::path::RelPath;
 
 /// Package roots always searched for absolute dotted imports, after the project roots. `src/` is a
@@ -202,7 +203,7 @@ impl PythonResolver {
 /// The module names a directory holds at its top level: its subdirectories and its `.py` / `.pyi`
 /// files without the suffix.
 fn top_level_names(dir: &Path) -> AHashSet<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = resolver_io::read_dir(dir) else {
         return AHashSet::new();
     };
     entries

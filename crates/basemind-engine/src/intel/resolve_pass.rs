@@ -35,11 +35,14 @@
 //!
 //! A working-tree `scan` does not always pay for the wholesale pass. [`crate::intel::resolve_state`]
 //! compares the scan's own change set (the file map before and after the drive), the resolver state
-//! the last completed pass recorded (resolver version, `precise_resolution`, a digest of the
-//! resolver-config files) and the import-probe stamp, and picks one of three modes: *skipped* (nothing
+//! the last completed pass recorded (resolver version, `precise_resolution`, and every non-indexed
+//! path the resolvers read, with what they saw there: [`crate::intel::resolver_io`]) and the
+//! import-probe stamp, and picks one of three modes: *skipped* (nothing
 //! changed under the recorded state: no pass runs), *incremental* (this module's scoped pass over the
 //! scan's changed and removed files) or *wholesale*, whenever equivalence is not provable. The mode
-//! and, for a wholesale pass, the reason are logged as one `debug` event.
+//! and, for a wholesale pass, the reason are logged as one `debug` event. Every file a pass reads
+//! outside the index goes through `resolver_io`, which is how a changed `tsconfig` `extends` target,
+//! an ignored manifest or a new file in a probed place is noticed whatever it is called.
 //!
 //! ## Why the pass is chunked
 //!

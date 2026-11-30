@@ -33,6 +33,7 @@ use crate::extract::{Import, Symbol, SymbolKind};
 use crate::index::keys::EdgeKinds;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
 use crate::intel::module_rust_crates::{CrateRef, Manifest, classify_crate, lib_root, normalize, parse_manifest};
+use crate::intel::resolver_io::{self, Coverage};
 
 /// Where a crate's module tree is rooted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +99,7 @@ impl CrateLayout {
 
 /// The indexed `.rs` files directly in `dir` that declare `mod name;`.
 fn including_crates(root: &std::path::Path, dir: &str, name: &str, indexed: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
+    let Ok(entries) = resolver_io::read_dir(&root.join(dir)) else {
         return Vec::new();
     };
     entries
@@ -314,7 +315,7 @@ impl RustModules {
         self.manifests
             .entry(manifest)
             .or_insert_with_key(|manifest| {
-                let text = std::fs::read_to_string(root.join(manifest)).ok()?;
+                let text = resolver_io::read_to_string(&root.join(manifest), Coverage::Probed).ok()?;
                 Some(Rc::new(parse_manifest(&text, parent_dir(manifest))))
             })
             .clone()

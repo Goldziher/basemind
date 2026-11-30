@@ -10,12 +10,18 @@
 //! 2. **The previous pass ran to completion and nothing was indexed since** (the dirty mark of
 //!    `index::resolve_stamp` is clear): no file's entry moved without its facts following.
 //! 3. **The pass ran under the same resolver**: the same [`RESOLVE_EPOCH`], build features and
-//!    `precise_resolution` setting. A different one means every file's facts are stale.
-//! 4. **No resolver-config file changed.** The probe index stores hashes, so it cannot list the
-//!    non-indexed files a resolver read; instead each completed pass records a digest over the
-//!    path, size and modification time of every candidate whose name a resolver reads
-//!    ([`is_resolver_config`]), and a scan recomputes it from its own candidate walk. An added,
-//!    removed or touched config file changes the digest.
+//!    `precise_resolution` setting, for the same view and root. A different one means every file's
+//!    facts are stale.
+//! 4. **Nothing the resolvers read outside the index changed.** The probe index stores hashes, so
+//!    it cannot list the non-indexed files a resolver read. Instead every completed pass records
+//!    what it actually read (`resolver_io`): the content hash of each file read, whether each probed
+//!    file exists, the listing of each directory it listed, the ignore files its directory walks
+//!    consulted. A scan re-observes exactly those paths and any difference forces the wholesale
+//!    pass (`inputs_changed`). Two cheaper guards sit beside it. The config files of the scan's
+//!    candidate walk, chosen by name ([`is_resolver_config`]) and hashed by content, catch a
+//!    manifest that appeared where no resolver had looked yet (`config_changed`). A pass that read
+//!    more than `resolver_io` bounds records nothing and leaves the scan on the wholesale pass every
+//!    time (`inputs_unbounded`).
 //!
 //! On top of that, a first scan and a scan that changed more than
 //! [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files run wholesale (the scoped pass stops
@@ -24,10 +30,21 @@
 //! The changed and removed sets come from comparing the file map before the drive with the file map
 //! after it ([`IndexedSnapshot`]), not from per-file statuses, so every route by which an entry can
 //! move is covered.
+//!
+//! A scoped pass reads inputs too, so what it reads that the record lacks is added to the record
+//! ([`resolver_io::Recorded::absorb`]); the entries already there keep what they recorded, so a file
+//! that moved while the pass ran still differs at the next scan. The watcher's scoped pass keeps the
+//! record in step the same way ([`run_watcher_pass`]) and re-baselines the inputs the batch changed
+//! when a resolver recorded them as probes of the importers the pass re-stitched.
+//!
+//! Limits. A file's observation is its content hash, so the check is exact for what is read, but a
+//! path that is only probed is compared by existence. The unchanged-file fast path of the scan still
+//! compares size and modification time with nanosecond resolution, so an edit that keeps both
+//! within the filesystem's timestamp granularity is as invisible to it as to any mtime-based tool.
 
 use std::path::Path;
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 
 use crate::config::MaxFootprint;
 use crate::config::list_only::ListedEntry;
@@ -35,6 +52,7 @@ use crate::config::list_only::ListedEntry;
 use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;
 use crate::intel::resolve_pass::{PathDelta, resolve_pass, resolve_pass_incremental};
+use crate::intel::resolver_io::{self, Cursor, HASH_LEN, Hash, Recorded, Recording, Seen};
 use crate::path::RelPath;
 use crate::store::Store;
 
@@ -43,10 +61,13 @@ use crate::store::Store;
 pub(crate) const INCREMENTAL_MAX_CHANGED_PERCENT: usize = 25;
 
 /// Layout revision of the encoded [`ResolveState`]; a record of another revision never matches.
-const STATE_VERSION: u8 = 1;
+const STATE_VERSION: u8 = 2;
 
-/// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, config digest (32).
-const STATE_LEN: usize = 1 + 2 + 1 + 1 + 32;
+/// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, origin, inputs digest.
+const STATE_LEN: usize = 1 + 2 + 1 + 1 + HASH_LEN + HASH_LEN;
+
+/// Layout revision of the encoded [`Inputs`].
+const INPUTS_VERSION: u8 = 1;
 
 /// Files a resolver reads besides the sources it indexes: manifests, workspace declarations and
 /// compiler configs (`resolver_js_workspace`, `resolver_python`, `resolver::java`,
@@ -76,61 +97,107 @@ pub(crate) fn is_resolver_config(rel: &str) -> bool {
         || (name.ends_with(".json") && CONFIG_JSON_PREFIXES.iter().any(|prefix| name.starts_with(prefix)))
 }
 
-/// Digest over the path, size and modification time of every resolver-config file among the scan's
-/// candidates and list-only files, scoped to `scope` (the view). Computed from the candidate walk:
-/// the tree is not walked again, and only the few config files are stat'ed. A candidate that cannot
-/// be stat'ed contributes a marker no existing file can produce.
-pub(crate) fn config_digest(
-    root: &Path,
-    scope: &str,
-    candidates: &[String],
-    listed: &[(String, ListedEntry)],
-) -> [u8; 32] {
-    let mut entries: Vec<(&str, u64, i64)> = candidates
+/// The config files of a scan's candidate walk, by name, each with a hash of its content: the cheap
+/// guard for a manifest no resolver has looked at yet. Sorted by path.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct NamedConfigs(Vec<(String, Hash)>);
+
+impl NamedConfigs {
+    fn set(&mut self, rel: &str, hash: Hash) {
+        match self.0.binary_search_by(|(known, _)| known.as_str().cmp(rel)) {
+            Ok(at) => self.0[at].1 = hash,
+            Err(at) => self.0.insert(at, (rel.to_owned(), hash)),
+        }
+    }
+
+    fn remove(&mut self, rel: &str) {
+        self.0.retain(|(known, _)| known != rel);
+    }
+}
+
+/// The named config files among the scan's candidates and list-only files. Computed from the
+/// candidate walk: the tree is not walked again, and only the few config files are read. A
+/// candidate that cannot be read contributes a marker no content produces; a list-only file, which
+/// the scan never reads, contributes its size and modification time.
+pub(crate) fn named_configs(root: &Path, candidates: &[String], listed: &[(String, ListedEntry)]) -> NamedConfigs {
+    let mut entries: std::collections::BTreeMap<&str, Hash> = candidates
         .iter()
         .map(String::as_str)
         .filter(|rel| is_resolver_config(rel) && !Path::new(rel).is_absolute())
         .map(|rel| {
-            let (size, mtime) = std::fs::metadata(root.join(rel))
-                .map_or((u64::MAX, i64::MIN), |meta| {
-                    (meta.len(), crate::scanner_file::mtime_nanos(&meta))
-                });
-            (rel, size, mtime)
+            let hash = std::fs::read(root.join(rel)).map_or_else(
+                |_| resolver_io::digest(b"unreadable"),
+                |bytes| resolver_io::digest(&bytes),
+            );
+            (rel, hash)
         })
         .collect();
-    entries.extend(
-        listed
-            .iter()
-            .filter(|(rel, _)| is_resolver_config(rel))
-            .map(|(rel, entry)| (rel.as_str(), entry.size_bytes, entry.mtime)),
-    );
-    entries.sort_unstable();
-    entries.dedup();
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(b"basemind-resolver-config-v1\0");
-    hasher.update(scope.as_bytes());
-    for (rel, size, mtime) in entries {
-        hasher.update(&[0]);
-        hasher.update(rel.as_bytes());
-        hasher.update(&size.to_le_bytes());
-        hasher.update(&mtime.to_le_bytes());
+    for (rel, entry) in listed.iter().filter(|(rel, _)| is_resolver_config(rel)) {
+        let mut marker = b"listed".to_vec();
+        marker.extend_from_slice(&entry.size_bytes.to_le_bytes());
+        marker.extend_from_slice(&entry.mtime.to_le_bytes());
+        entries
+            .entry(rel.as_str())
+            .or_insert_with(|| resolver_io::digest(&marker));
     }
-    *hasher.finalize().as_bytes()
+    NamedConfigs(entries.into_iter().map(|(rel, hash)| (rel.to_owned(), hash)).collect())
 }
 
-/// What a completed resolve pass ran under; the pass after it may go scoped only when it would run
-/// under the same.
+/// What a completed resolve pass read: the named config files and every path a resolver observed.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Inputs {
+    named: NamedConfigs,
+    reads: Recorded,
+}
+
+impl Inputs {
+    fn encode(&self) -> Vec<u8> {
+        let mut bytes = vec![INPUTS_VERSION];
+        bytes.extend_from_slice(&u32::try_from(self.named.0.len()).unwrap_or(u32::MAX).to_be_bytes());
+        for (rel, hash) in &self.named.0 {
+            bytes.extend_from_slice(&u32::try_from(rel.len()).unwrap_or(u32::MAX).to_be_bytes());
+            bytes.extend_from_slice(rel.as_bytes());
+            bytes.extend_from_slice(hash);
+        }
+        self.reads.encode(&mut bytes);
+        bytes
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let (version, rest) = bytes.split_first()?;
+        if *version != INPUTS_VERSION {
+            return None;
+        }
+        let mut cursor = Cursor::new(rest);
+        let count = cursor.u32()?;
+        let mut named = Vec::new();
+        for _ in 0..count {
+            named.push((cursor.string()?, cursor.hash()?));
+        }
+        let reads = Recorded::decode(&mut cursor)?;
+        cursor.finished().then_some(Self {
+            named: NamedConfigs(named),
+            reads,
+        })
+    }
+}
+
+/// What a completed pass ran under; the pass after it may go scoped only when it would run under
+/// the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolveState {
     epoch: u16,
     build: u8,
     precise: bool,
-    config: [u8; 32],
+    /// The view and root the pass ran for.
+    origin: Hash,
+    /// Digest of the encoded [`Inputs`] row that goes with this record.
+    inputs: Hash,
 }
 
 impl ResolveState {
-    /// The state a pass run now, with `precise` and the config `digest`, would record.
-    pub(crate) fn current(precise: bool, config: [u8; 32]) -> Self {
+    /// The state a pass run now, for `origin` and with `precise`, would record.
+    pub(crate) fn current(precise: bool, origin: Hash) -> Self {
         let features = [
             cfg!(feature = "code-intel-js"),
             cfg!(feature = "code-intel-stack"),
@@ -144,8 +211,22 @@ impl ResolveState {
             epoch: RESOLVE_EPOCH,
             build,
             precise,
-            config,
+            origin,
+            inputs: [0; HASH_LEN],
         }
+    }
+
+    /// The same state vouching for the inputs row `bytes`.
+    fn vouching_for(&self, bytes: &[u8]) -> Self {
+        Self {
+            inputs: resolver_io::digest(bytes),
+            ..self.clone()
+        }
+    }
+
+    /// Whether both ran under the same resolver for the same view and root, whatever they read.
+    fn same_run(&self, other: &Self) -> bool {
+        (self.epoch, self.build, self.precise, self.origin) == (other.epoch, other.build, other.precise, other.origin)
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -154,7 +235,8 @@ impl ResolveState {
         bytes.extend_from_slice(&self.epoch.to_be_bytes());
         bytes.push(self.build);
         bytes.push(u8::from(self.precise));
-        bytes.extend_from_slice(&self.config);
+        bytes.extend_from_slice(&self.origin);
+        bytes.extend_from_slice(&self.inputs);
         bytes
     }
 
@@ -163,13 +245,27 @@ impl ResolveState {
         if bytes.len() != STATE_LEN || bytes[0] != STATE_VERSION {
             return None;
         }
+        let origin_end = 5 + HASH_LEN;
         Some(Self {
             epoch: u16::from_be_bytes([bytes[1], bytes[2]]),
             build: bytes[3],
             precise: bytes[4] != 0,
-            config: bytes[5..].try_into().ok()?,
+            origin: bytes[5..origin_end].try_into().ok()?,
+            inputs: bytes[origin_end..].try_into().ok()?,
         })
     }
+}
+
+/// The view and root a pass runs for: a record written for another one never matches.
+pub(crate) fn origin(view: &str, root: &Path) -> Hash {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"basemind-resolve-origin-v1\0");
+    hasher.update(view.as_bytes());
+    hasher.update(&[0]);
+    hasher.update(root.to_string_lossy().as_bytes());
+    let mut out = [0u8; HASH_LEN];
+    out.copy_from_slice(&hasher.finalize().as_bytes()[..HASH_LEN]);
+    out
 }
 
 /// The indexed files as a scan found them before it ran: the path and a digest of what resolution
@@ -241,14 +337,19 @@ pub enum WholesaleReason {
     ProbesIncomplete,
     /// A change to the indexed set was never followed by a completed pass.
     Interrupted,
-    /// No completed pass recorded what it ran under.
+    /// No completed pass recorded what it ran under, or its record is for another view or root.
     NoState,
     /// Nothing was indexed before this scan.
     FirstScan,
     /// `precise_resolution` differs from the last pass's.
     PreciseChanged,
-    /// A resolver-config file was added, removed or touched.
+    /// A config file named like a resolver manifest was added, removed or edited.
     ConfigChanged,
+    /// A path a resolver read last time (a config, a probed file, a listing, an ignore file) now
+    /// differs.
+    InputsChanged,
+    /// The last pass read more than the record can hold, so the inputs cannot be checked.
+    InputsUnbounded,
     /// The resolver version or build differs from the last pass's.
     ResolverChanged,
     /// The scan changed more than [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files.
@@ -265,6 +366,8 @@ impl WholesaleReason {
             Self::FirstScan => "first_scan",
             Self::PreciseChanged => "precise_changed",
             Self::ConfigChanged => "config_changed",
+            Self::InputsChanged => "inputs_changed",
+            Self::InputsUnbounded => "inputs_unbounded",
             Self::ResolverChanged => "resolver_changed",
             Self::TooManyChanges => "too_many_changes",
         }
@@ -293,12 +396,46 @@ impl ResolveMode {
     }
 }
 
-/// Everything [`decide`] weighs.
+/// What re-checking the recorded inputs found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InputsVerdict {
+    /// The inputs row is missing, torn or unreadable.
+    Missing,
+    /// The last pass overflowed the record.
+    Unbounded,
+    /// A named config file differs.
+    NamedChanged,
+    /// A recorded path differs.
+    ReadsChanged,
+    /// Everything recorded still holds.
+    Unchanged,
+}
+
+/// Re-check the recorded `stored` inputs against the tree under `root` and the scan's `named`
+/// configs.
+fn verdict(root: &Path, stored: Option<&Inputs>, named: &NamedConfigs) -> InputsVerdict {
+    let Some(stored) = stored else {
+        return InputsVerdict::Missing;
+    };
+    if stored.reads.overflowed() {
+        InputsVerdict::Unbounded
+    } else if stored.named != *named {
+        InputsVerdict::NamedChanged
+    } else if stored.reads.differs(root) {
+        InputsVerdict::ReadsChanged
+    } else {
+        InputsVerdict::Unchanged
+    }
+}
+
+/// Everything [`decide`] weighs. `inputs` is called at most once, and only when the cheaper checks
+/// pass: re-observing the recorded inputs reads files.
 pub(crate) struct ModeInputs<'a> {
     pub probes_complete: bool,
     pub dirty: bool,
     pub stored: Option<&'a [u8]>,
     pub current: &'a ResolveState,
+    pub inputs: &'a dyn Fn() -> InputsVerdict,
     pub indexed_before: usize,
     pub delta: &'a IndexDelta,
 }
@@ -323,14 +460,21 @@ pub(crate) fn decide(inputs: &ModeInputs<'_>) -> ResolveMode {
         return wholesale(Why::ResolverChanged);
     };
     let current = inputs.current;
+    if stored.origin != current.origin {
+        return wholesale(Why::NoState);
+    }
     if stored.precise != current.precise {
         return wholesale(Why::PreciseChanged);
     }
     if stored.epoch != current.epoch || stored.build != current.build {
         return wholesale(Why::ResolverChanged);
     }
-    if stored.config != current.config {
-        return wholesale(Why::ConfigChanged);
+    match (inputs.inputs)() {
+        InputsVerdict::Missing => return wholesale(Why::NoState),
+        InputsVerdict::Unbounded => return wholesale(Why::InputsUnbounded),
+        InputsVerdict::NamedChanged => return wholesale(Why::ConfigChanged),
+        InputsVerdict::ReadsChanged => return wholesale(Why::InputsChanged),
+        InputsVerdict::Unchanged => {}
     }
     let moved = inputs.delta.changed.len() + inputs.delta.removed.len();
     if moved == 0 {
@@ -342,23 +486,43 @@ pub(crate) fn decide(inputs: &ModeInputs<'_>) -> ResolveMode {
     ResolveMode::Incremental
 }
 
+/// The recorded record, when it is whole: the state and the inputs it vouches for.
+fn load(index_db: &crate::index::IndexDb) -> Option<(ResolveState, Inputs)> {
+    let state = ResolveState::decode(&index_db.resolve_state().ok()??)?;
+    let bytes = index_db.resolve_inputs().ok()??;
+    (resolver_io::digest(&bytes) == state.inputs).then_some(())?;
+    let inputs = Inputs::decode(&bytes)?;
+    Some((state, inputs))
+}
+
+/// The repo-relative paths of the indexed files, for [`Recording::begin`].
+fn indexed_paths(store: &Store) -> AHashSet<String> {
+    store
+        .index
+        .files
+        .keys()
+        .map(|rel| rel.to_str_lossy().into_owned())
+        .collect()
+}
+
 /// Run the resolve phase of a working-tree scan in the mode [`decide`] picks, and record the state
-/// it leaves when it completed. `before` is the file map as the scan found it and `config` the
-/// [`config_digest`] of its candidate walk. Returns whether the pass completed, and the mode.
+/// it leaves when it completed. `before` is the file map as the scan found it and `named` the
+/// [`named_configs`] of its candidate walk. Returns whether the pass completed, and the mode.
 pub(crate) fn resolve_for_scan(
     root: &Path,
     store: &Store,
     precise: bool,
     footprint: MaxFootprint,
     before: &IndexedSnapshot,
-    config: [u8; 32],
+    named: NamedConfigs,
 ) -> (bool, ResolveMode) {
     let Some(index_db) = store.index_db.as_ref() else {
         return (true, ResolveMode::Skipped);
     };
     let delta = before.delta(store);
-    let current = ResolveState::current(precise, config);
+    let current = ResolveState::current(precise, origin(&store.view, root));
     let stored = index_db.resolve_state().ok().flatten();
+    let recorded = load(index_db);
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     let probes_complete = index_db.view().import_probes_complete();
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
@@ -368,6 +532,7 @@ pub(crate) fn resolve_for_scan(
         dirty: index_db.resolve_dirty(),
         stored: stored.as_deref(),
         current: &current,
+        inputs: &|| verdict(root, recorded.as_ref().map(|(_, inputs)| inputs), &named),
         indexed_before: before.len(),
         delta: &delta,
     });
@@ -382,8 +547,14 @@ pub(crate) fn resolve_for_scan(
             "resolve pass: mode"
         ),
     }
+    if mode == ResolveMode::Skipped {
+        return (true, mode);
+    }
+    let recording = Recording::begin(root, {
+        let indexed = indexed_paths(store);
+        move |rel| indexed.contains(rel)
+    });
     let complete = match mode {
-        ResolveMode::Skipped => return (true, mode),
         ResolveMode::Incremental => resolve_pass_incremental(
             root,
             store,
@@ -395,22 +566,105 @@ pub(crate) fn resolve_for_scan(
             precise,
             footprint,
         ),
-        ResolveMode::Wholesale(_) => resolve_pass(root, store, precise, footprint),
+        _ => resolve_pass(root, store, precise, footprint),
     };
+    let observed = recording.finish();
     if complete {
-        settle(index_db, &current);
+        let reads = match (mode, recorded) {
+            (ResolveMode::Incremental, Some((_, mut inputs))) => {
+                inputs.reads.absorb(observed, &[]);
+                inputs.reads
+            }
+            _ => observed,
+        };
+        settle(index_db, &current, &Inputs { named, reads });
     }
     (complete, mode)
 }
 
-/// Record `state` as what the completed pass ran under and clear the dirty mark. The state goes
-/// first: a failure between the two leaves the mark set, which only costs a wholesale pass.
-pub(crate) fn settle(index_db: &crate::index::IndexDb, state: &ResolveState) {
+/// Record `state` as what the completed pass ran under, with the `inputs` it read, and clear the
+/// dirty mark. The state goes first: a failure between the two leaves the mark set, which only
+/// costs a wholesale pass.
+fn settle(index_db: &crate::index::IndexDb, state: &ResolveState, inputs: &Inputs) {
+    let inputs = inputs.encode();
     let recorded = index_db
-        .record_resolve_state(&state.encode())
+        .record_resolve_state(&state.vouching_for(&inputs).encode(), &inputs)
         .and_then(|()| index_db.set_resolve_dirty(false));
     if let Err(error) = recorded {
         tracing::warn!(%error, "resolve pass: could not record the resolver state");
+    }
+}
+
+/// Run the watcher's scoped pass `pass`, recording what it reads, and keep the recorded state in
+/// step with it. `covered` are the repo-relative paths the batch changed, removed or found probed:
+/// the paths `pass` accounts for. Returns whether the pass completed.
+///
+/// What the pass read that the record lacks is added to it. A recorded input the batch changed is
+/// re-baselined only when a resolver recorded it as a probe of the importers (those the pass
+/// re-stitched); anything else that moved keeps its old observation, so the next scan sees it and
+/// runs the wholesale pass. `owed` says an earlier pass is still owed: the record then describes an
+/// older tree and is left alone.
+pub(crate) fn run_watcher_pass(
+    root: &Path,
+    store: &Store,
+    precise: bool,
+    covered: &[String],
+    owed: bool,
+    pass: impl FnOnce() -> bool,
+) -> bool {
+    let Some(index_db) = store.index_db.as_ref() else {
+        return pass();
+    };
+    let indexed = indexed_paths(store);
+    let recording = Recording::begin(root, move |rel| indexed.contains(rel));
+    let complete = pass();
+    let observed = recording.finish();
+    if !complete || owed {
+        return complete;
+    }
+    let Some((state, mut inputs)) = load(index_db) else {
+        return complete;
+    };
+    let current = ResolveState::current(precise, origin(&store.view, root));
+    if !state.same_run(&current) {
+        return complete;
+    }
+    let before = inputs.clone();
+    let rebaselined: Vec<String> = covered
+        .iter()
+        .filter(|rel| inputs.reads.file(rel).is_some_and(|seen| seen.probed))
+        .cloned()
+        .collect();
+    for rel in rebaselined.iter().filter(|rel| is_resolver_config(rel)) {
+        match observed.file(rel).map(|seen| seen.seen) {
+            Some(Seen::Hashed(hash)) => inputs.named.set(rel, hash),
+            Some(Seen::Absent) => inputs.named.remove(rel),
+            _ => {}
+        }
+    }
+    inputs.reads.absorb(observed, &rebaselined);
+    if inputs != before {
+        settle_inputs(index_db, &state, &inputs);
+    }
+    complete
+}
+
+/// Replace the recorded inputs, leaving the dirty mark as it is.
+fn settle_inputs(index_db: &crate::index::IndexDb, state: &ResolveState, inputs: &Inputs) {
+    let inputs = inputs.encode();
+    if let Err(error) = index_db.record_resolve_state(&state.vouching_for(&inputs).encode(), &inputs) {
+        tracing::warn!(%error, "resolve pass: could not refresh the recorded inputs");
+    }
+}
+
+/// Rewrite the recorded inputs as a pass that read more than the record can hold would leave them,
+/// so the next scan reports `inputs_unbounded`. For tests of that fallback; a record that is not
+/// whole is left as it is.
+#[doc(hidden)]
+pub fn mark_inputs_unbounded(index_db: &crate::index::IndexDb) {
+    if let Some((state, mut inputs)) = load(index_db) {
+        inputs.reads = Recorded::overflowed_marker();
+        settle_inputs(index_db, &state, &inputs);
     }
 }
 

@@ -1,7 +1,7 @@
 use super::*;
 
-const A: [u8; 32] = [1; 32];
-const B: [u8; 32] = [2; 32];
+const A: Hash = [1; HASH_LEN];
+const B: Hash = [2; HASH_LEN];
 
 fn delta(changed: usize, removed: usize) -> IndexDelta {
     IndexDelta {
@@ -65,6 +65,21 @@ fn the_state_distinguishes_every_input() {
     let base = ResolveState::current(false, A);
     assert_ne!(base.encode(), ResolveState::current(true, A).encode());
     assert_ne!(base.encode(), ResolveState::current(false, B).encode());
+    assert_ne!(base.encode(), base.vouching_for(b"inputs").encode());
+}
+
+#[test]
+fn the_origin_names_the_view_and_the_root() {
+    let cases = [
+        ("same view and root", ("working", "/r"), ("working", "/r"), true),
+        ("another view", ("working", "/r"), ("other", "/r"), false),
+        ("another root", ("working", "/r"), ("working", "/s"), false),
+        ("fields do not run together", ("ab", "c"), ("a", "bc"), false),
+    ];
+    for (name, (left_view, left_root), (right_view, right_root), same) in cases {
+        let equal = origin(left_view, Path::new(left_root)) == origin(right_view, Path::new(right_root));
+        assert_eq!(equal, same, "{name}");
+    }
 }
 
 struct Case {
@@ -73,6 +88,7 @@ struct Case {
     dirty: bool,
     stored: Option<ResolveState>,
     current: ResolveState,
+    inputs: InputsVerdict,
     indexed_before: usize,
     delta: IndexDelta,
     expected: ResolveMode,
@@ -89,6 +105,7 @@ fn case(name: &'static str, expected: ResolveMode) -> Case {
         dirty: false,
         stored: recorded(),
         current: ResolveState::current(false, A),
+        inputs: InputsVerdict::Unchanged,
         indexed_before: 100,
         delta: delta(1, 0),
         expected,
@@ -154,7 +171,40 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
         Case {
             current: ResolveState::current(false, B),
             delta: delta(0, 0),
-            ..case("a config digest change is wholesale", Wholesale(Why::ConfigChanged))
+            ..case(
+                "a record for another view or root is wholesale",
+                Wholesale(Why::NoState),
+            )
+        },
+        Case {
+            inputs: InputsVerdict::NamedChanged,
+            delta: delta(0, 0),
+            ..case("a named config change is wholesale", Wholesale(Why::ConfigChanged))
+        },
+        Case {
+            inputs: InputsVerdict::ReadsChanged,
+            delta: delta(0, 0),
+            ..case("a recorded input change is wholesale", Wholesale(Why::InputsChanged))
+        },
+        Case {
+            inputs: InputsVerdict::ReadsChanged,
+            ..case(
+                "a recorded input change beats a scoped pass",
+                Wholesale(Why::InputsChanged),
+            )
+        },
+        Case {
+            inputs: InputsVerdict::Unbounded,
+            delta: delta(0, 0),
+            ..case(
+                "an overflowed record is wholesale every time",
+                Wholesale(Why::InputsUnbounded),
+            )
+        },
+        Case {
+            inputs: InputsVerdict::Missing,
+            delta: delta(0, 0),
+            ..case("a record without its inputs is wholesale", Wholesale(Why::NoState))
         },
         Case {
             stored: Some(stale_epoch),
@@ -172,10 +222,38 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
             dirty: case.dirty,
             stored: stored.as_deref(),
             current: &case.current,
+            inputs: &|| case.inputs,
             indexed_before: case.indexed_before,
             delta: &case.delta,
         });
         assert_eq!(mode, case.expected, "{}", case.name);
+    }
+}
+
+#[test]
+fn the_inputs_are_only_re_observed_when_nothing_cheaper_decides() {
+    let stored = ResolveState::current(false, A).encode();
+    let current = ResolveState::current(false, A);
+    let other_precision = ResolveState::current(true, A);
+    let never = || -> InputsVerdict { panic!("the inputs were re-observed") };
+    // (name, probes complete, dirty, record, state the pass would run under)
+    let cases: [(&str, bool, bool, Option<&[u8]>, &ResolveState); 4] = [
+        ("an owed pass", true, true, Some(&stored), &current),
+        ("incomplete probes", false, false, Some(&stored), &current),
+        ("no record", true, false, None, &current),
+        ("a precision flip", true, false, Some(&stored), &other_precision),
+    ];
+    for (name, probes_complete, dirty, stored, current) in cases {
+        let mode = decide(&ModeInputs {
+            probes_complete,
+            dirty,
+            stored,
+            current,
+            inputs: &never,
+            indexed_before: 100,
+            delta: &delta(0, 0),
+        });
+        assert!(matches!(mode, ResolveMode::Wholesale(_)), "{name}");
     }
 }
 
@@ -187,6 +265,7 @@ fn an_undecodable_record_is_wholesale() {
         dirty: false,
         stored: Some(&[9, 9, 9]),
         current: &current,
+        inputs: &|| InputsVerdict::Unchanged,
         indexed_before: 100,
         delta: &delta(0, 0),
     });
@@ -201,12 +280,15 @@ fn reasons_and_modes_have_stable_names() {
         ResolveMode::Wholesale(WholesaleReason::ConfigChanged).as_str(),
         "wholesale"
     );
-    assert_eq!(WholesaleReason::TooManyChanges.as_str(), "too_many_changes");
-}
-
-fn digest_of(dir: &Path, candidates: &[&str]) -> [u8; 32] {
-    let keys: Vec<String> = candidates.iter().map(|rel| (*rel).to_string()).collect();
-    config_digest(dir, "working", &keys, &[])
+    let names = [
+        (WholesaleReason::ConfigChanged, "config_changed"),
+        (WholesaleReason::InputsChanged, "inputs_changed"),
+        (WholesaleReason::InputsUnbounded, "inputs_unbounded"),
+        (WholesaleReason::TooManyChanges, "too_many_changes"),
+    ];
+    for (reason, name) in names {
+        assert_eq!(reason.as_str(), name);
+    }
 }
 
 fn write(dir: &Path, rel: &str, body: &str) {
@@ -215,49 +297,73 @@ fn write(dir: &Path, rel: &str, body: &str) {
     std::fs::write(path, body).expect("write");
 }
 
+fn named_of(dir: &Path, candidates: &[&str]) -> NamedConfigs {
+    let keys: Vec<String> = candidates.iter().map(|rel| (*rel).to_string()).collect();
+    named_configs(dir, &keys, &[])
+}
+
 #[test]
-fn the_config_digest_moves_with_a_config_file_and_only_with_one() {
+fn the_named_configs_move_with_a_config_file_and_only_with_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     write(dir.path(), "tsconfig.json", "{}");
     write(dir.path(), "src/app.ts", "export const a = 1;\n");
     let candidates = ["src/app.ts", "tsconfig.json"];
-    let before = digest_of(dir.path(), &candidates);
-    assert_eq!(before, digest_of(dir.path(), &candidates), "stable for an unchanged tree");
+    let before = named_of(dir.path(), &candidates);
+    assert_eq!(
+        before,
+        named_of(dir.path(), &candidates),
+        "stable for an unchanged tree"
+    );
 
     write(dir.path(), "src/app.ts", "export const a = 12345;\n");
-    assert_eq!(before, digest_of(dir.path(), &candidates), "a source edit is not a config edit");
+    assert_eq!(
+        before,
+        named_of(dir.path(), &candidates),
+        "a source edit is not a config edit"
+    );
 
     write(dir.path(), "tsconfig.json", "{\"compilerOptions\":{}}");
-    let edited = digest_of(dir.path(), &candidates);
-    assert_ne!(before, edited, "a config file's size changed");
+    let edited = named_of(dir.path(), &candidates);
+    assert_ne!(before, edited, "a config file's content changed");
 
     write(dir.path(), "package.json", "{}");
-    let added = digest_of(dir.path(), &["src/app.ts", "tsconfig.json", "package.json"]);
+    let added = named_of(dir.path(), &["src/app.ts", "tsconfig.json", "package.json"]);
     assert_ne!(edited, added, "a config file appeared");
 
     std::fs::remove_file(dir.path().join("package.json")).expect("remove");
     assert_ne!(
-        added,
-        digest_of(dir.path(), &["src/app.ts", "tsconfig.json"]),
-        "a config file left the candidates"
-    );
-    assert_ne!(
-        digest_of(dir.path(), &["src/app.ts", "tsconfig.json"]),
-        digest_of(dir.path(), &["src/app.ts", "tsconfig.json", "package.json"]),
-        "a candidate that cannot be stat'ed is not the same as an absent one"
+        named_of(dir.path(), &["src/app.ts", "tsconfig.json"]),
+        named_of(dir.path(), &["src/app.ts", "tsconfig.json", "package.json"]),
+        "a candidate that cannot be read is not the same as an absent one"
     );
 }
 
 #[test]
-fn the_config_digest_is_scoped_to_the_view_and_reads_list_only_files() {
+fn a_config_edit_that_keeps_its_size_and_mtime_is_still_seen() {
     let dir = tempfile::tempdir().expect("tempdir");
-    write(dir.path(), "package.json", "{}");
-    let keys = vec!["package.json".to_string()];
-    assert_ne!(
-        config_digest(dir.path(), "working", &keys, &[]),
-        config_digest(dir.path(), "other", &keys, &[])
-    );
+    write(dir.path(), "package.json", "{\"name\":\"aa\"}");
+    let path = dir.path().join("package.json");
+    let before_mtime = std::fs::metadata(&path).expect("stat").modified().expect("mtime");
+    let before = named_of(dir.path(), &["package.json"]);
 
+    write(dir.path(), "package.json", "{\"name\":\"bb\"}");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open")
+        .set_modified(before_mtime)
+        .expect("restore the mtime");
+    assert_eq!(
+        std::fs::metadata(&path).expect("stat").modified().expect("mtime"),
+        before_mtime,
+        "the fixture must keep size and mtime"
+    );
+    assert_ne!(before, named_of(dir.path(), &["package.json"]));
+}
+
+#[test]
+fn the_named_configs_read_list_only_files() {
+    let dir = tempfile::tempdir().expect("tempdir");
     let listed = vec![(
         "go.mod".to_string(),
         ListedEntry {
@@ -274,7 +380,67 @@ fn the_config_digest_is_scoped_to_the_view_and_reads_list_only_files() {
         },
     )];
     assert_ne!(
-        config_digest(dir.path(), "working", &keys, &listed),
-        config_digest(dir.path(), "working", &keys, &touched)
+        named_configs(dir.path(), &[], &listed),
+        named_configs(dir.path(), &[], &touched)
     );
+}
+
+fn inputs_with(named: &[(&str, u8)]) -> Inputs {
+    Inputs {
+        named: NamedConfigs(
+            named
+                .iter()
+                .map(|(rel, byte)| ((*rel).to_string(), [*byte; HASH_LEN]))
+                .collect(),
+        ),
+        reads: Recorded::default(),
+    }
+}
+
+#[test]
+fn the_inputs_round_trip_and_reject_a_malformed_record() {
+    let inputs = inputs_with(&[("a/package.json", 1), ("tsconfig.json", 2)]);
+    let bytes = inputs.encode();
+    assert_eq!(Inputs::decode(&bytes), Some(inputs));
+
+    let mut other_version = bytes.clone();
+    other_version[0] = INPUTS_VERSION.wrapping_add(1);
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    let cases: [(&str, Vec<u8>); 4] = [
+        ("another layout revision", other_version),
+        ("truncated", bytes[..bytes.len() - 1].to_vec()),
+        ("trailing bytes", trailing),
+        ("empty", Vec::new()),
+    ];
+    for (name, record) in cases {
+        assert_eq!(Inputs::decode(&record), None, "{name}");
+    }
+}
+
+#[test]
+fn the_verdict_follows_the_inputs_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let named = inputs_with(&[("package.json", 1)]).named;
+    let overflowed = Inputs {
+        named: named.clone(),
+        reads: Recorded::overflowed_marker(),
+    };
+    let cases = [
+        ("no row", None, InputsVerdict::Missing),
+        ("an overflowed record", Some(overflowed), InputsVerdict::Unbounded),
+        (
+            "other named configs",
+            Some(inputs_with(&[("package.json", 2)])),
+            InputsVerdict::NamedChanged,
+        ),
+        (
+            "everything holds",
+            Some(inputs_with(&[("package.json", 1)])),
+            InputsVerdict::Unchanged,
+        ),
+    ];
+    for (name, stored, expected) in cases {
+        assert_eq!(verdict(dir.path(), stored.as_ref(), &named), expected, "{name}");
+    }
 }

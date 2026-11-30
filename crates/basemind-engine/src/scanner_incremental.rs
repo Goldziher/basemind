@@ -306,18 +306,21 @@ fn scan_paths_inner(
     let precise = config.code_intel.precise_resolution;
     let pool = scanner_pool(config.resources.scan_threads)?;
     run_optional_lane(LANE_RESOLVE, || {
+        let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
-            crate::intel::resolve_pass::resolve_pass_incremental(
-                root,
-                store,
-                &crate::intel::resolve_pass::PathDelta {
-                    changed: &rels,
-                    removed: &removed,
-                    other: &other,
-                },
-                precise,
-                config.resources.max_footprint_mb,
-            )
+            crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
+                crate::intel::resolve_pass::resolve_pass_incremental(
+                    root,
+                    store,
+                    &crate::intel::resolve_pass::PathDelta {
+                        changed: &rels,
+                        removed: &removed,
+                        other: &other,
+                    },
+                    precise,
+                    config.resources.max_footprint_mb,
+                )
+            })
         }));
         if complete
             && !resolve_was_owed

@@ -426,16 +426,31 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   before the probe keyspaces, or a wholesale pass that did not finish) runs the wholesale pass
   once instead.
 - A working-tree `scan` picks between them in `intel::resolve_state`. Each completed pass records,
-  in `meta` (`resolve_state`), the resolver epoch and build, the `precise_resolution` setting and a
-  digest over the path, size and modification time of the resolver-config files (`package.json`,
-  `tsconfig*.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, ...) in the scan's candidate list; a
-  `resolve_dirty` mark is set once a scan has changed the indexed set and cleared when a pass
-  covered it. The scan compares its file map before and after the drive: with the probe stamp
-  complete, the mark clear, the record equal to the current state and the config digest unchanged,
-  it skips the pass when nothing changed and runs `resolve_pass_incremental` over the changed and
-  removed files when at most a quarter of the indexed files moved. Anything else (a first scan,
-  a changed config file, a flipped `precise_resolution`, a missing record, an interrupted pass,
-  a larger change) runs the wholesale pass. The watcher sets the mark around its own pass.
+  in `meta` (`resolve_state`, `resolve_inputs`; per view in a group index), the resolver epoch and
+  build, the `precise_resolution` setting, the view and root it ran for, and the **inputs** it read
+  outside the index. The inputs are recorded as the resolvers read them, not guessed by file name:
+  every file read, existence probe, directory listing, link lookup and ignore-file read of the
+  resolvers goes through `intel::resolver_io`, which notes the path with the content hash (or
+  existence, listing hash, link target) it saw. A scan re-observes exactly those paths, so a
+  `tsconfig` `extends` target of any name, an ignored `package.json`, a probed file that appeared or
+  vanished and an edited `.gitignore` all force the wholesale pass, whether or not the scan's own
+  walk lists them. A pass that read more than 20,000 hashed paths or 200,000 probes records nothing
+  and leaves the scan wholesale every time (`inputs_unbounded`). The config files of the scan's
+  candidate walk, chosen by name and hashed by content (`package.json`, `tsconfig*.json`,
+  `pyproject.toml`, `Cargo.toml`, `go.mod`, ...), stay as a second guard for a manifest nothing has
+  read yet. A `resolve_dirty` mark is set once a scan has changed the indexed set and cleared when a
+  pass covered it. The scan compares its file map before and after the drive: with the probe stamp
+  complete, the mark clear, the record equal to the current state and every input unchanged, it
+  skips the pass when nothing changed and runs `resolve_pass_incremental` over the changed and
+  removed files when at most a quarter of the indexed files moved; what a scoped pass reads that the
+  record lacks is added to it. Anything else (a first scan, a changed input, a flipped
+  `precise_resolution`, a missing record, an interrupted pass, a larger change) runs the wholesale
+  pass. The watcher sets the mark around its own pass, records what it reads the same way, and
+  re-baselines an input its batch changed when a resolver recorded it as a probe of the importers
+  the pass re-stitched, so the next scan stays on the skip path. Limit: a file's observation is its
+  content hash, but the scan's unchanged-file fast path compares size and modification time, so an
+  edit that keeps both within the filesystem's timestamp granularity is as invisible to it as to any
+  mtime-based tool.
 
 ### The honest contract: name scan is the floor, resolution only annotates
 

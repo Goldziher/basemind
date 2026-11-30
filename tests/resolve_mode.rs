@@ -1,7 +1,8 @@
 //! A working-tree `scan` runs the cheapest resolve pass that leaves the index exactly as the
 //! wholesale pass would: none when nothing changed, the scoped pass when only indexed files moved,
-//! and the wholesale pass whenever that cannot be shown (a resolver-config file moved, the precision
-//! setting flipped, the last pass's record is missing or a pass is owed, too many files moved).
+//! and the wholesale pass whenever that cannot be shown (a file a resolver read moved, whatever it is
+//! called or wherever it lives, the precision setting flipped, the last pass's record is missing or a
+//! pass is owed, too many files moved).
 //!
 //! Each case scans a small repo, applies edits, rescans, and checks two things: the mode the rescan
 //! reports, and that the persisted resolution rows equal those of a fresh scan of the final tree,
@@ -16,13 +17,15 @@ use std::path::Path;
 
 use basemind::config::ConfigV1;
 use basemind::intel::resolve_state::{ResolveMode, WholesaleReason};
-use basemind::scanner::{EmbedMode, ScanReport, ScanSource, scan};
+use basemind::scanner::{EmbedMode, ScanReport, ScanSource, scan, scan_paths};
 use basemind::store::{Store, VIEW_WORKING};
 
 type Rows = Vec<(&'static str, Vec<u8>, Vec<u8>)>;
 
 enum Edit<'a> {
     Write(&'a str, &'a str),
+    /// A write of the same length that puts the modification time back.
+    WriteKeepingMtime(&'a str, &'a str),
     Remove(&'a str),
 }
 
@@ -31,6 +34,7 @@ enum Hook {
     None,
     ForgetState,
     MarkOwed,
+    OverflowInputs,
 }
 
 #[derive(PartialEq)]
@@ -113,7 +117,11 @@ fn run(case: &Case<'_>, probe: &str) {
         case.name
     );
     let db = store.index_db.as_ref().unwrap();
-    assert!(!db.resolve_dirty(), "{}: a completed pass leaves nothing owed", case.name);
+    assert!(
+        !db.resolve_dirty(),
+        "{}: a completed pass leaves nothing owed",
+        case.name
+    );
     let before = rows(&store);
 
     let db = store.index_db.as_ref().unwrap();
@@ -121,11 +129,29 @@ fn run(case: &Case<'_>, probe: &str) {
         Hook::None => {}
         Hook::ForgetState => db.clear_resolve_state().unwrap(),
         Hook::MarkOwed => db.set_resolve_dirty(true).unwrap(),
+        Hook::OverflowInputs => basemind::intel::resolve_state::mark_inputs_unbounded(db),
     }
     for edit in case.edits {
         match edit {
             Edit::Write(rel, body) => {
                 write(dir.path(), case.name, rel, body);
+                files.insert(rel, body);
+            }
+            Edit::WriteKeepingMtime(rel, body) => {
+                let path = dir.path().join(rel);
+                let (len, mtime) = {
+                    let meta = fs::metadata(&path).unwrap();
+                    (meta.len(), meta.modified().unwrap())
+                };
+                assert_eq!(len, body.len() as u64, "{}: the edit must keep the size", case.name);
+                write(dir.path(), case.name, rel, body);
+                fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(mtime)
+                    .unwrap();
+                assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), mtime);
                 files.insert(rel, body);
             }
             Edit::Remove(rel) => {
@@ -135,7 +161,12 @@ fn run(case: &Case<'_>, probe: &str) {
         }
     }
     let second = scan_working(dir.path(), &mut store, case.precise_after);
-    assert_eq!(second.resolve_mode, Some(case.expect), "{}: the rescan's mode", case.name);
+    assert_eq!(
+        second.resolve_mode,
+        Some(case.expect),
+        "{}: the rescan's mode",
+        case.name
+    );
     assert!(
         !store.index_db.as_ref().unwrap().resolve_dirty(),
         "{}: a completed rescan leaves nothing owed",
@@ -167,6 +198,7 @@ fn with<'a>(fixture: &[(&'a str, &'a str)], filler: &[(&'a str, &'a str)]) -> Ve
 
 const SCOPED: ResolveMode = ResolveMode::Incremental;
 const CONFIG_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::ConfigChanged);
+const INPUTS_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::InputsChanged);
 
 #[cfg(feature = "code-intel-js")]
 #[test]
@@ -202,7 +234,61 @@ fn typescript_modes() {
         FILLER,
     );
     let aliased = with(&[("lib/thing.ts", THING), ("src/app.ts", USES_ALIAS)], FILLER);
-    let util = with(&[("util.ts", UTIL), ("app.ts", USES_UTIL), ("other.ts", USES_UTIL)], FILLER);
+    let util = with(
+        &[("util.ts", UTIL), ("app.ts", USES_UTIL), ("other.ts", USES_UTIL)],
+        FILLER,
+    );
+
+    // A tsconfig that takes its `paths` from a sibling whose name no resolver-config rule matches.
+    const SHARED_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}"#;
+    const SHARED_PATHS_ELSEWHERE: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lix/*"]}}}"#;
+    const EXTENDS_SHARED: &str = r#"{"extends":"./shared.paths.json"}"#;
+    let extending = with(
+        &[
+            ("lib/thing.ts", THING),
+            ("src/app.ts", USES_ALIAS),
+            ("tsconfig.json", EXTENDS_SHARED),
+            ("shared.paths.json", SHARED_PATHS),
+        ],
+        FILLER,
+    );
+
+    // A manifest the scan never sees (ignored), that `#util` is mapped through.
+    const IGNORED_MANIFEST: &str = r##"{"name":"@acme/ui","imports":{"#util":"./src/util.ts"}}"##;
+    const IGNORED_MANIFEST_OTHER: &str = r##"{"name":"@acme/ui","imports":{"#util":"./src/oth.ts"}}"##;
+    const USES_HASH_IMPORT: &str = "import { value } from '#util';\nexport const v = value;\n";
+    let hidden_manifest = with(
+        &[
+            (".ignore", "packages/ui/package.json\n"),
+            ("pnpm-workspace.yaml", "packages:\n  - 'packages/*'\n"),
+            ("package.json", r#"{"name":"root"}"#),
+            ("packages/ui/package.json", IGNORED_MANIFEST),
+            ("packages/ui/src/util.ts", UTIL),
+            ("packages/ui/src/oth.ts", "export const value = 2;\n"),
+            ("packages/ui/src/index.ts", USES_HASH_IMPORT),
+        ],
+        FILLER,
+    );
+
+    // `./gen` resolves to `gen.js`; an ignored `gen.ts` would shadow it. The scan never indexes it,
+    // but the resolver probes for it.
+    let shadowed = with(
+        &[
+            (".ignore", "gen.ts\n"),
+            ("gen.js", "export const value = 1;\n"),
+            ("app.ts", "import { value } from './gen';\nexport const v = value;\n"),
+        ],
+        FILLER,
+    );
+    let shadowing = with(
+        &[
+            (".ignore", "gen.ts\n"),
+            ("gen.ts", "export const value = 1;\n"),
+            ("gen.js", "export const value = 1;\n"),
+            ("app.ts", "import { value } from './gen';\nexport const v = value;\n"),
+        ],
+        FILLER,
+    );
 
     let cases = [
         Case {
@@ -276,6 +362,99 @@ fn typescript_modes() {
             rows: RowsMove::Change,
         },
         Case {
+            name: "ts-extends-target-unchanged",
+            files: &extending,
+            edits: &[],
+            hook: Hook::None,
+            precise_after: false,
+            expect: ResolveMode::Skipped,
+            rows: RowsMove::Same,
+        },
+        Case {
+            name: "ts-extends-target-edited",
+            files: &extending,
+            edits: &[Edit::Write("shared.paths.json", SHARED_PATHS_ELSEWHERE)],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Change,
+        },
+        Case {
+            name: "ts-extends-target-edited-keeping-size-and-mtime",
+            files: &extending,
+            edits: &[Edit::WriteKeepingMtime("shared.paths.json", SHARED_PATHS_ELSEWHERE)],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Change,
+        },
+        Case {
+            name: "ts-extends-target-edited-with-an-indexed-edit",
+            files: &extending,
+            edits: &[
+                Edit::Write("shared.paths.json", SHARED_PATHS_ELSEWHERE),
+                Edit::Write("lib/thing.ts", "export const thing = 2;\n"),
+            ],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Change,
+        },
+        Case {
+            name: "ts-ignored-manifest-unchanged",
+            files: &hidden_manifest,
+            edits: &[],
+            hook: Hook::None,
+            precise_after: false,
+            expect: ResolveMode::Skipped,
+            rows: RowsMove::Same,
+        },
+        Case {
+            name: "ts-ignored-manifest-edited",
+            files: &hidden_manifest,
+            edits: &[Edit::Write("packages/ui/package.json", IGNORED_MANIFEST_OTHER)],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Change,
+        },
+        Case {
+            name: "ts-ignored-file-appears-in-a-probed-place",
+            files: &shadowed,
+            edits: &[Edit::Write("gen.ts", "export const value = 3;\n")],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Any,
+        },
+        Case {
+            name: "ts-ignored-file-vanishes-from-a-probed-place",
+            files: &shadowing,
+            edits: &[Edit::Remove("gen.ts")],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Any,
+        },
+        Case {
+            name: "ts-ignore-file-edited",
+            files: &shadowed,
+            edits: &[Edit::Write(".ignore", "other.ts\n")],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Any,
+        },
+        Case {
+            name: "ts-inputs-overflowed",
+            files: &barrel,
+            edits: &[],
+            hook: Hook::OverflowInputs,
+            precise_after: false,
+            expect: ResolveMode::Wholesale(WholesaleReason::InputsUnbounded),
+            rows: RowsMove::Same,
+        },
+        Case {
             name: "ts-precise-flip",
             files: &barrel,
             edits: &[],
@@ -326,7 +505,22 @@ fn python_modes() {
     const INIT: &str = "from pkg.impl import foo\n";
     const APP: &str = "from pkg import foo\n\n\ndef run():\n    return foo()\n";
 
-    let package = with(&[("pkg/impl.py", IMPL), ("pkg/__init__.py", INIT), ("app.py", APP)], FILLER);
+    let package = with(
+        &[("pkg/impl.py", IMPL), ("pkg/__init__.py", INIT), ("app.py", APP)],
+        FILLER,
+    );
+    // A project whose source root lists `pkg` and nothing the index holds beside it; `vendored/` is
+    // ignored, so it appears in the root's listing without ever being indexed.
+    let project = with(
+        &[
+            (".ignore", "vendored/\n"),
+            ("pyproject.toml", "[project]\nname = \"a\"\n"),
+            ("pkg/impl.py", IMPL),
+            ("pkg/__init__.py", INIT),
+            ("app.py", APP),
+        ],
+        FILLER,
+    );
 
     let cases = [
         Case {
@@ -366,6 +560,24 @@ fn python_modes() {
             rows: RowsMove::Any,
         },
         Case {
+            name: "py-unindexed-package-dir-appears",
+            files: &project,
+            edits: &[Edit::Write("vendored/m.py", "X = 1\n")],
+            hook: Hook::None,
+            precise_after: false,
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Any,
+        },
+        Case {
+            name: "py-project-no-change",
+            files: &project,
+            edits: &[],
+            hook: Hook::None,
+            precise_after: false,
+            expect: ResolveMode::Skipped,
+            rows: RowsMove::Same,
+        },
+        Case {
             name: "py-precise-flip",
             files: &package,
             edits: &[],
@@ -386,5 +598,97 @@ fn python_modes() {
     ];
     for case in &cases {
         run(case, "pkg/impl.py");
+    }
+}
+
+/// A watcher batch that edits an input a resolver recorded as a probe of the importers keeps the
+/// next scan on the skip path; an edit it cannot account for leaves the next scan wholesale.
+#[cfg(feature = "code-intel-js")]
+#[test]
+fn watcher_passes_keep_the_recorded_state_in_step() {
+    const THING: &str = "export const thing = 1;\n";
+    const USES_ALIAS: &str = "import { thing } from '@lib/thing';\nexport const v = thing;\n";
+    const SHARED_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}"#;
+    const SHARED_PATHS_ELSEWHERE: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lix/*"]}}}"#;
+    const FILES: &[(&str, &str)] = &[
+        (".ignore", "other.ts\n"),
+        ("lib/thing.ts", THING),
+        ("src/app.ts", USES_ALIAS),
+        ("tsconfig.json", r#"{"extends":"./shared.paths.json"}"#),
+        ("shared.paths.json", SHARED_PATHS),
+    ];
+    struct Watched<'a> {
+        name: &'a str,
+        edit: (&'a str, &'a str),
+        expect: ResolveMode,
+        rows: RowsMove,
+    }
+    let cases = [
+        Watched {
+            name: "watch-probed-extends-target",
+            edit: ("shared.paths.json", SHARED_PATHS_ELSEWHERE),
+            expect: ResolveMode::Skipped,
+            rows: RowsMove::Change,
+        },
+        Watched {
+            name: "watch-ignore-file",
+            edit: (".ignore", "another.ts\n"),
+            expect: INPUTS_CHANGED,
+            rows: RowsMove::Same,
+        },
+    ];
+    for case in cases {
+        basemind::store::init_isolated_cache();
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, body) in FILES {
+            write(dir.path(), case.name, rel, body);
+        }
+        let mut store = Store::open(dir.path(), VIEW_WORKING).unwrap();
+        scan_working(dir.path(), &mut store, false);
+        if store.lookup("src/app.ts").is_none() {
+            basemind::testing::unavailable(
+                "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+                "the grammar for src/app.ts is unavailable",
+            );
+            return;
+        }
+        let before = rows(&store);
+        let (rel, body) = case.edit;
+        write(dir.path(), case.name, rel, body);
+        scan_paths(
+            dir.path(),
+            &mut store,
+            &config(false),
+            &[dir.path().join(rel)],
+            EmbedMode::Inline,
+            basemind::retrieval_wiring::backend(),
+        )
+        .unwrap();
+        let second = scan_working(dir.path(), &mut store, false);
+        assert_eq!(
+            second.resolve_mode,
+            Some(case.expect),
+            "{}: the rescan's mode",
+            case.name
+        );
+
+        let fresh_dir = tempfile::tempdir().unwrap();
+        for (path, content) in FILES {
+            let content = if *path == rel { body } else { content };
+            write(fresh_dir.path(), case.name, path, content);
+        }
+        let mut fresh_store = Store::open(fresh_dir.path(), VIEW_WORKING).unwrap();
+        scan_working(fresh_dir.path(), &mut fresh_store, false);
+        let after = rows(&store);
+        assert!(
+            after == rows(&fresh_store),
+            "{}: the rows diverged from a fresh scan of the final tree",
+            case.name
+        );
+        match case.rows {
+            RowsMove::Change => assert_ne!(before, after, "{}: the edit must move the rows", case.name),
+            RowsMove::Same => assert_eq!(before, after, "{}: nothing may move the rows", case.name),
+            RowsMove::Any => {}
+        }
     }
 }

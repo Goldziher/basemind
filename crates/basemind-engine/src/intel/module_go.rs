@@ -19,6 +19,7 @@ use ahash::AHashMap;
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
+use crate::intel::resolver_io::{self, Coverage};
 
 /// Go module resolver. Caches `go.mod` module paths and package directory listings.
 #[derive(Default)]
@@ -87,7 +88,7 @@ impl GoModules {
         self.modules
             .entry(manifest)
             .or_insert_with_key(|manifest| {
-                std::fs::read_to_string(root.join(manifest))
+                resolver_io::read_to_string(&root.join(manifest), Coverage::Probed)
                     .ok()
                     .and_then(|text| module_directive(&text))
             })
@@ -103,14 +104,14 @@ impl GoModules {
         }
         let mut found = Vec::new();
         let manifest = join(module_dir, "go.mod");
-        if let Ok(text) = std::fs::read_to_string(probe.root.join(&manifest)) {
+        if let Ok(text) = resolver_io::read_to_string(&probe.root.join(&manifest), Coverage::Unprobed) {
             found.extend(replaced_modules(&text, module_dir));
         }
         let mut dir = module_dir;
         loop {
             let work = join(dir, "go.work");
             probe.record(&work);
-            if let Ok(text) = std::fs::read_to_string(probe.root.join(&work)) {
+            if let Ok(text) = resolver_io::read_to_string(&probe.root.join(&work), Coverage::Probed) {
                 for used in workspace_dirs(&text, dir) {
                     if let Some(module_path) = self.module_at(probe, &used) {
                         found.push((used, module_path));
@@ -250,7 +251,7 @@ pub(crate) fn is_package_file(name: &str) -> bool {
 }
 
 fn package_files(dir: &std::path::Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = resolver_io::read_dir(dir) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
