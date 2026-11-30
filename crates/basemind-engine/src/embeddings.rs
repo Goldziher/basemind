@@ -159,12 +159,16 @@ pub fn engine_releases() -> usize {
 /// Carries an `embed_pass` span (see [`crate::spans`]) that closes with the guard; it is never
 /// entered, so the guard may move between threads.
 #[must_use = "the engines are released when this guard drops"]
-pub struct EmbedPass(tracing::Span);
+pub struct EmbedPass {
+    _span: tracing::Span,
+}
 
 /// Register the start of an embedding pass; see [`EmbedPass`].
 pub fn begin_embed_pass() -> EmbedPass {
     residency::state().begin_pass();
-    EmbedPass(crate::spans::embed_pass())
+    EmbedPass {
+        _span: crate::spans::embed_pass(),
+    }
 }
 
 impl Drop for EmbedPass {
