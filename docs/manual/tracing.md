@@ -36,3 +36,21 @@ scans of different roots running at once yield two separate trees.
 | `op` | debug | `name` | Reserved for a named operation outside a scan. |
 
 The names and fields are constants of the engine's `spans` module; its tests pin them.
+
+## Propagation
+
+A trace context is a W3C `traceparent` string; this build carries it opaquely and a build with the
+`otel` feature turns it into the parent of a span. It crosses these boundaries:
+
+- **Environment.** A command started with `TRACEPARENT` set parents its root span on it. The embedding
+  worker a scan starts inherits the variable, so its spans join the scan's trace. The comms daemon is
+  long-lived and serves every session, so it is started without `TRACEPARENT` and `TRACESTATE`.
+- **MCP.** A `tools/call` request whose `_meta` holds a `traceparent` has its `op` span parented on it;
+  a request without one opens a root span. The request's `tracestate` is not read.
+- **Comms protocol.** A request forwarded to the daemon carries the `traceparent` of the span current in
+  the client as an optional field of the `call` envelope. The daemon parents the `op` span that serves
+  it on that value, so a tool call and the daemon's work share one trace. The field is omitted when
+  there is none, and the protocol version is unchanged.
+
+The `op` span's `name` is the tool name or the request method; like every span it carries no path,
+symbol or query text.
