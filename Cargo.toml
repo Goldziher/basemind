@@ -128,6 +128,12 @@ comms = [
   "rmcp/transport-streamable-http-server",
 ]
 
+# OpenTelemetry export of the engine's `tracing` spans and a small metric set (`src/otel`, `basemind
+# manual observability`). OTLP over HTTP/protobuf through the hyper stack `comms` already builds, plus an
+# OTLP JSON Lines file exporter; no opentelemetry-* crate, tonic, reqwest or TLS. Off by default and never
+# part of `full`.
+otel = ["dep:hyper", "dep:hyper-util", "dep:http", "dep:http-body-util", "dep:bytes", "dep:getrandom"]
+
 code-intel-js = ["basemind-engine/code-intel-js"]
 
 code-intel-stack = ["basemind-engine/code-intel-stack"]
@@ -166,15 +172,17 @@ fjall = "3.1.13"
 form_urlencoded = { version = "1", optional = true }
 fs2 = "0.4"
 futures = { version = "0.3", optional = true }
-# OS CSPRNG for the comms daemon's HTTP bearer token. Already in the graph via ahash, so this adds ~keep
-# no build cost; a hand-rolled seed mix would be rolling our own crypto for a credential. ~keep
+# OS CSPRNG for the comms daemon's HTTP bearer token and the `otel` trace and span ids. Already in the ~keep
+# graph via ahash, so this adds no build cost; a hand-rolled seed mix would be rolling our own crypto ~keep
+# for a credential. ~keep
 getrandom = { version = "0.4", features = ["std"], optional = true }
 gix = { version = "0.91.0", features = ["status", "blob-diff", "revision", "max-performance"] }
 hex = "0.4"
-# Loopback-TCP hyper server hosting the streamable-HTTP MCP transport (comms daemon only). ~keep
+# Loopback-TCP hyper server hosting the streamable-HTTP MCP transport (comms daemon only), and the OTLP/HTTP
+# client of the `otel` feature. ~keep
 http = { version = "1", optional = true }
 http-body-util = { version = "0.1", optional = true }
-hyper = { version = "1", features = ["server", "http1", "http2"], optional = true }
+hyper = { version = "1", features = ["client", "server", "http1", "http2"], optional = true }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio"], optional = true }
 ignore = "0.4"
 # ~keep `remote` is enabled only because lancedb 0.38-0.41 do not compile without it: `error.rs`
@@ -503,3 +511,11 @@ required-features = ["documents"]
 [[test]]
 name = "upgrade_from_release"
 required-features = ["documents"]
+
+[[test]]
+name = "otel_export"
+required-features = ["otel"]
+
+[[test]]
+name = "otel_file"
+required-features = ["otel"]

@@ -103,6 +103,7 @@ export default defineConfig({
             { label: "Architecture", slug: "reference/architecture" },
             { label: "Performance", slug: "reference/performance" },
             { label: "Memory and resources", slug: "reference/memory" },
+            { label: "Observability", slug: "reference/observability" },
             { label: "Evaluation", slug: "reference/evaluation" },
           ],
         },

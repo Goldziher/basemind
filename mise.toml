@@ -53,6 +53,8 @@ run = [
   'cargo clippy --all-targets --features "comms documents memory" -- -D warnings',
   'cargo clippy --all-targets --features "documents documents-ocr documents-ner" -- -D warnings',
   'cargo clippy --all-targets --features code-intel-python -- -D warnings',
+  'cargo clippy --all-targets --features "comms otel" -- -D warnings',
+  'cargo clippy --all-targets --features otel -- -D warnings',
 ]
 
 [tasks."check:msrv"]

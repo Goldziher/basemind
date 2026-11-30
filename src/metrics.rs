@@ -30,21 +30,48 @@ impl Outcome {
 }
 
 /// One tool call finished: its name, how it ended and how long it ran.
-pub fn record_tool_call(tool: &str, outcome: Outcome, elapsed: Duration) {
+pub fn record_tool_call(tool: &'static str, outcome: Outcome, elapsed: Duration) {
     #[cfg(test)]
     recorded::push(tool, outcome, elapsed);
-    #[cfg(not(test))]
+    #[cfg(feature = "otel")]
+    crate::otel::metrics::tool_call(tool, outcome.as_str(), elapsed);
+    #[cfg(not(any(test, feature = "otel")))]
     let _ = (tool, outcome, elapsed);
 }
 
 /// How long a call waited for admission to the heavy lane.
-pub fn record_admission_wait(_waited: Duration) {}
+pub fn record_admission_wait(waited: Duration) {
+    #[cfg(feature = "otel")]
+    crate::otel::metrics::admission_wait(waited);
+    #[cfg(not(feature = "otel"))]
+    let _ = waited;
+}
 
 /// Wall time of one scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`).
-pub fn record_scan_phase(_phase: &str, _elapsed: Duration) {}
+pub fn record_scan_phase(phase: &'static str, elapsed: Duration) {
+    #[cfg(feature = "otel")]
+    crate::otel::metrics::scan_phase(phase, elapsed);
+    #[cfg(not(feature = "otel"))]
+    let _ = (phase, elapsed);
+}
 
 /// The file counts of one finished scan: files seen, left unchanged, read and failed.
-pub fn record_scan_counts(_scanned: usize, _unchanged: usize, _read: usize, _failed: usize) {}
+pub fn record_scan_counts(scanned: usize, unchanged: usize, read: usize, failed: usize) {
+    #[cfg(feature = "otel")]
+    for (state, count) in [("scanned", scanned), ("unchanged", unchanged), ("read", read), ("failed", failed)] {
+        crate::otel::metrics::scan_files(state, count as u64);
+    }
+    #[cfg(not(feature = "otel"))]
+    let _ = (scanned, unchanged, read, failed);
+}
+
+/// The size on disk of the index and vector stores after a scan of `root`.
+pub fn record_store_size(root: &std::path::Path) {
+    #[cfg(feature = "otel")]
+    crate::otel::metrics::record_store_size(root);
+    #[cfg(not(feature = "otel"))]
+    let _ = root;
+}
 
 /// Wall time of one embedding batch.
 pub fn record_embedding_batch(_elapsed: Duration) {}

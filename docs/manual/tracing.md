@@ -56,3 +56,8 @@ A trace context is a W3C `traceparent` string; this build carries it opaquely an
 
 The `op` span's `name` is the tool name or the request method; like every span it carries no path,
 symbol or query text.
+## Export
+
+A build with the `otel` feature can export these spans as OpenTelemetry data; the observability page
+of this manual covers the variables, the metrics and the file exporter. The export sees the spans at
+`debug` whatever `RUST_LOG` says, and carries no field beyond the ones in the table above.

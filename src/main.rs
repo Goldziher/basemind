@@ -415,7 +415,9 @@ fn run() -> Result<()> {
                 ),
         )
         .with(chrome_layer)
+        .with(basemind::otel::layer())
         .init();
+    let _otel = basemind::otel::guard();
     // Before any command touches the data home: every layer below reads this, not the environment.
     // The status line and the hooks run on every prompt and tool call; their output is not the
     // place for a misset variable's warning, which every other command prints. ~keep
@@ -475,6 +477,7 @@ fn run() -> Result<()> {
         no_color,
         json,
     };
+    let _command = basemind::otel::enter_command(matches.subcommand_name());
     let outcome: Result<()> = match cli.cmd {
         Cmd::Init(args) => basemind::cli::init::run(&basemind::config::init_root(&start), &args),
         Cmd::Scan(args) => {

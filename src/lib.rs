@@ -18,6 +18,7 @@ pub mod eval;
 pub mod lead;
 pub mod mcp;
 pub mod metrics;
+pub mod otel;
 pub mod render;
 /// `basemind sessions`: counts from the local agent transcripts of this repository (ADR-0049).
 /// CLI process only.

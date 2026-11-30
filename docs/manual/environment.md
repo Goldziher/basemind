@@ -38,6 +38,17 @@ Each grant is off unless true.
 | `BASEMIND_ALLOW_HTTP` | off | daemon | Bind the daemon's streamable-HTTP MCP front-end on loopback. |
 | `BASEMIND_ALLOW_HTTP_REMOTE` | off | daemon | With `BASEMIND_ALLOW_HTTP`, let a non-loopback `BASEMIND_HTTP_ADDR` bind. The transport is plain HTTP, so the bearer token crosses the network in cleartext; prefer a loopback address reached through an SSH tunnel or a TLS reverse proxy. Without it such an address is refused. |
 
+## OpenTelemetry export
+
+Read only by a build with the `otel` feature; `basemind manual observability` has the standard
+`OTEL_*` variables and the rest.
+
+| Variable | Default | Scope | Effect |
+|---|---|---|---|
+| `BASEMIND_OTEL_FILE` | unset | CLI | Where the file exporter (`OTEL_TRACES_EXPORTER=file`) writes OTLP JSON Lines spans. |
+| `BASEMIND_OTEL_METRICS_FILE` | `BASEMIND_OTEL_FILE` plus `.metrics` | CLI | Where the file exporter writes metrics. |
+| `BASEMIND_OTEL_FILE_MAX_BYTES` | `67108864` | CLI | The size past which the file exporter drops what it would write and counts the dropped spans. |
+
 ## Daemon and agents
 
 | Variable | Default | Scope | Effect |

@@ -47,6 +47,7 @@ pages!(
     "tracing",
     "profiling",
     "trace-file",
+    "observability",
     "troubleshooting",
 );
 
