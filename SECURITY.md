@@ -100,5 +100,6 @@ lists what is verified before each is used and where. For grammars:
 - The cache is `<data home>/grammars/tree-sitter-language-pack/v<version>/libs` (`BASEMIND_DATA_HOME`),
   or the same suffix under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`. On Unix it must be owned by the
   current user or root and not be group- or other-writable, or it is not used.
-- `BASEMIND_GRAMMAR_OFFLINE` stops the downloads basemind makes up front (the bootstrap and
-  `basemind lang install`); a grammar loaded on demand for another language is still downloaded.
+- `BASEMIND_OFFLINE` and `BASEMIND_GRAMMAR_OFFLINE` refuse every grammar download: the bootstrap,
+  `basemind lang install` and a grammar needed on demand for a file of another language. The error
+  names the missing grammars and the cache directory to copy them into.
