@@ -23,6 +23,9 @@ pub struct IndexedFiles<'a> {
     follow_symlinks: bool,
     /// `scan.max_file_bytes`: no indexed file is read whole past it.
     pub max_file_bytes: u64,
+    /// The revision a revision view indexes. Its files are read from that commit's git objects, not
+    /// from `root`.
+    pub(crate) rev: Option<&'a crate::engine::rev_source::RevSource>,
 }
 
 /// Why `IndexedFiles::file` did not name a file to read.
@@ -40,7 +43,13 @@ impl<'a> IndexedFiles<'a> {
             root: &ws.root,
             follow_symlinks: ws.config.scan.follow_symlinks,
             max_file_bytes: ws.config.scan.max_file_bytes,
+            rev: None,
         }
+    }
+
+    /// These files as read from `rev`, when a revision view stands behind them.
+    pub(crate) fn at_rev(self, rev: Option<&'a crate::engine::rev_source::RevSource>) -> Self {
+        Self { rev, ..self }
     }
 
     /// A root whose scan did not follow symlinks.
@@ -50,6 +59,7 @@ impl<'a> IndexedFiles<'a> {
             root,
             follow_symlinks: false,
             max_file_bytes: u64::MAX,
+            rev: None,
         }
     }
 
@@ -103,6 +113,11 @@ impl<'a> Sweep<'a> {
             root: files.root.canonicalize().ok(),
             directories: std::sync::RwLock::default(),
         }
+    }
+
+    /// The revision the swept view indexes, when it is a revision view.
+    pub(crate) fn rev(&self) -> Option<&'a crate::engine::rev_source::RevSource> {
+        self.files.rev
     }
 
     /// `scan.max_file_bytes` of the swept index.

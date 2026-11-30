@@ -46,6 +46,8 @@ mod search_limit_tests {
 pub mod code_grep;
 mod code_outline;
 mod code_read;
+#[cfg(test)]
+mod rev_view_read_tests;
 mod code_refs;
 mod code_search;
 mod code_symbols;

@@ -44,6 +44,7 @@ pub mod ranked;
 pub mod ranked_cache;
 pub mod redaction;
 pub mod refs;
+pub(crate) mod rev_source;
 mod retrieval;
 pub mod savings;
 pub mod scan;

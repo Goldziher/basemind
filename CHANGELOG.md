@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `code_read` and `code_grep` in a revision view (`basemind scan --rev`) read each file's content from that commit's git objects instead of the working tree, so a span, a symbol body or a match always agrees with the indexed revision however the checkout has changed; a path absent from the revision is an error naming the revision, and a blob past `scan.max_file_bytes` is refused (`code_grep` counts it in `skipped_reasons`)
 - The `basemind scan` summary prints reused extractions as a subset of `updated` (`updated 162 (162 reused)`) instead of a sibling count that read as a contradiction (#442)
 - `code_grep` no longer waits for a running scan to release the index before it starts: it searches without the trigram prefilter instead, so the first search after a change is not held up for the length of the scan (#477)
 - `embed_batch_size` now bounds every embedding call: a code file or document with more chunks than the batch size is embedded in windows of that size instead of in one call, so peak memory during `[code_search] embed = true` follows the batch size and not the largest file's chunk count; lower `embed_batch_size` to trade scan time for a smaller peak (#442)
