@@ -536,6 +536,12 @@ pub(crate) fn gc_global_blobs_in(
 /// forever — the cache can only grow. Reaping first drops those votes, so the very same sweep
 /// reclaims the blobs the orphan was pinning. The returned [`GcReport`] carries both halves.
 pub fn reap_and_gc_global(data: &DataRoot) -> Result<GcReport, GcError> {
+    let _span = crate::spans::gc().entered();
+    sweep_global(data)
+}
+
+/// [`reap_and_gc_global`] without its own `gc` span, for a caller that opened one.
+fn sweep_global(data: &DataRoot) -> Result<GcReport, GcError> {
     let reaped = reap_orphaned_workspaces(data)?;
     let mut groups = crate::store_gc_groups::reap_orphaned_group_stores(data)?;
     let older = crate::store_gc_groups::reap_superseded_group_indexes_in(
@@ -561,7 +567,8 @@ pub fn reap_and_gc_global(data: &DataRoot) -> Result<GcReport, GcError> {
 /// workspaces and reclaiming their orphaned blobs in the same pass),
 /// and finally persistence of the sweep's health and budget outcome to `gc-state.json`.
 pub fn reap_gc_and_enforce_budget(data: &DataRoot) -> Result<GcReport, GcError> {
-    let mut report = reap_and_gc_global(data)?;
+    let _span = crate::spans::gc().entered();
+    let mut report = sweep_global(data)?;
     if let Some(budget) = cache_budget() {
         let evicted = enforce_cache_budget(data, budget)?;
         report.cache_budget_bytes = Some(evicted.budget_bytes);
@@ -591,7 +598,8 @@ pub fn reap_gc_and_enforce_budget(data: &DataRoot) -> Result<GcReport, GcError> 
 /// reap a blob another workspace still needs, with the daemon's young-blob grace and machine-wide
 /// sweep lock. Cache-budget enforcement stays with the daemon ([`reap_gc_and_enforce_budget`]).
 pub fn run_gc(data: &DataRoot) -> Result<GcReport, GcError> {
-    let report = reap_and_gc_global(data)?;
+    let _span = crate::spans::gc().entered();
+    let report = sweep_global(data)?;
     persist_gc_state(data, &report);
     Ok(report)
 }

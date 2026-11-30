@@ -76,6 +76,7 @@ impl Workspace {
         embed: EmbedMode,
         named: bool,
     ) -> Result<ScanReport, EngineError> {
+        let _span = crate::spans::op_in_view("rescan", &self.root, crate::store::VIEW_WORKING).entered();
         if self.read_only {
             return Err(EngineError::unavailable(
                 "this basemind serve is read-only: another serve process holds the write lock for \
@@ -133,6 +134,7 @@ impl Workspace {
     /// then pays whatever the batches could not reach (a dependency's documentation, an extra root,
     /// a document added since) and settles the progress record.
     pub fn resume_embedding(&self) -> Result<ScanReport, EngineError> {
+        let _op = crate::spans::op_in_view("resume_embedding", &self.root, crate::store::VIEW_WORKING).entered();
         let _span = crate::spans::embed_pass().entered();
         #[cfg(feature = "documents")]
         self.embed_owed_documents(RESUME_BATCH_DOCUMENTS, &mut |_| {})?;
@@ -252,6 +254,7 @@ impl Workspace {
         )
     )]
     pub fn publish_store(&self, store: Store) -> Option<Arc<MapCache>> {
+        let _span = crate::spans::op("publish_store", &self.root).entered();
         let current = self.cache.load_full();
         let cache = current.refreshed(&store, self.outlines());
         self.replace_store(store);
@@ -268,6 +271,7 @@ impl Workspace {
     /// the map served now; `None` when it does not, and nothing is replaced or bumped.
     #[cfg(all(feature = "comms", any(unix, windows)))]
     pub fn publish_store_if_changed(&self, store: Store) -> Option<Arc<MapCache>> {
+        let _span = crate::spans::op("publish_store_if_changed", &self.root).entered();
         let cache = Arc::new(self.cache.load_full().refreshed(&store, self.outlines())?);
         self.replace_store(store);
         self.cache.store(Arc::clone(&cache));
@@ -283,6 +287,7 @@ impl Workspace {
     /// The gate opens however the build ends: a panic in it leaves the placeholder map served and the
     /// waiters released, never blocked for the whole wait cap.
     pub fn warm(&self) {
+        let _span = crate::spans::op("warm", &self.root).entered();
         struct OpenGate<'a>(&'a Workspace);
         impl Drop for OpenGate<'_> {
             fn drop(&mut self) {
@@ -315,6 +320,8 @@ impl Workspace {
     /// process serving this workspace already holds (that would deadlock). The read lock blocks the
     /// only in-process writer ([`rescan`](Self::rescan)) for the mark and sweep.
     pub fn gc_blobs(&self) -> Result<Option<crate::store_gc::GcReport>, EngineError> {
+        let _op = crate::spans::op("gc_blobs", &self.root).entered();
+        let _span = crate::spans::gc().entered();
         let store = self.store_read();
         if store.blobs_shared {
             return Ok(None);

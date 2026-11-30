@@ -163,6 +163,13 @@ pub struct EmbedPass {
     _span: tracing::Span,
 }
 
+impl EmbedPass {
+    /// The pass's `embed_pass` span, for a thread that does the pass's work to enter.
+    pub fn span(&self) -> &tracing::Span {
+        &self._span
+    }
+}
+
 /// Register the start of an embedding pass; see [`EmbedPass`].
 pub fn begin_embed_pass() -> EmbedPass {
     residency::state().begin_pass();

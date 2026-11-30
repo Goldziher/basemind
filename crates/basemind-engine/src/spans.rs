@@ -10,7 +10,12 @@
 //! └── ...
 //! ```
 //!
-//! Spans mark phases and lanes only. Per-file work stays event-only: a span per file would cost
+//! Every operation outside a scan is rooted at an `op{op, workspace, view, waited_ms}` span: a query
+//! or tool call, a rescan, a warm, a publish, a blob sweep. The garbage collector, the git-history
+//! build and an embedding pass have root spans of their own. An `op` that waited for an admission slot
+//! records the wait on itself ([`record_wait`]); the wait is not a span of its own.
+//!
+//! Spans mark phases, lanes and operations only. Per-file work stays event-only: a span per file would cost
 //! more than the work it times. No field ever carries a file path, a symbol name, query text or
 //! source text; a field is a workspace key, a view name, a phase or lane name, or a count.
 //!
@@ -48,8 +53,10 @@ pub const FIELD_VIEW: &str = "view";
 pub const FIELD_PHASE: &str = "phase";
 /// Field of [`SCAN_LANE`]: the lane name.
 pub const FIELD_LANE: &str = "lane";
-/// Field of [`OP`]: the operation name.
-pub const FIELD_NAME: &str = "name";
+/// Field of [`OP`]: the operation name, such as a tool name or `watch_rescan`.
+pub const FIELD_OP: &str = "op";
+/// Field of [`OP`]: whole milliseconds the call waited for an admission slot, absent when it did not wait.
+pub const FIELD_WAITED_MS: &str = "waited_ms";
 
 /// The root span of a scan of `root` into `view`.
 pub fn scan(root: &Path, view: &str) -> Span {
@@ -82,9 +89,34 @@ pub fn gc() -> Span {
     tracing::debug_span!("gc")
 }
 
-/// The span of one named operation.
-pub fn op(name: &str) -> Span {
-    tracing::debug_span!("op", name = name)
+/// The span of the operation `name` on the workspace at `root`. The workspace key is computed only
+/// when the span is enabled, so a build that traces nothing pays no path canonicalization.
+pub fn op(name: &str, root: &Path) -> Span {
+    let span = tracing::debug_span!(
+        "op",
+        op = name,
+        workspace = tracing::field::Empty,
+        view = tracing::field::Empty,
+        waited_ms = tracing::field::Empty,
+    );
+    if !span.is_disabled() {
+        span.record(FIELD_WORKSPACE, crate::store_layout::workspace_key(root).as_str());
+    }
+    span
+}
+
+/// [`op`] for an operation that writes or reads one named `view`.
+pub fn op_in_view(name: &str, root: &Path, view: &str) -> Span {
+    let span = op(name, root);
+    span.record(FIELD_VIEW, view);
+    span
+}
+
+/// Record on the current span that the call waited `waited` for an admission slot. A span without a
+/// `waited_ms` field ignores it, so it is safe to call under any span.
+pub fn record_wait(waited: std::time::Duration) {
+    let millis = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX);
+    Span::current().record(FIELD_WAITED_MS, millis);
 }
 
 /// Holds the span of the phase a scan pass is in. Entering the next phase closes the previous
