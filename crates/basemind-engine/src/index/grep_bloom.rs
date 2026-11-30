@@ -28,7 +28,7 @@ const ROW_VERSION: u8 = 2;
 /// `version(1)`, then the bit array.
 const HEADER_BYTES: usize = 1;
 /// Bloom bytes per source byte is `1 / BYTES_DIVISOR` (ADR-0012 sizing: 1/8 keeps the candidate set
-/// within ~2x of the exact trigram answer on the armis corpus at 12.8% of corpus bytes; 1/16 was
+/// within ~2x of the exact trigram answer on the large-monorepo corpus at 12.8% of corpus bytes; 1/16 was
 /// up to ~8x worse on selective needles).
 const BYTES_DIVISOR: usize = 8;
 /// Floor so a tiny file still gets a usable filter.

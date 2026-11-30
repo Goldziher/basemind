@@ -187,7 +187,7 @@ comparison with the fixed multipliers in `src/engine/savings.rs`.
 ### Measured results
 
 One run of the nine generated task files (`benchmarks/eval/`, `--warmup`, tokenizer `o200k`) against a
-74k-file, ~350 MB monorepo checkout (the armis repository), on development builds of the changes listed
+74k-file, ~350 MB monorepo checkout (a large monorepo), on development builds of the changes listed
 under `[Unreleased]` in the CHANGELOG, 2026-10-08. Latency is the in-process tool call; `grep` is taken from
 [ADR-0012](../docs/adr/0012-grep-content-prefilter.md) (the run with the trigram prefilter on, 125-134 ms
 p50). Token ratios are `baseline_tokens / basemind_tokens` over tasks whose recall reached 0.8; the

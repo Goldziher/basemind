@@ -7,14 +7,14 @@ date: 2026-10-08
 
 - **Status:** Accepted
 - **Date:** 2026-10-08
-- **Deciders:** Na'aman Hirschfeld (implemented and measured on the armis checkout)
+- **Deciders:** Na'aman Hirschfeld (implemented and measured on the large-monorepo checkout)
 - **Related:** ADR-0008
 
 ## Context
 
 `code grep` (`src/mcp/helpers_grep.rs`) is a full-corpus sweep: every indexed file that passes the
 `language` / `path_contains` filters is opened and read from disk for every query, then a second
-read serves the (at most `limit`) files that contribute hits. On the armis checkout (74k files,
+read serves the (at most `limit`) files that contribute hits. On the large-monorepo checkout (74k files,
 ~350 MB) the p50 was ~1.4 s. Results must stay exact: `total_matches`, `total_files_matched`, hit
 order, `pack_cursor(file_idx, hit_ordinal)` cursors, context lines and `regex`-crate semantics.
 
@@ -31,7 +31,7 @@ chunks. A regex or literal matches arbitrary substrings (`ocessing` inside `post
 punctuation, `\(`), so a token index would produce false NEGATIVES, which is unacceptable for an
 exact-results tool.
 
-### Measurements (armis checkout, `*.py`, 38,265 files, 216 MB, the 15 `t_grep` task patterns)
+### Measurements (large-monorepo checkout, `*.py`, 38,265 files, 216 MB, the 15 `t_grep` task patterns)
 
 | structure                                        | size vs corpus | note                                    |
 | ------------------------------------------------ | -------------- | --------------------------------------- |
@@ -104,7 +104,7 @@ every candidate, so a bloom false positive costs a read, never a wrong result. I
 
 ### Sizing
 
-Candidate files per pattern on the 38,265 Python files / 216 MB of the armis checkout (the 15
+Candidate files per pattern on the 38,265 Python files / 216 MB of the large-monorepo checkout (the 15
 `t_grep` patterns; `exact` is the lower bound where every needle trigram occurs in the file):
 
 | pattern                                      | exact | size/16 k=2 | size/8 k=2 | size/8 k=3 | size/4 k=2 |
@@ -120,13 +120,13 @@ Candidate files per pattern on the 38,265 Python files / 216 MB of the armis che
 
 size/8 with k=2 is the choice: it brings the candidate set to within 1-2x of the exact answer for
 every pattern but the shortest-needle outliers, at 12.8 % of corpus bytes (40 MB on disk for the
-whole 83k-file armis index, ~1 % of the 4.3 GB index). size/16 leaves selective needles 8-10x above
+whole 83k-file large-monorepo index, ~1 % of the 4.3 GB index). size/16 leaves selective needles 8-10x above
 exact; size/4 doubles the index for little extra on realistic patterns; k=3 is worse than k=2 at
 this fill.
 
 ## Results
 
-armis checkout, 15 `t_grep` tasks (`admin eval --warmup`, release build, machine at load ~50 from
+large-monorepo checkout, 15 `t_grep` tasks (`admin eval --warmup`, release build, machine at load ~50 from
 unrelated processes, so wall times are inflated; the on/off runs were interleaved):
 
 | run            | p50       | p95      | P / R / returned results |
@@ -160,7 +160,7 @@ backfill of an index that predates the keyspace is as cheap as an ordinary uncha
 ## Consequences
 
 - Selective literals drop from a full sweep to reading tens or hundreds of files.
-- Index grows ~12.8 % of the indexed code bytes (about 1 % of an armis-sized index). No schema bump:
+- Index grows ~12.8 % of the indexed code bytes (about 1 % of a large-monorepo-sized index). No schema bump:
   a missing row means "candidate", so grep is correct before the next scan backfills it.
 - Patterns with no required 3-byte literal (`.*`, `\w+`, `(?i)` of short strings) keep the full
   sweep; their floor is the tightened sweep.
@@ -176,7 +176,7 @@ backfill of an index that predates the keyspace is as cheap as an ordinary uncha
   every edit; fails the size budget.
 - **BM25 / token postings as prefilter** — token granularity cannot answer substring queries;
   false negatives.
-- **In-memory trigram or bloom table** — 6 % of corpus (~20 MB on armis) resident per workspace is
+- **In-memory trigram or bloom table** — 6 % of corpus (~20 MB on a large monorepo) resident per workspace is
   exactly the daemon-memory regression the footprint gate exists to stop.
 - **mmap the files instead of read** — not measured here; it still touches every file, so it only
   lowers the per-file constant and cannot reach the target.

@@ -6,11 +6,6 @@ number = 0
 status = "accepted"
 blake3 = "65a50ea76de804b4e225fe9a53517c1f09391457c6c454469ed5227beaa2ffe1"
 
-[adrs."docs/adr/0012-grep-content-prefilter.md"]
-number = 12
-status = "accepted"
-blake3 = "543f95201e5ae76b0cf20795584de2af253c4b19f1b123071e0b134faa00b065"
-
 [adrs."docs/adr/0013-comms-robustness-idempotency-replay.md"]
 number = 13
 status = "accepted"

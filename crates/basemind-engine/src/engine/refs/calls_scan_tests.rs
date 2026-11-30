@@ -377,7 +377,7 @@ fn time_name_scans() {
         "run",
         "print",
         "len",
-        "UniqueNameInArmis",
+        "UniqueNameInMonorepo",
         "zzz_absent_name",
         "__init__",
         "a",
