@@ -8,6 +8,10 @@ the soak verdict JSON written by `analyze.py --json`, and `leaks.json`. A missin
 Usage:
     ci_summary.py --title "ubuntu-latest / full" --reports DIR [--leaks-skipped REASON]
     ci_summary.py --title "llvm-project" --reports DIR --monorepo
+    ci_summary.py --title "ubuntu-latest / full" --reports DIR --scan-results results.ndjson
+
+`--scan-results` adds, per repository of a `tests/harden.rs` results file, a table of the cold scan's
+phases (wall time, share of the scan, peak bytes) and a row for the warm no-change rescan.
 """
 
 from __future__ import annotations
@@ -114,12 +118,62 @@ def leak_rows(reports: Path, skipped: str | None) -> list[Row]:
     return rows
 
 
+def human_bytes(count: int) -> str:
+    """A byte count in the largest binary unit that keeps it at or above 1; `-` when unread (0)."""
+    if count <= 0:
+        return "-"
+    value = float(count)
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GiB"
+
+
+def scan_timing_lines(results: Path) -> list[str]:
+    """Markdown tables of each repository's per-phase scan time and warm rescan, from a results file.
+
+    A missing or empty file yields no lines: the harness may not have run on this leg.
+    """
+    try:
+        text = results.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    lines: list[str] = []
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        try:
+            record = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        phases = record.get("phases") or []
+        scan_ms = int(record.get("scan_elapsed_ms") or 0)
+        rescan_ms = record.get("rescan_elapsed_ms")
+        if not phases and rescan_ms is None:
+            continue
+        lines += [f"### Scan timing: {cell(record.get('repo_name', '?'))}", "", "| phase | wall | share of scan | peak |"]
+        lines.append("|---|---|---|---|")
+        for ph in phases:
+            share = f"{100 * ph['millis'] / scan_ms:.0f}%" if scan_ms else "-"
+            lines.append(f"| {cell(ph['phase'])} | {ph['millis']} ms | {share} | {human_bytes(int(ph['peak_bytes']))} |")
+        lines.append(f"| **scan total** | {scan_ms} ms | 100% | {human_bytes(int(record.get('peak_rss_bytes') or 0))} |")
+        if rescan_ms is not None:
+            lines.append(f"| **warm rescan** (nothing changed) | {rescan_ms} ms | - | - |")
+        cpu = record.get("scan_cpu")
+        if cpu:
+            lines += ["", f"CPU of the cold scan: user {cpu['user']:.1f} s, sys {cpu['sys']:.1f} s."]
+        lines.append("")
+    return lines
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--title", required=True)
     ap.add_argument("--reports", type=Path, required=True)
     ap.add_argument("--leaks-skipped", help="why the leak check did not run on this leg")
     ap.add_argument("--monorepo", action="store_true", help="summarize the large-monorepo soak instead of a leg")
+    ap.add_argument("--scan-results", type=Path, help="a tests/harden.rs results.ndjson to tabulate scan phases from")
     args = ap.parse_args()
     if args.monorepo:
         rows = monorepo_rows(args.reports)
@@ -128,6 +182,8 @@ def main() -> int:
         rows += leak_rows(args.reports, args.leaks_skipped)
     lines = [f"## Hardening: {args.title}", "", "| rule | value | threshold | verdict |", "|---|---|---|---|"]
     lines += [f"| {cell(a)} | {cell(b)} | {cell(c)} | {d} |" for a, b, c, d in rows]
+    if args.scan_results:
+        lines += ["", *scan_timing_lines(args.scan_results)]
     text = "\n".join(lines) + "\n\n"
     sys.stdout.write(text)
     target = os.environ.get("GITHUB_STEP_SUMMARY")

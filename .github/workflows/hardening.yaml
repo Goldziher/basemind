@@ -245,6 +245,20 @@ jobs:
         run: |
           echo "::notice title=Leak check skipped::No leak checker on $RUNNER_OS (macOS uses leaks, Linux valgrind); the soak's memory rules still ran."
 
+      # ~keep tests/harden.rs writes results.ndjson under BASEMIND_HARDEN_ROOT, and a `profiling`-feature build
+      # ~keep writes a Chrome trace to BASEMIND_TRACE. Either may be absent on a leg, so the copy tolerates both.
+      - name: Collect scan timing (results.ndjson and Chrome trace, when present)
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          timing="$RUNNER_TEMP/scan-timing"
+          mkdir -p "$timing"
+          root="${BASEMIND_HARDEN_ROOT:-/tmp/basemind-harden}"
+          [ -f "$root/results.ndjson" ] && cp "$root/results.ndjson" "$timing/results.ndjson"
+          [ -n "${BASEMIND_TRACE:-}" ] && [ -f "$BASEMIND_TRACE" ] && cp "$BASEMIND_TRACE" "$timing/trace.json"
+          ls -l "$timing"
+          exit 0
+
       - name: Job summary
         if: ${{ always() }}
         shell: bash
@@ -252,7 +266,16 @@ jobs:
           skip=()
           [ -z "${{ matrix.leak_tool }}" ] && skip=(--leaks-skipped "no leak checker on $RUNNER_OS")
           python scripts/hardening/ci_summary.py --title "${{ matrix.os }} / ${{ steps.build.outputs.built || env.FEATURES }}" \
-            --reports "$HARDENING_REPORTS" ${skip[@]+"${skip[@]}"}
+            --reports "$HARDENING_REPORTS" --scan-results "$RUNNER_TEMP/scan-timing/results.ndjson" ${skip[@]+"${skip[@]}"}
+
+      - name: Upload scan timing
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardening-scan-timing-${{ matrix.os }}
+          path: ${{ runner.temp }}/scan-timing
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload reports
         if: ${{ always() }}

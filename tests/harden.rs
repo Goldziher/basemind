@@ -34,6 +34,8 @@ use serde_json::{Value, json};
 
 #[path = "support/worktree_growth.rs"]
 mod worktree_growth;
+#[path = "harden/timing.rs"]
+mod timing;
 #[path = "harden/worktrees.rs"]
 mod worktrees;
 
@@ -117,6 +119,18 @@ struct RepoRecord {
     repo_name: String,
     repo_path: String,
     scan_elapsed_ms: u128,
+    /// Wall time and peak footprint per phase of the cold scan, in run order.
+    phases: Vec<timing::PhaseRecord>,
+    /// Wall time of a second scan with nothing changed; `None` when it did not run.
+    rescan_elapsed_ms: Option<u128>,
+    /// Phases of the warm no-change rescan, in run order.
+    rescan_phases: Vec<timing::PhaseRecord>,
+    /// User and system CPU seconds the cold scan spent; `None` where the platform gives no reading.
+    scan_cpu: Option<timing::CpuSecs>,
+    /// User and system CPU seconds the warm rescan spent.
+    rescan_cpu: Option<timing::CpuSecs>,
+    /// Peak resident set of the harness process after both scans, bytes.
+    peak_rss_bytes: Option<u64>,
     scan_files: usize,
     scan_skipped_too_large: usize,
     scan_read_failed: usize,
@@ -337,6 +351,17 @@ struct ScanOutcome {
     elapsed: Duration,
     stats: basemind::scanner::ScanStats,
     sample_file: Option<SampleFile>,
+    phases: Vec<timing::PhaseRecord>,
+    cpu: Option<timing::CpuSecs>,
+    rescan: Option<RescanOutcome>,
+    peak_rss_bytes: Option<u64>,
+}
+
+/// A second scan of an unchanged tree.
+struct RescanOutcome {
+    elapsed: Duration,
+    phases: Vec<timing::PhaseRecord>,
+    cpu: Option<timing::CpuSecs>,
 }
 
 struct SampleFile {
@@ -360,25 +385,51 @@ fn run_scan(repo_root: &Path) -> ScanOutcome {
     };
     config.documents.enabled = false;
     let mut store = basemind::store::Store::open(repo_root, basemind::store::VIEW_WORKING).expect("open store");
+    let cpu_start = timing::CpuClock::now();
     let t0 = Instant::now();
-    let report = basemind::scanner::scan(
-        repo_root,
-        &mut store,
-        &config,
-        basemind::scanner::ScanSource::WorkingTree,
-        basemind::scanner::EmbedMode::Inline,
-        basemind::retrieval_wiring::backend(),
-    )
-    .expect("scan");
+    let report = scan_once(repo_root, &mut store, &config);
     let elapsed = t0.elapsed();
+    let cpu_scanned = timing::CpuClock::now();
 
     let sample_file = pick_sample(&store);
+
+    let rescan_start = Instant::now();
+    let rescan_report = scan_once(repo_root, &mut store, &config);
+    let rescan = RescanOutcome {
+        elapsed: rescan_start.elapsed(),
+        phases: timing::phase_records(&rescan_report.phase_peaks),
+        cpu: cpu_delta(cpu_scanned, timing::CpuClock::now()),
+    };
 
     ScanOutcome {
         elapsed,
         stats: report.stats,
         sample_file,
+        phases: timing::phase_records(&report.phase_peaks),
+        cpu: cpu_delta(cpu_start, cpu_scanned),
+        rescan: Some(rescan),
+        peak_rss_bytes: timing::peak_rss_bytes(),
     }
+}
+
+fn scan_once(
+    repo_root: &Path,
+    store: &mut basemind::store::Store,
+    config: &basemind::config::Config,
+) -> basemind::scanner::ScanReport {
+    basemind::scanner::scan(
+        repo_root,
+        store,
+        config,
+        basemind::scanner::ScanSource::WorkingTree,
+        basemind::scanner::EmbedMode::Inline,
+        basemind::retrieval_wiring::backend(),
+    )
+    .expect("scan")
+}
+
+fn cpu_delta(from: Option<timing::CpuClock>, to: Option<timing::CpuClock>) -> Option<timing::CpuSecs> {
+    Some(to?.since(from?))
 }
 
 /// Names so common that `code_refs` on one walks 100k+ call sites in a large repo. The sample call
@@ -1468,6 +1519,18 @@ async fn harden_repo() {
         scan.stats.extract_failed
     );
 
+    if let Some(r) = &scan.rescan {
+        eprintln!("[harden] no-change rescan: {:.1}s", r.elapsed.as_secs_f32());
+    }
+    for p in &scan.phases {
+        eprintln!(
+            "[harden]   phase {}: {}ms, peak {}",
+            p.phase,
+            p.millis,
+            human_bytes(p.peak_bytes)
+        );
+    }
+
     let git_history = {
         let repo = repo.clone();
         tokio::task::spawn_blocking(move || measure_git_ops(&repo))
@@ -1506,6 +1569,12 @@ async fn harden_repo() {
         repo_name: repo_name.clone(),
         repo_path: repo.display().to_string(),
         scan_elapsed_ms: scan.elapsed.as_millis(),
+        phases: scan.phases.clone(),
+        rescan_elapsed_ms: scan.rescan.as_ref().map(|r| r.elapsed.as_millis()),
+        rescan_phases: scan.rescan.as_ref().map(|r| r.phases.clone()).unwrap_or_default(),
+        scan_cpu: scan.cpu,
+        rescan_cpu: scan.rescan.as_ref().and_then(|r| r.cpu),
+        peak_rss_bytes: scan.peak_rss_bytes,
         scan_files: scan.stats.scanned,
         scan_skipped_too_large: scan.stats.skipped_too_large,
         scan_read_failed: scan.stats.read_failed,

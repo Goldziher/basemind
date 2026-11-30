@@ -392,3 +392,20 @@ measured numbers as a candidate entry and passes. With one, a time more than `th
 `BASEMIND_HARDEN_BASELINE_STRICT=1`, as shared runners vary by about that much run to run. To accept
 new numbers, paste the candidate entry over the machine's `repos`. The comparison is
 `scripts/harden_baseline.py`, tested by `scripts/tests/test_harden_baseline.py`.
+
+Each repository's record in `results.ndjson` carries the data a slow scan is attributed from:
+
+| field | meaning |
+|---|---|
+| `scan_elapsed_ms` | wall time of the cold scan |
+| `phases` | `{phase, millis, peak_bytes}` per scan phase of the cold scan, in run order |
+| `rescan_elapsed_ms`, `rescan_phases` | wall time and phases of a second scan with nothing changed (the warm no-change rescan) |
+| `scan_cpu`, `rescan_cpu` | `{user, sys}` CPU seconds the process spent in each scan; absent off Unix |
+| `peak_rss_bytes` | the process's peak resident set after both scans |
+
+The baseline comparison reads `scan_ms`, `git_build_ms`, `rescan_ms` and one `phase.<name>.millis` per
+phase from these. A baseline compares only the keys its entry lists, with the same `threshold_pct` and
+`min_abs_ms`, so an entry without the newer keys keeps working and a candidate entry lists every key
+to paste. The nightly job summary tabulates each repository's phases (wall time, share of the scan,
+peak bytes) and the warm rescan, and uploads `results.ndjson` as `hardening-scan-timing-<os>`
+together with a Chrome trace when a build writes one to `BASEMIND_TRACE`.

@@ -1,4 +1,4 @@
-"""Compare a harden run's scan and git-history build times with the committed baselines.
+"""Compare a harden run's scan, rescan, per-phase and git-history build times with the committed baselines.
 
 Usage:
     python3 scripts/harden_baseline.py <results.ndjson> [--baselines FILE] [--machine LABEL]
@@ -7,8 +7,10 @@ Usage:
 `benchmarks/harden-baselines.json` keys its numbers by a machine label and the cargo features the
 numbers were measured with. A run is compared only when a baseline exists for its machine label and
 features: a different machine class (a CI runner against an Apple M4) or feature set times a different
-thing, so it prints its measurements as a candidate baseline entry and passes. A repository is flagged
-when a time exceeds its baseline by more than `threshold_pct` and by more than `min_abs_ms`, the
+thing, so it prints its measurements as a candidate baseline entry and passes. Each repository holds
+`scan_ms`, `git_build_ms`, `rescan_ms` (the warm no-change rescan) and one `phase.<name>.millis` per scan
+phase; a baseline compares only the keys it lists, so an entry without the newer keys still works. A
+repository is flagged when a time exceeds its baseline by more than `threshold_pct` and by more than `min_abs_ms`, the
 second bound keeping a sub-second scan's timer granularity from reading as a regression. A
 regression is printed (and annotated for GitHub Actions); the exit status is non-zero only with
 `--strict`, because shared runners vary by more than the threshold run to run.
@@ -28,7 +30,8 @@ import sys
 from pathlib import Path
 
 DEFAULT_BASELINES = Path(__file__).resolve().parents[1] / "benchmarks" / "harden-baselines.json"
-METRICS = (("scan_ms", "scan"), ("git_build_ms", "git-history build"))
+LABELS = {"scan_ms": "scan", "git_build_ms": "git-history build", "rescan_ms": "warm rescan"}
+PHASE_KEY = "phase.{name}.millis"
 
 
 def detect_machine(env: dict[str, str]) -> str | None:
@@ -47,7 +50,7 @@ def detect_machine(env: dict[str, str]) -> str | None:
 
 
 def measurements(results: Path) -> dict[str, dict[str, int]]:
-    """Per repository, the last recorded scan and git-history build time in ms."""
+    """Per repository, the last recorded scan, warm rescan, per-phase and git-history build time in ms."""
     found: dict[str, dict[str, int]] = {}
     for line in results.read_text().splitlines():
         if not line.strip():
@@ -57,8 +60,19 @@ def measurements(results: Path) -> dict[str, dict[str, int]]:
         history = record.get("git_history")
         if history:
             entry["git_build_ms"] = int(history["build_ms"])
+        if record.get("rescan_elapsed_ms") is not None:
+            entry["rescan_ms"] = int(record["rescan_elapsed_ms"])
+        for phase in record.get("phases") or []:
+            entry[PHASE_KEY.format(name=phase["phase"])] = int(phase["millis"])
         found[record["repo_name"]] = entry
     return found
+
+
+def label_of(key: str) -> str:
+    """The words a regression line uses for a measurement key."""
+    if key in LABELS:
+        return LABELS[key]
+    return f"phase {key.removeprefix('phase.').removesuffix('.millis')}"
 
 
 def regressions(
@@ -67,14 +81,14 @@ def regressions(
     """One line per time that exceeds its baseline by more than the threshold and the absolute floor."""
     lines = []
     for repo, now in sorted(measured.items()):
-        for key, label in METRICS:
-            base = baseline.get(repo, {}).get(key)
-            if base is None or key not in now:
+        for key, base in sorted(baseline.get(repo, {}).items()):
+            if key not in now or base <= 0:
                 continue
             excess = now[key] - base
             if excess > min_abs_ms and excess * 100 > base * threshold_pct:
                 lines.append(
-                    f"{repo}: {label} {now[key]} ms vs baseline {base} ms (+{excess * 100 / base:.0f}%, limit {threshold_pct:g}%)"
+                    f"{repo}: {label_of(key)} {now[key]} ms vs baseline {base} ms "
+                    f"(+{excess * 100 / base:.0f}%, limit {threshold_pct:g}%)"
                 )
     return lines
 
