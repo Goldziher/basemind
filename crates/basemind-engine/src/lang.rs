@@ -263,12 +263,21 @@ pub enum ParseOutcome {
     TimedOut,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Bounded parses started on this thread through [`parse_timed`]. A test hook for asserting a
+    /// pipeline parses each file once.
+    pub(crate) static PARSE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Run `parser.parse_with_options` with a progress callback that aborts after `timeout`.
 ///
 /// tree-sitter 0.26 removed the C-side `ts_parser_set_timeout_micros` shortcut in favor of
 /// progress-callback-driven cancellation — this helper reinstates the ergonomics. Uses a
 /// monotonic clock so it's robust against wall-clock jumps.
 pub fn parse_timed(parser: &mut Parser, source: &[u8], timeout: Duration) -> ParseOutcome {
+    #[cfg(test)]
+    PARSE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let started = Instant::now();
     let mut timed_out = false;
     let len = source.len();

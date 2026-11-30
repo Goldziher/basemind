@@ -127,7 +127,7 @@ impl std::fmt::Display for DisplayParseErrorPretty<'_> {
 }
 
 /// The location of a graph DSL entity within its file
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct Location {
     pub row: usize,
     pub column: usize,

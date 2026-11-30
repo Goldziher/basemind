@@ -200,3 +200,36 @@ fn can_get_incoming_edges() {
     graph.add_edge(h3, h1, 0);
     assert_eq!(Degree::One, graph.incoming_edge_degree(h1));
 }
+
+#[test]
+fn cleared_graph_behaves_like_a_new_graph() {
+    fn build(graph: &mut StackGraph) -> Vec<(u32, String)> {
+        let file = graph.get_or_create_file("a.py");
+        let scope = graph.new_node_id(file);
+        let scope = graph.add_scope_node(scope, true).unwrap();
+        let symbol = graph.add_symbol("foo");
+        let id = graph.new_node_id(file);
+        let def = graph.add_pop_symbol_node(id, symbol, true).unwrap();
+        graph.add_edge(scope, def, 0);
+        graph
+            .iter_nodes()
+            .map(|node| (node.as_u32(), graph[node].display(graph).to_string()))
+            .collect()
+    }
+
+    let expected = build(&mut StackGraph::new());
+
+    let mut reused = StackGraph::new();
+    let first = build(&mut reused);
+    assert_eq!(first, expected);
+    assert!(reused.retained_capacity() > 0);
+    reused.clear();
+    assert_eq!(reused.iter_nodes().count(), StackGraph::new().iter_nodes().count());
+    assert_eq!(reused.iter_symbols().count(), 0);
+    assert!(reused.iter_files().next().is_none());
+    assert!(
+        reused.retained_capacity() > 0,
+        "clearing keeps the allocations for reuse"
+    );
+    assert_eq!(build(&mut reused), expected);
+}

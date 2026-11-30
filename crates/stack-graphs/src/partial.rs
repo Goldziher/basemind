@@ -2263,4 +2263,20 @@ impl PartialPaths {
             partial_path_edges: Deque::new_arena(),
         }
     }
+
+    /// Empties the arenas, keeping their allocations, so one thread can stitch many graphs without
+    /// reallocating. Every partial path built from these arenas is invalid afterwards.
+    pub fn clear(&mut self) {
+        self.partial_symbol_stacks.clear();
+        self.partial_scope_stacks.clear();
+        self.partial_path_edges.clear();
+    }
+
+    /// The number of slots [`clear`][Self::clear] keeps. A caller that reuses a `PartialPaths`
+    /// compares it with a bound and drops one that grew past it.
+    pub fn retained_capacity(&self) -> usize {
+        self.partial_symbol_stacks.capacity()
+            + self.partial_scope_stacks.capacity()
+            + self.partial_path_edges.capacity()
+    }
 }

@@ -17,6 +17,7 @@ use crate::ast::File;
 use crate::ast::Stanza;
 use crate::ast::Variable;
 use crate::execution::error::ExecutionError;
+use crate::execution::error::StatementTexts;
 use crate::functions::Functions;
 use crate::graph::Attributes;
 use crate::graph::Graph;
@@ -239,6 +240,7 @@ pub struct ExecutionConfig<'a, 'g> {
     pub(crate) location_attr: Option<Identifier>,
     pub(crate) variable_name_attr: Option<Identifier>,
     pub(crate) match_node_attr: Option<Identifier>,
+    pub(crate) statement_texts: Option<&'a StatementTexts>,
 }
 
 impl<'a, 'g> ExecutionConfig<'a, 'g> {
@@ -250,6 +252,7 @@ impl<'a, 'g> ExecutionConfig<'a, 'g> {
             location_attr: None,
             variable_name_attr: None,
             match_node_attr: None,
+            statement_texts: None,
         }
     }
 
@@ -266,6 +269,7 @@ impl<'a, 'g> ExecutionConfig<'a, 'g> {
             location_attr: location_attr.into(),
             variable_name_attr: variable_name_attr.into(),
             match_node_attr: match_node_attr.into(),
+            statement_texts: self.statement_texts,
         }
     }
 
@@ -277,6 +281,7 @@ impl<'a, 'g> ExecutionConfig<'a, 'g> {
             location_attr: self.location_attr,
             variable_name_attr: self.variable_name_attr,
             match_node_attr: self.match_node_attr,
+            statement_texts: self.statement_texts,
         }
     }
 }

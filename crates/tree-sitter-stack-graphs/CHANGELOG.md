@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+This crate is vendored in the basemind repository and changed there; the upstream MIT OR Apache-2.0 licence files and copyright notices are kept unchanged.
+
+### Added
+
+- `StackGraphLanguage::build_stack_graph_into_with_tree` and `Builder::build_returning_tree` return the syntax tree the graph was built from, so a caller that also needs the parse tree does not parse the source a second time.
+- `StackGraphLanguage::set_debug_attributes` and `set_source_metadata` turn off the per-node `debug_*` attributes and the containing-line, `syntax_type` and definiens metadata. Both default to on; node spans are always loaded.
+- `parses_on_this_thread` counts the parses the builder started on the calling thread, a test hook.
+
+### Changed
+
+- The builder parses with a per-thread reusable `Parser` instead of creating one per file.
+
 ## v0.10.0 -- 2024-12-12
 
 Upgraded `tree-sitter` dependency to version 0.24.
