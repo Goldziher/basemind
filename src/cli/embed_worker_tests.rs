@@ -138,3 +138,19 @@ fn a_worker_ends_when_its_workspace_is_gone() {
     let opened = take_writer(&asks, || -> Result<(), StoreError> { Ok(()) }).expect("no error");
     assert_eq!(opened, None, "a removed workspace is not opened");
 }
+
+/// The worker inherits the scan's trace context: its command removes no variable of the environment,
+/// where the daemon's strips `TRACEPARENT` and `TRACESTATE`.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+#[test]
+fn the_worker_command_keeps_the_inherited_trace_context() {
+    let command = worker_command(Path::new("/usr/local/bin/basemind"), Path::new("/repo"), Path::new("/cache"));
+    let removed: Vec<_> = command.get_envs().filter(|(_, value)| value.is_none()).collect();
+    assert!(removed.is_empty(), "nothing is removed from the worker's environment: {removed:?}");
+    assert!(
+        command
+            .get_envs()
+            .all(|(key, _)| key != std::ffi::OsStr::new("TRACEPARENT") && key != std::ffi::OsStr::new("TRACESTATE")),
+        "the trace context is neither set nor removed, so it is inherited"
+    );
+}

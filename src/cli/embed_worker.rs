@@ -276,7 +276,22 @@ fn worker_running(cache_dir: &Path) -> bool {
 /// (never from the repository or the caller's cwd), its output appended to the worker log.
 #[cfg(all(feature = "comms", any(unix, windows)))]
 fn spawn_worker(root: &Path, cache_dir: &Path) -> std::io::Result<()> {
-    let mut command = std::process::Command::new(std::env::current_exe()?);
+    let mut command = worker_command(&std::env::current_exe()?, root, cache_dir);
+    match open_log(cache_dir) {
+        Some((out, err)) => command.stdout(out).stderr(err),
+        None => command
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null()),
+    };
+    crate::comms::singleton::spawn_detached_process(command)
+}
+
+/// The `embed-worker` command for `root`, run from the cache dir with the installed data home.
+/// The environment is inherited as it is, `TRACEPARENT` and `TRACESTATE` included, so the worker's
+/// spans join the trace of the scan that started it.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+fn worker_command(exe: &Path, root: &Path, cache_dir: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
     command
         .arg("--root")
         .arg(root)
@@ -287,13 +302,7 @@ fn spawn_worker(root: &Path, cache_dir: &Path) -> std::io::Result<()> {
             crate::store::DATA_HOME_ENV,
             crate::data_root::DataRoot::current().path(),
         );
-    match open_log(cache_dir) {
-        Some((out, err)) => command.stdout(out).stderr(err),
-        None => command
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()),
-    };
-    crate::comms::singleton::spawn_detached_process(command)
+    command
 }
 
 /// A build without the detached spawn cannot start the worker; the summary names the command.
