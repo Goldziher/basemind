@@ -74,6 +74,7 @@ pub(super) struct Permit<'a> {
 
 impl Permit<'_> {
     /// The weight this permit holds, after clamping to the budget.
+    #[cfg(test)]
     pub(super) fn weight(&self) -> usize {
         self.weight
     }

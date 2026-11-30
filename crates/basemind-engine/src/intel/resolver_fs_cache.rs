@@ -57,7 +57,6 @@ impl<V: Clone> Memo<V> {
     }
 
     fn shard(&self, path: &Path) -> &RwLock<AHashMap<PathBuf, Option<V>>> {
-        use std::hash::BuildHasher;
         let hash = ahash::RandomState::with_seeds(1, 2, 3, 4).hash_one(path);
         let index = usize::try_from(hash % SHARDS as u64).unwrap_or(0);
         &self.shards[index]

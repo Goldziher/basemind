@@ -106,6 +106,7 @@ impl SpecifierResolver {
     ///
     /// To merely ask *whether* a language is resolvable, use [`supports`](Self::supports): it
     /// answers without constructing anything.
+    #[cfg(test)]
     pub(crate) fn for_language(language: &str) -> Option<Self> {
         Self::for_language_cached(language, &Arc::default())
     }
