@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `profiling` cargo profile (release code generation plus line tables, no stripping) and `scripts/profile.sh <repo-root> [scan|rescan|-- <args>]` record a CPU profile of a basemind command under `samply`, or the `xctrace` Time Profiler, against an isolated data home; `docs/manual/profiling.md` covers reading per-phase timing, symbolized stacks, system time and memory
 - `[resources] embed_batch_tokens` caps the padded token positions of one code-search embedding call (default 4096, eight full-length chunks), so peak memory during `[code_search] embed = true` scans no longer scales with `embed_batch_size` times chunk length; the manual documents the cost and the knobs (#442)
 - `basemind memory export` writes the notes of one tier to a versioned JSON-lines file and `basemind memory import` merges one into a repository by key (the later `updated_at` wins; `--overwrite` and `--skip` choose otherwise), so notes move between clones and moved repositories; both are CLI only; an export fails, naming the cause, when the file would be longer than an import reads or a stored note cannot be read, rather than omitting notes (#319)
 - `code_outline`, `code_symbols`, `code_grep`, `code_refs` and a `memory_search` listing answer `limit_clamped: true` when they lowered an over-large `limit` to their maximum (1000 rows), as `find_files` (5000) already did; the field is absent when `limit` was kept (#261)

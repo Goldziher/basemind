@@ -28,6 +28,9 @@ disagree.
 | `basemind manual environment` | The `BASEMIND_*` environment variables an operator sets. |
 | `basemind manual troubleshooting` | What to check when a tool is missing, empty or failing. |
 
+Profiling a slow scan is covered by `docs/manual/profiling.md` in the source tree and
+`scripts/profile.sh`; it is a maintainer topic and is not compiled into the binary.
+
 ## Where to start
 
 1. `basemind status` shows whether this workspace has an index; `basemind scan` builds one.

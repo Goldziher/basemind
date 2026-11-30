@@ -301,6 +301,19 @@ opt-level = 3
 [profile.release.package.zip]
 opt-level = 2
 
+# ~keep CPU profiling: the release profile plus line tables, so a sampler can name functions and lines.
+# ~keep `inherits = "release"` keeps the per-package opt-levels above, so the profile measures the shipped
+# ~keep code generation; it is selected only by `--profile profiling` (`scripts/profile.sh`) and changes no
+# ~keep release build. `split-debuginfo = "packed"` collects the DWARF into a `.dSYM` beside the binary on
+# ~keep macOS, which `samply` and `atos` read; on Linux it writes a `.dwp`. Unwinding stays on because
+# ~keep `scanner_lanes` needs `catch_unwind`.
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+split-debuginfo = "packed"
+panic = "unwind"
+
 [[example]]
 name = "doc_measure"
 required-features = ["documents"]
