@@ -97,6 +97,19 @@ The resolve pass also logs one `debug` event, `resolve pass: per-file cache`, wi
 `misses`: the files it covered, those served from the persisted per-file resolution cache and those
 the engines recomputed. It carries no path. Per-file resolution stays event-only.
 
+A working-tree scan logs one more `debug` event before the pass, `resolve pass: mode`, naming how the
+phase runs. `mode = skipped` means nothing indexed changed under the state the last completed pass
+recorded, so no pass ran; `mode = incremental` re-resolves only the changed and removed files and
+their importers (with `changed` and `removed` counts); `mode = wholesale` re-resolves every file and
+carries a `reason`: `first_scan`, `probes_incomplete` (the import-probe rows do not cover every
+importer), `interrupted` (a change to the indexed set was never followed by a completed pass),
+`no_state` (no pass recorded what it ran under), `precise_changed` (`precise_resolution` differs from
+the last pass's), `config_changed` (a manifest or compiler config a resolver reads, such as
+`package.json`, `tsconfig*.json`, `pyproject.toml`, `Cargo.toml` or `go.mod`, was added, removed or
+touched), `resolver_changed` (another resolver version or build) or `too_many_changes` (more than a
+quarter of the indexed files changed). The same value is `ScanReport.resolve_mode`. The event
+carries no path.
+
 The `op` span's `op` field is the tool name or the request method; like every span it carries no path,
 symbol or query text.
 ## Export

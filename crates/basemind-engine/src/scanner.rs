@@ -362,6 +362,9 @@ pub struct ScanReport {
     /// Bytes this pass wrote to the view's file map: the whole map for a full pass, the changed
     /// entries for an incremental one.
     pub file_map_bytes_written: u64,
+    /// How the resolve phase of a working-tree pass ran (`skipped`, `incremental`, or `wholesale`
+    /// with its reason); `None` for a pass that did not reach the phase or has another source.
+    pub resolve_mode: Option<crate::intel::resolve_state::ResolveMode>,
 }
 
 /// Cooperative cancellation token for a scan.
@@ -517,6 +520,13 @@ pub fn scan_with_observer(
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
     let (candidates, listed) = (walked.keys, walked.listed);
+    // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
+    let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {
+        (
+            crate::intel::resolve_state::config_digest(root, &store.view, &candidates, &listed),
+            crate::intel::resolve_state::IndexedSnapshot::capture(store),
+        )
+    });
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
     crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates)?;
     store.reap_legacy_index()?;
@@ -548,6 +558,8 @@ pub fn scan_with_observer(
     // Before the cancel check and the stale purge: a drive stopped by a fatal commit failure is a ~keep
     // partial pass too, and must not be flushed or purged as if it were whole. ~keep
     abort_on_fault(store, seen_count, total_candidates)?;
+    // From here the file map can become durable with entries the resolve pass has not covered. ~keep
+    mark_resolve_owed(store, resolve_inputs.as_ref());
 
     // Cancelled mid-pass: commit what completed and return BEFORE the stale purge. The purge below ~keep
     // treats every indexed file absent from `driven.seen` as deleted — on a partial pass that would ~keep
@@ -641,6 +653,7 @@ pub fn scan_with_observer(
         report.stats.removed += 1;
     }
     let purge_failure = purge_failure.or_else(|| unlisted.purge(store).err());
+    mark_resolve_owed(store, resolve_inputs.as_ref());
     // Only a working-tree pass writes bloom rows; a rev or staged pass would sweep them all away.
     if matches!(source, ScanSource::WorkingTree) {
         crate::scanner_integrity::sweep_grep_bloom_rows(store);
@@ -699,11 +712,22 @@ pub fn scan_with_observer(
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
         let pool = scanner_pool(config.resources.scan_threads)?;
-        run_optional_lane(LANE_RESOLVE, || {
-            resolved = pool.install(crate::spans::carry(|| {
-                crate::intel::resolve_pass::resolve_pass(root, store, precise, config.resources.max_footprint_mb)
-            }));
-        });
+        if let Some((config_digest, before)) = resolve_inputs {
+            run_optional_lane(LANE_RESOLVE, || {
+                let (complete, mode) = pool.install(crate::spans::carry(|| {
+                    crate::intel::resolve_state::resolve_for_scan(
+                        root,
+                        store,
+                        precise,
+                        config.resources.max_footprint_mb,
+                        &before,
+                        config_digest,
+                    )
+                }));
+                resolved = complete;
+                report.resolve_mode = Some(mode);
+            });
+        }
         finish_resolve(store, resolved)?;
     }
 
@@ -731,6 +755,16 @@ pub fn scan_with_observer(
     report.phase_peaks = phase_peaks.snapshot();
     report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
     Ok(report)
+}
+
+/// Mark the resolve pass owed when this working-tree scan has moved the indexed set.
+fn mark_resolve_owed(
+    store: &Store,
+    inputs: Option<&([u8; 32], crate::intel::resolve_state::IndexedSnapshot)>,
+) {
+    if let Some((_, before)) = inputs {
+        crate::intel::resolve_state::mark_owed_if_changed(store, before);
+    }
 }
 
 /// Start reporting the embedding progress of a whole working-tree `Inline` pass that has documents

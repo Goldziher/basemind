@@ -35,6 +35,7 @@ pub mod keys_probe;
 pub mod live_keys;
 pub(crate) mod memory_store;
 pub(crate) mod name_dict;
+pub(crate) mod resolve_stamp;
 pub mod scoped;
 pub mod view;
 #[cfg(test)]

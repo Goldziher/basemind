@@ -37,6 +37,8 @@ pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;
+/// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
+pub mod resolve_state;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.
