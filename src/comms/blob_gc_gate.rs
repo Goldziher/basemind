@@ -22,9 +22,19 @@ pub(crate) struct BlobGcGate {
 }
 
 impl BlobGcGate {
-    /// Hold off the sweep while a scan runs. Blocks while a sweep is running.
+    /// Hold off the sweep while a scan runs. Blocks while a sweep is running, and records that wait
+    /// on the current `op` span.
     pub(crate) fn scanning(&self) -> RwLockReadGuard<'_, ()> {
-        self.lock.read().unwrap_or_else(PoisonError::into_inner)
+        match self.lock.try_read() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let started = Instant::now();
+                let guard = self.lock.read().unwrap_or_else(PoisonError::into_inner);
+                crate::spans::record_wait(started.elapsed());
+                guard
+            }
+        }
     }
 
     /// The right to sweep, once no scan is running, or `None` when scans kept it for all of

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use tracing::field::{Field, Visit};
-use tracing::span::Attributes;
+use tracing::span::{Attributes, Record};
 use tracing::{Event, Id, Subscriber};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
@@ -95,6 +95,15 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> tracing_subscriber::Layer<S> for Re
             parent: span.parent().as_ref().and_then(seq_of),
             fields: fields.0,
         });
+    }
+
+    fn on_record(&self, id: &Id, values: &Record<'_>, ctx: Context<'_, S>) {
+        let mut fields = Fields::default();
+        values.record(&mut fields);
+        let Some(key) = ctx.span(id).as_ref().and_then(seq_of) else { return };
+        if let Some(span) = lock().spans.iter_mut().find(|span| span.id == key) {
+            span.fields.extend(fields.0);
+        }
     }
 
     fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
@@ -278,7 +287,7 @@ fn no_span_carries_a_path_like_field() {
     let key = crate::store_layout::workspace_key(dir.path());
     run_scan(dir.path());
 
-    let allowed = [FIELD_WORKSPACE, FIELD_VIEW, FIELD_PHASE, FIELD_LANE, FIELD_NAME];
+    let allowed = [FIELD_WORKSPACE, FIELD_VIEW, FIELD_PHASE, FIELD_LANE, FIELD_OP, FIELD_WAITED_MS];
     let declared = [SCAN, SCAN_PHASE, SCAN_LANE, GIT_HISTORY_BUILD, EMBED_PASS, GC, OP];
     for span in tree_of(&lock(), &key)
         .into_iter()
@@ -304,7 +313,11 @@ fn the_constructors_use_the_declared_names_and_fields() {
         (git_history_build(), GIT_HISTORY_BUILD, vec![]),
         (embed_pass(), EMBED_PASS, vec![]),
         (gc(), GC, vec![]),
-        (op("probe"), OP, vec![FIELD_NAME]),
+        (
+            op("probe", Path::new(".")),
+            OP,
+            vec![FIELD_OP, FIELD_WORKSPACE, FIELD_VIEW, FIELD_WAITED_MS],
+        ),
     ];
     for (span, name, fields) in &spans {
         let metadata = span.metadata().expect("the recorder enables every span");
@@ -353,4 +366,46 @@ fn carry_runs_work_on_another_thread_under_the_span_that_was_current() {
         .map(|span| field(span, FIELD_LANE))
         .collect();
     assert_eq!(lanes, ["carried"]);
+}
+
+fn op_span_of(key: &str, name: &str) -> SpanRecord {
+    lock()
+        .spans
+        .iter()
+        .find(|span| span.name == OP && field(span, FIELD_OP) == name && field(span, FIELD_WORKSPACE) == key)
+        .cloned()
+        .unwrap_or_else(|| panic!("no `op` span `{name}` of workspace {key}"))
+}
+
+#[test]
+fn an_op_span_carries_its_name_and_the_workspace_key_of_its_root() {
+    install_recorder();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = crate::store_layout::workspace_key(dir.path());
+    drop(op("probe_op", dir.path()));
+
+    let span = op_span_of(&key, "probe_op");
+    assert_eq!(field(&span, FIELD_VIEW), "");
+    assert_eq!(field(&span, FIELD_WAITED_MS), "");
+}
+
+#[test]
+fn an_op_span_in_a_view_records_the_view() {
+    install_recorder();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = crate::store_layout::workspace_key(dir.path());
+    drop(op_in_view("probe_view", dir.path(), "staged"));
+
+    assert_eq!(field(&op_span_of(&key, "probe_view"), FIELD_VIEW), "staged");
+}
+
+#[test]
+fn a_recorded_wait_lands_on_the_current_op_span_in_whole_milliseconds() {
+    install_recorder();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let key = crate::store_layout::workspace_key(dir.path());
+    op("probe_wait", dir.path()).in_scope(|| record_wait(std::time::Duration::from_millis(1_500)));
+    record_wait(std::time::Duration::from_millis(7));
+
+    assert_eq!(field(&op_span_of(&key, "probe_wait"), FIELD_WAITED_MS), "1500");
 }

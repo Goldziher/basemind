@@ -1,15 +1,16 @@
 # Tracing spans
 
-The engine marks the phases and lanes of a scan with `tracing` spans, so a subscriber can compute
-per-phase and per-lane latency from the span tree. Spans are built at `debug` level: the default
+The engine marks the phases and lanes of a scan, and every operation outside a scan, with `tracing`
+spans, so a subscriber can compute per-phase, per-lane and per-operation latency from the span tree. Spans are built at `debug` level: the default
 output (`info`) is unchanged, and `-v` or `RUST_LOG=basemind_engine=debug` turns them on (the
 stderr format then prints the open spans before each event). Per-file work stays event-only; no
-span is opened per file.
+span is opened per file, and a wait for an admission slot is a field of the operation's span, not
+a span of its own.
 
 ## What a span may carry
 
-A field is a workspace key, a view name, a phase or lane name, or a count. No span carries a file
-path, a symbol name, query text or source text.
+A field is a workspace key, a view name, an operation, phase or lane name, or a count. No span
+carries a file path, a symbol name, query text or source text.
 
 ## The tree of one scan
 
@@ -18,6 +19,21 @@ scan{workspace, view}
   scan_phase{phase}           one per phase the pass enters, in order, as siblings
     scan_lane{lane}           each optional lane, under the phase that runs it
 ```
+
+## The tree of one operation
+
+```text
+op{op, workspace, view, waited_ms}
+  scan{workspace, view}       when the operation scans (`index_rescan`, a watcher rescan)
+  git_history_build           when it builds the git-history index
+  embed_pass                  when it embeds
+  gc                          when it sweeps the blob store
+```
+
+Every call of a tool or command (`code_grep`, `git_log`, `index_status`, `git churn`, ...) opens an
+`op` span named after it, on the CLI and on the MCP server alike. The span follows the work across
+every hop to a blocking thread, a spawned task or a background thread, so the spans the work opens
+(including the scan's) are its children.
 
 Work the scan hands to its worker pool (extraction, the resolve pass) runs under the span of the
 scan that handed it over, so a worker's events and child spans are attributed to that scan. Two
@@ -30,10 +46,33 @@ scans of different roots running at once yield two separate trees.
 | `scan` | debug | `workspace`, `view` | One scan pass (`scan`, `scan_with_cancel`, `scan_with_observer`). `workspace` is the workspace key of the root; `view` is `working`, `staged` or `rev-<sha>`. |
 | `scan_phase` | debug | `phase` | Each phase the pass enters: `candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`. A cancelled or failed pass opens only the phases it reached. |
 | `scan_lane` | debug | `lane` | Each optional lane: `resolve` (the resolve pass, under the `resolve` phase), `doc_batches` and `code_batches` (the vector lanes), `code_removals`, `doc_removals`, `embed_policy`, `bm25_stats`, `group_sweep`, `lance_maintenance`. An incremental scan (a watcher batch) opens its lanes without a `scan` root. |
-| `git_history_build` | debug | none | One build or sync of the git-history index. |
-| `embed_pass` | debug | none | One embedding pass: the guard `begin_embed_pass` returns, and `resume_embedding`. |
-| `gc` | debug | none | Reserved for the cache garbage collector. |
-| `op` | debug | `name` | Reserved for a named operation outside a scan. |
+| `git_history_build` | debug | none | One build or sync of the git-history index, including one the daemon runs for a client. |
+| `embed_pass` | debug | none | One embedding pass: the guard `begin_embed_pass` returns, `resume_embedding`, and the background embedding worker. |
+| `gc` | debug | none | One garbage-collection run: the daemon's maintenance sweep, `basemind cache gc` and an in-process blob sweep (`gc_blobs`). |
+| `op` | debug | `op`, `workspace`, `view`, `waited_ms` | One named operation outside a scan. `op` is the tool or command name or one of the operations below; `workspace` is the workspace key of the root; `view` is set for an operation that reads or writes one named view; `waited_ms` is the whole milliseconds the call waited for an admission slot, and is absent when it did not wait. |
+
+### Operations
+
+| `op` | Opened by |
+|---|---|
+| a tool or command name | Every `code_*`, `git_*`, `memory_*`, `find_files`, `docs_search`, `index_status`, `index_rescan` call and every CLI-only command (`git_churn`, `code_explain`, `overview`, ...), on the CLI and the MCP server. |
+| `rescan` | `Workspace::rescan`, and a daemon-hosted workspace's rescan. View `working`. |
+| `resume_embedding` | `Workspace::resume_embedding`. View `working`. |
+| `publish_store`, `publish_store_if_changed` | A daemon-hosted workspace publishing a store another process wrote. |
+| `warm` | The in-RAM map preload. |
+| `gc_blobs` | `Workspace::gc_blobs`; its sweep is a `gc` span below it. |
+| `watch_rescan` | One filesystem-watcher batch, in `serve`, in the daemon and in `basemind watch`. View `working`. |
+| `rebuild` | The full scan a freshly opened daemon-hosted workspace owes. View `working`. |
+| `scan_forward` | `basemind scan` handing its scan to the running daemon. View `working`. |
+| `git_history_sync`, `git_history_read` | A git-history request a client sends the daemon. |
+| `embed_worker` | The background embedding worker; its `embed_pass` is a child. |
+
+### Admission waits
+
+A call that has to wait for a slot records the wait on its `op` span as `waited_ms`, and as a
+`debug` event with the same field: waiting for one of the daemon's rescan slots, for a heavy or
+medium lane of the MCP server, for the blob-GC gate a sweep holds, and the parking of a scan
+worker in the memory footprint gate. A call that was admitted at once records nothing.
 
 The names and fields are constants of the engine's `spans` module; its tests pin them.
 

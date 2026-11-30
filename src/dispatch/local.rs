@@ -11,6 +11,7 @@ use std::sync::Arc;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use serde::Serialize;
+use tracing::Instrument;
 
 use super::{Op, json_result, paged_call, plain_call, task_failed, unpaged_call};
 use crate::config::Config;
@@ -73,7 +74,8 @@ impl LocalEngine {
         R: Serialize + 'static,
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
-        blocking(move || paged_call(&ws, &telemetry, p, op)).await
+        let span = self.op_span(P::TOOL);
+        blocking(move || paged_call(&ws, &telemetry, p, op)).instrument(span).await
     }
 
     /// [`op`](Self::op) for a verb tool that pages nothing: no cursor to bind, the same telemetry row.
@@ -87,18 +89,25 @@ impl LocalEngine {
         R: Serialize + 'static,
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
-        blocking(move || unpaged_call(&ws, &telemetry, p, op)).await
+        let span = self.op_span(P::TOOL);
+        blocking(move || unpaged_call(&ws, &telemetry, p, op)).instrument(span).await
     }
 
-    /// Run the engine operation `op` for a CLI-only command (`git churn`, `code chunk`): no MCP tool,
-    /// so no cursor binding and no telemetry row.
-    pub(crate) async fn cli_op<P, R>(&self, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
+    /// Run the engine operation `op`, named `name` in its `op` span, for a CLI-only command
+    /// (`git churn`, `code chunk`): no MCP tool, so no cursor binding and no telemetry row.
+    pub(crate) async fn cli_op<P, R>(&self, name: &'static str, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
     where
         P: Send + 'static,
         R: Serialize + 'static,
     {
         let ws = Arc::clone(&self.workspace);
-        blocking(move || plain_call(&ws, p, op)).await
+        let span = self.op_span(name);
+        blocking(move || plain_call(&ws, p, op)).instrument(span).await
+    }
+
+    /// The `op` span of one call on this workspace, a child of the span current at the call.
+    fn op_span(&self, name: &str) -> tracing::Span {
+        crate::spans::op(name, &self.workspace.root)
     }
 
     /// `code_search`, which nothing cancels in a one-shot command.
@@ -127,20 +136,23 @@ impl LocalEngine {
     /// so it records no row.
     pub(crate) async fn telemetry_summary(&self, p: TelemetrySummaryParams) -> Result<CallToolResult, McpError> {
         let telemetry = Arc::clone(&self.telemetry);
+        let span = self.op_span("telemetry_summary");
         blocking(move || {
             let summary = telemetry::summarize(telemetry.path(), p).map_err(super::mcp_error)?;
             json_result(&summary)
         })
+        .instrument(span)
         .await
     }
 }
 
 /// Run `body` on a blocking thread: an operation reads the store and the disk synchronously, which
-/// must not park a runtime worker. A panic in it comes back as an internal error.
+/// must not park a runtime worker. A panic in it comes back as an internal error. The body runs in
+/// the span current at the call, so the blocking thread stays under its `op` span.
 async fn blocking(
     body: impl FnOnce() -> Result<CallToolResult, McpError> + Send + 'static,
 ) -> Result<CallToolResult, McpError> {
-    tokio::task::spawn_blocking(body)
+    tokio::task::spawn_blocking(crate::spans::carry(body))
         .await
         .unwrap_or_else(|join| Err(task_failed(&join)))
 }

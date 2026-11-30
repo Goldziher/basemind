@@ -154,16 +154,25 @@ impl Lane {
         }
     }
 
-    /// A slot, waiting at most `wait` for one when all are taken.
+    /// A slot, waiting at most `wait` for one when all are taken. A call that waited records the wait
+    /// on the current `op` span, if any, and as a `debug` event.
     async fn acquire(&self, wait: Duration) -> Result<Claim, ServerBusy> {
         let permit = match Arc::clone(&self.permits).try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {
                 let _waiting = Waiting::enter(&self.queued);
-                tokio::time::timeout(wait, Arc::clone(&self.permits).acquire_owned())
+                let started = std::time::Instant::now();
+                let permit = tokio::time::timeout(wait, Arc::clone(&self.permits).acquire_owned())
                     .await
                     .map_err(|_| ServerBusy)?
-                    .map_err(|_| ServerBusy)?
+                    .map_err(|_| ServerBusy)?;
+                let waited = started.elapsed();
+                tracing::debug!(
+                    waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+                    "admission waited for a lane slot"
+                );
+                crate::spans::record_wait(waited);
+                permit
             }
         };
         Ok(Claim {

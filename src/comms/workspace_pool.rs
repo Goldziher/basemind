@@ -366,6 +366,7 @@ impl WorkspacePool {
         verify: bool,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        let _span = crate::spans::op_in_view("rescan", root, crate::store::VIEW_WORKING).entered();
         let outcome = self.scan_workspace(root, paths, full, embed, verify, cancel);
         // The scan stopped itself at the footprint hard ceiling: shed every hosted read stack with
         // no live connection too, then hand the pages back below. A rebuild reads the same blobs.

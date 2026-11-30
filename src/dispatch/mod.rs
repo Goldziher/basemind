@@ -14,6 +14,13 @@ mod local;
 mod open;
 mod record;
 
+#[cfg(test)]
+#[path = "op_span_tests.rs"]
+mod op_span_tests;
+#[cfg(test)]
+#[path = "span_recorder_tests.rs"]
+pub(crate) mod span_recorder_tests;
+
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use serde::Serialize;

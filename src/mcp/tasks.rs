@@ -15,6 +15,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, CreateTaskResult};
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::task_manager::{TaskContext, TaskExit, TaskOptions};
+use tracing::Instrument;
 
 use super::BasemindServer;
 
@@ -183,10 +184,13 @@ pub(super) async fn run_slow_tool(
     let manager = server.tasks.clone();
     let slot = TaskSlot::default();
     let work_slot = Arc::clone(&slot);
-    let mut work = tokio::spawn(async move {
-        let tcc = rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
-        super::admission::holding(work_admission, CURRENT_TASK.scope(work_slot, server.route(tcc))).await
-    });
+    let mut work = tokio::spawn(
+        async move {
+            let tcc = rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
+            super::admission::holding(work_admission, CURRENT_TASK.scope(work_slot, server.route(tcc))).await
+        }
+        .in_current_span(),
+    );
 
     tokio::select! {
         biased;

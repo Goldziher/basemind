@@ -3,6 +3,8 @@
 //! out of `workspace_pool.rs` to keep it under the 1000-line `rust-max-lines` cap; this is a second
 //! `impl WorkspacePool` block.
 
+use tracing::Instrument;
+
 use super::*;
 
 impl WorkspacePool {
@@ -290,7 +292,7 @@ impl WorkspacePool {
         }
         let pool = std::sync::Arc::clone(self);
         let root = root.to_path_buf();
-        let entry = tokio::task::spawn_blocking(move || pool.get_or_open(&root))
+        let entry = tokio::task::spawn_blocking(crate::spans::carry(move || pool.get_or_open(&root)))
             .await
             .map_err(|join| {
                 WorkspacePoolError::Store(store::StoreError::Io {
@@ -315,6 +317,7 @@ impl WorkspacePool {
         }
         let pool = std::sync::Arc::clone(self);
         let entry = std::sync::Arc::clone(entry);
+        let span = crate::spans::op_in_view("rebuild", &entry.root, crate::store::VIEW_WORKING);
         let rebuild = move || {
             if !entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire) {
                 return;
@@ -323,6 +326,6 @@ impl WorkspacePool {
                 tracing::warn!(root = %entry.root.display(), %error, "index rebuild scan failed");
             }
         };
-        tokio::spawn(crate::comms::scan_slots::on_blocking_slot(&RESCAN_SLOTS, rebuild));
+        tokio::spawn(crate::comms::scan_slots::on_blocking_slot(&RESCAN_SLOTS, rebuild).instrument(span));
     }
 }

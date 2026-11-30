@@ -84,6 +84,17 @@ impl AdmissionState {
     }
 }
 
+/// Record that an admission parked from `start` until now: a `debug` event under the current span,
+/// and the wait on the current `op` span when that is one.
+fn note_wait(start: Instant) {
+    let waited = start.elapsed();
+    tracing::debug!(
+        waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+        "footprint admission waited"
+    );
+    crate::spans::record_wait(waited);
+}
+
 static GLOBAL_ADMISSIONS: AdmissionState = AdmissionState::new();
 
 thread_local! {
@@ -238,6 +249,7 @@ where
                 None => return AdmitOutcome::Unavailable,
                 Some(footprint) if footprint <= self.limit_bytes => {
                     return if parked {
+                        note_wait(start);
                         AdmitOutcome::Throttled
                     } else {
                         AdmitOutcome::Clear
@@ -251,6 +263,7 @@ where
                             waited_ms = elapsed.as_millis() as u64,
                             "footprint gate over ceiling for max_wait; admitting to guarantee progress"
                         );
+                        note_wait(start);
                         return AdmitOutcome::WaitedOut;
                     }
                     parked = true;
@@ -295,6 +308,7 @@ where
                 None => return Admission::new(state, AdmitOutcome::Unavailable, None),
                 Some(footprint) if footprint <= self.limit_bytes => {
                     let outcome = if parked {
+                        note_wait(start);
                         AdmitOutcome::Throttled
                     } else {
                         AdmitOutcome::Clear
@@ -319,6 +333,9 @@ where
                                     waited_ms = elapsed.as_millis() as u64,
                                     "footprint gate over ceiling for max_wait; admitting one unit of work alone"
                                 );
+                            }
+                            if parked {
+                                note_wait(start);
                             }
                             HOLDS_OVERSHOOT.with(|held| held.set(identity));
                             return Admission::new(state, AdmitOutcome::Serialized, token);

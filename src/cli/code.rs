@@ -638,7 +638,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         chunk_id,
                         byte_start,
                     },
-                    async |s, p| s.cli_op(p, Workspace::code_chunk).await,
+                    async |s, p| s.cli_op("code_chunk", p, Workspace::code_chunk).await,
                 )
                 .await,
         ),

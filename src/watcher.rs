@@ -693,6 +693,7 @@ fn watch_store_with<W: notify::Watcher>(
         &WatchHealth::default(),
         shutdown,
         |touched, kind| {
+            let _span = crate::spans::op_in_view("watch_rescan", root, crate::store::VIEW_WORKING).entered();
             let config = Arc::clone(&current.lock().expect("config poisoned"));
             let mut guard = store.lock().expect("store poisoned");
             let mut observer = CollectObserver::new();

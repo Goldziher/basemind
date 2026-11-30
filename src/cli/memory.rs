@@ -234,7 +234,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
                 "memory_delete",
                 tools
                     .call("memory_delete", p, async |s, p| {
-                        s.cli_op(p, Workspace::memory_delete).await
+                        s.cli_op("memory_delete", p, Workspace::memory_delete).await
                     })
                     .await,
             )
@@ -247,7 +247,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
                 "memory_clear",
                 tools
                     .call("memory_clear", MemoryClearParams {}, async |s, p| {
-                        s.cli_op(p, Workspace::memory_clear).await
+                        s.cli_op("memory_clear", p, Workspace::memory_clear).await
                     })
                     .await,
             )
@@ -280,7 +280,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
                 "memory_import",
                 tools
                     .call("memory_import", p, async |s, p| {
-                        s.cli_op(p, Workspace::memory_import).await
+                        s.cli_op("memory_import", p, Workspace::memory_import).await
                     })
                     .await,
             )
@@ -309,7 +309,7 @@ async fn export(
     };
     let result = tools
         .call("memory_export", p, async |s, p| {
-            s.cli_op(p, Workspace::memory_export).await
+            s.cli_op("memory_export", p, Workspace::memory_export).await
         })
         .await;
     let reply = super::render::result_to_value(&run_tool("memory_export", result)?)?;

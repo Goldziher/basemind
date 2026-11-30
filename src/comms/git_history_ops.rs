@@ -119,7 +119,11 @@ impl Broker {
         let _working = matches!(op, GitHistoryOp::Sync).then(|| self.begin_work());
         let index = Arc::clone(&entry.index);
         let err_dir = dir.clone();
-        tokio::task::spawn_blocking(move || run_git_history_op(&index, &root, &dir, op))
+        let name = if matches!(op, GitHistoryOp::Sync) { "git_history_sync" } else { "git_history_read" };
+        let job = crate::spans::op(name, &root).in_scope(|| {
+            crate::spans::carry(move || run_git_history_op(&index, &root, &dir, op))
+        });
+        tokio::task::spawn_blocking(job)
             .await
             .map_err(|join| GitHistoryError::Io {
                 path: err_dir,
@@ -142,7 +146,7 @@ impl Broker {
             return Ok(entry);
         }
         let open_dir = dir.to_path_buf();
-        let opened = tokio::task::spawn_blocking(move || GitHistoryIndex::open(&open_dir))
+        let opened = tokio::task::spawn_blocking(crate::spans::carry(move || GitHistoryIndex::open(&open_dir)))
             .await
             .map_err(|join| GitHistoryError::Io {
                 path: dir.to_path_buf(),
@@ -152,7 +156,7 @@ impl Broker {
         // Closing a database joins its fjall workers: off the reactor, and before the open lock is
         // released, so a reopen of a closed directory never meets its lock still held.
         if !shed.is_empty() {
-            let _closed = tokio::task::spawn_blocking(move || drop(shed)).await;
+            let _closed = tokio::task::spawn_blocking(crate::spans::carry(move || drop(shed))).await;
         }
         Ok(entry)
     }

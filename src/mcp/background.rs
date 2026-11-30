@@ -10,6 +10,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tracing::Instrument;
+
 use super::{MapCache, ServerState};
 use crate::engine::{EngineError, Workspace};
 use crate::scanner::EmbedMode;
@@ -17,14 +19,17 @@ use crate::watcher::BatchKind;
 
 /// Run `work` on the runtime's blocking pool, logging `panicked` if it panics.
 fn spawn_logged(panicked: &'static str, work: impl FnOnce() + Send + 'static) {
-    let task = tokio::task::spawn_blocking(work);
-    tokio::spawn(async move {
-        if let Err(error) = task.await
-            && error.is_panic()
-        {
-            tracing::error!(%error, "{panicked}");
+    let task = tokio::task::spawn_blocking(crate::spans::carry(work));
+    tokio::spawn(
+        async move {
+            if let Err(error) = task.await
+                && error.is_panic()
+            {
+                tracing::error!(%error, "{panicked}");
+            }
         }
-    });
+        .in_current_span(),
+    );
 }
 
 /// [`spawn_logged`] for work that scans: a daemon-hosted workspace's (`hosted`) first takes one of
@@ -37,13 +42,16 @@ fn spawn_scan_logged(hosted: bool, panicked: &'static str, work: impl FnOnce() +
     #[cfg(all(feature = "comms", any(unix, windows)))]
     if hosted {
         let slotted = crate::comms::scan_slots::on_blocking_slot(&crate::comms::scan_slots::RESCAN_SLOTS, work);
-        tokio::spawn(async move {
-            if let Err(error) = slotted.await
-                && error.is_panic()
-            {
-                tracing::error!(%error, "{panicked}");
+        tokio::spawn(
+            async move {
+                if let Err(error) = slotted.await
+                    && error.is_panic()
+                {
+                    tracing::error!(%error, "{panicked}");
+                }
             }
-        });
+            .in_current_span(),
+        );
         return;
     }
     spawn_logged(panicked, work);
@@ -512,6 +520,7 @@ fn spawn_serve_watcher_thread(
 /// One serve-watcher pass over a batch's `paths`, or over the whole tree for `None`, counted in the
 /// workspace's lifecycle while it runs, and logged.
 fn watcher_pass(writer: &Writer, paths: Option<Vec<std::path::PathBuf>>) {
+    let _span = crate::spans::op_in_view("watch_rescan", &writer.ws.root, crate::store::VIEW_WORKING).entered();
     let rescanning = writer.ws.mark_rescan();
     let outcome = match paths {
         None => writer.tree_pass(EmbedMode::Inline),
