@@ -51,8 +51,10 @@ pub(crate) fn record_call_to(
     started: Instant,
     result: &Result<CallToolResult, McpError>,
 ) {
+    let elapsed = started.elapsed();
+    crate::metrics::tool_call(tool, matches!(result, Ok(r) if r.is_error != Some(true)), elapsed);
     let Ok(r) = result else { return };
-    let elapsed_us: u64 = started.elapsed().as_micros().try_into().unwrap_or(u64::MAX);
+    let elapsed_us: u64 = elapsed.as_micros().try_into().unwrap_or(u64::MAX);
     let resp_text = result_text(r);
     let resp_bytes = resp_text.len() as u64;
     let savings = if r.is_error == Some(true) {

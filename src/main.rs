@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
+use tracing_subscriber::{EnvFilter, Layer as _};
 
 use basemind::config::overrides::DocumentsCliOverrides;
 use basemind::config::{self, Config};
@@ -402,13 +404,19 @@ fn run() -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     let verbosity = Verbosity::from_flags(cli.quiet, cli.verbose);
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_log_directive(verbosity))),
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .with_filter(
+                    EnvFilter::try_from_default_env()
+                        .unwrap_or_else(|_| EnvFilter::new(default_log_directive(verbosity))),
+                ),
         )
-        .with_target(false)
-        .with_writer(std::io::stderr)
+        .with(basemind::otel::layer())
         .init();
+    let _otel = basemind::otel::guard();
     // Before any command touches the data home: every layer below reads this, not the environment.
     // The status line and the hooks run on every prompt and tool call; their output is not the
     // place for a misset variable's warning, which every other command prints. ~keep
@@ -468,6 +476,7 @@ fn run() -> Result<()> {
         no_color,
         json,
     };
+    let _command = basemind::otel::enter_command(matches.subcommand_name());
     let outcome: Result<()> = match cli.cmd {
         Cmd::Init(args) => basemind::cli::init::run(&basemind::config::init_root(&start), &args),
         Cmd::Scan(args) => {

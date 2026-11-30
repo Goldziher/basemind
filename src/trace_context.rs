@@ -7,14 +7,33 @@
 
 /// The W3C `traceparent` the process was started under (`TRACEPARENT`), if it is well formed.
 pub fn traceparent_from_env() -> Option<String> {
-    None
+    #[cfg(feature = "otel")]
+    {
+        crate::otel::traceparent_from_env()
+    }
+    #[cfg(not(feature = "otel"))]
+    {
+        None
+    }
 }
 
 /// Make `traceparent` (a W3C `traceparent` header value) the parent of `span`. Ignores a value that
 /// is not well formed.
-pub fn set_parent(_span: &tracing::Span, _traceparent: &str) {}
+pub fn set_parent(span: &tracing::Span, traceparent: &str) {
+    #[cfg(feature = "otel")]
+    crate::otel::set_parent(span, traceparent);
+    #[cfg(not(feature = "otel"))]
+    let _ = (span, traceparent);
+}
 
 /// The W3C `traceparent` of the span current on this thread, if it belongs to a sampled trace.
 pub fn current_traceparent() -> Option<String> {
-    None
+    #[cfg(feature = "otel")]
+    {
+        crate::otel::current_traceparent()
+    }
+    #[cfg(not(feature = "otel"))]
+    {
+        None
+    }
 }

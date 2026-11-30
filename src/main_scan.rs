@@ -256,7 +256,7 @@ pub(super) fn scan_streaming(
     // through the git-history sync and until exit.
     #[cfg(feature = "intelligence")]
     let _embed_pass = basemind::embeddings::begin_embed_pass();
-    output.observed(|observer| {
+    let report = output.observed(|observer| {
         basemind::scanner::scan_with_observer(
             root,
             store,
@@ -267,7 +267,9 @@ pub(super) fn scan_streaming(
             observer,
             basemind::retrieval_wiring::backend(),
         )
-    })
+    })?;
+    basemind::metrics::scan_report(root, &report);
+    Ok(report)
 }
 
 /// Turn an interrupted scan into the exit-`130` error after printing what did land. The scan stops

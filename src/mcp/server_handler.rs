@@ -65,7 +65,10 @@ impl ServerHandler for BasemindServer {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
         let work_class = super::admission::WorkClass::of(&request.name, request.arguments.as_ref());
-        let admission = match self.heavy_admission.admit(work_class).await {
+        let admission_started = std::time::Instant::now();
+        let admitted = self.heavy_admission.admit(work_class).await;
+        crate::metrics::admission_wait(admission_started.elapsed());
+        let admission = match admitted {
             Ok(admission) => admission,
             Err(busy) if self.cli => return Err(busy.into_cli_error()),
             Err(busy) => return Ok(rmcp::model::CallToolResponse::Complete(busy.into_tool_result())),
