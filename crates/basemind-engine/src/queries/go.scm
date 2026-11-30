@@ -42,6 +42,13 @@
 (call_expression
   function: (selector_expression field: (field_identifier) @call.callee)) @call.range
 
+;; A generic call the grammar reads as an index: `Make[int](3)`, `pkg.Make[int](3)`.
+(call_expression
+  function: (index_expression operand: (identifier) @call.callee)) @call.range
+(call_expression
+  function: (index_expression
+    operand: (selector_expression field: (field_identifier) @call.callee))) @call.range
+
 ;; section: routes
 ;;
 ;; HTTP routes and the mounts that prefix them (ADR-0048, `src/extract/http.rs`).

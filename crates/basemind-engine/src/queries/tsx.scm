@@ -129,6 +129,25 @@
 (call_expression function: (identifier) @call.callee) @call.range
 (call_expression
   function: (member_expression property: (property_identifier) @call.callee)) @call.range
+(call_expression function: (super) @call.callee) @call.range
+
+;; `new Widget()` and `new ns.Widget()` construct the class; `new (getClass())()` has no name.
+(new_expression constructor: (identifier) @call.callee) @call.range
+(new_expression
+  constructor: (member_expression property: (property_identifier) @call.callee)) @call.range
+
+;; A JSX element uses its component: `<Tile />`, `<Tile>..</Tile>` (the opening tag) and
+;; `<ui.Tile />`. A lowercase name is an intrinsic element (`<div>`), not a component.
+(jsx_self_closing_element
+  name: (identifier) @call.callee
+  (#match? @call.callee "^[A-Z]")) @call.range
+(jsx_opening_element
+  name: (identifier) @call.callee
+  (#match? @call.callee "^[A-Z]")) @call.range
+(jsx_self_closing_element
+  name: (member_expression property: (property_identifier) @call.callee)) @call.range
+(jsx_opening_element
+  name: (member_expression property: (property_identifier) @call.callee)) @call.range
 
 ;; section: routes
 ;;

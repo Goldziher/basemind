@@ -133,6 +133,12 @@
 (call_expression function: (identifier) @call.callee) @call.range
 (call_expression
   function: (member_expression property: (property_identifier) @call.callee)) @call.range
+(call_expression function: (super) @call.callee) @call.range
+
+;; `new Widget()` and `new ns.Widget()` construct the class; `new (getClass())()` has no name.
+(new_expression constructor: (identifier) @call.callee) @call.range
+(new_expression
+  constructor: (member_expression property: (property_identifier) @call.callee)) @call.range
 
 ;; section: routes
 ;;
