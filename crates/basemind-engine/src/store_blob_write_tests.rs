@@ -1,0 +1,199 @@
+//! The blob write path ([`write_blob_bytes`]): torn writes are never read as intact, concurrent
+//! writers of one name both succeed, an intact blob is not rewritten.
+//!
+//! Every `Store`-level test names its blob with [`hash_hex`] and a tag no other test uses: the blob
+//! namespace is shared by the whole test process.
+
+use std::collections::BTreeMap;
+
+use super::*;
+use crate::store::{VIEW_WORKING, init_isolated_cache};
+
+fn l1() -> FileMapL1 {
+    FileMapL1 {
+        schema_ver: SCHEMA_VER,
+        language: "rust".to_string(),
+        size_bytes: 42,
+        had_errors: false,
+        error_count: 0,
+        symbols: Vec::new(),
+        imports: Vec::new(),
+        implementations: Vec::new(),
+        rationale: Vec::new(),
+        extract_epoch: crate::extract::EXTRACT_EPOCH,
+    }
+}
+
+fn l2() -> FileMapL2 {
+    FileMapL2 {
+        schema_ver: SCHEMA_VER,
+        language: "rust".to_string(),
+        calls: Vec::new(),
+        docs: Vec::new(),
+    }
+}
+
+/// A 64-character blob name with the `e596` prefix and the test's own `tag`.
+fn hash_hex(tag: &str) -> String {
+    format!("e596{tag}{}", "0".repeat(60 - tag.len()))
+}
+
+fn open_store(dir: &Path) -> Store {
+    init_isolated_cache();
+    Store::open(dir, VIEW_WORKING).expect("open store")
+}
+
+#[test]
+fn a_filemap_write_interrupted_at_any_byte_is_never_read_as_intact_and_is_repaired() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    for (tag, with_l2) in [("a001", false), ("a002", true)] {
+        let hash = hash_hex(tag);
+        let full = frame_filemap(&l1(), with_l2.then(l2).as_ref()).unwrap();
+        let path = store.blob_path_fm_hex(&hash);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for cut in 0..full.len() {
+            std::fs::write(&path, &full[..cut]).unwrap();
+            assert!(
+                !store.filemap_blob_is_intact(&hash),
+                "a write cut at byte {cut} of {} (l2: {with_l2}) is not intact",
+                full.len()
+            );
+            assert!(
+                store.read_l1_by_hex(&hash).is_err(),
+                "a write cut at byte {cut} of {} (l2: {with_l2}) does not read as a map",
+                full.len()
+            );
+            store.write_filemap_hex(&hash, &l1(), with_l2.then(l2).as_ref()).unwrap();
+            assert!(store.filemap_blob_is_intact(&hash), "the cut at byte {cut} is repaired");
+            assert_eq!(std::fs::read(&path).unwrap(), full, "the repair writes the whole blob");
+        }
+    }
+}
+
+#[test]
+fn a_single_map_write_interrupted_at_any_byte_never_decodes_as_the_map() {
+    let map: BTreeMap<String, String> = [("k".to_string(), "v".repeat(300))].into();
+    let full = encode_single_map(&map).unwrap();
+    let path = Path::new("cut.doc.msgpack");
+    for cut in 0..full.len() {
+        let decoded = decode_single_or_legacy(path, &full[..cut], BlobKind::Single)
+            .map(|bytes| rmp_serde::from_slice::<BTreeMap<String, String>>(&bytes).ok());
+        assert!(
+            matches!(decoded, Err(_) | Ok(None)),
+            "a write cut at byte {cut} of {} decoded as a map",
+            full.len()
+        );
+    }
+    let whole = decode_single_or_legacy(path, &full, BlobKind::Single).unwrap();
+    assert_eq!(rmp_serde::from_slice::<BTreeMap<String, String>>(&whole).unwrap(), map);
+}
+
+#[test]
+fn a_written_filemap_round_trips_through_the_direct_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hash = hash_hex("b001");
+
+    store.write_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
+
+    assert_eq!(store.read_l1_by_hex(&hash).unwrap(), Some(l1()));
+    assert_eq!(store.read_l2_by_hex(&hash).unwrap(), Some(l2()));
+    assert!(store.filemap_blob_is_intact(&hash));
+    let leftovers = tmp_files_named(&store.blobs_dir, &hash);
+    assert!(leftovers.is_empty(), "the direct write leaves no tmp file: {leftovers:?}");
+}
+
+/// The tmp files under `blobs_dir` whose name contains `fragment`.
+fn tmp_files_named(blobs_dir: &Path, fragment: &str) -> Vec<PathBuf> {
+    crate::store_blob_layout::blob_files(blobs_dir)
+        .unwrap()
+        .into_iter()
+        .filter(|file| {
+            let name = file.to_string_lossy();
+            name.ends_with(".tmp") && name.contains(fragment)
+        })
+        .collect()
+}
+
+#[test]
+fn a_legacy_blob_still_reads_and_is_replaced_by_a_current_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hash = hash_hex("c001");
+    let legacy_l1 = rmp_serde::to_vec_named(&l1()).unwrap();
+    let mut legacy = (legacy_l1.len() as u32).to_le_bytes().to_vec();
+    legacy.extend_from_slice(&legacy_l1);
+    let path = store.blob_path_fm_hex(&hash);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &legacy).unwrap();
+
+    assert_eq!(store.read_l1_by_hex(&hash).unwrap(), Some(l1()), "the legacy blob reads");
+    assert!(!store.filemap_blob_is_intact(&hash), "a legacy blob is not a current one");
+
+    store.write_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
+
+    assert!(store.filemap_blob_is_intact(&hash), "the write replaced the legacy blob");
+    assert_eq!(store.read_l2_by_hex(&hash).unwrap(), Some(l2()));
+}
+
+#[test]
+fn an_intact_blob_is_not_rewritten() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hash = hash_hex("d001");
+    store.write_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
+    let path = store.blob_path_fm_hex(&hash);
+    let before = std::fs::metadata(&path).unwrap();
+
+    store.write_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
+    store.overwrite_filemap_hex(&hash, &l1(), Some(&l2())).unwrap();
+
+    let after = std::fs::metadata(&path).unwrap();
+    assert_eq!(before.modified().unwrap(), after.modified().unwrap(), "same mtime");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(before.ino(), after.ino(), "the same file, not a renamed copy");
+    }
+}
+
+#[test]
+fn a_blob_with_new_bytes_replaces_the_old_one_whole() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("ab").join("x.fm.msgpack");
+    write_blob_bytes(path.clone(), b"first, longer contents").unwrap();
+
+    write_blob_bytes(path.clone(), b"second").unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), b"second");
+}
+
+#[test]
+fn concurrent_writers_of_one_name_all_succeed_and_leave_a_whole_blob() {
+    const WRITERS: usize = 8;
+    let payloads: [Vec<u8>; 2] = [vec![7; 64 * 1024], vec![9; 3]];
+    for (case, differing) in [("same", false), ("differing", true)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("ab").join(format!("{case}.fm.msgpack"));
+        let barrier = std::sync::Barrier::new(WRITERS);
+        let results: Vec<Result<(), StoreError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..WRITERS)
+                .map(|writer| {
+                    let (path, barrier) = (path.clone(), &barrier);
+                    let payload = &payloads[if differing { writer % 2 } else { 0 }];
+                    scope.spawn(move || {
+                        barrier.wait();
+                        write_blob_bytes(path, payload)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join().unwrap()).collect()
+        });
+
+        assert!(results.iter().all(Result::is_ok), "{case}: every writer succeeds: {results:?}");
+        let written = std::fs::read(&path).unwrap();
+        assert!(payloads.contains(&written), "{case}: the blob is one writer's whole bytes");
+        assert!(tmp_files_named(tmp.path(), "").is_empty(), "{case}: no tmp file is left");
+    }
+}

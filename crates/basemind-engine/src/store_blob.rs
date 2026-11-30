@@ -1,5 +1,5 @@
-//! Blob (de)framing + atomic write for the content-addressed extraction store, and the
-//! [`Store`] accessors layered over them.
+//! Blob (de)framing + the blob write ([`write_blob_bytes`]) for the content-addressed extraction store, and
+//! the [`Store`] accessors layered over them.
 //!
 //! New blobs carry a plain `BMB1 | codec | kind | schema` prefix followed by zstd-1 payloads.
 //! Combined filemaps compress L1 and L2 as separate frames, preserving the outline-only read
@@ -478,9 +478,11 @@ thread_local! {
     );
 }
 
-/// Atomic blob write: stream `bytes` to a per-thread-unique tmp file, then POSIX-rename it
-/// over `path`. The rename is atomic and safely clobbers any blob that raced in. Shared by
-/// every blob writer (through `Store::write_blob`) and the cache layout's sidecar files.
+/// Atomic write: stream `bytes` to a per-thread-unique tmp file, then POSIX-rename it over
+/// `path`. The rename is atomic and safely clobbers any file that raced in, so a reader sees the
+/// old file or the whole new one, never a prefix. It is the write of every file whose name does
+/// not pin its content (the cache layout's sidecars, markers and admission files), and the
+/// replacement path of [`write_blob_bytes`].
 pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -510,6 +512,66 @@ pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), Stor
     Ok(())
 }
 
+/// Write the content-addressed blob `bytes` at `path` without the tmp-and-rename of
+/// [`write_bytes_atomic`], which profiled at over 6% of a cold scan.
+///
+/// An absent blob is created with `create_new` directly at its final name and written there. A
+/// crash or kill mid-write leaves a strict prefix at that name, and no reader accepts one as a
+/// blob: every envelope states the length of its payload frames (`BMB1` headers, checked against
+/// the file length by `filemap_envelope`, `single_payload` and `chunk_header`), a prefix too short
+/// for the magic or the lengths is `CorruptBlob`, and `is_current_filemap_blob` /
+/// `is_current_single_blob` reject it, so the verification pass after an unclean shutdown
+/// (`scan_evidence::blobs_need_verifying`) finds it and rewrites it. A failed write removes the
+/// partial file it created, so a full disk does not leave one behind.
+///
+/// A blob name is the hash of the source file, not of the blob bytes, so a blob can be rewritten
+/// with different bytes (an L2 tier added, a vectorless document upgraded, a stale or torn file
+/// repaired). A name that is already taken therefore takes the replacement path: identical bytes
+/// are left alone (no write, same inode), anything else goes through [`write_bytes_atomic`], so
+/// the replacement is never a torn overwrite of a good blob. Concurrent writers of one name all
+/// succeed: one creates it, the others find it taken and either match it or replace it whole.
+///
+/// What the rename bought and this gives up: a reader in another process that opens the blob while
+/// its creator is still writing sees a prefix and reports it corrupt for that read (its caller
+/// treats that as damage and goes on without the blob); the blob is whole once the write returns.
+pub(crate) fn write_blob_bytes(path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
+    use std::io::Write;
+
+    let io_error = |path: &Path, source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let mut file = match create_new_blob_file(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return replace_blob(path, bytes),
+        Err(source) => return Err(io_error(&path, source)),
+    };
+    if let Err(source) = file.write_all(bytes) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(io_error(&path, source));
+    }
+    Ok(())
+}
+
+/// Create `path`, failing when it exists, making its bucket directory when that is missing.
+fn create_new_blob_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let open = || std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    open().or_else(|error| match (error.kind(), path.parent()) {
+        // The blob's bucket directory is created by its first writer.
+        (std::io::ErrorKind::NotFound, Some(bucket)) => std::fs::create_dir_all(bucket).and_then(|()| open()),
+        _ => Err(error),
+    })
+}
+
+/// The blob name is taken: keep identical bytes, else replace the file whole by rename.
+fn replace_blob(path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
+    if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
+    write_bytes_atomic(path, bytes)
+}
+
 /// Compressed single-map blob encoding (doc tier + resolution tier). Its writers always (re)write,
 /// even when a same-schema blob already exists: a vectorless `Deferred` document blob
 /// (`embedding_dim: 0`) can later be upgraded to an embedded `Inline` blob for the same content
@@ -523,7 +585,7 @@ fn encode_single_map<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, StoreErr
 /// The blob store's read/write surface: one accessor group per content-addressed tier, all keyed
 /// by the source file's content hash under [`Store::blobs_dir`].
 impl Store {
-    /// [`write_bytes_atomic`] for a blob, latching a full disk on the index handle
+    /// [`write_blob_bytes`] for a blob, latching a full disk on the index handle
     /// ([`crate::index::IndexDb::record_write_error`]): a scan that cannot write its blobs cannot
     /// persist its work, and must stop and read partial as it does when an index commit hits a full
     /// disk.
@@ -540,10 +602,10 @@ impl Store {
                 source: std::io::Error::from(std::io::ErrorKind::StorageFull),
             })
         } else {
-            write_bytes_atomic(path, bytes)
+            write_blob_bytes(path, bytes)
         };
         #[cfg(not(test))]
-        let written = write_bytes_atomic(path, bytes);
+        let written = write_blob_bytes(path, bytes);
         if let (Err(error), Some(db)) = (&written, self.index_db.as_ref()) {
             db.record_write_error(error);
         }
@@ -633,7 +695,7 @@ impl Store {
 
     /// Write the combined-filemap blob for a file. Holds both tiers in one content-addressed blob,
     /// with independently compressed L1 and L2 frames, so the default eager-L2 scan does one
-    /// `open` + `write` + atomic `rename` per file without making L1-only reads decompress L2.
+    /// `create_new` + `write` per file (see [`write_blob_bytes`]) without making L1-only reads decompress L2.
     /// `l2 = None` writes an empty L2 frame.
     pub fn write_filemap_hex(&self, hash_hex: &str, l1: &FileMapL1, l2: Option<&FileMapL2>) -> Result<(), StoreError> {
         if is_current_filemap_blob(&self.blob_path_fm_hex(hash_hex)) {
@@ -828,3 +890,7 @@ impl Store {
 #[cfg(test)]
 #[path = "store_blob_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store_blob_write_tests.rs"]
+mod write_tests;
