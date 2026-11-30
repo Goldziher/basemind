@@ -54,9 +54,9 @@ use crate::config::MaxFootprint;
 use crate::index::IndexDb;
 use crate::index::view::IndexView;
 use crate::intel::model::FileResolvedRefs;
-use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::module_resolver;
+use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::lang;
 use crate::path::RelPath;
@@ -223,9 +223,7 @@ pub(crate) fn resolve_with_probe_view(
         module_resolver::harvest_module_importers(&facts, &mut modules);
         harvest_cross_file_facts(facts, &mut importers);
     });
-    let complete = changed_complete
-        && affected_complete
-        && stitch_in_span(root, store, index_db, &importers, &modules);
+    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, &importers, &modules);
     (complete, affected)
 }
 

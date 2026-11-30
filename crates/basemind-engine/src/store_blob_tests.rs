@@ -554,7 +554,7 @@ fn a_store_reports_blob_presence_through_its_cache_and_sees_its_own_writes() {
     init_isolated_cache();
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
-    let hash_hex = "c".repeat(64);
+    let hash_hex = format!("9a{}", "5".repeat(62));
     assert!(!store.filemap_blob_present(&hash_hex));
 
     store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
@@ -579,7 +579,7 @@ fn a_torn_filemap_blob_is_present_but_not_intact() {
     init_isolated_cache();
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
-    let hash_hex = "d".repeat(64);
+    let hash_hex = format!("9b{}", "5".repeat(62));
     store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
     assert!(store.filemap_blob_is_intact(&hash_hex));
 
@@ -602,7 +602,7 @@ fn a_blob_in_place_is_read_and_a_blob_of_the_other_layout_is_moved_then_read() {
     init_isolated_cache();
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
-    let hash_hex = "e".repeat(64);
+    let hash_hex = format!("9c{}", "5".repeat(62));
     store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
     let placed = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");
     let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");

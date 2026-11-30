@@ -7,7 +7,8 @@ use crate::intel::resolve::resolve_file;
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
 
 const PYTHON_SRC: &[u8] = b"import os\n\ndef outer(a):\n    count = 1\n    return count + a + len(os.sep)\n";
-const TS_SRC: &[u8] = b"import { helper } from './util';\nexport function f() {\n  const x = 1;\n  return x + helper();\n}\n";
+const TS_SRC: &[u8] =
+    b"import { helper } from './util';\nexport function f() {\n  const x = 1;\n  return x + helper();\n}\n";
 
 fn hash(c: char) -> String {
     c.to_string().repeat(64)
@@ -145,14 +146,20 @@ fn a_failed_compute_is_not_cached() {
         });
         assert_eq!((refs, outcome), (None, Outcome::Miss));
     }
-    assert_eq!(calls.get(), 2, "an unreadable or panicking file is retried on the next pass");
+    assert_eq!(
+        calls.get(),
+        2,
+        "an unreadable or panicking file is retried on the next pass"
+    );
 }
 
 #[test]
 fn a_corrupt_or_torn_entry_recomputes_to_the_uncached_result() {
     type Damage = fn(&Path);
     let damages: [(&str, Damage); 3] = [
-        ("garbage", |path| std::fs::write(path, b"not a blob at all").expect("write garbage")),
+        ("garbage", |path| {
+            std::fs::write(path, b"not a blob at all").expect("write garbage")
+        }),
         ("truncated to a torn header", |path| {
             let bytes = std::fs::read(path).expect("read blob");
             std::fs::write(path, &bytes[..3]).expect("truncate");
@@ -175,8 +182,15 @@ fn a_corrupt_or_torn_entry_recomputes_to_the_uncached_result() {
 
         assert_eq!(outcome, Outcome::Miss, "{name}: a damaged entry degrades to a miss");
         assert_eq!(calls.get(), 2, "{name}: the engine recomputes");
-        assert_eq!(recomputed, original, "{name}: the recomputed result equals the original");
-        assert_eq!(run(&store, &key(&hash_hex), &calls, "python").1, Outcome::Hit, "{name}: the entry is repaired");
+        assert_eq!(
+            recomputed, original,
+            "{name}: the recomputed result equals the original"
+        );
+        assert_eq!(
+            run(&store, &key(&hash_hex), &calls, "python").1,
+            Outcome::Hit,
+            "{name}: the entry is repaired"
+        );
     }
 }
 
@@ -203,8 +217,16 @@ fn cached_results_equal_the_uncached_path_for_real_sources() {
 
         assert_eq!((miss_outcome, hit_outcome), (Outcome::Miss, Outcome::Hit), "{lang}");
         assert_eq!(calls.get(), 1, "{lang}: the resolver ran once");
-        assert_eq!(miss.as_ref(), Some(&uncached), "{lang}: the miss equals the uncached path");
-        assert_eq!(hit.as_ref(), Some(&uncached), "{lang}: the hit equals the uncached path");
+        assert_eq!(
+            miss.as_ref(),
+            Some(&uncached),
+            "{lang}: the miss equals the uncached path"
+        );
+        assert_eq!(
+            hit.as_ref(),
+            Some(&uncached),
+            "{lang}: the hit equals the uncached path"
+        );
     }
 }
 
