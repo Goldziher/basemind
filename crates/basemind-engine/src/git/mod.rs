@@ -125,8 +125,10 @@ pub struct CommitInfo {
     /// Full commit message body (everything after the summary line), empty for summary-only
     /// commits. Carried for git-history full-text search; not persisted in `CommitMeta`.
     pub body: String,
-    /// Files that changed in this commit relative to its first parent.
-    /// Empty for the root commit, and empty when `include_files=false` was used.
+    /// Files this commit changed against every parent the clone holds: for a merge, only the files
+    /// that differ from each parent, as `git log --cc` lists them (a file taken unchanged from one
+    /// branch was changed by that branch's own commits). A root commit, or a shallow clone's boundary
+    /// commit, lists every file it holds as added. Empty when `include_files = false` was used.
     pub files: Vec<(crate::path::RelPath, ChangeKind)>,
 }
 

@@ -343,16 +343,17 @@ licences. The line numbers below are in the crates.io sources of the versions na
 - **Source**: <https://github.com/xberg-io/tree-sitter-language-pack> (crates.io
   `tree-sitter-language-pack` 1.28.0, MIT). It downloads prebuilt grammar shared libraries and loads
   them into the basemind process with `dlopen`.
-- **When**: `ensure_grammars` (`src/lang_grammars.rs`) fetches the grammars basemind ships queries
-  for (`OVERRIDE_LANGUAGES` in `src/lang.rs`) the first time a process needs them; any other grammar
+- **When**: `ensure_grammars` (`crates/basemind-engine/src/lang_grammars.rs`) fetches the grammars basemind ships queries
+  for (`OVERRIDE_LANGUAGES` in `crates/basemind-engine/src/lang.rs`) the first time a process needs them; any other grammar
   is fetched the first time a file of its language is parsed. `basemind lang install` fetches them
   ahead of time.
 - **Cache**: `<data home>/grammars/tree-sitter-language-pack/v1.28.0/libs`, or the same suffix under
-  `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (`DataRoot::grammars_dir` in `src/data_root.rs`,
-  `cache_dir_from_base` in the pack's `src/download.rs`). `BASEMIND_GRAMMAR_OFFLINE` makes
-  `ensure_grammars` and `ensure_extra_grammars` (`src/lang_grammars.rs`) report a missing grammar
-  instead of downloading it; `lang::language` (`src/lang.rs`) does not check it, so a grammar first
-  loaded through it is still downloaded.
+  `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (`DataRoot::grammars_dir` in `crates/basemind-engine/src/data_root.rs`,
+  `cache_dir_from_base` in the pack's `src/download.rs`). `BASEMIND_OFFLINE` and
+  `BASEMIND_GRAMMAR_OFFLINE` make `ensure_grammars`, `ensure_extra_grammars` and
+  `refuse_offline_download` (`crates/basemind-engine/src/lang_grammars.rs`) report a missing grammar
+  instead of downloading it; `lang::language` (`crates/basemind-engine/src/lang.rs`) calls the last
+  before it asks the pack, so a grammar first loaded through it is refused too.
 
 | Step | What is checked | Pack source |
 |---|---|---|

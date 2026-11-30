@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SECURITY.md` and `ATTRIBUTIONS.md` said a grammar loaded on demand is still downloaded in offline mode, and the `CommitInfo.files` doc said a merge lists its changes against the first parent; offline mode refuses every grammar download, and a merge lists only the files it changed against every parent (#554)
 - The `basemind scan` summary prints reused extractions as a subset of `updated` (`updated 162 (162 reused)`) instead of a sibling count that read as a contradiction (#442)
 - `code_grep` no longer waits for a running scan to release the index before it starts: it searches without the trigram prefilter instead, so the first search after a change is not held up for the length of the scan (#477)
 - `embed_batch_size` now bounds every embedding call: a code file or document with more chunks than the batch size is embedded in windows of that size instead of in one call, so peak memory during `[code_search] embed = true` follows the batch size and not the largest file's chunk count; lower `embed_batch_size` to trade scan time for a smaller peak (#442)
