@@ -6,6 +6,13 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## Constructor, component and generic-call uses
+
+TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go
+generic calls as call sites, so `code_refs` callers, `code_impact` and `code_deadcode` report more uses than
+before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
+languages once; nothing is wiped.
+
 ## Upgrading from 0.33 to 0.34
 
 0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:

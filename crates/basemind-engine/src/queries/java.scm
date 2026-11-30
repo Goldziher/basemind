@@ -1,7 +1,7 @@
-;; Java. An override replaces the TSLP `tags.scm` fallback for every section. The calls and
-;; implementations sections below are the adapted upstream `tags.scm` patterns, unchanged, and the
-;; symbols section extends them with the declarations the fallback missed; the parity test in
-;; `src/extract/java_parity_tests.rs` holds the override to everything the fallback extracted.
+;; Java. An override replaces the TSLP `tags.scm` fallback for every section. The method-call and
+;; implementations patterns below are the adapted upstream `tags.scm` patterns, unchanged, the calls
+;; section adds constructor and method-reference uses, and the symbols section extends them with
+;; the declarations the fallback missed; the parity test in `src/extract/java_parity_tests.rs` holds the override to everything the fallback extracted.
 
 ;; section: symbols
 
@@ -47,6 +47,18 @@
 (method_invocation
   name: (identifier) @call.callee
   arguments: (argument_list) @call.range)
+
+;; `new Foo()`, `new Foo<>()`, `new Outer.Inner()`: the class is used at the `new`.
+(object_creation_expression type: (type_identifier) @call.callee) @call.range
+(object_creation_expression
+  type: (generic_type (type_identifier) @call.callee)) @call.range
+(object_creation_expression
+  type: (scoped_type_identifier (type_identifier) @call.callee .)) @call.range
+(object_creation_expression
+  type: (generic_type (scoped_type_identifier (type_identifier) @call.callee .))) @call.range
+
+;; Method references `Widget::build` and `this::m` name the method; `Type::new` names `Type`.
+(method_reference (identifier) @call.callee .) @call.range
 
 ;; section: implementations
 

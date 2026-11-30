@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod call_position_tests;
 #[cfg(test)]
+mod call_site_tests;
+#[cfg(test)]
 mod const_signature_tests;
 #[cfg(feature = "documents")]
 pub mod doc;
@@ -138,7 +140,10 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 12: Java `static final` fields are constants; items inside Rust item-position macro bodies
 ///   (`macro_rules!`-style `cfg_*! { .. }` wrappers) are symbols; Rust outer doc comments are
 ///   captured under the grammar's `line_outer_doc_comment` and `block_outer_doc_comment` kinds.
-pub const EXTRACT_EPOCH: u16 = 12;
+/// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
+///   `new` expressions and method references, and Go generic calls through an index expression are
+///   call sites.
+pub const EXTRACT_EPOCH: u16 = 13;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
