@@ -103,7 +103,7 @@ impl StatementContext {
             statement_location: stmt.location(),
             stanza_location: stanza.range.start,
             source_location: Location::from(source_node.range().start_point),
-            node_kind: source_node.kind(),
+            node_kind: crate::graph::intern_kind(source_node.kind()),
         }
     }
 

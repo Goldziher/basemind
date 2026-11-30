@@ -1,7 +1,7 @@
 //! Uses of a class, component or generic function that are not plain calls: constructor calls, JSX
 //! elements, method references and generic calls are call sites at the name they use.
 
-use super::extract_l2;
+use super::l2::extract_l2;
 
 /// `(callee, source text of the call)` for every call in `src`, in document order.
 fn calls(lang: &'static str, src: &str) -> Vec<(String, String)> {

@@ -29,7 +29,8 @@ enum Since {
 fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
     init_isolated_cache();
     let dir = empty_repo();
-    let root = dir.path();
+    let root = dir.path().to_path_buf();
+    let root = root.as_path();
     commit(root, &[(FILE, V1.as_bytes())], "v1");
     let repo = crate::git::Repo::discover(root).expect("repo");
     let sha = repo.resolve_rev("HEAD").expect("head");
@@ -50,14 +51,16 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
         Since::Edited => std::fs::write(root.join(FILE), V2).expect("edit"),
         Since::Deleted => std::fs::remove_file(root.join(FILE)).expect("delete"),
     }
-    (dir, workspace(store, root, Some(Arc::new(repo))))
+    let workspace = workspace(store, root, Some(Arc::new(repo)));
+    (dir, workspace)
 }
 
 /// A workspace over the working view of a one-file repository whose file holds `V2`, committed as `V1`.
 fn working_view() -> (tempfile::TempDir, Workspace) {
     init_isolated_cache();
     let dir = empty_repo();
-    let root = dir.path();
+    let root = dir.path().to_path_buf();
+    let root = root.as_path();
     commit(root, &[(FILE, V1.as_bytes())], "v1");
     std::fs::write(root.join(FILE), V2).expect("edit");
     let mut store = Store::open(root, VIEW_WORKING).expect("open the working view");
@@ -71,7 +74,8 @@ fn working_view() -> (tempfile::TempDir, Workspace) {
     )
     .expect("scan the working tree");
     let repo = crate::git::Repo::discover(root).expect("repo");
-    (dir, workspace(store, root, Some(Arc::new(repo))))
+    let workspace = workspace(store, root, Some(Arc::new(repo)));
+    (dir, workspace)
 }
 
 fn workspace(store: Store, root: &std::path::Path, repo: Option<Arc<crate::git::Repo>>) -> Workspace {

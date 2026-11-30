@@ -44,10 +44,9 @@ impl Workspace {
             return Self::default();
         };
         let mut packages = BTreeMap::new();
-        let manifests = resolver_io::walk(
-            ignore::WalkBuilder::new(root).filter_entry(|entry| entry.file_name() != "node_modules"),
-            root,
-        )
+        let mut builder = ignore::WalkBuilder::new(root);
+        builder.filter_entry(|entry| entry.file_name() != "node_modules");
+        let manifests = resolver_io::walk(builder, root)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
         .filter(|entry| entry.file_name() == ROOT_MANIFEST);
         for entry in manifests {

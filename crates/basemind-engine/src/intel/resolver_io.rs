@@ -80,7 +80,7 @@ pub(crate) enum Coverage {
 }
 
 /// What kind of observation an entry is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Class {
     /// A regular file: absent, present, or read with a content hash.
     File,

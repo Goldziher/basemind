@@ -46,7 +46,7 @@ thread_local! {
     static LOCAL_KINDS: std::cell::RefCell<HashMap<String, &'static str>> = std::cell::RefCell::new(HashMap::new());
 }
 
-fn intern_kind(kind: &str) -> &'static str {
+pub(crate) fn intern_kind(kind: &str) -> &'static str {
     LOCAL_KINDS.with(|local| {
         if let Some(static_kind) = local.borrow().get(kind) {
             return *static_kind;
