@@ -237,7 +237,8 @@ fn the_inputs_are_only_re_observed_when_nothing_cheaper_decides() {
     let other_precision = ResolveState::current(true, A);
     let never = || -> InputsVerdict { panic!("the inputs were re-observed") };
     // (name, probes complete, dirty, record, state the pass would run under)
-    let cases: [(&str, bool, bool, Option<&[u8]>, &ResolveState); 4] = [
+    type Case<'a> = (&'a str, bool, bool, Option<&'a [u8]>, &'a ResolveState);
+    let cases: [Case; 4] = [
         ("an owed pass", true, true, Some(&stored), &current),
         ("incomplete probes", false, false, Some(&stored), &current),
         ("no record", true, false, None, &current),

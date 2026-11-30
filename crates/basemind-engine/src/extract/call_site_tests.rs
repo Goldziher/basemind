@@ -3,6 +3,9 @@
 
 use super::l2::extract_l2;
 
+/// `(language, source, expected (callee, call text) pairs)`.
+type Case = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+
 /// `(callee, source text of the call)` for every call in `src`, in document order.
 fn calls(lang: &'static str, src: &str) -> Vec<(String, String)> {
     let mut calls = extract_l2(lang, src.as_bytes()).expect("extract l2").calls;
@@ -24,7 +27,7 @@ fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
 
 #[test]
 fn constructor_jsx_method_reference_and_generic_uses_are_call_sites() {
-    let cases: &[(&str, &str, &[(&str, &str)])] = &[
+    let cases: &[Case] = &[
         ("typescript", "const w = new Widget(1);\n", &[("Widget", "Widget(1)")]),
         ("tsx", "const w = new Widget(1);\n", &[("Widget", "Widget(1)")]),
         ("typescript", "const w = new ns.Widget();\n", &[("Widget", "Widget()")]),
@@ -92,7 +95,7 @@ fn constructor_jsx_method_reference_and_generic_uses_are_call_sites() {
 
 #[test]
 fn plain_calls_are_unchanged_by_the_use_patterns() {
-    let cases: &[(&str, &str, &[(&str, &str)])] = &[
+    let cases: &[Case] = &[
         ("typescript", "a.b(1);\nc();\n", &[("b", "b(1)"), ("c", "c()")]),
         (
             "tsx",

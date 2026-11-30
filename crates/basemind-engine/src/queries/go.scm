@@ -48,6 +48,11 @@
 (call_expression
   function: (index_expression
     operand: (selector_expression field: (field_identifier) @call.callee))) @call.range
+;; The same call when the grammar reads it as a conversion to a generic type: `Make[int](3)`.
+(type_conversion_expression
+  type: (generic_type type: (type_identifier) @call.callee)) @call.range
+(type_conversion_expression
+  type: (generic_type type: (qualified_type name: (type_identifier) @call.callee))) @call.range
 
 ;; section: routes
 ;;

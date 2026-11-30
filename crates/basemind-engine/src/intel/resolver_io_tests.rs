@@ -78,19 +78,19 @@ fn moved_cases() -> Vec<Moved> {
         Moved {
             name: "an ignore file that was edited",
             files: &[(".gitignore", "a\n")],
-            read: |root| drop(walk(ignore::WalkBuilder::new(root), root).count()),
+            read: |root| walk(ignore::WalkBuilder::new(root), root).for_each(drop),
             mutate: |root| write(root, ".gitignore", "b\n"),
         },
         Moved {
             name: "an ignore file that appeared in a subdirectory",
             files: &[("sub/x.txt", "")],
-            read: |root| drop(walk(ignore::WalkBuilder::new(root), root).count()),
+            read: |root| walk(ignore::WalkBuilder::new(root), root).for_each(drop),
             mutate: |root| write(root, "sub/.gitignore", "x.txt\n"),
         },
         Moved {
             name: "a git exclude file that appeared",
             files: &[("x.txt", "")],
-            read: |root| drop(walk(ignore::WalkBuilder::new(root), root).count()),
+            read: |root| walk(ignore::WalkBuilder::new(root), root).for_each(drop),
             mutate: |root| write(root, ".git/info/exclude", "x.txt\n"),
         },
     ]

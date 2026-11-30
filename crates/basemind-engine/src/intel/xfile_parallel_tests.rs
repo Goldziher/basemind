@@ -53,11 +53,6 @@ impl Spec {
         }
     }
 
-    fn text(mut self, source: &str) -> Self {
-        self.source = source.to_string();
-        self
-    }
-
     fn hop(mut self) -> Self {
         self.resident = false;
         self

@@ -56,7 +56,8 @@ fn a_blob_is_read_at_its_revision_and_refused_when_absent_or_too_large() {
     git(root, &["mv", "a.txt", "b.txt"]);
     commit(root, &[], "rename");
 
-    let cases: [(&str, &str, u64, Result<Vec<u8>, RevReadError>); 8] = [
+    type Case = (&'static str, &'static str, u64, Result<Vec<u8>, RevReadError>);
+    let cases: [Case; 8] = [
         ("HEAD~1", "a.txt", 1024, Ok(b"hello\n".to_vec())),
         ("HEAD", "a.txt", 1024, Err(RevReadError::Absent)),
         ("HEAD", "b.txt", 1024, Ok(b"hello\n".to_vec())),

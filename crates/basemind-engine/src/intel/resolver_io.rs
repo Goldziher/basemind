@@ -291,17 +291,18 @@ pub(crate) fn note_read(path: &Path, bytes: Option<&[u8]>, coverage: Coverage) {
     record(Class::File, path, seen, coverage);
 }
 
-/// The text of the file at `path`, recording what was read.
-pub(crate) fn read_to_string(path: &Path, coverage: Coverage) -> io::Result<String> {
-    String::from_utf8(read(path, coverage)?)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
-}
-
 /// Whether `path` is a regular file, recording the answer.
+#[cfg(test)]
 pub(crate) fn is_file(path: &Path, coverage: Coverage) -> bool {
     let exists = path.is_file();
     probe(path, exists, coverage);
     exists
+}
+
+/// The text of the file at `path`, recording what was read.
+pub(crate) fn read_to_string(path: &Path, coverage: Coverage) -> io::Result<String> {
+    String::from_utf8(read(path, coverage)?)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stream did not contain valid UTF-8"))
 }
 
 /// Record that a resolver found `path` to be (`exists`) or not be a regular file.
@@ -422,7 +423,7 @@ impl Recorded {
                 None => {
                     self.entries.insert(slot, observation);
                 }
-                Some(known) if known.probed && class == Class::File && refresh.iter().any(|rel| *rel == slot.1) => {
+                Some(known) if known.probed && class == Class::File && refresh.contains(&slot.1) => {
                     self.entries.insert(slot, observation);
                 }
                 Some(_) => {}
