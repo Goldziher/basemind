@@ -91,10 +91,9 @@ pub(crate) fn config_digest(
         .map(String::as_str)
         .filter(|rel| is_resolver_config(rel) && !Path::new(rel).is_absolute())
         .map(|rel| {
-            let (size, mtime) = std::fs::metadata(root.join(rel))
-                .map_or((u64::MAX, i64::MIN), |meta| {
-                    (meta.len(), crate::scanner_file::mtime_nanos(&meta))
-                });
+            let (size, mtime) = std::fs::metadata(root.join(rel)).map_or((u64::MAX, i64::MIN), |meta| {
+                (meta.len(), crate::scanner_file::mtime_nanos(&meta))
+            });
             (rel, size, mtime)
         })
         .collect();

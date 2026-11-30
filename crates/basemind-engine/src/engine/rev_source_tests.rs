@@ -68,7 +68,11 @@ fn a_blob_is_read_at_its_revision_and_refused_when_absent_or_too_large() {
     ];
     for (rev, path, max_bytes, expected) in cases {
         let source = source_at(root, rev, max_bytes);
-        assert_eq!(source.read(&RelPath::from(path)), expected, "{path} at {rev} (max {max_bytes})");
+        assert_eq!(
+            source.read(&RelPath::from(path)),
+            expected,
+            "{path} at {rev} (max {max_bytes})"
+        );
     }
 }
 
@@ -82,12 +86,21 @@ fn a_refusal_names_the_revision_the_path_and_the_next_call() {
     let source = source_at(root, "HEAD", 1024);
     let short = source.short().to_string();
 
-    let absent = source.load("code_read", &RelPath::from("a.txt")).expect_err("renamed away").to_string();
+    let absent = source
+        .load("code_read", &RelPath::from("a.txt"))
+        .expect_err("renamed away")
+        .to_string();
     assert!(absent.contains("`a.txt` is not in revision "), "{absent}");
     assert!(absent.contains(&short), "{absent}");
     assert!(absent.contains("find_files"), "{absent}");
 
     let small = source_at(root, "HEAD", 2);
-    let too_large = small.load("code_grep", &RelPath::from("b.txt")).expect_err("over the limit").to_string();
-    assert!(too_large.contains("`b.txt`") && too_large.contains("scan.max_file_bytes"), "{too_large}");
+    let too_large = small
+        .load("code_grep", &RelPath::from("b.txt"))
+        .expect_err("over the limit")
+        .to_string();
+    assert!(
+        too_large.contains("`b.txt`") && too_large.contains("scan.max_file_bytes"),
+        "{too_large}"
+    );
 }

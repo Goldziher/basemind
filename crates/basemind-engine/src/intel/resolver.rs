@@ -28,9 +28,9 @@ use std::sync::Arc;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::model::ImportEdge;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-pub(crate) use fs_cache::FsProbeCache;
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::path::RelPath;
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) use fs_cache::FsProbeCache;
 
 /// Every repo-relative path a resolver consulted while resolving one importer's imports: hit
 /// targets, failed probe candidates, and the config files (`tsconfig.json`, `package.json`) it read.
@@ -115,9 +115,7 @@ impl SpecifierResolver {
     pub(crate) fn for_language_cached(language: &str, fs: &Arc<FsProbeCache>) -> Option<Self> {
         match language {
             #[cfg(feature = "code-intel-js")]
-            "javascript" | "typescript" | "tsx" => {
-                Some(Self::Js(Box::new(js::JsResolver::new(Arc::clone(fs)))))
-            }
+            "javascript" | "typescript" | "tsx" => Some(Self::Js(Box::new(js::JsResolver::new(Arc::clone(fs))))),
             #[cfg(feature = "code-intel-stack")]
             "python" => Some(Self::Python(python::PythonResolver::default().with_fs(Arc::clone(fs)))),
             #[cfg(feature = "code-intel-stack")]

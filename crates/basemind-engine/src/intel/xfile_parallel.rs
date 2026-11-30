@@ -200,7 +200,13 @@ impl Pass<'_> {
         stitched
     }
 
-    fn resolve_with(&self, resolvers: &mut Resolvers, language: &str, key: &str, facts: &FileFacts) -> Option<Stitched> {
+    fn resolve_with(
+        &self,
+        resolvers: &mut Resolvers,
+        language: &str,
+        key: &str,
+        facts: &FileFacts,
+    ) -> Option<Stitched> {
         let resolver = resolvers
             .entry(language.to_string())
             .or_insert_with_key(|lang| SpecifierResolver::for_stitch(lang, self.store, &self.fs))
@@ -363,10 +369,12 @@ impl Staging<'_> {
     fn stage_edges(&mut self, stitched: &Stitched) {
         for binding in &stitched.bindings {
             for &use_start in &binding.use_starts {
-                let staged =
-                    self.batch
-                        .writer()
-                        .upsert_cross_file_edge(&binding.def, binding.name_start, &stitched.importer, use_start);
+                let staged = self.batch.writer().upsert_cross_file_edge(
+                    &binding.def,
+                    binding.name_start,
+                    &stitched.importer,
+                    use_start,
+                );
                 match staged {
                     Ok(()) => {
                         self.edges += 1;

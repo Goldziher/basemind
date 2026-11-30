@@ -222,10 +222,18 @@ fn the_config_digest_moves_with_a_config_file_and_only_with_one() {
     write(dir.path(), "src/app.ts", "export const a = 1;\n");
     let candidates = ["src/app.ts", "tsconfig.json"];
     let before = digest_of(dir.path(), &candidates);
-    assert_eq!(before, digest_of(dir.path(), &candidates), "stable for an unchanged tree");
+    assert_eq!(
+        before,
+        digest_of(dir.path(), &candidates),
+        "stable for an unchanged tree"
+    );
 
     write(dir.path(), "src/app.ts", "export const a = 12345;\n");
-    assert_eq!(before, digest_of(dir.path(), &candidates), "a source edit is not a config edit");
+    assert_eq!(
+        before,
+        digest_of(dir.path(), &candidates),
+        "a source edit is not a config edit"
+    );
 
     write(dir.path(), "tsconfig.json", "{\"compilerOptions\":{}}");
     let edited = digest_of(dir.path(), &candidates);

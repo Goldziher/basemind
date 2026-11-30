@@ -2,10 +2,10 @@
 
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
-use crate::engine::rev_source::RevSource;
 use crate::engine::freshness::{self, Live, Unloadable};
 use crate::engine::ops::index::LARGE_FILE_LINES;
 use crate::engine::pick::pick_symbol;
+use crate::engine::rev_source::RevSource;
 use crate::engine::types::code::{
     CodeReadParams, CodeReadResult, ExpandParams, ExpandResponse, ReadSpanResponse, kind_to_str, parse_kind,
 };

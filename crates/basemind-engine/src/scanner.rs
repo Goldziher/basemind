@@ -764,10 +764,7 @@ pub fn scan_with_observer(
 }
 
 /// Mark the resolve pass owed when this working-tree scan has moved the indexed set.
-fn mark_resolve_owed(
-    store: &Store,
-    inputs: Option<&([u8; 32], crate::intel::resolve_state::IndexedSnapshot)>,
-) {
+fn mark_resolve_owed(store: &Store, inputs: Option<&([u8; 32], crate::intel::resolve_state::IndexedSnapshot)>) {
     if let Some((_, before)) = inputs {
         crate::intel::resolve_state::mark_owed_if_changed(store, before);
     }

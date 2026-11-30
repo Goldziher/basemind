@@ -28,9 +28,17 @@ fn skip_rule_separates_hand_written_from_large_and_minified() {
         ("empty", String::new(), false),
         ("small hand-written", "def f(a):\n    return a\n".to_string(), false),
         ("short file with a long line", one_long_line(2_000), false),
-        ("many short lines at the size limit", many_short_lines(MAX_STACKGRAPH_BYTES - 6), false),
+        (
+            "many short lines at the size limit",
+            many_short_lines(MAX_STACKGRAPH_BYTES - 6),
+            false,
+        ),
         ("many short lines under the size limit", dense_but_wrapped, false),
-        ("over the size limit", many_short_lines(MAX_STACKGRAPH_BYTES + 100), true),
+        (
+            "over the size limit",
+            many_short_lines(MAX_STACKGRAPH_BYTES + 100),
+            true,
+        ),
         ("one minified line", one_long_line(MINIFIED_LINE_BYTES + 1_000), true),
         ("wide average line", wide_lines, true),
     ];
@@ -89,7 +97,11 @@ fn admitted_resolution_matches_the_unadmitted_reference() {
         let reference = resolve_intra(&engine, lang, src).expect("reference resolves");
         assert!(!reference.is_empty(), "{lang} sample must have edges: {src:?}");
         let admitted = resolve_stackgraph(lang, src.as_bytes()).expect("admitted resolves");
-        assert_eq!(format!("{reference:?}"), format!("{:?}", admitted.intra), "{lang}: {src:?}");
+        assert_eq!(
+            format!("{reference:?}"),
+            format!("{:?}", admitted.intra),
+            "{lang}: {src:?}"
+        );
     }
 }
 

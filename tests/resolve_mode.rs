@@ -113,7 +113,11 @@ fn run(case: &Case<'_>, probe: &str) {
         case.name
     );
     let db = store.index_db.as_ref().unwrap();
-    assert!(!db.resolve_dirty(), "{}: a completed pass leaves nothing owed", case.name);
+    assert!(
+        !db.resolve_dirty(),
+        "{}: a completed pass leaves nothing owed",
+        case.name
+    );
     let before = rows(&store);
 
     let db = store.index_db.as_ref().unwrap();
@@ -135,7 +139,12 @@ fn run(case: &Case<'_>, probe: &str) {
         }
     }
     let second = scan_working(dir.path(), &mut store, case.precise_after);
-    assert_eq!(second.resolve_mode, Some(case.expect), "{}: the rescan's mode", case.name);
+    assert_eq!(
+        second.resolve_mode,
+        Some(case.expect),
+        "{}: the rescan's mode",
+        case.name
+    );
     assert!(
         !store.index_db.as_ref().unwrap().resolve_dirty(),
         "{}: a completed rescan leaves nothing owed",
@@ -202,7 +211,10 @@ fn typescript_modes() {
         FILLER,
     );
     let aliased = with(&[("lib/thing.ts", THING), ("src/app.ts", USES_ALIAS)], FILLER);
-    let util = with(&[("util.ts", UTIL), ("app.ts", USES_UTIL), ("other.ts", USES_UTIL)], FILLER);
+    let util = with(
+        &[("util.ts", UTIL), ("app.ts", USES_UTIL), ("other.ts", USES_UTIL)],
+        FILLER,
+    );
 
     let cases = [
         Case {
@@ -326,7 +338,10 @@ fn python_modes() {
     const INIT: &str = "from pkg.impl import foo\n";
     const APP: &str = "from pkg import foo\n\n\ndef run():\n    return foo()\n";
 
-    let package = with(&[("pkg/impl.py", IMPL), ("pkg/__init__.py", INIT), ("app.py", APP)], FILLER);
+    let package = with(
+        &[("pkg/impl.py", IMPL), ("pkg/__init__.py", INIT), ("app.py", APP)],
+        FILLER,
+    );
 
     let cases = [
         Case {

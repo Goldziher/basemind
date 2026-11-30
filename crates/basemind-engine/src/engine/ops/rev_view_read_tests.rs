@@ -170,7 +170,11 @@ fn the_working_view_still_reads_the_working_tree() {
     };
     assert_eq!(span.body, "    2 // MARKER_V2");
     assert_eq!(grep_lines(&ws, "MARKER_V2").0, vec![6]);
-    assert_eq!(grep_lines(&ws, "MARKER_V1").0, Vec::<u32>::new(), "the commit's text is not searched");
+    assert_eq!(
+        grep_lines(&ws, "MARKER_V1").0,
+        Vec::<u32>::new(),
+        "the commit's text is not searched"
+    );
 }
 
 #[test]

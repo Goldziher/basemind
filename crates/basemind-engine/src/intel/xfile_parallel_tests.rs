@@ -163,8 +163,12 @@ fn repository() -> Vec<Spec> {
         Spec::new("src/types.ts", "typescript").exporting("T", 12),
         Spec::new("src/side.ts", "typescript"),
         // A cycle of star re-exports, and an import of a name neither file defines.
-        Spec::new("src/loop1.ts", "typescript").forwarding(star("./loop2", 1)).hop(),
-        Spec::new("src/loop2.ts", "typescript").forwarding(star("./loop1", 1)).hop(),
+        Spec::new("src/loop1.ts", "typescript")
+            .forwarding(star("./loop2", 1))
+            .hop(),
+        Spec::new("src/loop2.ts", "typescript")
+            .forwarding(star("./loop1", 1))
+            .hop(),
         Spec::new("src/loop_user.ts", "typescript").importing(import("nothing", "./loop1", Some("nothing"), 11)),
         // Two files importing each other's exports.
         Spec::new("src/cyc_a.ts", "typescript")
@@ -298,7 +302,13 @@ fn world(salt: u64) -> World {
 fn rows_of(exec: Exec, salt: u64) -> Vec<ResolutionRow> {
     let world = world(salt);
     let index_db = world.store.index_db.as_ref().expect("index db");
-    assert!(stitch(world.store.root.as_path(), &world.store, index_db, &world.importers, exec));
+    assert!(stitch(
+        world.store.root.as_path(),
+        &world.store,
+        index_db,
+        &world.importers,
+        exec
+    ));
     index_db.resolution_rows().expect("rows")
 }
 
@@ -327,7 +337,10 @@ fn the_parallel_stitch_writes_the_rows_of_the_sequential_reference() {
     );
     assert!(rows_in(&reference, "import_targets") > 50);
     assert!(rows_in(&reference, "importers_by_probe") > 50);
-    assert!(reference == parallel, "the parallel stitch diverged from the sequential reference");
+    assert!(
+        reference == parallel,
+        "the parallel stitch diverged from the sequential reference"
+    );
 }
 
 #[test]
@@ -340,12 +353,24 @@ fn the_fixture_binds_what_each_resolution_path_should() {
             .count()
     };
     // Every binding stages the import and its two use sites.
-    assert!(defined("src/util.ts", 3) >= (12 + 2) * 3, "a relative import, `../util` and `./util.js`");
+    assert!(
+        defined("src/util.ts", 3) >= (12 + 2) * 3,
+        "a relative import, `../util` and `./util.js`"
+    );
     assert!(defined("src/dflt.ts", 9) >= 12 * 3, "a default import binds `default`");
-    assert!(defined("packages/ui/src/button.ts", 5) >= 12 * 3, "a workspace package through a star re-export");
-    assert!(defined("packages/ui/src/fmt.ts", 7) >= 12 * 3, "a named re-export renames");
+    assert!(
+        defined("packages/ui/src/button.ts", 5) >= 12 * 3,
+        "a workspace package through a star re-export"
+    );
+    assert!(
+        defined("packages/ui/src/fmt.ts", 7) >= 12 * 3,
+        "a named re-export renames"
+    );
     assert!(defined("lib/a3.ts", 13) >= 12 * 3, "a tsconfig alias and a barrel");
-    assert!(defined("pkg/core.py", 4) >= 6 * 3 * 2, "a Python package re-export and a direct import");
+    assert!(
+        defined("pkg/core.py", 4) >= 6 * 3 * 2,
+        "a Python package re-export and a direct import"
+    );
     assert_eq!(defined("src/types.ts", 12), 0, "a type-only import binds nothing");
 
     let probed = |rel: &str| {
@@ -388,11 +413,18 @@ fn a_probed_path_is_stated_once_per_pass_however_many_importers_resolve_it() {
 
     let (hit, probes) = resolve("src/m0.ts");
     let after_first = cache.fs_calls();
-    assert_eq!(hit.and_then(|rel| rel.as_str().map(str::to_string)), Some("src/util.ts".to_string()));
+    assert_eq!(
+        hit.and_then(|rel| rel.as_str().map(str::to_string)),
+        Some("src/util.ts".to_string())
+    );
     assert!(after_first > 0, "the first resolution must reach the file system");
 
     let (again_hit, again_probes) = resolve("src/m0.ts");
-    assert_eq!(cache.fs_calls(), after_first, "the same resolution again must not touch the file system");
+    assert_eq!(
+        cache.fs_calls(),
+        after_first,
+        "the same resolution again must not touch the file system"
+    );
     assert_eq!(again_probes, probes, "the memo must not change what is recorded");
     assert!(again_hit.is_some());
 
@@ -419,8 +451,14 @@ fn a_python_candidate_is_stated_once_per_pass() {
     for i in 0..3 {
         let mut probes = ProbeSet::default();
         let hit = resolver.resolve(tmp.path(), &format!("app/m{i}.py"), &request, &mut probes);
-        assert_eq!(hit.and_then(|rel| rel.as_str().map(str::to_string)), Some("pkg/core.py".to_string()));
-        assert!(probes.contains("pkg/core.py"), "a cached answer is still a recorded probe");
+        assert_eq!(
+            hit.and_then(|rel| rel.as_str().map(str::to_string)),
+            Some("pkg/core.py".to_string())
+        );
+        assert!(
+            probes.contains("pkg/core.py"),
+            "a cached answer is still a recorded probe"
+        );
         calls.push(cache.fs_calls());
     }
     assert!(calls[0] > 0);

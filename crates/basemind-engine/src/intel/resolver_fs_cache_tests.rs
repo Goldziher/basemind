@@ -74,12 +74,15 @@ fn a_full_memo_still_answers_but_keeps_nothing_more() {
     let memo: Memo<u32> = Memo::with_cap(true, 2);
     let calls = Cell::new(0);
     for name in ["/a", "/b", "/c"] {
-        memo.get_or_probe(Path::new(name), probe_counting(&calls, 1)).expect("probe");
+        memo.get_or_probe(Path::new(name), probe_counting(&calls, 1))
+            .expect("probe");
     }
     assert_eq!(memo.entries.load(Ordering::Relaxed), 2);
 
-    memo.get_or_probe(Path::new("/a"), || panic!("kept entry")).expect("kept");
-    memo.get_or_probe(Path::new("/c"), probe_counting(&calls, 1)).expect("not kept");
+    memo.get_or_probe(Path::new("/a"), || panic!("kept entry"))
+        .expect("kept");
+    memo.get_or_probe(Path::new("/c"), probe_counting(&calls, 1))
+        .expect("not kept");
     assert_eq!(calls.get(), 4, "the third path was never kept, so it is probed again");
 }
 
@@ -92,7 +95,10 @@ fn concurrent_workers_agree_and_probe_a_path_at_most_once_each() {
         let handles: Vec<_> = (0..WORKERS)
             .map(|_| scope.spawn(|| memo.get_or_probe(path, || Ok(42)).expect("probe")))
             .collect();
-        handles.into_iter().map(|handle| handle.join().expect("worker")).collect()
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("worker"))
+            .collect()
     });
 
     assert!(answers.iter().all(|answer| *answer == 42));
