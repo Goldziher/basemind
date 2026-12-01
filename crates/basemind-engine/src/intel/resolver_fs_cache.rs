@@ -67,12 +67,13 @@ impl SharedBytes {
     /// Take `bytes` from the allowance, or refuse (taking nothing) when that would pass the cap.
     fn try_take(&self, bytes: usize) -> bool {
         self.used
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(bytes).filter(|next| *next <= self.cap)
             })
             .is_ok()
     }
 
+    #[cfg(test)]
     fn give_back(&self, bytes: usize) {
         self.used.fetch_sub(bytes, Ordering::Relaxed);
     }
@@ -258,7 +259,7 @@ impl FsProbeCache {
     fn with_pool(enabled: bool, pool: &Arc<SharedBytes>) -> Self {
         Self {
             enabled,
-            listings: Memo::weighted(enabled, |listing| listing.heap_bytes()).pooled(pool),
+            listings: Memo::weighted(enabled, |listing: &Arc<DirListing>| listing.heap_bytes()).pooled(pool),
             #[cfg(feature = "code-intel-stack")]
             is_file: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
@@ -268,9 +269,9 @@ impl FsProbeCache {
             #[cfg(feature = "code-intel-js")]
             canonical: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            reads: Memo::weighted(enabled, |bytes| bytes.len()).pooled(pool),
+            reads: Memo::weighted(enabled, |bytes: &std::sync::Arc<[u8]>| bytes.len()).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            manifests: Memo::weighted(enabled, |manifest| manifest.parsed_bytes).pooled(pool),
+            manifests: Memo::weighted(enabled, |manifest: &Manifest| manifest.parsed_bytes).pooled(pool),
             #[cfg(feature = "code-intel-js")]
             workspace: std::sync::OnceLock::new(),
         }

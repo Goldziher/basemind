@@ -49,8 +49,7 @@ pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
     let bytes = limit_mb.saturating_mul(1 << 20) / FOOTPRINT_SHARE;
     usize::try_from(bytes)
         .unwrap_or(usize::MAX)
-        .max(MIN_BUDGET_BYTES)
-        .min(MAX_BUDGET_BYTES)
+        .clamp(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
 }
 
 /// Estimated admission weight of a file of `source_len` bytes.

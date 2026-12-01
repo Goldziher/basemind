@@ -350,10 +350,12 @@ fn memos_sharing_a_pool_stop_keeping_once_their_sum_passes_it() {
 
 #[test]
 fn a_cache_bounds_the_sum_of_its_memos_not_only_each_memo() {
-    assert!(
-        MAX_TOTAL_BYTES < 8 * MAX_BYTES,
-        "the pool must be tighter than the memos added up"
-    );
+    const {
+        assert!(
+            MAX_TOTAL_BYTES < 8 * MAX_BYTES,
+            "the pool must be tighter than the memos added up"
+        );
+    }
     let pool = SharedBytes::new(100);
     assert!(pool.try_take(60));
     assert!(!pool.try_take(41), "a refused take must take nothing");

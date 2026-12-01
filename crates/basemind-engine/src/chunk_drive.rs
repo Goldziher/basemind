@@ -364,7 +364,8 @@ where
 {
     std::thread::scope(|scope| {
         let process = &process;
-        let mut in_flight = std::collections::VecDeque::new();
+        let mut in_flight: std::collections::VecDeque<std::thread::ScopedJoinHandle<'_, Vec<R>>> =
+            std::collections::VecDeque::new();
         let mut start = 0usize;
         let mut overlap = false;
         let mut stopped = false;
