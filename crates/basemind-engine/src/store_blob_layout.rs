@@ -150,7 +150,9 @@ fn with_located_in<T>(
     match op(&placed) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let located = locate_in(layout, blobs_dir, hash_hex, suffix);
-            if located == placed { Err(error) } else { op(&located) }
+            // `locate_in` returns the path in place both when the blob was never there and when it was
+            // just moved there, so only the file's presence tells the two apart.
+            if located == placed && !placed.exists() { Err(error) } else { op(&located) }
         }
         result => result,
     }
