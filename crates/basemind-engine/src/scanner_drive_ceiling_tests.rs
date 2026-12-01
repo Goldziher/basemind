@@ -49,6 +49,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         scope: &scope,
         embed: EmbedMode::Deferred,
         cancel: &cancel,
+        warmer: None,
     };
     let pool = scanner_pool(config.resources.scan_threads).expect("pool");
     let gate = FootprintGate::with_sampler(100, move || Some(footprint_mb * MB))

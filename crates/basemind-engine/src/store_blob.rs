@@ -595,6 +595,91 @@ fn encode_single_map<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, StoreErr
     encode_single_blob(&bytes, SCHEMA_VER)
 }
 
+/// [`write_blob_bytes`] for the blob at `path`, latching a write failure on `index_db` and noting a
+/// written blob in `presence`.
+fn write_tracked(
+    index_db: Option<&crate::index::IndexDb>,
+    presence: &crate::store_blob_presence::BlobPresence,
+    path: PathBuf,
+    bytes: &[u8],
+) -> Result<(), StoreError> {
+    let noted = path.clone();
+    #[cfg(test)]
+    let written = if index_db.is_some_and(|db| db.fault.take_injected_blob_full()) {
+        Err(StoreError::Io {
+            path,
+            source: std::io::Error::from(std::io::ErrorKind::StorageFull),
+        })
+    } else {
+        write_blob_bytes(path, bytes)
+    };
+    #[cfg(not(test))]
+    let written = write_blob_bytes(path, bytes);
+    if let (Err(error), Some(db)) = (&written, index_db) {
+        db.record_write_error(error);
+    }
+    if written.is_ok() {
+        presence.note_written(&noted);
+    }
+    written
+}
+
+/// The resolution facts stored for `hash_hex` under `blobs_dir`, as [`Store::read_resolved_by_hex`].
+fn read_resolved_blob(
+    blobs_dir: &Path,
+    hash_hex: &str,
+) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
+    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, RREF_SUFFIX)? else {
+        return Ok(None);
+    };
+    let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
+    let refs: crate::intel::model::FileResolvedRefs = rmp_serde::from_slice(&decoded)?;
+    check_schema(refs.schema_ver)?;
+    if refs.resolve_epoch < crate::intel::model::RESOLVE_EPOCH {
+        return Ok(None);
+    }
+    Ok(Some(refs))
+}
+
+/// A detached, `Send` handle on the resolution blobs of one [`Store`]: what a thread that may not
+/// borrow the store (the scan's resolve warm-up) needs to read and write them. It reads and writes
+/// exactly what [`Store::read_resolved_by_hex`] and [`Store::write_resolved_hex`] do, including
+/// latching a failed write on the index handle.
+#[derive(Clone)]
+pub(crate) struct ResolvedBlobHandle {
+    blobs_dir: PathBuf,
+    presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
+    index_db: Option<crate::index::IndexDb>,
+}
+
+impl ResolvedBlobHandle {
+    /// See [`Store::read_resolved_by_hex`].
+    pub(crate) fn read(&self, hash_hex: &str) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
+        read_resolved_blob(&self.blobs_dir, hash_hex)
+    }
+
+    /// See [`Store::write_resolved_hex`].
+    pub(crate) fn write(&self, hash_hex: &str, refs: &crate::intel::model::FileResolvedRefs) -> Result<(), StoreError> {
+        write_tracked(
+            self.index_db.as_ref(),
+            &self.presence,
+            blob_path(&self.blobs_dir, hash_hex, RREF_SUFFIX),
+            &encode_single_map(refs)?,
+        )
+    }
+}
+
+impl Store {
+    /// A detached handle on this store's resolution blobs.
+    pub(crate) fn resolved_blob_handle(&self) -> ResolvedBlobHandle {
+        ResolvedBlobHandle {
+            blobs_dir: self.blobs_dir.clone(),
+            presence: self.blob_presence.clone(),
+            index_db: self.index_db.clone(),
+        }
+    }
+}
+
 /// The blob store's read/write surface: one accessor group per content-addressed tier, all keyed
 /// by the source file's content hash under [`Store::blobs_dir`].
 impl Store {
@@ -603,29 +688,7 @@ impl Store {
     /// persist its work, and must stop and read partial as it does when an index commit hits a full
     /// disk.
     fn write_blob(&self, path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
-        let noted = path.clone();
-        #[cfg(test)]
-        let written = if self
-            .index_db
-            .as_ref()
-            .is_some_and(|db| db.fault.take_injected_blob_full())
-        {
-            Err(StoreError::Io {
-                path,
-                source: std::io::Error::from(std::io::ErrorKind::StorageFull),
-            })
-        } else {
-            write_blob_bytes(path, bytes)
-        };
-        #[cfg(not(test))]
-        let written = write_blob_bytes(path, bytes);
-        if let (Err(error), Some(db)) = (&written, self.index_db.as_ref()) {
-            db.record_write_error(error);
-        }
-        if written.is_ok() {
-            self.blob_presence.note_written(&noted);
-        }
-        written
+        write_tracked(self.index_db.as_ref(), &self.blob_presence, path, bytes)
     }
 
     /// Run `op` on the blob `<hash_hex><suffix>`: its path in this binary's layout first, the other
@@ -825,16 +888,7 @@ impl Store {
         &self,
         hash_hex: &str,
     ) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, RREF_SUFFIX)? else {
-            return Ok(None);
-        };
-        let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
-        let refs: crate::intel::model::FileResolvedRefs = rmp_serde::from_slice(&decoded)?;
-        check_schema(refs.schema_ver)?;
-        if refs.resolve_epoch < crate::intel::model::RESOLVE_EPOCH {
-            return Ok(None);
-        }
-        Ok(Some(refs))
+        read_resolved_blob(&self.blobs_dir, hash_hex)
     }
 
     /// Path of a file's code-chunk sidecar (`<hash>.chunk.msgpack`) — the per-file chunk list +

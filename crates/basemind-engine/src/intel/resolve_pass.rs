@@ -420,22 +420,41 @@ fn compute_facts(
 fn resolve_one(store: &Store, file: &Prepared<'_>, precise: bool, tally: &Tally) -> Option<FileResolvedRefs> {
     let key = file.key(precise);
     let (refs, outcome) = resolve_cached(store, &key, || {
-        let bytes = std::fs::read(&file.abs).ok()?;
-        match contain_panic(|| crate::intel::resolve::resolve_file(file.lang, &file.abs, &bytes, precise)) {
-            Ok(computed) => Some(computed),
-            Err(reason) => {
-                tracing::warn!(
-                    path = file.snapshot.rel.as_str(),
-                    lang = file.lang,
-                    reason,
-                    "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
-                );
-                None
-            }
-        }
+        resolve_source(&file.abs, file.snapshot.rel.as_str(), file.lang, precise, None)
     });
     tally.record(outcome);
     refs
+}
+
+/// Read `abs` and run the resolvers over it: the engine boundary every cache miss goes through, in
+/// this pass and in the scan's resolve warm-up ([`crate::intel::resolve_stream`]).
+///
+/// `None` when the file cannot be read, when a resolver panics (logged; the file's navigation stays
+/// name-only), or when `expected_hash` is given and the bytes no longer hash to it: facts computed
+/// from other bytes must never be stored under that hash.
+pub(crate) fn resolve_source(
+    abs: &Path,
+    rel: &str,
+    lang: lang::LangId,
+    precise: bool,
+    expected_hash: Option<&str>,
+) -> Option<FileResolvedRefs> {
+    let bytes = std::fs::read(abs).ok()?;
+    if expected_hash.is_some_and(|expected| crate::hashing::hex(&crate::hashing::hash_bytes(&bytes)) != expected) {
+        return None;
+    }
+    match contain_panic(|| crate::intel::resolve::resolve_file(lang, abs, &bytes, precise)) {
+        Ok(computed) => Some(computed),
+        Err(reason) => {
+            tracing::warn!(
+                path = rel,
+                lang,
+                reason,
+                "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
+            );
+            None
+        }
+    }
 }
 
 /// Drain one chunk's computed facts into the `IndexWriter` SERIALLY, committing on

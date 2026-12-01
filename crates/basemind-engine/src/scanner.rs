@@ -541,6 +541,20 @@ pub fn scan_with_observer(
     let scope = derive_scope(root, &source);
     let mut report = ScanReport::default();
     let file_map_before = store.file_map_bytes_written();
+    // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
+    let warmer = if resolve_inputs.is_some() {
+        let scan_workers = scanner_pool(config.resources.scan_threads)?.current_num_threads();
+        crate::intel::resolve_stream::ResolveWarmer::start(
+            root,
+            store,
+            config.code_intel.precise_resolution,
+            config.resources.max_footprint_mb,
+            scan_workers,
+            cancel,
+        )
+    } else {
+        None
+    };
     let drive = ScanDrive {
         root,
         filters: &filters,
@@ -549,6 +563,7 @@ pub fn scan_with_observer(
         scope: &scope,
         embed,
         cancel,
+        warmer: warmer.as_ref(),
     };
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, true);
     let embed_reporter = begin_embed_reporter(root, store, config, &filters, &source, embed);
@@ -708,6 +723,17 @@ pub fn scan_with_observer(
 
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
+        if let Some(warmer) = warmer {
+            let warmed = warmer.finish();
+            debug!(
+                offered = warmed.offered,
+                warmed = warmed.warmed,
+                cached = warmed.cached,
+                skipped = warmed.skipped,
+                dropped = warmed.dropped,
+                "resolve warm-up finished"
+            );
+        }
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;

@@ -38,7 +38,7 @@ use crate::store::{FileEntry, Store};
 /// full scan of that repo was measured to complete under a 128 MiB stack, so 256 MiB carries a 2×
 /// margin. The stack is reserved lazily (VA only, not committed until touched), so this large ceiling
 /// costs nothing on the common shallow path.
-const SCANNER_STACK_SIZE: usize = 256 * 1024 * 1024;
+pub(crate) const SCANNER_STACK_SIZE: usize = 256 * 1024 * 1024;
 
 /// Source size at or above which a fresh extraction goes through the memory gate. Below it the
 /// transient is small enough that sampling the gate would cost more than it saves; above it a

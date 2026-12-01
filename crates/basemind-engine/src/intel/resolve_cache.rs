@@ -38,7 +38,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::intel::model::{FileResolvedRefs, RESOLVE_EPOCH};
 use crate::lang::LangId;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
+use crate::store_blob::ResolvedBlobHandle;
 
 /// The resolver version half of the cache key: bump [`RESOLVE_EPOCH`] when an engine change (oxc,
 /// the vendored `.tsg` rules, a `locals` query, the import/export queries) alters what an unchanged
@@ -98,9 +99,38 @@ impl<'a> CacheKey<'a> {
     }
 }
 
+/// Where cached facts live: the [`Store`] itself, or a [`ResolvedBlobHandle`] for a thread that may
+/// not borrow it. Both read and write the same blobs.
+pub(crate) trait ResolvedBlobs {
+    /// The facts stored under `hash_hex`, if any.
+    fn read_resolved(&self, hash_hex: &str) -> Result<Option<FileResolvedRefs>, StoreError>;
+    /// Store `refs` under `hash_hex`, replacing what is there.
+    fn write_resolved(&self, hash_hex: &str, refs: &FileResolvedRefs) -> Result<(), StoreError>;
+}
+
+impl ResolvedBlobs for Store {
+    fn read_resolved(&self, hash_hex: &str) -> Result<Option<FileResolvedRefs>, StoreError> {
+        self.read_resolved_by_hex(hash_hex)
+    }
+
+    fn write_resolved(&self, hash_hex: &str, refs: &FileResolvedRefs) -> Result<(), StoreError> {
+        self.write_resolved_hex(hash_hex, refs)
+    }
+}
+
+impl ResolvedBlobs for ResolvedBlobHandle {
+    fn read_resolved(&self, hash_hex: &str) -> Result<Option<FileResolvedRefs>, StoreError> {
+        self.read(hash_hex)
+    }
+
+    fn write_resolved(&self, hash_hex: &str, refs: &FileResolvedRefs) -> Result<(), StoreError> {
+        self.write(hash_hex, refs)
+    }
+}
+
 /// `key`'s cached facts, or `None` on any miss: no blob, a different key, or an unreadable blob.
-pub(crate) fn lookup(store: &Store, key: &CacheKey<'_>) -> Option<FileResolvedRefs> {
-    match store.read_resolved_by_hex(key.hash_hex) {
+pub(crate) fn lookup(blobs: &impl ResolvedBlobs, key: &CacheKey<'_>) -> Option<FileResolvedRefs> {
+    match blobs.read_resolved(key.hash_hex) {
         Ok(Some(refs)) if key.accepts(&refs) => Some(refs),
         Ok(_) => None,
         Err(error) => {
@@ -114,18 +144,18 @@ pub(crate) fn lookup(store: &Store, key: &CacheKey<'_>) -> Option<FileResolvedRe
 /// the key and stored. `compute` is the engine boundary (it reads the source and runs the
 /// resolver); it is not called on a hit. A failed store is logged and costs only a later recompute.
 pub(crate) fn resolve_cached(
-    store: &Store,
+    blobs: &impl ResolvedBlobs,
     key: &CacheKey<'_>,
     compute: impl FnOnce() -> Option<FileResolvedRefs>,
 ) -> (Option<FileResolvedRefs>, Outcome) {
-    if let Some(hit) = lookup(store, key) {
+    if let Some(hit) = lookup(blobs, key) {
         return (Some(hit), Outcome::Hit);
     }
     let Some(mut computed) = compute() else {
         return (None, Outcome::Miss);
     };
     key.stamp(&mut computed);
-    if let Err(error) = store.write_resolved_hex(key.hash_hex, &computed) {
+    if let Err(error) = blobs.write_resolved(key.hash_hex, &computed) {
         tracing::debug!(%error, "resolve cache: could not store the entry");
     }
     (Some(computed), Outcome::Miss)

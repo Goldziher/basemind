@@ -146,6 +146,7 @@ src/
 │   ├── model.rs            — FileResolvedRefs / ResolvedEdge / ImportEdge / ExportEdge
 │   ├── resolve.rs          — per-file dispatch: oxc → stack-graphs → locals fallback
 │   ├── resolve_pass.rs     — post-scan pass: caching, index staging, cross-file trigger
+│   ├── resolve_stream.rs   — resolves re-extracted files beside the extract phase, warming the per-file cache
 │   ├── resolver.rs         — per-language SpecifierResolver (JS/TS, Python, Java)
 │   ├── resolver_python_ty.rs — Python imports via ty's module resolver
 │   │                         (feature code-intel-python)
@@ -386,6 +387,10 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   content hash, language, `precise_resolution` switch, JS/TS dialect and resolver version all match
   (`intel::resolve_cache`), so an unchanged file skips re-analysis on the next scan, including a
   file that yields no facts (an empty blob). An unreadable blob is recomputed, never an error.
+  A working-tree scan fills this cache ahead of the pass: `intel::resolve_stream` resolves each
+  re-extracted file on a few extra threads while extraction is still running (the bytes are
+  re-hashed first, so only the extracted content is cached), and the pass, whose decision and
+  staging are unchanged, then finds those files cached.
 - **Cross-file resolution** links an importer's local binding to the definition it actually
   refers to in another file. `intel::xfile::stitch_cross_file_edges` runs once per scan: for
   each importer, it resolves the module specifier via a per-language

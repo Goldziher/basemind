@@ -46,6 +46,7 @@ use crate::backpressure::{AdmitOutcome, FootprintGate};
 use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
 use crate::config::Config;
 use crate::embed_progress::EmbedReporter;
+use crate::intel::resolve_stream::ResolveWarmer;
 use crate::scan_evidence::ScanBreadcrumb;
 use crate::scanner::{FileResult, FileStatus, ScanCancel, ScanError, ScanSource, ScanStats};
 use crate::scanner_file::{run_candidates, scanner_pool};
@@ -330,6 +331,9 @@ pub struct ScanDrive<'a> {
     pub(crate) scope: &'a str,
     pub(crate) embed: crate::scanner::EmbedMode,
     pub(crate) cancel: &'a ScanCancel,
+    /// Resolves each re-extracted file while the drive is still running, when the pass has a
+    /// resolve phase to feed (see [`crate::intel::resolve_stream`]).
+    pub(crate) warmer: Option<&'a ResolveWarmer>,
 }
 
 /// What the drive loop hands back: the deferred batch descriptors, plus the path sets the stale
@@ -354,6 +358,7 @@ struct DriveCtx<'a> {
     stats: &'a mut ScanStats,
     observer: &'a mut dyn ScanObserver,
     out: DriveOutcome,
+    warmer: Option<&'a ResolveWarmer>,
 }
 
 /// Drive `candidates` through the per-file pipeline in memory-bounded chunks.
@@ -418,6 +423,7 @@ where
         stats,
         observer,
         out: DriveOutcome::default(),
+        warmer: drive.warmer,
     };
     // Set by the cut closure, read after the drive: `ctx` is mutably borrowed while it runs. ~keep
     let ceiling_hit = Cell::new(false);
@@ -611,6 +617,9 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
             ctx.out.doc_seen.insert(o.path.clone());
         }
         if let Some(entry) = o.upsert.take() {
+            if let (Some(warmer), FileStatus::Updated { .. }) = (ctx.warmer, &o.status) {
+                warmer.offer(&o.path, &entry.hash_hex, &entry.language);
+            }
             ctx.store.upsert(&o.path, entry);
             if matches!(o.status, FileStatus::Unchanged) {
                 ctx.observer.on_restamp(&o.path);
