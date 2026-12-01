@@ -26,12 +26,16 @@
 //! - **The bytes are the extracted bytes.** The offered content hash is the one the extractor stored. The
 //!   worker reads the file and hashes it again; a file edited in between no longer matches and is left
 //!   to the pass, so facts of other bytes are never stored under that hash.
-//! - **Memory is bounded and counted.** The queue holds small descriptors and is bounded: when it is
-//!   full a file is not queued (the pass resolves it later). Each worker passes the process footprint
-//!   gate before a file, and skips the file, rather than waiting it out, when the process stays over
-//!   its ceiling; the stack-graph admission budget bounds the resolutions in flight across the warm-up
-//!   and the pass alike, and the drive governor sees the warm-up's memory in the same footprint it
-//!   samples. Results are dropped as soon as they are stored.
+//! - **Memory is bounded in source bytes.** Resolution memory follows source size, so every bound is
+//!   in bytes ([`WarmLimits`]): the queue holds a capped number of source bytes and a file that does
+//!   not fit is not queued (the pass resolves it later); a file over the size cap is never warmed,
+//!   because the pass resolves it alone with the whole stack-graph budget; and the files resolving at
+//!   once across the threads hold at most a capped number of source bytes. Each worker also passes the
+//!   process footprint gate before a file, and skips the file, rather than waiting it out, when the
+//!   process stays over its ceiling; the stack-graph admission budget bounds the resolutions in flight
+//!   across the warm-up and the pass alike, and the drive governor sees the warm-up's memory in the
+//!   same footprint it samples. Facts are written to the cache and dropped at once: the warm-up keeps
+//!   no copy.
 //! - **Cancellation and failure only lose work.** A cancelled scan, a closed queue or a failed blob
 //!   write leaves the file uncached, which is the state the pass starts from anyway.
 //! - **The warm-up is bounded in time.** [`ResolveWarmer::finish`] closes the queue and waits for what is
@@ -52,6 +56,7 @@ use crate::backpressure::{AdmitOutcome, FootprintGate};
 use crate::config::MaxFootprint;
 use crate::intel::resolve_cache::{CacheKey, Outcome, resolve_cached};
 use crate::intel::resolve_pass::resolve_source;
+use crate::intel::resolve_stream_budget::{InFlightBudget, QueuedBytes, WarmLimits};
 use crate::lang::LangId;
 use crate::scanner::ScanCancel;
 use crate::scanner_file::SCANNER_STACK_SIZE;
@@ -64,15 +69,17 @@ use crate::store_blob::ResolvedBlobHandle;
 /// idle.
 const WARM_WORKER_DIVISOR: usize = 3;
 
-/// Files that may wait in the queue. The descriptors are a path and a hash, so the bound is on count
-/// (a few MB at most), not on bytes; a file that does not fit is left to the pass.
-const WARM_QUEUE_CAPACITY: usize = 8192;
+/// Backstop on the descriptors the channel holds; the byte bound ([`WarmLimits::queue_bytes`]) is the
+/// one that binds, since a file takes at least a byte of it.
+const WARM_QUEUE_DESCRIPTORS: usize = 1 << 17;
 
 /// One file whose content was just extracted.
 struct Job {
     rel: String,
     hash_hex: String,
     lang: LangId,
+    /// Source bytes, as the extractor read them: what the queue and the in-flight bounds count.
+    size_bytes: u64,
 }
 
 /// Counters of one warm-up, shared by its threads.
@@ -83,7 +90,10 @@ struct Shared {
     offered: AtomicUsize,
     /// Not queued: the queue was full or already closed.
     dropped: AtomicUsize,
-    /// Left to the pass: over the footprint ceiling, or the file changed after extraction.
+    /// Source bytes waiting in the queue.
+    queued: QueuedBytes,
+    /// Left to the pass: over the footprint ceiling, over the size cap, or the file changed after
+    /// extraction.
     skipped: AtomicUsize,
     /// Resolved and stored by the warm-up.
     warmed: AtomicUsize,
@@ -106,6 +116,7 @@ pub(crate) struct ResolveWarmer {
     queue: Option<SyncSender<Job>>,
     workers: Vec<JoinHandle<()>>,
     shared: Arc<Shared>,
+    limits: WarmLimits,
 }
 
 /// Everything a warm-up thread needs, none of it borrowed from the store.
@@ -115,6 +126,7 @@ struct Worker {
     footprint: MaxFootprint,
     blobs: ResolvedBlobHandle,
     shared: Arc<Shared>,
+    in_flight: InFlightBudget,
     cancel: ScanCancel,
     parent: tracing::Span,
 }
@@ -137,12 +149,25 @@ impl ResolveWarmer {
         scan_workers: usize,
         cancel: &ScanCancel,
     ) -> Option<Self> {
+        Self::start_with(root, store, precise, footprint, scan_workers, cancel, WarmLimits::DEFAULT)
+    }
+
+    /// [`start`](Self::start) under explicit `limits`.
+    pub(crate) fn start_with(
+        root: &Path,
+        store: &Store,
+        precise: bool,
+        footprint: MaxFootprint,
+        scan_workers: usize,
+        cancel: &ScanCancel,
+        limits: WarmLimits,
+    ) -> Option<Self> {
         if !cfg!(any(feature = "code-intel-js", feature = "code-intel-stack")) || store.index_db.is_none() {
             return None;
         }
         #[cfg(feature = "code-intel-stack")]
         crate::intel::resolve::configure_stack_budget(FootprintGate::new(footprint).limit_mb());
-        let (queue, receiver) = sync_channel(WARM_QUEUE_CAPACITY);
+        let (queue, receiver) = sync_channel(WARM_QUEUE_DESCRIPTORS);
         let receiver = Arc::new(Mutex::new(receiver));
         let shared = Arc::new(Shared::default());
         let worker = Arc::new(Worker {
@@ -151,6 +176,7 @@ impl ResolveWarmer {
             footprint,
             blobs: store.resolved_blob_handle(),
             shared: shared.clone(),
+            in_flight: InFlightBudget::new(limits.in_flight_bytes),
             cancel: cancel.clone(),
             parent: tracing::Span::current(),
         });
@@ -164,12 +190,14 @@ impl ResolveWarmer {
             queue: Some(queue),
             workers,
             shared,
+            limits,
         })
     }
 
-    /// Offer a file the drive has just absorbed. Only a re-extracted file of a language with a
-    /// resolution engine is queued; a full queue drops the offer.
-    pub(crate) fn offer(&self, rel: &str, hash_hex: &str, language: &str) {
+    /// Offer a file of `size_bytes` the drive has just absorbed. Only a re-extracted file of a
+    /// language with a resolution engine is queued; a file over the size cap is left to the pass, and
+    /// one that would take the queue past its byte bound is dropped.
+    pub(crate) fn offer(&self, rel: &str, hash_hex: &str, language: &str, size_bytes: u64) {
         if !crate::intel::resolve::supports(language) {
             return;
         }
@@ -177,12 +205,22 @@ impl ResolveWarmer {
             return;
         };
         self.shared.offered.fetch_add(1, Ordering::Relaxed);
+        if size_bytes > self.limits.max_file_bytes {
+            self.shared.skipped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if !self.shared.queued.try_reserve(size_bytes, self.limits.queue_bytes) {
+            self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         let job = Job {
             rel: rel.to_string(),
             hash_hex: hash_hex.to_string(),
             lang,
+            size_bytes,
         };
         if queue.try_send(job).is_err() {
+            self.shared.queued.release(size_bytes);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -247,6 +285,7 @@ impl Worker {
             let Ok(job) = next else {
                 return;
             };
+            self.shared.queued.release(job.size_bytes);
             if self.shared.abandon.load(Ordering::Relaxed) || self.cancel.is_cancelled() {
                 continue;
             }
@@ -255,6 +294,7 @@ impl Worker {
                 continue;
             }
             let _lane = spans::scan_lane(LANE_RESOLVE_WARM).entered();
+            let _in_flight = self.in_flight.acquire(job.size_bytes);
             // A panic must not take the thread, and with it the rest of the queue, down. ~keep
             if contain_panic(|| self.warm(&job)).is_err() {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
@@ -274,10 +314,12 @@ impl Worker {
         let (facts, outcome) = resolve_cached(&self.blobs, &key, || {
             resolve_source(&abs, &job.rel, job.lang, self.precise, Some(&job.hash_hex))
         });
-        let counter = match (outcome, facts) {
+        let stored = facts.is_some();
+        drop(facts);
+        let counter = match (outcome, stored) {
             (Outcome::Hit, _) => &self.shared.cached,
-            (Outcome::Miss, Some(_)) => &self.shared.warmed,
-            (Outcome::Miss, None) => &self.shared.skipped,
+            (Outcome::Miss, true) => &self.shared.warmed,
+            (Outcome::Miss, false) => &self.shared.skipped,
         };
         counter.fetch_add(1, Ordering::Relaxed);
     }

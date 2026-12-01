@@ -733,6 +733,8 @@ pub fn scan_with_observer(
                 dropped = warmed.dropped,
                 "resolve warm-up finished"
             );
+            // The warm-up threads' heaps are abandoned as they end; free them before the pass allocates. ~keep
+            crate::allocator::release_unused_memory();
         }
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
@@ -889,9 +891,10 @@ fn advance(
 ) {
     span.enter(phase);
     peaks.sample_now();
-    if matches!(phase, PHASE_RESOLVE | PHASE_LANES) {
-        // Extract and resolve each free GBs of per-worker arenas; hand the pages back before the
-        // next phase allocates its own so the two never stack in one resident set.
+    if matches!(phase, PHASE_PURGE | PHASE_RESOLVE | PHASE_LANES) {
+        // Extract and resolve each free GBs of per-worker arenas (extract's include the warm-up
+        // threads'); hand the pages back before the next phase allocates its own so the two never
+        // stack in one resident set, and so the purge and flush do not idle on extract's high-water mark.
         crate::allocator::release_unused_memory();
     }
     peaks.enter(phase);

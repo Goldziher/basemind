@@ -65,6 +65,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         &mut CollectObserver::new(),
         governor,
         pool,
+        super::MAX_QUEUED_OP_BYTES,
     )
     .expect("drive");
     let mut seen: Vec<String> = outcome.seen.into_iter().collect();

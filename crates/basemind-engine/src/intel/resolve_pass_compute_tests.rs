@@ -169,7 +169,12 @@ fn a_pass_after_the_warm_up_resolves_nothing_and_matches_independent_resolution(
     )
     .expect("a warmer");
     for snapshot in &fx.files {
-        warmer.offer(&snapshot.rel, &snapshot.hash_hex, &snapshot.language);
+        warmer.offer(
+            &snapshot.rel,
+            &snapshot.hash_hex,
+            &snapshot.language,
+            snapshot.size_bytes,
+        );
     }
     warmer.finish();
     let tally = Tally::default();

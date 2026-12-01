@@ -34,7 +34,7 @@
 //! `.ai-rulez/context/scanner-pipeline.md`. [`drive_chunks_pipelined`] adds exactly one scoped
 //! thread and a rendezvous channel to overlap the serial `absorb` with the next chunk's `process`;
 //! [`drive_chunks_staged`] does the same for a caller whose final step on the results is not `Send`.
-//! [`drive_chunks_overlapped`], which the primary scan uses, also starts the next chunk before the
+//! [`drive_epoch`], which the primary scan uses, also starts the next chunk before the
 //! previous one has finished, so the tail of a chunk does not leave workers idle.
 
 /// Where to cut one chunk: a count bound and a weight bound, applied together.
@@ -289,9 +289,28 @@ pub(crate) struct ChunkPlan<P> {
     pub(crate) overlap: bool,
 }
 
-/// Most chunks processing at once in [`drive_chunks_overlapped`]: the one that is finishing and the
+/// Most chunks processing at once in [`drive_epoch`]: the one that is finishing and the
 /// one that fills the workers it leaves idle.
-const OVERLAP_DEPTH: usize = 2;
+pub(crate) const OVERLAP_DEPTH: usize = 2;
+
+/// What an absorb asks of an overlapped drive that is still launching chunks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flow {
+    /// Keep launching chunks.
+    Continue,
+    /// Launch no more chunks in this epoch: drain the ones in flight and return, so the caller holds
+    /// nothing borrowed by `process` and may change what it read.
+    Quiesce,
+}
+
+/// Where one epoch of an overlapped drive ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EpochEnd {
+    /// Items cut into chunks, every one of them absorbed.
+    pub(crate) consumed: usize,
+    /// `next_chunk` returned `None`: the drive is over, whatever items remain.
+    pub(crate) stopped: bool,
+}
 
 /// `drive_chunks_governed` without the chunk barrier: when a plan allows it, the next chunk
 /// starts on its own thread while the previous one is still running, so the workers that run out of
@@ -309,12 +328,35 @@ const OVERLAP_DEPTH: usize = 2;
 ///   drive did not already hold.
 /// - A panic in `process` is re-raised on the calling thread once the chunks in flight have
 ///   finished; a panic in `absorb` unwinds the calling thread the same way.
+#[cfg(test)]
 pub(crate) fn drive_chunks_overlapped<T, R, P>(
     items: &[T],
-    mut next_chunk: impl FnMut() -> Option<ChunkPlan<P>>,
+    next_chunk: impl FnMut() -> Option<ChunkPlan<P>>,
     process: impl Fn(&[T], P) -> Vec<R> + Sync,
     mut absorb: impl FnMut(Vec<R>),
 ) where
+    T: Sync,
+    R: Send,
+    P: Send,
+{
+    drive_epoch(items, next_chunk, process, |produced| {
+        absorb(produced);
+        Flow::Continue
+    });
+}
+
+/// `drive_chunks_overlapped` for a caller that must change what `process` reads between stretches
+/// of the drive: `absorb` answers [`Flow::Quiesce`] and the drive stops launching, absorbs every chunk
+/// still in flight and returns where it stood. Every thread `process` ran on has finished by then, so
+/// the caller owns what they borrowed again; it applies its changes and calls this on the items that
+/// remain.
+pub(crate) fn drive_epoch<T, R, P>(
+    items: &[T],
+    mut next_chunk: impl FnMut() -> Option<ChunkPlan<P>>,
+    process: impl Fn(&[T], P) -> Vec<R> + Sync,
+    mut absorb: impl FnMut(Vec<R>) -> Flow,
+) -> EpochEnd
+where
     T: Sync,
     R: Send,
     P: Send,
@@ -325,9 +367,10 @@ pub(crate) fn drive_chunks_overlapped<T, R, P>(
         let mut start = 0usize;
         let mut overlap = false;
         let mut stopped = false;
+        let mut quiescing = false;
         loop {
             let room = in_flight.len() < OVERLAP_DEPTH && (in_flight.is_empty() || overlap);
-            if room && !stopped && start < items.len() {
+            if room && !stopped && !quiescing && start < items.len() {
                 let Some(plan) = next_chunk() else {
                     stopped = true;
                     continue;
@@ -347,9 +390,14 @@ pub(crate) fn drive_chunks_overlapped<T, R, P>(
             let Some(handle) = in_flight.pop_front() else {
                 break;
             };
-            absorb(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+            let flow = absorb(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+            quiescing |= flow == Flow::Quiesce;
         }
-    });
+        EpochEnd {
+            consumed: start,
+            stopped,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -359,6 +407,9 @@ mod pipelined_tests;
 #[cfg(test)]
 #[path = "chunk_drive_overlapped_tests.rs"]
 mod overlapped_tests;
+#[cfg(test)]
+#[path = "chunk_drive_epoch_tests.rs"]
+mod epoch_tests;
 #[cfg(test)]
 #[path = "chunk_drive_staged_tests.rs"]
 mod staged_tests;

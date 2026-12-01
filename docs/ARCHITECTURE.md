@@ -391,6 +391,10 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   re-extracted file on a few extra threads while extraction is still running (the bytes are
   re-hashed first, so only the extracted content is cached), and the pass, whose decision and
   staging are unchanged, then finds those files cached.
+  The warm-up is bounded in source bytes (`intel::resolve_stream_budget::WarmLimits`): the queue,
+  the largest file it resolves (a bigger one is left to the pass) and the source resolving at once.
+  The drive that feeds it queues its file-map changes and applies them each time the queue reaches
+  `MAX_QUEUED_OP_BYTES`, after the chunks in flight have finished (`chunk_drive::drive_epoch`).
 - **Cross-file resolution** links an importer's local binding to the definition it actually
   refers to in another file. `intel::xfile::stitch_cross_file_edges` runs once per scan: for
   each importer, it resolves the module specifier via a per-language
