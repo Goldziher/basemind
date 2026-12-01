@@ -490,6 +490,9 @@ struct MemorySession {
 impl MemorySession {
     fn observe(&mut self, reading: &crate::sysres::MemoryReading) {
         self.peaks.observe(reading.used_bytes);
+        if let Some(peak) = crate::sysres::sample().peak_bytes {
+            self.peaks.observe_process_peak(peak);
+        }
         let spike = self.window.observe(reading.used_bytes);
         if spike || self.last_line.elapsed() >= MEMORY_LOG_EVERY {
             let peak = self.window.written();
