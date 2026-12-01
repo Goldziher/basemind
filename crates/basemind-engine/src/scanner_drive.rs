@@ -747,7 +747,7 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
         }
         if let Some(entry) = o.upsert.take() {
             if let (Some(warmer), FileStatus::Updated { .. }) = (ctx.warmer, &o.status) {
-                warmer.offer(&o.path, &entry.hash_hex, &entry.language);
+                warmer.offer(&o.path, &entry.hash_hex, &entry.language, entry.size_bytes);
             }
             ctx.queue(StoreOp::Upsert(o.path.clone(), entry));
             if matches!(o.status, FileStatus::Unchanged) {
