@@ -625,7 +625,7 @@ pub fn mtime_nanos(metadata: &std::fs::Metadata) -> i64 {
 
 /// How close to the clock a file's mtime may be before the filesystem's timestamp granularity can
 /// no longer tell a later edit from the content just read.
-const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
+pub(crate) const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
 
 /// The wall clock as nanoseconds since the Unix epoch, saturating like [`mtime_nanos`].
 pub(crate) fn now_nanos() -> i64 {
