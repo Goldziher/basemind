@@ -223,6 +223,10 @@ where
 /// - A panic in `stage`, `open` or `close` is re-raised on the calling thread once the drive
 ///   stops; a panic in `process` or `harvest` unwinds the calling thread after the stager has
 ///   drained.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the drive is parameterised by its seven closures and the items; a struct would only rename them"
+)]
 pub(crate) fn drive_chunks_staged<T, R, S, O>(
     items: &[T],
     mut next_cut: impl FnMut() -> Option<ChunkCut>,
@@ -352,6 +356,7 @@ pub(crate) fn drive_chunks_overlapped<T, R, P>(
 #[path = "chunk_drive_pipelined_tests.rs"]
 mod pipelined_tests;
 
+#[cfg(test)]
 #[path = "chunk_drive_overlapped_tests.rs"]
 mod overlapped_tests;
 #[cfg(test)]
