@@ -60,6 +60,7 @@ impl ChunkCut {
     /// Keep at least `min_items` items per chunk (capped by `max_items`): the weight bound does not
     /// cut a chunk shorter, so a chunk always has enough items to keep a worker pool busy until its
     /// last item.
+    #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", test))]
     pub(crate) const fn with_min_items(mut self, min_items: usize) -> Self {
         self.min_items = if min_items < self.max_items {
             min_items
@@ -160,6 +161,7 @@ pub(crate) fn drive_chunks_governed<C, T, R>(
 ///   absorbed and the one that finished processing (or is processing) behind it.
 /// - A panic in `absorb`, `open` or `close` is re-raised on the calling thread once the drive
 ///   stops; a panic in `process` unwinds the calling thread after the absorber has drained.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", test))]
 pub(crate) fn drive_chunks_pipelined<T, R, S, O>(
     items: &[T],
     mut next_cut: impl FnMut() -> Option<ChunkCut>,
