@@ -86,6 +86,10 @@ impl SharedBytes {
 /// Bookkeeping bytes a kept entry costs beyond its path and value.
 const ENTRY_OVERHEAD: usize = 64;
 
+/// How many times larger a parsed JSON tree is than the text it came from, as an upper estimate.
+#[cfg(feature = "code-intel-js")]
+const PARSED_JSON_FACTOR: usize = 8;
+
 /// Independent locks a memo spreads its paths over, so concurrent workers rarely contend.
 const SHARDS: usize = 16;
 
@@ -156,6 +160,26 @@ impl<V: Clone> Memo<V> {
         ENTRY_OVERHEAD + path.as_os_str().len() + value.as_ref().map_or(0, self.weigh)
     }
 
+    /// Keep `kept` for `path` unless the memo is full. The room is reserved on the shared counters
+    /// under the shard lock before the entry is inserted, so concurrent misses cannot together
+    /// exceed either cap.
+    fn admit(&self, shard: &RwLock<AHashMap<PathBuf, Option<V>>>, path: &Path, kept: Option<V>) {
+        let weight = self.entry_weight(path, &kept);
+        let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if shard.contains_key(path) {
+            return;
+        }
+        let held_entries = self.entries.fetch_add(1, Ordering::Relaxed);
+        let held_bytes = self.bytes.fetch_add(weight, Ordering::Relaxed);
+        let over_own_caps = held_entries >= self.cap || held_bytes.saturating_add(weight) > self.byte_cap;
+        if over_own_caps || self.pool.as_ref().is_some_and(|pool| !pool.try_take(weight)) {
+            self.entries.fetch_sub(1, Ordering::Relaxed);
+            self.bytes.fetch_sub(weight, Ordering::Relaxed);
+            return;
+        }
+        shard.insert(path.to_path_buf(), kept);
+    }
+
     /// The memoised answer for `path`, or `probe`'s, which is then kept.
     fn get_or_probe(&self, path: &Path, probe: impl FnOnce() -> io::Result<V>) -> io::Result<V> {
         if !self.enabled {
@@ -179,20 +203,7 @@ impl<V: Clone> Memo<V> {
             Err(_) => None,
         };
         if let Some(kept) = kept {
-            let weight = self.entry_weight(path, &kept);
-            if self.entries.load(Ordering::Relaxed) < self.cap
-                && self.bytes.load(Ordering::Relaxed).saturating_add(weight) <= self.byte_cap
-            {
-                if self.pool.as_ref().is_none_or(|pool| pool.try_take(weight)) {
-                    let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if shard.insert(path.to_path_buf(), kept).is_none() {
-                        self.entries.fetch_add(1, Ordering::Relaxed);
-                        self.bytes.fetch_add(weight, Ordering::Relaxed);
-                    } else if let Some(pool) = &self.pool {
-                        pool.give_back(weight);
-                    }
-                }
-            }
+            self.admit(shard, path, kept);
         }
         result
     }
@@ -229,6 +240,8 @@ pub(crate) struct FsProbeCache {
 struct Manifest {
     value: Option<Arc<serde_json::Value>>,
     hash: resolver_io::Hash,
+    /// The estimated bytes the parsed tree holds, for the memo's byte budget.
+    parsed_bytes: usize,
 }
 
 impl Default for FsProbeCache {
@@ -245,7 +258,7 @@ impl FsProbeCache {
     fn with_pool(enabled: bool, pool: &Arc<SharedBytes>) -> Self {
         Self {
             enabled,
-            listings: Memo::new(enabled).pooled(pool),
+            listings: Memo::weighted(enabled, |listing| listing.heap_bytes()).pooled(pool),
             #[cfg(feature = "code-intel-stack")]
             is_file: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
@@ -257,7 +270,7 @@ impl FsProbeCache {
             #[cfg(feature = "code-intel-js")]
             reads: Memo::weighted(enabled, |bytes| bytes.len()).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            manifests: Memo::new(enabled).pooled(pool),
+            manifests: Memo::weighted(enabled, |manifest| manifest.parsed_bytes).pooled(pool),
             #[cfg(feature = "code-intel-js")]
             workspace: std::sync::OnceLock::new(),
         }
@@ -386,6 +399,7 @@ impl FsProbeCache {
             Ok(Manifest {
                 value: serde_json::from_slice(&bytes).ok().map(Arc::new),
                 hash: resolver_io::digest(&bytes),
+                parsed_bytes: bytes.len().saturating_mul(PARSED_JSON_FACTOR),
             })
         });
         resolver_io::note_read_hash(

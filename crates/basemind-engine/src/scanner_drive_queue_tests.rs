@@ -111,7 +111,9 @@ fn driven_file_map(max_queued_op_bytes: usize) -> (BTreeMap<String, (String, u64
     init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
-    let candidates: Vec<String> = (0..FILES).map(|index| format!("dir{}/f{index}.rs", index % 7)).collect();
+    let candidates: Vec<String> = (0..FILES)
+        .map(|index| format!("dir{}/f{index}.rs", index % 7))
+        .collect();
     for (index, rel) in candidates.iter().enumerate() {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");

@@ -557,18 +557,25 @@ where
             &candidates[start..],
             || {
                 if !drive.cancel.is_cancelled() && governor.breaches_hard_ceiling() {
-                    tracing::error!("process footprint past the hard ceiling; cancelling the scan, which stays partial");
+                    tracing::error!(
+                        "process footprint past the hard ceiling; cancelling the scan, which stays partial"
+                    );
                     ceiling_hit.set(true);
                     drive.cancel.cancel();
                 }
-                if drive.cancel.is_cancelled() || index_db.as_ref().is_some_and(crate::index::IndexDb::has_fatal_fault) {
+                if drive.cancel.is_cancelled() || index_db.as_ref().is_some_and(crate::index::IndexDb::has_fatal_fault)
+                {
                     return None;
                 }
                 let plan = governor.admit();
                 let max_workers = chunk_max_workers(plan.workers, pool_threads, drive.embed, drive.config);
                 let overlap = max_workers == 0 || max_workers >= pool_threads;
                 Some(ChunkPlan {
-                    items: if overlap { overlapped_items(plan.items) } else { plan.items },
+                    items: if overlap {
+                        overlapped_items(plan.items)
+                    } else {
+                        plan.items
+                    },
                     params: max_workers,
                     overlap,
                 })
@@ -659,7 +666,7 @@ pub(crate) fn keeps_prior_entry(status: &FileStatus) -> bool {
 /// Drain one chunk's parallel-map results into the queued store changes, the stats, and the
 /// observer. The `Vec<FileResult>` dies with this call — that is the whole bound.
 fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
-    ctx.observer.on_batch(outcomes.len());
+    let live_results = outcomes.len();
     for mut o in outcomes {
         ctx.stats.scanned += 1;
         match &o.status {
@@ -795,6 +802,7 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
         }
         ctx.observer.on_file(FileResult::bare(o.path, o.status));
     }
+    ctx.observer.on_batch(live_results);
 }
 
 #[cfg(test)]

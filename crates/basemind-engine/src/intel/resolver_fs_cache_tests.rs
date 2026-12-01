@@ -52,7 +52,12 @@ fn a_path_beneath_a_regular_file_is_remembered_as_missing() {
         .get_or_probe(&beneath_file, probe)
         .expect_err("still beneath a file");
 
-    assert_eq!(first.kind(), io::ErrorKind::NotADirectory);
+    // Unix reports a non-directory component; Windows reports the path as not found.
+    assert!(
+        matches!(first.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::NotFound),
+        "unexpected error kind {:?}",
+        first.kind()
+    );
     assert_eq!(second.kind(), io::ErrorKind::NotFound);
     assert_eq!(memo.misses.load(Ordering::Relaxed), 1, "asked the file system once");
 }
@@ -325,14 +330,16 @@ fn memos_sharing_a_pool_stop_keeping_once_their_sum_passes_it() {
     let calls = Cell::new(0);
 
     for (memo, path) in [(&first, "/a"), (&second, "/b"), (&first, "/c"), (&second, "/d")] {
-        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1)).expect("probe");
+        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1))
+            .expect("probe");
     }
     assert_eq!(pool.used(), 3 * 66, "the fourth entry would pass the pool");
 
     // The three kept answers are served from memory, the refused one asks again.
     let before = calls.get();
     for (memo, path) in [(&first, "/a"), (&second, "/b"), (&first, "/c")] {
-        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1)).expect("kept");
+        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1))
+            .expect("kept");
     }
     assert_eq!(calls.get(), before, "kept entries must not probe again");
     second
@@ -343,11 +350,46 @@ fn memos_sharing_a_pool_stop_keeping_once_their_sum_passes_it() {
 
 #[test]
 fn a_cache_bounds_the_sum_of_its_memos_not_only_each_memo() {
-    assert!(MAX_TOTAL_BYTES < 8 * MAX_BYTES, "the pool must be tighter than the memos added up");
+    assert!(
+        MAX_TOTAL_BYTES < 8 * MAX_BYTES,
+        "the pool must be tighter than the memos added up"
+    );
     let pool = SharedBytes::new(100);
     assert!(pool.try_take(60));
     assert!(!pool.try_take(41), "a refused take must take nothing");
     assert_eq!(pool.used(), 60);
     pool.give_back(60);
     assert!(pool.try_take(100));
+}
+
+#[test]
+fn concurrent_misses_never_keep_more_than_the_byte_budget() {
+    let memo: Memo<Vec<u8>> = Memo::with_caps(true, MAX_ENTRIES, 1000, |value| value.len());
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let memo = &memo;
+            scope.spawn(move || {
+                for index in 0..50 {
+                    let path = std::path::PathBuf::from(format!("/repo/w{worker}/file{index}.json"));
+                    memo.get_or_probe(&path, || Ok(vec![0u8; 100])).expect("probe");
+                }
+            });
+        }
+    });
+
+    let kept = memo.bytes.load(Ordering::Relaxed);
+    assert!(kept <= 1000, "kept {kept} bytes over a 1000-byte budget");
+}
+
+#[test]
+fn a_listing_is_weighed_by_its_names() {
+    let memo: Memo<Arc<DirListing>> = Memo::weighted(true, |listing| listing.heap_bytes());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tmp.path().join("a.ts"), "").expect("write");
+
+    memo.get_or_probe(tmp.path(), || DirListing::read(tmp.path()).map(Arc::new))
+        .expect("probe");
+
+    let path_only = ENTRY_OVERHEAD + tmp.path().as_os_str().len();
+    assert!(memo.bytes.load(Ordering::Relaxed) > path_only);
 }

@@ -13,8 +13,10 @@
 //! reclaimable page cache subtracted, so mapped blobs and index files the scan touched are counted
 //! in the kernel's peak RSS but not in any footprint sample. The kernel's own high-water mark closes
 //! that gap: [`PhasePeaks::observe_process_peak`] charges each new high to the phase the scan was in
-//! when the sampler first saw it, so a phase's `peak_bytes` is never below the true process peak
-//! reached during it.
+//! when the sampler first saw it. A phase's `peak_bytes` is therefore the larger of its sampled
+//! footprints and the process highs first observed during it; a phase that stays below an earlier
+//! phase's process high reports its sampled footprint only, so the figure is not a phase-local RSS
+//! bound.
 //!
 //! Each phase also carries the wall time spent in it, so a slow scan names its slow phase the same
 //! way a large one names its large phase. A phase gets a row from its time alone, so a platform with
@@ -28,7 +30,8 @@ use std::time::Instant;
 pub struct PhasePeak {
     /// One of the `PHASE_*` names in [`crate::scan_evidence`].
     pub phase: &'static str,
-    /// Highest footprint sampled during the phase, in bytes; 0 when no reading was available.
+    /// Highest footprint sampled during the phase, or the process high first observed during it,
+    /// in bytes; 0 when no reading was available.
     pub peak_bytes: u64,
     /// Wall time spent in the phase so far, in milliseconds.
     pub millis: u64,

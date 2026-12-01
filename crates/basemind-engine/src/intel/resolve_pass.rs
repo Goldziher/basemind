@@ -343,6 +343,7 @@ fn resolve_in_chunks(
         harvest,
         |all_committed| all_committed,
     );
+    #[cfg(feature = "code-intel-stack")]
     crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
     tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");

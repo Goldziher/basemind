@@ -92,5 +92,8 @@ fn the_default_warms_files_up_to_256_kib_and_one_of_them_always_fits_in_flight()
 
     let budget = InFlightBudget::new(limits.in_flight_bytes);
     let slot = budget.acquire(limits.max_file_bytes);
-    assert_eq!(slot.weight, limits.max_file_bytes, "a max-size file is not clamped, it just fills the budget");
+    assert_eq!(
+        slot.weight, limits.max_file_bytes,
+        "a max-size file is not clamped, it just fills the budget"
+    );
 }

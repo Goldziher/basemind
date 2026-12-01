@@ -30,6 +30,19 @@ fn a_name_equal_under_case_folding_is_left_to_the_file_system() {
 }
 
 #[test]
+fn an_absent_name_in_a_directory_with_a_non_ascii_entry_is_left_to_the_file_system() {
+    let (_tmp, listing) = listing_of(&["\u{17f}.ts"], &[]);
+
+    assert_eq!(listing.lookup("s.ts"), Lookup::Unknown);
+}
+
+#[test]
+fn only_windows_treats_a_tilde_name_as_a_possible_short_alias() {
+    assert_eq!(may_be_short_alias("LONGFI~1.TS"), cfg!(windows));
+    assert!(!may_be_short_alias("longfile.ts"));
+}
+
+#[test]
 fn a_non_ascii_name_is_left_to_the_file_system() {
     let (_tmp, listing) = listing_of(&[], &[]);
 

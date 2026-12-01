@@ -97,10 +97,13 @@ the samply profile inside it.
    RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --features full,profiling --bin basemind
    ```
 
-2. Record the scan with the trace file on, under samply, in an isolated data home so the scan is
-   cold:
+2. Record the scan with the trace file on, under samply, in a fresh isolated data home so the scan
+   is cold. `BASEMIND_TRACE` names a file whose directory must exist, and a data home left by an
+   earlier run makes the first scan warm, so start from an empty directory each time and use it
+   for both commands:
 
    ```sh
+   rm -rf /tmp/prof && mkdir -p /tmp/prof
    export BASEMIND_DATA_HOME=/tmp/prof/data BASEMIND_COMMS_DIR=/tmp/prof/comms
    BASEMIND_TRACE=/tmp/prof/cold.trace.json \
      samply record --save-only -o /tmp/prof/cold.json.gz -- target/profiling/basemind scan --root <repo>
@@ -110,14 +113,15 @@ the samply profile inside it.
 
    The second run, in the same data home, is the warm no-change rescan.
 3. Load `cold.trace.json` in `https://ui.perfetto.dev`. The `scan_phase` spans give each phase's
-   start and duration; note the widest. The trace holds span names and times only, no paths.
+   start and duration; note the widest. The trace holds span names, times and span fields (the
+   workspace key, the view, the phase and lane names), but no file paths.
 4. Run `samply load /tmp/prof/cold.json.gz`, select the phase's time range on the timeline and open
    the inverted Call Tree. Phases that run on the worker pool show as many threads; select them
    all.
 
 A phase that is wide in the trace but thin in the profile was waiting (a lock, I/O, a join), not
-computing; look at the Thread State of the trace's worker tracks and at the system-time section
-below. A phase thin in the trace but heavy in `user` CPU is parallel work; compare its wall time to
+computing. The Chrome trace holds application spans only, not scheduler state, so it cannot say
+which; record a System Trace (see System time below) and read its Thread State. A phase thin in the trace but heavy in `user` CPU is parallel work; compare its wall time to
 its CPU seconds to see how many cores it kept busy.
 
 ### Symbolicating with atos
@@ -135,9 +139,11 @@ atos -o "$dwarf" -arch arm64 -l <load-address> <address> [<address> ...]
   `basemind` binary was mapped in the recorded process. In the Firefox Profiler, the library's
   start address is in the frame's tooltip; in the profile file, it is the `basemind` entry under
   `libs`. Pass the address as `0x...`.
-- The `.dSYM` must come from the same build as the recorded binary. Check with
-  `dwarfdump --uuid target/profiling/basemind` against `dwarfdump --uuid "$dwarf"`; the two UUIDs
-  must match. Rebuilding changes the UUID.
+- The `.dSYM` must come from the same build as the recorded binary. Run
+  `dwarfdump --uuid target/profiling/basemind` before recording and keep the UUID, then compare it
+  with `dwarfdump --uuid "$dwarf"`; the two must match. Comparing the current binary with the
+  current `.dSYM` proves nothing after a rebuild, which changes both. Copy the binary and its
+  `.dSYM` aside when profiles must stay symbolicatable.
 - `atos` prints `function (in basemind) (file.rs:line)`. A line attributed to a large function may
   belong to an inlined helper; the file and line name the actual source.
 - Use `-arch x86_64` on an Intel Mac. Many addresses at once are one call: pass them all, or read

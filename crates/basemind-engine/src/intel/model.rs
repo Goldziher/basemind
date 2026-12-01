@@ -36,7 +36,8 @@ pub use crate::extract::SCHEMA_VER;
 ///   [`ReexportEdge`]s, which the cross-file join follows through barrel files.
 /// - 4: the blob is stamped with the `precise` switch and the JS/TS dialect it was computed under,
 ///   and a file that yields no facts is recorded as an empty blob instead of no blob.
-pub const RESOLVE_EPOCH: u16 = 4;
+/// - 5: a Python module-level assignment (`NAME = ...`) is recorded as an export.
+pub const RESOLVE_EPOCH: u16 = 5;
 
 /// A resolved intra-file reference edge: a use identifier binds to a definition in the SAME file.
 /// Both endpoints are byte spans into the file. Cross-file edges are never stored here (see the

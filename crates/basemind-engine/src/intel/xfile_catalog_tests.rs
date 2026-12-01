@@ -29,7 +29,9 @@ fn a_name_exported_twice_resolves_to_its_last_export() {
 /// every name, including a duplicated one: a file's answer cannot depend on its export count.
 #[test]
 fn the_scan_answers_what_the_name_map_answers() {
-    let names: Vec<String> = (0..EXPORT_MAP_MIN_EXPORTS * 2).map(|at| format!("n{}", at % 90)).collect();
+    let names: Vec<String> = (0..EXPORT_MAP_MIN_EXPORTS * 2)
+        .map(|at| format!("n{}", at % 90))
+        .collect();
     let list = exports(&names.iter().map(String::as_str).collect::<Vec<_>>());
     let map: AHashMap<String, u32> = list.iter().map(|e| (e.name.clone(), e.name_start)).collect();
     for name in names.iter().map(String::as_str).chain(["missing"]) {

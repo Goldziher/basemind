@@ -10,6 +10,9 @@
 //! - a name that is absent but equal to an entry under ASCII case folding, since a case-insensitive
 //!   file system answers a `stat` of it;
 //! - a name that is not ASCII, which such a file system may also match after normalisation;
+//! - an absent ASCII name in a directory that holds a non-ASCII entry, since a Unicode-folding
+//!   file system can match them (`\u{17f}.ts` matches `s.ts`);
+//! - on Windows, a name with a `~`, which may be an 8.3 short alias of a listed entry;
 //! - a directory too large to be worth holding, or with a name that is not UTF-8.
 
 use std::fs;
@@ -21,6 +24,9 @@ use ahash::{AHashMap, AHashSet};
 /// Most entries a listing holds. A larger directory is [`Lookup::Unknown`] for every name: reading
 /// it to answer a handful of probes would cost more than the probes.
 pub(crate) const MAX_LISTED: usize = 4096;
+
+/// Bookkeeping bytes one stored name costs beyond its text.
+const LISTED_NAME_OVERHEAD: usize = 32;
 
 /// What a listing says about one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +54,8 @@ pub(crate) struct DirListing {
     entries: AHashMap<String, Kind>,
     /// The entry names under ASCII case folding.
     folded: AHashSet<String>,
+    /// Set when an entry name is not ASCII, so an absent ASCII name may still fold onto it.
+    has_non_ascii: bool,
     /// Set when the listing cannot be trusted to answer: too large, or a name that is not UTF-8.
     opaque: bool,
 }
@@ -70,6 +78,7 @@ impl DirListing {
                 Ok(kind) if kind.is_dir() => Kind::Dir,
                 _ => Kind::Other,
             };
+            listing.has_non_ascii |= !name.is_ascii();
             listing.folded.insert(name.to_ascii_lowercase());
             listing.entries.insert(name, kind);
             if listing.entries.len() > MAX_LISTED {
@@ -77,6 +86,15 @@ impl DirListing {
             }
         }
         Ok(listing)
+    }
+
+    /// The bytes the listing's names hold, for the memo's byte budget: each name is stored twice
+    /// (as listed and folded) with its bookkeeping.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.entries
+            .keys()
+            .map(|name| 2 * (name.len() + LISTED_NAME_OVERHEAD))
+            .sum()
     }
 
     fn too_large() -> Self {
@@ -96,9 +114,16 @@ impl DirListing {
             Some(Kind::Dir) => Lookup::Dir,
             Some(Kind::Other) => Lookup::Unknown,
             None if self.folded.contains(&name.to_ascii_lowercase()) => Lookup::Unknown,
+            None if self.has_non_ascii || may_be_short_alias(name) => Lookup::Unknown,
             None => Lookup::Absent,
         }
     }
+}
+
+/// Whether `name` may be a Windows 8.3 short alias (`LONGFI~1.TS`) the listing holds only by its
+/// long name.
+fn may_be_short_alias(name: &str) -> bool {
+    cfg!(windows) && name.contains('~')
 }
 
 #[cfg(test)]
