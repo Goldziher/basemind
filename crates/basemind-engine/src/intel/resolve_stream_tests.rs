@@ -235,3 +235,16 @@ fn queued_bytes_return_to_zero_once_the_queue_is_drained() {
 
     assert_eq!(shared.queued.get(), 0);
 }
+
+#[test]
+fn a_wait_that_outlasts_the_ceiling_abandons_the_rest_of_the_queue() {
+    let abandon = AtomicBool::new(false);
+    let under = FootprintGate::with_sampler(100, || Some(0));
+    let over = FootprintGate::with_sampler(100, || Some(u64::MAX))
+        .with_timing(std::time::Duration::from_millis(1), std::time::Duration::from_millis(5));
+
+    assert!(admitted(&under, &abandon));
+    assert!(!abandon.load(Ordering::Relaxed), "an admitted file abandons nothing");
+    assert!(!admitted(&over, &abandon));
+    assert!(abandon.load(Ordering::Relaxed), "the first timed-out wait stops the warm-up");
+}

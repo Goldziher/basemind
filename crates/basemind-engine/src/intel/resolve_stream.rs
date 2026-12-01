@@ -286,20 +286,29 @@ impl Worker {
                 return;
             };
             self.shared.queued.release(job.size_bytes);
-            if self.shared.abandon.load(Ordering::Relaxed) || self.cancel.is_cancelled() {
+            if self.abandoned() {
                 continue;
             }
-            if !admitted(&gate) {
+            if !admitted(&gate, &self.shared.abandon) {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             let _lane = spans::scan_lane(LANE_RESOLVE_WARM).entered();
             let _in_flight = self.in_flight.acquire(job.size_bytes);
+            // The wait for the in-flight budget can outlast a cancellation or an abandon.
+            if self.abandoned() {
+                continue;
+            }
             // A panic must not take the thread, and with it the rest of the queue, down. ~keep
             if contain_panic(|| self.warm(&job)).is_err() {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+
+    /// Whether the scan was cancelled or the queued work was abandoned.
+    fn abandoned(&self) -> bool {
+        self.shared.abandon.load(Ordering::Relaxed) || self.cancel.is_cancelled()
     }
 
     /// Resolve one file through the cache, as the pass would, and drop the result.
@@ -327,12 +336,18 @@ impl Worker {
 
 /// Whether the process is under its footprint ceiling for this file. The warm-up is optional work,
 /// so unlike the passes it never takes the gate's guaranteed-progress admission: a file that would
-/// only be admitted by waiting out the ceiling is left to the pass.
-fn admitted(gate: &FootprintGate) -> bool {
-    matches!(
+/// only be admitted by waiting out the ceiling is left to the pass. A wait that outlasts the
+/// ceiling sets `abandon`, so the rest of the queue is skipped at once instead of each job waiting
+/// out the ceiling in turn.
+fn admitted<S: Fn() -> Option<u64>>(gate: &FootprintGate<S>, abandon: &AtomicBool) -> bool {
+    let admitted = matches!(
         gate.admit(),
         AdmitOutcome::Disabled | AdmitOutcome::Unavailable | AdmitOutcome::Clear | AdmitOutcome::Throttled
-    )
+    );
+    if !admitted {
+        abandon.store(true, Ordering::Relaxed);
+    }
+    admitted
 }
 
 #[cfg(test)]
