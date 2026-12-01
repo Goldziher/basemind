@@ -45,6 +45,44 @@ pub(crate) const MAX_ENTRIES: usize = 1 << 20;
 /// by count, so a memo of whole files or of long paths cannot grow past it however many it holds.
 pub(crate) const MAX_BYTES: usize = 64 << 20;
 
+/// Bytes all the memos of one cache keep together. Each memo is bounded by [`MAX_BYTES`] alone, but
+/// a cache holds up to eight of them, so their sum must be bounded too: the memos of a large
+/// repository fill at the same time, and the sum is what the process holds.
+pub(crate) const MAX_TOTAL_BYTES: usize = 192 << 20;
+
+/// A byte allowance several memos draw from.
+pub(crate) struct SharedBytes {
+    used: AtomicUsize,
+    cap: usize,
+}
+
+impl SharedBytes {
+    pub(crate) fn new(cap: usize) -> Arc<Self> {
+        Arc::new(Self {
+            used: AtomicUsize::new(0),
+            cap,
+        })
+    }
+
+    /// Take `bytes` from the allowance, or refuse (taking nothing) when that would pass the cap.
+    fn try_take(&self, bytes: usize) -> bool {
+        self.used
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|next| *next <= self.cap)
+            })
+            .is_ok()
+    }
+
+    fn give_back(&self, bytes: usize) {
+        self.used.fetch_sub(bytes, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn used(&self) -> usize {
+        self.used.load(Ordering::Relaxed)
+    }
+}
+
 /// Bookkeeping bytes a kept entry costs beyond its path and value.
 const ENTRY_OVERHEAD: usize = 64;
 
@@ -70,6 +108,8 @@ struct Memo<V> {
     byte_cap: usize,
     /// Bytes a value holds beyond its inline size.
     weigh: fn(&V) -> usize,
+    /// The allowance this memo shares with its siblings, if it has one.
+    pool: Option<Arc<SharedBytes>>,
 }
 
 impl<V: Clone> Memo<V> {
@@ -96,7 +136,14 @@ impl<V: Clone> Memo<V> {
             misses: AtomicU64::new(0),
             enabled,
             cap,
+            pool: None,
         }
+    }
+
+    /// This memo, drawing its bytes from `pool` as well as from its own cap.
+    fn pooled(mut self, pool: &Arc<SharedBytes>) -> Self {
+        self.pool = Some(Arc::clone(pool));
+        self
     }
 
     fn shard(&self, path: &Path) -> &RwLock<AHashMap<PathBuf, Option<V>>> {
@@ -136,10 +183,14 @@ impl<V: Clone> Memo<V> {
             if self.entries.load(Ordering::Relaxed) < self.cap
                 && self.bytes.load(Ordering::Relaxed).saturating_add(weight) <= self.byte_cap
             {
-                let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if shard.insert(path.to_path_buf(), kept).is_none() {
-                    self.entries.fetch_add(1, Ordering::Relaxed);
-                    self.bytes.fetch_add(weight, Ordering::Relaxed);
+                if self.pool.as_ref().is_none_or(|pool| pool.try_take(weight)) {
+                    let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if shard.insert(path.to_path_buf(), kept).is_none() {
+                        self.entries.fetch_add(1, Ordering::Relaxed);
+                        self.bytes.fetch_add(weight, Ordering::Relaxed);
+                    } else if let Some(pool) = &self.pool {
+                        pool.give_back(weight);
+                    }
                 }
             }
         }
@@ -188,21 +239,25 @@ impl Default for FsProbeCache {
 
 impl FsProbeCache {
     fn with_enabled(enabled: bool) -> Self {
+        Self::with_pool(enabled, &SharedBytes::new(MAX_TOTAL_BYTES))
+    }
+
+    fn with_pool(enabled: bool, pool: &Arc<SharedBytes>) -> Self {
         Self {
             enabled,
-            listings: Memo::new(enabled),
+            listings: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-stack")]
-            is_file: Memo::new(enabled),
+            is_file: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            metadata: Memo::new(enabled),
+            metadata: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            symlink_metadata: Memo::new(enabled),
+            symlink_metadata: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            canonical: Memo::new(enabled),
+            canonical: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            reads: Memo::weighted(enabled, |bytes| bytes.len()),
+            reads: Memo::weighted(enabled, |bytes| bytes.len()).pooled(pool),
             #[cfg(feature = "code-intel-js")]
-            manifests: Memo::new(enabled),
+            manifests: Memo::new(enabled).pooled(pool),
             #[cfg(feature = "code-intel-js")]
             workspace: std::sync::OnceLock::new(),
         }

@@ -116,3 +116,11 @@ fn budget_derives_from_the_footprint_with_a_floor() {
     assert_eq!(weight_for(10), 10 * BYTES_PER_SOURCE_BYTE);
     assert_eq!(weight_for(usize::MAX), usize::MAX);
 }
+
+#[test]
+fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
+    assert_eq!(budget_for_footprint_mb(16 * 1024), MAX_BUDGET_BYTES);
+    assert_eq!(budget_for_footprint_mb(1 << 20), MAX_BUDGET_BYTES);
+    assert_eq!(budget_for_footprint_mb(u64::MAX), MAX_BUDGET_BYTES);
+    assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
+}

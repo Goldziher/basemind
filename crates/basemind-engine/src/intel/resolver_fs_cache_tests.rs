@@ -315,3 +315,39 @@ fn the_workspace_walk_is_shared_per_root() {
         &reference.workspace(tmp.path())
     ));
 }
+
+#[test]
+fn memos_sharing_a_pool_stop_keeping_once_their_sum_passes_it() {
+    // Each entry weighs ENTRY_OVERHEAD + the path's length (2) = 66 bytes; the pool holds three.
+    let pool = SharedBytes::new(200);
+    let first: Memo<u32> = Memo::new(true).pooled(&pool);
+    let second: Memo<u32> = Memo::new(true).pooled(&pool);
+    let calls = Cell::new(0);
+
+    for (memo, path) in [(&first, "/a"), (&second, "/b"), (&first, "/c"), (&second, "/d")] {
+        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1)).expect("probe");
+    }
+    assert_eq!(pool.used(), 3 * 66, "the fourth entry would pass the pool");
+
+    // The three kept answers are served from memory, the refused one asks again.
+    let before = calls.get();
+    for (memo, path) in [(&first, "/a"), (&second, "/b"), (&first, "/c")] {
+        memo.get_or_probe(Path::new(path), probe_counting(&calls, 1)).expect("kept");
+    }
+    assert_eq!(calls.get(), before, "kept entries must not probe again");
+    second
+        .get_or_probe(Path::new("/d"), probe_counting(&calls, 1))
+        .expect("refused entry still answers");
+    assert_eq!(calls.get(), before + 1, "a refused entry is probed every time");
+}
+
+#[test]
+fn a_cache_bounds_the_sum_of_its_memos_not_only_each_memo() {
+    assert!(MAX_TOTAL_BYTES < 8 * MAX_BYTES, "the pool must be tighter than the memos added up");
+    let pool = SharedBytes::new(100);
+    assert!(pool.try_take(60));
+    assert!(!pool.try_take(41), "a refused take must take nothing");
+    assert_eq!(pool.used(), 60);
+    pool.give_back(60);
+    assert!(pool.try_take(100));
+}

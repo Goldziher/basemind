@@ -25,6 +25,12 @@ pub(super) const DEFAULT_BUDGET_BYTES: usize = 2 << 30;
 /// ordinary files through side by side.
 const MIN_BUDGET_BYTES: usize = 256 << 20;
 
+/// Largest budget a footprint ceiling may yield. Admitted builds are live at once, so the budget
+/// is the stitching phase's memory ceiling whatever the machine has: a quarter of a large
+/// footprint would otherwise let the pass grow by that much. Ordinary files weigh tens of
+/// megabytes each, so the cap still admits more builds than the pool has workers.
+pub(super) const MAX_BUDGET_BYTES: usize = 4 << 30;
+
 /// Divisor applied to the footprint ceiling: stitching may hold a quarter of the process budget,
 /// leaving the rest to extraction, parsing and the index.
 const FOOTPRINT_SHARE: u64 = 4;
@@ -34,13 +40,17 @@ const FOOTPRINT_SHARE: u64 = 4;
 /// under that because the step, path and phase caps bound the pathological tail.
 pub(super) const BYTES_PER_SOURCE_BYTE: usize = 8 * 1024;
 
-/// The budget for a footprint ceiling of `limit_mb` MiB; `0` (no ceiling known) is the default.
+/// The budget for a footprint ceiling of `limit_mb` MiB, between [`MIN_BUDGET_BYTES`] and
+/// [`MAX_BUDGET_BYTES`]; `0` (no ceiling known) is the default.
 pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
     if limit_mb == 0 {
         return DEFAULT_BUDGET_BYTES;
     }
     let bytes = limit_mb.saturating_mul(1 << 20) / FOOTPRINT_SHARE;
-    usize::try_from(bytes).unwrap_or(usize::MAX).max(MIN_BUDGET_BYTES)
+    usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .max(MIN_BUDGET_BYTES)
+        .min(MAX_BUDGET_BYTES)
 }
 
 /// Estimated admission weight of a file of `source_len` bytes.

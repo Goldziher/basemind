@@ -162,6 +162,7 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
         drop(files);
         crate::allocator::release_unused_memory();
         let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
+        crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
         if staged
             && stitched
@@ -272,6 +273,9 @@ fn stitch_in_span(
     // The module-edge stitch needs only `modules`; the importers' facts (every import use site of
     // the repo) are freed before it runs instead of at the end of the pass.
     drop(importers);
+    // The join's catalogue, probe memos and per-worker resolvers died with it; hand their pages back
+    // before the module stitch builds its own caches on top of them.
+    crate::allocator::release_unused_memory();
     cross_file & module_resolver::stitch_module_edges(root, store, index_db, modules)
 }
 
@@ -531,15 +535,14 @@ fn harvest_cross_file_facts(
             continue;
         }
         let import_uses = import_bound_edges(&refs);
-        out.insert(
-            rel,
-            crate::intel::xfile::FileFacts {
-                imports: refs.imports,
-                exports: refs.exports,
-                reexports: refs.reexports,
-                import_uses,
-            },
-        );
+        let mut file_facts = crate::intel::xfile::FileFacts {
+            imports: refs.imports,
+            exports: refs.exports,
+            reexports: refs.reexports,
+            import_uses,
+        };
+        file_facts.shrink_to_fit();
+        out.insert(rel, file_facts);
     }
 }
 
