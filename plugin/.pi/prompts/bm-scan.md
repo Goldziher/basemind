@@ -7,7 +7,7 @@ description: Build or refresh the basemind index by running `basemind scan` via 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:6801198cb045bb89d01af03f6623c5f81788efd3a15123a0bc6893229f7ff9e9
-Source-Hash: blake3:b93984b38f973330717f6d6b823a77960ee85488e166430f5ee75b7f714c5d8c
+Source-Hash: blake3:11a23a6d3c751db118d1e1a4e792adeaeaee2df475d1cc56ff4f9c5596237a44
 Schema-Version: v1
 -->
 

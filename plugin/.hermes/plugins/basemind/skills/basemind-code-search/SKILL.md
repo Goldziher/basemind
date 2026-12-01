@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:7512f34c62fe2563fc6b7a4882fae23dfd64e19d9908fee5b970d74eed1a7c80
-Source-Hash: blake3:b93984b38f973330717f6d6b823a77960ee85488e166430f5ee75b7f714c5d8c
+Content-Hash: blake3:6689446a12fd35d47597d1da23aa2982b592c600e0eced8532d5a52bf4b1ae16
+Source-Hash: blake3:11a23a6d3c751db118d1e1a4e792adeaeaee2df475d1cc56ff4f9c5596237a44
 Schema-Version: v1
 -->
 
@@ -130,8 +130,9 @@ whose callee is the name, graded, so `total` stays a sound count of candidates.
 
 A call site is a use of the name, not only a call expression: TypeScript and TSX `new Widget()`, `new ns.Widget()`
 and `super(..)`, TSX component elements (`<Tile />`, `<ui.Tile />`; a lowercase element such as `<div>` is not
-one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, and Go generic calls
-(`Make[int](3)`). Other languages and constructs are matched as plain calls only.
+one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, Go generic calls
+(`Make[int](3)`), and TypeScript tagged templates (``tag`x${1}``, a call site for `tag`).
+Other languages and constructs are matched as plain calls only.
 
 Each call site carries `resolution`, one of:
 

@@ -79,7 +79,7 @@ def session_relative_hooks(root: Path) -> list[str]:
     for manifest in manifests:
         for entries in json.loads(manifest.read_text())["hooks"].values():
             for entry in entries:
-                for hook in entry["hooks"]:
+                for hook in entry.get("hooks", [entry]):
                     if LITERAL_ROOT_FALLBACK.search(hook.get("command", "")):
                         found.append(f"{manifest.relative_to(root).as_posix()}: {hook['command']}")
     return found
