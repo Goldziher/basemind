@@ -108,6 +108,9 @@ pub(crate) struct FsProbeCache {
     canonical: Memo<PathBuf>,
     #[cfg(feature = "code-intel-js")]
     reads: Memo<std::sync::Arc<[u8]>>,
+    /// The JS/TS workspace packages, found by one walk for every resolver of the stitch.
+    #[cfg(feature = "code-intel-js")]
+    workspace: std::sync::OnceLock<super::js_workspace::Workspace>,
 }
 
 impl Default for FsProbeCache {
@@ -129,6 +132,8 @@ impl FsProbeCache {
             canonical: Memo::new(enabled),
             #[cfg(feature = "code-intel-js")]
             reads: Memo::new(enabled),
+            #[cfg(feature = "code-intel-js")]
+            workspace: std::sync::OnceLock::new(),
         }
     }
 
@@ -166,6 +171,11 @@ impl FsProbeCache {
 
 #[cfg(feature = "code-intel-js")]
 impl FsProbeCache {
+    /// The workspace packages under `root`, walked once per cache however many resolvers ask.
+    pub(crate) fn workspace(&self, root: &Path) -> &super::js_workspace::Workspace {
+        self.workspace.get_or_init(|| super::js_workspace::Workspace::discover(root))
+    }
+
     /// `probe`'s `metadata` of `path`, asked once per pass.
     pub(crate) fn metadata(
         &self,

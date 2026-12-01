@@ -118,7 +118,7 @@ impl SpecifierResolver {
     pub(crate) fn for_language_cached(language: &str, fs: &Arc<FsProbeCache>) -> Option<Self> {
         match language {
             #[cfg(feature = "code-intel-js")]
-            "javascript" | "typescript" | "tsx" => Some(Self::Js(Box::new(js::JsResolver::new(Arc::clone(fs))))),
+            _ if Self::is_js(language) => Some(Self::Js(Box::new(js::JsResolver::new(Arc::clone(fs))))),
             #[cfg(feature = "code-intel-stack")]
             "python" => Some(Self::Python(python::PythonResolver::default().with_fs(Arc::clone(fs)))),
             #[cfg(feature = "code-intel-stack")]
@@ -144,6 +144,12 @@ impl SpecifierResolver {
             ));
         }
         Self::for_language_cached(language, fs)
+    }
+
+    /// Whether `language` is resolved by the JS/TS resolver.
+    #[cfg(feature = "code-intel-js")]
+    pub(crate) fn is_js(language: &str) -> bool {
+        matches!(language, "javascript" | "typescript" | "tsx")
     }
 
     /// Whether a resolver is compiled in for `language` — the capability check, with no resolver
@@ -351,7 +357,7 @@ pub(crate) mod js {
         FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
     };
 
-    use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST, Workspace};
+    use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST};
     use super::{FsProbeCache, ProbeSet, to_repo_relative};
     use crate::intel::model::ImportEdge;
     use crate::intel::resolver_io::{self, Coverage};
@@ -495,8 +501,8 @@ pub(crate) mod js {
         /// The canonical form of the repo root, computed on first use: oxc canonicalises some
         /// paths (a tsconfig's `extends` chain), and on a symlinked root those come back under it.
         canonical_root: OnceLock<Option<PathBuf>>,
-        /// The workspace packages, found on first use.
-        workspace: OnceLock<Workspace>,
+        /// The probe cache shared by the stitch; it also holds the workspace packages.
+        fs: Arc<FsProbeCache>,
     }
 
     impl JsResolver {
@@ -508,7 +514,7 @@ pub(crate) mod js {
             let ext_alias = |from: &str, to: &[&str]| (from.to_string(), to.iter().map(|s| (*s).to_string()).collect());
             let log = ProbeLog::default();
             let inner = ResolverGeneric::new_with_file_system(
-                RecordingFs::with_log(log.clone(), cache),
+                RecordingFs::with_log(log.clone(), Arc::clone(&cache)),
                 ResolveOptions {
                     extensions: RESOLVE_EXTENSIONS.iter().map(|e| (*e).to_string()).collect(),
                     extension_alias: vec![
@@ -531,7 +537,7 @@ pub(crate) mod js {
                 inner,
                 log,
                 canonical_root: OnceLock::new(),
-                workspace: OnceLock::new(),
+                fs: cache,
             }
         }
 
@@ -582,7 +588,7 @@ pub(crate) mod js {
             if specifier.starts_with(['.', '/']) {
                 return None;
             }
-            let workspace = self.workspace.get_or_init(|| Workspace::discover(root));
+            let workspace = self.fs.workspace(root);
             let (dir, subpath) = workspace.locate(specifier)?;
             for config in [PNPM_WORKSPACE, ROOT_MANIFEST] {
                 probes.insert_rel(&RelPath::from(config));
