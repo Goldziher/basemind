@@ -862,6 +862,12 @@ fn advance(
     candidates: Option<usize>,
 ) {
     span.enter(phase);
+    peaks.sample_now();
+    if matches!(phase, PHASE_RESOLVE | PHASE_LANES) {
+        // Extract and resolve each free GBs of per-worker arenas; hand the pages back before the
+        // next phase allocates its own so the two never stack in one resident set.
+        crate::allocator::release_unused_memory();
+    }
     peaks.enter(phase);
     if let Some(crumb) = breadcrumb.as_mut() {
         crumb.advance(phase, candidates);

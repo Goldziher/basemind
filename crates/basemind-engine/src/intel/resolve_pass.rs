@@ -151,7 +151,12 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut cross_file);
         });
-        let stitched = stitch_in_span(root, store, index_db, &cross_file, &modules);
+        // The chunk phase's freed arenas and the per-file snapshots are dead weight under the
+        // stitch's catalogue, which holds every importer's facts at once: hand the pages back first.
+        drop(files);
+        crate::allocator::release_unused_memory();
+        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
+        crate::allocator::release_unused_memory();
         if staged
             && stitched
             && let Err(error) = index_db.set_import_probes_complete(true)
@@ -242,7 +247,7 @@ pub(crate) fn resolve_with_probe_view(
         module_resolver::harvest_module_importers(&facts, &mut modules);
         harvest_cross_file_facts(facts, &mut importers);
     });
-    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, &importers, &modules);
+    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules);
     (complete, affected)
 }
 
@@ -253,12 +258,15 @@ fn stitch_in_span(
     root: &Path,
     store: &Store,
     index_db: &IndexDb,
-    importers: &ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
+    importers: ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
     modules: &[String],
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
-    crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, importers)
-        & module_resolver::stitch_module_edges(root, store, index_db, modules)
+    let cross_file = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers);
+    // The module-edge stitch needs only `modules`; the importers' facts (every import use site of
+    // the repo) are freed before it runs instead of at the end of the pass.
+    drop(importers);
+    cross_file & module_resolver::stitch_module_edges(root, store, index_db, modules)
 }
 
 /// Snapshots of the indexed files among `rels`.
