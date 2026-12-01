@@ -162,6 +162,12 @@ pub(crate) fn skips_stackgraph(src: &str) -> bool {
     longest > MINIFIED_LINE_BYTES || src.len() / lines > MINIFIED_AVG_LINE_BYTES
 }
 
+/// Release the stack-graph arenas every worker of the current rayon pool keeps between files.
+/// Called when a resolve pass ends so the arenas do not stay pinned until the next pass.
+pub(crate) fn release_worker_scratch() {
+    scratch::discard_kept_on_all_workers();
+}
+
 /// Set the admission budget from the resolved footprint ceiling in MiB (`0` keeps the default).
 /// The resolve pass calls this once before it fans out.
 pub fn configure_admission_budget(footprint_limit_mb: u64) {

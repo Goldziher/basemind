@@ -137,3 +137,28 @@ fn is_file_matches_path_is_file_and_is_probed_once() {
 
     assert_eq!(cache.fs_calls(), 3, "one probe per distinct path");
 }
+
+#[test]
+fn a_memo_stops_keeping_values_once_its_byte_budget_is_spent() {
+    let memo: Memo<Vec<u8>> = Memo::with_caps(true, MAX_ENTRIES, 1000, |value| value.len());
+    for index in 0..50 {
+        let path = std::path::PathBuf::from(format!("/repo/file{index}.json"));
+        memo.get_or_probe(&path, || Ok(vec![0u8; 100])).expect("probe");
+    }
+
+    let kept = memo.bytes.load(Ordering::Relaxed);
+    assert!(kept <= 1000, "kept {kept} bytes over a 1000-byte budget");
+    assert!(memo.entries.load(Ordering::Relaxed) < 50, "later files are answered, not kept");
+}
+
+#[test]
+fn a_value_larger_than_the_whole_budget_is_answered_but_never_kept() {
+    let memo: Memo<Vec<u8>> = Memo::with_caps(true, MAX_ENTRIES, 1000, |value| value.len());
+    let path = Path::new("/repo/huge.json");
+
+    let answer = memo.get_or_probe(path, || Ok(vec![1u8; 5000])).expect("probe");
+
+    assert_eq!(answer.len(), 5000);
+    assert_eq!(memo.entries.load(Ordering::Relaxed), 0);
+    assert_eq!(memo.bytes.load(Ordering::Relaxed), 0);
+}
