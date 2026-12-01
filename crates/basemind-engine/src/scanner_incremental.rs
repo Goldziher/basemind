@@ -216,6 +216,7 @@ fn scan_paths_inner(
         scope: &scope,
         embed,
         cancel,
+        warmer: None,
     };
     let DriveOutcome {
         doc_batches,

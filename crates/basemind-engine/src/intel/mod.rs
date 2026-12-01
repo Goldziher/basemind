@@ -41,6 +41,8 @@ pub(crate) mod resolve_pass;
 pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
+/// Resolves files beside the extract phase, warming the per-file cache the resolve pass reads.
+pub(crate) mod resolve_stream;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.

@@ -134,3 +134,51 @@ fn files_with_an_unknown_language_are_dropped_and_the_rest_keep_their_order() {
     let rels: Vec<&str> = actual.iter().map(|(rel, _)| rel.as_str()).collect();
     assert_eq!(rels, vec!["a.py", "b.py"]);
 }
+
+/// What the scan's extract phase would have recorded for each file: its real content hash.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+fn with_content_hashes(mut fx: Fixture) -> Fixture {
+    for snapshot in &mut fx.files {
+        let bytes = std::fs::read(fx.root.join(&snapshot.rel)).expect("read source");
+        snapshot.hash_hex = crate::hashing::hex(&crate::hashing::hash_bytes(&bytes));
+    }
+    fx
+}
+
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[test]
+fn a_pass_after_the_warm_up_resolves_nothing_and_matches_independent_resolution() {
+    let twin = "def twin(q):\n    r = q\n    return r  # compute-tests-warm-twin\n";
+    let big = format!("{BIG}# compute-tests-warm-big\n");
+    let small = format!("{SMALL}# compute-tests-warm-small\n");
+    let fx = with_content_hashes(fixture(&[
+        ("small.py", small.as_str()),
+        ("twin_a.py", twin),
+        ("big.py", big.as_str()),
+        ("twin_b.py", twin),
+    ]));
+    let expected = independent(&fx, true);
+
+    let warmer = crate::intel::resolve_stream::ResolveWarmer::start(
+        &fx.root,
+        &fx.store,
+        true,
+        MaxFootprint::Keyword(crate::config::FootprintKeyword::Off),
+        3,
+        &crate::scanner::ScanCancel::new(),
+    )
+    .expect("a warmer");
+    for snapshot in &fx.files {
+        warmer.offer(&snapshot.rel, &snapshot.hash_hex, &snapshot.language);
+    }
+    warmer.finish();
+    let tally = Tally::default();
+    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &tally);
+
+    assert_eq!(actual, expected);
+    assert_eq!(
+        tally.counts(),
+        (4, 0),
+        "every file of the pass is served from the warmed cache"
+    );
+}
