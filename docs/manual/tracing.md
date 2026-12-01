@@ -104,7 +104,7 @@ A trace context is a W3C `traceparent` string; this build carries it opaquely an
 
 The resolve pass also logs one `debug` event, `resolve pass: per-file cache`, with `files`, `hits` and
 `misses`: the files it covered, those served from the persisted per-file resolution cache and those
-the engines recomputed. It carries no path. Per-file resolution stays event-only.
+the engines recomputed. Files with identical content, language and JS/TS dialect inside one chunk resolve once and the twins count as hits. It carries no path. Per-file resolution stays event-only.
 
 A working-tree scan logs one more `debug` event before the pass, `resolve pass: mode`, naming how the
 phase runs. `mode = skipped` means nothing indexed changed under the state the last completed pass
