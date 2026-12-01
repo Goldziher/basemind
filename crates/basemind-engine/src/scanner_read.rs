@@ -5,18 +5,18 @@
 //! count (100k files on a large monorepo). The read used to spend an `lstat` to refuse a symlink
 //! and two `realpath` walks (one per path component each) to prove the file stayed under the
 //! root, before the `open` and `fstat` that do the work. This module folds the symlink refusal into
-//! the `open` (`O_NOFOLLOW`) and canonicalizes the parent directory and the root at most once per
-//! directory and per [`CACHE_TTL`] instead of once per file.
+//! the `open` (`O_NOFOLLOW`) and canonicalizes the root at most once per [`CACHE_TTL`]. The parent
+//! directory is canonicalized on every read: a decision made for an earlier file must not vouch
+//! for a directory that was swapped for a symlink since.
 
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a canonicalized directory is trusted. A scan walks a directory's files back to back, so
-/// a second of reuse removes the per-file `realpath` while a directory swapped for a symlink is
-/// noticed on the next read after the window; the open-then-check order already tolerates a swap
-/// inside it, as the per-file check always did.
+/// How long the canonicalized root is trusted. A root swapped for a link elsewhere cannot admit a
+/// file: the freshly canonicalized parent then no longer starts with the cached root, so the
+/// window never widens what a read may reach.
 const CACHE_TTL: Duration = Duration::from_secs(1);
 
 /// Open `abs` for reading without ever blocking on it.
@@ -60,9 +60,8 @@ pub(crate) fn is_symlink_refusal(error: &io::Error) -> bool {
 /// Whether `abs`, a file already known not to be a symlink, lies under the real path of `root`.
 ///
 /// The file is not a link, so its real path is its parent's real path plus its own name: only the
-/// parent directory is canonicalized, and it is cached per thread (scan workers walk directories
-/// in order, so consecutive files share it). A path with no file name, or one that fails to
-/// canonicalize, is outside.
+/// parent directory is canonicalized, on every call, against the root's real path, which is cached
+/// per thread. A path with no file name, or one that fails to canonicalize, is outside.
 pub(crate) fn is_inside_root(root: &Path, abs: &Path) -> bool {
     thread_local! {
         static CACHE: std::cell::RefCell<ConfineCache> = std::cell::RefCell::new(ConfineCache::default());
@@ -73,7 +72,6 @@ pub(crate) fn is_inside_root(root: &Path, abs: &Path) -> bool {
 #[derive(Default)]
 struct ConfineCache {
     root: Option<(PathBuf, PathBuf)>,
-    parent: Option<(PathBuf, PathBuf)>,
     stamped: Option<Instant>,
     canonicalized: u64,
 }
@@ -91,13 +89,15 @@ impl ConfineCache {
             .is_none_or(|at| now.saturating_duration_since(at) >= CACHE_TTL)
         {
             self.root = None;
-            self.parent = None;
             self.stamped = Some(now);
         }
         let Some(real_root) = Self::resolve(&mut self.canonicalized, &mut self.root, root) else {
             return false;
         };
-        Self::resolve(&mut self.canonicalized, &mut self.parent, parent).is_some_and(|real| real.starts_with(real_root))
+        self.canonicalized += 1;
+        parent
+            .canonicalize()
+            .is_ok_and(|real_parent| real_parent.starts_with(real_root))
     }
 
     /// The real path of `path`, from `slot` when it was resolved for the same `path`.

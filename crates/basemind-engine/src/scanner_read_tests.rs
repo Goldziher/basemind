@@ -13,24 +13,24 @@ fn repo_with(files: &[&str]) -> tempfile::TempDir {
 }
 
 #[test]
-fn siblings_in_one_directory_canonicalize_the_root_and_the_directory_once() {
+fn siblings_in_one_directory_canonicalize_the_root_once_and_the_directory_per_read() {
     let repo = repo_with(&["a/one.rs", "a/two.rs", "a/three.rs"]);
     let mut cache = ConfineCache::default();
     let now = Instant::now();
     for name in ["one.rs", "two.rs", "three.rs"] {
         assert!(cache.is_inside(repo.path(), &repo.path().join("a").join(name), now));
     }
-    assert_eq!(cache.canonicalized, 2, "root once, directory once");
+    assert_eq!(cache.canonicalized, 4, "root once, directory per read");
 }
 
 #[test]
-fn a_new_directory_canonicalizes_again_but_the_root_does_not() {
+fn each_read_canonicalizes_its_directory_but_not_the_root_again() {
     let repo = repo_with(&["a/one.rs", "b/two.rs"]);
     let mut cache = ConfineCache::default();
     let now = Instant::now();
     assert!(cache.is_inside(repo.path(), &repo.path().join("a/one.rs"), now));
     assert!(cache.is_inside(repo.path(), &repo.path().join("b/two.rs"), now));
-    assert_eq!(cache.canonicalized, 3);
+    assert_eq!(cache.canonicalized, 3, "root once, two directories");
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn an_expired_entry_is_resolved_again() {
     let abs = repo.path().join("a/one.rs");
     assert!(cache.is_inside(repo.path(), &abs, start));
     assert!(cache.is_inside(repo.path(), &abs, start + CACHE_TTL + Duration::from_millis(1)));
-    assert_eq!(cache.canonicalized, 4);
+    assert_eq!(cache.canonicalized, 4, "root twice, directory twice");
 }
 
 #[test]
@@ -60,6 +60,21 @@ fn a_sibling_directory_sharing_the_root_prefix_is_outside() {
     let root = repo.path().join("app");
     assert!(is_inside_root(&root, &root.join("one.rs")));
     assert!(!is_inside_root(&root, &repo.path().join("app-other/two.rs")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_swapped_for_a_link_between_reads_is_outside_within_the_ttl() {
+    let outside = repo_with(&["b.rs"]);
+    let repo = repo_with(&["pkg/a.rs"]);
+    let mut cache = ConfineCache::default();
+    let now = Instant::now();
+    assert!(cache.is_inside(repo.path(), &repo.path().join("pkg/a.rs"), now));
+
+    std::fs::remove_dir_all(repo.path().join("pkg")).expect("remove");
+    std::os::unix::fs::symlink(outside.path(), repo.path().join("pkg")).expect("symlink");
+
+    assert!(!cache.is_inside(repo.path(), &repo.path().join("pkg/b.rs"), now));
 }
 
 #[cfg(unix)]
