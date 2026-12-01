@@ -126,6 +126,36 @@ fn locate_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str) -> 
     }
 }
 
+/// Run `op` on the blob `<hash_hex><suffix>`, opening its path in this binary's layout first so a
+/// blob in place costs the one syscall of `op` and no probe. Only when that fails with `NotFound`
+/// does [`locate_blob`] look for (and move into place) a blob of the other layout, and `op` runs a
+/// second time on the path it returns. A blob in neither layout yields the original `NotFound`.
+pub(crate) fn with_located<T>(
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    op: impl FnMut(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    with_located_in(current_layout(), blobs_dir, hash_hex, suffix, op)
+}
+
+fn with_located_in<T>(
+    layout: Layout,
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    mut op: impl FnMut(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let placed = layout.path(blobs_dir, hash_hex, suffix);
+    match op(&placed) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let located = locate_in(layout, blobs_dir, hash_hex, suffix);
+            if located == placed { Err(error) } else { op(&located) }
+        }
+        result => result,
+    }
+}
+
 /// Whether `path`, a blob file of the namespace `blobs_dir` named `<hash_hex><suffix>`, is a twin
 /// outside this binary's layout of a blob that is in place: a release of the other layout wrote it
 /// again after it was moved. The copy in place is the one every reader of this release finds first,

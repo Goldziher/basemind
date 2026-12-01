@@ -121,6 +121,73 @@ fn locate_of_an_absent_blob_is_the_path_in_place_and_creates_nothing() {
     }
 }
 
+/// Opens `path` the way a reader does, counting how often it was asked.
+fn read_counting(path: &Path, calls: &mut usize) -> std::io::Result<Vec<u8>> {
+    *calls += 1;
+    std::fs::read(path)
+}
+
+#[test]
+fn with_located_reads_a_blob_in_place_with_one_call() {
+    for layout in LAYOUTS {
+        let tmp = tempfile::tempdir().unwrap();
+        let placed = layout.path(tmp.path(), HASH, FM);
+        touch(&placed);
+        let mut calls = 0;
+
+        let bytes = with_located_in(layout, tmp.path(), HASH, FM, |path| read_counting(path, &mut calls)).unwrap();
+
+        assert_eq!(bytes, b"x", "{layout:?}");
+        assert_eq!(calls, 1, "{layout:?}: no second attempt, no probe");
+    }
+}
+
+#[test]
+fn with_located_reads_and_moves_a_blob_of_the_other_layout() {
+    for layout in LAYOUTS {
+        let tmp = tempfile::tempdir().unwrap();
+        let displaced = layout.other().path(tmp.path(), HASH, FM);
+        touch(&displaced);
+        let mut calls = 0;
+
+        let bytes = with_located_in(layout, tmp.path(), HASH, FM, |path| read_counting(path, &mut calls)).unwrap();
+
+        assert_eq!(bytes, b"x", "{layout:?}");
+        assert_eq!(calls, 2, "{layout:?}");
+        assert!(layout.path(tmp.path(), HASH, FM).is_file(), "{layout:?}");
+        assert!(!displaced.exists(), "{layout:?}");
+    }
+}
+
+#[test]
+fn with_located_of_a_missing_blob_is_not_found_and_creates_nothing() {
+    for layout in LAYOUTS {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut calls = 0;
+
+        let error = with_located_in(layout, tmp.path(), HASH, FM, |path| read_counting(path, &mut calls)).unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{layout:?}");
+        assert_eq!(calls, 1, "{layout:?}: the absent path is not tried twice");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0, "{layout:?}");
+    }
+}
+
+#[test]
+fn with_located_passes_other_errors_through_without_probing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let displaced = Layout::Flat.other().path(tmp.path(), HASH, FM);
+    touch(&displaced);
+
+    let error = with_located_in(Layout::Flat, tmp.path(), HASH, FM, |_| {
+        Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    })
+    .unwrap_err();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(displaced.exists(), "a non-NotFound failure moves nothing");
+}
+
 /// Only the copy outside the layout is a twin, and only while the copy in place exists.
 #[test]
 fn a_displaced_twin_is_the_copy_outside_the_layout_of_a_blob_in_place() {
