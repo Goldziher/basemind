@@ -566,7 +566,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
              (module (class_definition name: (identifier) @export))\n\
              (module (decorated_definition (function_definition name: (identifier) @export)))\n\
              (module (decorated_definition (class_definition name: (identifier) @export)))\n\
-             (module (assignment left: (identifier) @export))"
+             (module (expression_statement (assignment left: (identifier) @export)))"
         }
         "java" => {
             "(program (class_declaration name: (identifier) @export))\n\
@@ -937,3 +937,7 @@ mod skip_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_reuse_tests.rs"]
 mod reuse_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_export_tests.rs"]
+mod export_tests;
