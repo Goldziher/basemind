@@ -62,7 +62,7 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use crate::backpressure::FootprintGate;
-use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
+use crate::chunk_drive::{ChunkCut, drive_chunks_staged};
 use crate::config::MaxFootprint;
 use crate::index::IndexDb;
 use crate::index::view::IndexView;
@@ -99,10 +99,16 @@ const RESOLVE_CHUNK_FILES: usize = 1024;
 /// ones, and a pure file count would wave them through.
 const RESOLVE_CHUNK_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The bound on one compute chunk. A named function so a test can pin the constants against the
-/// cut they are supposed to produce.
-fn resolve_chunk_cut() -> ChunkCut {
+/// A chunk keeps at least this many files per pool worker however heavy they are, so every worker
+/// has several files left until the chunk's last one and the straggler tail the chunk barrier
+/// leaves idle stays short.
+const RESOLVE_MIN_FILES_PER_WORKER: usize = 4;
+
+/// The bound on one compute chunk for a pool of `workers` threads. A named function so a test can
+/// pin the constants against the cut they are supposed to produce.
+fn resolve_chunk_cut(workers: usize) -> ChunkCut {
     ChunkCut::new(RESOLVE_CHUNK_FILES, RESOLVE_CHUNK_SOURCE_BYTES)
+        .with_min_items(RESOLVE_MIN_FILES_PER_WORKER * workers.max(1))
 }
 
 /// A minimal per-file snapshot taken from the primary index so the compute phase holds no borrow
@@ -277,10 +283,12 @@ fn snapshot_of<'a>(store: &Store, rels: impl Iterator<Item = &'a String>) -> Vec
 
 /// Compute → stage → project, one bounded chunk at a time.
 ///
-/// This is the pass's whole memory story: [`drive_chunks_governed`] owns each chunk's `FileResolvedRefs`,
+/// This is the pass's whole memory story: [`drive_chunks_staged`] owns each chunk's `FileResolvedRefs`,
 /// hands them to the serial staging step, offers them to `harvest` for projection, and drops them
-/// before the next chunk is computed. `harvest` receives them by value precisely so it cannot keep
-/// them — anything it wants to retain has to be copied into a structure of its own choosing, and
+/// before the chunk after next is computed. Staging runs on its own thread while the next chunk
+/// computes, so the worker pool does not idle through Fjall commits; `harvest` stays on the
+/// calling thread because it is not `Send`. `harvest` receives the results by value precisely so
+/// it cannot keep them — anything it wants to retain has to be copied into a structure of its own choosing, and
 /// the one caller that retains anything chooses a type with no `intra` field.
 fn resolve_in_chunks(
     root: &Path,
@@ -289,7 +297,7 @@ fn resolve_in_chunks(
     files: &[FileSnapshot],
     precise: bool,
     footprint: MaxFootprint,
-    mut harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
+    harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
 ) -> bool {
     // The admission point the primary scan's drive loop has and this pass lacked: before each chunk
     // is computed, park (bounded) while the process is over its footprint ceiling, so the previous
@@ -298,9 +306,8 @@ fn resolve_in_chunks(
     // remains the per-file budgets in `intel::stackgraph`.
     let gate = FootprintGate::new(footprint);
     let tally = Tally::default();
-    let mut all_committed = true;
-    drive_chunks_governed(
-        &mut (),
+    let workers = rayon::current_num_threads();
+    let all_committed = drive_chunks_staged(
         files,
         || {
             // A fatal commit failure (disk full, poisoned handle) dooms every later chunk's commit;
@@ -309,18 +316,20 @@ fn resolve_in_chunks(
                 return None;
             }
             gate.admit();
-            Some(resolve_chunk_cut())
+            Some(resolve_chunk_cut(workers))
         },
-        |(), snapshot| snapshot.size_bytes,
-        |(), chunk| {
+        |snapshot| snapshot.size_bytes,
+        |chunk| {
             let _chunk = spans::scan_lane(LANE_RESOLVE_CHUNK).entered();
             compute_facts(root, store, chunk, precise, &tally)
         },
-        |(), facts| {
+        || true,
+        |all_committed: &mut bool, facts: &[(String, FileResolvedRefs)]| {
             let _write = spans::scan_lane(LANE_RESOLVE_WRITE).entered();
-            all_committed &= stage_facts(index_db, &facts);
-            harvest(facts);
+            *all_committed &= stage_facts(index_db, facts);
         },
+        harvest,
+        |all_committed| all_committed,
     );
     crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
@@ -576,7 +585,7 @@ mod tests {
         let mut chunk_sizes = Vec::new();
         drive_chunks(
             &heavy,
-            resolve_chunk_cut(),
+            resolve_chunk_cut(1),
             |s| s.size_bytes,
             |chunk| {
                 chunk_sizes.push(chunk.len());
@@ -596,6 +605,35 @@ mod tests {
         assert_eq!(chunk_sizes.iter().sum::<usize>(), heavy.len());
     }
 
+    /// Every wave of the pool has several files per worker: a chunk of heavy files is not cut short
+    /// of `RESOLVE_MIN_FILES_PER_WORKER` files per worker by the byte budget, so the chunk barrier's
+    /// straggler tail does not leave most of the pool idle.
+    #[test]
+    fn a_chunk_keeps_several_files_per_worker_whatever_they_weigh() {
+        const WORKERS: usize = 18;
+        let heavy: Vec<FileSnapshot> = (0..400)
+            .map(|i| snapshot(&format!("src/generated_{i}.ts"), 8 * 1024 * 1024))
+            .collect();
+
+        let mut chunk_sizes = Vec::new();
+        drive_chunks(
+            &heavy,
+            resolve_chunk_cut(WORKERS),
+            |s| s.size_bytes,
+            |chunk| {
+                chunk_sizes.push(chunk.len());
+                Vec::<()>::new()
+            },
+            |_| {},
+        );
+
+        let minimum = RESOLVE_MIN_FILES_PER_WORKER * WORKERS;
+        assert_eq!(chunk_sizes.iter().sum::<usize>(), heavy.len());
+        let (last, full) = chunk_sizes.split_last().expect("chunks");
+        assert!(full.iter().all(|len| *len == minimum), "full chunks: {full:?}");
+        assert!(*last <= minimum, "last chunk: {last}");
+    }
+
     /// A repo of ordinary files still rides the cheap count bound — the byte budget must not turn
     /// every scan into a chunk-per-file commit storm.
     #[test]
@@ -607,7 +645,7 @@ mod tests {
         let mut chunk_sizes = Vec::new();
         drive_chunks(
             &light,
-            resolve_chunk_cut(),
+            resolve_chunk_cut(1),
             |s| s.size_bytes,
             |chunk| {
                 chunk_sizes.push(chunk.len());

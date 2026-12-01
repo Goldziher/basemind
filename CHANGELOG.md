@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - a batch naming a path that is gone from disk finds the index entries under it by key range instead of walking every key, so the cost no longer grows with the size of the index (#405)
 
 ### Changed
+- The resolve pass keeps its worker pool busy between chunks: each chunk's staging into the index runs on its own thread while the next chunk resolves, instead of the pool idling through every commit, and a chunk holds at least four files per pool worker however large they are, so the chunk barrier's straggler tail is short; the resolved edges and cross-file facts are unchanged, and at most two chunks of results are live
 - A scan no longer stats a blob before opening it: reads, writes and mtime refreshes open the path in the layout of the namespace directly and look in the other layout only after a not-found, which cut the per-blob metadata calls that took a large share of a cold scan of a large monorepo; a blob written beside a stale copy in the other layout leaves that copy for the sweep, as before for any twin
 
 - `basemind scan` writes its per-file lines through a block buffer flushed at each batch and at the end (every line on a terminal), instead of one locked stdout write per line; the output is unchanged
