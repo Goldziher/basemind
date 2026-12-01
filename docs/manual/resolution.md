@@ -6,8 +6,9 @@ whose callee is the name, graded, so `total` stays a sound count of candidates.
 
 A call site is a use of the name, not only a call expression: TypeScript and TSX `new Widget()`, `new ns.Widget()`
 and `super(..)`, TSX component elements (`<Tile />`, `<ui.Tile />`; a lowercase element such as `<div>` is not
-one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, and Go generic calls
-(`Make[int](3)`). Other languages and constructs are matched as plain calls only.
+one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, Go generic calls
+(`Make[int](3)`), and TypeScript tagged templates (``tag`x${1}``, a call site for `tag`).
+Other languages and constructs are matched as plain calls only.
 
 Each call site carries `resolution`, one of:
 
