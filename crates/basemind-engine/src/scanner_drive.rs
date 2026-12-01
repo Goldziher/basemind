@@ -403,6 +403,17 @@ impl StoreOp {
     }
 }
 
+/// Apply an epoch's queued changes, then call `release` once so the allocator hands the pages the
+/// epoch freed back to the OS before the next one starts. An epoch that queued nothing (the final
+/// no-op) releases nothing, and `release` runs per epoch, never per chunk.
+fn finish_epoch(store: &mut Store, ops: Vec<StoreOp>, release: impl FnOnce()) {
+    let applied = !ops.is_empty();
+    apply_store_ops(store, ops);
+    if applied {
+        release();
+    }
+}
+
 /// Make the changes the absorb pass queued, in the order it queued them.
 fn apply_store_ops(store: &mut Store, ops: Vec<StoreOp>) {
     for op in ops {
@@ -588,7 +599,7 @@ where
         );
         let DriveCtx { out: drained, ops, .. } = ctx;
         out = drained;
-        apply_store_ops(store, ops);
+        finish_epoch(store, ops, crate::allocator::release_unused_memory);
         start += epoch.consumed;
         if epoch.stopped {
             break;
@@ -801,6 +812,10 @@ mod overlap_tests;
 #[cfg(test)]
 #[path = "scanner_drive_queue_tests.rs"]
 mod queue_tests;
+
+#[cfg(test)]
+#[path = "scanner_drive_release_tests.rs"]
+mod release_tests;
 
 #[cfg(test)]
 mod tests {

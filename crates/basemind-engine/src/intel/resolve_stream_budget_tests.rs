@@ -82,3 +82,15 @@ fn the_default_limits_leave_a_large_file_to_the_pass() {
     assert!(limits.max_file_bytes <= limits.in_flight_bytes);
     assert!(limits.max_file_bytes < limits.queue_bytes);
 }
+
+#[test]
+fn the_default_warms_files_up_to_256_kib_and_one_of_them_always_fits_in_flight() {
+    let limits = WarmLimits::DEFAULT;
+    assert_eq!(limits.max_file_bytes, 256 * 1024);
+    assert_eq!(limits.queue_bytes, 32 * 1024 * 1024);
+    assert!(limits.in_flight_bytes >= limits.max_file_bytes);
+
+    let budget = InFlightBudget::new(limits.in_flight_bytes);
+    let slot = budget.acquire(limits.max_file_bytes);
+    assert_eq!(slot.weight, limits.max_file_bytes, "a max-size file is not clamped, it just fills the budget");
+}

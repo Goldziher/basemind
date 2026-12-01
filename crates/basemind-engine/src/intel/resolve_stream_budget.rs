@@ -21,12 +21,14 @@ pub(crate) struct WarmLimits {
 }
 
 impl WarmLimits {
-    /// About 64 KiB of source resolving at once is on the order of 0.5 GB of stack-graph state at the
-    /// measured cost per byte; the queue holds a few seconds of that work, not the whole backlog.
+    /// About 256 KiB of source resolving at once is on the order of 2 GB of stack-graph state at the
+    /// measured cost per byte; the queue holds a few seconds of that work, not the whole backlog. The
+    /// in-flight bound equals the largest warmed file, so one such file always fits and runs alone
+    /// (`acquire` also clamps a heavier weight to the capacity, so nothing waits forever).
     pub(crate) const DEFAULT: Self = Self {
         queue_bytes: 32 << 20,
-        max_file_bytes: 64 << 10,
-        in_flight_bytes: 64 << 10,
+        max_file_bytes: 256 << 10,
+        in_flight_bytes: 256 << 10,
     };
 }
 
