@@ -350,6 +350,7 @@ pub(crate) mod js {
     use oxc_resolver::{
         FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
     };
+    use serde_json::Value;
 
     use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST, Workspace};
     use super::{FsProbeCache, ProbeSet, to_repo_relative};
@@ -495,8 +496,10 @@ pub(crate) mod js {
         /// The canonical form of the repo root, computed on first use: oxc canonicalises some
         /// paths (a tsconfig's `extends` chain), and on a symlinked root those come back under it.
         canonical_root: OnceLock<Option<PathBuf>>,
-        /// The workspace packages, found on first use.
-        workspace: OnceLock<Workspace>,
+        /// The workspace packages, taken from the shared probe cache on first use.
+        workspace: OnceLock<Arc<Workspace>>,
+        /// The probe cache shared with the stitch's other workers.
+        cache: Arc<FsProbeCache>,
     }
 
     impl JsResolver {
@@ -508,7 +511,7 @@ pub(crate) mod js {
             let ext_alias = |from: &str, to: &[&str]| (from.to_string(), to.iter().map(|s| (*s).to_string()).collect());
             let log = ProbeLog::default();
             let inner = ResolverGeneric::new_with_file_system(
-                RecordingFs::with_log(log.clone(), cache),
+                RecordingFs::with_log(log.clone(), Arc::clone(&cache)),
                 ResolveOptions {
                     extensions: RESOLVE_EXTENSIONS.iter().map(|e| (*e).to_string()).collect(),
                     extension_alias: vec![
@@ -532,6 +535,7 @@ pub(crate) mod js {
                 log,
                 canonical_root: OnceLock::new(),
                 workspace: OnceLock::new(),
+                cache,
             }
         }
 
@@ -582,7 +586,7 @@ pub(crate) mod js {
             if specifier.starts_with(['.', '/']) {
                 return None;
             }
-            let workspace = self.workspace.get_or_init(|| Workspace::discover(root));
+            let workspace = self.workspace.get_or_init(|| self.cache.workspace(root));
             let (dir, subpath) = workspace.locate(specifier)?;
             for config in [PNPM_WORKSPACE, ROOT_MANIFEST] {
                 probes.insert_rel(&RelPath::from(config));
@@ -590,8 +594,9 @@ pub(crate) mod js {
             let package_dir = root.join(dir);
             let manifest_rel = format!("{dir}/{ROOT_MANIFEST}");
             probes.insert_rel(&RelPath::from(manifest_rel.as_str()));
-            let manifest = js_workspace::read_json(&package_dir.join(ROOT_MANIFEST)).unwrap_or_default();
-            let hit = js_workspace::entry_candidates(&manifest, subpath)
+            let manifest = self.cache.manifest(&package_dir.join(ROOT_MANIFEST));
+            let manifest = manifest.as_deref().unwrap_or(&Value::Null);
+            let hit = js_workspace::entry_candidates(manifest, subpath)
                 .iter()
                 .find_map(|candidate| self.inner.resolve(&package_dir, candidate).ok());
             self.drain_into(root, probes);
@@ -623,6 +628,10 @@ pub(crate) mod js {
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 #[path = "resolver_fs_cache.rs"]
 pub(crate) mod fs_cache;
+
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[path = "resolver_dir_listing.rs"]
+mod dir_listing;
 
 #[cfg(feature = "code-intel-js")]
 #[path = "resolver_js_workspace.rs"]
