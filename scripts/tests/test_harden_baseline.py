@@ -165,5 +165,86 @@ class PhaseTests(unittest.TestCase):
         self.assertEqual(repo["phase.extract.millis"], 6100)
 
 
+RESOURCE_BASELINES = {
+    "threshold_pct": 20,
+    "min_abs_ms": 500,
+    "min_abs_mb": 256,
+    "machines": {
+        "box": {
+            "features": "full",
+            "repos": {"big": {"peak_rss_mb": 4000, "scan_sys_ms": 20000, "rescan_user_ms": 3000}},
+        },
+    },
+}
+
+
+class ResourceTests(unittest.TestCase):
+    """Peak RSS and CPU seconds are read from a record, converted, and judged in their own unit."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.baselines = Path(self.dir.name) / "baselines.json"
+        self.baselines.write_text(json.dumps(RESOURCE_BASELINES))
+        self.results = Path(self.dir.name) / "results.ndjson"
+
+    def record(self, rss_mb: int, sys_secs: float) -> dict[str, object]:
+        return {
+            "repo_name": "big",
+            "scan_elapsed_ms": 10000,
+            "peak_rss_bytes": rss_mb * 1024 * 1024,
+            "scan_cpu": {"user": 30.0, "sys": sys_secs},
+            "rescan_cpu": {"user": 2.5, "sys": 0.25},
+        }
+
+    def run_main(self, record: dict[str, object], machine: str = "box") -> str:
+        self.results.write_text(json.dumps(record) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.module.main(
+                [str(self.results), "--baselines", str(self.baselines), "--machine", machine, "--features", "full"]
+            )
+        return out.getvalue()
+
+    def test_measurements_convert_cpu_seconds_and_rss_bytes(self) -> None:
+        self.results.write_text(json.dumps(self.record(4096, 21.5)) + "\n")
+        self.assertEqual(
+            self.module.measurements(self.results)["big"],
+            {
+                "scan_ms": 10000,
+                "peak_rss_mb": 4096,
+                "scan_user_ms": 30000,
+                "scan_sys_ms": 21500,
+                "rescan_user_ms": 2500,
+                "rescan_sys_ms": 250,
+            },
+        )
+
+    def test_a_record_without_resources_still_reads(self) -> None:
+        self.results.write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 5, "scan_cpu": None}) + "\n")
+        self.assertEqual(self.module.measurements(self.results)["big"], {"scan_ms": 5})
+
+    def test_a_memory_rise_is_flagged_in_megabytes(self) -> None:
+        out = self.run_main(self.record(5000, 20.0))
+        self.assertIn("REGRESSION big: peak RSS 5000 MB vs baseline 4000 MB (+25%", out)
+
+    def test_a_memory_rise_under_the_floor_is_not_flagged(self) -> None:
+        baselines = json.loads(self.baselines.read_text())
+        baselines["machines"]["box"]["repos"]["big"] = {"peak_rss_mb": 500}
+        self.baselines.write_text(json.dumps(baselines))
+        self.assertNotIn("REGRESSION", self.run_main(self.record(700, 1.0)))
+
+    def test_system_cpu_is_flagged_by_name(self) -> None:
+        out = self.run_main(self.record(4000, 30.0))
+        self.assertIn("REGRESSION big: scan system CPU 30000 ms vs baseline 20000 ms (+50%", out)
+
+    def test_the_candidate_entry_carries_the_resource_keys(self) -> None:
+        out = self.run_main(self.record(4096, 21.5), machine="elsewhere")
+        repo = json.loads(out[out.index("{") :])["elsewhere"]["repos"]["big"]
+        self.assertEqual(repo["peak_rss_mb"], 4096)
+        self.assertEqual(repo["scan_sys_ms"], 21500)
+
+
 if __name__ == "__main__":
     unittest.main()

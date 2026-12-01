@@ -45,7 +45,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 
 | Variable | Default | Scope | Effect |
 |---|---|---|---|
-| `BASEMIND_OTEL_FILE` | unset | CLI | Where the file exporter (`OTEL_TRACES_EXPORTER=file`) writes OTLP JSON Lines spans. |
+| `BASEMIND_OTEL_FILE` | unset | CLI | Where the file exporter writes OTLP JSON Lines spans. Setting it alone turns the file export on; an `OTEL_TRACES_EXPORTER` that omits `file` overrides it with a warning. |
 | `BASEMIND_OTEL_METRICS_FILE` | `BASEMIND_OTEL_FILE` plus `.metrics` | CLI | Where the file exporter writes metrics. |
 | `BASEMIND_OTEL_FILE_MAX_BYTES` | `67108864` | CLI | The size past which the file exporter drops what it would write and counts the dropped spans. |
 

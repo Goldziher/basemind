@@ -403,9 +403,10 @@ Each repository's record in `results.ndjson` carries the data a slow scan is att
 | `scan_cpu`, `rescan_cpu` | `{user, sys}` CPU seconds the process spent in each scan; absent off Unix |
 | `peak_rss_bytes` | the process's peak resident set after both scans |
 
-The baseline comparison reads `scan_ms`, `git_build_ms`, `rescan_ms` and one `phase.<name>.millis` per
-phase from these. A baseline compares only the keys its entry lists, with the same `threshold_pct` and
-`min_abs_ms`, so an entry without the newer keys keeps working and a candidate entry lists every key
+The baseline comparison reads `scan_ms`, `git_build_ms`, `rescan_ms`, one `phase.<name>.millis` per
+phase, the CPU keys (`scan_user_ms`, `scan_sys_ms`, `rescan_user_ms`, `rescan_sys_ms`) and `peak_rss_mb`
+from these. A baseline compares only the keys its entry lists, with the same `threshold_pct` and
+`min_abs_ms` (`min_abs_mb`, 256, for memory), so an entry without the newer keys keeps working and a candidate entry lists every key
 to paste. The nightly job summary tabulates each repository's phases (wall time, share of the scan,
 peak bytes) and the warm rescan, and uploads `results.ndjson` as `hardening-scan-timing-<os>`
 together with a Chrome trace when a build writes one to `BASEMIND_TRACE`.
