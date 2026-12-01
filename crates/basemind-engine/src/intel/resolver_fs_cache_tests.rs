@@ -40,6 +40,22 @@ fn a_missing_path_is_remembered_as_missing() {
 }
 
 #[test]
+fn a_path_beneath_a_regular_file_is_remembered_as_missing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tmp.path().join("m0.ts"), "").expect("write");
+    let beneath_file = tmp.path().join("m0.ts").join("tsconfig.json");
+    let memo: Memo<bool> = Memo::new(true);
+    let probe = || std::fs::metadata(&beneath_file).map(|meta| meta.is_file());
+
+    let first = memo.get_or_probe(&beneath_file, probe).expect_err("beneath a file");
+    let second = memo.get_or_probe(&beneath_file, probe).expect_err("still beneath a file");
+
+    assert_eq!(first.kind(), io::ErrorKind::NotADirectory);
+    assert_eq!(second.kind(), io::ErrorKind::NotFound);
+    assert_eq!(memo.misses.load(Ordering::Relaxed), 1, "asked the file system once");
+}
+
+#[test]
 fn an_error_other_than_not_found_is_not_remembered() {
     let memo: Memo<u32> = Memo::new(true);
     let calls = Cell::new(0);

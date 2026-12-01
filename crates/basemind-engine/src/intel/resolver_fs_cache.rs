@@ -12,8 +12,9 @@
 //! in the importer's probe set, hit or miss, so the rows they write are the same with the cache as
 //! without it.
 //!
-//! Only a successful answer or a definite `NotFound` is kept; any other error (permissions, an I/O
-//! fault) is returned to the caller each time, never remembered. Each memo holds at most
+//! Only a successful answer or a definite absence is kept (`NotFound`, or `NotADirectory` for a path
+//! beneath a regular file, such as the `tsconfig.json` oxc looks for under the importer itself); any
+//! other error (permissions, an I/O fault) is returned to the caller each time, never remembered. Each memo holds at most
 //! [`MAX_ENTRIES`] paths; past that, probes still answer, they are just not kept.
 
 use std::io;
@@ -29,6 +30,11 @@ pub(crate) const MAX_ENTRIES: usize = 1 << 20;
 
 /// Independent locks a memo spreads its paths over, so concurrent workers rarely contend.
 const SHARDS: usize = 16;
+
+/// Whether an error kind says the path cannot exist, so the answer holds for the rest of the pass.
+fn is_definite_absence(kind: io::ErrorKind) -> bool {
+    matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
 
 /// The memo of one kind of probe. `None` stands for a path that does not exist.
 struct Memo<V> {
@@ -81,7 +87,7 @@ impl<V: Clone> Memo<V> {
         let result = probe();
         let kept = match &result {
             Ok(value) => Some(Some(value.clone())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),
+            Err(error) if is_definite_absence(error.kind()) => Some(None),
             Err(_) => None,
         };
         if let Some(kept) = kept
