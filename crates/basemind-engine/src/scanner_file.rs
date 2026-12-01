@@ -210,23 +210,17 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     {
         return;
     }
-    let paths = [
-        Some(store.blob_path_fm_hex(hash_hex)),
-        Some(store.blob_path_rref_hex(hash_hex)),
-        #[cfg(feature = "code-search")]
-        Some(store.blob_path_chunk_hex(hash_hex)),
-        #[cfg(not(feature = "code-search"))]
-        None,
-    ];
-    for path in paths.into_iter().flatten() {
-        let touched = std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(SystemTime::now()));
+    for suffix in crate::store_blob::REUSED_BLOB_SUFFIXES {
+        let touched = store.with_blob(hash_hex, suffix, |path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(SystemTime::now()))
+        });
         if let Err(error) = touched
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::debug!(%error, path = %path.display(), "could not refresh a reused blob's mtime");
+            tracing::debug!(%error, hash = hash_hex, suffix, "could not refresh a reused blob's mtime");
         }
     }
 }
