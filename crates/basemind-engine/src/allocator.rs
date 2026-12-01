@@ -47,6 +47,15 @@ unsafe impl GlobalAlloc for MiMalloc {
     }
 }
 
+static RELEASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many times this process asked the allocator to return its free pages. Lets a test prove a
+/// path that frees a large transient hands the pages back, which the committed-bytes reading cannot
+/// show under the system allocator.
+pub fn releases() -> usize {
+    RELEASES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Return every free page mimalloc holds to the OS now, instead of after its purge delay.
 ///
 /// A rescan, a read-stack build or a cache eviction frees GBs of transient buffers; mimalloc keeps
@@ -55,6 +64,7 @@ unsafe impl GlobalAlloc for MiMalloc {
 /// that precedes it (it walks page metadata, not the freed bytes); a no-op under the system
 /// allocator, which `mi_collect` does not manage.
 pub fn release_unused_memory() {
+    RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: `mi_collect` only frees blocks mimalloc already considers free; it is safe from any thread.
     unsafe { libmimalloc_sys::mi_collect(true) }
 }
@@ -132,6 +142,14 @@ mod tests {
         let before = committed_bytes();
         release_unused_memory();
         assert!(committed_bytes() <= before);
+    }
+
+    /// Every release is counted, so a test can tell a path that hands pages back from one that does not.
+    #[test]
+    fn every_release_is_counted() {
+        let before = releases();
+        release_unused_memory();
+        assert!(releases() > before);
     }
 
     /// The shim round-trips every entry point, over-aligned layouts included.

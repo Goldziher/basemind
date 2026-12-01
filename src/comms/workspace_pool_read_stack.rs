@@ -193,6 +193,7 @@ impl WorkspacePool {
             return;
         };
         evictable.sort_by_key(|entry| entry.last_used());
+        let mut shed = false;
         for entry in evictable {
             if over == 0 {
                 break;
@@ -201,8 +202,12 @@ impl WorkspacePool {
                 && slot.take().is_some()
             {
                 over -= 1;
+                shed = true;
                 tracing::info!(root = %entry.root.display(), cap, "daemon: shed a warm read stack over the cap");
             }
+        }
+        if shed {
+            crate::allocator::release_unused_memory();
         }
     }
 
