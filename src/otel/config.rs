@@ -314,8 +314,10 @@ fn percent_decode(raw: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-/// The sinks `signal` is exported to, from `OTEL_<SIGNAL>_EXPORTER` (a comma list; unset means
-/// `otlp`) and the endpoint and file variables.
+/// The sinks `signal` is exported to, from `OTEL_<SIGNAL>_EXPORTER` (a comma list) and the
+/// endpoint and file variables. With the exporter variable unset, `otlp` is implied and so is
+/// `file` when [`FILE_ENV`] names a path, so that variable alone turns the file export on. A
+/// variable that is set without `file` while a path is configured warns that the path is unused.
 fn sinks(lookup: &dyn Fn(&str) -> Option<String>, signal: Signal, warnings: &mut Vec<String>) -> Vec<Sink> {
     let listed: Vec<String> = lookup(signal.exporter_var())
         .map(|raw| {
@@ -344,7 +346,14 @@ fn sinks(lookup: &dyn Fn(&str) -> Option<String>, signal: Signal, warnings: &mut
             Err(problem) => warnings.push(problem),
         }
     }
-    if listed.iter().any(|name| name == "file") {
+    let file_selected = listed.iter().any(|name| name == "file");
+    if !listed.is_empty() && !file_selected && lookup(FILE_ENV).is_some() {
+        warnings.push(format!(
+            "{FILE_ENV} is set but {} does not list `file`; {signal:?} are not exported to a file",
+            signal.exporter_var()
+        ));
+    }
+    if file_selected || (listed.is_empty() && lookup(FILE_ENV).is_some()) {
         match file_target(lookup, signal, warnings) {
             Some(target) => sinks.push(Sink::File(target)),
             None => warnings.push(format!(

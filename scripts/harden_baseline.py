@@ -8,9 +8,11 @@ Usage:
 numbers were measured with. A run is compared only when a baseline exists for its machine label and
 features: a different machine class (a CI runner against an Apple M4) or feature set times a different
 thing, so it prints its measurements as a candidate baseline entry and passes. Each repository holds
-`scan_ms`, `git_build_ms`, `rescan_ms` (the warm no-change rescan) and one `phase.<name>.millis` per scan
-phase; a baseline compares only the keys it lists, so an entry without the newer keys still works. A
-repository is flagged when a time exceeds its baseline by more than `threshold_pct` and by more than `min_abs_ms`, the
+`scan_ms`, `git_build_ms`, `rescan_ms` (the warm no-change rescan), one `phase.<name>.millis` per scan
+phase, `peak_rss_mb` (peak resident set after both scans) and the user and system CPU of the cold scan and
+the warm rescan (`scan_user_ms`, `scan_sys_ms`, `rescan_user_ms`, `rescan_sys_ms`); a baseline compares only the keys it lists, so an entry without the newer keys still works. A
+repository is flagged when a value exceeds its baseline by more than `threshold_pct` and by more than the floor of its
+unit (`min_abs_ms` for times, `min_abs_mb` for memory, 256 when omitted), the
 second bound keeping a sub-second scan's timer granularity from reading as a regression. A
 regression is printed (and annotated for GitHub Actions); the exit status is non-zero only with
 `--strict`, because shared runners vary by more than the threshold run to run.
@@ -30,7 +32,24 @@ import sys
 from pathlib import Path
 
 DEFAULT_BASELINES = Path(__file__).resolve().parents[1] / "benchmarks" / "harden-baselines.json"
-LABELS = {"scan_ms": "scan", "git_build_ms": "git-history build", "rescan_ms": "warm rescan"}
+LABELS = {
+    "scan_ms": "scan",
+    "git_build_ms": "git-history build",
+    "rescan_ms": "warm rescan",
+    "peak_rss_mb": "peak RSS",
+    "scan_user_ms": "scan user CPU",
+    "scan_sys_ms": "scan system CPU",
+    "rescan_user_ms": "warm rescan user CPU",
+    "rescan_sys_ms": "warm rescan system CPU",
+}
+CPU_KEYS = {
+    ("scan_cpu", "user"): "scan_user_ms",
+    ("scan_cpu", "sys"): "scan_sys_ms",
+    ("rescan_cpu", "user"): "rescan_user_ms",
+    ("rescan_cpu", "sys"): "rescan_sys_ms",
+}
+DEFAULT_MIN_ABS_MB = 256
+BYTES_PER_MB = 1024 * 1024
 PHASE_KEY = "phase.{name}.millis"
 
 
@@ -50,7 +69,7 @@ def detect_machine(env: dict[str, str]) -> str | None:
 
 
 def measurements(results: Path) -> dict[str, dict[str, int]]:
-    """Per repository, the last recorded scan, warm rescan, per-phase and git-history build time in ms."""
+    """Per repository, the last recorded times (ms), CPU (ms) and peak RSS (MB)."""
     found: dict[str, dict[str, int]] = {}
     for line in results.read_text().splitlines():
         if not line.strip():
@@ -64,6 +83,11 @@ def measurements(results: Path) -> dict[str, dict[str, int]]:
             entry["rescan_ms"] = int(record["rescan_elapsed_ms"])
         for phase in record.get("phases") or []:
             entry[PHASE_KEY.format(name=phase["phase"])] = int(phase["millis"])
+        for (field, kind), key in CPU_KEYS.items():
+            if record.get(field):
+                entry[key] = round(float(record[field][kind]) * 1000)
+        if record.get("peak_rss_bytes") is not None:
+            entry["peak_rss_mb"] = round(int(record["peak_rss_bytes"]) / BYTES_PER_MB)
         found[record["repo_name"]] = entry
     return found
 
@@ -75,19 +99,29 @@ def label_of(key: str) -> str:
     return f"phase {key.removeprefix('phase.').removesuffix('.millis')}"
 
 
+def unit_of(key: str) -> str:
+    """The unit a measurement key is in."""
+    return "MB" if key.endswith("_mb") else "ms"
+
+
 def regressions(
-    measured: dict[str, dict[str, int]], baseline: dict[str, dict[str, int]], threshold_pct: float, min_abs_ms: int
+    measured: dict[str, dict[str, int]],
+    baseline: dict[str, dict[str, int]],
+    threshold_pct: float,
+    min_abs_ms: int,
+    min_abs_mb: int = DEFAULT_MIN_ABS_MB,
 ) -> list[str]:
-    """One line per time that exceeds its baseline by more than the threshold and the absolute floor."""
+    """One line per value that exceeds its baseline by more than the threshold and the absolute floor."""
     lines = []
     for repo, now in sorted(measured.items()):
         for key, base in sorted(baseline.get(repo, {}).items()):
             if key not in now or base <= 0:
                 continue
             excess = now[key] - base
-            if excess > min_abs_ms and excess * 100 > base * threshold_pct:
+            floor = min_abs_mb if unit_of(key) == "MB" else min_abs_ms
+            if excess > floor and excess * 100 > base * threshold_pct:
                 lines.append(
-                    f"{repo}: {label_of(key)} {now[key]} ms vs baseline {base} ms "
+                    f"{repo}: {label_of(key)} {now[key]} {unit_of(key)} vs baseline {base} {unit_of(key)} "
                     f"(+{excess * 100 / base:.0f}%, limit {threshold_pct:g}%)"
                 )
     return lines
@@ -127,7 +161,10 @@ def main(argv: list[str]) -> int:
         print(candidate(label, args.features, measured))
         return 0
 
-    found = regressions(measured, entry["repos"], baselines["threshold_pct"], baselines["min_abs_ms"])
+    found = regressions(measured, entry["repos"], baselines["threshold_pct"],
+        baselines["min_abs_ms"],
+        baselines.get("min_abs_mb", DEFAULT_MIN_ABS_MB),
+    )
     compared = sum(1 for repo in measured if repo in entry["repos"])
     print(f"baseline: {machine}, features {args.features!r}, {compared} of {len(measured)} repositories compared")
     for line in found:
