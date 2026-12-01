@@ -29,11 +29,13 @@
 //!
 //! ## No tokio
 //!
-//! [`drive_chunks_governed`] is a plain serial loop; all parallelism lives inside the caller's
+//! `drive_chunks_governed` is a plain serial loop; all parallelism lives inside the caller's
 //! `process` closure (rayon), which satisfies the scanner pipeline's rayon-only rule — see
 //! `.ai-rulez/context/scanner-pipeline.md`. [`drive_chunks_pipelined`] adds exactly one scoped
 //! thread and a rendezvous channel to overlap the serial `absorb` with the next chunk's `process`;
 //! [`drive_chunks_staged`] does the same for a caller whose final step on the results is not `Send`.
+//! [`drive_chunks_overlapped`], which the primary scan uses, also starts the next chunk before the
+//! previous one has finished, so the tail of a chunk does not leave workers idle.
 
 /// Where to cut one chunk: a count bound and a weight bound, applied together.
 ///
@@ -123,6 +125,7 @@ pub(crate) fn drive_chunks<T, R>(
 /// gate, narrows the cut when the process is over its ceiling, and returns `None` to stop the drive
 /// entirely (cancellation). Deciding the cut per chunk is what makes the bound *actuating* rather
 /// than merely advisory — see [`crate::scanner_drive`].
+#[cfg(test)]
 pub(crate) fn drive_chunks_governed<C, T, R>(
     ctx: &mut C,
     items: &[T],
@@ -146,7 +149,7 @@ pub(crate) fn drive_chunks_governed<C, T, R>(
     }
 }
 
-/// [`drive_chunks_governed`] with `absorb` overlapped with `process`: chunk N is absorbed on one
+/// `drive_chunks_governed` with `absorb` overlapped with `process`: chunk N is absorbed on one
 /// dedicated scoped thread while chunk N+1 is processed on the calling thread, so the workers
 /// `process` fans out to do not idle through staging or a commit.
 ///
@@ -272,10 +275,85 @@ where
     })
 }
 
+/// How the next chunk of an overlapped drive is shaped.
+pub(crate) struct ChunkPlan<P> {
+    /// Where to cut the chunk; weight is not measured, so only the item bound applies.
+    pub(crate) items: usize,
+    /// Caller data handed to `process` for this chunk alone.
+    pub(crate) params: P,
+    /// Whether the chunk after this one may start while this one is still processing.
+    pub(crate) overlap: bool,
+}
+
+/// Most chunks processing at once in [`drive_chunks_overlapped`]: the one that is finishing and the
+/// one that fills the workers it leaves idle.
+const OVERLAP_DEPTH: usize = 2;
+
+/// `drive_chunks_governed` without the chunk barrier: when a plan allows it, the next chunk
+/// starts on its own thread while the previous one is still running, so the workers that run out of
+/// items at the tail of a chunk (and the ones waiting on its closing commits) pick up the next
+/// chunk's items instead of idling. `absorb` runs on the calling thread, in chunk order, while the
+/// next chunk processes.
+///
+/// - `process` runs on a scoped thread per chunk, so it is `Fn + Sync` and holds no mutable caller
+///   state; `absorb` is the only place a chunk's results are visible and sees them in chunk order.
+/// - `next_chunk` runs on the calling thread before every launch, so admission control and
+///   cancellation (`None`) behave as in the serial driver; on `None` the chunks already launched
+///   are absorbed and the drive returns. A plan with `overlap == false` makes the following chunk
+///   wait for this one to be absorbed, which is how a narrowed drive keeps its worker ceiling.
+/// - Memory: at most [`OVERLAP_DEPTH`] chunks' results are live, plus nothing else the serial
+///   drive did not already hold.
+/// - A panic in `process` is re-raised on the calling thread once the chunks in flight have
+///   finished; a panic in `absorb` unwinds the calling thread the same way.
+pub(crate) fn drive_chunks_overlapped<T, R, P>(
+    items: &[T],
+    mut next_chunk: impl FnMut() -> Option<ChunkPlan<P>>,
+    process: impl Fn(&[T], P) -> Vec<R> + Sync,
+    mut absorb: impl FnMut(Vec<R>),
+) where
+    T: Sync,
+    R: Send,
+    P: Send,
+{
+    std::thread::scope(|scope| {
+        let process = &process;
+        let mut in_flight = std::collections::VecDeque::new();
+        let mut start = 0usize;
+        let mut overlap = false;
+        let mut stopped = false;
+        loop {
+            let room = in_flight.len() < OVERLAP_DEPTH && (in_flight.is_empty() || overlap);
+            if room && !stopped && start < items.len() {
+                let Some(plan) = next_chunk() else {
+                    stopped = true;
+                    continue;
+                };
+                let end = ChunkCut::new(plan.items, u64::MAX).boundary(items, start, &|_: &T| 0);
+                let chunk = &items[start..end];
+                let params = plan.params;
+                let span = tracing::Span::current();
+                overlap = plan.overlap;
+                in_flight.push_back(scope.spawn(move || {
+                    let _entered = span.enter();
+                    process(chunk, params)
+                }));
+                start = end;
+                continue;
+            }
+            let Some(handle) = in_flight.pop_front() else {
+                break;
+            };
+            absorb(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+    });
+}
+
 #[cfg(test)]
 #[path = "chunk_drive_pipelined_tests.rs"]
 mod pipelined_tests;
 
+#[path = "chunk_drive_overlapped_tests.rs"]
+mod overlapped_tests;
 #[cfg(test)]
 #[path = "chunk_drive_staged_tests.rs"]
 mod staged_tests;

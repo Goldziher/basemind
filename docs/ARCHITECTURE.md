@@ -88,7 +88,7 @@ src/
 ├── scanner_index_batch.rs  — per-worker index write batch: commits on files OR staged bytes
 │                             OR the process-wide staging ceiling
 ├── scanner_drive.rs        — ScanObserver: per-file results are streamed, never accumulated
-├── chunk_drive.rs          — bounded process/absorb driver for whole-corpus passes
+├── chunk_drive.rs          — bounded process/absorb driver for whole-corpus passes; the scan's chunks overlap
 ├── scan_evidence.rs        — scan-inflight.json breadcrumb + rss/ceiling log line: what a
 │                             SIGKILLed scan leaves behind (see "Evidence" below)
 ├── backpressure.rs         — FootprintGate: best-effort memory admission control;
