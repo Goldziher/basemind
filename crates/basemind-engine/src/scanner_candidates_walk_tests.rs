@@ -1,7 +1,7 @@
 //! The parallel candidate walk and the unchanged-rescan shortcut it feeds.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::config::ConfigV1;
@@ -90,45 +90,86 @@ fn rescan(root: &Path, store: &mut Store) -> crate::scanner::ScanReport {
     .expect("scan")
 }
 
+/// A fixed instant far outside the racy window of any real clock, so a file stamped with it is
+/// always recorded with its real mtime and no test depends on how fast the scan runs.
+fn settled_stamp() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)
+}
+
+/// Write `contents` to `file` and stamp it with `stamp`, whatever the clock says.
+fn write_stamped(file: &Path, contents: &str, stamp: SystemTime) {
+    std::fs::write(file, contents).expect("write");
+    std::fs::File::options()
+        .write(true)
+        .open(file)
+        .and_then(|f| f.set_modified(stamp))
+        .expect("stamp mtime");
+}
+
 /// An untouched tree is reported unchanged on the second pass without re-extracting anything.
 #[test]
 fn an_unchanged_tree_is_skipped_on_rescan() {
     init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
-    std::fs::write(dir.path().join("a.rs"), "pub fn a() -> u32 { 1 }\n").expect("write");
+    write_stamped(&dir.path().join("a.rs"), "pub fn a() -> u32 { 1 }\n", settled_stamp());
     let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
-    rescan(dir.path(), &mut store);
-    // Let the stamp settle: a file written this instant is re-read once by design.
-    std::thread::sleep(Duration::from_millis(50));
     rescan(dir.path(), &mut store);
     let report = rescan(dir.path(), &mut store);
     assert_eq!(report.stats.updated, 0);
     assert_eq!(report.stats.skipped_unchanged, 1);
 }
 
-/// A same-size rewrite whose mtime is put back to the indexed one cannot be seen by a stat, but a
-/// file written within the clock's racy window is stamped "unknown" and re-read, so the edit is
-/// still picked up.
+/// The rescan shortcut is a stat comparison: a same-size rewrite whose mtime is put back to the
+/// indexed one is trusted as unchanged, because the stamp it was indexed under was settled. Only a
+/// stamp inside the racy window is distrusted (see `a_stamp_inside_the_racy_window_is_recorded_unknown`).
 #[test]
-fn same_size_edit_with_restored_mtime_is_reindexed() {
+fn same_size_edit_with_restored_mtime_is_trusted_once_settled() {
     init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
     init_repo(dir.path());
     let file = dir.path().join("a.rs");
-    std::fs::write(&file, "pub fn a() -> u32 { 1 }\n").expect("write");
-    let stamped = std::fs::metadata(&file).expect("stat").modified().expect("mtime");
+    write_stamped(&file, "pub fn a() -> u32 { 1 }\n", settled_stamp());
+    let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
+    rescan(dir.path(), &mut store);
+    let indexed = store.lookup("a.rs").expect("indexed");
+    assert_ne!(indexed.mtime, 0, "a stamp far from the clock is recorded as read");
+    let before = indexed.hash_hex.clone();
+
+    write_stamped(&file, "pub fn a() -> u32 { 2 }\n", settled_stamp());
+    let report = rescan(dir.path(), &mut store);
+    assert_eq!(report.stats.updated, 0, "an equal mtime and size is trusted");
+    assert_eq!(store.lookup("a.rs").expect("indexed").hash_hex, before);
+}
+
+/// A rewrite that changes the mtime is re-indexed even when the size is unchanged.
+#[test]
+fn same_size_edit_with_new_mtime_is_reindexed() {
+    init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    init_repo(dir.path());
+    let file = dir.path().join("a.rs");
+    write_stamped(&file, "pub fn a() -> u32 { 1 }\n", settled_stamp());
     let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
     rescan(dir.path(), &mut store);
     let before = store.lookup("a.rs").expect("indexed").hash_hex.clone();
 
-    std::fs::write(&file, "pub fn a() -> u32 { 2 }\n").expect("rewrite");
-    std::fs::File::options()
-        .write(true)
-        .open(&file)
-        .and_then(|f| f.set_modified(stamped))
-        .expect("restore mtime");
+    write_stamped(&file, "pub fn a() -> u32 { 2 }\n", settled_stamp() + Duration::from_secs(60));
     let report = rescan(dir.path(), &mut store);
-    assert_eq!(report.stats.updated, 1, "the edit is not hidden by an equal mtime and size");
+    assert_eq!(report.stats.updated, 1);
     assert_ne!(store.lookup("a.rs").expect("indexed").hash_hex, before);
+}
+
+/// A stamp taken within the racy window of the read is recorded as unknown (0), which the rescan
+/// shortcut never trusts, so a same-tick edit cannot hide behind an equal mtime and size. Pure over
+/// an injected clock, so it cannot flake on scan speed.
+#[test]
+fn a_stamp_inside_the_racy_window_is_recorded_unknown() {
+    let now = 5_000_000_000_000_000_000_i64;
+    let window = i64::try_from(crate::scanner_file::RACY_WINDOW_NANOS).expect("window fits");
+    assert_eq!(crate::scanner_file::settled_mtime(now, now), 0);
+    assert_eq!(crate::scanner_file::settled_mtime(now - window + 1, now), 0);
+    assert_eq!(crate::scanner_file::settled_mtime(now + window - 1, now), 0);
+    assert_eq!(crate::scanner_file::settled_mtime(now - window, now), now - window);
+    assert_eq!(crate::scanner_file::settled_mtime(now + window, now), now + window);
 }
