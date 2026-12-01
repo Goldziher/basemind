@@ -341,7 +341,9 @@ const WALK_FLUSH_BATCH: usize = 512;
 const MAX_WALK_THREADS: usize = 16;
 
 fn walk_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, usize::from).min(MAX_WALK_THREADS)
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_WALK_THREADS)
 }
 
 /// What the walk decided about one entry, outside the budget lock.

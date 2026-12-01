@@ -262,10 +262,16 @@ fn releasing_the_workers_drops_every_threads_kept_scratch() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().expect("pool");
     pool.broadcast(|_| scratch::with_scratch(|s| grow(s, 100)));
     let kept: Vec<_> = pool.broadcast(|_| scratch::kept_capacity());
-    assert!(kept.iter().all(Option::is_some), "every worker keeps its scratch: {kept:?}");
+    assert!(
+        kept.iter().all(Option::is_some),
+        "every worker keeps its scratch: {kept:?}"
+    );
 
     pool.install(scratch::discard_kept_on_all_workers);
 
     let after: Vec<_> = pool.broadcast(|_| scratch::kept_capacity());
-    assert!(after.iter().all(Option::is_none), "no worker keeps arenas after release: {after:?}");
+    assert!(
+        after.iter().all(Option::is_none),
+        "no worker keeps arenas after release: {after:?}"
+    );
 }

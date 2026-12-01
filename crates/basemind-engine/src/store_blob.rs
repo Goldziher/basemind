@@ -811,7 +811,10 @@ impl Store {
         hash_hex: &str,
         refs: &crate::intel::model::FileResolvedRefs,
     ) -> Result<(), StoreError> {
-        self.write_blob(blob_path(&self.blobs_dir, hash_hex, RREF_SUFFIX), &encode_single_map(refs)?)
+        self.write_blob(
+            blob_path(&self.blobs_dir, hash_hex, RREF_SUFFIX),
+            &encode_single_map(refs)?,
+        )
     }
 
     /// Read a file's resolution facts. `Ok(None)` when the file has no resolution blob (never

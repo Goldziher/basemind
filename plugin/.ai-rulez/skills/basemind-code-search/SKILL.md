@@ -131,6 +131,11 @@ The tools are always loaded: call them directly. Drop to raw shell only when no 
 grade refines a result set; it never shrinks it. A call without `resolution` lists every call site
 whose callee is the name, graded, so `total` stays a sound count of candidates.
 
+A call site is a use of the name, not only a call expression: TypeScript and TSX `new Widget()`, `new ns.Widget()`
+and `super(..)`, TSX component elements (`<Tile />`, `<ui.Tile />`; a lowercase element such as `<div>` is not
+one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, and Go generic calls
+(`Make[int](3)`). Other languages and constructs are matched as plain calls only.
+
 Each call site carries `resolution`, one of:
 
 | Value | Meaning |

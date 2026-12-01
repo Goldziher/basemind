@@ -86,7 +86,10 @@ impl ConfineCache {
         let Some(parent) = abs.parent() else {
             return false;
         };
-        if self.stamped.is_none_or(|at| now.saturating_duration_since(at) >= CACHE_TTL) {
+        if self
+            .stamped
+            .is_none_or(|at| now.saturating_duration_since(at) >= CACHE_TTL)
+        {
             self.root = None;
             self.parent = None;
             self.stamped = Some(now);
@@ -98,11 +101,7 @@ impl ConfineCache {
     }
 
     /// The real path of `path`, from `slot` when it was resolved for the same `path`.
-    fn resolve<'a>(
-        canonicalized: &mut u64,
-        slot: &'a mut Option<(PathBuf, PathBuf)>,
-        path: &Path,
-    ) -> Option<&'a Path> {
+    fn resolve<'a>(canonicalized: &mut u64, slot: &'a mut Option<(PathBuf, PathBuf)>, path: &Path) -> Option<&'a Path> {
         if slot.as_ref().is_none_or(|(key, _)| key != path) {
             *canonicalized += 1;
             *slot = Some((path.to_path_buf(), path.canonicalize().ok()?));

@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:fb3e63229e355e406da3046e971690bbdc08c40e25540e4dea5602a129226d6a
-Source-Hash: blake3:b8d77f21b3c7b754ed674b0afbd1114f2ce13485b074ebe3238c3ed600962dea
+Content-Hash: blake3:7512f34c62fe2563fc6b7a4882fae23dfd64e19d9908fee5b970d74eed1a7c80
+Source-Hash: blake3:b93984b38f973330717f6d6b823a77960ee85488e166430f5ee75b7f714c5d8c
 Schema-Version: v1
 -->
 
@@ -127,6 +127,11 @@ The tools are always loaded: call them directly. Drop to raw shell only when no 
 `code_refs` finds call sites by name, then grades each one by what it is known to bind to. The
 grade refines a result set; it never shrinks it. A call without `resolution` lists every call site
 whose callee is the name, graded, so `total` stays a sound count of candidates.
+
+A call site is a use of the name, not only a call expression: TypeScript and TSX `new Widget()`, `new ns.Widget()`
+and `super(..)`, TSX component elements (`<Tile />`, `<ui.Tile />`; a lowercase element such as `<div>` is not
+one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, and Go generic calls
+(`Make[int](3)`). Other languages and constructs are matched as plain calls only.
 
 Each call site carries `resolution`, one of:
 

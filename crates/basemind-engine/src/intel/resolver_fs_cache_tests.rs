@@ -48,7 +48,9 @@ fn a_path_beneath_a_regular_file_is_remembered_as_missing() {
     let probe = || std::fs::metadata(&beneath_file).map(|meta| meta.is_file());
 
     let first = memo.get_or_probe(&beneath_file, probe).expect_err("beneath a file");
-    let second = memo.get_or_probe(&beneath_file, probe).expect_err("still beneath a file");
+    let second = memo
+        .get_or_probe(&beneath_file, probe)
+        .expect_err("still beneath a file");
 
     assert_eq!(first.kind(), io::ErrorKind::NotADirectory);
     assert_eq!(second.kind(), io::ErrorKind::NotFound);
@@ -148,7 +150,10 @@ fn a_memo_stops_keeping_values_once_its_byte_budget_is_spent() {
 
     let kept = memo.bytes.load(Ordering::Relaxed);
     assert!(kept <= 1000, "kept {kept} bytes over a 1000-byte budget");
-    assert!(memo.entries.load(Ordering::Relaxed) < 50, "later files are answered, not kept");
+    assert!(
+        memo.entries.load(Ordering::Relaxed) < 50,
+        "later files are answered, not kept"
+    );
 }
 
 #[test]

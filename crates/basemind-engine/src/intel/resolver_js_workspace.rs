@@ -47,8 +47,8 @@ impl Workspace {
         let mut builder = ignore::WalkBuilder::new(root);
         builder.filter_entry(|entry| entry.file_name() != "node_modules");
         let manifests = resolver_io::walk(builder, root)
-        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-        .filter(|entry| entry.file_name() == ROOT_MANIFEST);
+            .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+            .filter(|entry| entry.file_name() == ROOT_MANIFEST);
         for entry in manifests {
             let Some(dir) = entry
                 .path()

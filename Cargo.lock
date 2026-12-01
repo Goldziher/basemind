@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "basemind-stack-graphs"
-version = "0.14.2"
+version = "0.14.3"
 dependencies = [
  "ahash",
  "basemind-lsp-positions",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "basemind-tree-sitter-graph"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "env_logger",
  "indoc",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "basemind-tree-sitter-stack-graphs"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "basemind-lsp-positions",
  "basemind-stack-graphs",

@@ -154,7 +154,11 @@ fn same_size_edit_with_new_mtime_is_reindexed() {
     rescan(dir.path(), &mut store);
     let before = store.lookup("a.rs").expect("indexed").hash_hex.clone();
 
-    write_stamped(&file, "pub fn a() -> u32 { 2 }\n", settled_stamp() + Duration::from_secs(60));
+    write_stamped(
+        &file,
+        "pub fn a() -> u32 { 2 }\n",
+        settled_stamp() + Duration::from_secs(60),
+    );
     let report = rescan(dir.path(), &mut store);
     assert_eq!(report.stats.updated, 1);
     assert_ne!(store.lookup("a.rs").expect("indexed").hash_hex, before);

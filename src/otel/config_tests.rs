@@ -190,10 +190,12 @@ fn a_file_path_with_an_exporter_list_lacking_file_warns() {
         ("OTEL_TRACES_EXPORTER", "otlp"),
     ]);
     assert!(settings.traces.is_empty());
-    assert!(settings
-        .warnings
-        .iter()
-        .any(|w| w.contains("BASEMIND_OTEL_FILE is set but OTEL_TRACES_EXPORTER does not list `file`")));
+    assert!(
+        settings
+            .warnings
+            .iter()
+            .any(|w| w.contains("BASEMIND_OTEL_FILE is set but OTEL_TRACES_EXPORTER does not list `file`"))
+    );
     assert_eq!(settings.metrics.len(), 1);
 }
 

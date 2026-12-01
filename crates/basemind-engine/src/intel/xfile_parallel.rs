@@ -26,9 +26,9 @@ use rayon::prelude::*;
 use super::{
     COMMIT_BATCH, FactsCatalog, FileEdgesBuilder, FileFacts, Unbound, indexed_submodule, resolve_export_transitively,
 };
-use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
 #[cfg(test)]
 use crate::chunk_drive::drive_chunks_governed;
+use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
 use crate::index::IndexDb;
 use crate::index::keys::{FileEdges, ProbeHash};
 use crate::intel::model::ImportEdge;
