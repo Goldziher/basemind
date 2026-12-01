@@ -27,11 +27,12 @@
 //! bound: whichever trips first. An item heavier than the whole budget still forms a chunk of one
 //! — the driver never yields an empty chunk, so progress is guaranteed.
 //!
-//! ## No channels, no tokio
+//! ## No tokio
 //!
-//! The driver is a plain serial loop; all parallelism lives inside the caller's `process` closure
-//! (rayon), which satisfies the scanner pipeline's rayon-only rule — see
-//! `.ai-rulez/context/scanner-pipeline.md`.
+//! [`drive_chunks_governed`] is a plain serial loop; all parallelism lives inside the caller's
+//! `process` closure (rayon), which satisfies the scanner pipeline's rayon-only rule — see
+//! `.ai-rulez/context/scanner-pipeline.md`. [`drive_chunks_pipelined`] adds exactly one scoped
+//! thread and a rendezvous channel to overlap the serial `absorb` with the next chunk's `process`.
 
 /// Where to cut one chunk: a count bound and a weight bound, applied together.
 ///
@@ -42,13 +43,30 @@
 pub struct ChunkCut {
     max_items: usize,
     max_weight: u64,
+    min_items: usize,
 }
 
 impl ChunkCut {
     /// Both bounds must be non-zero; a zero bound would cut every chunk to nothing and the driver
     /// clamps it to one item rather than spinning.
     pub(crate) const fn new(max_items: usize, max_weight: u64) -> Self {
-        Self { max_items, max_weight }
+        Self {
+            max_items,
+            max_weight,
+            min_items: 1,
+        }
+    }
+
+    /// Keep at least `min_items` items per chunk (capped by `max_items`): the weight bound does not
+    /// cut a chunk shorter, so a chunk always has enough items to keep a worker pool busy until its
+    /// last item.
+    pub(crate) const fn with_min_items(mut self, min_items: usize) -> Self {
+        self.min_items = if min_items < self.max_items {
+            min_items
+        } else {
+            self.max_items
+        };
+        self
     }
 
     /// Index one past the last item of the chunk starting at `start`. Always `> start` while
@@ -60,7 +78,7 @@ impl ChunkCut {
                 return start + offset;
             }
             weight = weight.saturating_add(weigh(item));
-            if weight >= self.max_weight {
+            if weight >= self.max_weight && offset + 1 >= self.min_items {
                 return start + offset + 1;
             }
         }
@@ -126,6 +144,66 @@ pub(crate) fn drive_chunks_governed<C, T, R>(
         start = end;
     }
 }
+
+/// [`drive_chunks_governed`] with `absorb` overlapped with `process`: chunk N is absorbed on one
+/// dedicated scoped thread while chunk N+1 is processed on the calling thread, so the workers
+/// `process` fans out to do not idle through staging or a commit.
+///
+/// - `open` runs on the absorb thread and builds its state `S`, so `S` need not be `Send`;
+///   `absorb` sees every chunk's results in chunk order; `close` consumes the state and its
+///   result is returned. `absorb` runs inside the caller's current tracing span.
+/// - `next_cut` stays on the calling thread and is asked before every chunk, so admission control
+///   and cancellation (`None`) behave as in the serial driver; on `None` the chunks already
+///   processed are absorbed and the drive returns.
+/// - Memory: the hand-off channel has no buffer (a rendezvous), so a produced chunk waits in the
+///   driver until the absorber takes it. At most two chunks' results are live: the one being
+///   absorbed and the one that finished processing (or is processing) behind it.
+/// - A panic in `absorb`, `open` or `close` is re-raised on the calling thread once the drive
+///   stops; a panic in `process` unwinds the calling thread after the absorber has drained.
+pub(crate) fn drive_chunks_pipelined<T, R, S, O>(
+    items: &[T],
+    mut next_cut: impl FnMut() -> Option<ChunkCut>,
+    weigh: impl Fn(&T) -> u64,
+    mut process: impl FnMut(&[T]) -> Vec<R>,
+    open: impl FnOnce() -> S + Send,
+    mut absorb: impl FnMut(&mut S, Vec<R>) + Send,
+    close: impl FnOnce(S) -> O + Send,
+) -> O
+where
+    R: Send,
+    O: Send,
+{
+    std::thread::scope(|scope| {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<Vec<R>>(0);
+        let span = tracing::Span::current();
+        let absorber = scope.spawn(move || {
+            let _entered = span.enter();
+            let mut state = open();
+            for produced in receiver {
+                absorb(&mut state, produced);
+            }
+            close(state)
+        });
+        let mut start = 0usize;
+        while start < items.len() {
+            let Some(cut) = next_cut() else {
+                break;
+            };
+            let end = cut.boundary(items, start, &weigh);
+            let produced = process(&items[start..end]);
+            if sender.send(produced).is_err() {
+                break;
+            }
+            start = end;
+        }
+        drop(sender);
+        absorber.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+#[cfg(test)]
+#[path = "chunk_drive_pipelined_tests.rs"]
+mod pipelined_tests;
 
 #[cfg(test)]
 mod tests {

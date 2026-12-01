@@ -26,7 +26,9 @@ use rayon::prelude::*;
 use super::{
     COMMIT_BATCH, FactsCatalog, FileEdgesBuilder, FileFacts, Unbound, indexed_submodule, resolve_export_transitively,
 };
-use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
+use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
+#[cfg(test)]
+use crate::chunk_drive::drive_chunks_governed;
 use crate::index::IndexDb;
 use crate::index::keys::{FileEdges, ProbeHash};
 use crate::intel::model::ImportEdge;
@@ -36,6 +38,10 @@ use crate::path::RelPath;
 use crate::scanner_lanes::LANE_RESOLVE_XFILE_STITCH;
 use crate::spans;
 use crate::store::Store;
+
+/// A chunk keeps at least this many importers per pool worker however heavy they are, so every
+/// worker has several importers left until the chunk's last one and the straggler tail stays short.
+const STITCH_MIN_IMPORTERS_PER_WORKER: usize = 4;
 
 /// Importers resolved per chunk at most.
 const STITCH_CHUNK_IMPORTERS: usize = 1024;
@@ -146,21 +152,33 @@ pub(super) fn stitch(
     };
     let mut keys: Vec<&String> = importers.keys().collect();
     keys.sort_unstable();
-    let mut staging = Staging {
-        batch: BudgetedWriter::new(index_db, COMMIT_BATCH, "cross-file stitch"),
-        edges: 0,
-    };
+    let min_items = STITCH_MIN_IMPORTERS_PER_WORKER * rayon::current_num_threads();
+    let cut = || Some(ChunkCut::new(STITCH_CHUNK_IMPORTERS, STITCH_CHUNK_WEIGHT).with_min_items(min_items));
     let span = tracing::Span::current();
-    drive_chunks_governed(
-        &mut staging,
-        &keys,
-        || Some(ChunkCut::new(STITCH_CHUNK_IMPORTERS, STITCH_CHUNK_WEIGHT)),
-        |_, key| pass.weight(key),
-        |_, chunk| pass.resolve_chunk(chunk, &span),
-        |staging, resolved| staging.stage(resolved),
-    );
-    let Staging { batch, edges } = staging;
-    let committed = batch.finish();
+    let (committed, edges) = match exec {
+        Exec::Parallel => drive_chunks_pipelined(
+            &keys,
+            cut,
+            |key| pass.weight(key),
+            |chunk| pass.resolve_chunk(chunk, &span),
+            || Staging::new(index_db),
+            |staging, resolved| staging.stage(resolved),
+            Staging::finish,
+        ),
+        #[cfg(test)]
+        Exec::Reference => {
+            let mut staging = Staging::new(index_db);
+            drive_chunks_governed(
+                &mut staging,
+                &keys,
+                cut,
+                |_, key| pass.weight(key),
+                |_, chunk| pass.resolve_chunk(chunk, &span),
+                |staging, resolved| staging.stage(resolved),
+            );
+            staging.finish()
+        }
+    };
     if committed {
         tracing::debug!(edges, "cross-file stitch: staged cross-file resolved edges");
     }
@@ -348,7 +366,19 @@ impl ImporterRun<'_, '_> {
     }
 }
 
-impl Staging<'_> {
+impl<'a> Staging<'a> {
+    fn new(index_db: &'a IndexDb) -> Self {
+        Self {
+            batch: BudgetedWriter::new(index_db, COMMIT_BATCH, "cross-file stitch"),
+            edges: 0,
+        }
+    }
+
+    /// Commit what is left; whether every commit succeeded, and the edges staged.
+    fn finish(self) -> (bool, usize) {
+        (self.batch.finish(), self.edges)
+    }
+
     /// Stage a chunk's rows into the batch, importer by importer in the order given.
     fn stage(&mut self, resolved: Vec<Stitched>) {
         for stitched in resolved {
