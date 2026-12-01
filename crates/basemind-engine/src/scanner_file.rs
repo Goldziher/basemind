@@ -28,6 +28,7 @@ use crate::path::RelPath;
 use crate::scanner::{EmbedMode, FileResult, FileStatus, ScanCancel, ScanError, ScanSource};
 use crate::scanner_filter::Filters;
 use crate::scanner_index_batch::WorkerIndexBatch;
+use crate::scanner_read;
 use crate::store::{FileEntry, Store};
 
 /// Per-worker stack size for the scanner's rayon pool. Tree-sitter parse trees and the recursive
@@ -677,27 +678,27 @@ pub(crate) fn read_working_tree(
     // A full scan never yields a symlink unless `follow_symlinks` is on, but the incremental path
     // (watcher, `rescan paths=[..]`) hands over arbitrary paths: refuse links that could pull a file
     // from outside the repo (`notes.md -> ~/.ssh/id_rsa`) or an endless device (`x.rs -> /dev/zero`).
-    if !follow_symlinks {
-        let link = std::fs::symlink_metadata(&abs).map_err(read_failed)?;
-        if !link.is_file() {
-            return Err(not_regular("not a regular file (symlinks are not followed)"));
+    // The open itself refuses a final-component link, so no separate `lstat` is spent per file.
+    let not_followed = "not a regular file (symlinks are not followed)";
+    let file = scanner_read::open_for_read(&abs, follow_symlinks).map_err(|e| {
+        if !follow_symlinks && scanner_read::is_symlink_refusal(&e) {
+            not_regular(not_followed)
+        } else {
+            read_failed(e)
         }
-        if !rel.starts_with('/') {
-            let inside = match (abs.canonicalize(), root.canonicalize()) {
-                (Ok(abs), Ok(root)) => abs.starts_with(root),
-                _ => false,
-            };
-            if !inside {
-                return Err(not_regular("resolves outside the workspace root"));
-            }
-        }
-    }
-    let file = std::fs::File::open(&abs).map_err(read_failed)?;
+    })?;
     // `fstat` on the open handle, so the size checked is the file actually read (no metadata-then-read
     // race) and a device like `/dev/zero` (reported length 0) is refused rather than slurped.
     let metadata = file.metadata().map_err(read_failed)?;
     if !metadata.is_file() {
-        return Err(not_regular("not a regular file"));
+        return Err(not_regular(if follow_symlinks {
+            "not a regular file"
+        } else {
+            not_followed
+        }));
+    }
+    if !follow_symlinks && !rel.starts_with('/') && !scanner_read::is_inside_root(root, &abs) {
+        return Err(not_regular("resolves outside the workspace root"));
     }
     if metadata.len() > max_file_bytes {
         return Err(FileStatus::SkippedTooLarge { size: metadata.len() });

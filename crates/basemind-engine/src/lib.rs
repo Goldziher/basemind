@@ -74,6 +74,7 @@ pub mod scanner_lanes;
 pub mod scanner_lines;
 pub mod scanner_named;
 pub mod scanner_policy;
+pub mod scanner_read;
 pub mod scanner_vectors;
 pub mod search;
 pub mod source_text;
