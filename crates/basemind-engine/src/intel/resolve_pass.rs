@@ -69,7 +69,8 @@ use crate::index::view::IndexView;
 use crate::intel::model::FileResolvedRefs;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::module_resolver;
-use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
+use crate::intel::resolve_cache::{CacheKey, Outcome, Tally, resolve_cached};
+use crate::intel::resolve_schedule;
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::lang;
 use crate::path::RelPath;
@@ -327,13 +328,33 @@ fn resolve_in_chunks(
     all_committed && index_db.fatal_fault().is_none()
 }
 
+/// One chunk file that has a resolvable language, ready to be scheduled.
+struct Prepared<'a> {
+    index: usize,
+    snapshot: &'a FileSnapshot,
+    lang: crate::lang::LangId,
+    abs: std::path::PathBuf,
+}
+
+impl Prepared<'_> {
+    fn key(&self, precise: bool) -> CacheKey<'_> {
+        let ext = self.abs.extension().and_then(|ext| ext.to_str());
+        CacheKey::new(&self.snapshot.hash_hex, self.lang, precise, ext)
+    }
+}
+
 /// Parallel-compute the resolution facts for `files` through the per-file cache
-/// ([`crate::intel::resolve_cache`]). Returns the `(rel, facts)` pairs to stage; files whose
-/// language can't be interned or whose bytes can't be read are dropped (mirrors the original serial
-/// pass's `continue`). Blob WRITES for cache-miss recomputes happen inside this parallel phase — the
-/// store is content-addressed, so distinct files write distinct paths and `write_bytes_atomic`
-/// makes duplicate-content writes idempotent. Only the small [`FileResolvedRefs`] is retained per
-/// file; source bytes are dropped immediately, and an unchanged file's source is never read.
+/// ([`crate::intel::resolve_cache`]). Returns the `(rel, facts)` pairs to stage, in `files` order;
+/// files whose language can't be interned or whose bytes can't be read are dropped (mirrors the
+/// original serial pass's `continue`). Blob WRITES for cache-miss recomputes happen inside this
+/// parallel phase — the store is content-addressed, so distinct files write distinct paths and
+/// `write_bytes_atomic` makes duplicate-content writes idempotent. Only the small
+/// [`FileResolvedRefs`] is retained per file; source bytes are dropped immediately, and an
+/// unchanged file's source is never read.
+///
+/// Files that share a cache key resolve once and the twins clone the result, and the distinct
+/// resolutions are scheduled heaviest-first ([`crate::intel::resolve_schedule`]); neither changes
+/// what any file resolves to or the order of the returned pairs.
 fn compute_facts(
     root: &Path,
     store: &Store,
@@ -341,38 +362,80 @@ fn compute_facts(
     precise: bool,
     tally: &Tally,
 ) -> Vec<(String, FileResolvedRefs)> {
+    let prepared: Vec<Prepared<'_>> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, snapshot)| {
+            Some(Prepared {
+                index,
+                snapshot,
+                lang: lang::intern(&snapshot.language)?,
+                abs: root.join(&snapshot.rel),
+            })
+        })
+        .collect();
+    let groups = resolve_schedule::plan(prepared.iter().enumerate().map(|(slot, file)| {
+        let key = file.key(precise);
+        resolve_schedule::Item {
+            index: slot,
+            key: (key.hash_hex, key.lang, key.dialect),
+            weight: file.snapshot.size_bytes,
+        }
+    }));
+
     let parent = tracing::Span::current();
-    files
+    let leaders: Vec<Option<FileResolvedRefs>> = groups
         .par_iter()
+        .with_max_len(1)
         .map_init(
             || parent.clone().entered(),
-            |_in_scan, snapshot| {
-                let rel_str = snapshot.rel.as_str();
-                let lang = lang::intern(&snapshot.language)?;
-                let abs = root.join(rel_str);
-                let ext = abs.extension().and_then(|ext| ext.to_str());
-                let key = CacheKey::new(&snapshot.hash_hex, lang, precise, ext);
-                let (refs, outcome) = resolve_cached(store, &key, || {
-                    let bytes = std::fs::read(&abs).ok()?;
-                    match contain_panic(|| crate::intel::resolve::resolve_file(lang, &abs, &bytes, precise)) {
-                        Ok(computed) => Some(computed),
-                        Err(reason) => {
-                            tracing::warn!(
-                                path = rel_str,
-                                lang,
-                                reason,
-                                "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
-                            );
-                            None
-                        }
-                    }
-                });
-                tally.record(outcome);
-                Some((rel_str.to_string(), refs?))
-            },
+            |_in_scan, group| resolve_one(store, &prepared[group[0]], precise, tally),
         )
-        .flatten()
+        .collect();
+
+    let mut resolved: Vec<Option<FileResolvedRefs>> = vec![None; files.len()];
+    for (group, leader) in groups.iter().zip(leaders) {
+        for &slot in &group[1..] {
+            let twin = &prepared[slot];
+            resolved[twin.index] = match &leader {
+                Some(refs) => {
+                    tally.record(Outcome::Hit);
+                    Some(refs.clone())
+                }
+                // The leader's bytes were unreadable or its resolver panicked; a twin sits at its
+                // own path and may fare differently, so it gets its own attempt.
+                None => resolve_one(store, twin, precise, tally),
+            };
+        }
+        resolved[prepared[group[0]].index] = leader;
+    }
+    files
+        .iter()
+        .zip(resolved)
+        .filter_map(|(snapshot, refs)| Some((snapshot.rel.clone(), refs?)))
         .collect()
+}
+
+/// One file's facts through the cache, running the engines only on a miss.
+fn resolve_one(store: &Store, file: &Prepared<'_>, precise: bool, tally: &Tally) -> Option<FileResolvedRefs> {
+    let key = file.key(precise);
+    let (refs, outcome) = resolve_cached(store, &key, || {
+        let bytes = std::fs::read(&file.abs).ok()?;
+        match contain_panic(|| crate::intel::resolve::resolve_file(file.lang, &file.abs, &bytes, precise)) {
+            Ok(computed) => Some(computed),
+            Err(reason) => {
+                tracing::warn!(
+                    path = file.snapshot.rel.as_str(),
+                    lang = file.lang,
+                    reason,
+                    "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
+                );
+                None
+            }
+        }
+    });
+    tally.record(outcome);
+    refs
 }
 
 /// Drain one chunk's computed facts into the `IndexWriter` SERIALLY, committing on
@@ -668,3 +731,7 @@ mod tests {
         assert_eq!(import_uses.len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_pass_compute_tests.rs"]
+mod compute_tests;

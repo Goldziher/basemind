@@ -37,6 +37,8 @@ pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;
+/// Chunk layout for the resolve pass: same-content files share one resolution, heaviest first.
+pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
