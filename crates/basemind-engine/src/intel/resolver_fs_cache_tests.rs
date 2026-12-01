@@ -52,7 +52,12 @@ fn a_path_beneath_a_regular_file_is_remembered_as_missing() {
         .get_or_probe(&beneath_file, probe)
         .expect_err("still beneath a file");
 
-    assert_eq!(first.kind(), io::ErrorKind::NotADirectory);
+    // Unix reports a non-directory component; Windows reports the path as not found.
+    assert!(
+        matches!(first.kind(), io::ErrorKind::NotADirectory | io::ErrorKind::NotFound),
+        "unexpected error kind {:?}",
+        first.kind()
+    );
     assert_eq!(second.kind(), io::ErrorKind::NotFound);
     assert_eq!(memo.misses.load(Ordering::Relaxed), 1, "asked the file system once");
 }
