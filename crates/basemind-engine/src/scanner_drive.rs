@@ -10,9 +10,13 @@
 //! one of those results. Issue #62 is what that costs.
 //!
 //! Here the candidates are driven through [`crate::chunk_drive`] in chunks: rayon still runs the
-//! whole chunk in parallel, but the chunk's results are absorbed and dropped before the next chunk
-//! is computed, so live `FileResult`s are O(chunk). What survives a chunk is only what the stale
-//! purge and the post-barrier lanes genuinely need — path sets and metadata-only batch descriptors.
+//! whole chunk in parallel, but a chunk's results are absorbed and dropped as soon as the chunk
+//! finishes, so live `FileResult`s are O(two chunks). The next chunk starts while the previous one
+//! finishes, so workers that run out of items (or wait on a closing index commit) at a chunk's tail
+//! pick up the next chunk instead of idling; the changes the absorb owes the file map are queued
+//! and made when the drive stops, because chunks read the map while they process. What survives a
+//! chunk is only what the stale purge and the post-barrier lanes genuinely need — path sets and
+//! metadata-only batch descriptors.
 //!
 //! ## Advisory at the leaves, actuating here
 //!
@@ -43,7 +47,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 use crate::backpressure::{AdmitOutcome, FootprintGate};
-use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
+use crate::chunk_drive::{ChunkPlan, drive_chunks_overlapped};
 use crate::config::Config;
 use crate::embed_progress::EmbedReporter;
 use crate::scan_evidence::ScanBreadcrumb;
@@ -347,13 +351,59 @@ pub struct DriveOutcome {
     pub(crate) doc_seen: ahash::AHashSet<String>,
 }
 
-/// Everything the absorb pass mutates, threaded through the driver rather than captured — the
-/// parallel `process` half needs `&Store` at the same time this half needs `&mut Store`.
+/// A change to the file map that the absorb pass owes the [`Store`] but cannot make while chunks
+/// are still processing against it. Applied in order, once the drive has stopped.
+enum StoreOp {
+    Upsert(String, crate::store::FileEntry),
+    #[cfg(feature = "documents")]
+    RemoveDocTombstone(String),
+    #[cfg(feature = "documents")]
+    UpsertDocTombstone(String, crate::store_doc_tombstone::DocTombstone),
+    #[cfg(feature = "documents")]
+    UpsertDoc(String, crate::store::DocEntry),
+    #[cfg(feature = "documents")]
+    OweDoc(String),
+    #[cfg(feature = "documents")]
+    SettleDoc(String),
+    #[cfg(feature = "code-search")]
+    OweCode(String),
+    #[cfg(feature = "code-search")]
+    SettleCode(String),
+}
+
+/// Make the changes the absorb pass queued, in the order it queued them.
+fn apply_store_ops(store: &mut Store, ops: Vec<StoreOp>) {
+    for op in ops {
+        match op {
+            StoreOp::Upsert(path, entry) => store.upsert(path, entry),
+            #[cfg(feature = "documents")]
+            StoreOp::RemoveDocTombstone(path) => {
+                store.remove_doc_tombstone(&path);
+            }
+            #[cfg(feature = "documents")]
+            StoreOp::UpsertDocTombstone(path, tombstone) => store.upsert_doc_tombstone(path, tombstone),
+            #[cfg(feature = "documents")]
+            StoreOp::UpsertDoc(path, entry) => store.upsert_doc(path, entry),
+            #[cfg(feature = "documents")]
+            StoreOp::OweDoc(path) => store.pending_vectors.owe_doc(&path),
+            #[cfg(feature = "documents")]
+            StoreOp::SettleDoc(path) => store.pending_vectors.settle_docs(&[path.as_str()]),
+            #[cfg(feature = "code-search")]
+            StoreOp::OweCode(path) => store.pending_vectors.owe_code(&path),
+            #[cfg(feature = "code-search")]
+            StoreOp::SettleCode(path) => store.pending_vectors.settle_code(&[path.as_str()]),
+        }
+    }
+}
+
+/// Everything the absorb pass touches. The store is only read here: chunks keep processing against
+/// it while an earlier chunk is absorbed, so the changes the absorb owes it are queued in `ops`.
 struct DriveCtx<'a> {
-    store: &'a mut Store,
+    store: &'a Store,
     stats: &'a mut ScanStats,
     observer: &'a mut dyn ScanObserver,
     out: DriveOutcome,
+    ops: Vec<StoreOp>,
 }
 
 /// Drive `candidates` through the per-file pipeline in memory-bounded chunks.
@@ -398,32 +448,33 @@ where
     S: Fn() -> Option<u64>,
 {
     let pool_threads = pool.current_num_threads();
-    // The governor decides the worker ceiling in `next_cut`; `process` reads it one statement ~keep
-    // later on the same thread. A `Cell` passes it across without either closure having to ~keep
-    // borrow the governor, which only one of them may. ~keep
-    let workers = Cell::new(pool_threads);
     #[cfg(feature = "documents")]
     drive
         .filters
         .doc_phase
         .begin(std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs));
     // A fatal index commit failure (disk full, poisoned handle) stops the drive like a cancel: every
-    // later commit would fail too. Held as a handle clone because `ctx` owns the `&mut Store`.
+    // later commit would fail too. Held as a handle clone because `ctx` borrows the store.
     let index_db = store.index_db.clone();
     // `stats` may already carry counts from earlier work; the summary reports only this drive's. ~keep
     #[cfg(feature = "documents")]
     let deferred_before = stats.docs_deferred;
+    let shared: &Store = store;
     let mut ctx = DriveCtx {
-        store,
+        store: shared,
         stats,
         observer,
         out: DriveOutcome::default(),
+        ops: Vec::new(),
     };
-    // Set by the cut closure, read after the drive: `ctx` is mutably borrowed while it runs. ~keep
+    // Set by the plan closure, read after the drive: `ctx` is mutably borrowed while it runs. ~keep
     let ceiling_hit = Cell::new(false);
 
-    drive_chunks_governed(
-        &mut ctx,
+    // Chunks are cut on count alone: a candidate's cost is not knowable before it is read, and the
+    // bytes a chunk touches are held by at most one worker each, never by the chunk. A chunk that
+    // leaves part of the pool idle (narrowed by the governor or capped for inline embedding) runs
+    // alone, so the worker ceiling holds; otherwise the next chunk starts while it finishes.
+    drive_chunks_overlapped(
         candidates,
         || {
             if !drive.cancel.is_cancelled() && governor.breaches_hard_ceiling() {
@@ -435,19 +486,19 @@ where
                 return None;
             }
             let plan = governor.admit();
-            workers.set(plan.workers);
-            Some(ChunkCut::new(plan.items, u64::MAX))
+            let max_workers = chunk_max_workers(plan.workers, pool_threads, drive.embed, drive.config);
+            Some(ChunkPlan {
+                items: plan.items,
+                params: max_workers,
+                overlap: max_workers == 0 || max_workers >= pool_threads,
+            })
         },
-        // Chunks are cut on count alone: a candidate's cost is not knowable before it is read, and
-        // the bytes a chunk touches are held by at most one worker each, never by the chunk.
-        |_, _| 0,
-        |ctx: &DriveCtx<'_>, chunk| {
-            let max_workers = chunk_max_workers(workers.get(), pool_threads, drive.embed, drive.config);
+        |chunk, max_workers| {
             run_candidates(
                 chunk,
                 drive.root,
                 drive.filters,
-                ctx.store,
+                shared,
                 drive.source,
                 drive.config,
                 drive.scope,
@@ -457,7 +508,7 @@ where
                 pool,
             )
         },
-        |ctx: &mut DriveCtx<'_>, produced| apply_outcomes(ctx, produced),
+        |produced| apply_outcomes(&mut ctx, produced),
     );
 
     ctx.stats.footprint_ceiling_hit |= ceiling_hit.get();
@@ -476,7 +527,9 @@ where
             tracing::warn!("{summary}");
         }
     }
-    Ok(ctx.out)
+    let DriveCtx { out, ops, .. } = ctx;
+    apply_store_ops(store, ops);
+    Ok(out)
 }
 
 /// The single end-of-phase line that replaces a warning per deferred document; `None` when nothing
@@ -510,7 +563,7 @@ pub(crate) fn keeps_prior_entry(status: &FileStatus) -> bool {
     }
 }
 
-/// Drain one chunk's parallel-map results into the single-threaded store, the stats, and the
+/// Drain one chunk's parallel-map results into the queued store changes, the stats, and the
 /// observer. The `Vec<FileResult>` dies with this call — that is the whole bound.
 fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
     ctx.observer.on_batch(outcomes.len());
@@ -571,7 +624,7 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 if *over_chunk_cap {
                     ctx.stats.docs_over_chunk_cap += 1;
                 }
-                ctx.store.remove_doc_tombstone(&o.path);
+                ctx.ops.push(StoreOp::RemoveDocTombstone(o.path.clone()));
             }
             #[cfg(feature = "documents")]
             FileStatus::DocTimedOut => {
@@ -611,36 +664,36 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
             ctx.out.doc_seen.insert(o.path.clone());
         }
         if let Some(entry) = o.upsert.take() {
-            ctx.store.upsert(&o.path, entry);
+            ctx.ops.push(StoreOp::Upsert(o.path.clone(), entry));
             if matches!(o.status, FileStatus::Unchanged) {
                 ctx.observer.on_restamp(&o.path);
             }
         }
         #[cfg(feature = "documents")]
         if let Some(tombstone) = o.doc_tombstone.take() {
-            ctx.store.upsert_doc_tombstone(&o.path, tombstone);
+            ctx.ops.push(StoreOp::UpsertDocTombstone(o.path.clone(), tombstone));
         }
         #[cfg(feature = "documents")]
         if let Some(entry) = o.doc_upsert.take() {
-            ctx.store.upsert_doc(&o.path, entry);
+            ctx.ops.push(StoreOp::UpsertDoc(o.path.clone(), entry));
         }
         // A batch with rows to write puts its path in the owed set; one with none takes it out, so
         // a debt from an earlier scan does not outlive the content it was for. ~keep
         #[cfg(feature = "documents")]
         if let Some(batch) = o.doc_batch.take() {
             if batch.emit_rows && batch.embedding_dim > 0 {
-                ctx.store.pending_vectors.owe_doc(&o.path);
+                ctx.ops.push(StoreOp::OweDoc(o.path.clone()));
             } else {
-                ctx.store.pending_vectors.settle_docs(&[o.path.as_str()]);
+                ctx.ops.push(StoreOp::SettleDoc(o.path.clone()));
             }
             ctx.out.doc_batches.push(batch);
         }
         #[cfg(feature = "code-search")]
         if let Some(batch) = o.code_batch.take() {
             if batch.embedding_dim > 0 {
-                ctx.store.pending_vectors.owe_code(&o.path);
+                ctx.ops.push(StoreOp::OweCode(o.path.clone()));
             } else {
-                ctx.store.pending_vectors.settle_code(&[o.path.as_str()]);
+                ctx.ops.push(StoreOp::SettleCode(o.path.clone()));
             }
             ctx.out.code_batches.push(batch);
         }
@@ -657,10 +710,15 @@ mod failure_tests;
 mod ceiling_tests;
 
 #[cfg(test)]
+#[path = "scanner_drive_overlap_tests.rs"]
+mod overlap_tests;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
 
     #[test]
     fn only_a_pass_that_can_embed_is_capped_to_the_embed_pool() {

@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - a batch naming a path that is gone from disk finds the index entries under it by key range instead of walking every key, so the cost no longer grows with the size of the index (#405)
 
 ### Changed
+- The extract phase of a scan keeps its workers busy across chunk boundaries: the next chunk starts while the previous one finishes, so workers that ran out of items or waited on a closing index commit at a chunk's tail take the next chunk's files instead of idling, and absorbing a chunk's results overlaps the next chunk's extraction; the file map is updated when the drive stops, results stay identical, at most two chunks' results are live, and a chunk narrowed by memory pressure or capped for inline embedding still runs alone
 - A scan no longer stats a blob before opening it: reads, writes and mtime refreshes open the path in the layout of the namespace directly and look in the other layout only after a not-found, which cut the per-blob metadata calls that took a large share of a cold scan of a large monorepo; a blob written beside a stale copy in the other layout leaves that copy for the sweep, as before for any twin
 
 - `basemind scan` writes its per-file lines through a block buffer flushed at each batch and at the end (every line on a terminal), instead of one locked stdout write per line; the output is unchanged
