@@ -70,10 +70,15 @@ const SMALL: &str = "def small(x):\n    y = x\n    return y\n";
 #[test]
 fn twins_and_scheduling_leave_the_chunk_output_identical_to_independent_resolution() {
     let twin = "def twin(q):\n    r = q\n    return r  # compute-tests-twin\n";
+    // The blob cache is content-addressed and shared by every test in the process, so this test's
+    // distinct contents carry a marker no sibling test uses; otherwise a sibling that resolved
+    // `BIG` or `SMALL` first turns this test's expected misses into hits.
+    let big = format!("{BIG}# compute-tests-twins-big\n");
+    let small = format!("{SMALL}# compute-tests-twins-small\n");
     let sources = [
-        ("small.py", SMALL),
+        ("small.py", small.as_str()),
         ("twin_a.py", twin),
-        ("big.py", BIG),
+        ("big.py", big.as_str()),
         ("twin_b.py", twin),
         ("twin_c.py", twin),
     ];
