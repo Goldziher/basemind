@@ -244,3 +244,36 @@ fn a_panic_in_process_reaches_the_caller() {
         |_| {},
     );
 }
+
+#[test]
+fn a_plan_without_overlap_waits_for_the_chunk_still_running_before_it() {
+    let items: Vec<u32> = (0..6).collect();
+    let mut drawn = 0usize;
+    let next_chunk = move || {
+        drawn += 1;
+        Some(ChunkPlan {
+            items: 2,
+            params: (),
+            overlap: drawn != 2,
+        })
+    };
+    let running = AtomicUsize::new(0);
+    let widest = AtomicUsize::new(0);
+    drive_chunks_overlapped(
+        &items,
+        next_chunk,
+        |chunk, ()| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            widest.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(60));
+            running.fetch_sub(1, Ordering::SeqCst);
+            chunk.to_vec()
+        },
+        |_| {},
+    );
+    assert_eq!(
+        widest.load(Ordering::SeqCst),
+        1,
+        "the narrowed second chunk and its neighbours never ran together"
+    );
+}

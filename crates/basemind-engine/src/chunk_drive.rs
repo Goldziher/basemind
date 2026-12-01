@@ -323,7 +323,8 @@ pub(crate) struct EpochEnd {
 /// - `next_chunk` runs on the calling thread before every launch, so admission control and
 ///   cancellation (`None`) behave as in the serial driver; on `None` the chunks already launched
 ///   are absorbed and the drive returns. A plan with `overlap == false` makes the following chunk
-///   wait for this one to be absorbed, which is how a narrowed drive keeps its worker ceiling.
+///   wait for this one to be absorbed, and itself waits for every earlier chunk to be absorbed, so
+///   a narrowed chunk runs alone and the drive keeps its worker ceiling.
 /// - Memory: at most [`OVERLAP_DEPTH`] chunks' results are live, plus nothing else the serial
 ///   drive did not already hold.
 /// - A panic in `process` is re-raised on the calling thread once the chunks in flight have
@@ -368,13 +369,29 @@ where
         let mut overlap = false;
         let mut stopped = false;
         let mut quiescing = false;
+        // A plan that does not allow overlap, drawn while an earlier chunk is still running, waits
+        // here until every earlier chunk is absorbed: it leaves workers idle, so it runs alone.
+        let mut deferred: Option<ChunkPlan<P>> = None;
         loop {
             let room = in_flight.len() < OVERLAP_DEPTH && (in_flight.is_empty() || overlap);
             if room && !stopped && !quiescing && start < items.len() {
-                let Some(plan) = next_chunk() else {
-                    stopped = true;
-                    continue;
+                let plan = match deferred.take() {
+                    Some(plan) => plan,
+                    None => match next_chunk() {
+                        Some(plan) => plan,
+                        None => {
+                            stopped = true;
+                            continue;
+                        }
+                    },
                 };
+                if !plan.overlap && !in_flight.is_empty() {
+                    deferred = Some(plan);
+                    let handle = in_flight.pop_front().expect("a chunk is in flight");
+                    let flow = absorb(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+                    quiescing |= flow == Flow::Quiesce;
+                    continue;
+                }
                 let end = ChunkCut::new(plan.items, u64::MAX).boundary(items, start, &|_: &T| 0);
                 let chunk = &items[start..end];
                 let params = plan.params;
