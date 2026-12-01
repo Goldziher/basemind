@@ -560,7 +560,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
              (module (class_definition name: (identifier) @export))\n\
              (module (decorated_definition (function_definition name: (identifier) @export)))\n\
              (module (decorated_definition (class_definition name: (identifier) @export)))\n\
-             (module (expression_statement (assignment left: (identifier) @export)))"
+             (module (assignment left: (identifier) @export))"
         }
         "java" => {
             "(program (class_declaration name: (identifier) @export))\n\
