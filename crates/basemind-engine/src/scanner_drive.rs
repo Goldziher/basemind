@@ -659,7 +659,7 @@ pub(crate) fn keeps_prior_entry(status: &FileStatus) -> bool {
 /// Drain one chunk's parallel-map results into the queued store changes, the stats, and the
 /// observer. The `Vec<FileResult>` dies with this call — that is the whole bound.
 fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
-    ctx.observer.on_batch(outcomes.len());
+    let live_results = outcomes.len();
     for mut o in outcomes {
         ctx.stats.scanned += 1;
         match &o.status {
@@ -795,6 +795,7 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
         }
         ctx.observer.on_file(FileResult::bare(o.path, o.status));
     }
+    ctx.observer.on_batch(live_results);
 }
 
 #[cfg(test)]
