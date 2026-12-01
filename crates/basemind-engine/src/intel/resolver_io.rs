@@ -287,8 +287,13 @@ pub(crate) fn read(path: &Path, coverage: Coverage) -> io::Result<Vec<u8>> {
 /// Record that a resolver read `path` and got `bytes` (`None` when the read failed), for a reader
 /// that reaches the disk itself.
 pub(crate) fn note_read(path: &Path, bytes: Option<&[u8]>, coverage: Coverage) {
-    let seen = bytes.map_or(Seen::Absent, |bytes| Seen::Hashed(digest(bytes)));
-    record(Class::File, path, seen, coverage);
+    note_read_hash(path, bytes.map(digest), coverage);
+}
+
+/// [`note_read`] for a reader that kept the [`digest`] of the bytes it read rather than the bytes
+/// (`None` when the read failed).
+pub(crate) fn note_read_hash(path: &Path, hash: Option<Hash>, coverage: Coverage) {
+    record(Class::File, path, hash.map_or(Seen::Absent, Seen::Hashed), coverage);
 }
 
 /// Whether `path` is a regular file, recording the answer.
