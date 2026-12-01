@@ -14,7 +14,9 @@
 //!
 //! Only a successful answer or a definite `NotFound` is kept; any other error (permissions, an I/O
 //! fault) is returned to the caller each time, never remembered. Each memo holds at most
-//! [`MAX_ENTRIES`] paths; past that, probes still answer, they are just not kept.
+//! [`MAX_ENTRIES`] paths and [`MAX_BYTES`] of path and value bytes; past either, probes still
+//! answer, they are just not kept. The byte bound is the one that matters for the file-content memo,
+//! whose values are whole files.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,13 @@ use ahash::AHashMap;
 /// paths; the bound keeps a pathological tree from growing the memo without limit.
 pub(crate) const MAX_ENTRIES: usize = 1 << 20;
 
+/// Bytes one memo keeps, summed over its path keys and values. Bounds the memo by memory rather than
+/// by count, so a memo of whole files or of long paths cannot grow past it however many it holds.
+pub(crate) const MAX_BYTES: usize = 64 << 20;
+
+/// Bookkeeping bytes a kept entry costs beyond its path and value.
+const ENTRY_OVERHEAD: usize = 64;
+
 /// Independent locks a memo spreads its paths over, so concurrent workers rarely contend.
 const SHARDS: usize = 16;
 
@@ -34,20 +43,37 @@ const SHARDS: usize = 16;
 struct Memo<V> {
     shards: Vec<RwLock<AHashMap<PathBuf, Option<V>>>>,
     entries: AtomicUsize,
+    /// Bytes held by the kept entries, by `weigh` and the path lengths.
+    bytes: AtomicUsize,
     /// Probes that reached the file system.
     misses: AtomicU64,
     /// A disabled memo asks the file system every time: the reference for the cached behaviour.
     enabled: bool,
     cap: usize,
+    byte_cap: usize,
+    /// Bytes a value holds beyond its inline size.
+    weigh: fn(&V) -> usize,
 }
 
 impl<V: Clone> Memo<V> {
     fn new(enabled: bool) -> Self {
-        Self::with_cap(enabled, MAX_ENTRIES)
+        Self::with_caps(enabled, MAX_ENTRIES, MAX_BYTES, |_| 0)
     }
 
+    fn weighted(enabled: bool, weigh: fn(&V) -> usize) -> Self {
+        Self::with_caps(enabled, MAX_ENTRIES, MAX_BYTES, weigh)
+    }
+
+    #[cfg(test)]
     fn with_cap(enabled: bool, cap: usize) -> Self {
+        Self::with_caps(enabled, cap, MAX_BYTES, |_| 0)
+    }
+
+    fn with_caps(enabled: bool, cap: usize, byte_cap: usize, weigh: fn(&V) -> usize) -> Self {
         Self {
+            bytes: AtomicUsize::new(0),
+            byte_cap,
+            weigh,
             shards: (0..SHARDS).map(|_| RwLock::new(AHashMap::new())).collect(),
             entries: AtomicUsize::new(0),
             misses: AtomicU64::new(0),
@@ -60,6 +86,10 @@ impl<V: Clone> Memo<V> {
         let hash = ahash::RandomState::with_seeds(1, 2, 3, 4).hash_one(path);
         let index = usize::try_from(hash % SHARDS as u64).unwrap_or(0);
         &self.shards[index]
+    }
+
+    fn entry_weight(&self, path: &Path, value: &Option<V>) -> usize {
+        ENTRY_OVERHEAD + path.as_os_str().len() + value.as_ref().map_or(0, self.weigh)
     }
 
     /// The memoised answer for `path`, or `probe`'s, which is then kept.
@@ -84,12 +114,16 @@ impl<V: Clone> Memo<V> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Some(None),
             Err(_) => None,
         };
-        if let Some(kept) = kept
-            && self.entries.load(Ordering::Relaxed) < self.cap
-        {
-            let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if shard.insert(path.to_path_buf(), kept).is_none() {
-                self.entries.fetch_add(1, Ordering::Relaxed);
+        if let Some(kept) = kept {
+            let weight = self.entry_weight(path, &kept);
+            if self.entries.load(Ordering::Relaxed) < self.cap
+                && self.bytes.load(Ordering::Relaxed).saturating_add(weight) <= self.byte_cap
+            {
+                let mut shard = shard.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if shard.insert(path.to_path_buf(), kept).is_none() {
+                    self.entries.fetch_add(1, Ordering::Relaxed);
+                    self.bytes.fetch_add(weight, Ordering::Relaxed);
+                }
             }
         }
         result
@@ -128,7 +162,7 @@ impl FsProbeCache {
             #[cfg(feature = "code-intel-js")]
             canonical: Memo::new(enabled),
             #[cfg(feature = "code-intel-js")]
-            reads: Memo::new(enabled),
+            reads: Memo::weighted(enabled, |bytes| bytes.len()),
         }
     }
 

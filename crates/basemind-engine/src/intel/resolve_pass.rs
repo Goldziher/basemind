@@ -321,6 +321,7 @@ fn resolve_in_chunks(
             harvest(facts);
         },
     );
+    crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
     tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");
     all_committed && index_db.fatal_fault().is_none()
