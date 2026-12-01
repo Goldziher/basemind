@@ -320,3 +320,35 @@ fn the_workspace_walk_is_shared_per_root() {
         &reference.workspace(tmp.path())
     ));
 }
+
+#[test]
+fn concurrent_misses_never_keep_more_than_the_byte_budget() {
+    let memo: Memo<Vec<u8>> = Memo::with_caps(true, MAX_ENTRIES, 1000, |value| value.len());
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let memo = &memo;
+            scope.spawn(move || {
+                for index in 0..50 {
+                    let path = std::path::PathBuf::from(format!("/repo/w{worker}/file{index}.json"));
+                    memo.get_or_probe(&path, || Ok(vec![0u8; 100])).expect("probe");
+                }
+            });
+        }
+    });
+
+    let kept = memo.bytes.load(Ordering::Relaxed);
+    assert!(kept <= 1000, "kept {kept} bytes over a 1000-byte budget");
+}
+
+#[test]
+fn a_listing_is_weighed_by_its_names() {
+    let memo: Memo<Arc<DirListing>> = Memo::weighted(true, |listing| listing.heap_bytes());
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tmp.path().join("a.ts"), "").expect("write");
+
+    memo.get_or_probe(tmp.path(), || DirListing::read(tmp.path()).map(Arc::new))
+        .expect("probe");
+
+    let path_only = ENTRY_OVERHEAD + tmp.path().as_os_str().len();
+    assert!(memo.bytes.load(Ordering::Relaxed) > path_only);
+}

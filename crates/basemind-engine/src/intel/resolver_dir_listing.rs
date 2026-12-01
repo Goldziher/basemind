@@ -25,6 +25,9 @@ use ahash::{AHashMap, AHashSet};
 /// it to answer a handful of probes would cost more than the probes.
 pub(crate) const MAX_LISTED: usize = 4096;
 
+/// Bookkeeping bytes one stored name costs beyond its text.
+const LISTED_NAME_OVERHEAD: usize = 32;
+
 /// What a listing says about one name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lookup {
@@ -83,6 +86,15 @@ impl DirListing {
             }
         }
         Ok(listing)
+    }
+
+    /// The bytes the listing's names hold, for the memo's byte budget: each name is stored twice
+    /// (as listed and folded) with its bookkeeping.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.entries
+            .keys()
+            .map(|name| 2 * (name.len() + LISTED_NAME_OVERHEAD))
+            .sum()
     }
 
     fn too_large() -> Self {
