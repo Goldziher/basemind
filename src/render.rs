@@ -7,7 +7,7 @@
 //! Auto-disables ANSI on non-TTY stdout and when `NO_COLOR` is set.
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{BufWriter, IsTerminal, Write};
 use std::path::Path;
 
 use anstream::AutoStream;
@@ -46,6 +46,10 @@ pub fn stdout(force_off: bool) -> AutoStream<std::io::Stdout> {
 }
 
 const COL_PATH: usize = 8;
+
+/// Buffer between the scan's per-file lines and stdout. Off a terminal the lines are written in
+/// blocks (flushed at each batch and at the end) instead of one locked write per line.
+const OUT_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Per-grammar tally of files that parsed with errors, so a grammar with gaps produces one summary
 /// line instead of one `warn` line per file.
@@ -126,31 +130,48 @@ pub fn render_files(w: &mut impl Write, results: &[FileResult], verbosity: Verbo
 /// never has to be handed a `Vec` of every file in the repo just to print one line per file. The
 /// summary is still rendered by the caller from `report.stats` once the scan returns. Parse-error
 /// warnings are tallied per grammar and printed by [`finish`](Self::finish) unless `-v`.
-pub struct ScanLineObserver {
-    out: AutoStream<std::io::Stdout>,
+pub struct ScanLineObserver<W: Write = AutoStream<std::io::Stdout>> {
+    out: BufWriter<W>,
     verbosity: Verbosity,
     tally: WarnTally,
+    interactive: bool,
 }
 
 impl ScanLineObserver {
     /// `force_off` mirrors [`stdout`]'s `--no-color` flag.
     pub fn new(force_off: bool, verbosity: Verbosity) -> Self {
+        Self::with_writer(stdout(force_off), verbosity, std::io::stdout().is_terminal())
+    }
+}
+
+impl<W: Write> ScanLineObserver<W> {
+    /// Observer writing to `out`; `interactive` flushes after every line instead of every batch.
+    pub fn with_writer(out: W, verbosity: Verbosity, interactive: bool) -> Self {
         Self {
-            out: stdout(force_off),
+            out: BufWriter::with_capacity(OUT_BUFFER_BYTES, out),
             verbosity,
             tally: WarnTally::default(),
+            interactive,
         }
     }
 
     /// Print the per-grammar warning summary. Call once the scan has returned.
     pub fn finish(&mut self) {
         self.tally.flush(&mut self.out);
+        let _ = self.out.flush();
     }
 }
 
-impl ScanObserver for ScanLineObserver {
+impl<W: Write> ScanObserver for ScanLineObserver<W> {
     fn on_file(&mut self, result: FileResult) {
         render_or_tally(&mut self.out, &mut self.tally, &result, self.verbosity);
+        if self.interactive {
+            let _ = self.out.flush();
+        }
+    }
+
+    fn on_batch(&mut self, _live_results: usize) {
+        let _ = self.out.flush();
     }
 }
 
@@ -646,9 +667,13 @@ const _: usize = COL_PATH;
 
 #[cfg(test)]
 mod tests {
-    use super::{WarnTally, format_elapsed, phase_timings_line, sanitize_path, updated_with_reused};
+    use std::io::Write;
+
+    use super::{
+        ScanLineObserver, Verbosity, WarnTally, format_elapsed, phase_timings_line, sanitize_path, updated_with_reused,
+    };
     use crate::scan_phase_peaks::PhasePeak;
-    use crate::scanner::{FileResult, FileStatus};
+    use crate::scanner::{FileResult, FileStatus, ScanObserver};
 
     fn result(path: &str, status: FileStatus) -> FileResult {
         FileResult::bare(path.to_string(), status)
@@ -717,6 +742,50 @@ mod tests {
         assert!(!tally.absorb(&clean));
         assert!(!tally.absorb(&result("b.rs", FileStatus::Unchanged)));
         assert!(tally.summary_lines().is_empty());
+    }
+
+    /// Counts `write` calls reaching the underlying sink and keeps what was written.
+    #[derive(Default)]
+    struct CountingSink {
+        writes: std::rc::Rc<std::cell::Cell<usize>>,
+        bytes: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+    }
+
+    impl Write for CountingSink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.writes.set(self.writes.get() + 1);
+            self.bytes.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn non_interactive_observer_buffers_lines_until_the_batch_ends() {
+        let sink = CountingSink::default();
+        let (writes, bytes) = (sink.writes.clone(), sink.bytes.clone());
+        let mut observer = ScanLineObserver::with_writer(sink, Verbosity::Verbose, false);
+        for i in 0..50 {
+            observer.on_file(result(&format!("src/f{i}.rs"), FileStatus::Unchanged));
+        }
+        assert_eq!(writes.get(), 0, "no write reaches the sink before the batch flush");
+        observer.on_batch(50);
+        assert_eq!(writes.get(), 1, "one block write for the whole batch");
+        let text = String::from_utf8(bytes.borrow().clone()).unwrap();
+        assert_eq!(text.lines().count(), 50);
+    }
+
+    #[test]
+    fn interactive_observer_flushes_every_line() {
+        let sink = CountingSink::default();
+        let writes = sink.writes.clone();
+        let mut observer = ScanLineObserver::with_writer(sink, Verbosity::Verbose, true);
+        observer.on_file(result("src/a.rs", FileStatus::Unchanged));
+        assert_eq!(writes.get(), 1);
+        observer.on_file(result("src/b.rs", FileStatus::Unchanged));
+        assert_eq!(writes.get(), 2);
     }
 
     #[test]
