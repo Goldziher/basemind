@@ -61,6 +61,8 @@ pub(crate) fn run_goto_definition(
         tracing::debug!(path = %params.path, %error, "goto_definition: resolution blob unreadable — treating as no in-file edge");
         None
     });
+    // A file that resolved to nothing is cached as an empty blob; that is no facts, not a miss to explain.
+    let refs = refs.filter(|r| !r.is_empty());
     let resolution_ran = refs.is_some();
     let pass_complete = resolution_ran || resolve_pass_complete(&store);
     let intra_def = refs

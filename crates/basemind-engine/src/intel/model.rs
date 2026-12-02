@@ -42,7 +42,10 @@ pub const RESOLVE_EPOCH: u16 = 5;
 /// A resolved intra-file reference edge: a use identifier binds to a definition in the SAME file.
 /// Both endpoints are byte spans into the file. Cross-file edges are never stored here (see the
 /// module docs) — they are derived into the index at scan time.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+///
+/// Edges order by use span, then definition span; a resolver sorts its `intra` list so the same source
+/// always yields the same list, whatever order its engine discovered the edges in.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResolvedEdge {
     pub use_start: u32,
     pub use_end: u32,

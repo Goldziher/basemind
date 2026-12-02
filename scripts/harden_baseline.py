@@ -161,7 +161,10 @@ def main(argv: list[str]) -> int:
         print(candidate(label, args.features, measured))
         return 0
 
-    found = regressions(measured, entry["repos"], baselines["threshold_pct"],
+    found = regressions(
+        measured,
+        entry["repos"],
+        baselines["threshold_pct"],
         baselines["min_abs_ms"],
         baselines.get("min_abs_mb", DEFAULT_MIN_ABS_MB),
     )

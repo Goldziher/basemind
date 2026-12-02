@@ -124,6 +124,7 @@ the indexed files changed). The same value is `ScanReport.resolve_mode`. The eve
 
 The `op` span's `op` field is the tool name or the request method; like every span it carries no path,
 symbol or query text.
+
 ## Export
 
 A build with the `otel` feature can export these spans as OpenTelemetry data; the observability page

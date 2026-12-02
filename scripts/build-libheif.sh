@@ -41,7 +41,7 @@ trap 'rm -rf "$work"' EXIT
 fetch() {
   local name="$1" version="$2" sha256="$3"
   local tarball="$work/$name-$version.tar.gz"
-  curl -fsSL -o "$tarball" "https://github.com/strukturag/$name/releases/download/v$version/$name-$version.tar.gz"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$tarball" "https://github.com/strukturag/$name/releases/download/v$version/$name-$version.tar.gz"
   if command -v sha256sum >/dev/null; then
     echo "$sha256  $tarball" | sha256sum -c -
   else

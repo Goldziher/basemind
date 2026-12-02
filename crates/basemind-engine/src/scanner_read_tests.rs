@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use super::{CACHE_TTL, ConfineCache, is_inside_root, is_symlink_refusal, open_for_read};
+use super::{CACHE_TTL, ConfineCache, is_inside_root};
+#[cfg(unix)]
+use super::{is_symlink_refusal, open_for_read};
 
 fn repo_with(files: &[&str]) -> tempfile::TempDir {
     let repo = tempfile::tempdir().expect("tempdir");

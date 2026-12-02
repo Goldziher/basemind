@@ -224,7 +224,12 @@ pub(crate) fn run_find_callers(
     // Resolution facts are a per-file blob the scan writes only for a file that produced some. No
     // blob is not `resolved_total: 0`: the language has no resolution engine, the resolve pass did
     // not finish, or this file bound nothing; `resolution` says which (`intel::resolution_gap`).
-    let resolution_ran = route.is_none() && store.read_resolved_by_hex(&entry.hash_hex).ok().flatten().is_some();
+    let resolution_ran = route.is_none()
+        && store
+            .read_resolved_by_hex(&entry.hash_hex)
+            .ok()
+            .flatten()
+            .is_some_and(|refs| !refs.is_empty());
     let resolved = if resolution_ran {
         let pinned = PinnedDefinition {
             path: &params.path,

@@ -112,9 +112,11 @@ the samply profile inside it.
    ```
 
    The second run, in the same data home, is the warm no-change rescan.
+
 3. Load `cold.trace.json` in `https://ui.perfetto.dev`. The `scan_phase` spans give each phase's
    start and duration; note the widest. The trace holds span names, times and span fields (the
    workspace key, the view, the phase and lane names), but no file paths.
+
 4. Run `samply load /tmp/prof/cold.json.gz`, select the phase's time range on the timeline and open
    the inverted Call Tree. Phases that run on the worker pool show as many threads; select them
    all.

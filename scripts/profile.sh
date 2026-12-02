@@ -29,21 +29,27 @@ fi
 
 repo="$1"
 shift
-[ -d "$repo" ] || { echo "profile.sh: $repo is not a directory" >&2; exit 2; }
+[ -d "$repo" ] || {
+  echo "profile.sh: $repo is not a directory" >&2
+  exit 2
+}
 repo="$(cd "$repo" && pwd)"
 
 mode="${1:-scan}"
 case "$mode" in
-  scan | rescan) cmd=("$mode" --root "$repo") ;;
-  --)
-    shift
-    [ $# -gt 0 ] || { echo "profile.sh: nothing after --" >&2; exit 2; }
-    cmd=("$@")
-    ;;
-  *)
-    echo "profile.sh: unknown mode '$mode' (scan, rescan or -- <args>)" >&2
+scan | rescan) cmd=("$mode" --root "$repo") ;;
+--)
+  shift
+  [ $# -gt 0 ] || {
+    echo "profile.sh: nothing after --" >&2
     exit 2
-    ;;
+  }
+  cmd=("$@")
+  ;;
+*)
+  echo "profile.sh: unknown mode '$mode' (scan, rescan or -- <args>)" >&2
+  exit 2
+  ;;
 esac
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,7 +67,10 @@ fi
 target_dir="$(cd "$here" && cargo metadata --format-version 1 --no-deps |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
 bin="$target_dir/profiling/basemind"
-[ -x "$bin" ] || { echo "profile.sh: $bin was not built" >&2; exit 1; }
+[ -x "$bin" ] || {
+  echo "profile.sh: $bin was not built" >&2
+  exit 1
+}
 
 export BASEMIND_DATA_HOME="$out/data"
 export BASEMIND_COMMS_DIR="$out/comms"

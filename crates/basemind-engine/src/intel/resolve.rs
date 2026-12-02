@@ -107,6 +107,7 @@ fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Option<FileResolvedRe
             def_end: r.def_end,
         })
         .collect();
+    out.intra.sort_unstable();
     out.imports = analysis
         .imports
         .into_iter()
@@ -156,6 +157,7 @@ fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
             def_end,
         })
         .collect();
+    out.intra.sort_unstable();
     out
 }
 

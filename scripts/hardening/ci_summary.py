@@ -152,12 +152,20 @@ def scan_timing_lines(results: Path) -> list[str]:
         rescan_ms = record.get("rescan_elapsed_ms")
         if not phases and rescan_ms is None:
             continue
-        lines += [f"### Scan timing: {cell(record.get('repo_name', '?'))}", "", "| phase | wall | share of scan | peak |"]
+        lines += [
+            f"### Scan timing: {cell(record.get('repo_name', '?'))}",
+            "",
+            "| phase | wall | share of scan | peak |",
+        ]
         lines.append("|---|---|---|---|")
         for ph in phases:
             share = f"{100 * ph['millis'] / scan_ms:.0f}%" if scan_ms else "-"
-            lines.append(f"| {cell(ph['phase'])} | {ph['millis']} ms | {share} | {human_bytes(int(ph['peak_bytes']))} |")
-        lines.append(f"| **scan total** | {scan_ms} ms | 100% | {human_bytes(int(record.get('peak_rss_bytes') or 0))} |")
+            lines.append(
+                f"| {cell(ph['phase'])} | {ph['millis']} ms | {share} | {human_bytes(int(ph['peak_bytes']))} |"
+            )
+        lines.append(
+            f"| **scan total** | {scan_ms} ms | 100% | {human_bytes(int(record.get('peak_rss_bytes') or 0))} |"
+        )
         if rescan_ms is not None:
             lines.append(f"| **warm rescan** (nothing changed) | {rescan_ms} ms | - | - |")
         cpu = record.get("scan_cpu")
