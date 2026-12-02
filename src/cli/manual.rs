@@ -48,6 +48,7 @@ pages!(
     "profiling",
     "trace-file",
     "observability",
+    "deploy",
     "troubleshooting",
 );
 
@@ -141,6 +142,19 @@ mod tests {
             let entry = format!("`basemind manual {}`", page.topic);
             assert_eq!(INDEX.matches(&entry).count(), 1, "index.md must list {entry} once");
         }
+    }
+
+    #[test]
+    fn deploy_page_states_the_ratios_and_headroom_the_code_charges() {
+        use crate::disk_space::{
+            BLOBS_PER_SOURCE, DEFAULT_HEADROOM_MB, INDEX_PER_SOURCE, INDEX_REWRITE, VECTORS_PER_SOURCE,
+        };
+        let deploy = page("deploy").expect("deploy page").text;
+        for ratio in [INDEX_PER_SOURCE, BLOBS_PER_SOURCE, VECTORS_PER_SOURCE, INDEX_REWRITE] {
+            let cell = format!("| {ratio}");
+            assert!(deploy.contains(&cell), "{cell} missing from the sizing table:\n{deploy}");
+        }
+        assert!(deploy.contains(&format!("{DEFAULT_HEADROOM_MB} MiB")), "headroom missing");
     }
 
     #[test]

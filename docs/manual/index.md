@@ -30,6 +30,7 @@ disagree.
 | `basemind manual profiling` | Profiling a slow scan with the `profiling` build profile and `samply`. |
 | `basemind manual trace-file` | Writing a Chrome trace of a slow scan with `BASEMIND_TRACE` and reading it in Perfetto. |
 | `basemind manual observability` | Exporting spans and metrics as OpenTelemetry (the `otel` build feature): variables, metrics, the file exporter, privacy. |
+| `basemind manual deploy` | Running basemind in a one-shot CI job, a container image or a long-running server: data placement, the daemon, limits and sizing. |
 | `basemind manual troubleshooting` | What to check when a tool is missing, empty or failing. |
 
 ## Where to start
