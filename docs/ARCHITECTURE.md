@@ -108,6 +108,7 @@ src/
 ├── store.rs                — content-addressed msgpack blob store; Store facade; holds IndexDb
 ├── store_blob.rs           — blob (de)framing + atomic write
 ├── store_layout.rs         — cache root / workspace-dir mapping; workspace.json marker
+├── workspace_id.rs         — `WorkspaceId` / `GroupId`: path-derived defaults or validated caller-supplied ids
 ├── store_lock.rs           — workspace-cache `.lock` flock + holder metadata + writer probe
 ├── store_gc.rs             — tier-aware, cross-workspace reference-counted blob sweep (`cache gc`)
 ├── store_gc_live.rs        — liveness split by tier (code lane vs document lane) + the machine-wide
