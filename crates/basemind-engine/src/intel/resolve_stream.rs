@@ -176,6 +176,10 @@ impl ResolveWarmer {
         if !cfg!(any(feature = "code-intel-js", feature = "code-intel-stack")) || store.index_db.is_none() {
             return None;
         }
+        // A diagnostic switch for measuring a scan without the warm-up.
+        if std::env::var_os("BASEMIND_RESOLVE_WARM").is_some_and(|value| value == "off") {
+            return None;
+        }
         #[cfg(feature = "code-intel-stack")]
         crate::intel::resolve::configure_stack_budget(FootprintGate::new(footprint).limit_mb());
         let (queue, receiver) = sync_channel(WARM_QUEUE_DESCRIPTORS);
