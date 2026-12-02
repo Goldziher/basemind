@@ -118,10 +118,7 @@ impl HostedReadStack {
             lazy_cache: false,
         };
         // ~keep The pool writes the index, so an empty one still asks for an initial scan.
-        let open = crate::engine::workspace::OpenOptions {
-            forwards_writes: true,
-            ..options.into()
-        };
+        let open = crate::engine::workspace::OpenOptions::from(options).forwards_writes(true);
         let plan = crate::engine::workspace::boot_plan(&store, &open);
         let telemetry_dir = store.basemind_dir.clone();
         let (git_history, work_pin) =

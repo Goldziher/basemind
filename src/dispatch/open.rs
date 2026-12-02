@@ -12,15 +12,14 @@ use crate::engine::workspace::OpenOptions;
 /// The engine's open options for a host with the given switches, wired to this process's
 /// git-history sync and agent identity.
 pub(crate) fn open_options(background: bool, read_only: bool, lazy_cache: bool) -> OpenOptions {
-    OpenOptions {
-        background,
-        read_only,
-        forwards_writes: false,
-        lazy_cache,
-        history_sync: Some(history_sync::request),
-        #[cfg(feature = "memory")]
-        memory_owner: identity::resolve_agent_id,
-    }
+    let options = OpenOptions::default()
+        .background(background)
+        .read_only(read_only)
+        .lazy_cache(lazy_cache)
+        .history_sync(Some(history_sync::request));
+    #[cfg(feature = "memory")]
+    let options = options.memory_owner(identity::resolve_agent_id);
+    options
 }
 
 /// The git-history handle this process gets, if any. Fjall's directory lock is exclusive — even a

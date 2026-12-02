@@ -65,7 +65,6 @@ pub(in crate::engine::ops) fn scanned_workspace(root: &std::path::Path, git: boo
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     );
