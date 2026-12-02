@@ -194,6 +194,12 @@ fn without_cr(line: &[u8]) -> &[u8] {
     line.strip_suffix(b"\r").unwrap_or(line)
 }
 
+/// `raw` without the terminator of its last line, so a symbol whose span runs on past that
+/// terminator ends on its last line, as a line span does.
+fn without_terminator(raw: &[u8]) -> &[u8] {
+    raw.strip_suffix(b"\n").map_or(raw, without_cr)
+}
+
 /// `head`, the leading bytes of a span of `bytes` bytes that starts on `line`, as a response body.
 ///
 /// A span over [`EXPAND_BODY_CAP`] is cut after the last whole line that fits, so the body never
@@ -289,7 +295,7 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
 
     let start = symbol.start_byte as usize;
     let end = (symbol.end_byte as usize).min(file_bytes.len());
-    let raw = file_bytes.get(start..end).unwrap_or(&[]);
+    let raw = without_terminator(file_bytes.get(start..end).unwrap_or(&[]));
 
     let full_bytes = raw.len();
     let (body, truncated, end_line) = cap_body(raw, full_bytes, symbol.start_row + 1);
@@ -346,6 +352,19 @@ mod tests {
             "a whole file of the threshold"
         );
         assert_eq!(outline_notice(&path, 1, u32::MAX, 0), None, "an empty file");
+    }
+
+    #[test]
+    fn a_symbol_whose_span_includes_its_terminator_ends_on_its_last_line() {
+        for source in [&b"fn a() {\n}\n"[..], &b"fn a() {\r\n}\r\n"[..], &b"fn a() {\n}"[..]] {
+            let raw = without_terminator(source);
+            let (body, truncated, end_line) = cap_body(raw, raw.len(), 5);
+            assert!(!truncated);
+            assert_eq!(end_line, 6, "{source:?}");
+            assert!(body.ends_with('}'), "{body:?}");
+        }
+        assert_eq!(without_terminator(b"\n"), b"");
+        assert_eq!(without_terminator(b"a\n\n"), b"a\n", "a blank last line stays a line");
     }
 
     #[test]

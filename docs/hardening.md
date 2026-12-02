@@ -410,3 +410,26 @@ from these. A baseline compares only the keys its entry lists, with the same `th
 to paste. The nightly job summary tabulates each repository's phases (wall time, share of the scan,
 peak bytes) and the warm rescan, and uploads `results.ndjson` as `hardening-scan-timing-<os>`
 together with a Chrome trace when a build writes one to `BASEMIND_TRACE`.
+
+## Verb budgets and precision
+
+`scripts/harden.sh` also runs the verb pass (`tests/harden/verbs.rs`) when `BASEMIND_HARDEN_VERBS=1`,
+once per full run, on this checkout. A table of golden queries per tool runs against the repository's
+own index: exact paths and symbols, line numbers read from the files on disk, closed answers counted
+for false positives and false negatives, the resolution class of every `code_refs` call site, and the
+call sites an unpinned `code_refs` leaves at `name_only` where a pinned definition grades them. Each
+case then runs 15 timed calls for its p50 and p95. The record is `verbs.ndjson` beside `results.ndjson`
+in the harness root; the nightly job uploads both.
+
+```bash
+BASEMIND_HARDEN_VERBS=1 BASEMIND_HARDEN_SKIP_SUITE= ./scripts/harden.sh        # every repository, then the verbs
+BASEMIND_HARDEN_REPO="$PWD" BASEMIND_DATA_HOME=/tmp/bm-verbs BASEMIND_COMMS_DIR=/tmp/bm-verbs-comms \
+  BASEMIND_HARDEN_VERBS_RESULTS=/tmp/verbs.ndjson \
+  cargo test --release --features full --test harden -- --ignored --nocapture --exact verbs::harden_verbs
+python3 scripts/harden_baseline.py /tmp/basemind-harden/results.ndjson --verbs /tmp/verbs.ndjson
+```
+
+A wrong answer fails the run. `scripts/harden_baseline.py` compares the timings with the `verbs` object
+of the machine's entry in `benchmarks/harden-baselines.json`; on a machine without one it prints the
+measured cases as a candidate to paste in. The budgets the timings are held to are in
+`basemind manual tool-call-budgets`.

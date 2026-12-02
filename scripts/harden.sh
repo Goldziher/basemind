@@ -96,6 +96,26 @@ for entry in "${REPOS[@]}"; do
   fi
 done
 
+# BASEMIND_HARDEN_VERBS=1 runs the verb pass once, on this checkout: a table of golden queries per tool
+# against the repository's own index (tests/harden/verbs.rs), recording p50 and p95 per case to
+# ${ROOT}/verbs.ndjson. Only a run of every repository takes it, so a one-repository run stays short.
+VERBS="${ROOT}/verbs.ndjson"
+: >"${VERBS}"
+if [ -n "${BASEMIND_HARDEN_VERBS:-}" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "${BASEMIND_HARDEN_SKIP_SUITE:-}" ]; then
+  echo
+  echo "================================================================"
+  echo "== verbs (golden queries on this checkout)"
+  echo "================================================================"
+  if BASEMIND_HARDEN_REPO="${workspace_root}" \
+    BASEMIND_HARDEN_VERBS_RESULTS="${VERBS}" \
+    cargo test --release ${feature_args[@]+"${feature_args[@]}"} --test harden -- \
+    --ignored --nocapture --test-threads=1 --exact verbs::harden_verbs; then
+    passed+=("verbs")
+  else
+    failed+=("verbs")
+  fi
+fi
+
 echo
 echo "================================================================"
 echo "== summary"
@@ -108,7 +128,10 @@ echo "failed (${#failed[@]}): ${failed[*]:-<none>}"
 # only (BASEMIND_HARDEN_MACHINE overrides the label). A regression is printed and annotated, and
 # fails the run only with BASEMIND_HARDEN_BASELINE_STRICT=1.
 if [ -z "${BASEMIND_HARDEN_SKIP_SUITE:-}" ] && [ -s "${RESULTS}" ]; then
-  python3 "$(dirname "$0")/harden_baseline.py" "${RESULTS}" --features "${FEATURES}" || failed+=("baseline")
+  verbs_args=()
+  if [ -s "${VERBS}" ]; then verbs_args=(--verbs "${VERBS}"); fi
+  python3 "$(dirname "$0")/harden_baseline.py" "${RESULTS}" --features "${FEATURES}" \
+    ${verbs_args[@]+"${verbs_args[@]}"} || failed+=("baseline")
 fi
 
 if [ "${#failed[@]}" -gt 0 ]; then

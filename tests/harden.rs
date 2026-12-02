@@ -34,6 +34,8 @@ use serde_json::{Value, json};
 
 #[path = "harden/timing.rs"]
 mod timing;
+#[path = "harden/verbs.rs"]
+mod verbs;
 #[path = "support/worktree_growth.rs"]
 mod worktree_growth;
 #[path = "harden/worktrees.rs"]

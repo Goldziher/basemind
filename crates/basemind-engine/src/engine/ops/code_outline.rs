@@ -22,6 +22,12 @@ fn line_of(newlines: &[usize], offset: usize) -> u32 {
     newlines.partition_point(|newline| *newline < offset) as u32 + 1
 }
 
+/// 1-based line a symbol ends on: the line of its last byte, `end_byte` being exclusive. A span that
+/// includes its last line's terminator ends on that line, not on the next one.
+fn end_line_of(newlines: &[usize], line: u32, end_byte: usize, source_len: usize) -> u32 {
+    line_of(newlines, end_byte.min(source_len).saturating_sub(1)).max(line)
+}
+
 impl Workspace {
     /// `code_outline`: one file's symbols with their 1-based line spans, plus its imports.
     ///
@@ -85,7 +91,7 @@ impl Workspace {
             .take(limit)
             .map(|symbol| {
                 let line = symbol.start_row + 1;
-                let end_line = line_of(&newlines, (symbol.end_byte as usize).min(source.len())).max(line);
+                let end_line = end_line_of(&newlines, line, symbol.end_byte as usize, source.len());
                 OutlineSymbol {
                     name: symbol.name.clone(),
                     kind: kind_to_str(symbol.kind),
@@ -134,3 +140,7 @@ impl Workspace {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "code_outline_tests.rs"]
+mod tests;

@@ -21,6 +21,7 @@ disagree.
 | `basemind manual agents` | Messaging other agents: threads, inboxes, identity, the daemon. |
 | `basemind manual indexing` | Scanning, freshness, notices, the daemon and the cache. |
 | `basemind manual paging` | `limit`, `cursor`, token budgets and how a cut result says so. |
+| `basemind manual tool-call-budgets` | Latency, result-size, paging and cancellation budgets of every tool call. |
 | `basemind manual cli` | Read-only lookups from a script: `--root`, JSON, exit status, partial and unresolved answers. |
 | `basemind manual setup` | Onboarding, the MCP server, grammars, hooks, cache and admin commands. |
 | `basemind manual data` | Where basemind keeps its data on each platform, and how to uninstall it. |
