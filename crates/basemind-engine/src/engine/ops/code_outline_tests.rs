@@ -9,7 +9,7 @@ fn a_symbol_ends_on_the_line_of_its_last_byte() {
     let source = b"fn a() {\n}\nfn b() {}\n";
     let newlines = newlines_of(source);
     assert_eq!(end_line_of(&newlines, 1, 10, source.len()), 2, "ends at the closing brace");
-    assert_eq!(end_line_of(&newlines, 3, 22, source.len()), 3, "a one-line symbol");
+    assert_eq!(end_line_of(&newlines, 3, 20, source.len()), 3, "a one-line symbol");
 }
 
 #[test]
@@ -17,7 +17,7 @@ fn a_span_that_includes_its_last_terminator_does_not_reach_the_next_line() {
     let source = b"fn a() {\n}\nfn b() {}\n";
     let newlines = newlines_of(source);
     assert_eq!(end_line_of(&newlines, 1, 11, source.len()), 2, "the brace and its newline");
-    assert_eq!(end_line_of(&newlines, 3, 23, source.len()), 3, "the last line and its newline");
+    assert_eq!(end_line_of(&newlines, 3, 21, source.len()), 3, "the last line and its newline");
 }
 
 #[test]
