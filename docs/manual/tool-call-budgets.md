@@ -35,7 +35,7 @@ first call after a restart, or while a scan runs, is outside them: it answers wi
 | `git_blame` whole file | same | 100 ms | 1 s | 100 hunks | 1000 hunks, then `too_large` |
 | `git_diff` status | `basemind git diff` | 20 ms | 150 ms | 200 paths | 200 paths |
 | `git_diff` of a file | same | 10 ms | 80 ms | 200 hunks | 128 KiB |
-| `memory_save` | `basemind memory save` | 10 ms | 50 ms | one note | 4 MiB a note |
+| `memory_save` | `memory_save` (MCP only) | 10 ms | 50 ms | one note | 4 MiB a note |
 | `memory_search` by meaning | `basemind memory search` | 30 ms | 150 ms | 10 notes | 100 notes |
 | `memory_search` read or list | same | 5 ms | 20 ms | one note, or a page | 1000 notes |
 | `index_status` | `basemind status` | 1 ms | 5 ms | one answer | none |
