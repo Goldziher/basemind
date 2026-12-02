@@ -702,6 +702,8 @@ jobs:
           cache-directories: ~/.cache/ort.pyke.io
 
       - name: run harden.sh
+        env:
+          BASEMIND_HARDEN_VERBS: "1"
         run: ./scripts/harden.sh
 
       # ~keep A root of its own: harden.sh truncates its root's results, and the bound is judged on a fresh cache.
@@ -720,6 +722,7 @@ jobs:
           name: harden-results
           path: |
             /tmp/basemind-harden/results.ndjson
+            /tmp/basemind-harden/verbs.ndjson
             /tmp/basemind-harden-worktrees/worktrees.md
             /tmp/basemind-harden-worktrees/worktrees.ndjson
 

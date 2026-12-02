@@ -246,5 +246,91 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(repo["scan_sys_ms"], 21500)
 
 
+class VerbTests(unittest.TestCase):
+    """The verb pass's timings are judged per repository and golden case, and its wrong answers are named."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.baselines = Path(self.dir.name) / "baselines.json"
+        baselines = {
+            "threshold_pct": 20,
+            "min_abs_ms": 500,
+            "verbs": {"threshold_pct": 50, "min_abs_us": 2000},
+            "machines": {
+                "box": {
+                    "features": "full",
+                    "repos": {"big": {"scan_ms": 10000}},
+                    "verbs": {"basemind": {"code_symbols:exact": {"p50_us": 1000, "p95_us": 4000}}},
+                }
+            },
+        }
+        self.baselines.write_text(json.dumps(baselines))
+
+    def run_main(self, verbs: list[dict], *extra: str, machine: str = "box") -> tuple[int, str]:
+        results = Path(self.dir.name) / "results.ndjson"
+        results.write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 10000}) + "\n")
+        verb_file = Path(self.dir.name) / "verbs.ndjson"
+        verb_file.write_text(json.dumps({"repo_name": "basemind", "verbs": verbs}) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = self.module.main(
+                [
+                    str(results),
+                    "--baselines",
+                    str(self.baselines),
+                    "--machine",
+                    machine,
+                    "--features",
+                    "full",
+                    "--verbs",
+                    str(verb_file),
+                    *extra,
+                ]
+            )
+        return status, out.getvalue()
+
+    @staticmethod
+    def verb(p50: int, p95: int, status: str = "pass", calls: int = 16, notes: list[str] | None = None) -> dict:
+        return {
+            "label": "code_symbols:exact",
+            "status": status,
+            "calls": calls,
+            "p50_us": p50,
+            "p95_us": p95,
+            "notes": notes or [],
+        }
+
+    def test_a_percentile_past_the_threshold_and_the_floor_is_flagged(self) -> None:
+        status, out = self.run_main([self.verb(1000, 7000)], "--strict")
+        self.assertIn("REGRESSION basemind: code_symbols:exact p95 7000 us vs baseline 4000 us (+75%", out)
+        self.assertNotIn("p50", out)
+        self.assertEqual(status, 1)
+
+    def test_a_rise_under_the_floor_is_not_flagged(self) -> None:
+        status, out = self.run_main([self.verb(2500, 4500)], "--strict")
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_a_skipped_case_carries_no_timing(self) -> None:
+        status, out = self.run_main([self.verb(0, 0, status="skipped", calls=0)], "--strict")
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_a_wrong_answer_is_named_with_its_notes(self) -> None:
+        _, out = self.run_main([self.verb(1000, 4000, status="fail", notes=["missing a.rs:3"])])
+        self.assertIn("VERB FAILURE basemind: code_symbols:exact: missing a.rs:3", out)
+
+    def test_an_unknown_machine_prints_the_measured_cases_as_a_candidate(self) -> None:
+        _, out = self.run_main([self.verb(1200, 3000)], machine="elsewhere")
+        candidate = json.loads(out[out.rindex("{\n  \"verbs\"") :])
+        self.assertEqual(candidate["verbs"]["basemind"]["code_symbols:exact"], {"p50_us": 1200, "p95_us": 3000})
+
+    def test_the_committed_baselines_name_the_verb_thresholds(self) -> None:
+        committed = json.loads(self.module.DEFAULT_BASELINES.read_text())
+        self.assertEqual(sorted(committed["verbs"]), ["min_abs_us", "threshold_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()

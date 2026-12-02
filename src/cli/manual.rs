@@ -39,6 +39,7 @@ pages!(
     "agents",
     "indexing",
     "paging",
+    "tool-call-budgets",
     "cli",
     "setup",
     "data",
