@@ -113,6 +113,7 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_GH_INDEX` | on | CLI, daemon | False turns the git-history index off; history queries then walk git. |
 | `BASEMIND_GIT_DISCOVER_PARENTS` | off | CLI, daemon | True indexes an ancestor repository's history for a workspace that is a subdirectory of it. |
 | `BASEMIND_GRAMMAR_OFFLINE` | off | CLI, daemon | Never download a grammar; a missing one is reported instead. Takes the values `BASEMIND_OFFLINE` takes. |
+| `BASEMIND_MODEL_CACHE_DIR` | xberg's default location | CLI, daemon | Directory the embedder reads and writes model files in; a relative path resolves against the working directory. Sets `EngineConfig.models.cache_dir`; `BASEMIND_OFFLINE` and `HF_HUB_OFFLINE` set `EngineConfig.models.offline`. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |

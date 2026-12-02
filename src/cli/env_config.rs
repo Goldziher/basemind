@@ -36,6 +36,8 @@ pub const GRAMMAR_OFFLINE_ENV: &str = "BASEMIND_GRAMMAR_OFFLINE";
 pub const OFFLINE_ENV: &str = "BASEMIND_OFFLINE";
 /// The Hugging Face client's own offline switch, the one the model downloads read.
 pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
+/// Directory the embedding models are cached in; xberg's default location when unset.
+pub const MODEL_CACHE_DIR_ENV: &str = "BASEMIND_MODEL_CACHE_DIR";
 /// The language pack's own override of its grammar cache base, honoured as before.
 pub const GRAMMAR_CACHE_DIR_ENV: &str = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
@@ -108,6 +110,10 @@ pub fn engine_config_from(
     config.grammars.offline = flag(&lookup, GRAMMAR_OFFLINE_ENV)?.unwrap_or(false) || offline_all;
     // Blank counts as unset, as the language pack reads it. ~keep
     config.grammars.cache_dir = lookup(GRAMMAR_CACHE_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(absolute);
+    config.models.offline = offline_all || flag(&lookup, HF_HUB_OFFLINE_ENV).ok().flatten().unwrap_or(false);
+    config.models.cache_dir = lookup(MODEL_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
     config.gc.budget = cache_budget_with(text(&lookup, CACHE_BUDGET_ENV).as_deref(), settings.cache.budget_mb);
@@ -478,6 +484,21 @@ mod tests {
         assert_eq!(
             config_of(&[(GRAMMAR_CACHE_DIR_ENV, "grammars")]).grammars.cache_dir,
             Some(cwd.join("grammars"))
+        );
+    }
+
+    #[test]
+    fn the_model_variables_fill_the_model_policy() {
+        assert!(!config_of(&[]).models.offline);
+        assert_eq!(config_of(&[]).models.cache_dir, None);
+        assert!(config_of(&[(OFFLINE_ENV, "1")]).models.offline);
+        assert!(config_of(&[(HF_HUB_OFFLINE_ENV, "1")]).models.offline);
+        assert!(!config_of(&[(HF_HUB_OFFLINE_ENV, "0")]).models.offline);
+        assert_eq!(config_of(&[(MODEL_CACHE_DIR_ENV, " ")]).models.cache_dir, None);
+        let cwd = std::env::current_dir().expect("cwd");
+        assert_eq!(
+            config_of(&[(MODEL_CACHE_DIR_ENV, "models")]).models.cache_dir,
+            Some(cwd.join("models"))
         );
     }
 

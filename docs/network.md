@@ -24,6 +24,9 @@ The launcher downloads with `curl` (else `wget`) and the pip wrapper with Python
 honour `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. The npm installer does not read the proxy
 variables yet. The Hugging Face client reads `HTTPS_PROXY` too.
 
+`BASEMIND_MODEL_CACHE_DIR` moves the embedding model cache to a directory of your choosing, and
+library users set the same through `EngineConfig.models` (`ModelPolicy { offline, cache_dir }`).
+
 Models are cached under `HF_HUB_CACHE` (else `$HF_HOME/hub`, else the platform's Hugging Face
 cache) and grammars under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (else the data home). Each is
 downloaded once per cache.

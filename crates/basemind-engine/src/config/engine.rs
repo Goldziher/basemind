@@ -29,6 +29,8 @@ pub struct EngineConfig {
     pub trust: TrustPolicy,
     /// Where tree-sitter grammars may come from.
     pub grammars: GrammarPolicy,
+    /// Where the embedding models may come from.
+    pub models: ModelPolicy,
     /// How long one parse may run before it is abandoned (`BASEMIND_PARSE_TIMEOUT_MS`).
     pub parse_timeout: Duration,
     /// What the machine-wide cache sweeps keep.
@@ -60,6 +62,7 @@ impl Default for EngineConfig {
             data_root: DataRoot::platform_default(),
             trust: TrustPolicy::default(),
             grammars: GrammarPolicy::default(),
+            models: ModelPolicy::default(),
             parse_timeout: crate::lang::DEFAULT_PARSE_TIMEOUT,
             gc: GcPolicy::default(),
             min_free_bytes: crate::disk_space::headroom_bytes(None),
@@ -157,6 +160,18 @@ pub struct GrammarPolicy {
     pub offline: bool,
     /// Base directory of the downloaded grammar cache (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`).
     /// `None` keeps it under the data home, at [`DataRoot::grammars_dir`].
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// Where the Hugging Face models (embedding presets) are cached and whether they may be downloaded.
+/// Process-wide like [`GrammarPolicy`]: the model cache is shared by every engine in the process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelPolicy {
+    /// Never download a missing model (`BASEMIND_OFFLINE`, `HF_HUB_OFFLINE`).
+    pub offline: bool,
+    /// Directory the embedder reads and writes model files in (`BASEMIND_MODEL_CACHE_DIR`).
+    /// `None` keeps the embedding library's default location.
     pub cache_dir: Option<PathBuf>,
 }
 

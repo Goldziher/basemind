@@ -340,7 +340,7 @@ impl SharedEmbedder {
             normalize: true,
             batch_size,
             show_download_progress: false,
-            cache_dir: None,
+            cache_dir: crate::config::engine::with(|engine| engine.models.cache_dir.clone()),
             acceleration: acceleration(provider),
             max_embed_duration_secs: Some(60),
             max_sequence_length: None,
