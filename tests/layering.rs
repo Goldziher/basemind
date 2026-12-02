@@ -119,6 +119,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("search", Core),
     ("sessions", Root),
     ("source_text", Core),
+    ("source_tree", Core),
     ("spans", Core),
     ("store", Core),
     ("store_blob", Core),

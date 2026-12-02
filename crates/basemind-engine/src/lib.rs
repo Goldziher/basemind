@@ -77,6 +77,7 @@ pub mod scanner_policy;
 pub mod scanner_vectors;
 pub mod search;
 pub mod source_text;
+pub mod source_tree;
 pub mod spans;
 pub mod store;
 pub mod store_blob;
