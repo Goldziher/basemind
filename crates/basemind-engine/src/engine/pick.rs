@@ -60,6 +60,7 @@ pub(crate) fn nth_occurrence<'a>(
 }
 
 /// 1-based inclusive line span of `symbol`. Without the file's bytes only the first line is known.
+/// A span that runs on past its last line's terminator ends on that line, not on the next one.
 pub(crate) fn line_span(symbol: &Symbol, source: Option<&[u8]>) -> (u32, u32) {
     let line = symbol.start_row + 1;
     let Some(bytes) = source else {
@@ -67,7 +68,9 @@ pub(crate) fn line_span(symbol: &Symbol, source: Option<&[u8]>) -> (u32, u32) {
     };
     let start = (symbol.start_byte as usize).min(bytes.len());
     let end = (symbol.end_byte as usize).min(bytes.len()).max(start);
-    let newlines = memchr::memchr_iter(b'\n', &bytes[start..end]).count() as u32;
+    let span = &bytes[start..end];
+    let span = span.strip_suffix(b"\n").unwrap_or(span);
+    let newlines = memchr::memchr_iter(b'\n', span).count() as u32;
     (line, line + newlines)
 }
 
@@ -215,6 +218,16 @@ mod tests {
             Ok(_) => panic!("expected a refusal"),
             Err(error) => error.to_string(),
         }
+    }
+
+    #[test]
+    fn a_span_that_includes_its_last_terminator_ends_on_its_last_line() {
+        let with_terminator = symbol("new", 0, 0, 13);
+        assert_eq!(line_span(&with_terminator, Some(SOURCE)), (1, 2));
+        let without_terminator = symbol("new", 0, 0, 12);
+        assert_eq!(line_span(&without_terminator, Some(SOURCE)), (1, 2));
+        let blank_tail = symbol("new", 0, 0, 14);
+        assert_eq!(line_span(&blank_tail, Some(SOURCE)), (1, 3), "a blank last line is a line");
     }
 
     #[test]
