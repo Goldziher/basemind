@@ -1,0 +1,81 @@
+name: semver-checks
+
+# ~keep cargo-semver-checks compares the public API of each published crate with the last release
+# ~keep on crates.io. It runs on pull requests that touch a crate's sources and on release branches.
+# ~keep It is report-only while the engine's public surface is every module: scripts/semver_gate.py
+# ~keep prints each break and exits 1 on one that .github/semver/allowlist.txt lacks; the job's
+# ~keep `continue-on-error` keeps that red step from failing the run. Once the engine facade (#565)
+# ~keep is the public surface, drop `continue-on-error` and the job blocks.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/*/src/**"
+      - "crates/*/Cargo.toml"
+      - "src/**"
+      - "Cargo.toml"
+      - ".github/semver/**"
+      - ".github/workflows/semver-checks.yaml"
+  push:
+    branches: ["release/**"]
+  workflow_dispatch: {}
+
+concurrency:
+  group: semver-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  gate-script:
+    name: semver gate script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest discover -s scripts/tests -p test_semver_gate.py -v
+
+  semver-checks:
+    name: semver-checks / ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # ~keep Report-only: a break shows in the job summary and the log without failing the run.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [basemind-engine, basemind]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+        with:
+          use-sccache: "false"
+      # ~keep The cache holds the baseline's rustdoc JSON and the registry, which dominate the run.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: semver-${{ matrix.package }}
+          cache-on-failure: true
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --locked
+      - name: Check the public API against the last published release
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/semver-report.txt"
+          cargo semver-checks --package "${{ matrix.package }}" 2>&1 | tee "$report"
+          status="${PIPESTATUS[0]}"
+          # ~keep A failure with no listed break is the tool failing (no baseline, no network), not an API break.
+          if [ "$status" -ne 0 ] && ! grep -q '^--- failure' "$report"; then
+            exit "$status"
+          fi
+          python3 scripts/semver_gate.py "$report" --allowlist .github/semver/allowlist.txt | tee "$RUNNER_TEMP/gate.txt"
+          {
+            echo "### semver-checks: ${{ matrix.package }}"
+            echo '```'
+            cat "$RUNNER_TEMP/gate.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/semver_gate.py "$report" --allowlist .github/semver/allowlist.txt --enforce

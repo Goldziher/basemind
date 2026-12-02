@@ -1,0 +1,3 @@
+# Intentional breaks of a published crate's public API, one `<lint> <item>` per line, exactly as
+# scripts/semver_gate.py prints them. Each entry is listed in CHANGELOG.md under the release that
+# ships it. The job runs report-only until the engine facade (#565) lands, then blocks.
