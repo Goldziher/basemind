@@ -1,7 +1,7 @@
-//! A [`Retrieval`] with no retrieval stack behind it, for the core layer's own tests: they may not
-//! reach the retrieval modules (`tests/layering.rs`), so a core test scans with no embedder, no
-//! vector store and no document lane. A test of what those do lives with them, in the retrieval
-//! layer.
+//! A [`Retrieval`] with no retrieval stack behind it: the core layer's own tests may not reach the
+//! retrieval modules (`tests/layering.rs`), so they scan with no embedder, no vector store and no
+//! document lane, and a host builds its own bundle from it. A test of what the real stack does
+//! lives with it, in the retrieval layer.
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
 use std::path::Path;
@@ -20,17 +20,16 @@ struct Inert;
 
 impl Retrieval {
     /// No embedder, vector store or document lane: a code embedding fails, no vector store opens,
-    /// and every file without a grammar is skipped.
-    pub(crate) fn inert() -> Self {
+    /// and every file without a grammar is skipped. The starting point of a host-built bundle.
+    #[must_use]
+    pub fn none() -> Self {
         Self {
             #[cfg(feature = "code-search")]
-            embedder: &Inert,
-            #[cfg(feature = "code-search")]
-            model_key: |preset| preset.to_string(),
+            embedder: std::sync::Arc::new(Inert),
             #[cfg(any(feature = "documents", feature = "code-search"))]
-            vectors: &Inert,
+            vectors: std::sync::Arc::new(Inert),
             #[cfg(feature = "documents")]
-            documents: &Inert,
+            documents: std::sync::Arc::new(Inert),
         }
     }
 }
@@ -44,6 +43,10 @@ fn absent() -> RetrievalError {
 impl super::Embedder for Inert {
     fn dim(&self, _spec: &super::EmbedderSpec<'_>) -> Result<u16, RetrievalError> {
         Err(absent())
+    }
+
+    fn model_id(&self, spec: &super::EmbedderSpec<'_>) -> String {
+        spec.preset.to_string()
     }
 
     fn embed_batch(&self, _spec: &super::EmbedderSpec<'_>, _texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {

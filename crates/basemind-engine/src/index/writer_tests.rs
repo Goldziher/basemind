@@ -872,7 +872,7 @@ fn full_scan_restores_missing_legacy_bm25_postings() {
         &config,
         ScanSource::WorkingTree,
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .unwrap();
 
@@ -888,7 +888,7 @@ fn full_scan_restores_missing_legacy_bm25_postings() {
         &config,
         ScanSource::WorkingTree,
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .unwrap();
     let db = store.index_db.as_ref().unwrap();

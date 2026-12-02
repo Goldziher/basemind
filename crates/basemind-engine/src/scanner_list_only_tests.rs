@@ -47,7 +47,7 @@ fn run_scan(root: &Path, config: &Config) -> Store {
         config,
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .unwrap();
     store
@@ -181,7 +181,7 @@ fn an_empty_list_lists_nothing() {
 #[test]
 fn the_filters_list_only_what_the_floor_admits() {
     let config = crate::config::default_for_root(Path::new("."));
-    let filters = crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert())
+    let filters = crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none())
         .expect("filters");
 
     assert_eq!(filters.listed_kind("pkg/pnpm-lock.yaml"), Some(ListKind::Lockfile));
@@ -202,7 +202,7 @@ fn the_filters_list_only_what_the_floor_admits() {
 #[test]
 fn the_extra_root_gate_lists_what_the_floor_admits() {
     let config = crate::config::default_for_root(Path::new("."));
-    let filters = crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert())
+    let filters = crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none())
         .expect("filters");
 
     assert_eq!(

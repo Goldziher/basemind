@@ -1,28 +1,29 @@
 //! Binds the scan's retrieval seams (`crate::scan_retrieval`) to the implementations this build
 //! compiles in. It belongs to the engine layer (ADR-0023): the engine is what chooses whether an
 //! embedding application gets the document and vector stack. Every scan entry point takes the
-//! binding as an argument, and the engine and the binaries pass [`backend`], so no core module
-//! reaches the retrieval layer to pick an implementation.
+//! binding as an argument, and the engine and the binaries pass [`Retrieval::local`], so no core
+//! module reaches the retrieval layer to pick an implementation.
 
 use crate::scan_retrieval::Retrieval;
 
-/// The identity of `preset`'s model that stored vectors carry ([`crate::embeddings::model_key`]).
-#[cfg(feature = "code-search")]
-fn model_key(preset: &str) -> String {
-    crate::embeddings::model_key(preset).into_owned()
+impl Retrieval {
+    /// The retrieval implementations of this build: the embedder, vector store and document lane
+    /// its features compile in, or none.
+    #[must_use]
+    pub fn local() -> Self {
+        let retrieval = Self::none();
+        #[cfg(feature = "code-search")]
+        let retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder));
+        #[cfg(any(feature = "documents", feature = "code-search"))]
+        let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
+        #[cfg(feature = "documents")]
+        let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane));
+        retrieval
+    }
 }
 
-/// The retrieval implementations of this build: the embedder, vector store and document lane its
-/// features compile in, or none.
+/// [`Retrieval::local`], under the name the scan entry points have always been passed it by.
+#[must_use]
 pub fn backend() -> Retrieval {
-    Retrieval {
-        #[cfg(feature = "code-search")]
-        embedder: &crate::embeddings::ScanEmbedder,
-        #[cfg(feature = "code-search")]
-        model_key,
-        #[cfg(any(feature = "documents", feature = "code-search"))]
-        vectors: &crate::scanner_vectors::LanceVectors,
-        #[cfg(feature = "documents")]
-        documents: &crate::scanner_docs_lane::DocumentLane,
-    }
+    Retrieval::local()
 }

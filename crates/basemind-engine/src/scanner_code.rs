@@ -220,16 +220,8 @@ pub(crate) fn chunk_and_embed(
         }));
     }
 
-    let spec = EmbedderSpec {
-        preset: &config.documents.embedding_preset,
-        max_threads: config
-            .resources
-            .effective_embed_threads(config.documents.embed_max_threads),
-        batch_size: config.resources.embed_batch_size,
-        batch_tokens: config.resources.embed_batch_tokens,
-        provider: config.resources.onnx_provider,
-    };
-    let embedder = filters.retrieval.embedder;
+    let spec = EmbedderSpec::from_config(config);
+    let embedder = &*filters.retrieval.embedder;
     let dim = match embedder.dim(&spec) {
         Ok(dim) => dim,
         Err(error) => {
@@ -602,7 +594,7 @@ mod tests {
 
         let mut config = crate::config::default_for_root(std::path::Path::new("."));
         config.code_search.enabled = false;
-        let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).unwrap();
+        let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).unwrap();
         purge_unembedded_code(&mut store, &config, &filters);
         let db = store.index_db.as_ref().unwrap();
         assert_eq!(
@@ -643,20 +635,22 @@ mod tests {
             fn dim(&self, _spec: &EmbedderSpec<'_>) -> Result<u16, RetrievalError> {
                 Ok(768)
             }
+            fn model_id(&self, spec: &EmbedderSpec<'_>) -> String {
+                spec.preset.to_string()
+            }
             fn embed_batch(&self, _spec: &EmbedderSpec<'_>, _texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
                 CALLS.fetch_add(1, Ordering::SeqCst);
                 Err(RetrievalError("model failed to load".to_string()))
             }
         }
-        static UNLOADABLE: Unloadable = Unloadable;
 
         crate::store::init_isolated_cache();
         let tmp = tempfile::tempdir().unwrap();
         let store = Store::open(tmp.path(), crate::store::VIEW_WORKING).unwrap();
         let mut config = crate::config::default_for_root(std::path::Path::new("."));
         config.code_search.embed = true;
-        let mut filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).unwrap();
-        filters.retrieval.embedder = &UNLOADABLE;
+        let mut filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).unwrap();
+        filters.retrieval.embedder = std::sync::Arc::new(Unloadable);
         for (i, src) in ["pub fn alpha() -> u32 { 1 }\n", "pub fn beta() -> u32 { 2 }\n"]
             .iter()
             .enumerate()

@@ -120,7 +120,7 @@ mod tests {
 
     fn expand(root: &Path, index: &Index, named: &str) -> Vec<String> {
         let config = crate::config::default_for_root(root);
-        let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).expect("filters");
+        let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters");
         let mut got: Vec<String> = expand_named_dirs(
             root,
             index,
