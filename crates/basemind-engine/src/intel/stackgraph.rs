@@ -400,7 +400,7 @@ fn stitch_file(
         },
     )
     .map_err(|_| format!("find_all_complete_partial_paths cancelled ({})", deadline.summary()))?;
-    edges.sort_unstable();
+    edges.sort_by_key(|edge| edge.use_start);
 
     tracing::debug!(
         lang,

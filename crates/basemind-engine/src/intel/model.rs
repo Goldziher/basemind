@@ -43,9 +43,10 @@ pub const RESOLVE_EPOCH: u16 = 5;
 /// Both endpoints are byte spans into the file. Cross-file edges are never stored here (see the
 /// module docs) — they are derived into the index at scan time.
 ///
-/// Edges order by use span, then definition span; a resolver sorts its `intra` list so the same source
-/// always yields the same list, whatever order its engine discovered the edges in.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+/// A resolver orders its `intra` list by use position with a stable sort, so the same source always
+/// yields the same list while the edges of one use keep the order the resolver found them in (the
+/// innermost binding first).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ResolvedEdge {
     pub use_start: u32,
     pub use_end: u32,
