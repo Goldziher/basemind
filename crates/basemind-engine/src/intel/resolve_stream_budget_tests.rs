@@ -79,21 +79,61 @@ fn a_weight_over_the_capacity_runs_alone_instead_of_waiting_forever() {
 #[test]
 fn the_default_limits_leave_a_large_file_to_the_pass() {
     let limits = WarmLimits::DEFAULT;
-    assert!(limits.max_file_bytes <= limits.in_flight_bytes);
     assert!(limits.max_file_bytes < limits.queue_bytes);
+    assert!(limits.in_flight_bytes < limits.queue_bytes);
 }
 
 #[test]
-fn the_default_warms_files_up_to_256_kib_and_one_of_them_always_fits_in_flight() {
+fn the_default_warms_files_up_to_128_kib_with_64_kib_resolving_at_once() {
     let limits = WarmLimits::DEFAULT;
-    assert_eq!(limits.max_file_bytes, 256 * 1024);
-    assert_eq!(limits.queue_bytes, 32 * 1024 * 1024);
-    assert!(limits.in_flight_bytes >= limits.max_file_bytes);
+    assert_eq!(limits.max_file_bytes, 128 * 1024);
+    assert_eq!(limits.in_flight_bytes, 64 * 1024);
+    assert_eq!(limits.queue_bytes, 16 * 1024 * 1024);
+    assert_eq!(limits.ceiling_bytes(), 16 * 1024 * 1024 + 64 * 1024);
+}
 
+#[test]
+fn a_file_at_the_size_cap_runs_alone_against_the_in_flight_bound() {
+    let limits = WarmLimits::DEFAULT;
     let budget = InFlightBudget::new(limits.in_flight_bytes);
+
     let slot = budget.acquire(limits.max_file_bytes);
-    assert_eq!(
-        slot.weight, limits.max_file_bytes,
-        "a max-size file is not clamped, it just fills the budget"
+
+    assert_eq!(slot.weight, limits.in_flight_bytes, "the weight is clamped to the capacity");
+    assert!(
+        budget.used.try_lock().is_ok_and(|used| *used == limits.in_flight_bytes),
+        "nothing else fits beside it"
     );
+}
+
+#[test]
+fn the_release_meter_fires_once_per_threshold_and_restarts() {
+    let meter = ReleaseMeter::default();
+
+    assert!(!meter.note(40, 100));
+    assert!(!meter.note(40, 100));
+    assert!(meter.note(40, 100), "120 bytes passed 100");
+    assert!(!meter.note(99, 100), "the count restarted at zero");
+    assert!(meter.note(1, 100), "exactly the threshold fires");
+}
+
+#[test]
+fn concurrent_notes_fire_once_per_threshold_crossed() {
+    const EVERY: u64 = 1000;
+    let meter = ReleaseMeter::default();
+    let fired = AtomicU64::new(0);
+
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..1000 {
+                    if meter.note(1, EVERY) {
+                        fired.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+
+    assert_eq!(fired.load(Ordering::Relaxed), 8, "8000 bytes cross 1000 eight times");
 }

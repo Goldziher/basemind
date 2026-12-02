@@ -72,6 +72,7 @@ use crate::intel::module_resolver;
 use crate::intel::resolve_cache::{CacheKey, Outcome, Tally, resolve_cached};
 use crate::intel::resolve_schedule;
 use crate::intel::stage_budget::BudgetedWriter;
+use crate::intel::stage_memory;
 use crate::lang;
 use crate::path::RelPath;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -157,14 +158,20 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut cross_file);
         });
+        stage_memory::record(
+            "chunks_done",
+            Some(crate::intel::xfile::resident_heap_bytes(&cross_file)),
+        );
         // The chunk phase's freed arenas and the per-file snapshots are dead weight under the
         // stitch's catalogue, which holds every importer's facts at once: hand the pages back first.
         drop(files);
         crate::allocator::release_unused_memory();
+        stage_memory::record("chunks_released", None);
         let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
         #[cfg(feature = "code-intel-stack")]
         crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
+        stage_memory::record("pass_done", None);
         if staged
             && stitched
             && let Err(error) = index_db.set_import_probes_complete(true)
@@ -270,14 +277,19 @@ fn stitch_in_span(
     modules: &[String],
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
+    let resident = crate::intel::xfile::resident_heap_bytes(&importers);
     let cross_file = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers);
+    stage_memory::record("xfile_stitch_done", Some(resident));
     // The module-edge stitch needs only `modules`; the importers' facts (every import use site of
     // the repo) are freed before it runs instead of at the end of the pass.
     drop(importers);
     // The join's catalogue, probe memos and per-worker resolvers died with it; hand their pages back
     // before the module stitch builds its own caches on top of them.
     crate::allocator::release_unused_memory();
-    cross_file & module_resolver::stitch_module_edges(root, store, index_db, modules)
+    stage_memory::record("xfile_released", None);
+    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules);
+    stage_memory::record("module_stitch_done", None);
+    cross_file & module_edges
 }
 
 /// Snapshots of the indexed files among `rels`.
@@ -329,6 +341,7 @@ fn resolve_in_chunks(
                 return None;
             }
             gate.admit();
+            release_worker_heaps();
             Some(resolve_chunk_cut(workers))
         },
         |snapshot| snapshot.size_bytes,
@@ -344,11 +357,20 @@ fn resolve_in_chunks(
         harvest,
         |all_committed| all_committed,
     );
+    stage_memory::record("chunks_driven", None);
     #[cfg(feature = "code-intel-stack")]
     crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
     tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");
     all_committed && index_db.fatal_fault().is_none()
+}
+
+/// Hand the pages every pool worker's heap holds free back to the OS. A worker's freed stack-graph
+/// arenas stay in its own mimalloc heap until that thread collects, and a chunk's compute leaves
+/// them there; collecting between chunks keeps the process from carrying every worker's high-water
+/// mark through the rest of the pass.
+fn release_worker_heaps() {
+    rayon::broadcast(|_| crate::allocator::release_unused_memory());
 }
 
 /// One chunk file that has a resolvable language, ready to be scheduled.
@@ -595,6 +617,20 @@ mod xfile_incremental {
 mod tests {
     use super::*;
     use crate::chunk_drive::drive_chunks;
+
+    /// The between-chunk release visits every worker of the pool and returns.
+    #[test]
+    fn releasing_worker_heaps_runs_on_every_worker_of_the_pool() {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("a pool");
+        let visited = std::sync::atomic::AtomicUsize::new(0);
+
+        pool.install(|| {
+            release_worker_heaps();
+            rayon::broadcast(|_| visited.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        });
+
+        assert_eq!(visited.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
 
     fn snapshot(rel: &str, size_bytes: u64) -> FileSnapshot {
         FileSnapshot {

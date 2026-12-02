@@ -92,3 +92,52 @@ fn shrinking_facts_releases_slack_and_changes_no_value() {
     assert_eq!(facts.imports[0].specifier.capacity(), "./thing".len());
     assert_eq!(facts.exports[0].name.capacity(), "thing".len());
 }
+
+fn sized_facts() -> FileFacts {
+    let mut facts = FileFacts {
+        imports: vec![ImportEdge {
+            local: "ab".to_string(),
+            specifier: "./cde".to_string(),
+            imported: Some("f".to_string()),
+            is_type: false,
+            local_start: 0,
+            module_only: false,
+        }],
+        exports: exports(&["xyz"]),
+        reexports: Vec::new(),
+        import_uses: vec![ResolvedEdge {
+            use_start: 0,
+            use_end: 1,
+            def_start: 2,
+            def_end: 3,
+        }],
+    };
+    facts.shrink_to_fit();
+    facts
+}
+
+#[test]
+fn heap_bytes_counts_every_string_and_vector_of_the_facts() {
+    let facts = sized_facts();
+    let strings = facts.imports[0].local.capacity()
+        + facts.imports[0].specifier.capacity()
+        + facts.imports[0].imported.as_ref().map_or(0, String::capacity)
+        + facts.exports[0].name.capacity();
+    let vectors = std::mem::size_of::<ImportEdge>()
+        + std::mem::size_of::<ExportEdge>()
+        + std::mem::size_of::<ResolvedEdge>();
+
+    assert_eq!(facts.heap_bytes(), strings + vectors);
+}
+
+#[test]
+fn resident_heap_bytes_adds_the_keys_to_the_facts_of_every_importer() {
+    let mut importers: AHashMap<String, FileFacts> = AHashMap::new();
+    assert_eq!(resident_heap_bytes(&importers), 0);
+
+    let key = "src/a.ts".to_string();
+    let expected = key.capacity() + sized_facts().heap_bytes();
+    importers.insert(key, sized_facts());
+
+    assert_eq!(resident_heap_bytes(&importers), u64::try_from(expected).expect("small"));
+}
