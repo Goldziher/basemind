@@ -58,5 +58,14 @@ window (`--since`, default `90d`), lines, symbols, the longest function and impo
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
 numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
 HEAD's commit time and counts the commits authored in it; a rebased or merged branch whose commits
-keep older author dates is passed over, not taken for the window's start. None of the three has an
-MCP tool.
+keep older author dates is passed over, not taken for the window's start.
+`basemind git cochange <path>` lists the files that changed in the same commits as one file: a
+schema and its migration, a handler and its fixture. That is temporal coupling over the commits of a
+window (`--since`, default `90d`), not a dependency: two files can be coupled with no import between
+them. Each row carries `support` (commits touching both), `confidence` (support over the target's
+commits) and `lift` (confidence against how often the other file changes at all); the answer
+reports `commits_considered`. A commit touching more than `--max-commit-files` files (default 50) is
+skipped as a merge, reformat or mass rename; `--min-support` (default 2) and `--limit` bound the
+rows; files with the `generated` or `vendored` path role are left out unless `--include-generated`
+is given. It works on files, not symbols, and does not follow renames. None of the four has an MCP
+tool.

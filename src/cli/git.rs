@@ -3,7 +3,7 @@
 //! `log`, `blame` and `diff` run the identical bodies as the MCP tools `git_log`, `git_blame` and
 //! `git_diff`, which is what `tests/cli_parity/` asserts. `status`, `recent`, `touching`,
 //! `search`, `show`, `symbol-history`, `blame-symbol` and `diff-outline` are shorthands for one
-//! shape of those three; `churn`, `hotspots` and `by-path` have no MCP tool.
+//! shape of those three; `churn`, `hotspots`, `cochange` and `by-path` have no MCP tool.
 
 use std::io::Write;
 
@@ -14,7 +14,8 @@ use super::context::CliContext;
 use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::git::{
-    FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams, HotspotsParams,
+    CochangeParams, FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams,
+    HotspotsParams,
 };
 
 use super::render::{Emit, emit};
@@ -232,6 +233,28 @@ pub enum GitCmd {
         /// Only files at this path or under this directory.
         #[arg(long)]
         path: Option<String>,
+        /// Rows to print (default 20, at most 200).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Files that change in the same commits as one file: temporal coupling counted over commits in
+    /// a window, which is not an import or a call. Support, confidence and lift per file (CLI only).
+    #[command(after_long_help = crate::cli::help_code::GIT_COCHANGE)]
+    Cochange {
+        /// The file whose co-changing files are listed.
+        path: String,
+        /// Window ending at HEAD's commit time: `<N>d`, `<N>w` or `<N>y` (default `90d`).
+        #[arg(long)]
+        since: Option<String>,
+        /// Fewest shared commits for a file to be listed (default 2).
+        #[arg(long)]
+        min_support: Option<u32>,
+        /// Skip commits touching more files than this: merges, reformats, mass renames (default 50).
+        #[arg(long)]
+        max_commit_files: Option<u32>,
+        /// Also list files with the `generated` or `vendored` role.
+        #[arg(long)]
+        include_generated: bool,
         /// Rows to print (default 20, at most 200).
         #[arg(long)]
         limit: Option<u32>,
@@ -528,6 +551,31 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 tools
                     .call("git_hotspots", p, async |s, p| {
                         s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
+                    })
+                    .await,
+            )
+        }
+        GitCmd::Cochange {
+            path,
+            since,
+            min_support,
+            max_commit_files,
+            include_generated,
+            limit,
+        } => {
+            let p = CochangeParams {
+                path: resolve_path(tools, &path),
+                since,
+                min_support,
+                max_commit_files,
+                include_generated,
+                limit,
+            };
+            (
+                "git_cochange",
+                tools
+                    .call("git_cochange", p, async |s, p| {
+                        s.cli_op("git_cochange", p, Workspace::git_cochange).await
                     })
                     .await,
             )

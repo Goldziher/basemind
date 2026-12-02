@@ -24,7 +24,7 @@ use crate::git::CommitInfo;
 use crate::path::RelPath;
 
 /// The window when the caller names none.
-const SINCE_DEFAULT: &str = "90d";
+pub(super) const SINCE_DEFAULT: &str = "90d";
 /// Each signal's top slice, as a percentage of the files ranked.
 const SLICE_PERCENT: u32 = 10;
 /// Rows returned when the caller names no `limit`, and the most returned.
@@ -64,11 +64,16 @@ impl Workspace {
     }
 }
 
-/// `<N>d`, `<N>w` or `<N>y` as seconds.
+/// `<N>d`, `<N>w` or `<N>y` as seconds, for `git hotspots`.
 fn parse_since(since: &str) -> Result<i64, EngineError> {
+    parse_window("git_hotspots", since)
+}
+
+/// `<N>d`, `<N>w` or `<N>y` as seconds; a refusal names `command`.
+pub(super) fn parse_window(command: &str, since: &str) -> Result<i64, EngineError> {
     let refuse = || {
         EngineError::invalid_argument(format!(
-            "`git_hotspots`: `since` must be a count of days, weeks or years such as `90d`, `12w` or `1y`, not `{since}`"
+            "`{command}`: `since` must be a count of days, weeks or years such as `90d`, `12w` or `1y`, not `{since}`"
         ))
     };
     let unit = since.chars().last().ok_or_else(refuse)?;
@@ -114,21 +119,30 @@ impl Window {
     }
 }
 
+/// The span a window walk covered and why it stopped early, if it did.
+pub(super) struct WindowBounds {
+    pub(super) start: i64,
+    pub(super) end: i64,
+    pub(super) truncated_reason: Option<&'static str>,
+}
+
 /// Walk `fetch(skip, take)` (newest first by commit time, with files) for the commits authored in
 /// the `span` seconds up to `end`, both ends included, until a run of commits made before the window
-/// or `cap` commits. A commit authored after `end` is skipped without ending the walk.
-/// `committed` is a commit's commit time, read only for those authored before the window.
-fn collect_window(
+/// or `cap` commits, handing each commit of the window to `on_commit`. A commit authored after `end`
+/// is skipped without ending the walk. `committed` is a commit's commit time, read only for those
+/// authored before the window.
+fn walk_window(
     mut fetch: impl FnMut(usize, usize) -> Vec<CommitInfo>,
     committed: impl Fn(&CommitInfo) -> Option<i64>,
     end: i64,
     span: i64,
     cap: usize,
-) -> Window {
-    let mut window = Window {
+    mut on_commit: impl FnMut(CommitInfo),
+) -> WindowBounds {
+    let mut bounds = WindowBounds {
         start: end.saturating_sub(span),
         end,
-        ..Window::default()
+        truncated_reason: None,
     };
     let mut inspected = 0usize;
     let mut out_run = 0usize;
@@ -138,38 +152,59 @@ fn collect_window(
         let fetched = chunk.len();
         for commit in chunk {
             // Authored after the window's end (HEAD's commit time): made in the window, not of it.
-            if commit.author_time_unix > window.end {
+            if commit.author_time_unix > bounds.end {
                 out_run = 0;
                 continue;
             }
-            if commit.author_time_unix >= window.start {
+            if commit.author_time_unix >= bounds.start {
                 out_run = 0;
-                window.add(commit);
+                on_commit(commit);
                 continue;
             }
-            if committed(&commit).unwrap_or(commit.author_time_unix) >= window.start {
+            if committed(&commit).unwrap_or(commit.author_time_unix) >= bounds.start {
                 out_run = 0;
                 continue;
             }
             out_run += 1;
             if out_run >= OUT_OF_WINDOW_RUN {
-                return window;
+                return bounds;
             }
         }
         inspected += fetched;
         if fetched < take {
-            return window;
+            return bounds;
         }
         if inspected >= cap {
-            window.truncated_reason = Some("commit_cap");
-            return window;
+            bounds.truncated_reason = Some("commit_cap");
+            return bounds;
         }
     }
 }
 
-/// The window's commits from the git-history index when it holds HEAD as a tip, else a live walk of at
-/// most [`LIVE_COMMIT_CAP`] commits.
-fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
+/// [`walk_window`] gathered into a [`Window`] of per-path counts.
+fn collect_window(
+    fetch: impl FnMut(usize, usize) -> Vec<CommitInfo>,
+    committed: impl Fn(&CommitInfo) -> Option<i64>,
+    end: i64,
+    span: i64,
+    cap: usize,
+) -> Window {
+    let mut window = Window::default();
+    let bounds = walk_window(fetch, committed, end, span, cap, |commit| window.add(commit));
+    window.start = bounds.start;
+    window.end = bounds.end;
+    window.truncated_reason = bounds.truncated_reason;
+    window
+}
+
+/// Hand each commit of the last `span` seconds before HEAD's commit time to `on_commit`: from the
+/// git-history index when it holds HEAD as a tip, else from a live walk of at most
+/// [`LIVE_COMMIT_CAP`] commits.
+pub(super) fn walk_history(
+    ws: &Workspace,
+    span: i64,
+    on_commit: impl FnMut(CommitInfo),
+) -> Result<WindowBounds, EngineError> {
     let repo = require_git_repo(ws)?;
     let head = head_sha(repo)?;
     let end = repo
@@ -177,28 +212,40 @@ fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
         .ok_or_else(|| EngineError::internal(format!("HEAD {head}: no commit time")))?;
     let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
     if let Some(index) = git_history_if_fresh(ws, &head) {
-        return Ok(collect_window(
+        return Ok(walk_window(
             |skip, take| index.recent_commits(skip, take, true),
             committed,
             end,
             span,
             INDEXED_COMMIT_CAP,
+            on_commit,
         ));
     }
     let log = ws
         .git_cache
         .log(repo, &head, None, LIVE_COMMIT_CAP as u32, true)
         .map_err(|e| EngineError::internal(format!("log: {e}")))?;
-    let mut window = collect_window(
+    let mut bounds = walk_window(
         |skip, take| log.iter().skip(skip).take(take).cloned().collect(),
         committed,
         end,
         span,
         LIVE_COMMIT_CAP,
+        on_commit,
     );
-    if window.truncated_reason.is_some() {
-        window.truncated_reason = Some(UNINDEXED_SCAN);
+    if bounds.truncated_reason.is_some() {
+        bounds.truncated_reason = Some(UNINDEXED_SCAN);
     }
+    Ok(bounds)
+}
+
+/// The window's per-path counts: [`walk_history`] gathered into a [`Window`].
+fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
+    let mut window = Window::default();
+    let bounds = walk_history(ws, span, |commit| window.add(commit))?;
+    window.start = bounds.start;
+    window.end = bounds.end;
+    window.truncated_reason = bounds.truncated_reason;
     Ok(window)
 }
 

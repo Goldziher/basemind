@@ -281,6 +281,7 @@ async fn streamable_http_serves_initialize_and_tools_list() {
         "code_deadcode",
         "overview",
         "git_hotspots",
+        "git_cochange",
         "code_explain",
         "agent_launch",
         "agent_stop",

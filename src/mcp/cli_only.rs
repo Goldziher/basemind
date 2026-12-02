@@ -10,14 +10,14 @@ use super::BasemindServer;
 use crate::engine::Workspace;
 use crate::engine::types::deadcode::DeadcodeParams;
 use crate::engine::types::explain::ExplainParams;
-use crate::engine::types::git::{FindCommitsByPathParams, HotFilesParams, HotspotsParams};
+use crate::engine::types::git::{CochangeParams, FindCommitsByPathParams, HotFilesParams, HotspotsParams};
 use crate::engine::types::graph::{CyclesParams, ImpactParams};
 use crate::engine::types::memory::{MemoryClearParams, MemoryDeleteParams, MemoryExportParams, MemoryImportParams};
 use crate::engine::types::migration::MigrationCheckParams;
 use crate::engine::types::overview::OverviewParams;
 use crate::engine::types::search::GetChunkParams;
 
-/// The CLI-only commands (`git churn`, `git by-path`, `code chunk`, `memory delete|clear|export|import`, and the
+/// The CLI-only commands (`git churn`, `git by-path`, `git cochange`, `code chunk`, `memory delete|clear|export|import`, and the
 /// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain` and `overview`), which ADR-0018 keeps
 /// off the agent surface. A CLI session ([`BasemindServer::for_cli`]) answers them by name,
 /// off `tools/list`; any other session answers them as unknown tools.
@@ -33,6 +33,7 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_cycles",
     "overview",
     "git_hotspots",
+    "git_cochange",
     "code_migration_check",
     "code_explain",
     "code_deadcode",
@@ -96,6 +97,10 @@ impl BasemindServer {
             },
             "git_hotspots" => match params::<HotspotsParams>(name, arguments) {
                 Ok(p) => self.cli_op("git_hotspots", p, Workspace::git_hotspots).await,
+                Err(error) => Err(error),
+            },
+            "git_cochange" => match params::<CochangeParams>(name, arguments) {
+                Ok(p) => self.cli_op("git_cochange", p, Workspace::git_cochange).await,
                 Err(error) => Err(error),
             },
             "code_migration_check" => match params::<MigrationCheckParams>(name, arguments) {

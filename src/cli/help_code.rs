@@ -387,6 +387,26 @@ Example:
 
 Next: `basemind code explain <path>` on a hotspot.";
 
+/// `basemind git cochange`.
+pub const GIT_COCHANGE: &str = "\
+When to use: you are about to change a file and want the files that usually change with it: a
+schema and its migration, a handler and its fixture, a generated file and its template.
+
+Not imports: this is temporal coupling, counted over commits in the `--since` window (default
+`90d`). Two files can be coupled with no import between them, and an import says nothing about
+whether they change together. Read it as a recall aid for what else to touch, not as a dependency.
+
+Returns: per file, `support` (commits touching both), `confidence` (support over the target's
+commits) and `lift` (confidence against how often the other file changes at all), plus
+`commits_considered`. Commits touching more than `--max-commit-files` files (default 50) are
+skipped; files with the `generated` or `vendored` role are left out unless `--include-generated`.
+File level only; renames are not followed.
+
+Example:
+  basemind git cochange db/schema.sql --since 1y --min-support 3
+
+Next: `basemind code impact <path>` for what imports or calls it.";
+
 /// `basemind git by-path`.
 pub const GIT_BY_PATH: &str = "\
 When to use: you want the commits that touched any path matching a pattern.

@@ -116,6 +116,7 @@ basemind git diff-outline <path> [--rev]
 basemind git churn [--window --top-k]
 basemind git by-path <pattern> [--window --limit --cursor --max-tokens]
 basemind git hotspots [--since 90d --path --limit]
+basemind git cochange <path> [--since 90d --min-support --max-commit-files --include-generated --limit]
 ```
 
 | Command | Purpose |
@@ -134,6 +135,7 @@ basemind git hotspots [--since 90d --path --limit]
 | `churn [--window --top-k]` | Top files by commit count over a recent window. CLI only. |
 | `by-path <pattern> [--window]` | Commits whose changed paths match a regex. CLI only. |
 | `hotspots [--since --path --limit]` | Files with two or more of commits, authors, lines, symbols, longest function and importers in the top 10% of the files changed in the window (`--since` `<N>d`, `<N>w` or `<N>y`, default `90d`; `--limit` default 20, at most 200). Raw numbers, no score. CLI only. |
+| `cochange <path> [--since --min-support --max-commit-files --include-generated --limit]` | Files that change in the same commits as `path`, with `support`, `confidence` and `lift` over the window (`--since` default `90d`; `--min-support` default 2; commits touching more than `--max-commit-files`, default 50, are skipped; `generated` and `vendored` files are left out unless `--include-generated`). Temporal coupling, not an import or call dependency. CLI only. |
 
 ## `memory` — shared memory and documents
 
