@@ -1,10 +1,12 @@
 //! `Engine::builder()`: a self-contained engine that installs nothing process-wide (ADR-0050).
 
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::engine::EngineError;
 use crate::engine::handle::{Engine, refusal, same_config};
+use crate::memory_probe::MemoryProbe;
 
 /// The configurations of the live isolated engines. A weak reference, so a dropped engine releases
 /// its data home for another configuration.
@@ -16,9 +18,19 @@ static ISOLATED: Mutex<Vec<Weak<EngineConfig>>> = Mutex::new(Vec::new());
 /// engines built here may use different data homes. Two engines on one data home must agree on
 /// every setting, the trust grants included; the second is refused otherwise. Readers below the
 /// engine layer still read the process default until they take the per-engine context.
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct EngineBuilder {
     config: Option<EngineConfig>,
+    memory_probe: Option<Arc<dyn MemoryProbe>>,
+}
+
+impl fmt::Debug for EngineBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineBuilder")
+            .field("config", &self.config)
+            .field("memory_probe", &self.memory_probe.is_some())
+            .finish()
+    }
 }
 
 impl EngineBuilder {
@@ -26,6 +38,15 @@ impl EngineBuilder {
     #[must_use]
     pub fn config(mut self, config: EngineConfig) -> Self {
         self.config = Some(config);
+        self
+    }
+
+    /// Read the footprint gate's memory numbers from `probe` instead of [`crate::sysres`]. An embedder
+    /// that owns the memory budget (an editor, a program sharing its process with other work) reports
+    /// its own usage and limit here.
+    #[must_use]
+    pub fn memory_probe(mut self, probe: Arc<dyn MemoryProbe>) -> Self {
+        self.memory_probe = Some(probe);
         self
     }
 
@@ -50,6 +71,6 @@ impl EngineBuilder {
         }
         let config = Arc::new(config);
         live.push(Arc::downgrade(&config));
-        Ok(Engine::isolated(config))
+        Ok(Engine::isolated(config, self.memory_probe))
     }
 }

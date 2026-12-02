@@ -305,13 +305,19 @@ impl MaxFootprint {
     /// The sample goes through [`crate::sysres::memory_reading`], which is
     /// rate-limited, so this is safe to call per admit point.
     pub fn resolve_bytes(self) -> Option<u64> {
+        self.resolve_bytes_from(crate::sysres::memory_reading)
+    }
+
+    /// [`MaxFootprint::resolve_bytes`] reading the memory limit from `reading` instead of
+    /// [`crate::sysres`], for a host that supplies its own [`crate::memory_probe::MemoryProbe`].
+    pub fn resolve_bytes_from(self, reading: impl FnOnce() -> Option<crate::sysres::MemoryReading>) -> Option<u64> {
         if self.is_off() {
             return None;
         }
         if let Some(bytes) = self.explicit_bytes() {
             return Some(bytes);
         }
-        let reading = crate::sysres::memory_reading()?;
+        let reading = reading()?;
         Self::auto_ceiling_bytes(reading.limit_bytes, reading.limit_is_enforced)
     }
 
@@ -320,7 +326,12 @@ impl MaxFootprint {
     /// gate's "disabled" value and is what both `"off"` and an underivable auto
     /// ceiling produce.
     pub fn resolve_mb(self) -> usize {
-        match self.resolve_bytes() {
+        self.resolve_mb_from(crate::sysres::memory_reading)
+    }
+
+    /// [`MaxFootprint::resolve_mb`] reading the memory limit from `reading`.
+    pub fn resolve_mb_from(self, reading: impl FnOnce() -> Option<crate::sysres::MemoryReading>) -> usize {
+        match self.resolve_bytes_from(reading) {
             Some(bytes) => (bytes / BYTES_PER_MB) as usize,
             None => 0,
         }
