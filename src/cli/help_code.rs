@@ -221,6 +221,35 @@ Example:
 
 Next: `basemind code refs <name>` to confirm a finding before deleting it.";
 
+/// `basemind code tests`.
+pub const CODE_TESTS: &str = "\
+When to use: you changed a file or symbol and need the tests to run, or want to know which tests
+cover it.
+
+Returns: the test files that reach the target through imports and call sites, nearest first. Each
+carries its route (`import` or `call`), the grade of the weakest edge on it (`imported`,
+`same_file`, `path_match`, `name_only`; only the first two are proven), its framework and a
+command that runs it; `run` lists the distinct commands. The walk goes five levels unless
+`--depth` says less. `--changed` and `--diff` take the files a change touches.
+
+Example:
+  basemind code tests src/store.rs
+
+Next: `basemind code untested` for the symbols no test reaches.";
+
+/// `basemind code untested`.
+pub const CODE_UNTESTED: &str = "\
+When to use: finding where tests are missing, or what to cover first.
+
+Returns: the symbols of production files no test file reaches through the import graph, the most
+imported first (`fan_in` is the number of files importing the symbol's file), with counts of tested
+and untested files. Reach is per file, not per symbol.
+
+Example:
+  basemind code untested --path src/engine --limit 20
+
+Next: `basemind code tests <path>` on a file to see what already reaches it.";
+
 /// `basemind code migration check`.
 pub const CODE_MIGRATION_CHECK: &str = "\
 When to use: tracking a migration away from old calls, imports or identifiers.

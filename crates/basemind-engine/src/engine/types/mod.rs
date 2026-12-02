@@ -16,6 +16,7 @@ pub mod overview;
 pub mod refs;
 pub mod search;
 pub mod telemetry;
+pub mod tests_reach;
 
 use serde::Serialize;
 

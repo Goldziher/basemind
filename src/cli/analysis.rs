@@ -17,6 +17,8 @@ mod deadcode;
 mod explain;
 #[path = "analysis_impact.rs"]
 mod impact;
+#[path = "analysis_reach.rs"]
+mod reach;
 
 #[derive(Subcommand, Debug)]
 pub enum AnalysisCmd {
@@ -36,6 +38,13 @@ pub enum AnalysisCmd {
     /// nothing, each with a confidence tier and its reason (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_DEADCODE)]
     Deadcode(deadcode::DeadcodeArgs),
+    /// Test files that reach a file, a symbol or a change through imports and call sites, each with
+    /// the grade of its weakest edge and a command that runs it (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_TESTS)]
+    Tests(reach::TestsArgs),
+    /// Symbols no test file reaches through the import graph, most imported first (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_UNTESTED)]
+    Untested(reach::UntestedArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -51,6 +60,8 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
+        AnalysisCmd::Tests(args) => ("code_tests", reach::call_tests(tools, args).await),
+        AnalysisCmd::Untested(args) => ("code_untested", reach::call_untested(tools, args).await),
         AnalysisCmd::Migration(cmd) => analysis_migration::call(tools, cmd).await,
     }
 }
@@ -70,6 +81,10 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
             Box::new(cycles::fail_on_cycle)
         }),
         AnalysisCmd::Impact(args) => args.fail_above.map(impact::fail_above),
-        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) => None,
+        AnalysisCmd::Cycles(_)
+        | AnalysisCmd::Deadcode(_)
+        | AnalysisCmd::Explain(_)
+        | AnalysisCmd::Tests(_)
+        | AnalysisCmd::Untested(_) => None,
     }
 }

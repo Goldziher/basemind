@@ -16,9 +16,10 @@ use crate::engine::types::memory::{MemoryClearParams, MemoryDeleteParams, Memory
 use crate::engine::types::migration::MigrationCheckParams;
 use crate::engine::types::overview::OverviewParams;
 use crate::engine::types::search::GetChunkParams;
+use crate::engine::types::tests_reach::UntestedParams;
 
 /// The CLI-only commands (`git churn`, `git by-path`, `code chunk`, `memory delete|clear|export|import`, and the
-/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain` and `overview`), which ADR-0018 keeps
+/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain`, `code tests`, `code untested` and `overview`), which ADR-0018 keeps
 /// off the agent surface. A CLI session ([`BasemindServer::for_cli`]) answers them by name,
 /// off `tools/list`; any other session answers them as unknown tools.
 pub(super) const CLI_ONLY: &[&str] = &[
@@ -36,6 +37,8 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_migration_check",
     "code_explain",
     "code_deadcode",
+    "code_tests",
+    "code_untested",
 ];
 
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
@@ -107,6 +110,14 @@ impl BasemindServer {
             },
             "code_explain" => match params::<ExplainParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_explain", p, Workspace::code_explain).await,
+                Err(error) => Err(error),
+            },
+            "code_tests" => match params::<ImpactParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_tests", p, Workspace::code_tests).await,
+                Err(error) => Err(error),
+            },
+            "code_untested" => match params::<UntestedParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_untested", p, Workspace::code_untested).await,
                 Err(error) => Err(error),
             },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {

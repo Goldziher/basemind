@@ -155,6 +155,19 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   requested kind in full (the index is not ready, the resolve pass is unfinished, no import resolver
   in this build, unreadable files) lists why under `incomplete`, and the gate exits 1 on it instead
   of passing.
+- `basemind code tests <target>` lists the test files that reach a file (`path` or `path:line`), a
+  symbol (`--symbol`, or a name that is no file) or a change (`--diff`, `--changed`), through the
+  import graph and the call sites `code impact` walks, five levels unless `--depth` says less. A test is a file
+  whose path or name marks one (a `tests` directory, `test_x`, `x_test`, `x.spec`). Each carries its
+  route (`import` or `call`), the grade of the weakest edge on it (`imported`, `same_file`,
+  `path_match` or `name_only`; only the first two are proven), its framework and a command that runs
+  it, and `run` lists the distinct commands. Frameworks are cargo, pytest, go, rspec and, for
+  JavaScript and TypeScript, vitest or jest as the root `package.json` names them.
+- `basemind code untested` lists the symbols of production files that no test file reaches through
+  the import graph, the most imported first. `fan_in` is the number of files importing the symbol's
+  file; reach is judged per file, so a symbol in a file a test imports counts as reached, and unit
+  tests inside a source file are not told apart. `--path` scopes the report and `--limit` bounds the
+  list (default 100, at most 10000); `tested_files`, `untested_files` and `untested_symbols` cover all.
 - `basemind code migration check [name]` counts the remaining uses of the old forms each rule of
   `.basemind/migrations/<name>.toml` names (a `call`, `import`, `identifier` or `text` pattern),
   per rule and file, with the share migrated and the progress across runs; the history is kept in
