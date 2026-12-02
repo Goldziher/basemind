@@ -274,7 +274,10 @@ pub(crate) struct WorkspacePool {
     /// interval. A stored permit coalesces any number of passes into one wake-up.
     cleanup_signal: std::sync::Arc<tokio::sync::Notify>,
     /// Held shared by every scan this pool runs, exclusively by the blob sweep.
-    blob_gc: std::sync::Arc<super::blob_gc_gate::BlobGcGate>,
+    blob_gc: std::sync::Arc<crate::blob_gc_gate::BlobGcGate>,
+    /// Tells the gate this pool takes its shared side around every scan, which lets a
+    /// [`GcScheduler`](crate::gc_scheduler::GcScheduler) start on it.
+    _gate_host: crate::blob_gc_gate::GateRegistration,
     /// The decoded-outline cache every hosted read stack shares: outlines are keyed by content, so
     /// the worktrees of a repository decode a file they hold in common once, under one budget.
     #[cfg(all(feature = "comms", any(unix, windows)))]
@@ -284,13 +287,15 @@ pub(crate) struct WorkspacePool {
 impl WorkspacePool {
     /// Construct an empty pool bounded at `cap` hot workspaces.
     pub(crate) fn new(cap: usize) -> Self {
+        let blob_gc = std::sync::Arc::<crate::blob_gc_gate::BlobGcGate>::default();
         Self {
             map: Mutex::new(AHashMap::new()),
             open_lock: Mutex::new(()),
             cap: cap.max(1),
             scan_cancel: ScanCancel::new(),
             cleanup_signal: std::sync::Arc::new(tokio::sync::Notify::new()),
-            blob_gc: std::sync::Arc::default(),
+            _gate_host: blob_gc.register_host(),
+            blob_gc,
             #[cfg(all(feature = "comms", any(unix, windows)))]
             outlines: std::sync::Arc::default(),
         }
@@ -302,8 +307,8 @@ impl WorkspacePool {
         std::sync::Arc::clone(&self.outlines)
     }
 
-    /// The gate the blob sweep must hold exclusively (see [`super::blob_gc_gate`]).
-    pub(crate) fn blob_gc_gate(&self) -> std::sync::Arc<super::blob_gc_gate::BlobGcGate> {
+    /// The gate the blob sweep must hold exclusively (see [`crate::blob_gc_gate`]).
+    pub(crate) fn blob_gc_gate(&self) -> std::sync::Arc<crate::blob_gc_gate::BlobGcGate> {
         std::sync::Arc::clone(&self.blob_gc)
     }
 
@@ -709,3 +714,7 @@ mod read_stack;
 #[cfg(test)]
 #[path = "workspace_pool_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "comms", any(unix, windows)))]
+#[path = "workspace_pool_gate_tests.rs"]
+mod gate_tests;

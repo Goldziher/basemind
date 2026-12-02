@@ -10,6 +10,7 @@
 pub mod alloc_tag;
 pub mod allocator;
 pub mod backpressure;
+pub mod blob_gc_gate;
 pub mod boot_identity;
 #[cfg(feature = "code-search")]
 pub mod chunk;
@@ -28,6 +29,7 @@ pub mod embed_progress;
 pub mod embeddings;
 pub mod engine;
 pub mod extract;
+pub mod gc_scheduler;
 pub mod git;
 pub mod git_cache;
 pub mod git_cache_disk;

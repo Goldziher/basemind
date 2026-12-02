@@ -638,7 +638,7 @@ impl Broker {
 
     /// Reap orphaned workspace cache dirs, then reference-count the machine-global blob store across
     /// every *surviving* workspace and reap orphan blobs — both holding the workspace pool's blob-GC
-    /// gate exclusively (see [`super::blob_gc_gate`]), so no scan the daemon runs is writing blobs
+    /// gate exclusively (see [`crate::blob_gc_gate`]), so no scan the daemon runs is writing blobs
     /// mid-sweep. Only the daemon calls this:
     /// it alone sees every workspace, the precondition for a safe cross-workspace sweep.
     ///
