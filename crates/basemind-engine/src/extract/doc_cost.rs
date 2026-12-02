@@ -47,6 +47,21 @@ pub fn estimate_peak_bytes(bytes: &[u8], mime: &str) -> u64 {
     estimate.max(MIN_ESTIMATE)
 }
 
+/// Estimated peak resident bytes extracting a file of `len` bytes and type `mime`, from its size alone.
+///
+/// The cheap counterpart of [`estimate_peak_bytes`] for a caller that must price a document before
+/// it reads one byte (a header read needs the bytes). It prices an office package at its on-disk
+/// size times [`OFFICE_FACTOR`] and anything else at the size times [`DEFAULT_FACTOR`], so it
+/// undershoots a compressed package or a large image; the exact estimate still gates the extraction.
+pub fn estimate_peak_from_len(len: u64, mime: &str) -> u64 {
+    let factor = if is_office_package(mime) {
+        OFFICE_FACTOR
+    } else {
+        DEFAULT_FACTOR
+    };
+    len.saturating_mul(factor).max(MIN_ESTIMATE)
+}
+
 /// OOXML (`.docx/.xlsx/.pptx`), OpenDocument and EPUB packages: zip containers xberg parses into a
 /// document tree rather than unpacking entry by entry.
 fn is_office_package(mime: &str) -> bool {
@@ -262,6 +277,16 @@ mod tests {
             estimate_peak_bytes(&zip, "application/zip"),
             10_000_000 * ARCHIVE_FACTOR
         );
+    }
+
+    #[test]
+    fn the_size_only_estimate_uses_the_mime_factor_and_the_floor() {
+        let mib = 1024 * 1024;
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert_eq!(estimate_peak_from_len(4 * mib, "text/html"), 4 * mib * DEFAULT_FACTOR);
+        assert_eq!(estimate_peak_from_len(mib, docx), mib * OFFICE_FACTOR);
+        assert_eq!(estimate_peak_from_len(10, "text/plain"), MIN_ESTIMATE);
+        assert_eq!(estimate_peak_from_len(u64::MAX, "text/plain"), u64::MAX);
     }
 
     #[test]
