@@ -43,6 +43,7 @@ mod search_limit_tests {
     }
 }
 
+mod change_check;
 pub mod code_grep;
 mod code_outline;
 mod code_read;

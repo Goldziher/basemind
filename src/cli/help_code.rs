@@ -208,6 +208,35 @@ Example:
 
 Next: `basemind code read <path> --symbol <name>` for a body the briefing left out.";
 
+/// `basemind code safe-delete`.
+pub const CODE_SAFE_DELETE: &str = "\
+When to use: before deleting a function, type or constant, to learn what the deletion breaks.
+
+Returns: a verdict (`safe`, `unsafe`, `unverified`), the definitions, and the proven call sites in
+production code, in tests and in code from other roots. A site that only shares the name is listed
+as `unverified` and is not counted as breakage. The verdict is never `safe` while the index is
+stale or still building, the resolve pass is unfinished or the call-site list was cut short.
+Writes nothing.
+
+Example:
+  basemind code safe-delete parse_config
+
+Next: `basemind code refs <name>` to read the call sites.";
+
+/// `basemind code rename-plan`.
+pub const CODE_RENAME_PLAN: &str = "\
+When to use: before renaming a function, type or constant, to get the edit list.
+
+Returns: the edits (every definition and every proven call site, by path and line), the sites that
+only share the name (`unverified`, to check by hand), definitions of the new name already in a file
+the rename touches (`collisions`), and `complete`, which is false while the index is stale or
+building or the list was cut short. The plan is never applied.
+
+Example:
+  basemind code rename-plan parse_config load_config
+
+Next: apply the edits, then `basemind code refs <old-name>` to confirm nothing is left.";
+
 /// `basemind code deadcode`.
 pub const CODE_DEADCODE: &str = "\
 When to use: looking for files, definitions or imports nothing uses, before deleting them.
