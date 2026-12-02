@@ -100,3 +100,4 @@ GEMINI.md
 
 /opencode.json
 crates/engine-embed/target/
+crates/basemind-engine-tower/target/
