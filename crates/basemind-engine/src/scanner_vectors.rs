@@ -36,7 +36,7 @@ impl VectorStore for LanceVectors {
         let preset = &config.documents.embedding_preset;
         SharedEmbedder::load(preset, 0, config.resources.embed_batch_size)
             .and_then(|embedder| store.lance_or_open(embedder.dim(), preset).map(|_| ()))
-            .map_err(|error| RetrievalError(format!("{error:#}")))
+            .map_err(|error| RetrievalError::store(&error))
     }
 
     fn holds_store(&self, store: &Store, id: &str) -> bool {

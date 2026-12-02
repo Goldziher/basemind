@@ -3,11 +3,15 @@
 use std::sync::OnceLock;
 
 mod residency;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+mod failure;
 mod windows;
 
 pub use windows::DEFAULT_BATCH_TOKENS;
 
 use residency::Use;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use failure::embed_failure;
 
 use anyhow::{Context, Result, anyhow};
 use xberg::embeddings::EMBEDDING_PRESETS;
@@ -269,7 +273,8 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         &self,
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
     ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
-        preset_dimension(spec.preset).map_err(|error| crate::scan_retrieval::RetrievalError(format!("{error:#}")))
+        preset_dimension(spec.preset)
+            .map_err(|error| crate::scan_retrieval::RetrievalError::ModelUnavailable(format!("{error:#}")))
     }
 
     fn embed_batch(
@@ -280,7 +285,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)
             .map(|embedder| embedder.with_batch_tokens(spec.batch_tokens))
             .and_then(|embedder| embedder.embed_batch(texts))
-            .map_err(|error| crate::scan_retrieval::RetrievalError(format!("{error:#}")))
+            .map_err(|error| embed_failure(&error))
     }
 }
 

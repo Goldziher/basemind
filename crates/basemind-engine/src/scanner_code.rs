@@ -645,7 +645,7 @@ mod tests {
             }
             fn embed_batch(&self, _spec: &EmbedderSpec<'_>, _texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
                 CALLS.fetch_add(1, Ordering::SeqCst);
-                Err(RetrievalError("model failed to load".to_string()))
+                Err(RetrievalError::ModelUnavailable("model failed to load".to_string()))
             }
         }
         static UNLOADABLE: Unloadable = Unloadable;

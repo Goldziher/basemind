@@ -7,6 +7,8 @@
 //! adapter maps the variants onto MCP error codes, which the CLI turns into exit codes
 //! (`src/mcp/adapter.rs`).
 
+use super::error_kind::ErrorKind;
+
 /// Key of the error `data` field that marks a failure as contention for the workspace writer lock:
 /// the adapters write it and the CLI reads it back to exit `3`.
 pub const BUSY_DATA: &str = "busy";
@@ -89,6 +91,21 @@ impl EngineError {
     }
 }
 
+/// A retrieval failure as the caller reads it: a model that is not to be had is unavailable, a
+/// cancellation is a cancellation and the rest are internal, the cause kept in the message for the
+/// log. The stable [`ErrorKind`] of each is unchanged.
+#[cfg(any(feature = "documents", feature = "code-search"))]
+impl From<crate::scan_retrieval::RetrievalError> for EngineError {
+    fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
+        use crate::scan_retrieval::RetrievalError;
+        match error {
+            RetrievalError::ModelUnavailable(_) => Self::Unavailable(error.to_string()),
+            RetrievalError::Cancelled => Self::Cancelled,
+            other => Self::Internal(other.to_string()),
+        }
+    }
+}
+
 /// What to do about an index or store that cannot be read.
 pub const INDEX_REPAIR: &str = "run `basemind doctor`; `basemind scan` rebuilds it";
 
@@ -97,7 +114,16 @@ impl EngineError {
     /// a store, index, git or I/O failure says what the caller can do, not which library failed or
     /// which file it was reading. The full text of a wrapped error goes to the log.
     pub fn settled(self) -> Self {
-        let settled = match &self {
+        let Some(settled) = self.settle_wrapped() else {
+            return self;
+        };
+        tracing::warn!(error = %self, reported = %settled, "an engine operation failed");
+        settled
+    }
+
+    /// The message variant a wrapped error settles to; `None` for a variant that already is one.
+    fn settle_wrapped(&self) -> Option<Self> {
+        match self {
             Self::Store(error) => Some(store_error(error)),
             Self::Index(error) => Some(index_error(error)),
             Self::Git(error) => Some(git_error(error)),
@@ -105,12 +131,22 @@ impl EngineError {
             Self::Scan(error) => Some(scan_error(error)),
             Self::Io(error) => Some(Self::Internal(error.to_string())),
             _ => None,
-        };
-        let Some(settled) = settled else {
-            return self;
-        };
-        tracing::warn!(error = %self, reported = %settled, "an engine operation failed");
-        settled
+        }
+    }
+
+    /// What the caller can do about this error: the stable code and retry flag a host maps to its
+    /// transport's codes without matching variants. A wrapped error reports the kind it settles to
+    /// ([`EngineError::settled`]), so this agrees with what the adapters send.
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::InvalidArgument(_) => ErrorKind::InvalidArgument,
+            Self::Unavailable(_) => ErrorKind::Unavailable,
+            Self::IndexUnavailable(_) => ErrorKind::IndexUnavailable,
+            Self::Busy(_) => ErrorKind::Busy,
+            Self::Cancelled => ErrorKind::Cancelled,
+            Self::Internal(_) => ErrorKind::Internal,
+            wrapped => wrapped.settle_wrapped().map_or(ErrorKind::Internal, |settled| settled.kind()),
+        }
     }
 
     /// This error with `context: ` in front of its message.
@@ -517,6 +553,73 @@ mod tests {
             let what = format!("{error:?}");
             assert_eq!(shown(error), expected, "{what}");
         }
+    }
+
+    #[test]
+    fn kind_agrees_with_the_code_the_adapter_derives_for_every_variant() {
+        let cases = [
+            (EngineError::invalid_argument("x"), "invalid_argument", false),
+            (EngineError::unavailable("x"), "unavailable", false),
+            (EngineError::index_unavailable("x"), "index_unavailable", true),
+            (EngineError::busy("x"), "busy", true),
+            (EngineError::Cancelled, "cancelled", true),
+            (EngineError::internal("x"), "internal", false),
+            (
+                EngineError::Store(StoreError::CorruptBlob {
+                    path: PathBuf::from(DATA),
+                }),
+                "index_unavailable",
+                true,
+            ),
+            (
+                EngineError::Store(StoreError::Locked {
+                    path: PathBuf::from(".lock"),
+                    holder: None,
+                }),
+                "busy",
+                true,
+            ),
+            (
+                EngineError::Index(IndexError::NewerMemoryStore { stored: 3, current: 2 }),
+                "unavailable",
+                false,
+            ),
+            (EngineError::Git(GitError::OutsideRepo(PathBuf::from("/x"))), "invalid_argument", false),
+            (
+                EngineError::GitCache(CacheError::Git(GitError::NotARepo(PathBuf::from("/x")))),
+                "unavailable",
+                false,
+            ),
+            (EngineError::Scan(ScanError::BadGlob("[".to_string())), "internal", false),
+            (EngineError::Io(io::Error::other("disk gone")), "internal", false),
+        ];
+        for (error, code, retryable) in cases {
+            let what = format!("{error:?}");
+            let kind = error.kind();
+            assert_eq!((kind.code(), kind.retryable()), (code, retryable), "{what}");
+            assert_eq!(kind, error.settled().kind(), "{what}: kind before and after settling");
+        }
+    }
+
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[test]
+    fn a_retrieval_failure_keeps_the_kind_of_its_class() {
+        use crate::scan_retrieval::RetrievalError;
+
+        let boxed = || -> Box<dyn std::error::Error + Send + Sync> { "cause".into() };
+        let cases = [
+            (RetrievalError::ModelUnavailable("offline".to_string()), "unavailable"),
+            (RetrievalError::ModelLoad(boxed()), "internal"),
+            (RetrievalError::Embed(boxed()), "internal"),
+            (RetrievalError::Store(boxed()), "internal"),
+            (RetrievalError::Cancelled, "cancelled"),
+        ];
+        for (error, code) in cases {
+            let what = format!("{error:?}");
+            assert_eq!(EngineError::from(error).kind().code(), code, "{what}");
+        }
+        let error = EngineError::from(RetrievalError::Embed("tokenizer panicked".into()));
+        assert!(error.to_string().contains("tokenizer panicked"), "{error}");
     }
 
     #[test]

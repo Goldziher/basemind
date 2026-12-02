@@ -1,0 +1,51 @@
+//! The class of an embedding failure, for the retrieval seams.
+
+use crate::scan_retrieval::RetrievalError;
+
+/// `error` as a retrieval failure: a model that could not be loaded is unavailable (retrying the same
+/// call does not help), anything else is one embedding call that failed (it can succeed later).
+pub fn embed_failure(error: &anyhow::Error) -> RetrievalError {
+    if super::is_load_failure(error) {
+        RetrievalError::ModelUnavailable(format!("{error:#}"))
+    } else {
+        RetrievalError::Embed(RetrievalError::boxed(error))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::anyhow;
+
+    use super::*;
+
+    /// A missing model and an embed timeout are told apart by variant and retry flag, with no
+    /// string matching by the caller.
+    #[test]
+    fn a_missing_model_is_not_retryable_and_an_embed_timeout_is() {
+        let missing = embed_failure(&anyhow!(
+            "Hugging Face offline mode is enabled and 'bge-base-en-v1.5/model.onnx' is not available in the local cache"
+        ));
+        assert!(matches!(missing, RetrievalError::ModelUnavailable(_)), "{missing:?}");
+        assert!(!missing.retryable());
+
+        let timeout = embed_failure(&anyhow!("embed: the model call timed out"));
+        assert!(matches!(timeout, RetrievalError::Embed(_)), "{timeout:?}");
+        assert!(timeout.retryable());
+    }
+
+    #[test]
+    fn the_whole_cause_chain_survives_in_the_message() {
+        let error = anyhow!("disk full").context("embed batch");
+        assert_eq!(embed_failure(&error).to_string(), "embedding failed: embed batch: disk full");
+    }
+
+    #[test]
+    fn only_embedding_and_cancellation_are_retryable() {
+        let cause = || -> Box<dyn std::error::Error + Send + Sync> { "cause".into() };
+        assert!(!RetrievalError::ModelUnavailable("offline".to_string()).retryable());
+        assert!(!RetrievalError::ModelLoad(cause()).retryable());
+        assert!(!RetrievalError::Store(cause()).retryable());
+        assert!(RetrievalError::Embed(cause()).retryable());
+        assert!(RetrievalError::Cancelled.retryable());
+    }
+}

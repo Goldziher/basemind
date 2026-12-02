@@ -808,6 +808,8 @@ Contract of the 15 verb tools (`src/mcp/tool_contract.rs`, `src/mcp/strict.rs`):
   a document (use `docs_search`) or needs `index_rescan`; an empty index says to run `index_rescan`
   or `basemind scan`; a store or index that cannot be read says to run `basemind doctor`
   (`EngineError::settled`, `src/engine/error.rs`); a compiled-out feature names the Cargo feature.
+  `EngineError::kind()` returns the same code and retry flag for an error without matching its
+  variant, and a retrieval failure (`RetrievalError`) says whether `retryable()`.
   An empty index is never a plain empty result: responses carry a `notice` with
   `state: "empty_index"`. The text names no absolute host path (`src/mcp/error_text.rs`): a
   data-home path is written `$BASEMIND_DATA_HOME/…` and a repository path repository-relative, and
