@@ -331,7 +331,7 @@ fn the_keyword_lane_without_an_index_is_refused_with_the_fix() {
     let ws = read_only_workspace(store, root);
 
     let refused =
-        keyword_hits(&ws, "retry upload", 5).expect_err("a session with no index cannot run the keyword lane");
+        keyword_hits(&ws, "retry upload", 5, None).expect_err("a session with no index cannot run the keyword lane");
     let EngineError::Busy(message) = refused else {
         panic!("busy, so the CLI exits 3: {refused:?}");
     };
@@ -469,7 +469,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
     std::fs::write(root.join("lib.rs"), BODY).unwrap();
     let ws = read_only_workspace(scanned(root), root);
 
-    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, &|| false).expect("ranked");
+    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, &|| false).expect("ranked");
     assert_eq!(report.ran, vec!["keyword", "exact"]);
     assert!(
         hits.iter().any(|hit| hit.exact_rank == Some(1)),
@@ -481,7 +481,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
         checks.set(checks.get() + 1);
         checks.get() > 1
     };
-    let outcome = hybrid_hits(&ws, "retry_upload", 5, &cancelled);
+    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, &cancelled);
     assert!(matches!(outcome, Err(EngineError::Cancelled)));
     assert_eq!(
         checks.get(),

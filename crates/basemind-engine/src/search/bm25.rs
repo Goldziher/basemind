@@ -185,6 +185,14 @@ pub fn bm25_search(db: &dyn IndexView, query: &str, limit: usize) -> Vec<Bm25Hit
     bm25_search_counted(db, query, limit, MAX_CANDIDATES).0
 }
 
+/// [`bm25_search`] over only the chunks of the contents in `allow` (content hashes in hex), the
+/// pre-filter of a change scope. Term statistics stay those of the whole view, so the scores and the
+/// order are those of the unscoped ranking restricted to `allow`, and the candidate bound counts
+/// only chunks that pass.
+pub fn bm25_search_within(db: &dyn IndexView, query: &str, limit: usize, allow: &AHashSet<String>) -> Vec<Bm25Hit> {
+    bm25_search_filtered(db, query, limit, MAX_CANDIDATES, Some(allow)).0
+}
+
 /// Count the chunks the view holds that contain `term`, stopping once the count passes `stop_after`.
 fn document_frequency(db: &dyn IndexView, live: &Bm25Live, term: &str, stop_after: u64) -> u64 {
     let mut df = 0u64;
@@ -212,6 +220,17 @@ pub fn bm25_search_counted(
     query: &str,
     limit: usize,
     max_candidates: usize,
+) -> (Vec<Bm25Hit>, Bm25Work) {
+    bm25_search_filtered(db, query, limit, max_candidates, None)
+}
+
+/// [`bm25_search_counted`] restricted to the contents in `allow`, when there is one.
+fn bm25_search_filtered(
+    db: &dyn IndexView,
+    query: &str,
+    limit: usize,
+    max_candidates: usize,
+    allow: Option<&AHashSet<String>>,
 ) -> (Vec<Bm25Hit>, Bm25Work) {
     let mut work = Bm25Work::default();
     let terms = tokenize_query(query);
@@ -272,7 +291,10 @@ pub fn bm25_search_counted(
             let Some(content) = keys::parse_code_bm25_posting_content(&k) else {
                 continue;
             };
-            if live.hash_of(&content).is_none() {
+            let Some(hash) = live.hash_of(&content) else {
+                continue;
+            };
+            if allow.is_some_and(|allowed| !allowed.contains(hash)) {
                 continue;
             }
             for (ordinal, tf, doclen) in keys::code_bm25_posting_entries(&v) {
