@@ -99,23 +99,23 @@ the samply profile inside it.
 
 2. Record the scan with the trace file on, under samply, in a fresh isolated data home so the scan
    is cold. `BASEMIND_TRACE` names a file whose directory must exist, and a data home left by an
-   earlier run makes the first scan warm, so start from an empty directory each time and use it
+   earlier run makes the first scan warm, so start from a new empty directory each time and use it
    for both commands:
 
    ```sh
-   rm -rf /tmp/prof && mkdir -p /tmp/prof
-   export BASEMIND_DATA_HOME=/tmp/prof/data BASEMIND_COMMS_DIR=/tmp/prof/comms
-   BASEMIND_TRACE=/tmp/prof/cold.trace.json \
-     samply record --save-only -o /tmp/prof/cold.json.gz -- target/profiling/basemind scan --root <repo>
-   BASEMIND_TRACE=/tmp/prof/warm.trace.json \
-     samply record --save-only -o /tmp/prof/warm.json.gz -- target/profiling/basemind scan --root <repo>
+   prof=$(mktemp -d)
+   export BASEMIND_DATA_HOME="$prof/data" BASEMIND_COMMS_DIR="$prof/comms"
+   BASEMIND_TRACE=$prof/cold.trace.json \
+     samply record --save-only -o $prof/cold.json.gz -- target/profiling/basemind scan --root <repo>
+   BASEMIND_TRACE=$prof/warm.trace.json \
+     samply record --save-only -o $prof/warm.json.gz -- target/profiling/basemind scan --root <repo>
    ```
 
    The second run, in the same data home, is the warm no-change rescan.
 3. Load `cold.trace.json` in `https://ui.perfetto.dev`. The `scan_phase` spans give each phase's
    start and duration; note the widest. The trace holds span names, times and span fields (the
    workspace key, the view, the phase and lane names), but no file paths.
-4. Run `samply load /tmp/prof/cold.json.gz`, select the phase's time range on the timeline and open
+4. Run `samply load $prof/cold.json.gz`, select the phase's time range on the timeline and open
    the inverted Call Tree. Phases that run on the worker pool show as many threads; select them
    all.
 
