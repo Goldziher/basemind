@@ -538,7 +538,22 @@ pub(crate) fn gc_global_blobs_in(
 /// reclaims the blobs the orphan was pinning. The returned [`GcReport`] carries both halves.
 pub fn reap_and_gc_global(data: &DataRoot) -> Result<GcReport, GcError> {
     let _span = crate::spans::gc().entered();
-    sweep_global(data)
+    let report = sweep_global(data)?;
+    emit_gc(&report);
+    Ok(report)
+}
+
+/// Tell the [`crate::events`] sink what a finished sweep reclaimed.
+fn emit_gc(report: &GcReport) {
+    crate::events::emit(|| crate::events::EngineEvent::Gc {
+        reclaimed_bytes: report
+            .bytes_freed
+            .saturating_add(report.workspace_bytes_freed)
+            .saturating_add(report.group_store_bytes_freed)
+            .saturating_add(report.legacy_index_bytes_freed)
+            .saturating_add(report.evicted_bytes_freed),
+        removed: report.removed as u64,
+    });
 }
 
 /// [`reap_and_gc_global`] without its own `gc` span, for a caller that opened one.
@@ -588,6 +603,7 @@ pub fn reap_gc_and_enforce_budget(data: &DataRoot) -> Result<GcReport, GcError> 
         }
     }
     persist_gc_state(data, &report);
+    emit_gc(&report);
     Ok(report)
 }
 
@@ -602,6 +618,7 @@ pub fn run_gc(data: &DataRoot) -> Result<GcReport, GcError> {
     let _span = crate::spans::gc().entered();
     let report = sweep_global(data)?;
     persist_gc_state(data, &report);
+    emit_gc(&report);
     Ok(report)
 }
 

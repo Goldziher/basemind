@@ -27,6 +27,7 @@ pub mod embed_progress;
 #[cfg(feature = "intelligence")]
 pub mod embeddings;
 pub mod engine;
+pub mod events;
 pub mod extract;
 pub mod git;
 pub mod git_cache;

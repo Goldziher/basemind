@@ -1,0 +1,139 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use super::*;
+use crate::backpressure::{AdmitOutcome, FootprintGate};
+use crate::config::Config;
+use crate::scan_evidence::PHASE_CANDIDATES;
+use crate::scanner::{EmbedMode, ScanSource, scan};
+use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
+
+const MB: u64 = 1024 * 1024;
+
+/// Every event the sink was given. One sink serves the whole test binary, because it is
+/// process-wide; a test reads only the events that carry its own workspace key or its own timing.
+static EVENTS: Mutex<Vec<EngineEvent>> = Mutex::new(Vec::new());
+
+struct Recorder;
+
+impl EngineEvents for Recorder {
+    fn on_event(&self, event: &EngineEvent) {
+        EVENTS.lock().unwrap_or_else(PoisonError::into_inner).push(event.clone());
+    }
+}
+
+fn install_recorder() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| set_events(std::sync::Arc::new(Recorder)));
+}
+
+fn recorded() -> Vec<EngineEvent> {
+    EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+fn config(root: &Path) -> Config {
+    let mut config = crate::config::default_for_root(root);
+    config.documents.embed = false;
+    config.code_search.embed = false;
+    config
+}
+
+fn scan_workspace() -> String {
+    install_recorder();
+    init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.rs"), b"fn main() {}\n").expect("write");
+    let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
+    scan(
+        dir.path(),
+        &mut store,
+        &config(dir.path()),
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        crate::scan_retrieval::Retrieval::inert(),
+    )
+    .expect("scan");
+    crate::store_layout::workspace_key(dir.path())
+}
+
+/// The phase events of `workspace`, as `(phase, state)` in the order they were delivered.
+fn phase_events(workspace: &str) -> Vec<(String, ScanPhaseState)> {
+    recorded()
+        .into_iter()
+        .filter_map(|event| match event {
+            EngineEvent::ScanPhase {
+                workspace: key,
+                phase,
+                state,
+            } if key == workspace => Some((phase, state)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_scan_reports_each_phase_started_then_finished_in_order() {
+    let workspace = scan_workspace();
+    let events = phase_events(&workspace);
+
+    assert_eq!(events.first().map(|(phase, _)| phase.as_str()), Some(PHASE_CANDIDATES));
+    assert!(events.len() >= 4, "several phases, each reported twice: {events:?}");
+    assert_eq!(events.len() % 2, 0, "every phase that started finished: {events:?}");
+    for pair in events.chunks(2) {
+        assert_eq!(pair[0].1, ScanPhaseState::Started, "{events:?}");
+        assert_eq!(pair[1].1, ScanPhaseState::Finished, "{events:?}");
+        assert_eq!(pair[0].0, pair[1].0, "a phase finishes before the next starts: {events:?}");
+    }
+}
+
+#[test]
+fn two_workspaces_report_disjoint_phase_streams() {
+    let first = scan_workspace();
+    let second = scan_workspace();
+    assert_ne!(first, second);
+    for workspace in [&first, &second] {
+        let events = phase_events(workspace);
+        assert!(!events.is_empty());
+        assert_eq!(events.len() % 2, 0);
+    }
+    let all: usize = recorded()
+        .iter()
+        .filter(|event| matches!(event, EngineEvent::ScanPhase { workspace, .. } if workspace == &first || workspace == &second))
+        .count();
+    assert_eq!(all, phase_events(&first).len() + phase_events(&second).len());
+}
+
+#[test]
+fn a_call_that_waits_for_admission_reports_how_long() {
+    install_recorder();
+    let samples = AtomicU32::new(0);
+    let gate = FootprintGate::with_sampler(200, || {
+        if samples.fetch_add(1, Ordering::SeqCst) < 4 {
+            Some(500 * MB)
+        } else {
+            Some(50 * MB)
+        }
+    })
+    .with_timing(Duration::from_millis(5), Duration::from_secs(5));
+    let before = recorded().len();
+
+    assert_eq!(gate.admit(), AdmitOutcome::Throttled);
+
+    let queued: Vec<Duration> = recorded()[before..]
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::CallQueued {
+                heavy: true,
+                waited,
+                admitted: true,
+            } => Some(*waited),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        queued.iter().any(|waited| *waited >= Duration::from_millis(10)),
+        "{queued:?}"
+    );
+}

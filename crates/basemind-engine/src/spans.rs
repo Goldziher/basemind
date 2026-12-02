@@ -130,13 +130,48 @@ pub fn record_wait(waited: std::time::Duration) {
 #[derive(Default)]
 pub struct PhaseSpan {
     current: Option<tracing::span::EnteredSpan>,
+    /// The workspace key and name of the phase in progress, for the [`crate::events`] it reports.
+    workspace: String,
+    phase: Option<String>,
 }
 
 impl PhaseSpan {
+    /// A holder for a scan of `root`: each phase it enters and leaves is also reported to the
+    /// [`crate::events`] sink as a [`ScanPhase`](crate::events::EngineEvent::ScanPhase) event.
+    pub fn for_workspace(root: &Path) -> Self {
+        Self {
+            workspace: crate::store_layout::workspace_key(root),
+            ..Self::default()
+        }
+    }
+
     /// Close the current phase's span and open `phase`'s.
     pub fn enter(&mut self, phase: &str) {
-        drop(self.current.take());
+        self.finish();
         self.current = Some(scan_phase(phase).entered());
+        self.phase = Some(phase.to_string());
+        self.report(phase, crate::events::ScanPhaseState::Started);
+    }
+
+    fn finish(&mut self) {
+        drop(self.current.take());
+        if let Some(phase) = self.phase.take() {
+            self.report(&phase, crate::events::ScanPhaseState::Finished);
+        }
+    }
+
+    fn report(&self, phase: &str, state: crate::events::ScanPhaseState) {
+        crate::events::emit(|| crate::events::EngineEvent::ScanPhase {
+            workspace: self.workspace.clone(),
+            phase: phase.to_string(),
+            state,
+        });
+    }
+}
+
+impl Drop for PhaseSpan {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 
