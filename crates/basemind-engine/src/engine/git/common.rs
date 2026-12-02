@@ -516,7 +516,7 @@ mod tests {
             .parse()
             .expect("synthetic oid");
         let entry = outline_entry_for_blob(&cache, oid, lang, source.to_vec()).expect("outline entry");
-        symbol_fingerprint(&entry, "alpha", None, 0, lang, mode).expect("fingerprint")
+        symbol_fingerprint(&entry, "alpha", None, 0, None, lang, mode).expect("fingerprint")
     }
 
     #[test]

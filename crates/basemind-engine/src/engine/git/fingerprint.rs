@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::common::normalize_for_history;
 use crate::engine::error::EngineError;
 use crate::engine::outline_cache::{OutlineCache, OutlineEntry};
+use crate::engine::pick::SignatureKey;
 use crate::extract::SymbolKind;
 use crate::lang::{LangId, ParseOutcome, parse_with_default_timeout, with_parser};
 
@@ -63,7 +64,8 @@ pub(super) fn outline_entry_for_blob(
 }
 
 /// Compute a symbol-history fingerprint from an outline cache entry, choosing the strategy
-/// based on `mode`. `occurrence` picks among same-named symbols of the file, as
+/// based on `mode`. `signature` names the definition among the same-named symbols of the file by
+/// its signature; when none has that signature (it was edited), `occurrence` picks among them, as
 /// [`Picked::occurrence`](crate::engine::pick::Picked) counts them. Returns the fingerprint as a `Vec<u8>` so the caller can compare
 /// successive results with `==` regardless of which mode produced them.
 pub(super) fn symbol_fingerprint(
@@ -71,6 +73,7 @@ pub(super) fn symbol_fingerprint(
     name: &str,
     kind: Option<SymbolKind>,
     occurrence: usize,
+    signature: Option<&SignatureKey>,
     lang: LangId,
     mode: HashMode,
 ) -> Option<Vec<u8>> {
@@ -78,7 +81,9 @@ pub(super) fn symbol_fingerprint(
     let same_name = symbols
         .iter()
         .filter(|s| s.name == name && kind.is_none_or(|k| s.kind == k));
-    let sym = crate::engine::pick::nth_occurrence(symbols, same_name, occurrence)?;
+    let sym = signature
+        .and_then(|key| crate::engine::pick::nth_with_signature(symbols, same_name.clone(), occurrence, key))
+        .or_else(|| crate::engine::pick::nth_occurrence(symbols, same_name, occurrence))?;
     let s = sym.start_byte as usize;
     let e = (sym.end_byte as usize).min(entry.source.len());
     if s >= e {
@@ -266,7 +271,7 @@ mod tests {
     }
 
     fn fingerprint(src: &str, name: &str, mode: HashMode) -> Vec<u8> {
-        symbol_fingerprint(&entry(src), name, None, 0, "rust", mode).expect("fingerprint")
+        symbol_fingerprint(&entry(src), name, None, 0, None, "rust", mode).expect("fingerprint")
     }
 
     #[test]
@@ -293,6 +298,28 @@ mod tests {
         assert_eq!(
             fingerprint(in_macro, "a", HashMode::Structural),
             fingerprint(top, "a", HashMode::Structural)
+        );
+    }
+
+    #[test]
+    fn a_signature_follows_its_definition_past_a_same_named_one_inserted_above() {
+        let old = "impl B {\n    fn new() -> u32 { 1 }\n}\n";
+        let new = "impl A {\n    fn new(a: u32) -> u32 { a }\n}\nimpl B {\n    fn new() -> u32 { 1 }\n}\n";
+        let old_entry = entry(old);
+        let new_entry = entry(new);
+        let symbols = &new_entry.map.symbols;
+        let candidates: Vec<&crate::extract::Symbol> = symbols.iter().filter(|s| s.name == "new").collect();
+        let picked = candidates[1];
+        let key = crate::engine::pick::signature_key(symbols, &candidates, picked);
+        let in_new = symbol_fingerprint(&new_entry, "new", None, 1, Some(&key), "rust", HashMode::Normalized);
+        let in_old = symbol_fingerprint(&old_entry, "new", None, 1, Some(&key), "rust", HashMode::Normalized);
+        // The old file has one `new`, so position 1 does not exist there by order alone.
+        assert_eq!(in_old, in_new);
+        assert!(in_old.is_some());
+        assert_eq!(
+            symbol_fingerprint(&old_entry, "new", None, 1, None, "rust", HashMode::Normalized),
+            None,
+            "by order alone the definition is not found"
         );
     }
 }

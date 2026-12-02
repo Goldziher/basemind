@@ -13,7 +13,7 @@ use super::common::{
 use super::fingerprint::{HashMode, outline_entry_for_blob, parse_hash_mode, symbol_fingerprint};
 use super::log::{reject_external_path, touching_page, walk_cursor};
 use crate::engine::error::EngineError;
-use crate::engine::pick::pick_symbol;
+use crate::engine::pick::{pick_symbol, signature_key};
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::SPAN_LIMIT;
 use crate::engine::types::code::{kind_to_str, parse_kind};
@@ -480,7 +480,7 @@ pub(super) fn run_symbol_history(
     // longer defines: its history is still there to read, and only a name no inspected commit
     // defines either is a mistake in the call.
     let mut absent_now: Option<EngineError> = None;
-    let occurrence = match working_tree_outline(ws, "git_log", &params.path, lang)? {
+    let (occurrence, signature) = match working_tree_outline(ws, "git_log", &params.path, lang)? {
         Some((l1, source)) => {
             let defined_now = l1
                 .symbols
@@ -496,17 +496,25 @@ pub(super) fn run_symbol_history(
                 kind,
                 params.line,
             ) {
-                Ok(picked) => picked.occurrence,
+                Ok(picked) => {
+                    let same_name: Vec<&crate::extract::Symbol> = l1
+                        .symbols
+                        .iter()
+                        .filter(|s| s.name == params.name && kind.is_none_or(|wanted| s.kind == wanted))
+                        .collect();
+                    let key = signature_key(&l1.symbols, &same_name, picked.symbol);
+                    (picked.occurrence, Some(key))
+                }
                 Err(error) if !defined_now && params.line.is_none() => {
                     absent_now = Some(error);
-                    0
+                    (0, None)
                 }
                 Err(error) => return Err(error),
             }
         }
         None => {
             absent_now = pick_symbol("git_log", &params.path, None, &[], None, &params.name, kind, None).err();
-            0
+            (0, None)
         }
     };
 
@@ -545,8 +553,9 @@ pub(super) fn run_symbol_history(
             .read_blob_at_rev_with_oid(sha, &params.path)
             .map_err(|e| EngineError::internal(format!("blob: {e}")))?;
         Ok(blob.and_then(|(bytes, oid)| {
-            outline_entry_for_blob(&ws.outline_cache, oid, lang, bytes)
-                .and_then(|entry| symbol_fingerprint(&entry, &params.name, kind, occurrence, lang, hash_mode))
+            outline_entry_for_blob(&ws.outline_cache, oid, lang, bytes).and_then(|entry| {
+                symbol_fingerprint(&entry, &params.name, kind, occurrence, signature.as_ref(), lang, hash_mode)
+            })
         }))
     };
     // Without the seed the oldest commit inspected would read as the symbol's introduction

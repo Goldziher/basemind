@@ -13,6 +13,13 @@ generic calls as call sites, so `code_refs` callers, `code_impact` and `code_dea
 before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
 languages once; nothing is wiped.
 
+## Symbol history follows a signature
+
+`git_log` with a symbol identifies the definition by its signature as well as its position among the
+same-named definitions, so a history that used to follow another definition after one was inserted
+above it now lists the commits of the definition asked for. Nothing is rebuilt; the commits listed
+for such a symbol can change.
+
 ## Upgrading from 0.33 to 0.34
 
 0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:
