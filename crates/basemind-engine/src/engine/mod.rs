@@ -3,6 +3,9 @@
 //! or tokio types (ADR-0039); the MCP adapter and the CLI reach it from the `basemind` crate.
 
 pub mod budget;
+mod builder;
+#[cfg(test)]
+mod builder_tests;
 pub mod by_path;
 pub mod changed;
 mod code_search;
@@ -62,6 +65,7 @@ pub mod workspace;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
+pub use builder::EngineBuilder;
 pub use error::{BUSY_DATA, EngineError};
 pub use handle::Engine;
 pub use map_cache::MapCache;
