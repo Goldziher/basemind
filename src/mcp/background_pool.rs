@@ -8,22 +8,10 @@
 use std::sync::mpsc;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-/// Cores per read-stack build that may run at once.
-const CORES_PER_BUILD: usize = 4;
-
-/// Read-stack builds that may run at once, at most. Each holds an O(corpus) map while it runs, and
-/// the daemon keeps three read stacks warm, so a fourth build at once would build a stack the warm
-/// cap drops as soon as it lands.
-const MAX_BUILD_SLOTS: usize = 3;
-
-/// How many read-stack builds may run at once: one per [`CORES_PER_BUILD`] cores, at least one and
-/// at most [`MAX_BUILD_SLOTS`]. The daemon's read-stack build gate holds this many permits.
+/// How many read-stack builds may run at once ([`crate::pool_config::default_build_slots`]). The
+/// daemon's read-stack build gate holds this many permits.
 pub(crate) fn build_slots() -> usize {
-    build_slots_for(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
-}
-
-fn build_slots_for(cores: usize) -> usize {
-    (cores / CORES_PER_BUILD).clamp(1, MAX_BUILD_SLOTS)
+    crate::pool_config::default_build_slots()
 }
 
 /// Threads for background builds: one per build slot, and one more so a term warm runs while every
@@ -171,14 +159,6 @@ mod tests {
                 .as_deref()
                 .is_some_and(|name| name.starts_with("basemind-background-"))),
             "{done:?}"
-        );
-    }
-
-    #[test]
-    fn build_slots_grow_with_the_cores_within_their_bounds() {
-        assert_eq!(
-            [1, 2, 4, 7, 8, 12, 16, 64].map(build_slots_for),
-            [1, 1, 1, 1, 2, 3, 3, 3]
         );
     }
 

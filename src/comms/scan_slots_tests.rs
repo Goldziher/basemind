@@ -223,3 +223,12 @@ fn a_read_during_a_storm_is_answered_while_every_slot_is_taken() {
         assert_eq!(passes.ran(), 10);
     });
 }
+
+/// The daemon's scan concurrency is the engine's default scan-slot count, four.
+#[test]
+fn the_daemons_scan_slots_equal_the_pool_configs_default() {
+    let config = crate::pool_config::PoolConfig::default();
+
+    assert_eq!(config.scan_slots, 4);
+    assert_eq!(super::RESCAN_SLOTS.available_permits(), config.scan_slots);
+}

@@ -7,6 +7,24 @@ fn the_defaults_are_the_daemons_bounds() {
     assert_eq!(config.hot_cap, 4);
     assert_eq!(config.warm_read_stack_cap, 3);
     assert_eq!(config.read_stack_idle_ttl, Duration::from_secs(600));
+    assert_eq!(config.scan_slots, 4);
+    assert_eq!(config.build_slots, default_build_slots());
+}
+
+#[test]
+fn build_slots_grow_with_the_cores_within_their_bounds() {
+    assert_eq!(
+        [1, 2, 4, 7, 8, 12, 16, 64].map(build_slots_for),
+        [1, 1, 1, 1, 2, 3, 3, 3]
+    );
+}
+
+#[test]
+fn the_gates_hold_the_configured_slots() {
+    let config = PoolConfig::default().with_scan_slots(2).with_build_slots(0);
+
+    assert_eq!(config.scan_gate().limit(), 2);
+    assert_eq!(config.build_gate().limit(), 1, "zero build slots is raised to one");
 }
 
 #[test]
