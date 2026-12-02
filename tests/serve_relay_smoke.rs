@@ -208,6 +208,7 @@ const CLI_ONLY: [(&str, &str); 14] = [
     ("code_migration_check", "{}"),
     ("code_explain", r#"{"target":"a.rs"}"#),
     ("code_deadcode", "{}"),
+    ("code_context", r#"{"task":"a"}"#),
 ];
 
 /// A relay session is an agent's unless its hello says it is a CLI command's. An agent session (a

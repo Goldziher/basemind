@@ -66,5 +66,8 @@ pub mod index;
 mod memory;
 mod migration;
 pub mod overview;
+mod task_context;
+#[cfg(feature = "code-search")]
+mod task_context_pack;
 #[cfg(test)]
 mod rev_view_read_tests;

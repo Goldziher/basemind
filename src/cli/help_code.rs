@@ -208,6 +208,24 @@ Example:
 
 Next: `basemind code read <path> --symbol <name>` for a body the briefing left out.";
 
+/// `basemind code context`.
+pub const CODE_CONTEXT: &str = "\
+When to use: starting a task and you want the code to read in one call instead of a search, an
+outline and several reads.
+
+Returns: the best search hits for the task (seeds) with the callers of the top seeds, graded by how
+the call site resolved, and the definitions their bodies call. The top seeds carry their source,
+the next tier and the callers their declaration line, the rest a pointer; the whole pack stays
+within `--token-budget` (default 6000). `budgeted`, `truncated_reason` and `omitted` say what the
+budget cost; `notice` is set, and no `etag` given, while the index is not settled. `--estimate`
+sizes the pack without reading source; `--if-none-match <etag>` answers `unchanged` when the pack
+is the one you hold. Needs a build with the `code-search` feature.
+
+Example:
+  basemind code context \"retry a failed upload with backoff\" --token-budget 4000
+
+Next: `basemind code explain <path>:<line>` on one item of the pack.";
+
 /// `basemind code deadcode`.
 pub const CODE_DEADCODE: &str = "\
 When to use: looking for files, definitions or imports nothing uses, before deleting them.

@@ -15,6 +15,7 @@ pub mod migration;
 pub mod overview;
 pub mod refs;
 pub mod search;
+pub mod task_context;
 pub mod telemetry;
 
 use serde::Serialize;
