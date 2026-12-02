@@ -6,6 +6,12 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## Java import rows
+
+Java files now carry import rows in their outline, so the import-text form of `code_refs` (`relation:
+"importers"` with a `name`) finds Java importers. The next scan re-extracts the Java files once;
+nothing is wiped.
+
 ## Constructor, component and generic-call uses
 
 TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go

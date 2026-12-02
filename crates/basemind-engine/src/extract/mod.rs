@@ -143,7 +143,8 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
 ///   `new` expressions and method references, and Go generic calls through an index expression are
 ///   call sites.
-pub const EXTRACT_EPOCH: u16 = 13;
+/// - 14: Java files gain import rows (single-type, static and wildcard declarations).
+pub const EXTRACT_EPOCH: u16 = 14;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

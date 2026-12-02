@@ -69,3 +69,17 @@ fn java_import_binds_the_simple_type_name() {
     };
     assert_eq!(imports, vec![edge("Foo", "a.b.Foo", Some("Foo"), 11)]);
 }
+
+#[test]
+fn java_static_imports_name_the_member_or_the_class() {
+    let cases: &[(&str, Vec<ImportEdge>)] = &[
+        ("import static a.b.C.m;\nclass K {}\n", vec![edge("m", "a.b.C.m", Some("m"), 20)]),
+        ("import static a.b.C.*;\nclass K {}\n", vec![edge("C", "a.b.C", Some("C"), 18)]),
+    ];
+    for (src, expected) in cases {
+        let Some(imports) = imports_of("java", src) else {
+            return;
+        };
+        assert_eq!(&imports, expected, "imports of {src:?}");
+    }
+}

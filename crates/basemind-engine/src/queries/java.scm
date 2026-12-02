@@ -42,6 +42,15 @@
 (constant_declaration
   declarator: (variable_declarator name: (identifier) @symbol.name)) @symbol.const
 
+;; section: imports
+;;
+;; One row per declaration: single-type (`import a.b.C;`), static (`import static a.b.C.m;`) and
+;; wildcard (`import a.b.*;`, `import static a.b.C.*;`). `@import.module` is the dotted name without
+;; the wildcard, `@import.range` the whole declaration, so the raw text says whether it is static.
+
+(import_declaration (scoped_identifier) @import.module) @import.range
+(import_declaration (identifier) @import.module) @import.range
+
 ;; section: calls
 
 (method_invocation

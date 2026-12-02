@@ -669,10 +669,10 @@ pub(crate) mod java {
     //! The project directories are found once per resolver, by walking the repository. A project
     //! added after that walk is seen by the next stitch, not by the importers of the current one.
     //!
-    //! Known gap: **static imports** (`import static a.b.C.method;`) are not distinguished from type
-    //! imports — the trailing member is treated as a type name, so the resolver builds a
-    //! `.../C/method.java` path that does not exist and returns `None`. Static imports therefore get
-    //! no cross-file resolution today (a miss, never a wrong answer).
+    //! A static import (`import static a.b.C.method;`) names a member of `C`, so the same fallback
+    //! resolves it to `a/b/C.java`; `import static a.b.C.*;` names the class and resolves to it too.
+    //! A package wildcard (`import a.b.*;`) and a reference to a class of the importer's own package
+    //! name no single file and are not edges.
 
     use std::path::Path;
     use std::sync::{Arc, OnceLock};
