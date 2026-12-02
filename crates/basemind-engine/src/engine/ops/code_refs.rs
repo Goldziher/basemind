@@ -143,6 +143,10 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, Engine
             // import graph under the store read lock.
             let scope = crate::engine::changed::resolve(ws, "code_refs", p.changed.as_deref())?;
             let scope_files = scope.as_ref().map(|scope| scope.len());
+            let importers_unknown = scope
+                .as_ref()
+                .map(|scope| scope.importers_unknown().to_vec())
+                .unwrap_or_default();
             let call_sites = CallSites {
                 name,
                 path: p.path,
@@ -154,7 +158,7 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, Engine
                 resolution,
                 scope,
             };
-            run_call_sites(ws, call_sites, scope_files)
+            run_call_sites(ws, call_sites, scope_files, importers_unknown)
         }
         Relation::Implementations => {
             if p.path.is_some() {
@@ -239,7 +243,12 @@ struct CallSites {
 }
 
 /// Relation `callers`, with the `changed` scope's size.
-fn run_call_sites(ws: &Workspace, p: CallSites, scope_files: Option<usize>) -> Result<CodeRefsResult, EngineError> {
+fn run_call_sites(
+    ws: &Workspace,
+    p: CallSites,
+    scope_files: Option<usize>,
+    importers_unknown: Vec<String>,
+) -> Result<CodeRefsResult, EngineError> {
     let mut answer = match p.path {
         Some(path) => {
             let callers = FindCallersParams {
@@ -280,8 +289,14 @@ fn run_call_sites(ws: &Workspace, p: CallSites, scope_files: Option<usize>) -> R
         }
     };
     match &mut answer {
-        CodeRefsResult::Callers(callers) => callers.scope_files = scope_files,
-        CodeRefsResult::References(references) => references.scope_files = scope_files,
+        CodeRefsResult::Callers(callers) => {
+            callers.scope_files = scope_files;
+            callers.scope_importers_unknown = importers_unknown;
+        }
+        CodeRefsResult::References(references) => {
+            references.scope_files = scope_files;
+            references.scope_importers_unknown = importers_unknown;
+        }
         _ => unreachable!("relation `callers` answers call sites"),
     }
     Ok(answer)

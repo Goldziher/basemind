@@ -399,6 +399,10 @@ pub struct SearchResponse {
     /// apart from a change with no hit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
+    /// Languages of changed files whose importers a `+importers` scope could not add, because no
+    /// resolver reads them: their importers are unknown, not none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_importers_unknown: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
 }

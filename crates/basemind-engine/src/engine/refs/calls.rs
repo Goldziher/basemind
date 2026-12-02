@@ -121,6 +121,7 @@ pub(crate) fn run_find_references(
         limit_clamped,
         hits: finished.page.hits,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         next_cursor: stamp(finished.page.next_cursor, generation),
         notice: notice(),
     })
@@ -276,6 +277,7 @@ pub(crate) fn run_find_callers(
         limit_clamped,
         hits: finished.page.hits,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         next_cursor: stamp(finished.page.next_cursor, generation),
         notice: notice(),
     })

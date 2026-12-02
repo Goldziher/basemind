@@ -107,6 +107,9 @@ fn refuse_form(value: &str, why: &str) -> EngineError {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChangeScope {
     paths: AHashSet<RelPath>,
+    /// Languages of changed files whose importers an `+importers` expansion could not look up
+    /// because no resolver reads them, sorted. Empty for a scope without the expansion.
+    importers_unknown: Vec<String>,
 }
 
 impl ChangeScope {
@@ -127,6 +130,16 @@ impl ChangeScope {
     /// The files in the scope, in no order.
     pub(crate) fn paths(&self) -> &AHashSet<RelPath> {
         &self.paths
+    }
+
+    /// Languages of changed files whose importers are unknown: a resolver-less file has none in
+    /// the graph, which is "not known", not "nothing imports it".
+    pub(crate) fn importers_unknown(&self) -> &[String] {
+        &self.importers_unknown
+    }
+
+    pub(crate) fn set_importers_unknown(&mut self, languages: Vec<String>) {
+        self.importers_unknown = languages;
     }
 
     /// Adds files to the scope (the importers an expansion found).
@@ -160,7 +173,10 @@ pub(crate) fn change_scope(repo: &Repo, base: &ChangeBase) -> Result<ChangeScope
         }
         ChangeBase::WorkingTree(rev) => working_tree(repo, rev.as_deref())?,
     };
-    Ok(ChangeScope { paths })
+    Ok(ChangeScope {
+        paths,
+        importers_unknown: Vec::new(),
+    })
 }
 
 /// The working tree against the merge base of `rev` and `HEAD` (`None`: `HEAD`): the status, which
