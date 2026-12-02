@@ -35,7 +35,7 @@ use stack_graphs::stitching::{DatabaseCandidates, ForwardPartialPathStitcher, St
 use tree_sitter_graph::Variables;
 use tree_sitter_stack_graphs::StackGraphLanguage;
 
-use crate::intel::model::{FileResolvedRefs, ResolvedEdge};
+use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
 use crate::once_map::OnceMap;
 
@@ -170,14 +170,19 @@ pub fn configure_admission_budget(footprint_limit_mb: u64) {
 
 /// Resolve a single file's intra-file references via its stack graph. Returns `None` on any
 /// failure, or when the file is too large or minified for the engine, so the dispatcher can fall
-/// back to the tree-sitter `locals` engine.
+/// back to the tree-sitter `locals` engine. [`resolve_stackgraph_detailed`] says why.
 pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRefs> {
-    let src = std::str::from_utf8(source).ok()?;
+    resolve_stackgraph_detailed(lang, source).ok()
+}
+
+/// [`resolve_stackgraph`], with the [`DegradedReason`] the file was given up on as the error.
+pub fn resolve_stackgraph_detailed(lang: LangId, source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+    let src = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
     if skips_stackgraph(src) {
         admission::record(admission::Outcome::FallbackLarge);
-        return None;
+        return Err(DegradedReason::NodeCap);
     }
-    let engine = engine(lang)?;
+    let engine = engine(lang).ok_or(DegradedReason::Unsupported)?;
 
     let intra = {
         let _permit = admission::ADMISSION.acquire(admission::weight_for(src.len()));
@@ -185,10 +190,10 @@ pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRef
     };
     let (intra, tree) = match intra {
         Ok(built) => built,
-        Err(err) => {
+        Err(failure) => {
             admission::record(admission::Outcome::FallbackBudget);
-            tracing::debug!(lang, bytes = source.len(), error = %err, "stackgraph: intra-file resolution failed");
-            return None;
+            tracing::debug!(lang, bytes = source.len(), error = %failure.detail, "stackgraph: intra-file resolution failed");
+            return Err(failure.reason);
         }
     };
     admission::record(admission::Outcome::Resolved);
@@ -196,7 +201,15 @@ pub fn resolve_stackgraph(lang: LangId, source: &[u8]) -> Option<FileResolvedRef
     let mut out = FileResolvedRefs::new(lang);
     out.intra = intra;
     populate_from_tree(lang, source, tree.root_node(), &mut out);
-    Some(out)
+    out.engine = Some(ResolveEngine::Stackgraph);
+    Ok(out)
+}
+
+/// A failed stack-graph build: the reason the file degrades and the detail for the debug log.
+#[derive(Debug)]
+struct StitchFailure {
+    reason: DegradedReason,
+    detail: String,
 }
 
 /// Per-file wall-clock budget shared by the stack-graph build and both partial-path stitcher
@@ -276,6 +289,23 @@ impl Deadline {
         over_count || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS || self.start.elapsed() > self.limit
     }
 
+    /// Why a failed build or stitch gave up: a spent count cap is [`DegradedReason::NodeCap`], a
+    /// spent clock [`DegradedReason::Timeout`], and neither is an engine [`DegradedReason::Error`].
+    fn failure(&self, detail: String) -> StitchFailure {
+        use std::sync::atomic::Ordering::Relaxed;
+        let over_count = self.steps.load(Relaxed) > MAX_STEPS
+            || self.phases.load(Relaxed) > MAX_STITCH_PHASES
+            || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS;
+        let reason = if over_count {
+            DegradedReason::NodeCap
+        } else if self.start.elapsed() > self.limit {
+            DegradedReason::Timeout
+        } else {
+            DegradedReason::Error
+        };
+        StitchFailure { reason, detail }
+    }
+
     /// Counters for the debug log, so a file that tripped a budget can be told from one that did not.
     fn summary(&self) -> String {
         use std::sync::atomic::Ordering::Relaxed;
@@ -323,7 +353,7 @@ fn resolve_intra(
     engine: &LangEngine,
     lang: LangId,
     src: &str,
-) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), String> {
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StitchFailure> {
     scratch::with_scratch(|scratch| stitch_file(engine, lang, src, scratch))
 }
 
@@ -332,7 +362,7 @@ fn stitch_file(
     lang: LangId,
     src: &str,
     scratch: &mut scratch::Scratch,
-) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), String> {
+) -> Result<(Vec<ResolvedEdge>, tree_sitter::Tree), StitchFailure> {
     let scratch::Scratch { graph, partials, db } = scratch;
     let file = graph.get_or_create_file("<file>");
     let globals = Variables::new();
@@ -341,7 +371,7 @@ fn stitch_file(
     let tree = engine
         .sgl
         .build_stack_graph_into_with_tree(graph, file, src, &globals, &deadline)
-        .map_err(|e| format!("build_stack_graph_into: {e}"))?;
+        .map_err(|e| deadline.failure(format!("build_stack_graph_into: {e}")))?;
 
     ForwardPartialPathStitcher::find_minimal_partial_path_set_in_file(
         graph,
@@ -355,10 +385,10 @@ fn stitch_file(
         },
     )
     .map_err(|_| {
-        format!(
+        deadline.failure(format!(
             "find_minimal_partial_path_set_in_file cancelled ({})",
             deadline.summary()
-        )
+        ))
     })?;
 
     let references: Vec<Handle<Node>> = graph.iter_nodes().filter(|h| graph[*h].is_reference()).collect();
@@ -393,7 +423,12 @@ fn stitch_file(
             }
         },
     )
-    .map_err(|_| format!("find_all_complete_partial_paths cancelled ({})", deadline.summary()))?;
+    .map_err(|_| {
+        deadline.failure(format!(
+            "find_all_complete_partial_paths cancelled ({})",
+            deadline.summary()
+        ))
+    })?;
 
     tracing::debug!(
         lang,

@@ -45,6 +45,14 @@ the rows per grade, before any filter.
   `require('./x')` is a file edge.
 - **From a reference to its definition.** `relation: "definition"` returns the definition the
   reference at `path` / `line` binds to, or a `resolution_note` when there is none.
+- **Degraded files.** A precise engine can give up on a file: the stack-graph engine on its time
+  or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
+  UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
+  scope binding where the language has it, and records the engine that answered (`oxc`,
+  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
+  so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
+  file the preferred engine resolved carries no note.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route

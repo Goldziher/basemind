@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::intel::model::{FileResolvedRefs, ResolvedEdge};
+use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
 
 /// TSLP pack names oxc handles. JSX lives under the `javascript` grammar; `.jsx`/`.tsx`/`.mjs`
@@ -45,25 +45,32 @@ pub fn supports(language: &str) -> bool {
 /// engines (oxc for JS/TS, stack-graphs for Python/Java) are skipped and every language falls back
 /// to tree-sitter `locals` scope binding.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
+    #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
+    let _ = (path, precise);
     #[cfg(feature = "code-intel-js")]
-    if precise
-        && is_js_ts(lang)
-        && let Some(refs) = resolve_js(lang, path, source)
-    {
-        return refs;
+    if precise && is_js_ts(lang) {
+        match resolve_js(lang, path, source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+        }
     }
-    #[cfg(not(feature = "code-intel-js"))]
+    #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
     #[cfg(feature = "code-intel-stack")]
-    if precise
-        && crate::intel::stackgraph::has_tsg_ruleset(lang)
-        && let Some(refs) = crate::intel::stackgraph::resolve_stackgraph(lang, source)
-    {
-        return refs;
+    if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
+        match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+        }
     }
-    #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
-    let _ = precise;
     resolve_via_locals(lang, source)
+}
+
+/// Record that a precise engine gave up on the file and `facts` are the fallback's.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
+    facts.degraded_reason = Some(reason);
+    facts
 }
 
 /// Size the stack-graph admission budget from the resolved footprint ceiling in MiB (`0` keeps the
@@ -86,14 +93,15 @@ pub fn report_stack_stats() {
     );
 }
 
-/// oxc-backed resolution for JS/TS. Returns `None` when the source isn't UTF-8 or the path isn't
-/// a recognized JS/TS extension (the dispatcher then falls back to locals).
+/// oxc-backed resolution for JS/TS. Fails with [`DegradedReason::NonUtf8`] when the source isn't
+/// UTF-8 and [`DegradedReason::Unsupported`] when the path isn't a recognized JS/TS extension (the
+/// dispatcher then falls back to locals).
 #[cfg(feature = "code-intel-js")]
-fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Option<FileResolvedRefs> {
+fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
     use crate::intel::model::{ExportEdge, ImportEdge};
 
-    let src = std::str::from_utf8(source).ok()?;
-    let source_type = crate::intel::js::source_type_for_path(path)?;
+    let src = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
+    let source_type = crate::intel::js::source_type_for_path(path).ok_or(DegradedReason::Unsupported)?;
     let analysis = crate::intel::js::analyze(src, source_type);
 
     let mut out = FileResolvedRefs::new(lang);
@@ -128,7 +136,8 @@ fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Option<FileResolvedRe
         })
         .collect();
     out.reexports = analysis.reexports;
-    Some(out)
+    out.engine = Some(ResolveEngine::Oxc);
+    Ok(out)
 }
 
 /// tree-sitter `locals`-backed intra-file resolution for any language with a locals query.
@@ -140,6 +149,7 @@ fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let mut out = FileResolvedRefs::new(lang);
+    out.engine = Some(ResolveEngine::None);
     let tree = match with_parser(lang, |p| parse_with_default_timeout(p, source)) {
         Ok(ParseOutcome::Ok(tree)) => tree,
         _ => return out,
@@ -147,6 +157,9 @@ fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
     let Ok(bindings) = crate::extract::locals::resolve_locals(lang, &tree, source) else {
         return out;
     };
+    if matches!(crate::extract::locals::locals_query(lang), Ok(Some(_))) {
+        out.engine = Some(ResolveEngine::Locals);
+    }
     out.intra = bindings
         .edges_spanned()
         .map(|(use_start, use_end, def_start, def_end)| ResolvedEdge {
@@ -224,6 +237,24 @@ mod tests {
     }
 
     #[test]
+    fn a_non_utf8_typescript_file_reports_why_it_degraded() {
+        let refs = resolve_file("typescript", Path::new("bad.ts"), &[0xff, 0xfe, 0x00], true);
+        assert_eq!(refs.degraded_reason, Some(DegradedReason::NonUtf8));
+    }
+
+    #[test]
+    fn an_unrecognised_typescript_extension_reports_unsupported() {
+        let refs = resolve_file("typescript", Path::new("app.unknown"), b"const a = 1;", true);
+        assert_eq!(refs.degraded_reason, Some(DegradedReason::Unsupported));
+    }
+
+    #[test]
+    fn a_resolved_typescript_file_is_not_degraded() {
+        let refs = resolve_file("typescript", Path::new("app.ts"), b"const a = 1;\nlet b = a;\n", true);
+        assert_eq!((refs.engine, refs.degraded_reason), (Some(ResolveEngine::Oxc), None));
+    }
+
+    #[test]
     fn precise_false_skips_oxc_so_no_import_edges() {
         let src = b"import { helper } from './util';\nfunction f() { return helper(); }\n";
         let refs = resolve_file("typescript", Path::new("app.ts"), src, false);
@@ -249,5 +280,32 @@ mod support_tests {
             "rust has neither a precise engine nor a locals query"
         );
         assert!(!supports("not-a-language"));
+    }
+}
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+mod degraded_tests {
+    use super::*;
+
+    #[test]
+    fn a_non_utf8_python_file_falls_back_to_locals_and_says_why() {
+        let _ = crate::lang::ensure_grammars();
+        if !matches!(crate::extract::locals::locals_query("python"), Ok(Some(_))) {
+            crate::testing::unavailable(
+                "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
+                "the python grammar or its locals query is unavailable",
+            );
+            return;
+        }
+        let refs = resolve_file("python", Path::new("bad.py"), b"x = 1\n\xff\xfe\n", true);
+        assert_eq!(refs.engine, Some(ResolveEngine::Locals));
+        assert_eq!(refs.degraded_reason, Some(DegradedReason::NonUtf8));
+    }
+
+    #[test]
+    fn precise_resolution_switched_off_is_a_choice_not_a_degradation() {
+        let _ = crate::lang::ensure_grammars();
+        let refs = resolve_file("python", Path::new("a.py"), b"x = 1\n", false);
+        assert_eq!(refs.degraded_reason, None);
     }
 }

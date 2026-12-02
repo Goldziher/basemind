@@ -139,3 +139,39 @@ fn repeated_resolves_of_different_files_are_identical() {
         }
     });
 }
+
+#[test]
+fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let reason = |prepare: fn(&Deadline)| {
+        let deadline = Deadline::start(std::time::Duration::from_secs(3600));
+        prepare(&deadline);
+        deadline.failure(String::new()).reason
+    };
+    assert_eq!(reason(|_| {}), DegradedReason::Error);
+    assert_eq!(reason(|d| d.steps.store(MAX_STEPS + 1, Relaxed)), DegradedReason::NodeCap);
+    assert_eq!(
+        reason(|d| d.phases.store(MAX_STITCH_PHASES + 1, Relaxed)),
+        DegradedReason::NodeCap
+    );
+    assert_eq!(
+        reason(|d| d.paths.store(MAX_PARTIAL_PATHS + 1, Relaxed)),
+        DegradedReason::NodeCap
+    );
+    let expired = Deadline::start(std::time::Duration::ZERO);
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert_eq!(expired.failure(String::new()).reason, DegradedReason::Timeout);
+}
+
+#[test]
+fn files_the_engine_skips_report_why() {
+    assert_eq!(
+        resolve_stackgraph_detailed("python", &[0xff, 0xfe, 0x00]).unwrap_err(),
+        DegradedReason::NonUtf8
+    );
+    let large = many_short_lines(MAX_STACKGRAPH_BYTES + 6);
+    assert_eq!(
+        resolve_stackgraph_detailed("python", large.as_bytes()).unwrap_err(),
+        DegradedReason::NodeCap
+    );
+}
