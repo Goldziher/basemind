@@ -632,6 +632,7 @@ fn enforce_disk_aware(workspaces: &Path, blobs: &Path, free: u64) -> EvictReport
             hot_floor: Duration::ZERO,
             grace: Duration::ZERO,
             holds: &Holds::default(),
+            caps: WorkspaceCaps::NONE,
         },
     )
     .expect("enforce")
@@ -820,6 +821,7 @@ fn a_tie_on_last_activity_ranks_by_path_whatever_the_listing_order() {
     let candidate = |key: &str| EvictionCandidate {
         activity,
         hot: false,
+        over_cap: false,
         has_views: true,
         protected: None,
         dir: PathBuf::from("/cache/workspaces").join(key),
@@ -909,6 +911,7 @@ fn over_budget_the_per_view_indexes_go_before_any_workspace() {
             hot_floor: DAY_AGO,
             grace: Duration::ZERO,
             holds: &holds,
+            caps: WorkspaceCaps::NONE,
         };
 
         let report = enforce_cache_budget_at(

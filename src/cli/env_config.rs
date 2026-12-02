@@ -28,6 +28,7 @@ use crate::store_gc::{BLOB_GC_GRACE_ENV, grace_from};
 use crate::store_gc_budget::{CACHE_BUDGET_ENV, cache_budget_with};
 use crate::store_gc_namespaces::{PRUNE_AFTER_DAYS_ENV, prune_hold_from};
 use crate::store_gc_protect::{CACHE_GRACE_ENV, cache_grace_from};
+use crate::store_gc_workspace_cap::{WORKSPACE_MAX_INDEX_ENV, WORKSPACE_MAX_VECTOR_ENV, cap_bytes_from};
 use crate::store_layout::DATA_HOME_ENV;
 
 pub const PARSE_TIMEOUT_MS_ENV: &str = "BASEMIND_PARSE_TIMEOUT_MS";
@@ -114,6 +115,8 @@ pub fn engine_config_from(
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
     config.gc.superseded_hold = prune_hold_from(text(&lookup, PRUNE_AFTER_DAYS_ENV).as_deref());
+    config.gc.workspace_max_index_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref());
+    config.gc.workspace_max_vector_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref());
     config.min_free_bytes = headroom_bytes(text(&lookup, MIN_FREE_ENV).as_deref());
     config.max_live_daemons = max_live_daemons_from(text(&lookup, MAX_LIVE_DAEMONS_ENV).as_deref());
     git(&lookup, &mut config)?;

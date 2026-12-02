@@ -137,6 +137,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("store_gc_namespaces", Core),
     ("store_gc_protect", Core),
     ("store_gc_workspace", Core),
+    ("store_gc_workspace_cap", Core),
     ("store_group_live", Core),
     ("store_group_sweep", Core),
     ("store_hash_refs", Core),

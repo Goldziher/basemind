@@ -138,6 +138,7 @@ const NO_LIVE_RULES: EvictionRules<'static> = EvictionRules {
         unidentified: false,
         hold: Duration::ZERO,
     },
+    caps: WorkspaceCaps::NONE,
 };
 
 /// The budget is a disk budget: blobs in an older schema's namespace and un-namespaced blobs of an
