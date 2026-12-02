@@ -13,6 +13,13 @@ generic calls as call sites, so `code_refs` callers, `code_impact` and `code_dea
 before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
 languages once; nothing is wiped.
 
+## Structural symbol history
+
+Symbol history in `structural` and `structural_loose` mode now counts an operator or keyword change
+and a changed numeric literal in Java, C and C++ as a change to the symbol, so it lists commits it
+used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
+nothing is rebuilt.
+
 ## Upgrading from 0.33 to 0.34
 
 0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:
