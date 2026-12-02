@@ -46,6 +46,11 @@ path = "src/lib.rs"
 [features]
 default = []
 
+# ~keep Shows the engine's internal modules in the documentation and in the semver checks. They are
+# ~keep `pub` for the `basemind` crate, which enables this feature, and carry no compatibility promise:
+# ~keep the supported surface is `basemind_engine::api`.
+unstable-internals = []
+
 intelligence = ["dep:anyhow", "dep:xberg", "dep:lancedb", "dep:futures", "xberg/embeddings"]
 
 # Just the real o200k tokenizer (`xberg::chunking::count_tokens`), used by `basemind admin tokens`

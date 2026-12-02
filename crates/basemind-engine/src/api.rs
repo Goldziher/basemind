@@ -1,0 +1,38 @@
+//! The supported surface of the engine: what a program that embeds `basemind-engine` may depend on.
+//!
+//! Every other top-level module of the crate is an internal. It is hidden from the documentation and
+//! from the semver checks unless the `unstable-internals` feature is on, and carries no compatibility
+//! promise.
+//!
+//! # Embedding the engine
+//!
+//! 1. Install the process-wide configuration once with [`Engine::new`], over an [`EngineConfig`] that
+//!    names the [`DataRoot`] the caches live under.
+//! 2. Scan a repository into a [`Store`] with [`scan`], from a [`ScanSource`], with the [`Retrieval`]
+//!    backend the build provides ([`retrieval_wiring::backend`]).
+//! 3. Open a [`Workspace`] over the store and the repository root.
+//! 4. Ask it questions: build a [`Request`] (an operation's name and its parameters, or the
+//!    parameter types of [`types`] passed to the matching `Workspace` method) and run it with
+//!    [`Workspace::call`], which answers a [`Response`] or an [`EngineError`] that
+//!    [`ErrorKind`] classifies.
+//!
+//! `crates/engine-embed` in the repository is this recipe as a program that CI builds and runs.
+//!
+//! The scan and the operations are synchronous: they block the calling thread and name no async
+//! runtime. A host that serves them from an async runtime runs them on a blocking thread.
+
+#![warn(missing_docs)]
+
+pub use crate::config::Config;
+pub use crate::config::engine::EngineConfig;
+pub use crate::data_root::DataRoot;
+pub use crate::engine::api::{CallControl, Request, Response};
+pub use crate::engine::error_kind::ErrorKind;
+pub use crate::engine::workspace::OpenOptions;
+pub use crate::engine::{Engine, EngineError, Workspace, types};
+pub use crate::git_cache::GitCache;
+pub use crate::path::RelPath;
+pub use crate::retrieval_wiring;
+pub use crate::scan_retrieval::{Embedder, EmbedderSpec, Retrieval, RetrievalError};
+pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
+pub use crate::store::{Store, VIEW_WORKING};
