@@ -924,4 +924,4 @@ pub enum GitDiffResult {
 }
 
 pub use super::hotspots::HotspotsParams;
-pub(crate) use super::hotspots::{HotspotRow, HotspotThresholds, HotspotsResponse};
+pub(crate) use super::hotspots::{HotspotRow, HotspotThresholds, HotspotsResponse, Ownership};

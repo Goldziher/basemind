@@ -17,7 +17,7 @@ use crate::engine::freshness;
 use crate::engine::import_graph::{Tiers, import_graph};
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::UNINDEXED_SCAN;
-use crate::engine::types::git::{HotspotRow, HotspotThresholds, HotspotsParams, HotspotsResponse};
+use crate::engine::types::git::{HotspotRow, HotspotThresholds, HotspotsParams, HotspotsResponse, Ownership};
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
 use crate::git::CommitInfo;
@@ -30,6 +30,9 @@ const SLICE_PERCENT: u32 = 10;
 /// Rows returned when the caller names no `limit`, and the most returned.
 const LIMIT_DEFAULT: u32 = 20;
 const LIMIT_MAX: u32 = 200;
+/// The share of a file's commits, as a percentage, that the authors counted in its bus factor
+/// together make up.
+const BUS_FACTOR_PERCENT: u64 = 80;
 /// Signals a file must have in their top slice to be reported.
 const SIGNALS_MIN: usize = 2;
 /// Commits the indexed walk inspects before it stops with `truncated_reason: "commit_cap"`.
@@ -91,8 +94,8 @@ struct Window {
     start: i64,
     end: i64,
     commits: u32,
-    /// Commits and the set of authors per path.
-    per_path: AHashMap<RelPath, (u32, AHashSet<String>)>,
+    /// Commits and the commits of each author per path.
+    per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)>,
     truncated_reason: Option<&'static str>,
 }
 
@@ -107,9 +110,7 @@ impl Window {
         for (path, _) in commit.files {
             let (commits, authors) = self.per_path.entry(path).or_default();
             *commits += 1;
-            if !authors.contains(&author) {
-                authors.insert(author.clone());
-            }
+            *authors.entry(author.clone()).or_default() += 1;
         }
     }
 }
@@ -202,6 +203,30 @@ fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
     Ok(window)
 }
 
+/// The author shares of one file from each author's commit count.
+fn ownership(commits_by_author: &AHashMap<String, u32>) -> Ownership {
+    let mut ranked: Vec<(&String, u32)> = commits_by_author.iter().map(|(author, n)| (author, *n)).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let total: u64 = ranked.iter().map(|(_, n)| u64::from(*n)).sum();
+    let Some((top_author, top)) = ranked.first().copied() else {
+        return Ownership::default();
+    };
+    let mut covered = 0u64;
+    let bus_factor = ranked
+        .iter()
+        .take_while(|(_, n)| {
+            let reached = covered * 100 >= total * BUS_FACTOR_PERCENT;
+            covered += u64::from(*n);
+            !reached
+        })
+        .count();
+    Ownership {
+        top_author: top_author.clone(),
+        top_share: ((u64::from(top) * 100 + total / 2) / total) as u32,
+        bus_factor: bus_factor as u32,
+    }
+}
+
 /// The per-file numbers a hotspot row reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Signals {
@@ -212,6 +237,7 @@ struct Signals {
     longest_function: Option<u32>,
     longest_function_at: Option<String>,
     importers: Option<u32>,
+    ownership: Ownership,
 }
 
 /// The signal names, in the order rows list them.
@@ -281,6 +307,7 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec
                 longest_function: s.longest_function,
                 longest_function_at: s.longest_function_at,
                 importers: s.importers,
+                ownership: s.ownership,
             })
         })
         .collect();
@@ -419,6 +446,7 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
                     signals: Signals {
                         commits: *commits,
                         authors: authors.len() as u32,
+                        ownership: ownership(authors),
                         lines: entry.lines,
                         symbols: outline.as_ref().map_or(0, |(_, _, l1)| l1.symbols.len() as u32),
                         importers,
