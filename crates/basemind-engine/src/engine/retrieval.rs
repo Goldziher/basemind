@@ -39,6 +39,28 @@ impl Workspace {
         Ok(Arc::clone(self.embedder.get_or_init(|| loaded)))
     }
 
+    /// Run `reranker` in the rerank stage of `code_search` and `docs_search`, in place of xberg's
+    /// configured cross-encoder; [`crate::embeddings::NoReranker`] skips the stage. The first
+    /// reranker set stays: `false` when one was already set.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    pub fn set_reranker(&self, reranker: Arc<dyn crate::embeddings::Reranker>) -> bool {
+        self.reranker.set(reranker).is_ok()
+    }
+
+    /// The reranker a search runs: the host's, or xberg's `preset` with the configured acceleration.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    pub(crate) fn reranker_for(&self, preset: &str) -> Arc<dyn crate::embeddings::Reranker> {
+        self.reranker.get().map_or_else(
+            || {
+                Arc::new(crate::embeddings::XbergReranker::new(
+                    preset,
+                    crate::embeddings::acceleration(self.config.resources.onnx_provider),
+                )) as Arc<dyn crate::embeddings::Reranker>
+            },
+            Arc::clone,
+        )
+    }
+
     /// Embed a search query, with the preset's query prefix (see `SharedEmbedder::embed_query`).
     #[cfg(any(feature = "memory", feature = "code-search"))]
     pub(crate) fn embed_query(&self, text: &str) -> Result<Vec<f32>, EngineError> {

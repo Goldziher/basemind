@@ -557,27 +557,17 @@ fn rerank_hits(
     if hits.is_empty() || texts.is_empty() {
         return (hits, None);
     }
-    if xberg::get_reranker_preset(preset).is_none() {
-        return (hits, Some(format!("unknown reranker preset {preset:?}")));
-    }
     let candidates = texts.len().min(hits.len());
-    let config = xberg::core::config::RerankerConfig {
-        model: xberg::core::config::RerankerModelType::Preset {
-            name: preset.to_string(),
-        },
-        top_k: Some(candidates),
-        acceleration: crate::embeddings::acceleration(ws.config.resources.onnx_provider),
-        ..Default::default()
-    };
-    let scored = match crate::embeddings::rerank(query.to_string(), texts, &config, preset) {
+    let bodies: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let scored = match ws.reranker_for(preset).rerank(query, &bodies[..candidates], candidates) {
         Ok(scored) => scored,
-        Err(error) => return (hits, Some(format!("the reranker failed: {error}"))),
+        Err(error) => return (hits, Some(error.0)),
     };
     let mut head: Vec<Option<CodeSearchHit>> = hits.drain(..candidates).map(Some).collect();
     let mut reordered = Vec::with_capacity(candidates);
-    for result in &scored {
-        if let Some(mut hit) = head.get_mut(result.index).and_then(Option::take) {
-            hit.rerank_score = Some(result.score);
+    for &(index, score) in &scored {
+        if let Some(mut hit) = head.get_mut(index).and_then(Option::take) {
+            hit.rerank_score = Some(score);
             reordered.push(hit);
         }
     }
@@ -589,3 +579,7 @@ fn rerank_hits(
 #[cfg(test)]
 #[path = "code_search_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "code_search_rerank_tests.rs"]
+mod rerank_tests;
