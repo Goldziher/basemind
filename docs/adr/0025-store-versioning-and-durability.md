@@ -124,7 +124,9 @@ Code on `main` that does not meet the policy:
 Costs of the policy itself:
 
 - **A rescan at every minor release**, for every workspace, including minors that change no
-  format. Decoupling each derived version from the minor would avoid it and is not decided here.
+  format. Decoupling each derived version from the minor would avoid it; the format versions are
+  now their own constants (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), so a
+  release that changes no format rebuilds nothing.
 - Versioned blob paths mean two installed minors each keep a full set of blobs for the same files.
   Disk use for blobs doubles while both are in use, and garbage collection must know which schema
   versions are still live.

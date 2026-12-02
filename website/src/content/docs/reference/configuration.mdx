@@ -579,12 +579,12 @@ and NER but not PaddleOCR.
 
 ## Schema Versioning
 
-basemind uses `RELEASE_MINOR` from `src/version.rs` as the single source of truth for both:
+basemind keeps one version constant per persisted format in `src/version.rs` (`INDEX_FORMAT`, `BLOB_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format:
 
 - **`INDEX_SCHEMA_VER`** — Fjall keyspace format (`<cache>/groups/<group>/index.fjall/`, one per repository group)
 - **`SCHEMA_VER`** — msgpack blob format (`<cache>/blobs/<hash>.{l1,l2,l3}.msgpack`, global + content-addressed)
 
-When either schema changes (a minor version bump), the next `basemind scan` automatically wipes the old caches and rebuilds from source. Patch releases are always cache-compatible: a change to what extraction should produce for an unchanged file bumps an internal extractor epoch instead, and only the files whose entry or blob predates it are re-extracted. See [Upgrading](/start/upgrading/).
+When a schema changes, the next `basemind scan` automatically wipes the old caches and rebuilds from source. Patch releases are always cache-compatible: a change to what extraction should produce for an unchanged file bumps an internal extractor epoch instead, and only the files whose entry or blob predates it are re-extracted. See [Upgrading](/start/upgrading/).
 
 ## Directory Layout
 

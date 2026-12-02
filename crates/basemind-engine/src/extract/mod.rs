@@ -97,7 +97,7 @@ pub fn extract_l1_l2(
 /// - v4: path keys in the index and msgpack store became `RelPath` (BString) — the wire
 ///   format is identical for ASCII/UTF-8 paths but non-UTF-8 paths now round-trip via a
 ///   discriminated `{"bytes": [u8...]}` object.
-pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
+pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 
 /// Extractor epoch: a finer-grained sibling of [`SCHEMA_VER`] for extraction-OUTPUT changes that keep
 /// the serialized shape readable.

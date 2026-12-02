@@ -214,16 +214,16 @@ The index is a pure accelerator: it's used only when HEAD is an indexed tip and 
 
 ## Schema Versioning
 
-Two persistent schemas, both tracking `RELEASE_MINOR` from `src/version.rs`:
+Persistent formats, each with its own constant in `src/version.rs` (`INDEX_FORMAT`, `BLOB_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`):
 
 - **`INDEX_SCHEMA_VER`** in `src/index/mod.rs` — Fjall keyspace format
 - **`SCHEMA_VER`** in `src/extract/mod.rs` — msgpack blob format
 
 ### Versioning Rules
 
-**Patch release** (`0.1.0` → `0.1.1`): `RELEASE_MINOR` unchanged. Blobs + index must stay compatible — no format changes. A fix that changes what extraction should produce for an unchanged file bumps `extract::EXTRACT_EPOCH` instead; only the files whose entry or blob predates it are re-extracted. A new derived index (such as `grep_bloom`) is stamped with its own version and rebuilt lazily on the next scan.
+**Patch release** (`0.1.0` → `0.1.1`): No format constant moves. Blobs + index must stay compatible — no format changes. A fix that changes what extraction should produce for an unchanged file bumps `extract::EXTRACT_EPOCH` instead; only the files whose entry or blob predates it are re-extracted. A new derived index (such as `grep_bloom`) is stamped with its own version and rebuilt lazily on the next scan.
 
-**Minor release** (`0.1.x` → `0.2.0`): `RELEASE_MINOR` increments. On next `basemind scan`, the stale cache is auto-wiped and rebuilt from source. Users are notified in release notes.
+**Minor release** (`0.1.x` → `0.2.0`): `RELEASE_MINOR` increments. A format constant moves only in a release that changes that format; on next `basemind scan` the store whose constant moved is wiped and rebuilt from source, and a release that moves none rebuilds nothing. Users are notified in release notes.
 
 **Wipe-on-mismatch** is the explicit migration story for minor releases. No manual steps — `basemind scan` handles it, then sweeps the blobs it orphaned.
 

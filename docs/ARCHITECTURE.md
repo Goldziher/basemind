@@ -69,7 +69,7 @@ engine crate.
 src/
 ├── lib.rs                  — public re-exports
 ├── main.rs                 — CLI entry (scan, serve, watch, code, lang, …)
-├── version.rs              — RELEASE_MINOR — single source of truth for schema versions
+├── version.rs              — BLOB_FORMAT / INDEX_FORMAT / GIT_CACHE_FORMAT / GIT_HISTORY_FORMAT; RELEASE_MINOR
 ├── scanner.rs              — orchestrates the scan pipeline: extraction → Fjall index →
 │                             code-map persist barrier → optional enrichment lanes
 ├── scanner_file.rs         — per-file pipeline (read/classify/extract) + the rayon pool; routes
@@ -598,22 +598,22 @@ the sizing and measurements.
 
 ## Schema versioning
 
-Two on-disk schemas track `RELEASE_MINOR` from `src/version.rs`, plus a finer-grained extractor epoch:
+Each persisted format has its own constant in `src/version.rs` (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format and not by a release, plus a finer-grained extractor epoch:
 
-- `INDEX_SCHEMA_VER` in `src/index/mod.rs` — Fjall partition / key encoding: `RELEASE_MINOR` plus
-  `INDEX_PARTITION_REVISION`, bumped when the keyspace layout changes between releases. A wholly new
+- `INDEX_SCHEMA_VER` in `src/index/mod.rs` — Fjall partition / key encoding (`INDEX_FORMAT`),
+  bumped when the keyspace layout changes. A wholly new
   keyspace whose absence reads as "nothing known" (such as `grep_bloom`) needs no bump. The probe
   keyspaces are the variant that is not harmless empty, so they carry a `meta` stamp
   (`import_probe_ver`) instead: absent means "run the wholesale resolve pass once", with no wipe.
-- `SCHEMA_VER` in `src/extract/mod.rs` — msgpack blob format
+- `SCHEMA_VER` in `src/extract/mod.rs` — msgpack blob format (`BLOB_FORMAT`)
 - `EXTRACT_EPOCH` in `src/extract/mod.rs` — extraction *output* revision; see below.
 
 Bump cadence:
 
-- Minor release (`0.1.x` → `0.2.0`) bumps `RELEASE_MINOR` → each view's index and blobs reset
-  on next scan.
-- Patch release (`0.1.0` → `0.1.1`) MUST be cache-compatible — never bump `RELEASE_MINOR` from
-  a patch commit. A patch that changes what an unchanged file's blob should contain (not its
+- A format constant moves in the change that alters the format: only that store resets on next
+  scan. A minor release that moves none rebuilds nothing; `RELEASE_MINOR` is an input to no format.
+- Patch release (`0.1.0` → `0.1.1`) MUST be cache-compatible — never bump a format constant
+  from a patch commit. A patch that changes what an unchanged file's blob should contain (not its
   serialized shape) bumps `EXTRACT_EPOCH` instead: every `FileEntry` and L1 blob records the epoch it
   was produced under, and the next scan re-extracts only files whose entry or blob predates it, inside
   the normal memory-bounded pass and keeping their call tier. The scan summary reports `refreshed`
