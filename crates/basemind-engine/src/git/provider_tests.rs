@@ -82,7 +82,6 @@ impl GitProvider for LinearHistory {
             path: path.clone(),
             suspect_sha: id.to_string(),
             hunks: Vec::new(),
-            truncated: false,
             truncated_reason: None,
         })
     }
