@@ -63,6 +63,18 @@ fn a_path_beneath_a_regular_file_is_remembered_as_missing() {
 }
 
 #[test]
+fn a_not_a_directory_probe_is_remembered_as_missing_on_every_platform() {
+    let memo: Memo<u32> = Memo::new(true);
+    let path = Path::new("/repo/m0.ts/tsconfig.json");
+
+    let first = memo.get_or_probe(path, || Err(io::ErrorKind::NotADirectory.into()));
+    let second = memo.get_or_probe(path, || panic!("a known absence must not be probed again"));
+
+    assert_eq!(first.expect_err("beneath a file").kind(), io::ErrorKind::NotADirectory);
+    assert_eq!(second.expect_err("still beneath a file").kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
 fn an_error_other_than_not_found_is_not_remembered() {
     let memo: Memo<u32> = Memo::new(true);
     let calls = Cell::new(0);

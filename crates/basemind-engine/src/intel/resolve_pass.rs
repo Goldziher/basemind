@@ -162,6 +162,7 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
         drop(files);
         crate::allocator::release_unused_memory();
         let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
+        #[cfg(feature = "code-intel-stack")]
         crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
         if staged
