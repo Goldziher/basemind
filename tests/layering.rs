@@ -90,6 +90,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("once_map", Core),
     ("path", Core),
     ("path_filter", Core),
+    ("pool_config", Core),
     ("process_start", Core),
     ("query", Core),
     ("registry", Core),

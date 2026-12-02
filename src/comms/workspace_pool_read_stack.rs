@@ -159,7 +159,7 @@ impl WorkspacePool {
         Ok(read)
     }
 
-    /// Drop least-recently-used hosted read stacks until at most [`warm_read_stack_cap`] stay warm,
+    /// Drop least-recently-used hosted read stacks until at most [`PoolConfig::warm_read_stack_cap`] stay warm,
     /// leaving every workspace's hot store entry in place.
     ///
     /// Follows the store LRU in [`Self::get_or_open`] exactly — same `last_used` clock, same
@@ -172,7 +172,7 @@ impl WorkspacePool {
     /// waiting for it.
     fn trim_warm_read_stacks(&self, just_built: &str) {
         use std::sync::atomic::Ordering::Acquire;
-        let cap = warm_read_stack_cap();
+        let cap = self.config.warm_read_stack_cap;
         let entries: Vec<std::sync::Arc<WorkspaceEntry>> = self.lock_map().values().cloned().collect();
         let mut warm = 0usize;
         let mut evictable: Vec<std::sync::Arc<WorkspaceEntry>> = Vec::new();

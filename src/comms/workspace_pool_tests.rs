@@ -30,12 +30,12 @@ fn git_init(dir: &std::path::Path) {
 /// the path it actually opens and scans — and on macOS a tempdir path is reached through a symlink
 /// (`/var` → `/private/var`), so comparing an `accessed()` row against `TempDir::path` would compare
 /// two spellings of one directory.
-fn canonical(dir: &tempfile::TempDir) -> PathBuf {
+pub(super) fn canonical(dir: &tempfile::TempDir) -> PathBuf {
     dir.path().canonicalize().expect("canonicalize fixture root")
 }
 
 /// A temp workspace holding two trivial Rust sources — enough for the scanner to index symbols.
-fn workspace_with_sources() -> tempfile::TempDir {
+pub(super) fn workspace_with_sources() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     git_init(dir.path());
     std::fs::write(dir.path().join("alpha.rs"), "pub fn alpha() -> u32 { 1 }\n").expect("write alpha");
