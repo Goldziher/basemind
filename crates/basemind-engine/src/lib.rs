@@ -10,6 +10,9 @@
 pub mod alloc_tag;
 pub mod allocator;
 pub mod backpressure;
+/// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
+#[cfg(feature = "documents")]
+pub(crate) mod doc_budget;
 pub mod boot_identity;
 #[cfg(feature = "code-search")]
 pub mod chunk;

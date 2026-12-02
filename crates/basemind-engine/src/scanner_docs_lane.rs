@@ -176,6 +176,14 @@ fn process_doc(
     // Taken before the read, not just around the extraction: a document is held in memory from here
     // until it is handed to xberg, so the slot bounds how many are held at once. ~keep
     let _doc_slot = crate::backpressure::acquire_doc_slot(config.resources.max_concurrent_documents);
+    // The estimated cost of this document, priced from its stat before a byte is read and held through
+    // the extraction: the footprint gate sees nothing in the first seconds of a scan, so without this
+    // every worker admits a large document and their working sets add up.
+    let _extraction_budget = crate::doc_budget::admit(
+        doc_stat(&abs, follow_symlinks).map_or(0, |meta| meta.len()),
+        &mime_type,
+        crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+    );
     let (bytes, size_bytes, mtime) =
         match read_working_tree(root, file_rel, filters.doc_max_file_bytes, follow_symlinks) {
             Ok(triple) => triple,
