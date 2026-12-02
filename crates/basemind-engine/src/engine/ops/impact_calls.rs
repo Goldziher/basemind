@@ -44,18 +44,35 @@ fn proven(resolution: Resolution) -> bool {
     matches!(resolution, Resolution::SameFile | Resolution::Imported)
 }
 
+/// Whether the walk continues from the definition holding the site: a proven site always, and a
+/// `name_unique` one when the caller asked to follow them.
+fn followed(resolution: Resolution, follow_name_unique: bool) -> bool {
+    proven(resolution) || (follow_name_unique && resolution == Resolution::NameUnique)
+}
+
 /// Whether the site is a caller at all: a site binding to another definition, or to a local that
 /// is no definition, is not.
 fn is_caller(resolution: Resolution) -> bool {
     matches!(
         resolution,
-        Resolution::SameFile | Resolution::Imported | Resolution::NameOnly | Resolution::PathMatch
+        Resolution::SameFile
+            | Resolution::Imported
+            | Resolution::NameOnly
+            | Resolution::NameUnique
+            | Resolution::PathMatch
     )
 }
 
 /// The call sites of `definitions`, all named `name`, then of the definitions holding a proven site, to `depth` hops.
-/// A `name_only` or `path_match` site is listed with its grade and not followed.
-pub(super) fn upstream(ws: &Workspace, definitions: &[ImpactDefinition], name: &str, depth: u8) -> Callers {
+/// A `name_only` or `path_match` site is listed with its grade and not followed; a `name_unique`
+/// one is followed only with `follow_name_unique`.
+pub(super) fn upstream(
+    ws: &Workspace,
+    definitions: &[ImpactDefinition],
+    name: &str,
+    depth: u8,
+    follow_name_unique: bool,
+) -> Callers {
     let mut walk = Callers::default();
     let mut visited: AHashSet<(RelPath, u32)> = AHashSet::new();
     let mut frontier: Vec<Node> = Vec::new();
@@ -98,7 +115,7 @@ pub(super) fn upstream(ws: &Workspace, definitions: &[ImpactDefinition], name: &
                 let holder = holding_callable(ws, &hit.path, hit.line);
                 let proof = proven(hit.resolution);
                 if let Some((holder_name, holder_line)) = &holder
-                    && proof
+                    && followed(hit.resolution, follow_name_unique)
                     && visited.insert((hit.path.clone(), *holder_line))
                 {
                     next.push((hit.path.clone(), holder_name.clone(), *holder_line));

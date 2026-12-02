@@ -104,8 +104,9 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   also lists the files the target imports (`dependencies`). For a symbol it adds `callers`, the
   call sites that reach it, followed up to `--depth` hops, and `calls`, what its body calls. Every
   caller says how it was established: `same_file` or `imported` (`proven`, bound to the definition
-  by the resolution facts), `name_only` (a callee named alike) or `path_match` (a call by a literal
-  route path), the last two listed but never followed and never proven. Call sites that bind to
+  by the resolution facts), `name_only` (a callee named alike), `name_unique` (named alike, and the only
+  definition of the name) or `path_match` (a call by a literal route path), the last three listed
+  and never proven; only `name_unique` is followed, and only with `--follow-name-unique`. Call sites that bind to
   another definition are not callers and are left out.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`

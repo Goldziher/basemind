@@ -6,6 +6,14 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## A `name_unique` resolution grade
+
+A `code_refs` callers page for a pinned definition (`path`) grades a call site that is matched by name
+alone `name_unique` instead of `name_only` when the index holds exactly one definition of the name. The
+`resolution` field is an additive value: a consumer that matches on `name_only` should also match
+`name_unique`, and the `resolution` filter accepts it. `code impact --follow-name-unique` follows such
+callers when walking beyond the first level; by default they are listed and not followed.
+
 ## Constructor, component and generic-call uses
 
 TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go

@@ -39,6 +39,10 @@ pub struct ImpactArgs {
     /// Also follow Rust `mod x;` declarations from a parent module to its child.
     #[arg(long)]
     include_module_decls: bool,
+    /// For a symbol target, also follow callers graded `name_unique` (matched by name alone, the
+    /// only definition of the name) when walking callers beyond the first level.
+    #[arg(long)]
+    follow_name_unique: bool,
     /// Exit 1 when more than this many files are impacted (targets not counted), for CI. A report
     /// from an index that is not ready also exits 1, saying why, instead of passing.
     #[arg(long, value_name = "N")]
@@ -56,6 +60,7 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
         depth: args.depth,
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
+        follow_name_unique: args.follow_name_unique,
         ..ImpactParams::default()
     };
     if let Some(target) = args.target {

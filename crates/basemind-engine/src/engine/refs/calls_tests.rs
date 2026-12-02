@@ -226,10 +226,11 @@ fn find_callers_reports_namespace_import_callers_the_js_resolver_cannot_bind() {
         Some(2),
         "the namespace-import callers resolution cannot see must still be reported: {body}"
     );
-    assert!(
-        body.get("resolution_default").is_none(),
-        "the namespace-import sites bind to nothing resolution knows, so the default is `name_only`, \
-         which goes unwritten: {body}"
+    assert_eq!(
+        body.get("resolution_default"),
+        Some(&serde_json::json!("name_unique")),
+        "the namespace-import sites bind to nothing resolution knows, and `target` has one definition, \
+         so they are `name_unique`: {body}"
     );
     assert_eq!(
         body.pointer("/hits/util.ts/0/resolution"),
@@ -238,7 +239,7 @@ fn find_callers_reports_namespace_import_callers_the_js_resolver_cannot_bind() {
     );
     assert_eq!(
         body["resolution_counts"],
-        serde_json::json!({ "same_file": 1, "name_only": 2 }),
+        serde_json::json!({ "same_file": 1, "name_unique": 2 }),
         "{body}"
     );
 }

@@ -134,6 +134,21 @@ pub(crate) fn confirm_elsewhere(
     }
 }
 
+/// Grade each `name_only` row of a pinned-definition page `name_unique` when the index holds
+/// exactly one definition of `name`: the site can only call that one, although nothing proves it
+/// does. Rows of any other grade are left alone.
+pub(crate) fn grade_name_unique(idx: &dyn IndexView, name: &str, hits: &mut [crate::engine::types::refs::ReferenceHit]) {
+    if !hits.iter().any(|hit| hit.resolution == Resolution::NameOnly) {
+        return;
+    }
+    if idx.symbols_by_name_lookup(name, 2).len() != 1 {
+        return;
+    }
+    for hit in hits.iter_mut().filter(|hit| hit.resolution == Resolution::NameOnly) {
+        hit.resolution = Resolution::NameUnique;
+    }
+}
+
 /// A call-scan page as it is answered: filtered by `resolution`, budgeted, and with the page's
 /// `resolution_default` and `resolution_counts`.
 pub struct FinishedPage {

@@ -6,7 +6,7 @@ use super::calls_scan::{
     CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
 };
 use super::matching::Matching;
-use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page};
+use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};
 use super::routes::{Endpoint, handler_links, scan_route_calls};
 use crate::engine::MapCache;
 use crate::engine::cursor::{Cursor, stale_cursor};
@@ -258,6 +258,9 @@ pub(crate) fn run_find_callers(
         &mut page.hits,
         &page.hit_starts,
     );
+    if route.is_none() {
+        grade_name_unique(idx, &params.name, &mut page.hits);
+    }
     mark_shared_lines(idx, &mut page.hits, &page.hit_keys);
     let total = page.total;
     let total_is_partial = page.total_is_partial;
