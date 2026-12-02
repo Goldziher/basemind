@@ -107,8 +107,10 @@ src/
 ├── embeddings.rs           — shared ONNX embedding engine (feature intelligence)
 ├── store.rs                — content-addressed msgpack blob store; Store facade; holds IndexDb
 ├── store_blob.rs           — blob (de)framing + atomic write
+├── store_blob_backend.rs   — `BlobStore` trait (`BlobTier`, `BlobEntry`), `FsBlobStore`, in-memory store under `test-support`
 ├── store_layout.rs         — cache root / workspace-dir mapping; workspace.json marker
 ├── store_lock.rs           — workspace-cache `.lock` flock + holder metadata + writer probe
+├── store_lock_backend.rs   — `WorkspaceLock` trait and the default `FlockLock`
 ├── store_gc.rs             — tier-aware, cross-workspace reference-counted blob sweep (`cache gc`)
 ├── store_gc_live.rs        — liveness split by tier (code lane vs document lane) + the machine-wide
 │                             `cache/gc.lock` that serialises sweeps
