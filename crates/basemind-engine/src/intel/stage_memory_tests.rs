@@ -1,0 +1,27 @@
+use super::*;
+
+#[test]
+fn a_reading_reports_whole_mebibytes_and_keeps_unavailable_values_unavailable() {
+    let sample = RssSample {
+        current_bytes: Some(5 * MIB + 17),
+        peak_bytes: None,
+    };
+
+    let reading = StageReading::new(sample, Some(3 * MIB - 1));
+
+    assert_eq!(
+        reading,
+        StageReading {
+            rss_mb: Some(5),
+            peak_rss_mb: None,
+            resident_mb: Some(2),
+        }
+    );
+}
+
+#[test]
+fn a_stage_without_a_resident_structure_reports_none() {
+    let reading = StageReading::new(RssSample::default(), None);
+
+    assert_eq!(reading.resident_mb, None);
+}

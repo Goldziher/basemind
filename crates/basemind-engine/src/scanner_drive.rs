@@ -414,6 +414,14 @@ fn finish_epoch(store: &mut Store, ops: Vec<StoreOp>, release: impl FnOnce()) {
     }
 }
 
+/// Hand freed pages back to the OS from the calling thread and from every worker of `pool`. A
+/// worker's freed extraction buffers stay in its own allocator heap until that thread collects, so
+/// collecting on the drive thread alone leaves them behind.
+fn release_epoch_memory(pool: &rayon::ThreadPool) {
+    pool.broadcast(|_| crate::allocator::release_unused_memory());
+    crate::allocator::release_unused_memory();
+}
+
 /// Make the changes the absorb pass queued, in the order it queued them.
 fn apply_store_ops(store: &mut Store, ops: Vec<StoreOp>) {
     for op in ops {
@@ -606,7 +614,7 @@ where
         );
         let DriveCtx { out: drained, ops, .. } = ctx;
         out = drained;
-        finish_epoch(store, ops, crate::allocator::release_unused_memory);
+        finish_epoch(store, ops, || release_epoch_memory(pool));
         start += epoch.consumed;
         if epoch.stopped {
             break;

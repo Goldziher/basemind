@@ -35,7 +35,9 @@
 //!   process stays over its ceiling; the stack-graph admission budget bounds the resolutions in flight
 //!   across the warm-up and the pass alike, and the drive governor sees the warm-up's memory in the
 //!   same footprint it samples. Facts are written to the cache and dropped at once: the warm-up keeps
-//!   no copy.
+//!   no copy, and each thread hands its freed pages back to the OS after every
+//!   [`RELEASE_EVERY_BYTES`] of source it resolved, so a thread's allocator heap does not hold its
+//!   high-water mark through the rest of the extract phase.
 //! - **Cancellation and failure only lose work.** A cancelled scan, a closed queue or a failed blob
 //!   write leaves the file uncached, which is the state the pass starts from anyway.
 //! - **The warm-up is bounded in time.** [`ResolveWarmer::finish`] closes the queue and waits for what is
@@ -56,7 +58,7 @@ use crate::backpressure::{AdmitOutcome, FootprintGate};
 use crate::config::MaxFootprint;
 use crate::intel::resolve_cache::{CacheKey, Outcome, resolve_cached};
 use crate::intel::resolve_pass::resolve_source;
-use crate::intel::resolve_stream_budget::{InFlightBudget, QueuedBytes, WarmLimits};
+use crate::intel::resolve_stream_budget::{InFlightBudget, QueuedBytes, RELEASE_EVERY_BYTES, ReleaseMeter, WarmLimits};
 use crate::lang::LangId;
 use crate::scanner::ScanCancel;
 use crate::scanner_file::SCANNER_STACK_SIZE;
@@ -127,6 +129,7 @@ struct Worker {
     blobs: ResolvedBlobHandle,
     shared: Arc<Shared>,
     in_flight: InFlightBudget,
+    released: ReleaseMeter,
     cancel: ScanCancel,
     parent: tracing::Span,
 }
@@ -185,6 +188,7 @@ impl ResolveWarmer {
             blobs: store.resolved_blob_handle(),
             shared: shared.clone(),
             in_flight: InFlightBudget::new(limits.in_flight_bytes),
+            released: ReleaseMeter::default(),
             cancel: cancel.clone(),
             parent: tracing::Span::current(),
         });
@@ -302,7 +306,7 @@ impl Worker {
                 continue;
             }
             let _lane = spans::scan_lane(LANE_RESOLVE_WARM).entered();
-            let _in_flight = self.in_flight.acquire(job.size_bytes);
+            let in_flight = self.in_flight.acquire(job.size_bytes);
             // The wait for the in-flight budget can outlast a cancellation or an abandon.
             if self.abandoned() {
                 continue;
@@ -310,6 +314,10 @@ impl Worker {
             // A panic must not take the thread, and with it the rest of the queue, down. ~keep
             if contain_panic(|| self.warm(&job)).is_err() {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
+            }
+            drop(in_flight);
+            if self.released.note(job.size_bytes, RELEASE_EVERY_BYTES) {
+                crate::allocator::release_unused_memory();
             }
         }
     }
