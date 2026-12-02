@@ -34,7 +34,15 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `find_files` lists a file under (`rust`, `python`). `code_search` applies both to the 1,000 best
   candidates of each lane.
 - `code_outline` lists a code file's symbols (kind, name, signature, `line` / `end_line`) and its
-  imports. A Markdown, config or data file is a document, not code: the call says so and points at
+  imports. Each symbol also carries a `qualified_name` (`Parser::parse` in Rust, `Parser.parse`
+  elsewhere), a `span` and a `symbol_id`. `span` is `{start_line, start_col, end_line, end_col}` over
+  the whole definition from its first decorator or attribute (`line` still names the definition
+  itself); lines and columns are 1-based, columns count UTF-8 bytes and `end_col` is the column just
+  past the last byte. `symbol_id` is 32 hex characters that stay the same across scans and revisions
+  while the symbol's container chain, name, kind and parameter types do not change: renaming a
+  parameter keeps it, changing a parameter's type (a typed language) or the parameter count (Python,
+  JavaScript) changes it, and same-keyed symbols of one file are told apart by their order.
+  Definitions nested inside function bodies are still left out of the outline. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.

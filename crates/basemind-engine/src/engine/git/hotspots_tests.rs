@@ -234,6 +234,7 @@ fn the_longest_function_is_measured_in_lines_from_its_byte_span() {
         start_col: 0,
         signature: None,
         decorators: Vec::new(),
+        scope: Default::default(),
     };
     let b_start = 10;
     let b_end = b_start + 24;

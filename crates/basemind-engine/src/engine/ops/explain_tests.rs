@@ -19,6 +19,7 @@ fn symbol(name: &str, start_byte: u32, end_byte: u32) -> Symbol {
         start_col: 0,
         signature: None,
         decorators: Vec::new(),
+        scope: Default::default(),
     }
 }
 

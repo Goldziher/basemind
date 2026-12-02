@@ -455,6 +455,7 @@ mod tests {
             start_col: 0,
             signature: sig.map(str::to_string),
             decorators: Vec::new(),
+            scope: Default::default(),
         }
     }
 

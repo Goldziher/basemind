@@ -125,6 +125,7 @@ fn synthetic_l1(syms: &[(&str, SymbolKind, u32)]) -> FileMapL1 {
                 start_col: 0,
                 signature: None,
                 decorators: Vec::new(),
+                scope: Default::default(),
             })
             .collect(),
         imports: Vec::new(),
