@@ -115,6 +115,7 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_GRAMMAR_OFFLINE` | off | CLI, daemon | Never download a grammar; a missing one is reported instead. Takes the values `BASEMIND_OFFLINE` takes. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
+| `BASEMIND_TESSDATA_DIR` | unset | CLI, daemon | Directory holding the `<lang>.traineddata` files OCR reads (`documents-ocr` builds). With it set nothing is downloaded: a missing file makes OCR unavailable, with a warning naming the file, and the rest of the document tier still runs. Unset: `[ocr] tessdata_dir` in the user settings file (below), else xberg resolves the file and downloads a missing one. A repository's `[documents.ocr] tessdata_dir` is ignored with a warning. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |
 | `BASEMIND_CACHE_GRACE_MINUTES` | `360` | CLI, daemon | A workspace built this recently is not evicted for the budget. |
 | `BASEMIND_BLOB_GC_GRACE_SECS` | `21600` | CLI, daemon | Age under which `basemind cache gc` keeps an unreferenced blob. |
@@ -198,6 +199,9 @@ parse, or holds an unknown key, is ignored with a warning.
 ```toml
 [cache]
 budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
+
+[ocr]
+tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR
 ```
 
 A running daemon reads the file when it starts: restart it (`basemind comms stop`) after an edit.

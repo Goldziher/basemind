@@ -51,6 +51,14 @@ pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
              the repository into the index; set {ALLOW_FOLLOW_SYMLINKS_ENV}=1 in the environment to honour it"
         ));
     }
+    if config.documents.ocr.tessdata_dir.take().is_some() {
+        warn_once(
+            "ignoring [documents.ocr] tessdata_dir from basemind.toml: native Tesseract code loads files from \
+             that directory, so only the operator may choose it; set BASEMIND_TESSDATA_DIR or [ocr] tessdata_dir \
+             in the user settings file"
+                .to_string(),
+        );
+    }
 }
 
 /// Dotted paths of fields that parse but that nothing reads. They stay in the schema so existing
@@ -261,6 +269,18 @@ mod tests {
         let mut cfg = repo_config("[scan]\nfollow_symlinks = true\n");
         sanitize_repo_config(&mut cfg, Grants { follow_symlinks: true });
         assert!(cfg.scan.follow_symlinks);
+    }
+
+    #[test]
+    fn a_repo_tessdata_dir_is_dropped_with_a_notice() {
+        let mut cfg = repo_config("[documents.ocr]\ntessdata_dir = \"/tmp/planted\"\n");
+        assert_eq!(
+            cfg.documents.ocr.tessdata_dir.as_deref(),
+            Some(std::path::Path::new("/tmp/planted")),
+            "the key parses, so a repository that sets it still loads"
+        );
+        sanitize_repo_config(&mut cfg, Grants::default());
+        assert_eq!(cfg.documents.ocr.tessdata_dir, None);
     }
 
     #[test]

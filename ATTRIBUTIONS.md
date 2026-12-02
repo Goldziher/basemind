@@ -572,7 +572,10 @@ zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 
 The release binary ships no Tesseract model. On the first OCR in a language whose model its
 tessdata directory lacks, xberg downloads `<lang>.traineddata` from the `main` branch of
-`tesseract-ocr/tessdata_fast` into that directory.
+`tesseract-ocr/tessdata_fast` into that directory. An operator who sets `BASEMIND_TESSDATA_DIR` (or
+`[ocr] tessdata_dir` in the user settings file) supplies the files instead: OCR reads that directory
+only, nothing is downloaded, and a missing file makes OCR unavailable. A repository's own
+`basemind.toml` cannot set it. The download of an unset directory is still unpinned and unchecked.
 
 - **Source**: <https://github.com/tesseract-ocr/tessdata_fast>
 - **License**: Apache-2.0; the repository's `LICENSE` is the same text as `licenses/tesseract.txt`

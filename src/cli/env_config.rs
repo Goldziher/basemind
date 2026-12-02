@@ -38,6 +38,8 @@ pub const OFFLINE_ENV: &str = "BASEMIND_OFFLINE";
 pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
 /// The language pack's own override of its grammar cache base, honoured as before.
 pub const GRAMMAR_CACHE_DIR_ENV: &str = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR";
+/// The directory OCR reads its `<lang>.traineddata` files from; with it set nothing is downloaded.
+pub const TESSDATA_DIR_ENV: &str = "BASEMIND_TESSDATA_DIR";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
 pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
@@ -110,6 +112,10 @@ pub fn engine_config_from(
     config.grammars.cache_dir = lookup(GRAMMAR_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
+    config.ocr.tessdata_dir = lookup(TESSDATA_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(absolute)
+        .or_else(|| settings.ocr.tessdata_dir.clone());
     config.gc.budget = cache_budget_with(text(&lookup, CACHE_BUDGET_ENV).as_deref(), settings.cache.budget_mb);
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
@@ -505,6 +511,25 @@ mod tests {
         assert_eq!(
             config_of(&[(MAX_LIVE_DAEMONS_ENV, "0")]).max_live_daemons,
             MAX_LIVE_DAEMONS
+        );
+    }
+
+    #[test]
+    fn the_tessdata_directory_comes_from_the_variable_over_the_user_settings() {
+        let mut settings = UserSettings::default();
+        settings.ocr.tessdata_dir = Some(PathBuf::from("/from/settings"));
+        let dir = |vars: &[(&str, &str)], settings: &UserSettings| config_with(vars, settings).ocr.tessdata_dir;
+        assert_eq!(dir(&[], &UserSettings::default()), None, "xberg resolves and downloads");
+        assert_eq!(dir(&[], &settings), Some(PathBuf::from("/from/settings")));
+        assert_eq!(
+            dir(&[(TESSDATA_DIR_ENV, "/from/env")], &settings),
+            Some(PathBuf::from("/from/env")),
+            "the variable wins over the file"
+        );
+        assert_eq!(
+            dir(&[(TESSDATA_DIR_ENV, " ")], &settings),
+            Some(PathBuf::from("/from/settings")),
+            "a blank variable counts as unset"
         );
     }
 

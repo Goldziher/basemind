@@ -23,6 +23,7 @@ use xberg::extractors::security::SecurityLimits;
 use xberg::{ExtractInput, extract};
 
 use super::doc_guard::{self, ChunkCutovers, DeadlineError};
+use super::doc_tessdata::Tessdata;
 use super::{ExtractError, SCHEMA_VER};
 use crate::backpressure::DocPhase;
 use crate::config::{
@@ -337,14 +338,26 @@ impl DocConfig {
             max_files_in_archive: self.max_archive_entries,
             ..SecurityLimits::default()
         };
+        let ocr_off = strip_enrichment || !super::doc_tiers::ocr_compiled();
+        let tessdata = if ocr_off {
+            Tessdata::Unset
+        } else {
+            Tessdata::resolve(crate::config::engine::with(|config| config.ocr.tessdata_dir.clone()).as_deref())
+        };
+        let disable_ocr = ocr_off || tessdata.disables_ocr();
+        // An OCR block would also switch on OCR of pictures embedded in documents, which a
+        // directory choice does not ask for. ~keep
+        let ocr_embedded_images = (!matches!(tessdata, Tessdata::Unset)).then_some(false);
         ExtractionConfig {
             use_cache: false,
+            ocr: tessdata.into_ocr(),
+            ocr_embedded_images,
             chunking: Some(chunking),
             language_detection,
             keywords,
             ner,
             summarization,
-            disable_ocr: strip_enrichment || !super::doc_tiers::ocr_compiled(),
+            disable_ocr,
             acceleration: crate::embeddings::acceleration(self.onnx_provider),
             concurrency,
             extraction_timeout_secs: Some(self.extraction_timeout_secs),
