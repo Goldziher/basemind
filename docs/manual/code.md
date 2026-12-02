@@ -42,7 +42,8 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   while the symbol's container chain, name, kind and parameter types do not change: renaming a
   parameter keeps it, changing a parameter's type (a typed language) or the parameter count (Python,
   JavaScript) changes it, and same-keyed symbols of one file are told apart by their order.
-  Definitions nested inside function bodies are still left out of the outline. A Markdown, config or data file is a document, not code: the call says so and points at
+  A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
+  separate symbols. Definitions nested inside function bodies are still left out of the outline. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.

@@ -107,3 +107,24 @@ fn the_span_of_a_rust_function_starts_at_its_attribute() {
     assert_eq!(t.scope.span_start_row, 0);
     assert_eq!((t.scope.end_row, t.scope.end_col), (1, 9));
 }
+
+#[test]
+fn sql_tables_of_one_name_in_different_schemas_are_separate_symbols() {
+    let map = outline(
+        "sql",
+        "CREATE TABLE a.users (id int);\nCREATE TABLE b.users (id int);\nCREATE TABLE users (id int);\n",
+    );
+    let ids = symbol_ids(&map.language, &map.symbols);
+    let users = named(&map, "users");
+    assert_eq!(users.len(), 3);
+    let mut qualified: Vec<_> = users
+        .iter()
+        .map(|(_, symbol)| symbol.scope.qualified_name.clone().expect("qualified"))
+        .collect();
+    qualified.sort();
+    assert_eq!(qualified, ["a.users", "b.users", "users"]);
+    let mut distinct: Vec<_> = users.iter().map(|(at, _)| ids[*at].clone()).collect();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 3);
+}
