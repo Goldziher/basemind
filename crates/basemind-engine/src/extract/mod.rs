@@ -29,11 +29,14 @@ mod rationale;
 mod rust_macro_items;
 mod sql_header;
 mod starlark_header;
+mod test_marker;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
 #[cfg(test)]
 mod symbol_metrics_tests;
+#[cfg(test)]
+mod symbol_test_marker_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
@@ -154,7 +157,9 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 15: a SQL object's qualified name keeps its schema (`public.users`).
 /// - 16: a function, method, constructor or accessor records `{lines, params, max_nesting,
 ///   cyclomatic}`.
-pub const EXTRACT_EPOCH: u16 = 16;
+/// - 17: a symbol marked as a test (`#[test]`, `@Test`, `[Fact]`, a Python `test_*` function, a Go
+///   `TestXxx`) records `is_test`.
+pub const EXTRACT_EPOCH: u16 = 17;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -300,6 +305,10 @@ pub struct SymbolScope {
     pub span_start_col: u32,
     pub end_row: u32,
     pub end_col: u32,
+    /// The symbol is a test: marked by an attribute or annotation, or named as its language's test
+    /// runner expects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_test: bool,
     /// Size and branching of a function-like symbol; `None` for any other symbol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<SymbolMetrics>,
