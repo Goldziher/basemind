@@ -214,6 +214,7 @@ fn git_error(error: &crate::git::GitError) -> EngineError {
     match error {
         GitError::NotARepo(_) => EngineError::Unavailable("this workspace is not inside a git repository".to_string()),
         GitError::OutsideRepo(_) => EngineError::InvalidArgument(error.to_string()),
+        GitError::NoWorkTree { .. } => EngineError::Unavailable(error.to_string()),
         _ => EngineError::Internal(error.to_string()),
     }
 }
