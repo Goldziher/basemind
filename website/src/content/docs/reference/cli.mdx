@@ -116,6 +116,7 @@ basemind git diff-outline <path> [--rev]
 basemind git churn [--window --top-k]
 basemind git by-path <pattern> [--window --limit --cursor --max-tokens]
 basemind git hotspots [--since 90d --path --limit]
+basemind git symbol-diff <base> [--to <rev> --path --max-tokens]
 ```
 
 | Command | Purpose |
@@ -133,6 +134,7 @@ basemind git hotspots [--since 90d --path --limit]
 | `diff-outline <path> [--rev]` | Shorthand for `diff <path> --structural --from <rev>`. |
 | `churn [--window --top-k]` | Top files by commit count over a recent window. CLI only. |
 | `by-path <pattern> [--window]` | Commits whose changed paths match a regex. CLI only. |
+| `symbol-diff <base> [--to --path --max-tokens]` | Symbols added, removed, renamed or changed between two revisions, with their line spans. CLI only. |
 | `hotspots [--since --path --limit]` | Files with two or more of commits, authors, lines, symbols, longest function and importers in the top 10% of the files changed in the window (`--since` `<N>d`, `<N>w` or `<N>y`, default `90d`; `--limit` default 20, at most 200). Raw numbers, no score. CLI only. |
 
 ## `memory` — shared memory and documents

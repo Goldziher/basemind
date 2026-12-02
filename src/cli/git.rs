@@ -16,6 +16,7 @@ use crate::engine::cursor::Cursor;
 use crate::engine::types::git::{
     FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams, HotspotsParams,
 };
+use crate::engine::types::symbol_diff::SymbolDiffParams;
 
 use super::render::{Emit, emit};
 use super::{resolve_path, run_tool};
@@ -235,6 +236,21 @@ pub enum GitCmd {
         /// Rows to print (default 20, at most 200).
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// The symbols added, removed, renamed or changed between two revisions (CLI only).
+    #[command(after_long_help = crate::cli::help_code::GIT_SYMBOL_DIFF)]
+    SymbolDiff {
+        /// The older revision.
+        base: String,
+        /// The newer revision (default `HEAD`).
+        #[arg(long)]
+        to: Option<String>,
+        /// Only files at this path or under this directory.
+        #[arg(long)]
+        path: Option<String>,
+        /// Token budget for the returned changes; overflow is dropped and flagged `truncated`.
+        #[arg(long)]
+        max_tokens: Option<u32>,
     },
     /// Commits whose changed paths match a regex (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_BY_PATH)]
@@ -528,6 +544,27 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 tools
                     .call("git_hotspots", p, async |s, p| {
                         s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
+                    })
+                    .await,
+            )
+        }
+        GitCmd::SymbolDiff {
+            base,
+            to,
+            path,
+            max_tokens,
+        } => {
+            let p = SymbolDiffParams {
+                base,
+                to,
+                path: path.map(|path| resolve_path(tools, &path)),
+                max_tokens,
+            };
+            (
+                "git_symbol_diff",
+                tools
+                    .call("git_symbol_diff", p, async |s, p| {
+                        s.cli_op("git_symbol_diff", p, Workspace::symbol_diff).await
                     })
                     .await,
             )

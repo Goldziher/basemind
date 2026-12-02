@@ -6,6 +6,7 @@
 
 mod changes;
 mod commit;
+pub use changes::RevFileChange;
 pub use commit::TouchingSpan;
 #[cfg(test)]
 pub(crate) use commit::{FILE_LISTINGS, TOUCHING_TESTS};

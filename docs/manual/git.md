@@ -58,5 +58,15 @@ window (`--since`, default `90d`), lines, symbols, the longest function and impo
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
 numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
 HEAD's commit time and counts the commits authored in it; a rebased or merged branch whose commits
-keep older author dates is passed over, not taken for the window's start. None of the three has an
-MCP tool.
+keep older author dates is passed over, not taken for the window's start.
+`basemind git symbol-diff <base> [--to <rev>]` lists the symbols that differ between two revisions
+(`--to` defaults to `HEAD`; `--path` narrows it; `--max-tokens` bounds the list and sets `truncated`).
+Each change is `added`, `removed`, `renamed` (the same text under a new name, with `old_name`),
+`signature_changed`, `body_changed` or `format_only` (comments and whitespace only), with the symbol's
+line span on each side. A file git pairs with a rename pairs its symbols across it and the change
+names the `old_path`. The symbols are read from the blobs at the two revisions, so a dirty working
+tree or another checked-out branch does not change the answer. Symbols are paired within a file by
+name, kind and signature; a symbol moved to another file reads as removed and added, and a nested
+symbol is not told apart from a same-named one in another container. The Rust library exposes it as
+`Workspace::symbol_diff`, and `Workspace::outline_at(rev, path)` returns a file's outline at a
+revision. None of the four has an MCP tool.
