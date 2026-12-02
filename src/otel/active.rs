@@ -89,6 +89,9 @@ pub fn guard() -> Guard {
     for warning in &process().warnings {
         tracing::warn!("{warning}");
     }
+    if metrics_enabled() {
+        crate::embed_observer::set_batch_observer(crate::metrics::record_embedding_batch);
+    }
     Guard(())
 }
 

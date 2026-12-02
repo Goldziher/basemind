@@ -79,7 +79,12 @@ pub fn record_store_size(root: &std::path::Path) {
 }
 
 /// Wall time of one embedding batch.
-pub fn record_embedding_batch(_elapsed: Duration) {}
+pub fn record_embedding_batch(elapsed: Duration) {
+    #[cfg(feature = "otel")]
+    crate::otel::metrics::embedding_batch(elapsed);
+    #[cfg(not(feature = "otel"))]
+    let _ = elapsed;
+}
 
 /// A test-only recorder of [`record_tool_call`], per thread so parallel tests do not see each other.
 #[cfg(test)]

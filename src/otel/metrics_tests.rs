@@ -53,3 +53,24 @@ fn a_request_groups_the_points_of_one_metric() {
 fn nothing_recorded_is_no_request() {
     assert!(request(&[], &[], 1, 2).is_none());
 }
+
+#[test]
+fn the_embedding_metrics_carry_no_attributes() {
+    let series = vec![
+        ((EMBED_BATCHES, Vec::new()), Value::Sum(3)),
+        (
+            (EMBED_BATCH_DURATION, Vec::new()),
+            Value::Histogram(histogram_of(&[0.2, 0.4])),
+        ),
+    ];
+    let value = request(&[], &series, 1, 2).expect("a request").to_json();
+    let metrics = &value["resourceMetrics"][0]["scopeMetrics"][0]["metrics"];
+    assert_eq!(metrics[0]["name"], EMBED_BATCHES);
+    assert_eq!(metrics[0]["unit"], "{batch}");
+    assert_eq!(metrics[0]["sum"]["dataPoints"][0]["asInt"], "3");
+    assert_eq!(metrics[1]["name"], EMBED_BATCH_DURATION);
+    assert_eq!(metrics[1]["histogram"]["dataPoints"][0]["count"], "2");
+    for metric in [&metrics[0]["sum"], &metrics[1]["histogram"]] {
+        assert_eq!(metric["dataPoints"][0]["attributes"], json!([]));
+    }
+}

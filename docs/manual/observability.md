@@ -74,6 +74,8 @@ takes one of a fixed set of values; none carries a path, a symbol, a query or a 
 | `basemind.scan.files` | counter | `{file}` | `state`: `scanned`, `unchanged`, `read`, `failed` | Files a scan visited; `read` is the files it read and extracted again. |
 | `basemind.tool.call.duration` | histogram | `s` | `tool`, `outcome`: `ok`, `error` | Latency of each tool call. |
 | `basemind.admission.wait.duration` | histogram | `s` | none | Time a tool call waited for admission. |
+| `basemind.embed.batches` | counter | `{batch}` | none | Embedding batches run, one per model call. |
+| `basemind.embed.batch.duration` | histogram | `s` | none | Wall time of each embedding batch. |
 | `basemind.index.size` | gauge | `By` | none | The workspace cache directory after a scan. |
 | `basemind.vector.size` | gauge | `By` | none | The repository group's vector stores after a scan. |
 
