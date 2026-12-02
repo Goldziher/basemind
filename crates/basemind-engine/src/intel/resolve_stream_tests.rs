@@ -254,3 +254,13 @@ fn a_wait_that_outlasts_the_ceiling_abandons_the_rest_of_the_queue() {
         "the first timed-out wait stops the warm-up"
     );
 }
+
+#[test]
+fn the_warm_up_holds_while_the_resident_set_is_over_the_ceiling_and_gives_up_after_the_wait() {
+    assert!(super::rss_under(u64::MAX), "a ceiling nothing reaches always leaves headroom");
+    if crate::sysres::sample().current_bytes.is_some() {
+        assert!(!super::rss_under(0), "a zero ceiling is always exceeded");
+        let abandon = std::sync::atomic::AtomicBool::new(true);
+        assert!(!super::wait_for_headroom_under(0, &abandon), "an abandoned warm-up stops waiting");
+    }
+}

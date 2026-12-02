@@ -309,6 +309,10 @@ impl Worker {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
+            if !wait_for_headroom(&self.shared.abandon) {
+                self.shared.skipped.fetch_add(1, Ordering::Relaxed);
+                continue;
+            }
             let _lane = spans::scan_lane(LANE_RESOLVE_WARM).entered();
             let in_flight = self.in_flight.acquire(job.size_bytes);
             // The wait for the in-flight budget can outlast a cancellation or an abandon.
@@ -368,6 +372,40 @@ fn admitted<S: Fn() -> Option<u64>>(gate: &FootprintGate<S>, abandon: &AtomicBoo
         abandon.store(true, Ordering::Relaxed);
     }
     admitted
+}
+
+/// Resident set above which the warm-up holds its next job. The warm-up is an optimisation: a
+/// scan whose extract phase is already large must not grow by the stack graphs of the files
+/// resolving beside it, whatever the footprint ceiling allows.
+pub(crate) const WARM_RSS_CEILING_BYTES: u64 = 3 << 30;
+
+/// Longest a job waits for the resident set to fall under [`WARM_RSS_CEILING_BYTES`] before it is
+/// left to the resolve pass.
+const WARM_HEADROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+const WARM_HEADROOM_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// Whether the resident set is under `ceiling`; true when it cannot be read.
+fn rss_under(ceiling: u64) -> bool {
+    crate::sysres::sample().current_bytes.is_none_or(|bytes| bytes <= ceiling)
+}
+
+/// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under the warm-up ceiling,
+/// handing freed pages back while waiting. False when it stayed over or the warm-up was abandoned.
+fn wait_for_headroom(abandon: &AtomicBool) -> bool {
+    wait_for_headroom_under(WARM_RSS_CEILING_BYTES, abandon)
+}
+
+fn wait_for_headroom_under(ceiling: u64, abandon: &AtomicBool) -> bool {
+    let deadline = std::time::Instant::now() + WARM_HEADROOM_WAIT;
+    while !rss_under(ceiling) {
+        if abandon.load(Ordering::Relaxed) || std::time::Instant::now() >= deadline {
+            return false;
+        }
+        crate::allocator::release_unused_memory();
+        std::thread::sleep(WARM_HEADROOM_POLL);
+    }
+    true
 }
 
 #[cfg(test)]
