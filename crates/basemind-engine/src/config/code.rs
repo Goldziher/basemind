@@ -68,6 +68,24 @@ pub struct CodeSearchConfig {
     /// `[code_search.reranker] enabled = true`.
     #[serde(default)]
     pub reranker: RerankerConfig,
+    /// Pure-signal rerank of the fused hits by path and symbol kind. Off by default.
+    #[serde(default)]
+    pub signal_rerank: SignalRerankConfig,
+}
+
+/// `[code_search.signal_rerank]`: a rerank of the fused hits by definition bias, test, generated and
+/// vendored demotion and a path-depth penalty (`search::signals`). It needs no model and no extra
+/// index read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignalRerankConfig {
+    /// Master switch; off by default, so the ranking is the fused (or cross-encoder) order.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Attach a `signals` object to each hit with what every signal moved it by, in rank positions.
+    /// Only consulted when `enabled`.
+    #[serde(default)]
+    pub debug: bool,
 }
 
 impl CodeSearchConfig {
@@ -121,6 +139,7 @@ impl Default for CodeSearchConfig {
             embed_include: Vec::new(),
             embed_exclude: Self::default_embed_exclude(),
             reranker: RerankerConfig::default(),
+            signal_rerank: SignalRerankConfig::default(),
         }
     }
 }

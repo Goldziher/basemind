@@ -1856,6 +1856,31 @@
             "preset": "bge-reranker-base",
             "top_k": 50
           }
+        },
+        "signal_rerank": {
+          "description": "Pure-signal rerank of the fused hits by path and symbol kind. Off by default.",
+          "$ref": "#/$defs/SignalRerankConfig",
+          "default": {
+            "enabled": false,
+            "debug": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SignalRerankConfig": {
+      "description": "`[code_search.signal_rerank]`: a rerank of the fused hits by definition bias, test, generated and\nvendored demotion and a path-depth penalty (`search::signals`). It needs no model and no extra\nindex read.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Master switch; off by default, so the ranking is the fused (or cross-encoder) order.",
+          "type": "boolean",
+          "default": false
+        },
+        "debug": {
+          "description": "Attach a `signals` object to each hit with what every signal moved it by, in rank positions.\nOnly consulted when `enabled`.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

@@ -144,6 +144,10 @@ pub struct CodeSearchHit {
     /// 1-based rank this chunk held in the exact (symbol) lane, when that lane ranked it (hybrid).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exact_rank: Option<u32>,
+    /// What each rerank signal moved this hit by, in rank positions. Present only when
+    /// `[code_search.signal_rerank] enabled` and `debug` are both on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signals: Option<crate::search::signals::SignalContribution>,
 }
 
 /// A retrieval lane that did not run for a query, and why.

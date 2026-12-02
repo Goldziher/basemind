@@ -24,6 +24,7 @@ use crate::search::rrf::{
     DEFAULT_RRF_K, FusionLane, LANE_EXACT, LANE_KEYWORD, LANE_VECTOR, WEIGHT_EXACT, WEIGHT_KEYWORD, WEIGHT_VECTOR,
     rrf_fuse_detailed,
 };
+use crate::search::signals::{self, SignalContribution};
 use crate::store::Store;
 
 /// Hydrated hits between two checks of the caller's cancellation.
@@ -116,6 +117,8 @@ pub(super) fn retrieve(
     } else {
         hydrated.hits
     };
+    let sr = &ws.config.code_search.signal_rerank;
+    let hits = if sr.enabled { signal_rerank(hits, sr.debug) } else { hits };
     Ok(CodeSearchRanking {
         query,
         truncated_reason: (hydrated.omitted > 0).then(|| "stale_chunks".to_string()),
@@ -458,6 +461,7 @@ fn seed(chunk_id: String) -> CodeSearchHit {
         keyword_rank: None,
         vector_rank: None,
         exact_rank: None,
+        signals: None,
     }
 }
 
@@ -539,6 +543,25 @@ fn hydrate_hits(
         out.hits.push(hit);
     }
     Ok(out)
+}
+
+/// `hits` reordered by the pure signals of [`crate::search::signals`], nothing dropped; each hit
+/// carries its contribution when `debug`.
+fn signal_rerank(hits: Vec<CodeSearchHit>, debug: bool) -> Vec<CodeSearchHit> {
+    let contributions: Vec<SignalContribution> = hits
+        .iter()
+        .map(|hit| SignalContribution::of(&hit.path, &hit.kind))
+        .collect();
+    let totals: Vec<f32> = contributions.iter().map(SignalContribution::total).collect();
+    let mut slots: Vec<Option<CodeSearchHit>> = hits.into_iter().map(Some).collect();
+    signals::reordered(&totals)
+        .into_iter()
+        .filter_map(|index| {
+            let mut hit = slots[index].take()?;
+            hit.signals = debug.then_some(contributions[index]);
+            Some(hit)
+        })
+        .collect()
 }
 
 /// Most fused hits the reranker scores; the rest keep their fused order after them.

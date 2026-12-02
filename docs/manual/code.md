@@ -60,6 +60,12 @@ symbol or span you need. Paths are repository-relative with forward slashes.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
   lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
   `code-search` feature; without it the call is an error naming the feature.
+- `[code_search.signal_rerank] enabled = true` (off by default) reorders the fused hits by pure
+  path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
+  generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
+  Nothing is dropped, and it runs after the cross-encoder when that is on. `debug = true` adds a
+  `signals` object to each hit with what each signal contributed. Call-graph signals are not part
+  of it.
 - `code_refs` matches the whole identifier: `bar` finds `Foo::bar()` and `bar()`, not `bar_baz()`.
   `match: "substring"` widens it. Each call site carries a `resolution` grade; see
   `basemind manual resolution`.
