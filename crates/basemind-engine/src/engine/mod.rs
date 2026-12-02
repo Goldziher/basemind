@@ -4,6 +4,9 @@
 
 pub mod budget;
 pub mod by_path;
+pub mod call_control;
+#[cfg(test)]
+mod call_control_tests;
 pub mod changed;
 mod code_search;
 pub mod content_pools;
@@ -62,6 +65,7 @@ pub mod workspace;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
+pub use call_control::{CallControl, CancelToken};
 pub use error::{BUSY_DATA, EngineError};
 pub use handle::Engine;
 pub use map_cache::MapCache;

@@ -24,6 +24,7 @@ use super::deadcode_files::{
 };
 use super::deadcode_symbols::{Candidate, Judge, Names, SYMBOL_LANGUAGES, ScanFile, candidates_of, judge, text_pass};
 use super::graph_report::{coverage, notes};
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Sweep};
 use crate::engine::import_graph::{ImportGraph, import_graph};
@@ -152,10 +153,20 @@ impl Packages {
 impl Workspace {
     /// `basemind code deadcode`: unreachable files, unreferenced symbols and unresolved imports.
     pub fn code_deadcode(&self, p: DeadcodeParams) -> Result<DeadcodeResponse, EngineError> {
+        self.code_deadcode_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_deadcode`] that stops with [`EngineError::Cancelled`] once `control` says
+    /// so: before the import graph is read, after it, once the map is ready, and around the text
+    /// sweep that dominates the cost.
+    pub fn code_deadcode_until(&self, p: DeadcodeParams, control: &CallControl) -> Result<DeadcodeResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let request = Request::parse(p)?;
         let graph = import_graph(self)?;
+        control.check()?;
         self.wait_map_ready();
+        control.check()?;
         let cache = self.cache.load_full();
         let files: Vec<(&RelPath, &FileMeta)> = cache
             .file_metas()
@@ -266,10 +277,12 @@ impl Workspace {
                 entry_file: entry_files.contains(path),
             })
             .collect();
+        control.check()?;
         let sweep = Sweep::new(IndexedFiles::of(self));
         let outline = |path: &RelPath| cache.get(path);
         let scan = text_pass(&sweep, &outline, &scan_files, &candidates, &names);
         drop(scan_files);
+        control.check()?;
         let mut incomplete = Vec::new();
 
         let dead_files = request.wants("files").then(|| {
