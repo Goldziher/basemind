@@ -38,7 +38,7 @@ pub const SCAN_PHASE: &str = "scan_phase";
 pub const SCAN_LANE: &str = "scan_lane";
 /// Build of the git-history index.
 pub const GIT_HISTORY_BUILD: &str = "git_history_build";
-/// One embedding pass, from [`crate::embeddings::begin_embed_pass`] to its guard's drop.
+/// One embedding pass, from `crate::embeddings::begin_embed_pass` to its guard's drop.
 pub const EMBED_PASS: &str = "embed_pass";
 /// One garbage-collection run over the cache.
 pub const GC: &str = "gc";
