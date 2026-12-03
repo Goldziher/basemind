@@ -216,6 +216,8 @@ Returns: a verdict (`safe`, `unsafe`, `unverified`), the definitions, and the pr
 production code, in tests and in code from other roots. A site that only shares the name is listed
 as `unverified` and is not counted as breakage. The verdict is never `safe` while the index is
 stale or still building, the resolve pass is unfinished or the call-site list was cut short.
+Only calls are checked: a read of a constant or a use of a type is not a call site, so it is not
+listed and does not make the verdict `unsafe`; the compiler reports such leftovers at build time.
 Writes nothing.
 
 Example:
@@ -230,7 +232,9 @@ When to use: before renaming a function, type or constant, to get the edit list.
 Returns: the edits (every definition and every proven call site, by path and line), the sites that
 only share the name (`unverified`, to check by hand), definitions of the new name already in a file
 the rename touches (`collisions`), and `complete`, which is false while the index is stale or
-building or the list was cut short. The plan is never applied.
+building, the list was cut short, or a call is reached through an import (the import declaration is
+not an edit; update it by hand). Only calls are listed: a read of a constant or a use of a type is
+not, and the compiler reports such leftovers at build time. The plan is never applied.
 
 Example:
   basemind code rename-plan parse_config load_config

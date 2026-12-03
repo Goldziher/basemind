@@ -18,6 +18,14 @@ use super::impact_order::bucket_of;
 /// The `resolution` of a rename edit at a definition.
 const DEFINITION: &str = "definition";
 
+/// The `resolution` of a call site found through an import, whose `use` line is not an edit.
+const IMPORTED: &str = "imported";
+
+/// The note of a plan that reaches a caller through an import: the import declaration also names the
+/// symbol, and the plan lists call sites only.
+const IMPORTS_NOT_LISTED: &str =
+    "import declarations of the symbol are not in the edit list: update them by hand";
+
 /// The direct call sites of a symbol, sorted by what a change would do to each.
 #[derive(Debug, Default)]
 struct Sites {
@@ -126,6 +134,11 @@ fn edits_of(response: &ImpactResponse, sites: &Sites) -> Vec<RenameEdit> {
     edits
 }
 
+/// Whether an edit is a call found through an import: its import declaration is not an edit.
+fn reaches_through_imports(edits: &[RenameEdit]) -> bool {
+    edits.iter().any(|edit| edit.resolution == IMPORTED)
+}
+
 /// Whether `name` can name a symbol: non-empty, with letters, digits, `_` or `$` only.
 fn is_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
@@ -139,6 +152,21 @@ impl Workspace {
             depth: Some(1),
             ..ImpactParams::default()
         })
+    }
+
+    /// The definitions of `new_name` in a file the edits touch. A name nothing defines or calls has
+    /// none; any other failure of the lookup is the caller's, so no plan is answered without it.
+    fn collisions_in(&self, edits: &[RenameEdit], new_name: &str) -> Result<Vec<ImpactDefinition>, EngineError> {
+        let touched: std::collections::HashSet<_> = edits.iter().map(|edit| &edit.path).collect();
+        match self.direct_callers(new_name) {
+            Ok(existing) => Ok(existing
+                .definitions
+                .into_iter()
+                .filter(|definition| touched.contains(&definition.path))
+                .collect()),
+            Err(EngineError::InvalidArgument(_)) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     /// `basemind code safe-delete`: what deleting every indexed definition of a symbol would break.
@@ -165,26 +193,24 @@ impl Workspace {
         }
         let response = self.direct_callers(&p.symbol)?;
         let sites = sort_sites(&response.callers);
-        let touched: Vec<_> = response.definitions.iter().map(|definition| &definition.path).collect();
-        let collisions: Vec<ImpactDefinition> = self
-            .direct_callers(&p.new_name)
-            .map(|existing| {
-                existing
-                    .definitions
-                    .into_iter()
-                    .filter(|definition| touched.contains(&&definition.path))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let edits = edits_of(&response, &sites);
+        let collisions = self.collisions_in(&edits, &p.new_name)?;
+        let imports_unlisted = reaches_through_imports(&edits);
+        let complete = trustworthy(&response) && sites.unverified.is_empty() && !imports_unlisted;
+        let truncated_reason = cut_short(&response);
+        let mut notes = response.notes;
+        if imports_unlisted {
+            notes.push(IMPORTS_NOT_LISTED.to_string());
+        }
         Ok(RenamePlanResponse {
-            edits: edits_of(&response, &sites),
-            complete: trustworthy(&response) && sites.unverified.is_empty(),
-            truncated_reason: cut_short(&response),
+            complete,
+            edits,
+            truncated_reason,
             unverified: sites.unverified,
             collisions,
             symbol: p.symbol,
             new_name: p.new_name,
-            notes: response.notes,
+            notes,
             notice: response.notice,
             elapsed_us: elapsed_us(started),
         })

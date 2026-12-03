@@ -136,6 +136,17 @@ fn the_edit_list_holds_definitions_and_proven_calls_by_path_and_line() {
 }
 
 #[test]
+fn a_call_found_through_an_import_leaves_an_unlisted_import_declaration() {
+    let response = response(vec![caller("src/z.rs", 1, "imported", 1)]);
+    let edits = edits_of(&response, &sort_sites(&response.callers));
+    assert!(reaches_through_imports(&edits));
+
+    let response = self::response(vec![caller("src/f.rs", 9, "same_file", 1)]);
+    let edits = edits_of(&response, &sort_sites(&response.callers));
+    assert!(!reaches_through_imports(&edits));
+}
+
+#[test]
 fn only_symbol_names_are_accepted_as_a_new_name() {
     for name in ["bee", "_x", "$el", "Name2"] {
         assert!(is_name(name), "{name}");
@@ -202,6 +213,32 @@ mod scanned {
             .expect("rename plan");
         assert_eq!(plan.collisions.len(), 1);
         assert_eq!(plan.collisions[0].path, RelPath::from("src/b.rs"));
+    }
+
+    #[test]
+    fn a_rename_onto_a_name_defined_in_a_caller_file_is_a_collision() {
+        let (_dir, ws) = workspace();
+        let plan = ws
+            .code_rename_plan(RenamePlanParams {
+                symbol: "ay".to_string(),
+                new_name: "bee".to_string(),
+            })
+            .expect("rename plan");
+        assert!(plan.edits.iter().any(|edit| edit.path == RelPath::from("src/b.rs")));
+        assert_eq!(plan.collisions.len(), 1);
+        assert_eq!(plan.collisions[0].path, RelPath::from("src/b.rs"));
+    }
+
+    #[test]
+    fn a_new_name_nothing_defines_has_no_collision_and_the_plan_is_answered() {
+        let (_dir, ws) = workspace();
+        let plan = ws
+            .code_rename_plan(RenamePlanParams {
+                symbol: "ay".to_string(),
+                new_name: "fresh_name".to_string(),
+            })
+            .expect("rename plan");
+        assert!(plan.collisions.is_empty());
     }
 
     #[test]
