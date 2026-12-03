@@ -63,10 +63,55 @@ pub(crate) fn is_symlink_refusal(error: &io::Error) -> bool {
 /// parent directory is canonicalized, on every call, against the root's real path, which is cached
 /// per thread. A path with no file name, or one that fails to canonicalize, is outside.
 pub(crate) fn is_inside_root(root: &Path, abs: &Path) -> bool {
+    with_cache(|cache, now| cache.is_inside(root, abs, now))
+}
+
+fn with_cache<R>(f: impl FnOnce(&mut ConfineCache, Instant) -> R) -> R {
     thread_local! {
         static CACHE: std::cell::RefCell<ConfineCache> = std::cell::RefCell::new(ConfineCache::default());
     }
-    CACHE.with(|cache| cache.borrow_mut().is_inside(root, abs, Instant::now()))
+    CACHE.with(|cache| f(&mut cache.borrow_mut(), Instant::now()))
+}
+
+/// Whether the file behind the open handle `file` lies under the real path of `root`.
+///
+/// [`is_inside_root`] judges a pathname, which can name a different file than the one that was
+/// opened if a directory component was swapped in between. The handle cannot be swapped, so where
+/// the operating system reports the path of a descriptor (Linux through `/proc/self/fd`, macOS
+/// through `F_GETPATH`) the containment decision is made on the object that is actually read.
+/// Elsewhere there is nothing to ask and the pathname check stands alone.
+pub(crate) fn handle_is_inside_root(root: &Path, file: &File) -> bool {
+    let Some(real_path) = handle_path(file) else {
+        return true;
+    };
+    with_cache(|cache, now| cache.root_contains(root, &real_path, now))
+}
+
+#[cfg(target_os = "linux")]
+fn handle_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn handle_path(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `F_GETPATH` writes a NUL-terminated path of at most `PATH_MAX` bytes into `buf`.
+    let status = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) };
+    if status == -1 {
+        return None;
+    }
+    buf.truncate(buf.iter().position(|&byte| byte == 0)?);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn handle_path(_file: &File) -> Option<PathBuf> {
+    None
 }
 
 #[derive(Default)]
@@ -77,13 +122,7 @@ struct ConfineCache {
 }
 
 impl ConfineCache {
-    fn is_inside(&mut self, root: &Path, abs: &Path, now: Instant) -> bool {
-        if abs.file_name().is_none() {
-            return false;
-        }
-        let Some(parent) = abs.parent() else {
-            return false;
-        };
+    fn expire(&mut self, now: Instant) {
         if self
             .stamped
             .is_none_or(|at| now.saturating_duration_since(at) >= CACHE_TTL)
@@ -91,6 +130,22 @@ impl ConfineCache {
             self.root = None;
             self.stamped = Some(now);
         }
+    }
+
+    /// Whether `real_path`, an already resolved path, starts with the real path of `root`.
+    fn root_contains(&mut self, root: &Path, real_path: &Path, now: Instant) -> bool {
+        self.expire(now);
+        Self::resolve(&mut self.canonicalized, &mut self.root, root).is_some_and(|real_root| real_path.starts_with(real_root))
+    }
+
+    fn is_inside(&mut self, root: &Path, abs: &Path, now: Instant) -> bool {
+        if abs.file_name().is_none() {
+            return false;
+        }
+        let Some(parent) = abs.parent() else {
+            return false;
+        };
+        self.expire(now);
         let Some(real_root) = Self::resolve(&mut self.canonicalized, &mut self.root, root) else {
             return false;
         };

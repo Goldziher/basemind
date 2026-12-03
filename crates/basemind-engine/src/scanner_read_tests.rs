@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{CACHE_TTL, ConfineCache, is_inside_root};
+use super::{CACHE_TTL, ConfineCache, handle_is_inside_root, is_inside_root};
 #[cfg(unix)]
 use super::{is_symlink_refusal, open_for_read};
 
@@ -114,4 +114,15 @@ fn opening_a_fifo_does_not_block() {
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     let file = open_for_read(&fifo, false).expect("opens without a writer");
     assert!(!file.metadata().expect("fstat").is_file());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn an_open_handle_is_judged_by_the_file_it_reads_not_by_its_pathname() {
+    let outside = repo_with(&["b.rs"]);
+    let repo = repo_with(&["a.rs"]);
+    let inside_handle = std::fs::File::open(repo.path().join("a.rs")).expect("open inside");
+    let outside_handle = std::fs::File::open(outside.path().join("b.rs")).expect("open outside");
+    assert!(handle_is_inside_root(repo.path(), &inside_handle));
+    assert!(!handle_is_inside_root(repo.path(), &outside_handle));
 }
