@@ -39,6 +39,11 @@ pub struct ImpactArgs {
     /// Also follow Rust `mod x;` declarations from a parent module to its child.
     #[arg(long)]
     include_module_decls: bool,
+    /// With `--diff A..B` or `A...B`: also list the symbols the change touches (added, removed,
+    /// signature changed, body changed, format only) with their line spans and diff hunks, read
+    /// from the two revisions' git objects, so the working tree does not matter.
+    #[arg(long, requires = "diff", conflicts_with = "changed")]
+    symbols: bool,
     /// Exit 1 when more than this many files are impacted (targets not counted), for CI. A report
     /// from an index that is not ready also exits 1, saying why, instead of passing.
     #[arg(long, value_name = "N")]
@@ -56,6 +61,7 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
         depth: args.depth,
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
+        symbols: args.symbols,
         ..ImpactParams::default()
     };
     if let Some(target) = args.target {

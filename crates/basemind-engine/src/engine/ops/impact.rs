@@ -45,6 +45,14 @@ impl Workspace {
         let limits = WalkLimits::new(p.depth);
         let tiers = tiers(p.include_type_imports, p.include_module_decls);
         let symbol = p.symbol.clone();
+        let changed_symbols = if p.symbols {
+            let Some(diff) = p.diff.as_deref() else {
+                return Err(shape("`symbols` needs a `diff`"));
+            };
+            Some(self.change_impact(diff)?)
+        } else {
+            None
+        };
         let targets = if let Some(path) = p.path {
             file_target(self, path)?
         } else if let Some(name) = p.symbol {
@@ -57,6 +65,7 @@ impl Workspace {
         if let Some(name) = symbol {
             add_calls(self, &mut response, &name, limits.depth);
         }
+        response.changes = changed_symbols;
         impact_order::finish(&mut response);
         response.notice = self.lifecycle_notice();
         response.elapsed_us = elapsed_us(started);
@@ -234,6 +243,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         impacted_files: 0,
         buckets: ImpactBuckets::default(),
         order: Vec::new(),
+        changes: None,
         coverage: coverage(graph),
         notes: notes(graph),
         notice: None,

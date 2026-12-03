@@ -58,6 +58,7 @@ mod deadcode_symbols;
 mod docs_search;
 mod explain;
 pub mod find_files;
+mod change_impact;
 mod graph_report;
 mod impact;
 mod impact_calls;

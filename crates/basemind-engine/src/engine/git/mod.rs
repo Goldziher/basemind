@@ -9,7 +9,7 @@
 //! `hotspots.rs` the CLI-only `git hotspots` ranking; `search.rs` the tolerant commit search.
 
 mod by_path;
-mod common;
+pub(crate) mod common;
 mod file;
 mod fingerprint;
 mod hotspots;

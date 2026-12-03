@@ -20,7 +20,7 @@ mod status_cache;
 mod tracked;
 mod worktree;
 use commit::{build_commit_info, commit_files, decode_path};
-pub use diff::FileDiff;
+pub use diff::{DIFF_SIDE_MAX_BYTES, FileDiff};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use tracked::TrackedFiles;
 pub use worktree::{BranchInfo, WorktreeInfo};
