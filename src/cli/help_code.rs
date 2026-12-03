@@ -214,7 +214,9 @@ When to use: looking for files, definitions or imports nothing uses, before dele
 
 Returns: files no entry point reaches, symbols nothing else names and imports that resolve to
 nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus coverage per
-language. `--fail-on-dead-code` exits 1 for CI.
+language. A finding is a lower bound on use: definitions are judged by name, for Rust, Go, Python,
+JavaScript, TypeScript, TSX and Java only, and `symbols_not_judged` lists the indexed languages
+left out. `--fail-on-dead-code` exits 1 for CI.
 
 Example:
   basemind code deadcode --tier high

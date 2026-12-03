@@ -364,3 +364,20 @@ fn a_definition_lexed_outside_code_cancels_no_use() {
         "the commented-out copy is no definition and not taken out"
     );
 }
+
+#[test]
+fn a_language_without_the_symbol_pass_is_listed_as_not_judged() {
+    let row = |language: &str, analysed: Vec<&'static str>| DeadcodeCoverage {
+        language: language.to_string(),
+        files: 1,
+        analysed,
+        note: None,
+    };
+    let rows = [
+        row("python", vec!["files", "symbols", "imports"]),
+        row("zig", vec![]),
+        row("ruby", vec!["imports"]),
+    ];
+    assert_eq!(symbols_not_judged(&rows), ["zig", "ruby"]);
+    assert!(symbols_not_judged(&rows[..1]).is_empty());
+}
