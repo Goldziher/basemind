@@ -8,7 +8,8 @@ it names, written ``<lint> <item>`` (``function_missing function basemind_engine
 allowlist holds one such line per intentional break, with ``#`` comments saying where the changelog
 lists it. The script prints every break it finds and exits 1 only with ``--enforce`` and a break
 the allowlist does not hold, so the check can run report-only until the public surface is the
-facade, then block.
+facade, then block. It exits 2 when the report or allowlist cannot be read or the report names a
+failure with no item the parser recognises, so a format change cannot pass as zero breaks.
 """
 
 from __future__ import annotations
@@ -19,12 +20,17 @@ import sys
 from pathlib import Path
 
 FAILURE = re.compile(r"^--- failure (?P<lint>\w+):")
+FAILURE_LINE = re.compile(r"^--- failure ", re.MULTILINE)
 FAILED_IN = re.compile(r"^Failed in:\s*$")
-ITEM = re.compile(r"^\s+(?P<head>\S.*?)(?:, previously.*)?$")
+ITEM = re.compile(r"^\s+(?P<head>\S.*?)(?:,? (?:previously )?in (?:file )?\S+:\d+.*|, previously.*)?$")
 
 
 def parse_breaks(report: str) -> list[str]:
-    """Return the ``<lint> <item>`` keys a report lists, in order, one per failing item."""
+    """Return the ``<lint> <item>`` keys a report lists, in order, one per failing item.
+
+    The key is the lint and the item only: the location cargo-semver-checks appends (a temp path and
+    a line number) is dropped so an allowlist entry keeps matching across runs.
+    """
     breaks: list[str] = []
     lint: str | None = None
     listing = False
@@ -63,8 +69,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--enforce", action="store_true")
     args = parser.parse_args(argv)
 
-    breaks = parse_breaks(args.report.read_text(encoding="utf-8"))
-    allowed = parse_allowlist(args.allowlist.read_text(encoding="utf-8")) if args.allowlist else set()
+    try:
+        report = args.report.read_text(encoding="utf-8")
+        allowed = parse_allowlist(args.allowlist.read_text(encoding="utf-8")) if args.allowlist else set()
+    except OSError as error:
+        print(f"semver gate: cannot read {error.filename}: {error.strerror}", file=sys.stderr)
+        return 2
+    breaks = parse_breaks(report)
+    if not breaks and FAILURE_LINE.search(report):
+        print("semver gate: the report names a failure but no failing item: its format changed", file=sys.stderr)
+        return 2
     blocking = unallowed(breaks, allowed)
     for key in breaks:
         print(f"{'allowed' if key in allowed else 'BREAK  '} {key}")

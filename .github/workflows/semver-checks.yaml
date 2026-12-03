@@ -37,6 +37,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: python3 -m unittest discover -s scripts/tests -p test_semver_gate.py -v
 
   semver-checks:
@@ -51,6 +53,8 @@ jobs:
         package: [basemind-engine, basemind]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-rust
         with:
           use-sccache: "false"
@@ -60,7 +64,7 @@ jobs:
           key: semver-${{ matrix.package }}
           cache-on-failure: true
       - name: Install cargo-semver-checks
-        run: cargo install cargo-semver-checks --locked
+        run: cargo install cargo-semver-checks --locked --version 0.52.0
       - name: Check the public API against the last published release
         run: |
           set -uo pipefail

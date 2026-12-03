@@ -28,7 +28,7 @@ Summary semver requires new major version: 2 major and 0 minor checks failed
 KEYS = [
     "function_missing function basemind_engine::scan",
     "function_missing function basemind_engine::rescan",
-    "struct_pub_field_missing field Store.root in /tmp/x/src/store.rs:9",
+    "struct_pub_field_missing field Store.root",
 ]
 
 
@@ -68,6 +68,26 @@ class SemverGateTests(unittest.TestCase):
             report.write_text(REPORT, encoding="utf-8")
             allow.write_text(allowlist, encoding="utf-8")
             return self.gate.main([str(report), "--allowlist", str(allow), *flags])
+
+    def run_report(self, report_text: str, *flags: str) -> int:
+        """Run main over report text alone, returning the exit status."""
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp, "report.txt")
+            report.write_text(report_text, encoding="utf-8")
+            return self.gate.main([str(report), *flags])
+
+    def test_a_failure_with_an_unparsable_listing_is_a_configuration_error(self) -> None:
+        drifted = "--- failure function_missing: gone ---\n\nBroken:\n  function a::b\n"
+        self.assertEqual(self.run_report(drifted, "--enforce"), 2)
+
+    def test_a_missing_allowlist_is_a_configuration_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp, "report.txt")
+            report.write_text(REPORT, encoding="utf-8")
+            self.assertEqual(self.gate.main([str(report), "--allowlist", str(Path(tmp, "absent.txt"))]), 2)
+
+    def test_a_report_without_failures_passes_enforcement(self) -> None:
+        self.assertEqual(self.run_report("no semver update required\n", "--enforce"), 0)
 
     def test_report_only_passes_with_unallowed_breaks(self) -> None:
         self.assertEqual(self.run_gate(""), 0)
