@@ -11,7 +11,7 @@ use crate::search::bm25::bm25_search;
 const BODY: &str = "/// Retry a failed upload with exponential backoff.\npub fn retry_upload(attempts: u32) -> u32 {\n    \
                     attempts * 2\n}\n";
 
-fn scanned(root: &Path) -> Store {
+pub(super) fn scanned(root: &Path) -> Store {
     crate::store::init_isolated_cache();
     let cfg = ConfigV1::with_defaults();
     let mut store = Store::open(root, crate::store::VIEW_WORKING).expect("open");
@@ -27,7 +27,7 @@ fn scanned(root: &Path) -> Store {
     store
 }
 
-const UNFILTERED: Filters<'static> = Filters {
+pub(super) const UNFILTERED: Filters<'static> = Filters {
     tool: "code_search",
     path: None,
     language: None,
@@ -41,7 +41,7 @@ fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
         .collect()
 }
 
-fn read_only_workspace(store: Store, root: &Path) -> Workspace {
+pub(super) fn read_only_workspace(store: Store, root: &Path) -> Workspace {
     use std::sync::Arc;
 
     Workspace::new(

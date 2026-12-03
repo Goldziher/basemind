@@ -83,3 +83,28 @@ fn an_empty_scope_ranks_nothing() {
 
     assert!(ranking.hits.is_empty());
 }
+
+#[test]
+fn the_exact_lane_finds_a_definition_in_the_scope_among_many_outside_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for i in 0..OUTSIDE {
+        std::fs::write(
+            dir.path().join(format!("outside_{i}.rs")),
+            format!("// {i}\npub fn needle_fn() {{}}\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.path().join("scoped.rs"), "// scoped\npub fn needle_fn() {}\n").unwrap();
+    let ws = read_only_workspace(scanned(dir.path()), dir.path());
+    let within = ScopeContents::of(&ws, &scope_of("scoped.rs")).set;
+    assert_eq!(within.len(), 1);
+
+    let lanes = fjall_lanes(&ws, "needle_fn", 1, true, Some(&within), &|| false).expect("lanes");
+
+    let store = ws.store_read();
+    let entry = store.lookup(RelPath::from("scoped.rs").as_bytes()).expect("scoped.rs is indexed");
+    let blob = store.read_chunks_by_hex(&entry.hash_hex).expect("sidecar").expect("chunks");
+    let scoped_chunks: Vec<&str> = blob.chunks.iter().map(|chunk| chunk.chunk_id.as_str()).collect();
+    assert_eq!(lanes.exact.len(), 1, "{:?}", lanes.exact);
+    assert!(scoped_chunks.contains(&lanes.exact[0].as_str()), "{:?}", lanes.exact);
+}

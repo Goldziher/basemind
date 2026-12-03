@@ -400,7 +400,14 @@ fn fjall_lanes(
                 .collect();
             let exact = if want_exact {
                 stop_if(cancelled)?;
-                exact_lane_chunk_ids(&store, &*db, query, limit)
+                // A scoped search keeps only the definitions in the scope, so the symbol scan runs as
+                // deep as a filtered search ranks: the cap must not fill with definitions elsewhere.
+                let scan = if within.is_some() {
+                    limit.max(FILTERED_LANE_DEPTH)
+                } else {
+                    limit
+                };
+                exact_lane_chunk_ids(&store, &*db, query, scan, within)
             } else {
                 Vec::new()
             };

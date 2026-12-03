@@ -163,7 +163,7 @@ fn both_search_lanes_read_through_the_view() {
     let store = scanned_store(dir.path());
     let (view, log) = recording(&store);
 
-    let exact = crate::search::exact::exact_lane_chunk_ids(&store, &view, "driver_1", 10);
+    let exact = crate::search::exact::exact_lane_chunk_ids(&store, &view, "driver_1", 10, None);
     assert!(!exact.is_empty(), "the exact lane resolves a defined function");
     assert_eq!(log.entries(), ["prefix:symbols_by_name"], "exact lane");
 

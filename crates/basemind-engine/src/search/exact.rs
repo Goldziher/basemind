@@ -49,8 +49,16 @@ pub fn owning_chunk_id(chunks: &[CodeChunk], byte_offset: u32) -> Option<&str> {
 /// Resolve an identifier-shaped `query` to the chunk ids owning the matching symbol definitions,
 /// ranked exact-name matches ahead of longer prefix matches (`parseConfig` before `parseConfigFile`).
 /// Returns an empty vec for non-identifier queries or when nothing resolves. `cap` bounds the symbol
-/// scan. Reads chunk sidecars — blocking I/O, so call off the async reactor.
-pub fn exact_lane_chunk_ids(store: &Store, db: &dyn IndexView, query: &str, cap: usize) -> Vec<String> {
+/// scan. With `within`, only definitions in a file whose content hash (hex) is in it count, so a
+/// scoped search is not crowded out by definitions elsewhere. Reads chunk sidecars — blocking I/O,
+/// so call off the async reactor.
+pub fn exact_lane_chunk_ids(
+    store: &Store,
+    db: &dyn IndexView,
+    query: &str,
+    cap: usize,
+    within: Option<&AHashSet<String>>,
+) -> Vec<String> {
     if !is_identifier_query(query) {
         return Vec::new();
     }
@@ -66,6 +74,7 @@ pub fn exact_lane_chunk_ids(store: &Store, db: &dyn IndexView, query: &str, cap:
         let blob = blob_cache.entry(rel.clone()).or_insert_with(|| {
             store
                 .lookup(rel.as_bytes())
+                .filter(|e| within.is_none_or(|allow| allow.contains(&e.hash_hex)))
                 .and_then(|e| store.read_chunks_by_hex(&e.hash_hex).ok().flatten())
         });
         let Some(blob) = blob.as_ref() else {
