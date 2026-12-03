@@ -3,7 +3,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec, RetrievalError};
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tower::{Service, ServiceExt};
 
 /// The error type a service's own error converts into.
@@ -52,7 +52,9 @@ pub fn is_retryable(error: &RetrievalError) -> bool {
 /// state (a rate limit, a concurrency limit) is shared the way the layer shares it across clones.
 ///
 /// The calls block: make them from a thread that is not a worker of the runtime `runtime` belongs to.
-/// A scan runs on a blocking thread.
+/// A scan runs on a blocking thread. `runtime` must be a multi-thread runtime: a current-thread
+/// runtime is driven only by `Runtime::block_on`, which this embedder does not hold, so a call on
+/// one would never see its timers or I/O advance.
 pub struct ServiceEmbedder<S> {
     service: Mutex<S>,
     runtime: Handle,
@@ -60,11 +62,21 @@ pub struct ServiceEmbedder<S> {
 
 impl<S> ServiceEmbedder<S> {
     /// An embedder over `service`, driven on `runtime`.
-    pub fn new(service: S, runtime: Handle) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Fails when `runtime` is a current-thread runtime, which a blocked `Handle::block_on` cannot drive.
+    pub fn new(service: S, runtime: Handle) -> Result<Self, RetrievalError> {
+        if runtime.runtime_flavor() == RuntimeFlavor::CurrentThread {
+            return Err(RetrievalError(
+                "the embedding service needs a multi-thread runtime: a current-thread runtime is not driven while a call blocks"
+                    .to_owned(),
+            ));
+        }
+        Ok(Self {
             service: Mutex::new(service),
             runtime,
-        }
+        })
     }
 }
 

@@ -37,7 +37,7 @@ async fn answer(request: EmbedRequest) -> Result<EmbedResponse, BoxError> {
 #[test]
 fn a_service_answers_the_dimension_and_the_vectors_of_a_batch() {
     let runtime = runtime();
-    let embedder = ServiceEmbedder::new(service_fn(answer), runtime.handle().clone());
+    let embedder = ServiceEmbedder::new(service_fn(answer), runtime.handle().clone()).expect("embedder");
     assert_eq!(embedder.dim(&spec()).expect("dimension"), 3);
     assert_eq!(
         embedder.embed_batch(&spec(), &["ab", "cde"]).expect("vectors"),
@@ -53,7 +53,7 @@ fn a_timeout_layer_turns_a_slow_service_into_a_retryable_error() {
         answer(request).await
     });
     let service = ServiceBuilder::new().timeout(Duration::from_millis(50)).service(slow);
-    let embedder = ServiceEmbedder::new(service, runtime.handle().clone());
+    let embedder = ServiceEmbedder::new(service, runtime.handle().clone()).expect("embedder");
     let started = std::time::Instant::now();
     let error = embedder.embed_batch(&spec(), &["text"]).expect_err("the call times out");
     assert!(is_retryable(&error), "{error}");
@@ -65,7 +65,7 @@ fn a_timeout_layer_turns_a_slow_service_into_a_retryable_error() {
 fn a_service_failure_is_not_retryable() {
     let runtime = runtime();
     let failing = service_fn(|_: EmbedRequest| async { Err::<EmbedResponse, BoxError>("model gone".into()) });
-    let embedder = ServiceEmbedder::new(failing, runtime.handle().clone());
+    let embedder = ServiceEmbedder::new(failing, runtime.handle().clone()).expect("embedder");
     let error = embedder.dim(&spec()).expect_err("the service fails");
     assert!(!is_retryable(&error), "{error}");
     assert!(error.0.contains("model gone"), "{error}");
@@ -75,7 +75,7 @@ fn a_service_failure_is_not_retryable() {
 fn a_batch_answered_with_the_wrong_number_of_vectors_is_refused() {
     let runtime = runtime();
     let short = service_fn(|_: EmbedRequest| async { Ok::<_, BoxError>(EmbedResponse::Batch(vec![vec![1.0]])) });
-    let embedder = ServiceEmbedder::new(short, runtime.handle().clone());
+    let embedder = ServiceEmbedder::new(short, runtime.handle().clone()).expect("embedder");
     let error = embedder.embed_batch(&spec(), &["a", "b"]).expect_err("one vector for two texts");
     assert!(error.0.contains("1 vectors for 2 texts"), "{error}");
 }
@@ -84,6 +84,18 @@ fn a_batch_answered_with_the_wrong_number_of_vectors_is_refused() {
 fn a_response_of_the_wrong_kind_is_refused() {
     let runtime = runtime();
     let wrong = service_fn(|_: EmbedRequest| async { Ok::<_, BoxError>(EmbedResponse::Dimension(3)) });
-    let embedder = ServiceEmbedder::new(wrong, runtime.handle().clone());
+    let embedder = ServiceEmbedder::new(wrong, runtime.handle().clone()).expect("embedder");
     assert!(embedder.embed_batch(&spec(), &["a"]).is_err());
+}
+
+#[test]
+fn a_current_thread_runtime_is_refused() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("runtime");
+    let error = ServiceEmbedder::new(service_fn(answer), runtime.handle().clone())
+        .err()
+        .expect("a current-thread runtime is refused");
+    assert!(error.0.contains("multi-thread"), "{error}");
 }
