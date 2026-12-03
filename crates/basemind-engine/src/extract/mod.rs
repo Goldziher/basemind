@@ -13,6 +13,10 @@ pub mod doc_fallback;
 #[cfg(feature = "documents")]
 pub mod doc_guard;
 #[cfg(feature = "documents")]
+pub mod doc_pool;
+#[cfg(feature = "documents")]
+pub mod doc_worker;
+#[cfg(feature = "documents")]
 pub mod doc_tiers;
 pub(crate) mod http;
 #[cfg(test)]
@@ -173,6 +177,12 @@ pub enum ExtractError {
     #[cfg(feature = "documents")]
     #[error("document extraction deferred: {0}")]
     DocDeferred(String),
+    /// The document extraction worker process failed (`[documents] isolate = "process"`): `reason` is
+    /// `worker_crashed`, `worker_timeout`, `worker_protocol` or `worker_unavailable`. The file is
+    /// reported failed and the pass continues with a fresh worker.
+    #[cfg(feature = "documents")]
+    #[error("document extraction worker failed ({reason}): {detail}")]
+    DocWorker { reason: &'static str, detail: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -823,6 +823,16 @@ async fn index_status_reports_basemind_s_cache_directory() {
     );
 }
 
+/// Where document extraction runs is part of the status, so an operator can see whether the workers
+/// they asked for are in force. The default is the thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_status_reports_the_document_isolation() {
+    let (_dir, client) = started().await;
+
+    let status = call(&client, "index_status", json!({})).await;
+    assert_eq!(status["document_isolation"], "thread", "{status}");
+}
+
 /// Markdown and other documents are files too. Needs the document tier, which is what indexes them.
 #[cfg(feature = "documents")]
 #[test]

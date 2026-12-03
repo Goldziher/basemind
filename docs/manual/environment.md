@@ -122,6 +122,8 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_BLOB_GC_GRACE_SECS` | `21600` | CLI, daemon | Age under which `basemind cache gc` keeps an unreferenced blob. |
 | `BASEMIND_INDEX_CACHE_BYTES` | sized from the index | CLI, daemon | Block cache of an opened index, in bytes. |
 | `BASEMIND_GREP_BLOOM` | on | CLI, daemon | False makes `code_grep` read every file instead of skipping those its trigram filter rules out. |
+| `BASEMIND_DOCUMENTS_ISOLATE` | `thread` | CLI, daemon | `process` runs document extraction in worker processes, so a parser crash costs one document; `thread` runs it in this process. Operator-only: a repository's `[documents] isolate` is ignored. Unset: `[documents] isolate` in the user settings file. Any other value is an error. See `basemind manual documents`. |
+| `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -200,6 +202,10 @@ parse, or holds an unknown key, is ignored with a warning.
 ```toml
 [cache]
 budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
+
+[documents]
+isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
+workers = 4           # as BASEMIND_DOCUMENT_WORKERS
 ```
 
 A running daemon reads the file when it starts: restart it (`basemind comms stop`) after an edit.

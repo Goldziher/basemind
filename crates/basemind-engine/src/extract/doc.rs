@@ -11,7 +11,6 @@
 //! vector inline so the scanner can stage it for LanceDB insert without a second
 //! pass through the embedding engine.
 
-use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,6 +24,7 @@ use xberg::{ExtractInput, extract};
 use super::doc_guard::{self, ChunkCutovers, DeadlineError};
 use super::{ExtractError, SCHEMA_VER};
 use crate::backpressure::DocPhase;
+use crate::config::engine::DocIsolation;
 use crate::config::{
     DocLanguageConfig, DocumentModelProfile, KeywordAlgorithm, KeywordsConfig, NerBackend, NerConfig, OnnxProvider,
     SummarizationConfig,
@@ -215,11 +215,15 @@ pub(crate) mod text;
 #[path = "doc_source.rs"]
 pub(crate) mod source;
 
+#[path = "doc_map.rs"]
+mod map;
+use map::{entity_category_str, keyword_algorithm_str, map_language_confidences, metadata_pairs};
+
 /// Caller-supplied knobs for document extraction.
 ///
 /// Kept independent from xberg's full `ExtractionConfig` so the scanner
 /// callsite stays readable; we translate to `ExtractionConfig` at the boundary.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocConfig {
     pub max_pages: usize,
     pub extraction_timeout_secs: u64,
@@ -227,7 +231,8 @@ pub struct DocConfig {
     /// At the cap, further extractions are deferred instead of spawning another thread.
     pub max_abandoned_extractions: usize,
     /// Whole-scan document-phase budget, shared by every document of one scan. `None` (direct callers,
-    /// tests) means unbounded.
+    /// tests) means unbounded. Never sent to an extraction worker: the budget is spent by the parent.
+    #[serde(skip)]
     pub phase: Option<Arc<DocPhase>>,
     /// Size cutovers above which text-like files skip xberg's quadratic markdown splitter.
     pub chunk_cutovers: ChunkCutovers,
@@ -261,6 +266,10 @@ pub struct DocConfig {
     pub max_archive_bytes: usize,
     /// Cap on entries in one archive (from `[documents].max_archive_entries`).
     pub max_archive_entries: usize,
+    /// Where extraction runs: on a thread of this process, or in a pooled worker process
+    /// (`[documents] isolate`, an operator setting; see [`super::doc_pool`]).
+    #[serde(default)]
+    pub isolation: DocIsolation,
 }
 
 impl Default for DocConfig {
@@ -289,6 +298,7 @@ impl Default for DocConfig {
             onnx_provider: OnnxProvider::default(),
             max_archive_bytes: 64 * 1024 * 1024,
             max_archive_entries: 1000,
+            isolation: DocIsolation::Thread,
         }
     }
 }
@@ -540,12 +550,45 @@ fn admit_to_phase(path: &Path, phase: &DocPhase) -> Result<(), ExtractError> {
 ///
 /// `mime_type` may be supplied by the caller (e.g. from `lang::detect`); when
 /// `None`, xberg sniffs the file content.
+///
+/// Extraction runs on a thread of this process or, under [`DocIsolation::Process`], in a pooled worker
+/// process; embedding always runs here, because the embedder lives in this process.
 pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> Result<FileMapDoc, ExtractError> {
-    let mut krz_config = config.to_xberg();
-    let file_len = std::fs::metadata(path).map_or(0, |m| m.len());
     if let Some(phase) = &config.phase {
         admit_to_phase(path, phase)?;
     }
+    let extracted = match config.isolation {
+        DocIsolation::Thread => extract_unembedded(path, mime_type, config)?,
+        DocIsolation::Process => super::doc_pool::extract(path, mime_type, config)?,
+    };
+    Ok(embed_extracted(path, extracted, config))
+}
+
+/// A document extracted and chunked, before any vector exists: what crosses the pipe from an
+/// extraction worker, and what [`embed_extracted`] completes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Extracted {
+    /// The document, its chunks carrying no vectors yet.
+    pub doc: FileMapDoc,
+    /// The text to embed for each chunk, in chunk order; empty when nothing is to be embedded.
+    pub dense: Vec<String>,
+}
+
+/// Whether this configuration asks for chunk vectors at all.
+fn embedding_requested(config: &DocConfig) -> bool {
+    config.embed && !matches!(config.document_models, DocumentModelProfile::None_)
+}
+
+/// Everything [`extract_doc`] does short of embedding: the extraction itself (under the wall-clock
+/// budget), chunking, and the chunk-count cap. This is the part that parses untrusted bytes, so it is
+/// the part an extraction worker runs.
+pub(crate) fn extract_unembedded(
+    path: &Path,
+    mime_type: Option<&str>,
+    config: &DocConfig,
+) -> Result<Extracted, ExtractError> {
+    let mut krz_config = config.to_xberg();
+    let file_len = std::fs::metadata(path).map_or(0, |m| m.len());
     let linear = doc_guard::prefers_linear_chunking(mime_type.unwrap_or(""), file_len, config.chunk_cutovers);
     if linear {
         tracing::debug!(
@@ -600,9 +643,8 @@ pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> 
         tracing::warn!(path = %path.display(), "{warning}");
     }
 
-    let embed_requested = config.embed && !matches!(config.document_models, DocumentModelProfile::None_);
-    let chunked = source::chunk_document(path, shape, &mut result, linear, config, embed_requested);
-    let (mut chunks, mut dense_inputs) = (chunked.chunks, chunked.dense);
+    let chunked = source::chunk_document(path, shape, &mut result, linear, config, embedding_requested(config));
+    let (chunks, mut dense_inputs) = (chunked.chunks, chunked.dense);
 
     if chunks.len() > config.max_chunks_per_document {
         tracing::warn!(
@@ -613,38 +655,6 @@ pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> 
         );
         dense_inputs.clear();
     }
-    // An embedder that cannot load or run leaves the document indexed without vectors: it is still
-    // found by the lexical lane, and the vector lane says it has none (review M1).
-    let mut embed_failed = false;
-    let embedding_dim = if embed_requested && !dense_inputs.is_empty() {
-        let preset = config.embedding_preset.as_deref().unwrap_or("balanced");
-        let embedded = text::embed_chunks(&dense_inputs, &mut chunks, |inputs| {
-            text::embed_document_inputs(
-                preset,
-                config.embed_max_threads,
-                config.embed_batch_size,
-                config.onnx_provider,
-                inputs,
-            )
-        });
-        embedded.unwrap_or_else(|reason| {
-            tracing::warn!(path = %path.display(), %reason, "document indexed without vectors");
-            embed_failed = true;
-            0
-        })
-    } else {
-        0
-    };
-
-    let embedding_model = if embedding_dim > 0 {
-        config.embedding_preset.as_deref().map_or_else(
-            || "default".to_string(),
-            |p| crate::embeddings::model_key(p).into_owned(),
-        )
-    } else {
-        String::new()
-    };
-
     let metadata = metadata_pairs(&result.metadata);
 
     let keywords: Vec<DocKeyword> = result
@@ -682,7 +692,7 @@ pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> 
 
     let language_confidences = map_language_confidences(result.detected_language_confidences.unwrap_or_default());
 
-    Ok(FileMapDoc {
+    let doc = FileMapDoc {
         config_digest: String::new(),
         schema_ver: SCHEMA_VER,
         mime_type: result.mime_type.into_owned(),
@@ -690,77 +700,56 @@ pub fn extract_doc(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> 
         metadata,
         detected_languages: result.detected_languages.unwrap_or_default(),
         chunks,
-        embedding_model,
-        embedding_dim,
+        embedding_model: String::new(),
+        embedding_dim: 0,
         keywords,
         entities,
         summary,
         language_confidences,
         linear_chunked: linear,
         text_fallback,
-        embed_failed,
+        embed_failed: false,
+    };
+    Ok(Extracted {
+        doc,
+        dense: dense_inputs,
     })
 }
 
-fn map_language_confidences(input: Vec<xberg::types::LanguageConfidence>) -> Vec<DocLanguageConfidence> {
-    input
-        .into_iter()
-        .map(|language| DocLanguageConfidence {
-            language: language.language,
-            confidence: language.confidence,
-            proportion: language.proportion,
-            script: language.script,
-            reliable: language.reliable,
-        })
-        .collect()
-}
-
-/// Stable lowercase tag for xberg's `KeywordAlgorithm`. We avoid `Display`
-/// because the enum doesn't derive it; matching every variant keeps the
-/// translation explicit and the compiler honest if xberg adds variants.
-fn keyword_algorithm_str(alg: &xberg::KeywordAlgorithm) -> &'static str {
-    match alg {
-        xberg::KeywordAlgorithm::Yake => "yake",
-        xberg::KeywordAlgorithm::Rake => "rake",
+/// Give an [`Extracted`] document its vectors, in this process. An embedder that cannot load or run
+/// leaves the document indexed without vectors: it is still found by the lexical lane, and the vector
+/// lane says it has none (review M1).
+fn embed_extracted(path: &Path, extracted: Extracted, config: &DocConfig) -> FileMapDoc {
+    let Extracted { mut doc, dense } = extracted;
+    if !(embedding_requested(config) && !dense.is_empty()) {
+        return doc;
     }
-}
-
-/// Flatten xberg's `EntityCategory` (a closed enum with a `Custom(String)`
-/// tail variant) to a lowercase string. Standard variants return a `'static`
-/// borrow — zero allocation. `Custom(s)` moves `s` into a `Cow::Owned` so
-/// callers can call `.into_owned()` without an extra clone for the common case.
-fn entity_category_str(category: xberg::types::entity::EntityCategory) -> Cow<'static, str> {
-    use xberg::types::entity::EntityCategory::*;
-    match category {
-        Person => Cow::Borrowed("person"),
-        Organization => Cow::Borrowed("organization"),
-        Location => Cow::Borrowed("location"),
-        Date => Cow::Borrowed("date"),
-        Time => Cow::Borrowed("time"),
-        Money => Cow::Borrowed("money"),
-        Percent => Cow::Borrowed("percent"),
-        Email => Cow::Borrowed("email"),
-        Phone => Cow::Borrowed("phone"),
-        Url => Cow::Borrowed("url"),
-        Custom(s) => Cow::Owned(s),
+    let preset = config.embedding_preset.as_deref().unwrap_or("balanced");
+    let embedded = text::embed_chunks(&dense, &mut doc.chunks, |inputs| {
+        text::embed_document_inputs(
+            preset,
+            config.embed_max_threads,
+            config.embed_batch_size,
+            config.onnx_provider,
+            inputs,
+        )
+    });
+    match embedded {
+        Ok(dim) => {
+            doc.embedding_dim = dim;
+            if dim > 0 {
+                doc.embedding_model = config.embedding_preset.as_deref().map_or_else(
+                    || "default".to_string(),
+                    |p| crate::embeddings::model_key(p).into_owned(),
+                );
+            }
+        }
+        Err(reason) => {
+            tracing::warn!(path = %path.display(), %reason, "document indexed without vectors");
+            doc.embed_failed = true;
+        }
     }
-}
-
-fn metadata_pairs(metadata: &xberg::types::Metadata) -> Vec<(String, String)> {
-    match serde_json::to_value(metadata) {
-        Ok(serde_json::Value::Object(map)) => map
-            .into_iter()
-            .filter_map(|(k, v)| {
-                let value_str = match v {
-                    serde_json::Value::Null => return None,
-                    serde_json::Value::String(s) => s,
-                    other => other.to_string(),
-                };
-                Some((k, value_str))
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    doc
 }
 
 #[cfg(test)]

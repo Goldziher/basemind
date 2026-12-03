@@ -24,6 +24,22 @@ pub struct UserSettings {
     /// `[cache]`: the machine-global cache.
     #[serde(default)]
     pub cache: CacheSettings,
+    /// `[documents]`: how document extraction is isolated.
+    #[serde(default)]
+    pub documents: DocumentsSettings,
+}
+
+/// The `[documents]` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DocumentsSettings {
+    /// `"thread"` (the default) or `"process"`: run document extraction in worker processes.
+    /// `BASEMIND_DOCUMENTS_ISOLATE` wins when set.
+    pub isolate: Option<super::engine::DocIsolation>,
+    /// Most worker processes alive at once in `process` mode. `BASEMIND_DOCUMENT_WORKERS` wins when
+    /// set.
+    pub workers: Option<usize>,
 }
 
 /// The `[cache]` table.
@@ -84,6 +100,20 @@ mod tests {
         assert_eq!(settings_in("[cache]\nbudget_mb = 0\n").cache.budget_mb, Some(0));
         assert_eq!(settings_in("[cache]\n").cache.budget_mb, None);
         assert_eq!(settings_in("").cache.budget_mb, None);
+    }
+
+    #[test]
+    fn the_documents_table_sets_the_isolation() {
+        use crate::config::engine::DocIsolation;
+        let documents = settings_in("[documents]\nisolate = \"process\"\nworkers = 2\n").documents;
+        assert_eq!(documents.isolate, Some(DocIsolation::Process));
+        assert_eq!(documents.workers, Some(2));
+        assert_eq!(settings_in("[documents]\n").documents.isolate, None);
+        assert_eq!(
+            settings_in("[documents]\nisolate = \"sandbox\"\n"),
+            UserSettings::default(),
+            "an unknown mode is a rejected file, not a silent thread"
+        );
     }
 
     #[test]

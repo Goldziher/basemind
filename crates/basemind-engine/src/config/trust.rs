@@ -53,6 +53,28 @@ pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
     }
 }
 
+/// Operator-only `[documents]` keys: how document extraction is isolated. A scanned repository must
+/// not choose its own isolation: asking for `thread` would drop the protection the operator turned
+/// on, and asking for `process` would spend the operator's processes on the repository's say-so. Set
+/// them with `BASEMIND_DOCUMENTS_ISOLATE`, `BASEMIND_DOCUMENT_WORKERS` or the user settings file.
+const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers"];
+
+/// Drop the operator-only keys from the `[documents]` table of a repository config, warning once for
+/// each that was set.
+pub(super) fn strip_operator_document_keys(config: &mut serde_json::Value) {
+    let Some(documents) = config.get_mut("documents").and_then(serde_json::Value::as_object_mut) else {
+        return;
+    };
+    for key in OPERATOR_DOCUMENT_KEYS {
+        if documents.remove(*key).is_some() {
+            warn_once(format!(
+                "ignoring [documents] {key} in basemind.toml: document extraction isolation is chosen only by the \
+                 operator, with BASEMIND_DOCUMENTS_ISOLATE / BASEMIND_DOCUMENT_WORKERS or the user settings file"
+            ));
+        }
+    }
+}
+
 /// Dotted paths of fields that parse but that nothing reads. They stay in the schema so existing
 /// files keep loading.
 const INERT_FIELDS: &[&str] = &[
@@ -250,6 +272,27 @@ mod tests {
             deprecated_env_set(|name| name == "BASEMIND_DOCUMENTS_OUTPUT_FORMAT"),
             vec!["BASEMIND_DOCUMENTS_OUTPUT_FORMAT"]
         );
+    }
+
+    #[test]
+    fn a_repo_cannot_choose_document_isolation() {
+        let mut value = serde_json::json!({
+            "$schema": "v1",
+            "documents": { "isolate": "process", "workers": 64, "embed": false },
+        });
+        strip_operator_document_keys(&mut value);
+        assert_eq!(value["documents"], serde_json::json!({ "embed": false }));
+
+        let parsed = crate::config::parse_str("\"$schema\" = \"v1\"\n[documents]\nisolate = \"process\"\n")
+            .expect("a repository that sets isolate still loads");
+        assert!(parsed.documents.embed, "the rest of [documents] is untouched");
+    }
+
+    #[test]
+    fn a_config_without_a_documents_table_is_left_alone() {
+        let mut value = serde_json::json!({ "$schema": "v1" });
+        strip_operator_document_keys(&mut value);
+        assert_eq!(value, serde_json::json!({ "$schema": "v1" }));
     }
 
     #[test]

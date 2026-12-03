@@ -126,6 +126,11 @@ pub trait RescanProgress {
     fn finished(&mut self, _scanned: usize) {}
 }
 
+/// The installed document-extraction isolation, as `index_status` reports it.
+fn document_isolation() -> Option<String> {
+    Some(crate::config::engine::with(|engine| engine.doc_isolation.mode.as_str().to_owned()))
+}
+
 impl Workspace {
     /// `index_status`: index health for the workspace's view — file counts, per-language breakdown,
     /// on-disk blob count, and the lifecycle flags a client needs to tell "still indexing" apart from
@@ -202,6 +207,7 @@ impl Workspace {
                 head_short_sha: identity.head_short_sha,
                 elapsed_us: elapsed_us(body),
                 admission: None,
+                document_isolation: document_isolation(),
                 outline_cache: None,
             });
         };
@@ -265,6 +271,7 @@ impl Workspace {
             head_short_sha: identity.head_short_sha,
             elapsed_us: elapsed_us(body),
             admission: None,
+            document_isolation: document_isolation(),
             outline_cache: Some(self.cache.load().outline_status()),
         })
     }
