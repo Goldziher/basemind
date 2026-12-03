@@ -9,6 +9,8 @@ use rmcp::model::CallToolResult;
 use super::analysis_migration::{self, MigrationCmd};
 use super::context::CliContext;
 
+#[path = "analysis_contracts.rs"]
+mod contracts;
 #[path = "analysis_cycles.rs"]
 mod cycles;
 #[path = "analysis_deadcode.rs"]
@@ -36,6 +38,10 @@ pub enum AnalysisCmd {
     /// nothing, each with a confidence tier and its reason (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_DEADCODE)]
     Deadcode(deadcode::DeadcodeArgs),
+    /// The gRPC services the `.proto` files declare and the generated-stub clients that call them,
+    /// linked by contract id; `--check` lists the orphans (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_CONTRACTS)]
+    Contracts(contracts::ContractsArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -51,6 +57,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
+        AnalysisCmd::Contracts(args) => (contracts::TOOL, contracts::call(tools, args).await),
         AnalysisCmd::Migration(cmd) => analysis_migration::call(tools, cmd).await,
     }
 }
@@ -59,6 +66,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
 pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
     match cmd {
         AnalysisCmd::Migration(cmd) => analysis_migration::gate(cmd),
+        AnalysisCmd::Contracts(args) if args.check => Some(Box::new(contracts::fail_on_finding)),
         AnalysisCmd::Deadcode(args) if args.fail_on_dead_code => Some(if args.tier.is_some() {
             Box::new(deadcode::fail_on_listed)
         } else {
@@ -70,6 +78,6 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
             Box::new(cycles::fail_on_cycle)
         }),
         AnalysisCmd::Impact(args) => args.fail_above.map(impact::fail_above),
-        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) => None,
+        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) | AnalysisCmd::Contracts(_) => None,
     }
 }

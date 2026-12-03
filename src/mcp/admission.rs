@@ -19,7 +19,14 @@ const RETRY_AFTER_MS_KEY: &str = "retry_after_ms";
 
 /// Calls that read the whole corpus or the whole import graph, admitted as [`WorkClass::Medium`].
 /// Keyed by tool name; the CLI-only analyses are answered under their command names.
-const MEDIUM_CALLS: &[&str] = &["code_grep", "code_impact", "code_cycles", "code_deadcode", "overview"];
+const MEDIUM_CALLS: &[&str] = &[
+    "code_grep",
+    "code_impact",
+    "code_cycles",
+    "code_deadcode",
+    "code_contracts",
+    "overview",
+];
 
 /// The `code_refs` relations answered from the whole import graph.
 const GRAPH_RELATIONS: &[&str] = &["importers", "cycles"];
@@ -482,7 +489,7 @@ mod tests {
             WorkClass::Control
         );
         assert_eq!(class("code_refs", serde_json::json!({"name": "f"})), WorkClass::Control);
-        for name in ["code_impact", "code_cycles", "code_deadcode", "overview"] {
+        for name in ["code_impact", "code_cycles", "code_deadcode", "code_contracts", "overview"] {
             assert_eq!(WorkClass::of(name, None), WorkClass::Medium, "{name}");
         }
         assert_eq!(WorkClass::of("index_rescan", None), WorkClass::Heavy);

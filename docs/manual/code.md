@@ -155,6 +155,20 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   requested kind in full (the index is not ready, the resolve pass is unfinished, no import resolver
   in this build, unreadable files) lists why under `incomplete`, and the gate exits 1 on it instead
   of passing.
+- `basemind code contracts` links the gRPC services of the indexed `.proto` files to the generated-stub
+  clients that call them, by canonical contract id: `grpc::pkg.Svc/Method` (`grpc::Svc/Method` for a
+  file with no `package`). A client is a Go `New<Svc>Client`, a Python `<Svc>Stub` or a TypeScript or
+  JavaScript `new <Svc>Client` in a file that then calls the method by its name (a JavaScript stub's
+  lower-cased first letter included); generated code (`*.pb.go`, `*_pb2_grpc.py`, `*_pb.ts`, ...) is
+  not a client. The call and the stub are paired by file, not by receiver, since the index holds no
+  receiver types: a method of another receiver with the same name in such a file is linked too. Java
+  and Rust stubs and message topics are not read, and neither are contracts across `extra_roots` or
+  other workspaces. The report lists the links with the evidence path and line of both sides,
+  `rpc`s no call reaches (with the files that build a stub of their service), stub clients whose
+  service no indexed `.proto` file declares (only in a file importing a `grpc` module), and calls
+  that match the methods of more than one contract, listed with every candidate and never resolved
+  to one. `--check` leaves the links out and exits 1 when anything else is listed; `--path` scopes the
+  findings to a file or directory and `--limit` caps each list (default 100).
 - `basemind code migration check [name]` counts the remaining uses of the old forms each rule of
   `.basemind/migrations/<name>.toml` names (a `call`, `import`, `identifier` or `text` pattern),
   per rule and file, with the share migrated and the progress across runs; the history is kept in

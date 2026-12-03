@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
 use crate::engine::Workspace;
+use crate::engine::types::contracts::ContractsParams;
 use crate::engine::types::deadcode::DeadcodeParams;
 use crate::engine::types::explain::ExplainParams;
 use crate::engine::types::git::{FindCommitsByPathParams, HotFilesParams, HotspotsParams};
@@ -36,6 +37,7 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_migration_check",
     "code_explain",
     "code_deadcode",
+    "code_contracts",
 ];
 
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
@@ -107,6 +109,10 @@ impl BasemindServer {
             },
             "code_explain" => match params::<ExplainParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_explain", p, Workspace::code_explain).await,
+                Err(error) => Err(error),
+            },
+            "code_contracts" => match params::<ContractsParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_contracts", p, Workspace::code_contracts).await,
                 Err(error) => Err(error),
             },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {
