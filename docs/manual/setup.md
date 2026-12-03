@@ -66,6 +66,8 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 | `basemind cache stats` | Disk footprint per component and process memory. |
 | `basemind cache gc` | Reap the caches of deleted worktrees and their groups, then remove blobs no workspace on the machine references (`--dry-run` only counts). |
 | `basemind cache clear` | Clear one component (`--component`); everything but `git-cache` needs `--yes` off a terminal. |
+| `basemind models list` | The embedding presets, reranker presets and tokenizer this build can download. |
+| `basemind models prefetch` | Download models into the model cache ahead of use (`--embedding`, `--reranker`, `--tokenizer`; no flag fetches a default configuration's). |
 | `basemind upgrade --plan` | Before a release-minor rebuild: per group and workspace, what is rebuilt, the bytes freed and needed, and a scan estimate. Writes nothing. |
 | `basemind index export <dest>` | Write the blobs of this data home to a tar that seeds another: a CI job, a container image or an air-gapped install. Carries the blob namespace of this release only; the index and vectors are not in it yet. |
 | `basemind index import <src>` | Read such a tar into this data home. A format mismatch is refused naming both versions, every blob is checked against the manifest and for an entry path outside the archive before any is placed, and `--max-bytes` bounds what is read. The first scan then finds the blobs in place. |

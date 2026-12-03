@@ -91,6 +91,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("lang_rules", Core),
     ("lead", Root),
     ("mcp", Root),
+    ("models", Retrieval),
     ("once_map", Core),
     ("path", Core),
     ("path_filter", Core),

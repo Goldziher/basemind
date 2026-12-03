@@ -93,6 +93,8 @@ pub mod memory_probe;
 #[cfg(test)]
 mod memory_probe_tests;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod models;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod once_map;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod path;
@@ -239,7 +241,6 @@ pub mod watch_health;
 pub mod wire;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod workspace_id;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub use config::Config;
 
 /// Test-only helpers exposed from the library so integration tests can mint cursors

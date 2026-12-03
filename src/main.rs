@@ -191,6 +191,10 @@ enum Cmd {
     /// the next scan rebuilds, the bytes freed and needed, and a scan estimate. Offline, read-only.
     #[command(after_long_help = basemind::cli::help::UPGRADE)]
     Upgrade(basemind::cli::upgrade::UpgradeArgs),
+    /// List the embedding, reranker and tokenizer models this build downloads, or fetch them ahead
+    /// of use into the model cache (`models list` / `models prefetch`).
+    #[command(subcommand)]
+    Models(basemind::cli::models::ModelsCmd),
     /// Manage the user-global agent-comms broker daemon (needs `--features comms`).
     #[cfg(all(feature = "comms", any(unix, windows)))]
     Comms {
@@ -532,6 +536,7 @@ fn run() -> Result<()> {
         Cmd::Cache(action) => basemind::cli::run_cache(&root, action, json),
         Cmd::Index(cmd) => basemind::cli::index::run(&cmd, json, &mut std::io::stdout().lock()),
         Cmd::Upgrade(args) => basemind::cli::upgrade::run(&args, json, &mut std::io::stdout().lock()),
+        Cmd::Models(action) => basemind::cli::models::run(action, json, &mut std::io::stdout().lock()),
         Cmd::Sessions(args) => basemind::cli::sessions::run(&root, json, &args),
         // An explicit `--root` selects the per-repo line for that (resolved) workspace; bare
         // `basemind statusline` keeps the daemon hot-workspace summary.
@@ -550,7 +555,7 @@ fn run() -> Result<()> {
 
 /// Emit a `WARN` when a global flag was supplied to a subcommand that does not
 /// consume it. `--view` affects the tool subcommands, the coordination groups and `serve`; `--json`
-/// the tool subcommands, the coordination groups, `sessions`, `scan` and `rescan`. Everything else
+/// the tool subcommands, the coordination groups, `sessions`, `scan`, `rescan` and `models`. Everything else
 /// ignores them, so warning prevents a no-op flag from looking effective.
 fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
     let consumes_json = matches!(
@@ -574,7 +579,8 @@ fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
             Cmd::Comms { .. } | Cmd::Agent { .. } | Cmd::Workspace { .. } | Cmd::Daemon { .. }
         );
     let consumes_view = consumes_json || matches!(cmd, Cmd::Serve { .. });
-    let consumes_json = consumes_json || matches!(cmd, Cmd::Sessions(_) | Cmd::Scan(_) | Cmd::Rescan(_));
+    let consumes_json =
+        consumes_json || matches!(cmd, Cmd::Sessions(_) | Cmd::Scan(_) | Cmd::Rescan(_) | Cmd::Models(_));
 
     if json && !consumes_json {
         tracing::warn!("--json has no effect on this subcommand; ignoring");

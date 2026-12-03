@@ -125,6 +125,8 @@ const fn mcp_only(tool: &'static str, mode: &'static str, reason: &'static str) 
 
 /// The reasons below are shared by several rows.
 const LIFECYCLE: &str = "process/index lifecycle, not a query an agent issues over MCP";
+const MODEL_CACHE: &str =
+    "model cache administration for an offline machine; downloads, so kept off the agent surface (ADR-0018)";
 const CACHE_ADMIN: &str = "machine-global cache administration; kept off the agent surface (ADR-0018) and run offline";
 #[cfg(all(feature = "comms", any(unix, windows)))]
 const BROKER: &str = "comms-broker daemon lifecycle; the MCP surface reaches the broker through the agent tools";
@@ -305,6 +307,8 @@ pub fn table() -> Vec<Row> {
         cli_only("upgrade", CACHE_ADMIN),
         cli_only("index export", CACHE_ADMIN),
         cli_only("index import", CACHE_ADMIN),
+        cli_only("models list", MODEL_CACHE),
+        cli_only("models prefetch", MODEL_CACHE),
         cli_only(
             "admin telemetry",
             "usage summary for a human dashboard; kept off the agent surface (ADR-0018)",

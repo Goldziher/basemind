@@ -41,6 +41,10 @@ pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
 pub const GRAMMAR_CACHE_DIR_ENV: &str = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR";
 /// Base directory of the embedding and reranker model cache.
 pub const MODEL_CACHE_DIR_ENV: &str = "BASEMIND_MODEL_CACHE_DIR";
+/// Base directory of the tokenizer cache.
+pub const TOKENIZER_CACHE_DIR_ENV: &str = "BASEMIND_TOKENIZER_CACHE_DIR";
+/// The Hugging Face client's own cache variable, which the tokenizer download reads.
+pub const HF_HUB_CACHE_ENV: &str = "HF_HUB_CACHE";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
 pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
@@ -261,7 +265,18 @@ pub fn model_hub_offline(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&
         .then_some((HF_HUB_OFFLINE_ENV, "1"))
 }
 
-/// Apply [`model_hub_offline`] to this process's environment, which the processes it starts inherit.
+/// The variable and value to set so the tokenizer is cached under `BASEMIND_TOKENIZER_CACHE_DIR`.
+/// xberg 1.5.4 takes no cache directory for the tokenizer and resolves it through the Hugging Face
+/// client, which reads `HF_HUB_CACHE`; a model has its own directory when `BASEMIND_MODEL_CACHE_DIR`
+/// is set, so only a model without one follows the tokenizer's.
+pub fn tokenizer_hub_cache(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&'static str, PathBuf)> {
+    lookup(TOKENIZER_CACHE_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(|value| (HF_HUB_CACHE_ENV, absolute(value)))
+}
+
+/// Apply [`model_hub_offline`] and [`tokenizer_hub_cache`] to this process's environment, which the
+/// processes it starts inherit.
 ///
 /// # Safety
 ///
@@ -269,6 +284,10 @@ pub fn model_hub_offline(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&
 /// the environment on another thread.
 pub unsafe fn export_model_hub_offline() {
     if let Some((name, value)) = model_hub_offline(|name| std::env::var_os(name)) {
+        // SAFETY: the caller guarantees no other thread exists yet.
+        unsafe { std::env::set_var(name, value) };
+    }
+    if let Some((name, value)) = tokenizer_hub_cache(|name| std::env::var_os(name)) {
         // SAFETY: the caller guarantees no other thread exists yet.
         unsafe { std::env::set_var(name, value) };
     }
@@ -539,6 +558,19 @@ mod tests {
         assert_eq!(
             config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))]).models.cache_dir,
             Some(absolute)
+        );
+    }
+
+    #[test]
+    fn the_tokenizer_cache_variable_names_the_hub_cache() {
+        let lookup = |value: Option<&'static str>| {
+            move |name: &str| (name == TOKENIZER_CACHE_DIR_ENV).then(|| value.map(OsString::from)).flatten()
+        };
+        assert_eq!(tokenizer_hub_cache(lookup(None)), None);
+        assert_eq!(tokenizer_hub_cache(lookup(Some(" "))), None);
+        assert_eq!(
+            tokenizer_hub_cache(lookup(Some("/srv/tokenizers"))),
+            Some((HF_HUB_CACHE_ENV, PathBuf::from("/srv/tokenizers")))
         );
     }
 

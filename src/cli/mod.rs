@@ -50,6 +50,7 @@ pub mod init_write;
 pub mod interrupt;
 pub mod manual;
 pub mod memory;
+pub mod models;
 pub mod overview;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub mod registry;
