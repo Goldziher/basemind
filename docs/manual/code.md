@@ -148,6 +148,11 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   publishes is at most `medium`, a public Python name in a module without `__all__` at most `low`,
   and a Rust `pub` item of a binary crate is judged like any other. A name spelled only in comments
   is `medium`, only in strings `low`; dispatch, decorators and attributes lower a tier and say why.
+  A finding is a lower bound on use, never proof of none: definitions are judged by name over the
+  indexed code, so a name another identifier spells counts as used. Definitions are judged for Rust,
+  Go, Python, JavaScript, TypeScript, TSX and Java only, and decorators are read for Python only;
+  `symbols_not_judged` lists the indexed languages whose definitions are not judged, and `coverage`
+  gives each language's analysed kinds and what the analysis cannot see.
   `--path` narrows to a file or directory, `--kind files|symbols|imports` to one kind, `--tier` sets
   the lowest confidence listed, and `--limit` caps each list (default 100). `--fail-on-dead-code`
   exits 1 for CI when a `high` finding is reported, or one at `--tier` when given: `low` means

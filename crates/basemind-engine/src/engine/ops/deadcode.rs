@@ -472,6 +472,7 @@ impl Workspace {
             imports: imports_out,
             omitted,
             entry_points: declared.len(),
+            symbols_not_judged: symbols_not_judged(&coverage_rows),
             coverage: coverage_rows,
             graph: coverage(&graph),
             notes,
@@ -793,6 +794,14 @@ fn language_coverage(graph: &ImportGraph, files: &[(&RelPath, &FileMeta)]) -> Ve
         .collect()
 }
 
+/// The languages of `rows` whose definitions the `symbols` pass does not judge.
+fn symbols_not_judged(rows: &[DeadcodeCoverage]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| !row.analysed.contains(&"symbols"))
+        .map(|row| row.language.clone())
+        .collect()
+}
+
 fn language_note(language: &str, resolved: bool, nothing: bool) -> Option<String> {
     if nothing {
         return Some("not analysed".to_string());
@@ -805,7 +814,8 @@ fn language_note(language: &str, resolved: bool, nothing: bool) -> Option<String
         "go" => "build tags are ignored; a capitalised name outside `package main` counts as exported",
         "python" => {
             "modules loaded by name are not seen unless a string spells their dotted path; a public module of a named \
-             package and a public module-level name are at most `low` unless `__all__` leaves it out"
+             package and a public module-level name are at most `low` unless `__all__` leaves it out; \
+             a decorator lowers the tier (decorators are read for Python only; other languages' decorators and annotations are not)"
         }
         "javascript" | "typescript" | "tsx" => {
             "dynamic `import()` is not seen; an `export` reached from a package's `main`, `exports`, `source`, `module` or \
