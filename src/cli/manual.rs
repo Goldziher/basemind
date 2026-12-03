@@ -44,6 +44,7 @@ pages!(
     "data",
     "exit-codes",
     "environment",
+    "deploy",
     "tracing",
     "profiling",
     "trace-file",

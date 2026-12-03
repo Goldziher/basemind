@@ -26,6 +26,7 @@ disagree.
 | `basemind manual data` | Where basemind keeps its data on each platform, and how to uninstall it. |
 | `basemind manual exit-codes` | What each CLI exit status means. |
 | `basemind manual environment` | The `BASEMIND_*` environment variables an operator sets. |
+| `basemind manual deploy` | Running basemind in a CI job, a container image or a long-running server: data home, comms directory, caps, sizing. |
 | `basemind manual tracing` | The `tracing` spans of a scan: names, fields, levels and how a subscriber reads latency from them. |
 | `basemind manual profiling` | Profiling a slow scan with the `profiling` build profile and `samply`. |
 | `basemind manual trace-file` | Writing a Chrome trace of a slow scan with `BASEMIND_TRACE` and reading it in Perfetto. |
