@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -113,8 +113,7 @@ fn budget_derives_from_the_footprint_with_a_floor() {
     assert_eq!(budget_for_footprint_mb(0), DEFAULT_BUDGET_BYTES);
     assert_eq!(budget_for_footprint_mb(8192), 2 << 30);
     assert_eq!(budget_for_footprint_mb(1), MIN_BUDGET_BYTES);
-    assert_eq!(weight_for(10), 10 * BYTES_PER_SOURCE_BYTE);
-    assert_eq!(weight_for(usize::MAX), usize::MAX);
+    assert_eq!(weight_for(MIN_WEIGHT_BYTES), MIN_WEIGHT_BYTES * BYTES_PER_SOURCE_BYTE);
 }
 
 #[test]
@@ -125,93 +124,38 @@ fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
     assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
 }
 
-const CEILING: u64 = 1000;
-
-/// An admission whose sampler reads `reading`, with the measured gate armed at [`CEILING`]; `0`
-/// stands for a platform that gives no reading.
-fn gated(reading: &AtomicU64) -> Admission<impl Fn() -> Option<u64> + '_> {
-    let admission = Admission::with_sampler(100, move || match reading.load(Relaxed) {
-        0 => None,
-        bytes => Some(bytes),
-    });
-    admission.set_ceiling(CEILING);
-    admission
+#[test]
+fn tiny_files_weigh_the_floor() {
+    assert_eq!(weight_for(0), MIN_WEIGHT_BYTES);
+    assert_eq!(weight_for(10), MIN_WEIGHT_BYTES);
+    assert_eq!(weight_for(usize::MAX), usize::MAX);
 }
 
 #[test]
-fn a_build_parks_while_the_footprint_is_over_the_ceiling() {
-    let reading = AtomicU64::new(CEILING + 1);
-    let admission = gated(&reading);
-    let _held = admission.acquire(10);
+fn the_floor_caps_concurrency_at_budget_over_floor() {
+    let admission = Admission::new(3 * MIN_WEIGHT_BYTES);
+    let _a = admission.acquire(weight_for(1));
+    let _b = admission.acquire(weight_for(100));
+    let _c = admission.acquire(weight_for(1));
     assert!(
-        admission.try_acquire(10).is_none(),
-        "the weight fits but the footprint is over the ceiling"
+        admission.try_acquire(weight_for(1)).is_none(),
+        "a fourth tiny file exceeds the budget"
     );
-    reading.store(CEILING, Relaxed);
-    assert!(admission.try_acquire(10).is_none(), "at the ceiling is still over it");
 }
 
 #[test]
-fn a_parked_build_is_admitted_once_the_footprint_falls() {
-    let reading = AtomicU64::new(CEILING + 1);
-    let admission = gated(&reading);
-    let _held = admission.acquire(10);
-    let (started_tx, started_rx) = mpsc::channel();
-    let (done_tx, done_rx) = mpsc::channel();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            started_tx.send(()).expect("send");
-            let _permit = admission.acquire(10);
-            done_tx.send(()).expect("send");
-        });
-        started_rx.recv_timeout(GUARD).expect("waiter started");
-        assert!(
-            done_rx.recv_timeout(RECHECK_INTERVAL * 4).is_err(),
-            "the waiter stays parked while the footprint is over the ceiling"
-        );
-        reading.store(CEILING - 1, Relaxed);
-        done_rx
-            .recv_timeout(GUARD)
-            .expect("the waiter re-samples on its own and is admitted once the footprint falls");
-    });
+fn a_file_heavier_than_the_floor_still_binds_the_budget() {
+    let admission = Admission::new(2 * MIN_WEIGHT_BYTES);
+    let _big = admission.acquire(weight_for(MIN_WEIGHT_BYTES / BYTES_PER_SOURCE_BYTE * 3 / 2));
+    assert!(admission.try_acquire(weight_for(1)).is_none());
 }
 
 #[test]
-fn a_build_is_admitted_over_the_ceiling_when_nothing_is_held() {
-    let reading = AtomicU64::new(u64::MAX);
-    let admission = gated(&reading);
-    let first = admission.acquire(10);
-    assert_eq!(first.weight(), 10, "admitted whatever the reading");
-    assert!(admission.try_acquire(10).is_none());
+fn a_budget_below_the_floor_admits_one_build_at_a_time_without_deadlock() {
+    let admission = Admission::new(MIN_WEIGHT_BYTES / 4);
+    let first = admission.acquire(weight_for(1));
+    assert_eq!(first.weight(), MIN_WEIGHT_BYTES / 4, "the floor is clamped to the budget");
+    assert!(admission.try_acquire(weight_for(1)).is_none());
     drop(first);
-    assert!(admission.try_acquire(10).is_some(), "admitted again once nothing is held");
-}
-
-#[test]
-fn without_a_footprint_reading_admission_is_weight_only() {
-    let reading = AtomicU64::new(0);
-    let admission = gated(&reading);
-    let _first = admission.acquire(60);
-    let second = admission.try_acquire(40);
-    assert!(second.is_some(), "an unavailable sampler does not gate");
-    assert!(admission.try_acquire(1).is_none(), "the weight budget still binds");
-}
-
-#[test]
-fn a_disabled_ceiling_never_samples() {
-    let polled = AtomicUsize::new(0);
-    let admission = Admission::with_sampler(100, || {
-        polled.fetch_add(1, Relaxed);
-        Some(u64::MAX)
-    });
-    let _first = admission.acquire(10);
-    assert!(admission.try_acquire(10).is_some());
-    assert_eq!(polled.load(Relaxed), 0);
-}
-
-#[test]
-fn the_ceiling_is_two_thirds_of_the_footprint_limit() {
-    assert_eq!(ceiling_for_footprint_mb(0), 0);
-    assert_eq!(ceiling_for_footprint_mb(12 * 1024), 8 << 30);
-    assert_eq!(ceiling_for_footprint_mb(u64::MAX), u64::MAX / 3 * 2);
+    assert!(admission.try_acquire(weight_for(1)).is_some());
 }

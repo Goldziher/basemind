@@ -172,7 +172,6 @@ pub(crate) fn release_worker_scratch() {
 /// The resolve pass calls this once before it fans out.
 pub fn configure_admission_budget(footprint_limit_mb: u64) {
     admission::ADMISSION.set_budget(admission::budget_for_footprint_mb(footprint_limit_mb));
-    admission::ADMISSION.set_ceiling(admission::ceiling_for_footprint_mb(footprint_limit_mb));
 }
 
 /// Resolve a single file's intra-file references via its stack graph. Returns `None` on any

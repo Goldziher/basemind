@@ -13,9 +13,8 @@
 //! - Waiters are admitted in arrival order, so a large file cannot be starved by a stream of small
 //!   ones slipping past it.
 //! - The weight is an estimate, and a small pathological file can cost far more than it weighs while
-//!   freed pages linger in each worker's heap. So a build is also held back while the *measured*
-//!   process footprint is at or over a ceiling, and re-checked on a short timeout because freed
-//!   pages drop no permit that would wake the waiter. Without a reading the gate is weight-only.
+//!   freed pages linger in each worker's heap. So every build weighs at least [`MIN_WEIGHT_BYTES`],
+//!   which caps concurrency at about the budget divided by that floor however small the files are.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -39,12 +38,10 @@ pub(super) const MAX_BUDGET_BYTES: usize = 4 << 30;
 /// leaving the rest to extraction, parsing and the index.
 const FOOTPRINT_SHARE: u64 = 4;
 
-/// Numerator and denominator of the share of the footprint ceiling above which no new build is
-/// admitted while another is held: two thirds, leaving room for what the held builds still grow.
-const CEILING_SHARE: (u64, u64) = (2, 3);
-
-/// How long a parked waiter sleeps before it samples the footprint again.
-const RECHECK_INTERVAL: Duration = Duration::from_millis(50);
+/// Least weight any build holds, so a swarm of tiny files cannot all be admitted at once: tiny
+/// files can still cost hundreds of megabytes of transient memory each. Clamped to the budget, so
+/// an oversized or floor-weight file is still admitted alone and never deadlocks.
+pub(super) const MIN_WEIGHT_BYTES: usize = 256 << 20;
 
 /// Estimated transient bytes held per source byte while a file is built and stitched. Measured
 /// large files (100-200 KB) hold 1-2 GB, about 10 KB per byte; the estimate is deliberately a little
@@ -63,15 +60,9 @@ pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
         .clamp(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
 }
 
-/// The measured-footprint ceiling, in bytes, for a footprint limit of `limit_mb` MiB; `0` (no limit
-/// known) disables the measured gate.
-pub(super) fn ceiling_for_footprint_mb(limit_mb: u64) -> u64 {
-    limit_mb.saturating_mul(1 << 20) / CEILING_SHARE.1 * CEILING_SHARE.0
-}
-
-/// Estimated admission weight of a file of `source_len` bytes.
+/// Estimated admission weight of a file of `source_len` bytes, never under [`MIN_WEIGHT_BYTES`].
 pub(super) fn weight_for(source_len: usize) -> usize {
-    source_len.saturating_mul(BYTES_PER_SOURCE_BYTE)
+    source_len.saturating_mul(BYTES_PER_SOURCE_BYTE).max(MIN_WEIGHT_BYTES)
 }
 
 #[derive(Default)]
@@ -84,30 +75,21 @@ struct State {
     serving: u64,
 }
 
-/// Reads the process footprint in bytes, `None` where the platform cannot.
-pub(super) type Sampler = fn() -> Option<u64>;
-
 /// A byte budget shared by concurrent stack-graph builds.
-pub(super) struct Admission<S = Sampler> {
+pub(super) struct Admission {
     budget: AtomicUsize,
-    /// Footprint in bytes at or over which a build waits while others are held; `0` disables it.
-    ceiling: AtomicU64,
-    sampler: S,
     state: Mutex<State>,
     freed: Condvar,
     waited_nanos: AtomicU64,
 }
 
 /// Weight held against an [`Admission`] until dropped.
-pub(super) struct Permit<'a, S = Sampler>
-where
-    S: Fn() -> Option<u64>,
-{
-    admission: &'a Admission<S>,
+pub(super) struct Permit<'a> {
+    admission: &'a Admission,
     weight: usize,
 }
 
-impl<S: Fn() -> Option<u64>> Permit<'_, S> {
+impl Permit<'_> {
     /// The weight this permit holds, after clamping to the budget.
     #[cfg(test)]
     pub(super) fn weight(&self) -> usize {
@@ -115,7 +97,7 @@ impl<S: Fn() -> Option<u64>> Permit<'_, S> {
     }
 }
 
-impl<S: Fn() -> Option<u64>> Drop for Permit<'_, S> {
+impl Drop for Permit<'_> {
     fn drop(&mut self) {
         let mut state = self.admission.lock();
         state.used = state.used.saturating_sub(self.weight);
@@ -125,20 +107,10 @@ impl<S: Fn() -> Option<u64>> Drop for Permit<'_, S> {
 }
 
 impl Admission {
-    /// An admission sampling the process footprint through [`crate::sysres::phys_footprint`], with
-    /// the measured gate off until [`Admission::set_ceiling`] arms it.
+    /// An admission holding at most `budget` bytes of weight at once.
     pub(super) const fn new(budget: usize) -> Self {
-        Self::with_sampler(budget, crate::sysres::phys_footprint as Sampler)
-    }
-}
-
-impl<S: Fn() -> Option<u64>> Admission<S> {
-    /// An admission reading the footprint through `sampler`, so tests can drive it.
-    pub(super) const fn with_sampler(budget: usize, sampler: S) -> Self {
         Self {
             budget: AtomicUsize::new(budget),
-            ceiling: AtomicU64::new(0),
-            sampler,
             state: Mutex::new(State {
                 used: 0,
                 next_ticket: 0,
@@ -152,12 +124,6 @@ impl<S: Fn() -> Option<u64>> Admission<S> {
     /// Replace the budget. Permits already held keep their weight.
     pub(super) fn set_budget(&self, budget: usize) {
         self.budget.store(budget.max(1), Relaxed);
-        self.freed.notify_all();
-    }
-
-    /// Set the footprint ceiling in bytes (`0` turns the measured gate off).
-    pub(super) fn set_ceiling(&self, ceiling_bytes: u64) {
-        self.ceiling.store(ceiling_bytes, Relaxed);
         self.freed.notify_all();
     }
 
@@ -179,21 +145,14 @@ impl<S: Fn() -> Option<u64>> Admission<S> {
         weight.clamp(1, self.budget().max(1))
     }
 
-    /// Whether the measured footprint is under the ceiling; true when the gate is off or the
-    /// platform gives no reading.
-    fn under_ceiling(&self) -> bool {
-        let ceiling = self.ceiling.load(Relaxed);
-        ceiling == 0 || (self.sampler)().is_none_or(|footprint| footprint < ceiling)
-    }
-
     /// Whether `weight` may be admitted beside what is held: always when nothing is held, else when
-    /// it fits the budget and the measured footprint is under the ceiling.
+    /// it fits the budget.
     fn fits(&self, state: &State, weight: usize) -> bool {
-        state.used == 0 || (state.used.saturating_add(weight) <= self.budget() && self.under_ceiling())
+        state.used == 0 || state.used.saturating_add(weight) <= self.budget()
     }
 
     /// Block until `weight` fits, in arrival order, and hold it until the permit drops.
-    pub(super) fn acquire(&self, weight: usize) -> Permit<'_, S> {
+    pub(super) fn acquire(&self, weight: usize) -> Permit<'_> {
         let weight = self.clamp(weight);
         let mut state = self.lock();
         let ticket = state.next_ticket;
@@ -201,11 +160,7 @@ impl<S: Fn() -> Option<u64>> Admission<S> {
         let mut parked_since: Option<Instant> = None;
         while state.serving != ticket || !self.fits(&state, weight) {
             parked_since.get_or_insert_with(Instant::now);
-            state = self
-                .freed
-                .wait_timeout(state, RECHECK_INTERVAL)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
         state.used += weight;
         state.serving += 1;
@@ -223,7 +178,7 @@ impl<S: Fn() -> Option<u64>> Admission<S> {
 
     /// Take `weight` now if it fits and nobody is queued; never blocks.
     #[cfg(test)]
-    pub(super) fn try_acquire(&self, weight: usize) -> Option<Permit<'_, S>> {
+    pub(super) fn try_acquire(&self, weight: usize) -> Option<Permit<'_>> {
         let weight = self.clamp(weight);
         let mut state = self.lock();
         if state.serving != state.next_ticket || !self.fits(&state, weight) {
