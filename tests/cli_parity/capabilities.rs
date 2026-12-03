@@ -264,6 +264,10 @@ pub fn table() -> Vec<Row> {
             "a range-wide symbol diff with no verb tool; the MCP argument has to fit the ADR-0022 byte ceiling first (ADR-0047)",
         ),
         cli_only(
+            "git cochange",
+            "file-level temporal coupling with no verb tool until an eval kind promotes it (ADR-0047)",
+        ),
+        cli_only(
             "git by-path",
             "arbitrary path-regex commit log; `git_log` covers a file or directory `path`",
         ),

@@ -88,6 +88,14 @@ keep older author dates is passed over, not taken for the window's start. Each r
 as a whole percentage, and the `bus_factor`, the fewest authors whose commits together make up 80% of
 them (1 for a file with one author, 3 for an even three-way split). Shares count commits, not changed
 lines.
+`basemind git cochange <path>` lists the files that changed in the same commits as one file, over
+the same window (`--since`, default `90d`): `support` is the commits touching both, `confidence`
+that over the commits touching `<path>`, `lift` how far above chance the two change together, and
+`last_seen` the newest shared commit. Commits touching more than `--max-files` files (default 50)
+are skipped, files with the `generated` or `vendored` role are left out unless named with
+`--include-role`, and `--min-support` (default 2) and `--limit` (default 20) bound the rows. The
+answer reports `commits_considered` and the window. It measures change together, not dependency:
+two files can change together with no import between them.
 `basemind git symbol-diff <base> [--to <rev>]` lists the symbols that differ between two revisions
 (`--to` defaults to `HEAD`; `--path` narrows it; `--max-tokens` bounds the list and sets `truncated`).
 Each change is `added`, `removed`, `renamed` (the same text under a new name, with `old_name`),
@@ -98,4 +106,4 @@ tree or another checked-out branch does not change the answer. Symbols are paire
 name, kind and signature; a symbol moved to another file reads as removed and added, and a nested
 symbol is not told apart from a same-named one in another container. The Rust library exposes it as
 `Workspace::symbol_diff`, and `Workspace::outline_at(rev, path)` returns a file's outline at a
-revision. None of the four has an MCP tool.
+revision. None of the five has an MCP tool.

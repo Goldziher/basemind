@@ -437,6 +437,24 @@ Example:
 
 Next: `basemind code read <path> --symbol <name>` on a changed symbol.";
 
+/// `basemind git cochange`.
+pub const GIT_COCHANGE: &str = "\
+When to use: you want the files that usually change together with one file, such as a schema and
+its migration or a handler and its fixture.
+
+Returns: per file, `support` (commits touching both), `confidence` (support over the commits touching
+<path>), `lift` (above 1: together more often than chance) and `last_seen`, within the `--since`
+window (default `90d`). Commits touching more than `--max-files` files (default 50) are skipped;
+`generated` and `vendored` files are left out unless named with `--include-role`.
+
+This is co-change, not dependency: two files can change together with no import between them, and
+an import need not change together. Use `basemind code impact` for the import graph.
+
+Example:
+  basemind git cochange src/schema.sql --since 1y --min-support 3
+
+Next: `basemind git touching <path>` for the file's commit history.";
+
 /// `basemind git by-path`.
 pub const GIT_BY_PATH: &str = "\
 When to use: you want the commits that touched any path matching a pattern.

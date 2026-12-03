@@ -2,6 +2,7 @@
 //! struct's field docs are its tool's schema descriptions (ADR-0018), so they move byte for byte.
 
 pub mod change;
+pub mod cochange;
 pub mod code;
 pub mod deadcode;
 pub mod explain;
