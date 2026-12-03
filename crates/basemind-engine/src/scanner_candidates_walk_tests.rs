@@ -106,6 +106,18 @@ fn write_stamped(file: &Path, contents: &str, stamp: SystemTime) {
         .expect("stamp mtime");
 }
 
+/// The files [`read_working_tree`] was asked to open under `root`, relative to it. `OPENED` is
+/// process-wide, so callers compare snapshots taken for their own temporary root.
+fn opened_under(root: &Path) -> Vec<String> {
+    crate::scanner_file::OPENED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .filter_map(|path| path.strip_prefix(root).ok())
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        .collect()
+}
+
 /// An untouched tree is reported unchanged on the second pass without re-extracting anything.
 #[test]
 fn an_unchanged_tree_is_skipped_on_rescan() {
@@ -115,9 +127,15 @@ fn an_unchanged_tree_is_skipped_on_rescan() {
     write_stamped(&dir.path().join("a.rs"), "pub fn a() -> u32 { 1 }\n", settled_stamp());
     let mut store = Store::open(dir.path(), VIEW_WORKING).expect("open");
     rescan(dir.path(), &mut store);
+    let opened_before = opened_under(dir.path());
     let report = rescan(dir.path(), &mut store);
     assert_eq!(report.stats.updated, 0);
     assert_eq!(report.stats.skipped_unchanged, 1);
+    assert_eq!(
+        opened_under(dir.path()),
+        opened_before,
+        "the unchanged rescan must not open a.rs"
+    );
 }
 
 /// The rescan shortcut is a stat comparison: a same-size rewrite whose mtime is put back to the

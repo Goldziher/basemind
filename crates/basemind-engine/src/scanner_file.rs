@@ -691,7 +691,10 @@ pub(crate) fn read_working_tree(
             not_followed
         }));
     }
-    if !follow_symlinks && !rel.starts_with('/') && !scanner_read::is_inside_root(root, &abs) {
+    if !follow_symlinks
+        && !rel.starts_with('/')
+        && !(scanner_read::is_inside_root(root, &abs) && scanner_read::handle_is_inside_root(root, &file))
+    {
         return Err(not_regular("resolves outside the workspace root"));
     }
     if metadata.len() > max_file_bytes {
