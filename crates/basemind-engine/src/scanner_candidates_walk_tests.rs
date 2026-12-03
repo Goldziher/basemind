@@ -106,7 +106,7 @@ fn write_stamped(file: &Path, contents: &str, stamp: SystemTime) {
         .expect("stamp mtime");
 }
 
-/// The files [`read_working_tree`] was asked to open under `root`, relative to it. `OPENED` is
+/// The files `read_working_tree` was asked to open under `root`, relative to it. `OPENED` is
 /// process-wide, so callers compare snapshots taken for their own temporary root.
 fn opened_under(root: &Path) -> Vec<String> {
     crate::scanner_file::OPENED
