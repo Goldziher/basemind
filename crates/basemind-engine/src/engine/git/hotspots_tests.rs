@@ -338,3 +338,68 @@ fn hotspots_count_the_history_an_unshallowed_clone_gained() {
         assert_eq!(window_commits(), 3, "indexed: {indexed}");
     }
 }
+
+fn shares(counts: &[(&str, u32)]) -> Ownership {
+    ownership(&counts.iter().map(|(author, n)| (author.to_string(), *n)).collect())
+}
+
+#[test]
+fn a_file_with_one_author_has_a_bus_factor_of_one() {
+    assert_eq!(
+        shares(&[("a@x", 7)]),
+        Ownership {
+            top_author: "a@x".to_string(),
+            top_share: 100,
+            bus_factor: 1
+        }
+    );
+}
+
+#[test]
+fn an_even_three_way_split_has_a_bus_factor_of_three() {
+    let owners = shares(&[("c@x", 4), ("a@x", 4), ("b@x", 4)]);
+    assert_eq!(
+        owners,
+        Ownership {
+            top_author: "a@x".to_string(),
+            top_share: 33,
+            bus_factor: 3
+        },
+        "a tie names the alphabetically first author"
+    );
+}
+
+#[test]
+fn authors_are_counted_until_their_commits_reach_eighty_percent() {
+    // 6 of 10 is short of 80%; adding the second author reaches 90%.
+    let owners = shares(&[("a@x", 6), ("b@x", 3), ("c@x", 1)]);
+    assert_eq!((owners.top_share, owners.bus_factor), (60, 2));
+    // A dominant author alone covers it.
+    assert_eq!(shares(&[("a@x", 9), ("b@x", 1)]).bus_factor, 1);
+}
+
+#[test]
+fn the_window_counts_each_authors_commits_per_path() {
+    let day = SECS_PER_DAY;
+    let history = [
+        commit(100 * day, "A@x", &["a.rs"]),
+        commit(99 * day, "a@x", &["a.rs"]),
+        commit(98 * day, "b@x", &["a.rs", "b.rs"]),
+    ];
+    let window = collect_window(
+        |skip, take| history.iter().skip(skip).take(take).cloned().collect(),
+        committed_when_authored,
+        100 * day,
+        7 * day,
+        100,
+    );
+    let (_, authors) = &window.per_path[&RelPath::from("a.rs")];
+    assert_eq!(shares_of(authors), [("a@x".to_string(), 2), ("b@x".to_string(), 1)]);
+    assert_eq!(ownership(authors).top_share, 67);
+}
+
+fn shares_of(authors: &AHashMap<String, u32>) -> Vec<(String, u32)> {
+    let mut all: Vec<(String, u32)> = authors.iter().map(|(author, n)| (author.clone(), *n)).collect();
+    all.sort();
+    all
+}

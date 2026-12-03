@@ -68,7 +68,11 @@ window (`--since`, default `90d`), lines, symbols, the longest function and impo
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
 numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
 HEAD's commit time and counts the commits authored in it; a rebased or merged branch whose commits
-keep older author dates is passed over, not taken for the window's start.
+keep older author dates is passed over, not taken for the window's start. Each row also carries
+`ownership`: the `top_author` (lowercased email), their `top_share` of the file's commits in the window
+as a whole percentage, and the `bus_factor`, the fewest authors whose commits together make up 80% of
+them (1 for a file with one author, 3 for an even three-way split). Shares count commits, not changed
+lines.
 `basemind git symbol-diff <base> [--to <rev>]` lists the symbols that differ between two revisions
 (`--to` defaults to `HEAD`; `--path` narrows it; `--max-tokens` bounds the list and sets `truncated`).
 Each change is `added`, `removed`, `renamed` (the same text under a new name, with `old_name`),
