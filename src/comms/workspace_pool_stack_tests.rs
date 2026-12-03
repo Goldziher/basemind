@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{DEFAULT_HOT_CAP, WorkspacePool, hosted_stack, no_history, settled, workspace_with_sources};
+use super::{
+    DEFAULT_HOT_CAP, WorkspacePool, hosted_stack, no_history, settled, warm_read_stack_cap, workspace_with_sources,
+};
 
 /// A sweep that runs the moment a stack is handed out must find it pinned. When the pin was a
 /// second step, a trim or idle sweep in between dropped the stack under the session, which then
@@ -245,4 +247,26 @@ async fn the_idle_sweep_uses_the_read_stack_ttl_the_pool_was_configured_with() {
         drop(hosted_stack(&pool, workspace.path()).await);
         assert_eq!(pool.evict_read_stacks_past_idle_ttl(), dropped, "ttl {ttl:?}");
     }
+}
+
+/// Shedding a warm read stack over the cap hands its freed pages back to the OS: the stack is the
+/// O(corpus) half of a hot workspace, and an idle daemon must not keep it resident.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shedding_a_read_stack_over_the_cap_releases_memory() {
+    crate::store::init_isolated_cache();
+    let workspaces = warm_read_stack_cap() + 1;
+    let pool = Arc::new(WorkspacePool::new(workspaces.max(DEFAULT_HOT_CAP)));
+    let roots: Vec<tempfile::TempDir> = (0..workspaces).map(|_| workspace_with_sources()).collect();
+
+    for root in &roots[..workspaces - 1] {
+        drop(hosted_stack(&pool, root.path()).await);
+    }
+    let before = crate::allocator::releases();
+    drop(hosted_stack(&pool, roots[workspaces - 1].path()).await);
+
+    assert!(
+        crate::allocator::releases() > before,
+        "the over-cap shed released memory"
+    );
+    assert_eq!(pool.warm_read_stacks(), workspaces - 1, "the cap holds");
 }

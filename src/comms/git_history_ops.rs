@@ -159,7 +159,11 @@ impl Broker {
         // Closing a database joins its fjall workers: off the reactor, and before the open lock is
         // released, so a reopen of a closed directory never meets its lock still held.
         if !shed.is_empty() {
-            let _closed = tokio::task::spawn_blocking(crate::spans::carry(move || drop(shed))).await;
+            let _closed = tokio::task::spawn_blocking(crate::spans::carry(move || {
+                drop(shed);
+                crate::allocator::release_unused_memory();
+            }))
+            .await;
         }
         Ok(entry)
     }
@@ -276,6 +280,21 @@ fn shed_over_cap(map: &mut ahash::AHashMap<std::path::PathBuf, Arc<HistoryEntry>
         shed.extend(map.remove(&victim));
     }
     shed
+}
+
+/// Remove every entry nobody holds that has sat unrequested for at least `ttl`, returning them for
+/// the caller to drop outside the lock. An entry in use is kept for the same reason as in
+/// [`shed_over_cap`].
+pub(crate) fn shed_idle(
+    map: &mut ahash::AHashMap<std::path::PathBuf, Arc<HistoryEntry>>,
+    ttl: Duration,
+) -> Vec<Arc<HistoryEntry>> {
+    let idle: Vec<std::path::PathBuf> = map
+        .iter()
+        .filter(|(_, entry)| entry.idle_for() >= ttl && !entry.in_use())
+        .map(|(dir, _)| dir.clone())
+        .collect();
+    idle.iter().filter_map(|dir| map.remove(dir)).collect()
 }
 
 /// What an index that was never built answers to an op other than a sync: no indexed HEAD, and a

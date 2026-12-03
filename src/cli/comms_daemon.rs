@@ -260,7 +260,6 @@ pub fn run() -> Result<()> {
                 let evicted = broker_for_prune.evict_idle_workspaces(WORKSPACE_HOT_TTL);
                 if evicted > 0 {
                     tracing::info!(evicted, "daemon: shed idle hot workspaces from RAM");
-                    crate::allocator::release_unused_memory();
                 }
                 prune_missing_registry_rows(&broker_for_prune).await;
             }

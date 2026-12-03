@@ -616,16 +616,29 @@ impl Broker {
     }
 
     /// Shed hot workspaces idle past `ttl` from RAM (their on-disk cache survives). Returns the
-    /// count evicted. The daemon's periodic sweep calls this so cold indexes free memory. A
-    /// git-history handle still in use (a hosted workspace shares it, or an op is running on it) is
-    /// kept: dropping it from the map would leave its fjall lock held, and the next open of the
-    /// database would fail on it.
+    /// count of workspaces evicted. The daemon's periodic sweep calls this so cold indexes free
+    /// memory. A git-history handle still in use (a hosted workspace shares it, or an op is running
+    /// on it) is kept: dropping it from the map would leave its fjall lock held, and the next open of
+    /// the database would fail on it.
+    ///
+    /// Whatever it sheds, workspace or git-history handle (each holds a block cache and memtables), is
+    /// dropped outside the map's lock and followed by an allocator release, so an idle daemon does not
+    /// keep the shed memory resident.
     pub fn evict_idle_workspaces(&self, ttl: Duration) -> usize {
-        self.git_history
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|_, entry| entry.idle_for() < ttl || entry.in_use());
-        self.workspaces.evict_idle(ttl)
+        let shed_histories = {
+            let mut histories = self
+                .git_history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            crate::comms::git_history_ops::shed_idle(&mut histories, ttl)
+        };
+        let released_histories = shed_histories.len();
+        drop(shed_histories);
+        let evicted = self.workspaces.evict_idle(ttl);
+        if evicted > 0 || released_histories > 0 {
+            crate::allocator::release_unused_memory();
+        }
+        evicted
     }
 
     /// Shed hosted READ STACKS idle past `ttl` while keeping their hot store entries, returning the
