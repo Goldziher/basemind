@@ -100,6 +100,7 @@ pub mod store_gc_live;
 pub mod store_gc_namespaces;
 pub mod store_gc_protect;
 pub mod store_gc_workspace;
+pub mod store_gc_workspace_cap;
 pub mod store_group_live;
 pub mod store_group_sweep;
 pub mod store_hash_refs;

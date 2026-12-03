@@ -28,6 +28,7 @@ use crate::store::{WORKSPACE_MARKER_FILE, acquire_lock, read_workspace_marker};
 use crate::store_gc::{GcError, GcReport, dir_size, gc_global_blobs_in, read_dir};
 use crate::store_gc_namespaces::Holds;
 use crate::store_gc_protect::{ProtectedWorkspace, ProtectionReason, cache_grace};
+use crate::store_gc_workspace_cap::{WorkspaceCaps, is_over_cap};
 
 /// Environment variable holding the cache byte budget in MiB. Unset ⇒ the user settings'
 /// `[cache] budget_mb` ([`crate::config::user_settings`]), else the disk-aware default
@@ -298,6 +299,8 @@ pub struct EvictReport {
     pub blob_bytes_freed: u64,
     /// Hot workspaces evicted after cold candidates could not satisfy the budget.
     pub hot_evicted: usize,
+    /// Workspaces evicted that were over one of their own byte caps ([`WorkspaceCaps`]).
+    pub over_cap_evicted: usize,
     /// Workspaces skipped because another process held their lock.
     pub locked_skipped: usize,
     /// Workspaces left alone because they are locked, most recently used, or freshly built. Only
@@ -314,11 +317,14 @@ pub struct EvictionRules<'a> {
     /// What live basemind processes read. While one of a release up to 0.33, or one whose
     /// namespace cannot be told, runs, no per-view index is removed ahead of the workspaces.
     pub(crate) holds: &'a Holds,
+    /// Workspaces over one of these are evicted before every workspace within its own.
+    pub(crate) caps: WorkspaceCaps,
 }
 
 struct EvictionCandidate {
     activity: SystemTime,
     hot: bool,
+    over_cap: bool,
     has_views: bool,
     protected: Option<ProtectionReason>,
     dir: PathBuf,
@@ -499,6 +505,7 @@ pub fn enforce_cache_budget(data: &DataRoot, budget: CacheBudget) -> Result<Evic
             hot_floor: BUDGET_EVICTION_HOT_FLOOR,
             grace: cache_grace(),
             holds: &Holds::under(data),
+            caps: WorkspaceCaps::current(),
         },
     )
 }
@@ -523,6 +530,7 @@ pub(crate) fn enforce_cache_budget_in(
             hot_floor,
             grace,
             holds: &Holds::default(),
+            caps: WorkspaceCaps::NONE,
         },
     )
 }
@@ -578,7 +586,7 @@ pub(crate) fn enforce_cache_budget_at(
         report.total_bytes_after = cache_footprint(workspaces_dir, blobs_root, schema, &newer)?;
     }
 
-    for candidate in eviction_candidates(workspaces_dir, &newer, rules.hot_floor, rules.grace)? {
+    for candidate in eviction_candidates(workspaces_dir, &newer, rules)? {
         if report.total_bytes_after <= budget_bytes {
             break;
         }
@@ -619,6 +627,7 @@ pub(crate) fn enforce_cache_budget_at(
             report.evicted += 1;
             report.bytes_freed += size;
             report.hot_evicted += usize::from(candidate.hot);
+            report.over_cap_evicted += usize::from(candidate.over_cap);
         }
         tracing::info!(
             workspace = %candidate.dir.display(),
@@ -658,8 +667,7 @@ fn protected_entry(dir: &Path, reason: ProtectionReason) -> ProtectedWorkspace {
 fn eviction_candidates(
     workspaces_dir: &Path,
     newer: &[PathBuf],
-    hot_floor: Duration,
-    grace: Duration,
+    rules: &EvictionRules<'_>,
 ) -> Result<Vec<EvictionCandidate>, GcError> {
     let mut candidates = Vec::new();
     let now = SystemTime::now();
@@ -681,11 +689,12 @@ fn eviction_candidates(
         let protected = if newer.contains(&dir) {
             Some(ProtectionReason::NewerVersion)
         } else {
-            (has_views && idle < grace).then_some(ProtectionReason::RecentlyBuilt)
+            (has_views && idle < rules.grace).then_some(ProtectionReason::RecentlyBuilt)
         };
         candidates.push(EvictionCandidate {
             activity,
-            hot: idle < hot_floor,
+            hot: idle < rules.hot_floor,
+            over_cap: is_over_cap(&dir, rules.caps),
             has_views,
             protected,
             dir,
@@ -695,8 +704,8 @@ fn eviction_candidates(
     Ok(candidates)
 }
 
-/// Protect the most recently used workspace and order `candidates` for eviction, cold before hot,
-/// least recently used first. A tie on last activity is broken by the workspace path, so the
+/// Protect the most recently used workspace and order `candidates` for eviction: those over a
+/// workspace cap first, then cold before hot, least recently used first. A tie on last activity is broken by the workspace path, so the
 /// outcome does not depend on the order the filesystem listed the workspaces in: the greatest path
 /// counts as the most recently used and is evicted last.
 fn rank_candidates(candidates: &mut [EvictionCandidate], newer: &[PathBuf]) {
@@ -712,7 +721,9 @@ fn rank_candidates(candidates: &mut [EvictionCandidate], newer: &[PathBuf]) {
             candidate.protected = Some(ProtectionReason::MostRecentlyUsed);
         }
     }
-    candidates.sort_by(|a, b| (a.hot, a.activity, &a.dir).cmp(&(b.hot, b.activity, &b.dir)));
+    candidates.sort_by(|a, b| {
+        (!a.over_cap, a.hot, a.activity, &a.dir).cmp(&(!b.over_cap, b.hot, b.activity, &b.dir))
+    });
 }
 
 /// What became of a workspace picked for eviction.
@@ -951,3 +962,7 @@ mod group_tests;
 #[cfg(test)]
 #[path = "store_gc_protect_tests.rs"]
 mod protect_tests;
+
+#[cfg(test)]
+#[path = "store_gc_cap_tests.rs"]
+mod cap_tests;

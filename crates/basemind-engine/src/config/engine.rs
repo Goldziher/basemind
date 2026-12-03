@@ -135,6 +135,13 @@ pub struct GcPolicy {
     pub blob_grace: Duration,
     /// An older basemind's blob namespace written this recently is kept (`BASEMIND_PRUNE_AFTER_DAYS`).
     pub superseded_hold: Duration,
+    /// Cap on one workspace's index (its views and its repository group's code index); a workspace
+    /// over it is evicted before any within its own cap. `None` sets none
+    /// (`BASEMIND_WORKSPACE_MAX_INDEX_MB`; an operator setting, never read from a repository).
+    pub workspace_max_index_bytes: Option<u64>,
+    /// Cap on one workspace's vector stores, with the same ordering effect
+    /// (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`).
+    pub workspace_max_vector_bytes: Option<u64>,
 }
 
 impl Default for GcPolicy {
@@ -144,6 +151,8 @@ impl Default for GcPolicy {
             grace: crate::store_gc_protect::cache_grace_from(None),
             blob_grace: crate::store_gc::grace_from(None),
             superseded_hold: crate::store_gc_namespaces::prune_hold_from(None),
+            workspace_max_index_bytes: None,
+            workspace_max_vector_bytes: None,
         }
     }
 }
