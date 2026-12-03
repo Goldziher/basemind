@@ -291,8 +291,8 @@ impl Repo {
     pub fn open_bare(path: &Path) -> Result<Self, GitError> {
         let trust = gix::sec::Trust::from_path_ownership(path).unwrap_or(gix::sec::Trust::Reduced);
         let options = bounded_open_options(&[])(gix::open::Options::default_for_level(trust), trust);
-        let inner = gix::ThreadSafeRepository::open_opts(path, options)
-            .map_err(|_| GitError::NotARepo(path.to_path_buf()))?;
+        let inner =
+            gix::ThreadSafeRepository::open_opts(path, options).map_err(|_| GitError::NotARepo(path.to_path_buf()))?;
         if inner.work_dir().is_some() {
             return Err(GitError::Other(format!(
                 "{} is not a bare repository; use Repo::discover",
