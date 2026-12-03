@@ -48,6 +48,52 @@ fn occurrence_of(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) ->
     if nested { index | NESTED_OCCURRENCE } else { index }
 }
 
+/// A definition's identity beyond its position: its signature, whitespace runs collapsed, and its
+/// position among the same-named definitions of that nesting with that signature. `git_log` follows
+/// a symbol through history by it, so a definition inserted, removed or reordered among same-named
+/// ones with other signatures (overloads, same-named methods of other types) does not change which
+/// one is followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureKey {
+    pub signature: String,
+    pub position: usize,
+}
+
+/// `symbol`'s signature with whitespace runs collapsed; empty when it has none.
+fn signature_text(symbol: &Symbol) -> String {
+    symbol
+        .signature
+        .as_deref()
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}
+
+/// The [`SignatureKey`] of `picked` among `candidates`, the same-named definitions of `symbols`.
+pub(crate) fn signature_key(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) -> SignatureKey {
+    let nested = is_nested(symbols, picked);
+    let signature = signature_text(picked);
+    let position = candidates
+        .iter()
+        .filter(|c| is_nested(symbols, c) == nested && signature_text(c) == signature)
+        .position(|c| std::ptr::eq(*c, picked))
+        .unwrap_or(0);
+    SignatureKey { signature, position }
+}
+
+/// The definition `key` names among the same-named definitions of `symbols` that nest as
+/// `occurrence` does; `None` when no definition has that signature.
+pub(crate) fn nth_with_signature<'a>(
+    symbols: &'a [Symbol],
+    same_name: impl Iterator<Item = &'a Symbol>,
+    occurrence: usize,
+    key: &SignatureKey,
+) -> Option<&'a Symbol> {
+    let nested = occurrence & NESTED_OCCURRENCE != 0;
+    same_name
+        .filter(|s| is_nested(symbols, s) == nested && signature_text(s) == key.signature)
+        .nth(key.position)
+}
+
 /// The definition `occurrence` names among the same-named definitions of `symbols`.
 pub(crate) fn nth_occurrence<'a>(
     symbols: &'a [Symbol],
