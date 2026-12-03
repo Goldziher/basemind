@@ -232,7 +232,7 @@ fn a_path_narrows_the_diff_and_a_small_budget_truncates_it() {
         .expect("symbol_diff");
     assert!(cut.truncated);
     assert_eq!(cut.truncated_reason, Some("max_tokens"));
-    assert_eq!(cut.changes.len(), 1, "the first change is always returned");
+    assert!(cut.changes.is_empty(), "a change over the budget is dropped, the first included");
 }
 
 #[test]
@@ -260,4 +260,23 @@ fn outline_at_reads_the_revision_and_reports_an_absent_path() {
     assert!(!names("HEAD~1").contains(&"new_name".to_string()));
     assert!(names("HEAD").contains(&"new_name".to_string()));
     assert!(ws.outline_at("HEAD", &RelPath::from("src/missing.rs")).unwrap().is_none());
+}
+
+#[test]
+fn an_annotated_tag_names_its_commit_as_a_base_or_target() {
+    let (repo, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    init(repo.path());
+    write(repo.path(), "src/lib.rs", BEFORE);
+    commit(repo.path(), "before");
+    git(repo.path(), &["tag", "-a", "v1", "-m", "v1"]);
+    write(repo.path(), "src/lib.rs", AFTER);
+    commit(repo.path(), "after");
+    git(repo.path(), &["tag", "-a", "v2", "-m", "v2"]);
+    let ws = workspace(repo.path(), cache.path());
+
+    let by_tag = diff(&ws, "v1", "v2");
+
+    assert!(by_tag.notes.is_empty(), "{:?}", by_tag.notes);
+    assert_eq!(named(&by_tag), named(&diff(&ws, "HEAD~1", "HEAD")));
+    assert!(!by_tag.changes.is_empty());
 }

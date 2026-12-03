@@ -118,7 +118,7 @@ fn run_symbol_diff(ws: &Workspace, p: SymbolDiffParams) -> Result<SymbolDiffResp
         response.unchanged += unchanged;
         for change in changes {
             spent += serde_json::to_string(&change).map_or(0, |text| text.len() / BYTES_PER_TOKEN + 1);
-            if spent > budget && !response.changes.is_empty() {
+            if spent > budget {
                 response.truncated = true;
                 response.truncated_reason = Some("max_tokens");
                 return Ok(response);
