@@ -48,6 +48,8 @@ pub mod disk_space;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod drift;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod embed_observer;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod embed_progress;
 #[cfg(feature = "intelligence")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
@@ -70,6 +72,7 @@ pub mod git_history;
 pub mod hashing;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod index;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod index_archive;
 /// Code-intelligence tier: scope/import-resolved navigation. Gated per-language on the
 /// engine that backs it (`code-intel-js` = oxc). See `src/extract/locals.rs` for the
