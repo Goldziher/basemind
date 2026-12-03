@@ -932,6 +932,7 @@ dependencies = [
  "serde_json",
  "streaming-iterator",
  "strsim",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

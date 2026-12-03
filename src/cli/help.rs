@@ -303,6 +303,35 @@ Example:
 
 Next: `basemind scan` in each workspace once the new binary is installed.";
 
+/// `basemind index export`.
+pub const INDEX_EXPORT: &str = "\
+When to use: you seed a CI job, a container image or an air-gapped install with the blobs an
+expensive first scan produced.
+
+Returns: how many blobs the archive holds and their bytes. The archive is a tar with a manifest
+that stamps the format versions and lists each blob with its size and digest. It carries the blobs
+of this release's namespace only; the index and vectors are not part of it yet. An existing file at
+the destination is replaced whole.
+
+Example:
+  basemind index export seed.tar
+
+Next: `basemind index import seed.tar` in the data home to seed.";
+
+/// `basemind index import`.
+pub const INDEX_IMPORT: &str = "\
+When to use: you seed an empty data home with the archive of `basemind index export`.
+
+Returns: how many blobs were placed and how many the data home already held. The archive is
+untrusted input: a format mismatch is refused naming both versions, an entry path outside the
+archive, a blob whose content differs from the manifest or that is no blob of this release, and an
+archive over `--max-bytes` are refused. Nothing is placed until every blob has passed.
+
+Example:
+  basemind index import seed.tar
+
+Next: `basemind scan` to index the repository; its blobs are already in place.";
+
 /// `basemind admin repo`.
 pub const ADMIN_REPO: &str = "\
 When to use: you need the index health together with the branch and HEAD.

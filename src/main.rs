@@ -178,6 +178,10 @@ enum Cmd {
     /// the daemon.
     #[command(subcommand)]
     Cache(basemind::cli::admin::CacheCmd),
+    /// Carry the blob store to another data home: `export` writes an archive, `import` reads one. Runs
+    /// in this process, offline.
+    #[command(subcommand)]
+    Index(basemind::cli::index::IndexCmd),
     /// Before a release-minor rebuild: `--plan` prints, per repository group and workspace, what
     /// the next scan rebuilds, the bytes freed and needed, and a scan estimate. Offline, read-only.
     #[command(after_long_help = basemind::cli::help::UPGRADE)]
@@ -519,6 +523,7 @@ fn run() -> Result<()> {
         },
         Cmd::Serve { lead, agents_policy } => cmd_serve(&root, &view, lead, agents_policy.as_deref()),
         Cmd::Cache(action) => basemind::cli::run_cache(&root, action, json),
+        Cmd::Index(cmd) => basemind::cli::index::run(&cmd, json, &mut std::io::stdout().lock()),
         Cmd::Upgrade(args) => basemind::cli::upgrade::run(&args, json, &mut std::io::stdout().lock()),
         Cmd::Sessions(args) => basemind::cli::sessions::run(&root, json, &args),
         // An explicit `--root` selects the per-repo line for that (resolved) workspace; bare
@@ -550,6 +555,7 @@ fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
             | Cmd::Admin(_)
             | Cmd::Cache(_)
             | Cmd::Upgrade(_)
+            | Cmd::Index(_)
             | Cmd::Status
             | Cmd::Overview(_)
             | Cmd::Doctor

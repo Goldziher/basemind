@@ -81,6 +81,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("git_history", Core),
     ("hashing", Core),
     ("index", Core),
+    ("index_archive", Core),
     ("intel", Core),
     ("lance", Retrieval),
     ("lang", Core),

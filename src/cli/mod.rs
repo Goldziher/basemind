@@ -37,6 +37,7 @@ pub mod help;
 pub mod help_code;
 pub mod help_json;
 pub mod hook;
+pub mod index;
 pub mod init;
 pub mod init_capability_prompt;
 pub mod init_gitignore;

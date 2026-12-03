@@ -38,6 +38,7 @@ pub mod git_cache_disk;
 pub mod git_history;
 pub mod hashing;
 pub mod index;
+pub mod index_archive;
 /// Code-intelligence tier: scope/import-resolved navigation. Gated per-language on the
 /// engine that backs it (`code-intel-js` = oxc). See `src/extract/locals.rs` for the
 /// grammar-native intra-file layer that needs no feature flag.
