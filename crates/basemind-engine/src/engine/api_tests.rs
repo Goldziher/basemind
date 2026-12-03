@@ -29,14 +29,18 @@ fn workspace(root: &Path) -> Workspace {
     )
 }
 
-/// An operation's answer as the comparison reads it: its JSON, or its error text. `index_status`
-/// carries timings, so only its file count is compared.
+/// An operation's answer as the comparison reads it: its JSON without the top-level `elapsed_us`
+/// each call measures for itself, or its error text. `index_status` carries more timings, so only
+/// its file count is compared.
 fn settled(name: &str, answer: Result<Value, EngineError>) -> Result<Value, String> {
-    let value = answer.map_err(|error| error.to_string())?;
-    Ok(match name {
-        "index_status" => value["file_count"].clone(),
-        _ => value,
-    })
+    let mut value = answer.map_err(|error| error.to_string())?;
+    if name == "index_status" {
+        return Ok(value["file_count"].clone());
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.remove("elapsed_us");
+    }
+    Ok(value)
 }
 
 /// What the method answers when called directly with the parameters.
