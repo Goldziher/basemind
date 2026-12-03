@@ -403,7 +403,7 @@ an import need not change together. Use `basemind code impact` for the import gr
 Example:
   basemind git cochange src/schema.sql --since 1y --min-support 3
 
-Next: `basemind git touching <path>` for the shared commits.";
+Next: `basemind git touching <path>` for the file's commit history.";
 
 /// `basemind git by-path`.
 pub const GIT_BY_PATH: &str = "\
