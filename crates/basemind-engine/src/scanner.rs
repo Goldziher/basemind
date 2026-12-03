@@ -764,6 +764,7 @@ pub fn scan_with_observer(
                         config.resources.max_footprint_mb,
                         &before,
                         named,
+                        config.scan.incremental_resolve_max,
                     )
                 }));
                 resolved = complete;

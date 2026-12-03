@@ -192,7 +192,8 @@
         "skip_submodules": true,
         "eager_l2": true,
         "extra_roots": [],
-        "max_candidates": 500000
+        "max_candidates": 500000,
+        "incremental_resolve_max": 0
       }
     },
     "code_intel": {
@@ -812,6 +813,13 @@
           "format": "uint",
           "minimum": 0,
           "default": 500000
+        },
+        "incremental_resolve_max": {
+          "description": "The most files (changed plus removed) a full working-tree scan may find and still re-stitch\nonly those files and their importers, instead of running the wholesale cross-file resolve\npass. A scan that moved more runs the wholesale pass. `0` (the default) keeps the built-in\nproportional bound: a quarter of the indexed files. Raise it to keep the scoped pass for a\nlarger delta, for example a fresh checkout of a distant revision.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "default": 0
         }
       },
       "additionalProperties": false
