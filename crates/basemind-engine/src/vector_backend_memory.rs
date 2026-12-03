@@ -1,0 +1,191 @@
+//! An in-memory [`VectorBackend`] for parity tests and hosts that keep no vectors on disk. Nearest
+//! is exact cosine similarity, lexical counts matching terms, and ties break by key, so a result is
+//! deterministic.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, PoisonError};
+
+use crate::scan_retrieval::RetrievalError;
+use crate::vector_backend::{
+    Collection, Filter, KeySet, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorHit, VectorNamespace,
+    VectorRow,
+};
+
+type Rows = BTreeMap<RowKey, VectorRow>;
+
+/// Rows held in memory, one table per namespace and collection.
+#[derive(Debug, Default)]
+pub struct MemoryBackend {
+    tables: Mutex<HashMap<(VectorNamespace, Collection), Rows>>,
+    capabilities: VectorCapabilities,
+    deleted: Mutex<Vec<(Collection, RowKey)>>,
+}
+
+impl MemoryBackend {
+    /// An empty backend with a lexical lane and engine-run sweeps.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            capabilities: VectorCapabilities {
+                lexical: true,
+                host_collected: false,
+            },
+            ..Self::default()
+        }
+    }
+
+    /// The same backend reporting `capabilities`.
+    #[must_use]
+    pub fn with_capabilities(mut self, capabilities: VectorCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Every `(collection, key)` passed to [`VectorBackend::delete`], in call order.
+    #[must_use]
+    pub fn deleted(&self) -> Vec<(Collection, RowKey)> {
+        self.deleted.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn with_rows<T>(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        work: impl FnOnce(&mut Rows) -> T,
+    ) -> T {
+        let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+        work(tables.entry((ns.clone(), collection)).or_default())
+    }
+}
+
+fn ranked(mut scored: Vec<VectorHit>, k: usize) -> Vec<VectorHit> {
+    scored.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
+    scored.truncate(k);
+    scored
+}
+
+/// Cosine similarity, accumulated in `f64` so a large component cannot overflow the squared norm.
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum();
+    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
+    let denominator = norm(a) * norm(b);
+    if denominator == 0.0 { 0.0 } else { (dot / denominator) as f32 }
+}
+
+/// The lowercase alphanumeric words of `text`: the boundaries rows and queries are both split on.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+fn term_matches(row_text: &str, term: &str, fuzzy: bool) -> usize {
+    words(row_text)
+        .filter(|word| if fuzzy { word.contains(term) } else { word == term })
+        .count()
+}
+
+impl VectorBackend for MemoryBackend {
+    fn capabilities(&self, _ns: &VectorNamespace) -> Result<VectorCapabilities, RetrievalError> {
+        Ok(self.capabilities)
+    }
+
+    fn upsert(&self, ns: &VectorNamespace, collection: Collection, rows: RowBatch) -> Result<(), RetrievalError> {
+        if let Some(row) = rows.0.iter().find(|row| row.vector.len() != usize::from(ns.dim)) {
+            return Err(RetrievalError(format!(
+                "row {:?} has {} dimensions, the namespace holds {}",
+                row.key.0,
+                row.vector.len(),
+                ns.dim
+            )));
+        }
+        self.with_rows(ns, collection, |table| {
+            for row in rows.0 {
+                table.insert(row.key.clone(), row);
+            }
+        });
+        Ok(())
+    }
+
+    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError> {
+        self.with_rows(ns, collection, |table| {
+            for key in keys {
+                table.remove(key);
+            }
+        });
+        let mut deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
+        deleted.extend(keys.iter().map(|key| (collection, key.clone())));
+        Ok(())
+    }
+
+    fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError> {
+        Ok(self.with_rows(ns, collection, |table| {
+            keys.iter().filter(|key| table.contains_key(*key)).cloned().collect()
+        }))
+    }
+
+    fn nearest(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        query: &[f32],
+        filter: &Filter,
+        k: usize,
+    ) -> Result<Vec<VectorHit>, RetrievalError> {
+        if query.len() != usize::from(ns.dim) {
+            return Err(RetrievalError(format!(
+                "the query has {} dimensions, the namespace holds {}",
+                query.len(),
+                ns.dim
+            )));
+        }
+        Ok(self.with_rows(ns, collection, |table| {
+            let scored = table
+                .values()
+                .filter(|row| filter.matches(row))
+                .map(|row| VectorHit {
+                    key: row.key.clone(),
+                    score: cosine(query, &row.vector),
+                })
+                .collect();
+            ranked(scored, k)
+        }))
+    }
+
+    fn lexical(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        text: &str,
+        filter: &Filter,
+        k: usize,
+        fuzzy: bool,
+    ) -> Result<Vec<VectorHit>, RetrievalError> {
+        if !self.capabilities.lexical {
+            return Err(RetrievalError("this backend has no lexical lane".to_string()));
+        }
+        let terms: Vec<String> = words(text).collect();
+        Ok(self.with_rows(ns, collection, |table| {
+            let scored = table
+                .values()
+                .filter(|row| filter.matches(row))
+                .filter_map(|row| {
+                    let matched: usize = terms.iter().map(|term| term_matches(&row.text, term, fuzzy)).sum();
+                    (matched > 0).then(|| VectorHit {
+                        key: row.key.clone(),
+                        score: f32::from(u16::try_from(matched).unwrap_or(u16::MAX)),
+                    })
+                })
+                .collect();
+            ranked(scored, k)
+        }))
+    }
+
+    fn maintain(&self, _ns: &VectorNamespace) -> Result<(), RetrievalError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "vector_backend_memory_tests.rs"]
+mod tests;

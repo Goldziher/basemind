@@ -114,6 +114,10 @@ pub mod sysres;
 pub mod textmatch;
 pub mod thread_pool;
 pub mod upgrade_plan;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub mod vector_backend;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub mod vector_backend_memory;
 pub mod version;
 pub mod watch_health;
 pub mod wire;

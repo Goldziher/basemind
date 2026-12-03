@@ -153,6 +153,8 @@ const LAYERS: &[(&str, Layer)] = &[
     ("textmatch", Core),
     ("thread_pool", Core),
     ("upgrade_plan", Core),
+    ("vector_backend", Core),
+    ("vector_backend_memory", Core),
     ("version", Core),
     ("watch_health", Core),
     ("watcher", Root),
