@@ -677,6 +677,13 @@ With the cache over budget, budget enforcement deletes every per-view index left
 the same rules before it evicts any workspace; `cache stats` counts the ones left on the machine
 (`legacy_indexes`, `legacy_index_bytes`).
 
+The gate that keeps a sweep away from a running scan (`BlobGcGate`, `crates/basemind-engine/src/blob_gc_gate.rs`)
+is an engine type: scans hold its shared side, the sweep its exclusive side with a bounded wait. A host
+that keeps a data home alive without the daemon starts `GcScheduler::spawn(data, gate, config)`
+(`gc_scheduler.rs`), which runs `run_gc` on a stoppable thread, skips a cycle that scans starve, and
+returns an error unless a host registered on the gate (`BlobGcGate::register_host`; the workspace pool
+does so on construction). `GcHandle::stop` joins the thread.
+
 Before eviction or the orphan reaper removes a workspace, each view whose index still holds the notes
 keyspace of a release before 0.30 has its notes moved to the group store by a writer open under the
 workspace lock (judged by the index, not by the file map's version). The group is the one

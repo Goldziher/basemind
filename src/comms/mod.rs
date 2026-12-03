@@ -19,8 +19,6 @@ pub mod pipe_owner;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub mod agents_hub;
 #[cfg(all(feature = "comms", any(unix, windows)))]
-pub(crate) mod blob_gc_gate;
-#[cfg(all(feature = "comms", any(unix, windows)))]
 pub mod client;
 /// The agent requests of a client, and the daemon's agent store as an `AgentOps` for the CLI.
 #[cfg(all(feature = "comms", any(unix, windows)))]

@@ -10,6 +10,7 @@
 pub mod alloc_tag;
 pub mod allocator;
 pub mod backpressure;
+pub mod blob_gc_gate;
 /// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
 #[cfg(feature = "documents")]
 pub(crate) mod doc_budget;
@@ -32,6 +33,7 @@ pub mod embed_progress;
 pub mod embeddings;
 pub mod engine;
 pub mod extract;
+pub mod gc_scheduler;
 pub mod git;
 pub mod git_cache;
 pub mod git_cache_disk;
