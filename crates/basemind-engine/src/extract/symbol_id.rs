@@ -33,7 +33,7 @@ pub(super) fn assign_scopes(lang: LangId, symbols: &mut [Symbol]) {
             }
             open.pop();
         }
-        let container = open.last().copied().filter(|&top| {
+        let container = open.iter().rev().copied().find(|&top| {
             let (outer, inner) = (&symbols[top], &symbols[i]);
             inner.end_byte <= outer.end_byte && (inner.start_byte, inner.end_byte) != (outer.start_byte, outer.end_byte)
         });
@@ -84,34 +84,76 @@ fn params_key(language: &str, symbol: &Symbol) -> String {
         symbol.kind,
         SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor | SymbolKind::Getter | SymbolKind::Setter
     );
+    let quotes = quote_chars(language);
     let Some(params) = callable
         .then(|| symbol.signature.as_deref())
         .flatten()
-        .and_then(|signature| parameter_list(signature, &symbol.name))
+        .and_then(|signature| parameter_list(signature, &symbol.name, quotes))
     else {
         return String::new();
     };
-    let params = split_parameters(params);
+    let params = split_parameters(params, quotes);
     if DYNAMIC_LANGUAGES.contains(&language) {
         return format!("#{}", params.len());
     }
-    params
-        .iter()
-        .map(|param| parameter_type(language, param))
-        .collect::<Vec<_>>()
-        .join(",")
+    parameter_types(language, &params).join(",")
 }
 
-/// The text between the parentheses that follow the symbol's name in its signature.
-fn parameter_list<'a>(signature: &'a str, name: &str) -> Option<&'a str> {
+/// The characters that open a string literal in `language`. A Rust `'` starts a lifetime, not a
+/// string.
+fn quote_chars(language: &str) -> &'static [char] {
+    if language == "rust" { &['"'] } else { &['"', '\'', '`'] }
+}
+
+/// The characters of `text` outside string literals, with their byte offsets: a quoted delimiter
+/// neither closes a bracket nor splits a parameter. A backslash escapes the character after it.
+fn code_chars<'a>(text: &'a str, quotes: &'a [char]) -> impl Iterator<Item = (usize, char)> + 'a {
+    let (mut open, mut escaped) = (None::<char>, false);
+    text.char_indices().filter(move |&(_, c)| match open {
+        Some(quote) => {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == quote {
+                open = None;
+            }
+            false
+        }
+        None if quotes.contains(&c) => {
+            open = Some(c);
+            false
+        }
+        None => true,
+    })
+}
+
+/// The text between the parentheses of the symbol's own parameter list: the first `(` after its
+/// name that is not inside a generic parameter list (`<F: Fn(i32)>`).
+fn parameter_list<'a>(signature: &'a str, name: &str, quotes: &[char]) -> Option<&'a str> {
     let after_name = signature.find(name).map_or(0, |at| at + name.len());
-    let open = after_name + signature[after_name..].find('(')?;
+    let tail = &signature[after_name..];
+    let (mut angle, mut previous) = (0usize, ' ');
+    let mut open = None;
+    for (offset, c) in code_chars(tail, quotes) {
+        match c {
+            '<' => angle += 1,
+            '>' if !matches!(previous, '-' | '=') => angle = angle.saturating_sub(1),
+            '(' if angle == 0 => {
+                open = Some(after_name + offset);
+                break;
+            }
+            _ => {}
+        }
+        previous = c;
+    }
+    let open = open?;
     let mut depth = 0usize;
-    for (offset, c) in signature[open..].char_indices() {
+    for (offset, c) in code_chars(&signature[open..], quotes) {
         match c {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => {
-                depth -= 1;
+                depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(&signature[open + 1..open + offset]);
                 }
@@ -122,12 +164,12 @@ fn parameter_list<'a>(signature: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// The parameters of a list, split at the commas outside any bracket. A `>` after `-` or `=` is an
-/// arrow, not a closing angle bracket.
-fn split_parameters(list: &str) -> Vec<&str> {
+/// The parameters of a list, split at the commas outside any bracket or string. A `>` after `-` or
+/// `=` is an arrow, not a closing angle bracket.
+fn split_parameters<'a>(list: &'a str, quotes: &[char]) -> Vec<&'a str> {
     let mut parts = Vec::new();
     let (mut depth, mut start, mut previous) = (0usize, 0usize, ' ');
-    for (at, c) in list.char_indices() {
+    for (at, c) in code_chars(list, quotes) {
         match c {
             '(' | '[' | '{' | '<' => depth += 1,
             ')' | ']' | '}' => depth = depth.saturating_sub(1),
@@ -145,15 +187,63 @@ fn split_parameters(list: &str) -> Vec<&str> {
     parts
 }
 
+/// The type of each parameter, whitespace removed; the names are dropped.
+fn parameter_types(language: &str, params: &[&str]) -> Vec<String> {
+    if language == "go" {
+        return go_parameter_types(params);
+    }
+    params.iter().map(|param| parameter_type(language, param)).collect()
+}
+
+/// Go lets consecutive parameters share a type: in `a, b int` the name `a` takes the type of the
+/// typed entry after it. A list whose entries are all bare is a list of types.
+fn go_parameter_types(params: &[&str]) -> Vec<String> {
+    let typed = |param: &str| {
+        param
+            .split_once(char::is_whitespace)
+            .filter(|(name, _)| name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+            .map(|(_, ty)| ty.split_whitespace().collect::<String>())
+    };
+    if params.iter().all(|param| typed(param).is_none()) {
+        return params.iter().map(|param| param.split_whitespace().collect()).collect();
+    }
+    let mut shared = String::new();
+    let mut types: Vec<String> = params
+        .iter()
+        .rev()
+        .map(|param| {
+            if let Some(ty) = typed(param) {
+                shared = ty;
+            }
+            shared.clone()
+        })
+        .collect();
+    types.reverse();
+    types
+}
+
+/// `param` without a trailing `= initializer`: the first `=` outside any bracket or string that is
+/// not part of an arrow (`=>`).
+fn without_initializer(param: &str) -> &str {
+    let (mut depth, mut previous) = (0usize, ' ');
+    for (at, c) in code_chars(param, quote_chars("typescript")) {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            '>' if !matches!(previous, '-' | '=') => depth = depth.saturating_sub(1),
+            '=' if depth == 0 && !param[at + 1..].starts_with('>') => return param[..at].trim_end(),
+            _ => {}
+        }
+        previous = c;
+    }
+    param
+}
+
 /// One parameter reduced to its type, with whitespace removed; the name is dropped.
 fn parameter_type(language: &str, param: &str) -> String {
     let ty = match language {
-        "rust" | "typescript" | "tsx" => match param.split_once(':') {
-            Some((_, ty)) => ty,
-            None if language == "rust" => param,
-            None => "_",
-        },
-        "go" => param.split_once(char::is_whitespace).map_or(param, |(_, ty)| ty),
+        "rust" => param.split_once(':').map_or(param, |(_, ty)| ty),
+        "typescript" | "tsx" => without_initializer(param).split_once(':').map_or("_", |(_, ty)| ty),
         _ => param.rsplit_once(char::is_whitespace).map_or(param, |(ty, _)| ty),
     };
     ty.split_whitespace().collect()

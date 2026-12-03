@@ -107,3 +107,48 @@ fn the_span_of_a_rust_function_starts_at_its_attribute() {
     assert_eq!(t.scope.span_start_row, 0);
     assert_eq!((t.scope.end_row, t.scope.end_col), (1, 9));
 }
+
+#[test]
+fn every_declarator_of_a_shared_java_field_declaration_is_in_its_class() {
+    let map = outline("java", "class C {\n    int a, b;\n}\n");
+    for name in ["a", "b"] {
+        let field = named(&map, name)[0].1;
+        let expected = format!("C.{name}");
+        assert_eq!(field.scope.qualified_name.as_deref(), Some(expected.as_str()));
+    }
+}
+
+#[test]
+fn a_delimiter_inside_a_string_default_does_not_end_or_split_the_parameters() {
+    let one = id_of("python", "def f(a=\")\"):\n    pass\n", "f");
+    let two = id_of("python", "def f(a=\")\", b=0):\n    pass\n", "f");
+    let comma = id_of("python", "def f(a=\"x,y\"):\n    pass\n", "f");
+    assert_ne!(one, two);
+    assert_eq!(one, comma);
+}
+
+#[test]
+fn a_bound_in_the_generics_is_not_the_parameter_list() {
+    let base = id_of("rust", "fn f<F: Fn(i32)>(a: u8, g: F) {}\n", "f");
+    assert_eq!(base, id_of("rust", "fn f<F: Fn(i32)>(renamed: u8, g: F) {}\n", "f"));
+    assert_ne!(base, id_of("rust", "fn f<F: Fn(i32)>(a: u16, g: F) {}\n", "f"));
+}
+
+#[test]
+fn grouped_go_parameters_are_keyed_by_type_only() {
+    let grouped = id_of("go", "package p\n\nfunc f(a, b int) {}\n", "f");
+    assert_eq!(grouped, id_of("go", "package p\n\nfunc f(a int, b int) {}\n", "f"));
+    assert_eq!(grouped, id_of("go", "package p\n\nfunc f(x, y int) {}\n", "f"));
+    assert_ne!(grouped, id_of("go", "package p\n\nfunc f(a, b string) {}\n", "f"));
+    assert_ne!(grouped, id_of("go", "package p\n\nfunc f(a int) {}\n", "f"));
+}
+
+#[test]
+fn a_typescript_default_value_does_not_change_the_id_but_a_function_type_does() {
+    let base = id_of("typescript", "function f(a: number = 1) {}\n", "f");
+    assert_eq!(base, id_of("typescript", "function f(a: number = 2) {}\n", "f"));
+    assert_ne!(base, id_of("typescript", "function f(a: string = 'x') {}\n", "f"));
+    let callback = id_of("typescript", "function g(cb: (x: number) => void) {}\n", "g");
+    assert_eq!(callback, id_of("typescript", "function g(cb: (x: number) => void = noop) {}\n", "g"));
+    assert_ne!(callback, id_of("typescript", "function g(cb: (x: string) => void) {}\n", "g"));
+}
