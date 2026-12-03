@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod call_position_tests;
 #[cfg(test)]
+mod csharp_parity_tests;
+#[cfg(test)]
 mod call_site_tests;
 #[cfg(test)]
 mod const_signature_tests;
@@ -164,7 +166,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 17: a symbol marked as a test (`#[test]`, `@Test`, `[Fact]`, a Python `test_*` function, a Go
 ///   `TestXxx`) records `is_test`.
 /// - 18: Java files gain import rows (single-type, static and wildcard declarations).
-pub const EXTRACT_EPOCH: u16 = 18;
+/// - 19: C# has an override query: calls, `new` expressions, base-list implementations, `using`
+///   imports, and struct, record, enum, enum member, delegate, constructor, property and field symbols.
+pub const EXTRACT_EPOCH: u16 = 19;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
