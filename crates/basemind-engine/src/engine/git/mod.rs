@@ -12,7 +12,7 @@
 
 mod by_path;
 mod cochange;
-mod common;
+pub(crate) mod common;
 mod file;
 mod fingerprint;
 mod hotspots;

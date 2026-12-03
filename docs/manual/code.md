@@ -137,6 +137,14 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   targets, then the impacted files nearest first, prod before config before tests before external
   code. `--fail-above <n>` exits 1 for CI when `impacted_files` exceeds `n`; a report from an index
   that is not ready exits 1 instead of passing.
+  `--diff A..B --symbols` (or `A...B`) adds `changes`: the symbols the two revisions differ in,
+  read from the revisions' git objects, so the answer is the same whatever the working tree holds.
+  Each symbol is `added`, `removed`, `signature_changed`, `body_changed` or `format_only` (only
+  comments and whitespace differ), with its line span on each side and the diff hunks that overlap
+  it; `base` and `head` name the commits. Changed files in a language with no outline are listed
+  by extension in `unresolved_languages`. A renamed symbol is one removed and one added, and a
+  file moved to another path lists its symbols as removed and added; dependents of the changed
+  symbols are not part of `changes` yet. A diff against the working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
   `basemind code cycles --check <from> <to>` says whether `from` importing `to` would close a cycle.

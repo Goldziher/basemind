@@ -35,6 +35,10 @@ pub struct ImpactParams {
     /// definition of the name) when walking callers beyond the first level.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follow_name_unique: bool,
+    /// With `diff` as `A..B` or `A...B`: also list the symbols the change touches (added, removed,
+    /// signature changed, body changed, format only), read from the two revisions' git objects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub symbols: bool,
 }
 
 /// One file the change can break.
@@ -195,6 +199,9 @@ pub struct ImpactResponse {
     /// What to change, first to last: the targets, then the impacted files nearest first, production
     /// before configuration before tests before external code within a depth.
     pub order: Vec<ImpactStep>,
+    /// `--symbols`: the symbols the change touches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::engine::types::change_impact::ChangeImpact>,
     pub coverage: GraphCoverage,
     /// What the graph cannot see that bears on this answer.
     #[serde(skip_serializing_if = "Vec::is_empty")]
