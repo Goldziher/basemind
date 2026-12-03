@@ -636,6 +636,12 @@ impl Broker {
         self.workspaces.evict_idle_read_stacks(ttl)
     }
 
+    /// Shed hosted read stacks idle past the pool's configured read-stack idle clock, returning the
+    /// count dropped.
+    pub fn evict_read_stacks_past_idle_ttl(&self) -> usize {
+        self.workspaces.evict_read_stacks_past_idle_ttl()
+    }
+
     /// Reap orphaned workspace cache dirs, then reference-count the machine-global blob store across
     /// every *surviving* workspace and reap orphan blobs — both holding the workspace pool's blob-GC
     /// gate exclusively (see [`super::blob_gc_gate`]), so no scan the daemon runs is writing blobs

@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use crate::pool_config::DEFAULT_READ_STACK_IDLE_TTL;
+
 use super::tests::{canonical, workspace_with_sources};
 use super::*;
 
@@ -58,5 +60,5 @@ fn a_pool_built_from_a_hot_cap_alone_keeps_the_default_idle_clock() {
     let pool = WorkspacePool::new(3);
 
     assert_eq!(pool.config.hot_cap, 3);
-    assert_eq!(pool.config.read_stack_idle_ttl, READ_STACK_IDLE_TTL);
+    assert_eq!(pool.config.read_stack_idle_ttl, DEFAULT_READ_STACK_IDLE_TTL);
 }

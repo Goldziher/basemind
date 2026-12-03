@@ -229,3 +229,20 @@ fn only_watcher_exited(pool: &WorkspacePool) -> impl std::future::Future<Output 
             .expect("the watcher thread exits");
     }
 }
+
+/// The idle sweep runs on the pool's own read-stack clock: a pool configured with a zero window
+/// sheds an unused stack at once, and one configured with a long window keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_idle_sweep_uses_the_read_stack_ttl_the_pool_was_configured_with() {
+    use crate::pool_config::PoolConfig;
+
+    crate::store::init_isolated_cache();
+    let workspace = workspace_with_sources();
+    for (ttl, dropped) in [(Duration::from_secs(3600), 0), (Duration::ZERO, 1)] {
+        let pool = Arc::new(WorkspacePool::with_config(
+            PoolConfig::default().with_read_stack_idle_ttl(ttl),
+        ));
+        drop(hosted_stack(&pool, workspace.path()).await);
+        assert_eq!(pool.evict_read_stacks_past_idle_ttl(), dropped, "ttl {ttl:?}");
+    }
+}

@@ -209,7 +209,7 @@ impl WorkspacePool {
     /// Drop the hosted read stack of every workspace idle for at least `idle`, KEEPING its hot store
     /// entry, and return the count dropped.
     ///
-    /// The counterpart to [`Self::evict_idle`] on a much shorter clock ([`READ_STACK_IDLE_TTL`]): a
+    /// The counterpart to [`Self::evict_idle`] on a much shorter clock ([`PoolConfig::read_stack_idle_ttl`]): a
     /// read stack is an O(corpus) projection any later connection rebuilds from the same blobs,
     /// whereas the store handle it sits next to holds the workspace's index lock. An entry with a
     /// live connection is skipped, exactly as in the entry sweep — dropping a stack out from under
@@ -230,6 +230,11 @@ impl WorkspacePool {
             }
         }
         dropped
+    }
+
+    /// [`Self::evict_idle_read_stacks`] past the pool's configured read-stack idle clock.
+    pub(crate) fn evict_read_stacks_past_idle_ttl(&self) -> usize {
+        self.evict_idle_read_stacks(self.config.read_stack_idle_ttl)
     }
 
     /// Drop every hosted read stack, live sessions or not, and return the count dropped. For the

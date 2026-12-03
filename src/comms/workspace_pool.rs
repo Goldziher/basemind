@@ -23,7 +23,7 @@ use crate::config::{self, Config};
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
 use crate::store::{self, LockHolder, Store, VIEW_WORKING};
 
-pub(crate) use crate::pool_config::{DEFAULT_HOT_CAP, DEFAULT_READ_STACK_IDLE_TTL as READ_STACK_IDLE_TTL};
+pub(crate) use crate::pool_config::DEFAULT_HOT_CAP;
 use crate::pool_config::{PoolConfig, warm_read_stack_cap_from};
 
 /// Env override for [`DEFAULT_WARM_READ_STACK_CAP`](crate::pool_config::DEFAULT_WARM_READ_STACK_CAP). Zero or unparseable falls back to the default.

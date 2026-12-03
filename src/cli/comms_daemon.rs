@@ -281,12 +281,11 @@ pub fn run() -> Result<()> {
         // make a five-minute read-stack TTL unobservable. ~keep
         let broker_for_stacks = broker.clone();
         tokio::spawn(async move {
-            use crate::comms::workspace_pool::READ_STACK_IDLE_TTL;
             let mut tick = tokio::time::interval(READ_STACK_SWEEP_EVERY);
             tick.tick().await;
             loop {
                 tick.tick().await;
-                let dropped = broker_for_stacks.evict_idle_read_stacks(READ_STACK_IDLE_TTL);
+                let dropped = broker_for_stacks.evict_read_stacks_past_idle_ttl();
                 if dropped > 0 {
                     tracing::info!(dropped, "daemon: shed idle hosted read stacks from RAM");
                     crate::allocator::release_unused_memory();
