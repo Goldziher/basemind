@@ -137,3 +137,27 @@ fn a_call_that_waits_for_admission_reports_how_long() {
         "{queued:?}"
     );
 }
+
+#[test]
+fn a_call_that_waits_out_its_admission_reports_it_was_not_admitted_in_time() {
+    install_recorder();
+    let state: &'static crate::backpressure::AdmissionState = Box::leak(Box::new(crate::backpressure::AdmissionState::new()));
+    let under = FootprintGate::with_sampler(100, || Some(10 * MB)).with_admissions(state);
+    let running = under.admit_exclusive();
+    let over = FootprintGate::with_sampler(100, || Some(500 * MB))
+        .with_timing(Duration::from_millis(1), Duration::from_millis(123))
+        .with_admissions(state);
+    let before = recorded().len();
+
+    let admission = over.admit_exclusive();
+
+    assert_eq!(admission.outcome(), AdmitOutcome::Serialized);
+    let timed_out = recorded()[before..].iter().any(|event| {
+        matches!(
+            event,
+            EngineEvent::CallQueued { heavy: true, waited, admitted: false } if *waited >= Duration::from_millis(123)
+        )
+    });
+    assert!(timed_out, "a wait that ran out reports admitted: false");
+    drop((admission, running));
+}

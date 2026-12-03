@@ -63,16 +63,19 @@ pub enum EngineEvent {
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SINK: RwLock<Option<Arc<dyn EngineEvents>>> = RwLock::new(None);
 
-/// Send the engine's events to `sink`, replacing the previous one.
+/// Send the engine's events to `sink`, replacing the previous one. The previous sink is dropped
+/// after the registry lock is released, so its destructor may call back into this module.
 pub fn set_events(sink: Arc<dyn EngineEvents>) {
-    *SINK.write().unwrap_or_else(PoisonError::into_inner) = Some(sink);
+    let previous = SINK.write().unwrap_or_else(PoisonError::into_inner).replace(sink);
+    drop(previous);
     ACTIVE.store(true, Ordering::Release);
 }
 
 /// Stop delivering events; the engine goes back to emitting nothing.
 pub fn clear_events() {
     ACTIVE.store(false, Ordering::Release);
-    *SINK.write().unwrap_or_else(PoisonError::into_inner) = None;
+    let previous = SINK.write().unwrap_or_else(PoisonError::into_inner).take();
+    drop(previous);
 }
 
 /// Deliver the event `make` builds to the sink, building nothing when there is none.

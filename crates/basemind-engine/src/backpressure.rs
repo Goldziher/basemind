@@ -76,7 +76,7 @@ pub struct AdmissionState {
 }
 
 impl AdmissionState {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             overshoot: Mutex::new(()),
             in_flight: AtomicUsize::new(0),
@@ -341,7 +341,7 @@ where
                                 );
                             }
                             if parked {
-                                note_wait(start, true);
+                                note_wait(start, idle);
                             }
                             HOLDS_OVERSHOOT.with(|held| held.set(identity));
                             return Admission::new(state, AdmitOutcome::Serialized, token);
