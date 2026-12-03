@@ -16,6 +16,8 @@ pub mod doc_guard;
 pub mod doc_tiers;
 pub(crate) mod http;
 #[cfg(test)]
+mod c_family_parity_tests;
+#[cfg(test)]
 mod java_modifier_tests;
 #[cfg(test)]
 mod java_parity_tests;
@@ -143,7 +145,9 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
 ///   `new` expressions and method references, and Go generic calls through an index expression are
 ///   call sites.
-pub const EXTRACT_EPOCH: u16 = 13;
+/// - 14: C and C++ files gain `#define` macros, `#include` imports, call sites and (C++) base-class
+///   implementations, and C++ namespaces, aliases, destructors and operators are symbols.
+pub const EXTRACT_EPOCH: u16 = 14;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

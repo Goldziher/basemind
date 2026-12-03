@@ -74,6 +74,8 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
     "scss",
     "proto",
     "starlark",
+    "c",
+    "cpp",
 ];
 
 /// Back-compat alias used by `basemind lang install` and tests that pre-warm the cache.
@@ -98,6 +100,8 @@ fn override_query_source(lang: LangId) -> Option<&'static str> {
         "scss" => include_str!("queries/scss.scm"),
         "proto" => include_str!("queries/proto.scm"),
         "starlark" => include_str!("queries/starlark.scm"),
+        "c" => include_str!("queries/c.scm"),
+        "cpp" => include_str!("queries/cpp.scm"),
         _ => return None,
     })
 }
