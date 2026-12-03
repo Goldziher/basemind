@@ -4,7 +4,8 @@
 //! window of indexed files now and then and compares each file's size and mtime with the stamp
 //! its scan stored. A file that is gone, or whose stamp differs, means the index lags the tree.
 //! A file edited a moment ago may simply not have been rescanned yet, so a caller confirms a
-//! candidate with [`still_drifted`] after a grace period before it reports drift.
+//! candidate with [`still_drifted`] after a grace period before it reports drift. A candidate whose
+//! indexed stamp moved meanwhile was rescanned, so it is dropped rather than compared again.
 
 use std::path::Path;
 
@@ -20,7 +21,35 @@ use crate::store::FileEntry;
 pub fn differs(root: &Path, rel: &RelPath, entry: &FileEntry) -> bool {
     match std::fs::metadata(root.join(rel.to_path_buf())) {
         Ok(live) => live.len() != entry.size_bytes || (entry.mtime != 0 && mtime_nanos(&live) != entry.mtime),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        ),
+    }
+}
+
+/// A file [`sample_drifted`] found differing, with the indexed stamp it differed from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// The file's path.
+    pub rel: RelPath,
+    /// The indexed size when sampled.
+    pub size_bytes: u64,
+    /// The indexed mtime when sampled.
+    pub mtime: i64,
+}
+
+impl Candidate {
+    fn of(rel: &RelPath, entry: &FileEntry) -> Self {
+        Self {
+            rel: rel.clone(),
+            size_bytes: entry.size_bytes,
+            mtime: entry.mtime,
+        }
+    }
+
+    fn indexed_as(&self, entry: &FileEntry) -> bool {
+        self.size_bytes == entry.size_bytes && self.mtime == entry.mtime
     }
 }
 
@@ -31,25 +60,28 @@ pub fn sample_drifted(
     files: &AHashMap<RelPath, FileEntry>,
     cursor: usize,
     sample: usize,
-) -> (Vec<RelPath>, usize) {
+) -> (Vec<Candidate>, usize) {
     let start = if cursor >= files.len() { 0 } else { cursor };
     let drifted = files
         .iter()
         .skip(start)
         .take(sample)
         .filter(|(rel, entry)| differs(root, rel, entry))
-        .map(|(rel, _)| rel.clone())
+        .map(|(rel, entry)| Candidate::of(rel, entry))
         .collect();
     let next = start.saturating_add(sample);
     (drifted, if next >= files.len() { 0 } else { next })
 }
 
 /// Whether any of `candidates` still differs from the tree against the index as it is now. A
-/// candidate the index no longer holds was removed by a rescan since, so it is not drift.
-pub fn still_drifted(root: &Path, files: &AHashMap<RelPath, FileEntry>, candidates: &[RelPath]) -> bool {
-    candidates
-        .iter()
-        .any(|rel| files.get(rel).is_some_and(|entry| differs(root, rel, entry)))
+/// candidate the index no longer holds, or holds under another stamp, was rescanned since, so it
+/// is not drift; the sweep meets it again on its next lap.
+pub fn still_drifted(root: &Path, files: &AHashMap<RelPath, FileEntry>, candidates: &[Candidate]) -> bool {
+    candidates.iter().any(|candidate| {
+        files
+            .get(&candidate.rel)
+            .is_some_and(|entry| candidate.indexed_as(entry) && differs(root, &candidate.rel, entry))
+    })
 }
 
 #[cfg(test)]
