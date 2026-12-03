@@ -82,7 +82,6 @@ fn csharp_base_lists_are_implementations() {
     pairs.sort();
     let want = [
         ("Circle", "Base"),
-        ("Circle", "Circle"),
         ("Circle", "IEquatable"),
         ("Circle", "IShape"),
         ("INamed", "IShape"),
