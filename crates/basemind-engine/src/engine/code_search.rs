@@ -567,6 +567,7 @@ fn rerank_hits(
         },
         top_k: Some(candidates),
         acceleration: crate::embeddings::acceleration(ws.config.resources.onnx_provider),
+        cache_dir: crate::config::engine::model_cache_dir(),
         ..Default::default()
     };
     let scored = match crate::embeddings::rerank(query.to_string(), texts, &config, preset) {
