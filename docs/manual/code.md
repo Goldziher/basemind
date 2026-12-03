@@ -131,6 +131,10 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   definition of the name) or `path_match` (a call by a literal route path), the last three listed
   and never proven; only `name_unique` is followed, and only with `--follow-name-unique`. Call sites that bind to
   another definition are not callers and are left out.
+  `--symbol-path <file>` (with `--symbol-line <n>` for two definitions of one name in a file) pins
+  a symbol target to that one definition, so only its callers are listed; a plain name targets every
+  definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
+  row's `holder` gives the file, name, first line and kind of the definition holding the site.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the

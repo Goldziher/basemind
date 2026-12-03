@@ -335,6 +335,15 @@ fn indirect_callers(
 
 /// The innermost callable definition of `path` holding 1-based `line`: its name and first line.
 pub(in crate::engine::ops) fn holding_callable(ws: &Workspace, path: &RelPath, line: u32) -> Option<(String, u32)> {
+    holding_definition(ws, path, line).map(|(name, first, _)| (name, first))
+}
+
+/// [`holding_callable`] with the definition's kind as well: name, first line and kind.
+pub(in crate::engine::ops) fn holding_definition(
+    ws: &Workspace,
+    path: &RelPath,
+    line: u32,
+) -> Option<(String, u32, &'static str)> {
     let loaded = load(ws, path).ok()?;
     loaded
         .l1
@@ -346,7 +355,7 @@ pub(in crate::engine::ops) fn holding_callable(ws: &Workspace, path: &RelPath, l
             (first..=last).contains(&line)
         })
         .min_by_key(|symbol| symbol.end_byte.saturating_sub(symbol.start_byte))
-        .map(|symbol| (symbol.name.clone(), symbol.start_row + 1))
+        .map(|symbol| (symbol.name.clone(), symbol.start_row + 1, kind_to_str(symbol.kind)))
 }
 
 /// One call a definition's body makes, as `callees_of` lists it.

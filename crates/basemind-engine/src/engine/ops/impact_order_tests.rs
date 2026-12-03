@@ -17,6 +17,7 @@ fn caller(path: &str, depth: u8) -> ImpactCaller {
         line: 1,
         depth,
         symbol: None,
+        holder: None,
         calls: "f".to_string(),
         resolution: "imported",
         proven: true,

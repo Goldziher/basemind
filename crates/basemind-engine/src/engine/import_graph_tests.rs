@@ -645,6 +645,8 @@ fn concurrent_impact_calls_after_an_edit_build_the_graph_once() {
                         .code_impact(crate::engine::types::graph::ImpactParams {
                             path: Some(RelPath::from("src/b.rs")),
                             symbol: None,
+                            symbol_path: None,
+                            symbol_line: None,
                             diff: None,
                             depth: None,
                             include_type_imports: false,

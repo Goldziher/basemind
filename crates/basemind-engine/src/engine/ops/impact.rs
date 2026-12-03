@@ -26,6 +26,7 @@ const SYMBOL_DEFINITIONS_MAX: usize = 256;
 /// The files the walk starts from, and what named them.
 struct Targets {
     kind: &'static str,
+    truncated: bool,
     paths: Vec<RelPath>,
     definitions: Vec<ImpactDefinition>,
     scope_files: Option<usize>,
@@ -63,10 +64,11 @@ impl Workspace {
         } else {
             None
         };
+        let pin = pin_of(&p)?;
         let targets = if let Some(path) = p.path {
             file_target(self, path)?
         } else if let Some(name) = p.symbol {
-            symbol_target(self, &name)?
+            symbol_target(self, &name, pin.as_ref())?
         } else {
             diff_target(self, p.diff.as_deref().unwrap_or_default())?
         };
@@ -83,6 +85,31 @@ impl Workspace {
         response.notice = self.lifecycle_notice();
         response.elapsed_us = elapsed_us(started);
         Ok(response)
+    }
+}
+
+/// The definition a symbol target is pinned to: its file and, when given, its first line.
+struct Pin {
+    path: RelPath,
+    line: Option<u32>,
+}
+
+impl Pin {
+    fn matches(&self, definition: &ImpactDefinition) -> bool {
+        definition.path == self.path && self.line.is_none_or(|line| definition.line == line)
+    }
+}
+
+/// The pin `symbol_path` and `symbol_line` name, refused when they lack a `symbol` to pin.
+fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
+    match (&p.symbol_path, p.symbol_line) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(shape("`symbol_line` needs `symbol_path`")),
+        (Some(_), _) if p.symbol.is_none() => Err(shape("`symbol_path` pins a `symbol`; name one")),
+        (Some(path), line) => Ok(Some(Pin {
+            path: path.clone(),
+            line,
+        })),
     }
 }
 
@@ -105,14 +132,15 @@ fn file_target(ws: &Workspace, path: RelPath) -> Result<Targets, EngineError> {
     }
     Ok(Targets {
         kind: "file",
+        truncated: false,
         paths: vec![path],
         definitions: Vec::new(),
         scope_files: None,
     })
 }
 
-/// Every file defining `name`, exactly.
-fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
+/// Every file defining `name`, exactly, or only the definition `pin` names.
+fn symbol_target(ws: &Workspace, name: &str, pin: Option<&Pin>) -> Result<Targets, EngineError> {
     let store = ws.store_read();
     let Some(view) = store.read_index_view() else {
         drop(store);
@@ -121,8 +149,8 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
         }));
     };
     let cache = ws.cache.load_full();
-    let mut definitions: Vec<ImpactDefinition> = view
-        .symbols_by_name_lookup(name, SYMBOL_DEFINITIONS_MAX)
+    let mut found: Vec<ImpactDefinition> = view
+        .symbols_by_name_lookup(name, SYMBOL_DEFINITIONS_MAX + 1)
         .into_iter()
         .filter(|(found, _, path, _)| found == name && store.index.files.contains_key(path))
         .filter_map(|(_, kind, path, start_byte)| {
@@ -138,11 +166,23 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
             })
         })
         .collect();
+    found.retain(|definition| pin.is_none_or(|pin| pin.matches(definition)));
+    let truncated = found.len() > SYMBOL_DEFINITIONS_MAX;
+    found.truncate(SYMBOL_DEFINITIONS_MAX);
+    let mut definitions = found;
     if definitions.is_empty() {
         drop(view);
         drop(store);
         if let Some(refusal) = index_not_ready(ws, "code impact") {
             return Err(refusal);
+        }
+        if let Some(pin) = pin {
+            let line = pin.line.map_or_else(String::new, |line| format!(":{line}"));
+            return Err(EngineError::invalid_argument(format!(
+                "`code impact`: no definition named `{name}` at {}{line} is indexed; find its path and line with \
+                 `basemind code symbols {name}`",
+                pin.path
+            )));
         }
         return Err(EngineError::invalid_argument(format!(
             "`code impact`: no definition named `{name}` is indexed; find the exact name with `basemind code \
@@ -155,6 +195,7 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
     paths.dedup();
     Ok(Targets {
         kind: "symbol",
+        truncated,
         paths,
         definitions,
         scope_files: None,
@@ -184,6 +225,7 @@ fn diff_target(ws: &Workspace, diff: &str) -> Result<Targets, EngineError> {
     paths.sort_unstable();
     Ok(Targets {
         kind: "diff",
+        truncated: false,
         paths,
         definitions: Vec::new(),
         scope_files: Some(scope.len()),
@@ -239,6 +281,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
     ImpactResponse {
         target: targets.kind,
         targets: targets.paths,
+        targets_truncated: targets.truncated,
         definitions: targets.definitions,
         scope_files: targets.scope_files,
         targets_in_cycles,
