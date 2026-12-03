@@ -495,9 +495,10 @@ mod tests {
             config_of(&[(MODEL_CACHE_DIR_ENV, "models")]).models.cache_dir,
             Some(cwd.join("models"))
         );
+        let absolute = cwd.join("srv").join("models");
         assert_eq!(
-            config_of(&[(MODEL_CACHE_DIR_ENV, "/srv/models")]).models.cache_dir,
-            Some(PathBuf::from("/srv/models"))
+            config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))]).models.cache_dir,
+            Some(absolute)
         );
     }
 
