@@ -26,14 +26,15 @@ pub struct WorkspaceId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GroupId(String);
 
-/// Check `id` against `[A-Za-z0-9._-]{1,128}`, refusing `.` and `..` too, which that pattern allows
-/// but which name the directory itself or its parent. `what` names the id in the error, which never
+/// Check `id` against `[a-z0-9._-]{1,128}`, refusing `.` and `..` too, which that pattern allows
+/// but which name the directory itself or its parent. Uppercase is refused so two ids that differ
+/// only in case cannot name one directory on a case-insensitive file system. `what` names the id in the error, which never
 /// repeats the rejected text.
 fn validate(what: &str, id: &str) -> Result<(), EngineError> {
-    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-');
     if id.is_empty() || id.chars().count() > MAX_ID_LEN || !id.chars().all(allowed) || matches!(id, "." | "..") {
         return Err(EngineError::invalid_argument(format!(
-            "{what} must be 1 to {MAX_ID_LEN} characters of letters, digits, `.`, `_` and `-`, and not `.` or `..`"
+            "{what} must be 1 to {MAX_ID_LEN} characters of lowercase letters, digits, `.`, `_` and `-`, and not `.` or `..`"
         )));
     }
     Ok(())
@@ -51,7 +52,7 @@ macro_rules! identity {
             ///
             /// # Errors
             ///
-            /// `InvalidArgument` when `id` is not 1 to 128 characters of `[A-Za-z0-9._-]`, or is `.`
+            /// `InvalidArgument` when `id` is not 1 to 128 characters of `[a-z0-9._-]`, or is `.`
             /// or `..`. Nothing is created.
             pub fn new(id: &str) -> Result<Self, EngineError> {
                 validate($what, id)?;

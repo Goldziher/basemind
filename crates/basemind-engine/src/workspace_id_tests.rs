@@ -26,7 +26,7 @@ fn a_default_identity_is_itself_a_valid_caller_supplied_one() {
 #[test]
 fn a_safe_id_is_kept_as_given() {
     let longest = "a".repeat(MAX_ID_LEN);
-    for id in ["a", "repo-1", "org.repo_main", "A9._-", longest.as_str(), "..x", "a.."] {
+    for id in ["a", "repo-1", "org.repo_main", "a9._-", longest.as_str(), "..x", "a.."] {
         assert_eq!(WorkspaceId::new(id).unwrap().as_str(), id);
         assert_eq!(GroupId::new(id).unwrap().to_string(), id);
     }
@@ -35,7 +35,7 @@ fn a_safe_id_is_kept_as_given() {
 #[test]
 fn an_unsafe_id_is_an_invalid_argument() {
     let too_long = "a".repeat(MAX_ID_LEN + 1);
-    for id in ["", ".", "..", "a/b", "a\\b", "a b", "caf\u{e9}", "a\0b", "../x", too_long.as_str()] {
+    for id in ["", ".", "..", "a/b", "a\\b", "a b", "caf\u{e9}", "Repo", "REPO-A", "a\0b", "../x", too_long.as_str()] {
         assert!(
             matches!(WorkspaceId::new(id), Err(EngineError::InvalidArgument(_))),
             "{id:?} as a workspace id"
@@ -66,4 +66,13 @@ fn one_path_with_two_ids_has_two_cache_directories() {
         data.group_index_dir_of(&GroupId::new("team").unwrap()),
         Path::new("/data/cache/groups/team")
     );
+}
+
+#[test]
+fn ids_differing_only_in_case_are_refused_so_they_cannot_share_a_directory() {
+    assert!(WorkspaceId::new("repo-a").is_ok());
+    for id in ["REPO-A", "Repo-a"] {
+        assert!(matches!(WorkspaceId::new(id), Err(EngineError::InvalidArgument(_))), "{id}");
+        assert!(matches!(GroupId::new(id), Err(EngineError::InvalidArgument(_))), "{id}");
+    }
 }
