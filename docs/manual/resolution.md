@@ -19,6 +19,7 @@ Each call site carries `resolution`, one of:
 | `scope_resolved` | Binds to a local binding that is not an indexed definition: a variable, a parameter, or an import whose target is not indexed. |
 | `elsewhere` | Checked against the definition pinned with `path`, and binds to another one. |
 | `name_only` | No resolution facts for the site: matched by name alone. |
+| `name_unique` | Matched by name alone on a pinned-definition (`path`) page, and the index holds exactly one definition of the name: the site can only call that one, though nothing proves it does. |
 | `external` | No resolution facts, and the index defines no symbol of the name. |
 | `path_match` | An HTTP call linked to a route by its method and normalized path. |
 

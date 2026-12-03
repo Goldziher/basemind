@@ -31,6 +31,10 @@ pub struct ImpactParams {
     /// Also follow Rust `mod x;` declarations.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_module_decls: bool,
+    /// Symbol target: also follow callers graded `name_unique` (matched by name alone, the only
+    /// definition of the name) when walking callers beyond the first level.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_name_unique: bool,
 }
 
 /// One file the change can break.

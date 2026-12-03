@@ -45,6 +45,7 @@ impl Workspace {
         let limits = WalkLimits::new(p.depth);
         let tiers = tiers(p.include_type_imports, p.include_module_decls);
         let symbol = p.symbol.clone();
+        let follow_name_unique = p.follow_name_unique;
         let targets = if let Some(path) = p.path {
             file_target(self, path)?
         } else if let Some(name) = p.symbol {
@@ -55,7 +56,7 @@ impl Workspace {
         let graph = import_graph(self)?;
         let mut response = answer(&graph, targets, limits, tiers);
         if let Some(name) = symbol {
-            add_calls(self, &mut response, &name, limits.depth);
+            add_calls(self, &mut response, &name, limits.depth, follow_name_unique);
         }
         impact_order::finish(&mut response);
         response.notice = self.lifecycle_notice();
@@ -169,8 +170,8 @@ fn diff_target(ws: &Workspace, diff: &str) -> Result<Targets, EngineError> {
 }
 
 /// The call-level answer of a symbol target: its callers over proven edges and the calls it makes.
-fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u8) {
-    let callers = upstream(ws, &response.definitions, name, depth);
+fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u8, follow_name_unique: bool) {
+    let callers = upstream(ws, &response.definitions, name, depth, follow_name_unique);
     let callees = downstream(ws, &response.definitions, name);
     response.callers = callers.rows;
     response.callers_truncated_reason = callers.truncated;
