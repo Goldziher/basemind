@@ -76,11 +76,7 @@ fn method_names_match_exactly_or_by_a_lowered_first_letter() {
 
 #[test]
 fn generated_code_is_recognised_by_suffix() {
-    for path in [
-        "gen/billing_grpc.pb.go",
-        "gen/billing_pb2_grpc.py",
-        "web/billing_pb.ts",
-    ] {
+    for path in ["gen/billing_grpc.pb.go", "gen/billing_pb2_grpc.py", "web/billing_pb.ts"] {
         assert!(is_generated(path), "{path}");
     }
     for path in ["cmd/main.go", "app/client.py", "src/billing.ts"] {
@@ -118,7 +114,12 @@ fn a_call_without_a_stub_in_its_file_links_to_nothing() {
 
 #[test]
 fn a_provider_no_call_reaches_is_an_orphan_with_its_stub_files() {
-    let files = [file("app/client.py", "python", true, &[("BillingStub", 3), ("Create", 4)])];
+    let files = [file(
+        "app/client.py",
+        "python",
+        true,
+        &[("BillingStub", 3), ("Create", 4)],
+    )];
     let linked = link(&billing(), &files);
     assert_eq!(linked.orphan_providers.len(), 1);
     let orphan = &linked.orphan_providers[0];
@@ -162,7 +163,12 @@ fn services_of_one_name_in_two_packages_make_a_call_ambiguous_and_never_pick() {
         provider("acme.v1", "Billing", "Create", "v1/billing.proto", 4),
         provider("acme.v2", "Billing", "Create", "v2/billing.proto", 4),
     ];
-    let files = [file("cmd/main.go", "go", true, &[("NewBillingClient", 1), ("Create", 2)])];
+    let files = [file(
+        "cmd/main.go",
+        "go",
+        true,
+        &[("NewBillingClient", 1), ("Create", 2)],
+    )];
     let linked = link(&providers, &files);
     assert!(linked.links.is_empty());
     assert!(linked.orphan_providers.is_empty(), "both candidates are reached");
@@ -197,7 +203,12 @@ fn one_id_declared_in_two_files_is_linked_in_both_and_not_ambiguous() {
         provider("acme.v1", "Billing", "Create", "a/billing.proto", 4),
         provider("acme.v1", "Billing", "Create", "b/billing.proto", 4),
     ];
-    let files = [file("cmd/main.go", "go", true, &[("NewBillingClient", 1), ("Create", 2)])];
+    let files = [file(
+        "cmd/main.go",
+        "go",
+        true,
+        &[("NewBillingClient", 1), ("Create", 2)],
+    )];
     let linked = link(&providers, &files);
     assert!(linked.ambiguous.is_empty());
     assert_eq!(linked.links.len(), 2);
@@ -211,6 +222,11 @@ fn a_proto_with_no_package_has_an_unqualified_id() {
         method: "Create".to_string(),
         site: site("billing.proto", 3),
     }];
-    let files = [file("cmd/main.go", "go", true, &[("NewBillingClient", 1), ("Create", 2)])];
+    let files = [file(
+        "cmd/main.go",
+        "go",
+        true,
+        &[("NewBillingClient", 1), ("Create", 2)],
+    )];
     assert_eq!(link(&providers, &files).links[0].id, "grpc::Billing/Create");
 }

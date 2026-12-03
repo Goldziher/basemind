@@ -220,7 +220,12 @@ fn a_path_narrows_the_diff_and_a_small_budget_truncates_it() {
         })
         .expect("symbol_diff");
     assert_eq!(narrowed.files_changed, 1);
-    assert!(narrowed.changes.iter().all(|change| change.path == RelPath::from("src/lib.rs")));
+    assert!(
+        narrowed
+            .changes
+            .iter()
+            .all(|change| change.path == RelPath::from("src/lib.rs"))
+    );
 
     let cut = ws
         .symbol_diff(SymbolDiffParams {
@@ -232,7 +237,10 @@ fn a_path_narrows_the_diff_and_a_small_budget_truncates_it() {
         .expect("symbol_diff");
     assert!(cut.truncated);
     assert_eq!(cut.truncated_reason, Some("max_tokens"));
-    assert!(cut.changes.is_empty(), "a change over the budget is dropped, the first included");
+    assert!(
+        cut.changes.is_empty(),
+        "a change over the budget is dropped, the first included"
+    );
 }
 
 #[test]
@@ -259,7 +267,11 @@ fn outline_at_reads_the_revision_and_reports_an_absent_path() {
     assert!(names("HEAD~1").contains(&"old_name".to_string()));
     assert!(!names("HEAD~1").contains(&"new_name".to_string()));
     assert!(names("HEAD").contains(&"new_name".to_string()));
-    assert!(ws.outline_at("HEAD", &RelPath::from("src/missing.rs")).unwrap().is_none());
+    assert!(
+        ws.outline_at("HEAD", &RelPath::from("src/missing.rs"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

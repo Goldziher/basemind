@@ -46,7 +46,9 @@ impl GcSchedulerConfig {
 #[derive(Debug, Error)]
 pub enum GcSchedulerError {
     /// No host registered on the gate, so nothing guarantees that a scan holds its shared side.
-    #[error("the blob GC gate has no registered host: open workspaces through a pool or call BlobGcGate::register_host")]
+    #[error(
+        "the blob GC gate has no registered host: open workspaces through a pool or call BlobGcGate::register_host"
+    )]
     NoRegisteredHost,
     /// The operating system refused to start the thread.
     #[error("failed to start the GC thread: {0}")]
@@ -64,7 +66,11 @@ impl GcScheduler {
     ///
     /// [`GcSchedulerError::NoRegisteredHost`] when no host holds a registration on `gate`, and
     /// [`GcSchedulerError::Thread`] when the thread cannot start.
-    pub fn spawn(data: DataRoot, gate: Arc<BlobGcGate>, config: GcSchedulerConfig) -> Result<GcHandle, GcSchedulerError> {
+    pub fn spawn(
+        data: DataRoot,
+        gate: Arc<BlobGcGate>,
+        config: GcSchedulerConfig,
+    ) -> Result<GcHandle, GcSchedulerError> {
         if !gate.has_host() {
             return Err(GcSchedulerError::NoRegisteredHost);
         }

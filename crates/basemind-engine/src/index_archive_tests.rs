@@ -44,7 +44,12 @@ fn manifest(blobs: Vec<ManifestBlob>) -> Manifest {
 fn craft(path: &Path, manifest: &Manifest, entries: &[(&str, &[u8])]) {
     let file = std::fs::File::create(path).expect("create archive");
     let mut builder = tar::Builder::new(file);
-    append_entry(&mut builder, MANIFEST_NAME, &serde_json::to_vec(manifest).expect("json")).expect("manifest");
+    append_entry(
+        &mut builder,
+        MANIFEST_NAME,
+        &serde_json::to_vec(manifest).expect("json"),
+    )
+    .expect("manifest");
     for (name, bytes) in entries {
         let mut header = tar::Header::new_gnu();
         header.set_entry_type(tar::EntryType::Regular);
@@ -92,7 +97,11 @@ fn export_leaves_out_a_file_that_is_not_a_blob_of_this_schema() {
     let (dir, source) = data_home();
     let (name, bytes) = blob("kept", b"payload");
     place_blob(&source, &name, &bytes);
-    place_blob(&source, &format!("{}.fm.msgpack", blake3_hex(b"raw")), b"legacy raw msgpack");
+    place_blob(
+        &source,
+        &format!("{}.fm.msgpack", blake3_hex(b"raw")),
+        b"legacy raw msgpack",
+    );
 
     let report = export_archive(&source, &dir.path().join("seed.tar")).expect("export");
 
@@ -144,7 +153,11 @@ fn a_same_sized_tampered_blob_fails_the_digest() {
     let (name, original) = blob("one", b"payload");
     let (_, other) = blob("one", b"PAYLOAD");
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(vec![record(&name, &original)]), &[(&format!("blobs/{name}"), &other)]);
+    craft(
+        &archive,
+        &manifest(vec![record(&name, &original)]),
+        &[(&format!("blobs/{name}"), &other)],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("tampered");
 
@@ -159,7 +172,11 @@ fn a_blob_that_is_no_envelope_of_this_schema_is_refused() {
     let name = format!("{}.fm.msgpack", blake3_hex(b"one"));
     let garbage = b"not an envelope".to_vec();
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(vec![record(&name, &garbage)]), &[(&format!("blobs/{name}"), &garbage)]);
+    craft(
+        &archive,
+        &manifest(vec![record(&name, &garbage)]),
+        &[(&format!("blobs/{name}"), &garbage)],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("refused");
 
@@ -191,7 +208,11 @@ fn an_absolute_entry_path_is_rejected() {
     let (_target_dir, target) = data_home();
     let (name, bytes) = blob("one", b"payload");
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(vec![record(&name, &bytes)]), &[(&format!("/etc/{name}"), &bytes)]);
+    craft(
+        &archive,
+        &manifest(vec![record(&name, &bytes)]),
+        &[(&format!("/etc/{name}"), &bytes)],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("absolute");
 
@@ -216,7 +237,11 @@ fn an_entry_outside_the_blob_directory_is_rejected() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(Vec::new()), &[("workspaces/key/index.msgpack", b"x")]);
+    craft(
+        &archive,
+        &manifest(Vec::new()),
+        &[("workspaces/key/index.msgpack", b"x")],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("outside");
 
@@ -248,7 +273,11 @@ fn an_archive_over_the_byte_bound_is_refused() {
     let (_target_dir, target) = data_home();
     let (name, bytes) = blob("one", &[7; 64]);
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(vec![record(&name, &bytes)]), &[(&format!("blobs/{name}"), &bytes)]);
+    craft(
+        &archive,
+        &manifest(vec![record(&name, &bytes)]),
+        &[(&format!("blobs/{name}"), &bytes)],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits { max_bytes: 16 }).expect_err("too large");
 
@@ -264,7 +293,11 @@ fn an_entry_larger_than_the_manifest_says_is_refused_before_it_is_read() {
     let mut understated = record(&name, &bytes);
     understated.size = 1;
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(vec![understated]), &[(&format!("blobs/{name}"), &bytes)]);
+    craft(
+        &archive,
+        &manifest(vec![understated]),
+        &[(&format!("blobs/{name}"), &bytes)],
+    );
 
     let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("size lie");
 
@@ -284,8 +317,14 @@ fn a_format_mismatch_names_both_sides_and_writes_nothing() {
 
     let message = error.to_string();
     assert!(message.contains("blob schema"), "{message}");
-    assert!(message.contains(&(crate::extract::SCHEMA_VER + 1).to_string()), "{message}");
-    assert!(message.contains(&format!("uses {}", crate::extract::SCHEMA_VER)), "{message}");
+    assert!(
+        message.contains(&(crate::extract::SCHEMA_VER + 1).to_string()),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("uses {}", crate::extract::SCHEMA_VER)),
+        "{message}"
+    );
     assert!(!target.cache_dir().exists());
 }
 

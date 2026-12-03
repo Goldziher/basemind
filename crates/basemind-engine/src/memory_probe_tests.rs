@@ -45,7 +45,10 @@ fn a_probe_under_the_automatic_ceiling_admits_at_once() {
 #[test]
 fn an_explicit_ceiling_is_measured_against_the_probe_usage() {
     let setting = MaxFootprint::Mebibytes(100);
-    assert_eq!(outcome(setting, Fixed(Some(reading(150, 8192)))), AdmitOutcome::WaitedOut);
+    assert_eq!(
+        outcome(setting, Fixed(Some(reading(150, 8192)))),
+        AdmitOutcome::WaitedOut
+    );
     assert_eq!(outcome(setting, Fixed(Some(reading(50, 8192)))), AdmitOutcome::Clear);
 }
 
@@ -62,7 +65,10 @@ fn a_probe_with_no_reading_admits_without_throttling() {
 fn a_built_engine_hands_back_the_probe_it_was_given() {
     let tmp = tempfile::tempdir().expect("data home");
     let config = crate::config::engine::EngineConfig::new(crate::data_root::DataRoot::new(tmp.path()));
-    let plain = crate::engine::Engine::builder().config(config.clone()).build().expect("engine");
+    let plain = crate::engine::Engine::builder()
+        .config(config.clone())
+        .build()
+        .expect("engine");
     assert!(plain.memory_probe().is_none());
     let probe: Arc<dyn MemoryProbe> = Arc::new(Fixed(Some(reading(1, 2))));
     let engine = crate::engine::Engine::builder()

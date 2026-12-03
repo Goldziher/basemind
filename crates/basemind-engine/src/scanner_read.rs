@@ -135,7 +135,8 @@ impl ConfineCache {
     /// Whether `real_path`, an already resolved path, starts with the real path of `root`.
     fn root_contains(&mut self, root: &Path, real_path: &Path, now: Instant) -> bool {
         self.expire(now);
-        Self::resolve(&mut self.canonicalized, &mut self.root, root).is_some_and(|real_root| real_path.starts_with(real_root))
+        Self::resolve(&mut self.canonicalized, &mut self.root, root)
+            .is_some_and(|real_root| real_path.starts_with(real_root))
     }
 
     fn is_inside(&mut self, root: &Path, abs: &Path, now: Instant) -> bool {

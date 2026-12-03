@@ -151,11 +151,7 @@ pub fn generated_demotion(path: &str) -> f32 {
 
 /// Minus [`VENDORED_PENALTY`] for a vendored path, else zero.
 pub fn vendored_demotion(path: &str) -> f32 {
-    if is_vendored_path(path) {
-        -VENDORED_PENALTY
-    } else {
-        0.0
-    }
+    if is_vendored_path(path) { -VENDORED_PENALTY } else { 0.0 }
 }
 
 /// Minus [`DEPTH_PENALTY_PER_LEVEL`] for each directory level past [`FREE_DEPTH`], at most
@@ -180,11 +176,10 @@ fn is_test_path(path: &str) -> bool {
 }
 
 fn is_generated_path(path: &str) -> bool {
-    directories(path).any(|dir| GENERATED_DIRS.contains(&dir.to_ascii_lowercase().as_str()))
-        || {
-            let name = file_name(path);
-            GENERATED_MARKERS.iter().any(|marker| name.contains(marker))
-        }
+    directories(path).any(|dir| GENERATED_DIRS.contains(&dir.to_ascii_lowercase().as_str())) || {
+        let name = file_name(path);
+        GENERATED_MARKERS.iter().any(|marker| name.contains(marker))
+    }
 }
 
 fn is_vendored_path(path: &str) -> bool {

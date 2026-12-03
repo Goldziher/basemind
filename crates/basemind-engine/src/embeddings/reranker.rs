@@ -66,7 +66,9 @@ impl Reranker for XbergReranker {
             xberg::rerank(query.to_string(), documents, &config).map_err(anyhow::Error::from)
         })
         .map(|scored| scored.into_iter().map(|result| (result.index, result.score)).collect())
-        .map_err(|error| RetrievalError::Embed(format!("the reranker failed: {}", RetrievalError::boxed(&error)).into()))
+        .map_err(|error| {
+            RetrievalError::Embed(format!("the reranker failed: {}", RetrievalError::boxed(&error)).into())
+        })
     }
 }
 

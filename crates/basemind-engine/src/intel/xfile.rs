@@ -105,7 +105,10 @@ impl FileFacts {
             .reexports
             .iter()
             .map(|r| {
-                r.specifier.capacity() + r.named.as_ref().map_or(0, |n| n.exported.capacity() + n.imported.capacity())
+                r.specifier.capacity()
+                    + r.named
+                        .as_ref()
+                        .map_or(0, |n| n.exported.capacity() + n.imported.capacity())
             })
             .sum();
         imports

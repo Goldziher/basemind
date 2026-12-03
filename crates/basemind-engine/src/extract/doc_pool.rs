@@ -227,7 +227,10 @@ impl Pool {
                     self.release_slot();
                     Failure::new(
                         UNAVAILABLE,
-                        format!("could not start {} {WORKER_SUBCOMMAND}: {error}", self.program.display()),
+                        format!(
+                            "could not start {} {WORKER_SUBCOMMAND}: {error}",
+                            self.program.display()
+                        ),
                     )
                 });
             }

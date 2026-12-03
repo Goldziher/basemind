@@ -237,7 +237,10 @@ fn own_text(views: &[View<'_>], index: usize) -> Vec<u8> {
         .iter()
         .enumerate()
         .filter(|(i, view)| {
-            *i != index && view.start >= outer.start && view.end <= outer.end && (view.start, view.end) != (outer.start, outer.end)
+            *i != index
+                && view.start >= outer.start
+                && view.end <= outer.end
+                && (view.start, view.end) != (outer.start, outer.end)
         })
         .map(|(_, view)| (view.start, view.end))
         .collect();
@@ -285,10 +288,11 @@ fn diff_outlines(
 ) -> (Vec<SymbolChange>, u32) {
     let (old, new) = (views(old), views(new));
     let mut taken = (vec![false; old.len()], vec![false; new.len()]);
-    let same_key = |i: usize, j: usize| {
-        old[i].symbol.name == new[j].symbol.name && old[i].symbol.kind == new[j].symbol.kind
-    };
-    let mut pairs = pair_where(&mut taken, |i, j| same_key(i, j) && old[i].signature == new[j].signature);
+    let same_key =
+        |i: usize, j: usize| old[i].symbol.name == new[j].symbol.name && old[i].symbol.kind == new[j].symbol.kind;
+    let mut pairs = pair_where(&mut taken, |i, j| {
+        same_key(i, j) && old[i].signature == new[j].signature
+    });
     pairs.extend(pair_where(&mut taken, same_key));
 
     let erased = |views: &[View<'_>], taken: &[bool]| -> Vec<Option<String>> {
@@ -329,7 +333,10 @@ fn diff_outlines(
         }
     }
     for &(i, j) in &renamed {
-        found.push((new[j].symbol.start_byte, record(Some(&old[i]), Some(&new[j]), "renamed")));
+        found.push((
+            new[j].symbol.start_byte,
+            record(Some(&old[i]), Some(&new[j]), "renamed"),
+        ));
     }
     for (i, view) in old.iter().enumerate().filter(|(i, _)| !taken.0[*i]) {
         found.push((view.symbol.start_byte, record(Some(&old[i]), None, "removed")));

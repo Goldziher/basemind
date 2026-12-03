@@ -101,7 +101,10 @@ mod tests {
 
     #[test]
     fn a_path_missing_from_the_index_gets_the_language_of_its_name() {
-        assert_eq!(language_from_name(&RelPath::from("src/new.rs")).as_deref(), Some("rust"));
+        assert_eq!(
+            language_from_name(&RelPath::from("src/new.rs")).as_deref(),
+            Some("rust")
+        );
         assert_eq!(language_from_name(&RelPath::from("notes.no-such-extension")), None);
     }
 }

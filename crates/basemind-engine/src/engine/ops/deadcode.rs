@@ -159,7 +159,11 @@ impl Workspace {
     /// [`Workspace::code_deadcode`] that stops with [`EngineError::Cancelled`] once `control` says
     /// so: before the import graph is read, after it, once the map is ready, and around the text
     /// sweep that dominates the cost.
-    pub fn code_deadcode_until(&self, p: DeadcodeParams, control: &CallControl) -> Result<DeadcodeResponse, EngineError> {
+    pub fn code_deadcode_until(
+        &self,
+        p: DeadcodeParams,
+        control: &CallControl,
+    ) -> Result<DeadcodeResponse, EngineError> {
         control.check()?;
         let started = std::time::Instant::now();
         let request = Request::parse(p)?;

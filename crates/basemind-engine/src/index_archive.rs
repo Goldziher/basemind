@@ -189,9 +189,8 @@ fn io_error(context: &'static str, path: &Path) -> impl Fn(std::io::Error) -> Ar
 
 /// Whether `name` is a blob file name: 64 lowercase hex digits and a known tier suffix.
 pub fn is_blob_name(name: &str) -> bool {
-    blob_stem(name).is_some_and(|stem| {
-        stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    blob_stem(name)
+        .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
 /// Why `bytes` is not a blob envelope of this binary's schema, or `None` when it is one.
@@ -301,8 +300,8 @@ fn write_archive(dest: &Path, manifest: &Manifest, sources: &[PathBuf]) -> Resul
     let write_err = io_error("write archive", dest);
     {
         let mut builder = tar::Builder::new(std::io::BufWriter::new(staged.as_file_mut()));
-        let manifest_json = serde_json::to_vec(manifest)
-            .map_err(|error| ArchiveError::Manifest(format!("serialize: {error}")))?;
+        let manifest_json =
+            serde_json::to_vec(manifest).map_err(|error| ArchiveError::Manifest(format!("serialize: {error}")))?;
         append_entry(&mut builder, MANIFEST_NAME, &manifest_json).map_err(&write_err)?;
         for (record, source) in manifest.blobs.iter().zip(sources) {
             let bytes = std::fs::read(source).map_err(io_error("read blob", source))?;
@@ -317,13 +316,11 @@ fn write_archive(dest: &Path, manifest: &Manifest, sources: &[PathBuf]) -> Resul
         let mut writer = builder.into_inner().map_err(&write_err)?;
         writer.flush().map_err(&write_err)?;
     }
-    staged
-        .persist(dest)
-        .map_err(|error| ArchiveError::Io {
-            context: "place archive at",
-            path: dest.to_path_buf(),
-            source: error.error,
-        })?;
+    staged.persist(dest).map_err(|error| ArchiveError::Io {
+        context: "place archive at",
+        path: dest.to_path_buf(),
+        source: error.error,
+    })?;
     Ok(())
 }
 
@@ -344,10 +341,7 @@ fn unexpected(path: &str, reason: &'static str) -> ArchiveError {
 }
 
 /// Read and check the manifest, the first entry of the archive, and bound the blobs it lists.
-fn read_manifest<R: Read>(
-    entries: &mut tar::Entries<'_, R>,
-    limits: ImportLimits,
-) -> Result<Manifest, ArchiveError> {
+fn read_manifest<R: Read>(entries: &mut tar::Entries<'_, R>, limits: ImportLimits) -> Result<Manifest, ArchiveError> {
     let mut entry = entries
         .next()
         .ok_or_else(|| ArchiveError::Manifest("the archive is empty".to_string()))?
@@ -357,7 +351,10 @@ fn read_manifest<R: Read>(
         .map_err(|error| ArchiveError::Manifest(format!("read entry path: {error}")))?
         .into_owned();
     if entry_name(&path)? != MANIFEST_NAME {
-        return Err(ArchiveError::Manifest(format!("the first entry is `{}`, not `{MANIFEST_NAME}`", path.display())));
+        return Err(ArchiveError::Manifest(format!(
+            "the first entry is `{}`, not `{MANIFEST_NAME}`",
+            path.display()
+        )));
     }
     if entry.size() > MAX_MANIFEST_BYTES {
         return Err(ArchiveError::TooLarge {
@@ -390,7 +387,9 @@ fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), Archiv
             return Err(bad("the manifest names it with something that is not a blob file name"));
         }
         if hashing::from_hex(&blob.blake3).is_none_or(|_| blob.blake3.bytes().any(|b| b.is_ascii_uppercase())) {
-            return Err(bad("the manifest gives it a digest that is not 64 lowercase hex digits"));
+            return Err(bad(
+                "the manifest gives it a digest that is not 64 lowercase hex digits",
+            ));
         }
         if !names.insert(blob.name.as_str()) {
             return Err(bad("the manifest lists it twice"));
@@ -450,7 +449,11 @@ pub fn import_archive(data: &DataRoot, src: &Path, limits: ImportLimits) -> Resu
             reason,
         };
         if entry.size() != record.size {
-            return Err(bad(format!("it is {} bytes, the manifest says {}", entry.size(), record.size)));
+            return Err(bad(format!(
+                "it is {} bytes, the manifest says {}",
+                entry.size(),
+                record.size
+            )));
         }
         let mut bytes = Vec::new();
         entry

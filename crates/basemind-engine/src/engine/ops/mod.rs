@@ -43,9 +43,10 @@ mod search_limit_tests {
     }
 }
 
-mod change_check;
 #[cfg(all(test, any(feature = "code-intel-js", feature = "code-intel-stack")))]
 mod call_control_tests;
+mod change_check;
+mod change_impact;
 pub mod code_grep;
 mod code_outline;
 mod code_path;
@@ -66,7 +67,6 @@ mod deadcode_symbols;
 mod docs_search;
 mod explain;
 pub mod find_files;
-mod change_impact;
 mod graph_report;
 mod impact;
 mod impact_calls;
@@ -75,9 +75,9 @@ pub mod index;
 mod memory;
 mod migration;
 pub mod overview;
+#[cfg(test)]
+mod rev_view_read_tests;
 mod task_context;
 #[cfg(feature = "code-search")]
 mod task_context_pack;
-#[cfg(test)]
-mod rev_view_read_tests;
 mod tests_reach;

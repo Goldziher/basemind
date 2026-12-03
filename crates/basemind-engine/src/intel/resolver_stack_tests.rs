@@ -181,7 +181,11 @@ fn java_nested_type_import_resolves_to_the_enclosing_type_file() {
 fn java_static_import_resolves_to_the_file_of_its_class() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path();
-    write(root, "com/x/Foo.java", "package com.x;\npublic class Foo { public static int f() { return 1; } }\n");
+    write(
+        root,
+        "com/x/Foo.java",
+        "package com.x;\npublic class Foo { public static int f() { return 1; } }\n",
+    );
     let resolver = SpecifierResolver::for_language("java").unwrap();
     for specifier in ["com.x.Foo.f", "com.x.Foo"] {
         let got = resolve_unprobed(&resolver, root, "com/y/S.java", &import(specifier, Some("f")));

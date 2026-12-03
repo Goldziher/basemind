@@ -23,8 +23,7 @@ const IMPORTED: &str = "imported";
 
 /// The note of a plan that reaches a caller through an import: the import declaration also names the
 /// symbol, and the plan lists call sites only.
-const IMPORTS_NOT_LISTED: &str =
-    "import declarations of the symbol are not in the edit list: update them by hand";
+const IMPORTS_NOT_LISTED: &str = "import declarations of the symbol are not in the edit list: update them by hand";
 
 /// The direct call sites of a symbol, sorted by what a change would do to each.
 #[derive(Debug, Default)]

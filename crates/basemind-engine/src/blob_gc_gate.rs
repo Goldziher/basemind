@@ -74,9 +74,7 @@ impl BlobGcGate {
     /// lasts as long as the returned registration.
     pub fn register_host(self: &Arc<Self>) -> GateRegistration {
         self.hosts.fetch_add(1, Ordering::AcqRel);
-        GateRegistration {
-            gate: Arc::clone(self),
-        }
+        GateRegistration { gate: Arc::clone(self) }
     }
 
     /// Whether a host has registered and not yet dropped its registration.

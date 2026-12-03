@@ -77,8 +77,14 @@ fn a_workspace_over_its_cap_goes_before_an_older_one_within_its_own() {
 
     assert_eq!(report.evicted, 1, "{report:?}");
     assert_eq!(report.over_cap_evicted, 1, "{report:?}");
-    assert!(!machine.fat.join(VIEWS_DIR).exists(), "the workspace over its cap is evicted");
-    assert!(machine.old.join(VIEWS_DIR).exists(), "the older workspace within its cap stays");
+    assert!(
+        !machine.fat.join(VIEWS_DIR).exists(),
+        "the workspace over its cap is evicted"
+    );
+    assert!(
+        machine.old.join(VIEWS_DIR).exists(),
+        "the older workspace within its cap stays"
+    );
 }
 
 #[test]

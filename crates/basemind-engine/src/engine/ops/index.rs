@@ -128,7 +128,9 @@ pub trait RescanProgress {
 
 /// The installed document-extraction isolation, as `index_status` reports it.
 fn document_isolation() -> Option<String> {
-    Some(crate::config::engine::with(|engine| engine.doc_isolation.mode.as_str().to_owned()))
+    Some(crate::config::engine::with(|engine| {
+        engine.doc_isolation.mode.as_str().to_owned()
+    }))
 }
 
 impl Workspace {
@@ -737,7 +739,10 @@ mod tests {
             scan,
         )
         .expect("scoped rescan");
-        assert!(degraded(&ws), "a rescan of one file does not make the whole index current");
+        assert!(
+            degraded(&ws),
+            "a rescan of one file does not make the whole index current"
+        );
 
         ws.index_rescan(IndexRescanParams::default(), &mut Quiet, scan)
             .expect("whole-tree rescan");
@@ -752,9 +757,14 @@ mod tests {
         let ws = unscanned_workspace(dir.path());
         ws.watch_health.note_drift();
         assert!(ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
-        assert_eq!(ws.watch_degraded_notice().map(|notice| notice.state), Some("watch_degraded"));
-        ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| Ok(RescanStats::default()))
-            .expect("rescan");
+        assert_eq!(
+            ws.watch_degraded_notice().map(|notice| notice.state),
+            Some("watch_degraded")
+        );
+        ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| {
+            Ok(RescanStats::default())
+        })
+        .expect("rescan");
         assert!(!ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
     }
 

@@ -38,7 +38,11 @@ pub(super) fn assign_scopes(lang: LangId, symbols: &mut [Symbol]) {
             let (outer, inner) = (&symbols[top], &symbols[i]);
             inner.end_byte <= outer.end_byte && (inner.start_byte, inner.end_byte) != (outer.start_byte, outer.end_byte)
         });
-        let own = symbols[i].scope.qualified_name.take().unwrap_or_else(|| symbols[i].name.clone());
+        let own = symbols[i]
+            .scope
+            .qualified_name
+            .take()
+            .unwrap_or_else(|| symbols[i].name.clone());
         let qualified = match container {
             Some(top) => {
                 let outer = &symbols[top];
@@ -88,7 +92,7 @@ fn params_key(language: &str, symbol: &Symbol) -> String {
     );
     let quotes = quote_chars(language);
     let Some(params) = callable
-        .then(|| symbol.signature.as_deref())
+        .then_some(symbol.signature.as_deref())
         .flatten()
         .and_then(|signature| parameter_list(signature, &symbol.name, quotes))
     else {

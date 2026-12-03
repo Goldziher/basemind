@@ -61,11 +61,13 @@ impl ReleaseMeter {
     /// `every`; that caller releases, and the count restarts.
     pub(crate) fn note(&self, bytes: u64, every: u64) -> bool {
         let mut release = false;
-        let _ = self.pending.try_update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
-            let total = pending.saturating_add(bytes);
-            release = total >= every;
-            Some(if release { 0 } else { total })
-        });
+        let _ = self
+            .pending
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |pending| {
+                let total = pending.saturating_add(bytes);
+                release = total >= every;
+                Some(if release { 0 } else { total })
+            });
         release
     }
 }

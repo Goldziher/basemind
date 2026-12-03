@@ -721,9 +721,7 @@ fn rank_candidates(candidates: &mut [EvictionCandidate], newer: &[PathBuf]) {
             candidate.protected = Some(ProtectionReason::MostRecentlyUsed);
         }
     }
-    candidates.sort_by(|a, b| {
-        (!a.over_cap, a.hot, a.activity, &a.dir).cmp(&(!b.over_cap, b.hot, b.activity, &b.dir))
-    });
+    candidates.sort_by(|a, b| (!a.over_cap, a.hot, a.activity, &a.dir).cmp(&(!b.over_cap, b.hot, b.activity, &b.dir)));
 }
 
 /// What became of a workspace picked for eviction.

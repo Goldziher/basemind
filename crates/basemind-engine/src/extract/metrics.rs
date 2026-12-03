@@ -88,7 +88,9 @@ pub(super) fn measure(node: Node<'_>, source: &[u8]) -> SymbolMetrics {
         || u32::from(node.child_by_field_name("parameter").is_some()),
         |list| {
             let mut cursor = list.walk();
-            list.named_children(&mut cursor).filter(|child| !child.is_extra()).count() as u32
+            list.named_children(&mut cursor)
+                .filter(|child| !child.is_extra())
+                .count() as u32
         },
     );
     let (mut cyclomatic, mut max_nesting) = (1u32, 0u32);

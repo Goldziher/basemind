@@ -56,7 +56,10 @@ fn lift_compares_support_with_the_other_files_own_change_rate() {
 #[test]
 fn a_commit_over_the_file_cap_contributes_nothing() {
     let mut commits = ten_commits();
-    let sweep: Vec<RelPath> = (0..51).map(|i| RelPath::from(format!("f{i}.rs"))).chain(paths(&["a.rs", "b.sql"])).collect();
+    let sweep: Vec<RelPath> = (0..51)
+        .map(|i| RelPath::from(format!("f{i}.rs")))
+        .chain(paths(&["a.rs", "b.sql"]))
+        .collect();
     commits.push((300, sweep));
     let tally = tally(&commits, &RelPath::from("a.rs"), 50);
     assert_eq!((tally.considered, tally.skipped, tally.target_commits), (10, 1, 10));
@@ -96,7 +99,9 @@ fn generated_and_vendored_are_excluded_unless_included() {
 
 #[test]
 fn an_unknown_role_is_refused() {
-    let error = excluded_roles(&["binary".to_string()]).expect_err("unknown role").to_string();
+    let error = excluded_roles(&["binary".to_string()])
+        .expect_err("unknown role")
+        .to_string();
     assert!(error.contains("unknown role `binary`"), "{error}");
 }
 

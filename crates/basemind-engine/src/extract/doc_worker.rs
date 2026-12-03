@@ -278,8 +278,15 @@ mod tests {
         for _ in 0..2 {
             let frame = read_frame(&mut answers).expect("read").expect("an answer per request");
             let response: Response = decode(&frame).expect("decode");
-            assert!(matches!(response, Response::Failed(Failure::Document(_))), "{response:?}");
+            assert!(
+                matches!(response, Response::Failed(Failure::Document(_))),
+                "{response:?}"
+            );
         }
-        assert_eq!(read_frame(&mut answers).unwrap(), None, "exactly one answer per request");
+        assert_eq!(
+            read_frame(&mut answers).unwrap(),
+            None,
+            "exactly one answer per request"
+        );
     }
 }

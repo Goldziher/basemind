@@ -92,18 +92,24 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
         row("code_refs", json!({"name": "main"}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_refs)
         }),
-        row("code_cycles", json!({}), |ws, n, p| direct(ws, n, p, Workspace::code_cycles)),
+        row("code_cycles", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_cycles)
+        }),
         row("code_deadcode", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_deadcode)
         }),
         row("code_explain", json!({"target": "main"}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_explain)
         }),
-        row("code_impact", json!({}), |ws, n, p| direct(ws, n, p, Workspace::code_impact)),
+        row("code_impact", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_impact)
+        }),
         row("code_migration_check", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_migration_check)
         }),
-        row("find_files", json!({}), |ws, n, p| direct(ws, n, p, Workspace::find_files)),
+        row("find_files", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::find_files)
+        }),
         row("overview", json!({}), |ws, n, p| direct(ws, n, p, Workspace::overview)),
         row("index_status", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::index_status)
@@ -113,7 +119,9 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             direct(ws, n, p, Workspace::git_blame)
         }),
         row("git_diff", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_diff)),
-        row("git_churn", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_churn)),
+        row("git_churn", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_churn)
+        }),
         row("git_hotspots", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::git_hotspots)
         }),

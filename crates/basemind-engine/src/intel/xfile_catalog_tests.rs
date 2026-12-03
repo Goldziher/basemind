@@ -123,9 +123,8 @@ fn heap_bytes_counts_every_string_and_vector_of_the_facts() {
         + facts.imports[0].specifier.capacity()
         + facts.imports[0].imported.as_ref().map_or(0, String::capacity)
         + facts.exports[0].name.capacity();
-    let vectors = std::mem::size_of::<ImportEdge>()
-        + std::mem::size_of::<ExportEdge>()
-        + std::mem::size_of::<ResolvedEdge>();
+    let vectors =
+        std::mem::size_of::<ImportEdge>() + std::mem::size_of::<ExportEdge>() + std::mem::size_of::<ResolvedEdge>();
 
     assert_eq!(facts.heap_bytes(), strings + vectors);
 }

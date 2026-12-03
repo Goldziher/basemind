@@ -394,5 +394,8 @@ fn a_same_named_definition_inserted_above_does_not_change_the_commits_listed() {
     )
     .expect("`B::new` has a history");
 
-    assert_eq!(changes(&response), [("modified", "change B"), ("introduced", "introduce")]);
+    assert_eq!(
+        changes(&response),
+        [("modified", "change B"), ("introduced", "introduce")]
+    );
 }

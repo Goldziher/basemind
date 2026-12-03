@@ -21,9 +21,6 @@ pub mod api;
 pub mod backpressure;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod blob_gc_gate;
-/// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
-#[cfg(feature = "documents")]
-pub(crate) mod doc_budget;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod boot_identity;
 #[cfg(feature = "code-search")]
@@ -45,6 +42,9 @@ pub mod data_root;
 pub mod deps_docs;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod disk_space;
+/// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
+#[cfg(feature = "documents")]
+pub(crate) mod doc_budget;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod drift;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

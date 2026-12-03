@@ -133,7 +133,10 @@ mod tests {
 
     #[test]
     fn the_same_text_gives_the_same_vector() {
-        assert_eq!(HashingBackend.embed("Parse Config"), HashingBackend.embed("parse config"));
+        assert_eq!(
+            HashingBackend.embed("Parse Config"),
+            HashingBackend.embed("parse config")
+        );
     }
 
     #[test]

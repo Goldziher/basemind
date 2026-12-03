@@ -27,7 +27,11 @@ fn a_rust_test_attribute_marks_the_function() {
 
 #[test]
 fn a_cfg_test_module_attribute_is_not_a_test_marker() {
-    assert!(!is_test("rust", "#[cfg(test)]\nfn only_in_tests() {}\n", "only_in_tests"));
+    assert!(!is_test(
+        "rust",
+        "#[cfg(test)]\nfn only_in_tests() {}\n",
+        "only_in_tests"
+    ));
 }
 
 #[test]

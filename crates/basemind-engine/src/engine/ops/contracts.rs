@@ -142,13 +142,7 @@ fn capped<T>(mut list: Vec<T>, limit: usize) -> Vec<T> {
 }
 
 /// The answer for `linked`, scoped to the request's path and cut at its limit.
-fn respond(
-    request: &Request,
-    providers: usize,
-    linked: Linked,
-    ws: &Workspace,
-    started: Instant,
-) -> ContractsResponse {
+fn respond(request: &Request, providers: usize, linked: Linked, ws: &Workspace, started: Instant) -> ContractsResponse {
     let links: Vec<_> = linked
         .links
         .into_iter()

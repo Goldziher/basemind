@@ -15,7 +15,10 @@ fn exercise(store: &dyn BlobStore) {
     store.put(BlobTier::Doc, &a, b"one").unwrap();
     assert_eq!(store.get(BlobTier::Doc, &a).unwrap().as_deref(), Some(&b"one"[..]));
     assert!(store.contains(BlobTier::Doc, &a).unwrap());
-    assert!(!store.contains(BlobTier::FileMap, &a).unwrap(), "tiers are separate keys");
+    assert!(
+        !store.contains(BlobTier::FileMap, &a).unwrap(),
+        "tiers are separate keys"
+    );
 
     store.put(BlobTier::Doc, &a, b"three").unwrap();
     assert_eq!(store.get(BlobTier::Doc, &a).unwrap().as_deref(), Some(&b"three"[..]));

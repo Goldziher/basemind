@@ -109,7 +109,10 @@ mod enabled {
             Ok(CodeSearchPage {
                 ranking,
                 scope_files: scope.as_ref().map(ChangeScope::len),
-                scope_importers_unknown: scope.as_ref().map(|scope| scope.importers_unknown().to_vec()).unwrap_or_default(),
+                scope_importers_unknown: scope
+                    .as_ref()
+                    .map(|scope| scope.importers_unknown().to_vec())
+                    .unwrap_or_default(),
                 budgeted: page.budgeted,
                 depth_cut: page.depth_cut,
                 next_cursor: page.next_cursor,

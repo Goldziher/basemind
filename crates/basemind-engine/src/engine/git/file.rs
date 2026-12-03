@@ -555,7 +555,15 @@ pub(super) fn run_symbol_history(
             .map_err(|e| EngineError::internal(format!("blob: {e}")))?;
         Ok(blob.and_then(|(bytes, oid)| {
             outline_entry_for_blob(&ws.outline_cache, oid, lang, bytes).and_then(|entry| {
-                symbol_fingerprint(&entry, &params.name, kind, occurrence, signature.as_ref(), lang, hash_mode)
+                symbol_fingerprint(
+                    &entry,
+                    &params.name,
+                    kind,
+                    occurrence,
+                    signature.as_ref(),
+                    lang,
+                    hash_mode,
+                )
             })
         }))
     };

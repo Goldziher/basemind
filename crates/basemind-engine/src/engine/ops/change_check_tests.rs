@@ -2,8 +2,8 @@
 //! synthetic inputs, and both commands through a scanned Rust crate.
 
 use super::*;
-use crate::engine::types::graph::{GraphCoverage, ImpactBuckets};
 use crate::engine::types::LifecycleNotice;
+use crate::engine::types::graph::{GraphCoverage, ImpactBuckets};
 use crate::path::RelPath;
 
 fn caller(path: &str, line: u32, resolution: &'static str, depth: u8) -> ImpactCaller {
@@ -73,7 +73,11 @@ fn proven_callers_are_sorted_by_where_they_live_and_make_the_delete_unsafe() {
     ]));
     assert_eq!(answer.verdict, DeleteVerdict::Unsafe);
     assert_eq!(
-        answer.callers.iter().map(|row| (row.path.to_string(), row.line)).collect::<Vec<_>>(),
+        answer
+            .callers
+            .iter()
+            .map(|row| (row.path.to_string(), row.line))
+            .collect::<Vec<_>>(),
         [("src/a.rs".to_string(), 3)]
     );
     assert_eq!(answer.test_callers[0].path, RelPath::from("tests/a_test.rs"));
@@ -100,7 +104,10 @@ fn a_cut_list_a_notice_or_a_pending_resolve_pass_is_never_safe() {
     let mut cut = response(Vec::new());
     cut.callers_truncated_reason = Some("limit");
     let cut = delete_of(cut);
-    assert_eq!((cut.verdict, cut.truncated_reason), (DeleteVerdict::Unverified, Some("limit")));
+    assert_eq!(
+        (cut.verdict, cut.truncated_reason),
+        (DeleteVerdict::Unverified, Some("limit"))
+    );
 
     let mut stale = response(Vec::new());
     stale.notice = Some(LifecycleNotice::empty_index());
@@ -179,7 +186,9 @@ mod scanned {
     fn deleting_a_called_function_names_every_direct_caller_and_is_never_safe() {
         let (_dir, ws) = workspace();
         let answer = ws
-            .code_safe_delete(SafeDeleteParams { symbol: "ay".to_string() })
+            .code_safe_delete(SafeDeleteParams {
+                symbol: "ay".to_string(),
+            })
             .expect("safe-delete");
         assert_ne!(answer.verdict, DeleteVerdict::Safe);
         let mut sites = lines(&answer.callers);
@@ -198,9 +207,11 @@ mod scanned {
                 new_name: "ay2".to_string(),
             })
             .expect("rename plan");
-        assert!(plan.edits.iter().any(|edit| edit.role == EditRole::Definition
-            && edit.path == RelPath::from("src/a.rs")
-            && edit.line == 2));
+        assert!(
+            plan.edits.iter().any(|edit| edit.role == EditRole::Definition
+                && edit.path == RelPath::from("src/a.rs")
+                && edit.line == 2)
+        );
         assert!(plan.collisions.is_empty());
         assert_eq!(std::fs::read_to_string(dir.path().join("src/a.rs")).unwrap(), before);
     }

@@ -35,7 +35,20 @@ fn a_safe_id_is_kept_as_given() {
 #[test]
 fn an_unsafe_id_is_an_invalid_argument() {
     let too_long = "a".repeat(MAX_ID_LEN + 1);
-    for id in ["", ".", "..", "a/b", "a\\b", "a b", "caf\u{e9}", "Repo", "REPO-A", "a\0b", "../x", too_long.as_str()] {
+    for id in [
+        "",
+        ".",
+        "..",
+        "a/b",
+        "a\\b",
+        "a b",
+        "caf\u{e9}",
+        "Repo",
+        "REPO-A",
+        "a\0b",
+        "../x",
+        too_long.as_str(),
+    ] {
         assert!(
             matches!(WorkspaceId::new(id), Err(EngineError::InvalidArgument(_))),
             "{id:?} as a workspace id"
@@ -57,7 +70,10 @@ fn the_error_does_not_repeat_the_rejected_text() {
 fn one_path_with_two_ids_has_two_cache_directories() {
     let data = DataRoot::new("/data");
     let (first, second) = (WorkspaceId::new("repo-a").unwrap(), WorkspaceId::new("repo-b").unwrap());
-    assert_ne!(data.workspace_cache_dir_of(&first), data.workspace_cache_dir_of(&second));
+    assert_ne!(
+        data.workspace_cache_dir_of(&first),
+        data.workspace_cache_dir_of(&second)
+    );
     assert_eq!(
         data.workspace_cache_dir_of(&first),
         Path::new("/data/cache/workspaces/repo-a")
@@ -72,7 +88,10 @@ fn one_path_with_two_ids_has_two_cache_directories() {
 fn ids_differing_only_in_case_are_refused_so_they_cannot_share_a_directory() {
     assert!(WorkspaceId::new("repo-a").is_ok());
     for id in ["REPO-A", "Repo-a"] {
-        assert!(matches!(WorkspaceId::new(id), Err(EngineError::InvalidArgument(_))), "{id}");
+        assert!(
+            matches!(WorkspaceId::new(id), Err(EngineError::InvalidArgument(_))),
+            "{id}"
+        );
         assert!(matches!(GroupId::new(id), Err(EngineError::InvalidArgument(_))), "{id}");
     }
 }

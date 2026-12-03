@@ -23,10 +23,10 @@ mod deadcode;
 mod explain;
 #[path = "analysis_impact.rs"]
 mod impact;
-#[path = "analysis_reach.rs"]
-mod reach;
 #[path = "analysis_path.rs"]
 mod path;
+#[path = "analysis_reach.rs"]
+mod reach;
 
 #[derive(Subcommand, Debug)]
 pub enum AnalysisCmd {

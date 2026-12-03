@@ -274,7 +274,11 @@ mod tests {
         let without_terminator = symbol("new", 0, 0, 12);
         assert_eq!(line_span(&without_terminator, Some(SOURCE)), (1, 2));
         let blank_tail = symbol("new", 0, 0, 14);
-        assert_eq!(line_span(&blank_tail, Some(SOURCE)), (1, 3), "a blank last line is a line");
+        assert_eq!(
+            line_span(&blank_tail, Some(SOURCE)),
+            (1, 3),
+            "a blank last line is a line"
+        );
     }
 
     #[test]

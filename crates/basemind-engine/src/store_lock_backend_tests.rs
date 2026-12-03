@@ -19,7 +19,9 @@ fn a_held_lock_refuses_a_second_acquire_until_the_guard_drops() {
 #[test]
 fn a_timed_acquire_waits_for_the_holder_to_release() {
     let dir = tempfile::tempdir().unwrap();
-    let guard = FlockLock.acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO)).unwrap();
+    let guard = FlockLock
+        .acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO))
+        .unwrap();
     let releaser = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(100));
         drop(guard);
@@ -91,10 +93,16 @@ fn a_custom_lock_is_used_through_the_trait_object() {
 #[test]
 fn a_timed_acquire_waits_out_a_wait_shorter_than_the_retry_interval() {
     let dir = tempfile::tempdir().unwrap();
-    let _held = FlockLock.acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO)).unwrap();
+    let _held = FlockLock
+        .acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO))
+        .unwrap();
     let wait = RETRY_INTERVAL / 2;
     let started = Instant::now();
     let refused = FlockLock.acquire(dir.path(), LockHolder::Rescan, Some(wait));
     assert!(matches!(refused, Err(StoreError::Locked { .. })), "{:?}", refused.err());
-    assert!(started.elapsed() >= wait, "returned after {:?}, before {wait:?}", started.elapsed());
+    assert!(
+        started.elapsed() >= wait,
+        "returned after {:?}, before {wait:?}",
+        started.elapsed()
+    );
 }

@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::data_root::DataRoot;
-use crate::engine::workspace::{
-    BootScan, ConfigSource, Hooks, OpenOptions, Workspace, WorkspaceSource, WorkspaceSpec,
-};
+use crate::engine::workspace::{BootScan, ConfigSource, Hooks, OpenOptions, Workspace, WorkspaceSource, WorkspaceSpec};
 use crate::engine::{Engine, EngineError};
 
 fn fixture_repo() -> tempfile::TempDir {
@@ -16,8 +14,10 @@ fn fixture_repo() -> tempfile::TempDir {
 
 fn process_engine() -> Engine {
     crate::store::init_isolated_cache();
-    Engine::new(crate::config::engine::EngineConfig::clone(&crate::config::engine::current()))
-        .expect("an engine on the process configuration")
+    Engine::new(crate::config::engine::EngineConfig::clone(
+        &crate::config::engine::current(),
+    ))
+    .expect("an engine on the process configuration")
 }
 
 fn spec(root: &Path) -> WorkspaceSpec {
@@ -58,10 +58,13 @@ fn open_leaves_the_initial_scan_to_the_caller_unless_asked() {
 #[test]
 fn open_runs_the_boot_scan_when_the_spec_asks() {
     let (repo, engine) = (fixture_repo(), process_engine());
-    let (workspace, owed) =
-        Workspace::open_with_plan(&engine, spec(repo.path()).run_boot_scan(true)).expect("open");
+    let (workspace, owed) = Workspace::open_with_plan(&engine, spec(repo.path()).run_boot_scan(true)).expect("open");
     assert_eq!(owed, BootScan::None);
-    assert_eq!(workspace.store_read().index.files.len(), 1, "the fixture file is indexed");
+    assert_eq!(
+        workspace.store_read().index.files.len(),
+        1,
+        "the fixture file is indexed"
+    );
 }
 
 #[test]
@@ -86,7 +89,11 @@ fn an_engine_on_another_data_home_cannot_open_a_workspace() {
         elsewhere.path(),
     )));
     let refused = Workspace::open(&engine, spec(repo.path()));
-    assert!(matches!(refused, Err(EngineError::Unavailable(_))), "{:?}", refused.err());
+    assert!(
+        matches!(refused, Err(EngineError::Unavailable(_))),
+        "{:?}",
+        refused.err()
+    );
 }
 
 #[test]
@@ -107,7 +114,10 @@ fn a_background_open_over_an_index_leaves_the_warm_to_the_caller() {
 #[test]
 fn a_default_open_keeps_the_history_index_its_own_writer_lock_guards() {
     let (repo, engine) = (fixture_repo(), process_engine());
-    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status();
     assert!(init.expect("run git").success());
     let dir = crate::git_history::shared_history_basemind_dir(repo.path());
     std::fs::create_dir_all(&dir).expect("cache directory");

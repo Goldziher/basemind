@@ -162,7 +162,10 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
         Case {
             max_moved: 2,
             delta: delta(2, 1),
-            ..case("a configured bound below the default is wholesale past it", Wholesale(Why::TooManyChanges))
+            ..case(
+                "a configured bound below the default is wholesale past it",
+                Wholesale(Why::TooManyChanges),
+            )
         },
         Case {
             indexed_before: 0,

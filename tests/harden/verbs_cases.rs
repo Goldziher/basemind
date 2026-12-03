@@ -50,7 +50,10 @@ fn grade_refs(body: &Value, only_in: Option<&str>) -> (Judgement, BTreeSet<Strin
             judgement.miss(format!("unknown resolution `{resolution}` at {path}:{line}"));
         }
         if only_in.is_some_and(|file| file != path) {
-            judgement.spurious(format!("call site outside {}: {path}:{line}", only_in.unwrap_or_default()));
+            judgement.spurious(format!(
+                "call site outside {}: {path}:{line}",
+                only_in.unwrap_or_default()
+            ));
         }
         let key = format!("resolution.{resolution}");
         let count = judgement.facts.get(&key).copied().unwrap_or(0);
@@ -72,7 +75,11 @@ fn outline_case(root: &Path) -> Case {
         json!({ "path": READ }),
         judge(move |body| {
             let mut judgement = Judgement::default();
-            let symbols = body.get("symbols").and_then(Value::as_array).cloned().unwrap_or_default();
+            let symbols = body
+                .get("symbols")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             for (name, line) in &expected {
                 let found = symbols
                     .iter()
@@ -87,7 +94,9 @@ fn outline_case(root: &Path) -> Case {
                 if start != u64::from(*line) {
                     judgement.miss(format!("`{name}` starts at {start}, expected {line}"));
                 } else if end <= start || closing != Some("}") {
-                    judgement.miss(format!("`{name}` ends at {end}: {closing:?}, expected its closing brace"));
+                    judgement.miss(format!(
+                        "`{name}` ends at {end}: {closing:?}, expected its closing brace"
+                    ));
                 } else {
                     judgement.hit();
                 }
@@ -191,7 +200,9 @@ fn symbol_cases(root: &Path) -> Vec<Case> {
                 if places.first() == Some(&at(FIND, within)) {
                     judgement.hit();
                 } else {
-                    judgement.miss(format!("the exact name ranks first at {FIND}:{within}; rows {places:?}"));
+                    judgement.miss(format!(
+                        "the exact name ranks first at {FIND}:{within}; rows {places:?}"
+                    ));
                 }
                 symbol_places(body, "within_one_edit", &mut judgement);
                 judgement
@@ -233,7 +244,13 @@ fn symbol_cases(root: &Path) -> Vec<Case> {
             "code_symbols:absent",
             "code_symbols",
             json!({ "name": "zzNoSuchSymbolzz" }),
-            judge(|body| Judgement::compare(&BTreeSet::new(), &symbol_places(body, "", &mut Judgement::default()), true)),
+            judge(|body| {
+                Judgement::compare(
+                    &BTreeSet::new(),
+                    &symbol_places(body, "", &mut Judgement::default()),
+                    true,
+                )
+            }),
         ),
         Case::new(
             "code_symbols:fuzzy",
@@ -308,11 +325,7 @@ fn grep_cases(root: &Path) -> Vec<Case> {
             json!({ "pattern": "fn (literal_rank|without_cr)\\(", "regex": true, "path": OPS }),
             set([at(SYMS, rank), at(READ, without_cr)]),
         ),
-        grep_case(
-            "code_grep:multibyte",
-            json!({ "pattern": "é", "path": READ }),
-            accents,
-        ),
+        grep_case("code_grep:multibyte", json!({ "pattern": "é", "path": READ }), accents),
         grep_case(
             "code_grep:absent",
             json!({ "pattern": "zzNoSuchText_q9x", "path": OPS }),
@@ -380,7 +393,12 @@ fn refs_cases(root: &Path) -> Vec<Case> {
             json!({ "relation": "importers", "path": FIND }),
             Expect::Answers,
         ),
-        Case::new("code_refs:cycles", "code_refs", json!({ "relation": "cycles" }), Expect::Answers),
+        Case::new(
+            "code_refs:cycles",
+            "code_refs",
+            json!({ "relation": "cycles" }),
+            Expect::Answers,
+        ),
         Case::new(
             "code_refs:bad_relation",
             "code_refs",
@@ -420,7 +438,8 @@ fn file_cases() -> Vec<Case> {
             json!({ "path": OPS, "language": "rust" }),
             judge(|body| {
                 let paths = file_paths(body);
-                let mut judgement = Judgement::compare(&set([FIND, READ, SYMS].map(str::to_string)), &set(paths.clone()), false);
+                let mut judgement =
+                    Judgement::compare(&set([FIND, READ, SYMS].map(str::to_string)), &set(paths.clone()), false);
                 for path in paths.iter().filter(|path| !under(path, OPS)) {
                     judgement.spurious(format!("outside the scope: {path}"));
                 }
@@ -441,10 +460,22 @@ fn history_cases() -> Vec<Case> {
     vec![
         answers("git_log:recent", "git_log", json!({ "limit": 5 })),
         answers("git_log:path", "git_log", json!({ "path": READ, "limit": 5 })),
-        answers("git_log:path+symbol", "git_log", json!({ "path": READ, "symbol": "cap_body", "limit": 5 })),
+        answers(
+            "git_log:path+symbol",
+            "git_log",
+            json!({ "path": READ, "symbol": "cap_body", "limit": 5 }),
+        ),
         answers("git_log:query", "git_log", json!({ "query": "fix", "limit": 5 })),
-        answers("git_blame:symbol", "git_blame", json!({ "path": READ, "symbol": "cap_body" })),
-        answers("git_blame:span", "git_blame", json!({ "path": READ, "line": 1, "end_line": 3 })),
+        answers(
+            "git_blame:symbol",
+            "git_blame",
+            json!({ "path": READ, "symbol": "cap_body" }),
+        ),
+        answers(
+            "git_blame:span",
+            "git_blame",
+            json!({ "path": READ, "line": 1, "end_line": 3 }),
+        ),
         Case::new(
             "git_blame:inverted_span",
             "git_blame",
@@ -453,7 +484,11 @@ fn history_cases() -> Vec<Case> {
         ),
         answers("git_diff:status", "git_diff", json!({})),
         answers("git_diff:path", "git_diff", json!({ "path": READ })),
-        answers("git_diff:structural", "git_diff", json!({ "path": READ, "structural": true })),
+        answers(
+            "git_diff:structural",
+            "git_diff",
+            json!({ "path": READ, "structural": true }),
+        ),
     ]
 }
 
@@ -475,7 +510,11 @@ fn service_cases() -> Vec<Case> {
         )
         .sampled(3),
         answers("memory_search:key", "memory_search", json!({ "key": "harden/verbs" })),
-        answers("memory_search:query", "memory_search", json!({ "query": "verb harness probe" })),
+        answers(
+            "memory_search:query",
+            "memory_search",
+            json!({ "query": "verb harness probe" }),
+        ),
         answers("agent_threads", "agent_threads", json!({})),
         answers("agent_inbox:peek", "agent_inbox", json!({ "peek": true })),
     ]

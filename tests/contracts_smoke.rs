@@ -92,12 +92,14 @@ fn contracts_lists_links_and_check_gates_on_an_orphan() {
 
     let report = json(&fixture, &["code", "contracts"]);
     assert_eq!(report["counts"]["providers"], 2, "{report}");
-    assert_eq!(report["links"][0]["id"], "grpc::acme.billing.v1.Billing/Create", "{report}");
+    assert_eq!(
+        report["links"][0]["id"], "grpc::acme.billing.v1.Billing/Create",
+        "{report}"
+    );
     assert_eq!(report["links"][0]["consumers"][0]["path"], "cmd/main.go", "{report}");
     assert_eq!(report["links"][0]["consumers"][0]["line"], 7, "{report}");
     assert_eq!(
-        report["orphan_providers"][0]["id"],
-        "grpc::acme.billing.v1.Billing/Void",
+        report["orphan_providers"][0]["id"], "grpc::acme.billing.v1.Billing/Void",
         "{report}"
     );
 

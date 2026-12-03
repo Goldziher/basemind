@@ -149,7 +149,10 @@ fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
         deadline.failure(String::new()).reason
     };
     assert_eq!(reason(|_| {}), DegradedReason::Error);
-    assert_eq!(reason(|d| d.steps.store(MAX_STEPS + 1, Relaxed)), DegradedReason::NodeCap);
+    assert_eq!(
+        reason(|d| d.steps.store(MAX_STEPS + 1, Relaxed)),
+        DegradedReason::NodeCap
+    );
     assert_eq!(
         reason(|d| d.phases.store(MAX_STITCH_PHASES + 1, Relaxed)),
         DegradedReason::NodeCap

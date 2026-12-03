@@ -379,7 +379,11 @@ mod tests {
     fn a_literal_edit_moves_only_the_hash_that_includes_literals() {
         for (lang, src, _) in cases() {
             let edited = src.replacen('7', "8", 1);
-            assert_ne!(whole(lang, src, true), whole(lang, &edited, true), "{lang}: literal ignored");
+            assert_ne!(
+                whole(lang, src, true),
+                whole(lang, &edited, true),
+                "{lang}: literal ignored"
+            );
             assert_eq!(
                 whole(lang, src, false),
                 whole(lang, &edited, false),
@@ -392,7 +396,11 @@ mod tests {
     fn a_rename_moves_the_structural_hash_in_every_language() {
         for (lang, src, _) in cases() {
             let renamed = src.replacen("g(", "h(", 1);
-            assert_ne!(whole(lang, src, true), whole(lang, &renamed, true), "{lang}: rename ignored");
+            assert_ne!(
+                whole(lang, src, true),
+                whole(lang, &renamed, true),
+                "{lang}: rename ignored"
+            );
         }
     }
 
@@ -402,8 +410,16 @@ mod tests {
             let spaced = src.replace(' ', "  ");
             for include_literals in [true, false] {
                 let hash = whole(lang, src, include_literals);
-                assert_eq!(hash, whole(lang, &spaced, include_literals), "{lang}: whitespace moved the hash");
-                assert_eq!(hash, whole(lang, commented, include_literals), "{lang}: a comment moved the hash");
+                assert_eq!(
+                    hash,
+                    whole(lang, &spaced, include_literals),
+                    "{lang}: whitespace moved the hash"
+                );
+                assert_eq!(
+                    hash,
+                    whole(lang, commented, include_literals),
+                    "{lang}: a comment moved the hash"
+                );
             }
         }
     }

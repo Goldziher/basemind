@@ -288,11 +288,19 @@ fn append_verbs(repo_name: &str, records: &[VerbRecord]) {
 }
 
 fn print_table(records: &[VerbRecord]) {
-    eprintln!("[verbs] {:<34} {:>7} {:>10} {:>10}  tp/miss/fp", "case", "status", "p50 us", "p95 us");
+    eprintln!(
+        "[verbs] {:<34} {:>7} {:>10} {:>10}  tp/miss/fp",
+        "case", "status", "p50 us", "p95 us"
+    );
     for record in records {
         eprintln!(
             "[verbs] {:<34} {:>7?} {:>10} {:>10}  {}/{}/{}",
-            record.label, record.status, record.p50_us, record.p95_us, record.true_positives, record.missed,
+            record.label,
+            record.status,
+            record.p50_us,
+            record.p95_us,
+            record.true_positives,
+            record.missed,
             record.spurious,
         );
     }
@@ -373,12 +381,18 @@ pub fn line_of(root: &Path, rel: &str, needle: &str) -> u32 {
 
 /// A JSON number, or a numeric string (TOON writes both).
 pub fn number(value: &Value) -> Option<u64> {
-    value.as_u64().or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok()))
 }
 
 /// The rows of a `code_symbols` answer: `(path, line, text after the line)`.
 pub fn symbol_rows(body: &Value) -> Vec<(String, u32, String)> {
-    let rows = body.get("results").and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows = body
+        .get("results")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     rows.iter()
         .filter_map(Value::as_str)
         .filter_map(|row| {
@@ -416,7 +430,10 @@ pub fn grep_hits(body: &Value) -> BTreeSet<String> {
 /// One `code_refs` call site: `(path, line, resolution)`. A row without `resolution` has the page's
 /// `resolution_default`, and a page without one is `name_only`.
 pub fn ref_rows(body: &Value) -> Vec<(String, u64, String)> {
-    let default = body.get("resolution_default").and_then(Value::as_str).unwrap_or("name_only");
+    let default = body
+        .get("resolution_default")
+        .and_then(Value::as_str)
+        .unwrap_or("name_only");
     let mut out = Vec::new();
     if let Some(files) = body.get("hits").and_then(Value::as_object) {
         for (path, rows) in files {

@@ -74,7 +74,9 @@ impl EngineBuilder {
     /// [`EngineError::Unavailable`] when another live engine, or the process default, already uses
     /// the same data home with a different configuration.
     pub fn build(self) -> Result<Engine, EngineError> {
-        let config = self.config.unwrap_or_else(|| EngineConfig::clone(&engine_config::current()));
+        let config = self
+            .config
+            .unwrap_or_else(|| EngineConfig::clone(&engine_config::current()));
         let mut live = lock_live();
         if let Some(other) = isolated_conflict(&live, &config) {
             return Err(EngineError::unavailable(refusal(&other, &config)));

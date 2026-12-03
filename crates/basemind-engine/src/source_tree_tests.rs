@@ -77,7 +77,10 @@ fn a_memory_tree_lists_and_reads_its_files() {
     let mut listed = tree.list().expect("list");
     listed.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(
-        listed.iter().map(|entry| entry.path.to_str_lossy().into_owned()).collect::<Vec<_>>(),
+        listed
+            .iter()
+            .map(|entry| entry.path.to_str_lossy().into_owned())
+            .collect::<Vec<_>>(),
         vec!["src/a.rs", "src/b.rs", "src/c.rs"]
     );
     assert_eq!(listed[0].size, FILES[0].1.len() as u64);
@@ -101,7 +104,11 @@ fn a_memory_tree_scan_matches_the_working_tree_scan_and_ignores_the_disk() {
         &config(),
     );
     assert_eq!(file_map(&store), expected);
-    assert!(store.lookup("src/a.rs").is_some_and(|entry| entry.size_bytes == FILES[0].1.len() as u64));
+    assert!(
+        store
+            .lookup("src/a.rs")
+            .is_some_and(|entry| entry.size_bytes == FILES[0].1.len() as u64)
+    );
 }
 
 #[test]
@@ -122,7 +129,13 @@ fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
     let bare = scratch.path().canonicalize().unwrap().join("mirror.git");
     git(
         scratch.path(),
-        &["clone", "-q", "--bare", normal.to_str().unwrap(), bare.to_str().unwrap()],
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            normal.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
     );
 
     let repo = Arc::new(crate::git::Repo::open_bare(&bare).expect("bare"));

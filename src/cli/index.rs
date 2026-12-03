@@ -38,7 +38,10 @@ pub fn run(cmd: &IndexCmd, json: bool, out: &mut impl Write) -> Result<()> {
             let report = index_archive::export_archive(&data, dest)
                 .with_context(|| format!("export the index to {}", dest.display()))?;
             if json {
-                return render_json(&serde_json::to_value(&report).context("serialize the export report")?, out);
+                return render_json(
+                    &serde_json::to_value(&report).context("serialize the export report")?,
+                    out,
+                );
             }
             writeln!(
                 out,
@@ -55,7 +58,10 @@ pub fn run(cmd: &IndexCmd, json: bool, out: &mut impl Write) -> Result<()> {
             let report = index_archive::import_archive(&data, src, limits)
                 .with_context(|| format!("import the index from {}", src.display()))?;
             if json {
-                return render_json(&serde_json::to_value(&report).context("serialize the import report")?, out);
+                return render_json(
+                    &serde_json::to_value(&report).context("serialize the import report")?,
+                    out,
+                );
             }
             writeln!(
                 out,
@@ -84,6 +90,9 @@ mod tests {
         )
         .expect_err("no archive");
 
-        assert!(format!("{error:#}").contains(&missing.display().to_string()), "{error:#}");
+        assert!(
+            format!("{error:#}").contains(&missing.display().to_string()),
+            "{error:#}"
+        );
     }
 }

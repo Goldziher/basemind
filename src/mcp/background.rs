@@ -571,7 +571,12 @@ fn spawn_drift_janitor(ws: std::sync::Weak<Workspace>, stopping: Arc<std::sync::
 fn janitor_pass(ws: &std::sync::Weak<Workspace>, stopping: &std::sync::atomic::AtomicBool, cursor: usize) -> usize {
     let sampled = ws.upgrade().filter(|ws| !ws.watch_health.is_stale()).and_then(|ws| {
         let store = ws.try_store_read().ok()?;
-        Some(crate::drift::sample_drifted(&ws.root, &store.index.files, cursor, DRIFT_SAMPLE))
+        Some(crate::drift::sample_drifted(
+            &ws.root,
+            &store.index.files,
+            cursor,
+            DRIFT_SAMPLE,
+        ))
     });
     let Some((candidates, next)) = sampled else {
         return cursor;

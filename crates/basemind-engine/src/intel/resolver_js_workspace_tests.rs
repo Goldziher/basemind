@@ -187,7 +187,11 @@ fn nested_packages_under_a_recursive_glob_are_found() {
 #[test]
 fn packages_inside_node_modules_and_ignored_directories_are_not_discovered() {
     let tmp = two_packages(("pnpm-workspace.yaml", "packages:\n  - 'packages/**'\n"));
-    write(tmp.path(), "packages/app/node_modules/dep/package.json", r#"{"name":"dep"}"#);
+    write(
+        tmp.path(),
+        "packages/app/node_modules/dep/package.json",
+        r#"{"name":"dep"}"#,
+    );
     write(tmp.path(), "packages/generated/package.json", r#"{"name":"generated"}"#);
     write(tmp.path(), ".gitignore", "generated/\n");
     fs::create_dir_all(tmp.path().join(".git")).unwrap();

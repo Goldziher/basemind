@@ -2,12 +2,12 @@
 
 use std::sync::OnceLock;
 
-mod model_key;
-mod residency;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod failure;
+mod model_key;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
+mod residency;
 pub mod static_tier;
 mod windows;
 
@@ -18,9 +18,9 @@ pub use windows::DEFAULT_BATCH_TOKENS;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use reranker::{NoReranker, Reranker, XbergReranker};
 
-use residency::Use;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use failure::{embed_failure, known_preset_dimension};
+use residency::Use;
 
 use anyhow::{Context, Result, anyhow};
 use xberg::embeddings::EMBEDDING_PRESETS;

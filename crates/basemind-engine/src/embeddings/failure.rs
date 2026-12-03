@@ -51,7 +51,10 @@ mod tests {
     #[test]
     fn the_whole_cause_chain_survives_in_the_message() {
         let error = anyhow!("disk full").context("embed batch");
-        assert_eq!(embed_failure(&error).to_string(), "embedding failed: embed batch: disk full");
+        assert_eq!(
+            embed_failure(&error).to_string(),
+            "embedding failed: embed batch: disk full"
+        );
     }
 
     #[test]

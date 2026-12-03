@@ -36,7 +36,11 @@ fn usage_counts_the_views_and_the_lance_stores_apart() {
     let workspace = tmp.path().join("key-a");
     fs::create_dir_all(workspace.join(VIEWS_DIR).join("working")).expect("mk view");
     fs::create_dir_all(workspace.join("lance")).expect("mk lance");
-    fs::write(workspace.join(VIEWS_DIR).join("working").join("index.msgpack"), vec![1u8; 100_000]).expect("index");
+    fs::write(
+        workspace.join(VIEWS_DIR).join("working").join("index.msgpack"),
+        vec![1u8; 100_000],
+    )
+    .expect("index");
 
     let usage = workspace_usage(&workspace).expect("usage");
 

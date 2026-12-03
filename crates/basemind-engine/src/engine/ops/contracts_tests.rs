@@ -109,7 +109,11 @@ fn fixture(extra: &[(&str, &str)]) -> (tempfile::TempDir, Workspace) {
     write(root, "app/client.py", PY_CLIENT);
     write(root, "web/client.ts", TS_CLIENT);
     write(root, "cache/main.go", NOT_GRPC);
-    write(root, "gen/billing_pb2_grpc.py", "class BillingStub:\n    def Audit(self): pass\n");
+    write(
+        root,
+        "gen/billing_pb2_grpc.py",
+        "class BillingStub:\n    def Audit(self): pass\n",
+    );
     for (rel, body) in extra {
         write(root, rel, body);
     }
@@ -217,7 +221,10 @@ fn one_service_name_in_two_packages_is_ambiguous_for_a_call_both_declare() {
     let ids: Vec<&str> = ambiguous.candidates.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["grpc::acme.billing.v1.Billing/Create", "grpc::acme.billing.v2.Billing/Create"]
+        [
+            "grpc::acme.billing.v1.Billing/Create",
+            "grpc::acme.billing.v2.Billing/Create"
+        ]
     );
     assert!(
         report

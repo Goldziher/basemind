@@ -206,7 +206,16 @@ fn cpp_extraction_yields_namespaces_includes_calls_and_bases() {
         [Some("\"shape.hpp\"".to_string()), Some("<vector>".to_string())]
     );
     let calls = callees("cpp", CPP_FIXTURE);
-    for expected in ["helper", "scale", "make_unique", "area", "get", "deep", "convert", "Widget"] {
+    for expected in [
+        "helper",
+        "scale",
+        "make_unique",
+        "area",
+        "get",
+        "deep",
+        "convert",
+        "Widget",
+    ] {
         assert!(calls.contains(&expected.to_string()), "{expected}: {calls:?}");
     }
     let mut bases: Vec<_> = super::l1::extract_l1("cpp", CPP_FIXTURE.as_bytes())

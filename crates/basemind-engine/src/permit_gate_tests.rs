@@ -94,6 +94,10 @@ fn no_more_than_the_limit_run_at_once() {
         worker.join().expect("worker");
     }
 
-    assert_eq!(peak.load(Ordering::SeqCst), LIMIT, "the gate filled and never overflowed");
+    assert_eq!(
+        peak.load(Ordering::SeqCst),
+        LIMIT,
+        "the gate filled and never overflowed"
+    );
     assert_eq!(gate.in_use(), 0);
 }

@@ -153,8 +153,18 @@ mod tests {
 
     #[test]
     fn an_item_gets_the_fidelity_it_ranked_for_when_the_budget_allows() {
-        let got = assign(&[(Fidelity::Body, ALL), (Fidelity::Signature, ALL), (Fidelity::Pointer, ALL)], 1000);
-        assert_eq!(got, [Some(Fidelity::Body), Some(Fidelity::Signature), Some(Fidelity::Pointer)]);
+        let got = assign(
+            &[
+                (Fidelity::Body, ALL),
+                (Fidelity::Signature, ALL),
+                (Fidelity::Pointer, ALL),
+            ],
+            1000,
+        );
+        assert_eq!(
+            got,
+            [Some(Fidelity::Body), Some(Fidelity::Signature), Some(Fidelity::Pointer)]
+        );
     }
 
     #[test]
@@ -176,13 +186,20 @@ mod tests {
             signature: None,
             body: None,
         };
-        assert_eq!(assign(&[(Fidelity::Body, pointer_only)], 100), [Some(Fidelity::Pointer)]);
+        assert_eq!(
+            assign(&[(Fidelity::Body, pointer_only)], 100),
+            [Some(Fidelity::Pointer)]
+        );
     }
 
     #[test]
     fn the_pack_is_a_prefix_of_the_ranking_once_one_item_does_not_fit() {
         let got = assign(
-            &[(Fidelity::Pointer, ALL), (Fidelity::Pointer, ALL), (Fidelity::Pointer, ALL)],
+            &[
+                (Fidelity::Pointer, ALL),
+                (Fidelity::Pointer, ALL),
+                (Fidelity::Pointer, ALL),
+            ],
             9,
         );
         assert_eq!(got, [Some(Fidelity::Pointer), None, None]);
@@ -190,7 +207,11 @@ mod tests {
 
     #[test]
     fn the_spent_costs_never_pass_the_budget() {
-        let rows = [(Fidelity::Body, ALL), (Fidelity::Signature, ALL), (Fidelity::Pointer, ALL)];
+        let rows = [
+            (Fidelity::Body, ALL),
+            (Fidelity::Signature, ALL),
+            (Fidelity::Pointer, ALL),
+        ];
         for budget in 0..400 {
             let spent: u64 = assign(&rows, budget)
                 .iter()

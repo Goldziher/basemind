@@ -139,7 +139,11 @@ pub(crate) fn confirm_elsewhere(
 /// exactly one definition of `name`: the site can only call that one, although nothing proves it
 /// does. Rows of any other grade are left alone, as are rows whose callee only contains `name`
 /// (a substring scan's `foobar` is not a call to `foo`).
-pub(crate) fn grade_name_unique(idx: &dyn IndexView, name: &str, hits: &mut [crate::engine::types::refs::ReferenceHit]) {
+pub(crate) fn grade_name_unique(
+    idx: &dyn IndexView,
+    name: &str,
+    hits: &mut [crate::engine::types::refs::ReferenceHit],
+) {
     if !hits.iter().any(|hit| hit.resolution == Resolution::NameOnly) {
         return;
     }

@@ -165,11 +165,16 @@ fn doc_isolation(
         })?;
     }
     if let Some(value) = text(lookup, DOCUMENT_WORKERS_ENV) {
-        policy.workers = value.trim().parse::<usize>().ok().filter(|workers| *workers > 0).ok_or_else(|| {
-            EngineError::invalid_argument(format!(
-                "{DOCUMENT_WORKERS_ENV} must be a positive integer, not {value:?}"
-            ))
-        })?;
+        policy.workers = value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|workers| *workers > 0)
+            .ok_or_else(|| {
+                EngineError::invalid_argument(format!(
+                    "{DOCUMENT_WORKERS_ENV} must be a positive integer, not {value:?}"
+                ))
+            })?;
     }
     Ok(())
 }
@@ -556,7 +561,9 @@ mod tests {
         );
         let absolute = cwd.join("srv").join("models");
         assert_eq!(
-            config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))]).models.cache_dir,
+            config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))])
+                .models
+                .cache_dir,
             Some(absolute)
         );
     }
@@ -564,7 +571,11 @@ mod tests {
     #[test]
     fn the_tokenizer_cache_variable_names_the_hub_cache() {
         let lookup = |value: Option<&'static str>| {
-            move |name: &str| (name == TOKENIZER_CACHE_DIR_ENV).then(|| value.map(OsString::from)).flatten()
+            move |name: &str| {
+                (name == TOKENIZER_CACHE_DIR_ENV)
+                    .then(|| value.map(OsString::from))
+                    .flatten()
+            }
         };
         assert_eq!(tokenizer_hub_cache(lookup(None)), None);
         assert_eq!(tokenizer_hub_cache(lookup(Some(" "))), None);

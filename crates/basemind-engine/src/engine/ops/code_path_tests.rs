@@ -38,17 +38,14 @@ impl CallGraph for Scripted {
                 .edges
                 .iter()
                 .filter(|(from, _, _)| *from == node.name)
-                .map(|(_, to, grade)| Edge {
-                    node: n(to),
-                    grade: *grade,
-                })
+                .map(|(_, to, grade)| Edge { node: n(to), grade })
                 .collect(),
             unfollowed: self
                 .unfollowed
                 .iter()
                 .filter(|(from, _, _)| *from == node.name)
                 .map(|(_, name, kind)| Unfollowed {
-                    kind: *kind,
+                    kind: kind,
                     name: (*name).to_string(),
                     site: None,
                 })
@@ -63,10 +60,7 @@ impl CallGraph for Scripted {
                 .edges
                 .iter()
                 .filter(|(_, to, _)| *to == node.name)
-                .map(|(from, _, grade)| Edge {
-                    node: n(from),
-                    grade: *grade,
-                })
+                .map(|(from, _, grade)| Edge { node: n(from), grade })
                 .collect(),
             unfollowed: Vec::new(),
             incomplete: self.incomplete.contains(&node.name.as_str()),
@@ -80,7 +74,15 @@ fn names(route: &[PathStep]) -> Vec<&str> {
 
 #[test]
 fn the_shortest_route_is_found_with_the_grade_of_each_edge() {
-    let mut graph = Scripted::edges(&[("a", "b"), ("b", "c"), ("c", "d"), ("a", "x"), ("x", "y"), ("y", "z"), ("z", "d")]);
+    let mut graph = Scripted::edges(&[
+        ("a", "b"),
+        ("b", "c"),
+        ("c", "d"),
+        ("a", "x"),
+        ("x", "y"),
+        ("y", "z"),
+        ("z", "d"),
+    ]);
     graph.edges[1].2 = "imported";
     let found = search(&mut graph, &n("a"), &n("d"), 6, 3);
     assert_eq!(found.routes.len(), 1);
@@ -226,7 +228,12 @@ fn boundary(name: &str) -> PathBoundary {
 #[test]
 fn an_unreachable_answer_names_boundary_search_bound_or_closed() {
     let reason = |boundaries, truncated| {
-        let response = answer(n("a"), n("b"), found_with(Vec::new(), boundaries, truncated), Vec::new());
+        let response = answer(
+            n("a"),
+            n("b"),
+            found_with(Vec::new(), boundaries, truncated),
+            Vec::new(),
+        );
         assert!(!response.reachable);
         assert_eq!(response.truncated_reason, truncated);
         response.unreachable.expect("unreachable").reason
@@ -249,13 +256,21 @@ fn listed_boundaries_are_cut_with_the_total_kept() {
 #[test]
 fn a_reachable_answer_carries_routes_and_no_diagnosis() {
     let route = vec![
-        PathStep { node: n("a"), via: None },
+        PathStep {
+            node: n("a"),
+            via: None,
+        },
         PathStep {
             node: n("b"),
             via: Some("imported"),
         },
     ];
-    let response = answer(n("a"), n("b"), found_with(vec![route], vec![boundary("f")], None), Vec::new());
+    let response = answer(
+        n("a"),
+        n("b"),
+        found_with(vec![route], vec![boundary("f")], None),
+        Vec::new(),
+    );
     assert!(response.reachable && response.unreachable.is_none());
     assert_eq!(response.routes[0].length, 1);
 }
@@ -320,7 +335,10 @@ mod scanned {
             })
             .unwrap_err()
             .to_string();
-        assert!(refused.contains("`code path`") && refused.contains("lines are 1-based"), "{refused}");
+        assert!(
+            refused.contains("`code path`") && refused.contains("lines are 1-based"),
+            "{refused}"
+        );
         assert!(!refused.contains("no_code"), "{refused}");
     }
 

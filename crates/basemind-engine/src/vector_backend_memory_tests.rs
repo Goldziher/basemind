@@ -61,7 +61,9 @@ fn the_key_filter_restricts_the_candidates() {
         ..Filter::default()
     };
 
-    let hits = backend.nearest(&ns, Collection::Code, &[1.0, 0.0], &filter, 10).unwrap();
+    let hits = backend
+        .nearest(&ns, Collection::Code, &[1.0, 0.0], &filter, 10)
+        .unwrap();
 
     assert_eq!(keys(&hits), ["mid", "far"]);
 }
@@ -120,7 +122,9 @@ fn memory_rows_filter_on_visibility_owner_and_tags() {
         ..Filter::default()
     };
 
-    let hits = backend.nearest(&ns, Collection::Memory, &[1.0, 0.0], &filter, 10).unwrap();
+    let hits = backend
+        .nearest(&ns, Collection::Memory, &[1.0, 0.0], &filter, 10)
+        .unwrap();
 
     assert_eq!(keys(&hits), ["mine-auth"]);
 }
@@ -167,7 +171,11 @@ fn a_write_is_idempotent_by_key() {
     let (backend, ns) = seeded();
 
     backend
-        .upsert(&ns, Collection::Code, RowBatch(vec![row("near", [0.0, 1.0], "changed")]))
+        .upsert(
+            &ns,
+            Collection::Code,
+            RowBatch(vec![row("near", [0.0, 1.0], "changed")]),
+        )
         .unwrap();
 
     let hits = backend
@@ -230,7 +238,10 @@ fn a_large_component_does_not_overflow_the_similarity() {
 fn a_query_is_split_on_the_same_boundaries_as_a_row() {
     let backend = MemoryBackend::new();
     let ns = namespace("repo");
-    let rows = RowBatch(vec![row("file", [1.0, 0.0], "config.toml"), row("note", [0.0, 1.0], "retry again")]);
+    let rows = RowBatch(vec![
+        row("file", [1.0, 0.0], "config.toml"),
+        row("note", [0.0, 1.0], "retry again"),
+    ]);
     backend.upsert(&ns, Collection::Code, rows).unwrap();
 
     for fuzzy in [false, true] {

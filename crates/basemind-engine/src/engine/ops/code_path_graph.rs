@@ -48,7 +48,9 @@ impl<'a> WorkspaceGraph<'a> {
             Some(kind) => *kind,
             None => {
                 let Some(kinds) = kinds_named(self.ws, name) else {
-                    self.note(format!("definitions named `{name}`: the lookup failed, so the call is not classed"));
+                    self.note(format!(
+                        "definitions named `{name}`: the lookup failed, so the call is not classed"
+                    ));
                     return "name_only";
                 };
                 let kind = if kinds.is_empty() {
@@ -76,7 +78,10 @@ impl CallGraph for WorkspaceGraph<'_> {
         let callees = match callees_of(self.ws, &node.path, &node.name, node.line) {
             Ok(callees) => callees,
             Err(reason) => {
-                self.note(format!("calls of `{}` ({}:{}): {reason}", node.name, node.path, node.line));
+                self.note(format!(
+                    "calls of `{}` ({}:{}): {reason}",
+                    node.name, node.path, node.line
+                ));
                 expansion.incomplete = true;
                 return expansion;
             }
@@ -115,7 +120,10 @@ impl CallGraph for WorkspaceGraph<'_> {
         let page = match callers_page(self.ws, &node.path, &node.name, node.line, PAGE_LIMIT, None) {
             Ok(page) => page,
             Err(error) => {
-                self.note(format!("callers of `{}` ({}:{}): {error}", node.name, node.path, node.line));
+                self.note(format!(
+                    "callers of `{}` ({}:{}): {error}",
+                    node.name, node.path, node.line
+                ));
                 expansion.incomplete = true;
                 return expansion;
             }

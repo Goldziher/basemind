@@ -30,10 +30,7 @@ impl MemoryProbe for SysresProbe {
 
 /// A footprint gate for the `[resources] max_footprint_mb` setting that reads `probe`. An explicit
 /// ceiling is used as stated; an automatic one is derived from the limit the probe reports.
-pub fn footprint_gate(
-    setting: MaxFootprint,
-    probe: Arc<dyn MemoryProbe>,
-) -> FootprintGate<impl Fn() -> Option<u64>> {
+pub fn footprint_gate(setting: MaxFootprint, probe: Arc<dyn MemoryProbe>) -> FootprintGate<impl Fn() -> Option<u64>> {
     let ceiling_mb = setting.resolve_mb_from(|| probe.reading());
     FootprintGate::with_sampler(ceiling_mb, move || probe.reading().map(|reading| reading.used_bytes))
 }

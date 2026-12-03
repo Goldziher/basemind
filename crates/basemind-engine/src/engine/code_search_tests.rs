@@ -582,5 +582,8 @@ fn signal_rerank_demotes_tests_keeps_every_hit_and_reports_only_on_debug() {
 
     let debug = signal_rerank(hits(), true);
     assert_eq!(ids(&debug), ["s", "t"]);
-    assert_eq!(debug[1].signals.map(|signals| signals.test), Some(-signals::TEST_PENALTY));
+    assert_eq!(
+        debug[1].signals.map(|signals| signals.test),
+        Some(-signals::TEST_PENALTY)
+    );
 }

@@ -57,10 +57,17 @@ fn without_a_scope_the_ranking_is_unchanged() {
     repository(dir.path());
     let ws = read_only_workspace(scanned(dir.path()), dir.path());
 
-    let ranking = retrieve(&ws, "zebra".to_string(), Some("keyword"), 1, &UNFILTERED, None, &|| false).expect("ranked");
+    let ranking = retrieve(&ws, "zebra".to_string(), Some("keyword"), 1, &UNFILTERED, None, &|| {
+        false
+    })
+    .expect("ranked");
 
     assert_eq!(ranking.hits.len(), 1);
-    assert!(ranking.hits[0].path.starts_with("outside_"), "{:?}", ranking.hits[0].path);
+    assert!(
+        ranking.hits[0].path.starts_with("outside_"),
+        "{:?}",
+        ranking.hits[0].path
+    );
 }
 
 #[test]
@@ -102,8 +109,13 @@ fn the_exact_lane_finds_a_definition_in_the_scope_among_many_outside_it() {
     let lanes = fjall_lanes(&ws, "needle_fn", 1, true, Some(&within), &|| false).expect("lanes");
 
     let store = ws.store_read();
-    let entry = store.lookup(RelPath::from("scoped.rs").as_bytes()).expect("scoped.rs is indexed");
-    let blob = store.read_chunks_by_hex(&entry.hash_hex).expect("sidecar").expect("chunks");
+    let entry = store
+        .lookup(RelPath::from("scoped.rs").as_bytes())
+        .expect("scoped.rs is indexed");
+    let blob = store
+        .read_chunks_by_hex(&entry.hash_hex)
+        .expect("sidecar")
+        .expect("chunks");
     let scoped_chunks: Vec<&str> = blob.chunks.iter().map(|chunk| chunk.chunk_id.as_str()).collect();
     assert_eq!(lanes.exact.len(), 1, "{:?}", lanes.exact);
     assert!(scoped_chunks.contains(&lanes.exact[0].as_str()), "{:?}", lanes.exact);

@@ -194,8 +194,11 @@ fn list_entry(tier: BlobTier, path: PathBuf) -> Option<Result<BlobEntry, StoreEr
 #[cfg(feature = "test-support")]
 #[derive(Debug, Default)]
 pub struct MemoryBlobStore {
-    blobs: std::sync::Mutex<std::collections::BTreeMap<(BlobTier, Hash), (Vec<u8>, SystemTime)>>,
+    blobs: std::sync::Mutex<MemoryBlobs>,
 }
+
+#[cfg(feature = "test-support")]
+type MemoryBlobs = std::collections::BTreeMap<(BlobTier, Hash), (Vec<u8>, SystemTime)>;
 
 #[cfg(feature = "test-support")]
 impl MemoryBlobStore {
@@ -204,9 +207,7 @@ impl MemoryBlobStore {
         Self::default()
     }
 
-    fn blobs(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<(BlobTier, Hash), (Vec<u8>, SystemTime)>> {
+    fn blobs(&self) -> std::sync::MutexGuard<'_, MemoryBlobs> {
         self.blobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }

@@ -6,9 +6,7 @@
 
 use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
-use crate::engine::types::path::{
-    PathBoundary, PathNode, PathParams, PathResponse, PathRoute, PathUnreachable,
-};
+use crate::engine::types::path::{PathBoundary, PathNode, PathParams, PathResponse, PathRoute, PathUnreachable};
 use crate::engine::workspace::Workspace;
 
 use super::code_path_graph::WorkspaceGraph;

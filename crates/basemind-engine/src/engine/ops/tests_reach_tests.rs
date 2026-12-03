@@ -201,7 +201,10 @@ fn a_stopped_caller_walk_makes_the_test_list_truncated() {
     answer.truncated_reason = None;
     answer.callers_truncated_reason = Some("scan_cap");
     let response = tests_of(answer, JsRunner::Npm);
-    assert_eq!((response.truncated, response.truncated_reason), (true, Some("scan_cap")));
+    assert_eq!(
+        (response.truncated, response.truncated_reason),
+        (true, Some("scan_cap"))
+    );
 }
 
 #[test]

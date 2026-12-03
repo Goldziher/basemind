@@ -400,7 +400,9 @@ fn process_ms() -> u64 {
 
 /// Whether the resident set is under `ceiling`; true when it cannot be read.
 fn rss_under(ceiling: u64) -> bool {
-    crate::sysres::sample().current_bytes.is_none_or(|bytes| bytes <= ceiling)
+    crate::sysres::sample()
+        .current_bytes
+        .is_none_or(|bytes| bytes <= ceiling)
 }
 
 /// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under the warm-up ceiling,

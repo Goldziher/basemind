@@ -148,7 +148,9 @@ impl EngineError {
             Self::Busy(_) => ErrorKind::Busy,
             Self::Cancelled => ErrorKind::Cancelled,
             Self::Internal(_) => ErrorKind::Internal,
-            wrapped => wrapped.settle_wrapped().map_or(ErrorKind::Internal, |settled| settled.kind()),
+            wrapped => wrapped
+                .settle_wrapped()
+                .map_or(ErrorKind::Internal, |settled| settled.kind()),
         }
     }
 
@@ -588,13 +590,21 @@ mod tests {
                 "unavailable",
                 false,
             ),
-            (EngineError::Git(GitError::OutsideRepo(crate::path::RelPath::from("x"))), "invalid_argument", false),
+            (
+                EngineError::Git(GitError::OutsideRepo(crate::path::RelPath::from("x"))),
+                "invalid_argument",
+                false,
+            ),
             (
                 EngineError::GitCache(CacheError::Git(GitError::NotARepo(PathBuf::from("/x")))),
                 "unavailable",
                 false,
             ),
-            (EngineError::Scan(ScanError::BadGlob("[".to_string())), "internal", false),
+            (
+                EngineError::Scan(ScanError::BadGlob("[".to_string())),
+                "internal",
+                false,
+            ),
             (EngineError::Io(io::Error::other("disk gone")), "internal", false),
         ];
         for (error, code, retryable) in cases {

@@ -92,7 +92,9 @@ impl GitProvider for Repo {
         Ok(self
             .list_paths_rev(id)?
             .into_iter()
-            .map(|path| TreeEntry { path: RelPath::from(path) })
+            .map(|path| TreeEntry {
+                path: RelPath::from(path),
+            })
             .collect())
     }
 

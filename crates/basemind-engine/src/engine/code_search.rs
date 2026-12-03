@@ -123,7 +123,10 @@ pub(super) fn retrieve(
             LaneReport::ran_only("vector"),
         )
     } else if mode.eq_ignore_ascii_case("keyword") {
-        (keyword_hits(ws, &query, depth, contents.as_ref())?, LaneReport::ran_only("keyword"))
+        (
+            keyword_hits(ws, &query, depth, contents.as_ref())?,
+            LaneReport::ran_only("keyword"),
+        )
     } else {
         return Err(EngineError::unavailable(format!(
             "`code_search`: unknown lane {mode:?}; expected \"hybrid\", \"semantic\", or \"keyword\""
@@ -155,7 +158,11 @@ pub(super) fn retrieve(
         hydrated.hits
     };
     let sr = &ws.config.code_search.signal_rerank;
-    let hits = if sr.enabled { signal_rerank(hits, sr.debug) } else { hits };
+    let hits = if sr.enabled {
+        signal_rerank(hits, sr.debug)
+    } else {
+        hits
+    };
     Ok(CodeSearchRanking {
         query,
         truncated_reason: (hydrated.omitted > 0).then(|| "stale_chunks".to_string()),
@@ -397,10 +404,7 @@ fn fjall_lanes(
                 Some(allow) => bm25_search_within(&*db, query, limit, allow),
                 None => bm25_search(&*db, query, limit),
             };
-            let keyword = ranked
-                .into_iter()
-                .map(|hit| (hit.chunk_id, hit.score))
-                .collect();
+            let keyword = ranked.into_iter().map(|hit| (hit.chunk_id, hit.score)).collect();
             let exact = if want_exact {
                 stop_if(cancelled)?;
                 // A scoped search keeps only the definitions in the scope, so the symbol scan runs as
@@ -647,7 +651,10 @@ fn rerank_hits(
         Err(error) => return (hits, Some(error.to_string())),
     };
     if let Some(&(bad, _)) = scored.iter().find(|&&(index, _)| index >= candidates) {
-        return (hits, Some(format!("the reranker returned index {bad} of {candidates} candidates")));
+        return (
+            hits,
+            Some(format!("the reranker returned index {bad} of {candidates} candidates")),
+        );
     }
     let mut head: Vec<Option<CodeSearchHit>> = hits.drain(..candidates).map(Some).collect();
     let mut reordered = Vec::with_capacity(candidates);

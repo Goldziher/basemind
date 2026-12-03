@@ -79,7 +79,8 @@ fn java_outline_carries_an_import_row_per_declaration() {
 
 #[test]
 fn java_static_and_wildcard_imports_keep_their_dotted_name_and_raw_text() {
-    let src = "package p;\nimport a.b.Foo;\nimport static a.b.C.m;\nimport static a.b.C.*;\nimport a.b.*;\nclass K {}\n";
+    let src =
+        "package p;\nimport a.b.Foo;\nimport static a.b.C.m;\nimport static a.b.C.*;\nimport a.b.*;\nclass K {}\n";
     let l1 = super::l1::extract_l1("java", src.as_bytes()).expect("l1");
     let rows: Vec<_> = l1
         .imports

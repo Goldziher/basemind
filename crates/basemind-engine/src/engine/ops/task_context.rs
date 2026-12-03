@@ -38,9 +38,7 @@ mod enabled {
     use crate::path::RelPath;
 
     use super::super::explain::{callees_of, callers_page, holding_callable};
-    use super::super::task_context_pack::{
-        BODY_LINES_MAX, Costs, assign, declaration, etag, grade, pointer_tokens,
-    };
+    use super::super::task_context_pack::{BODY_LINES_MAX, Costs, assign, declaration, etag, grade, pointer_tokens};
 
     /// Seeds the search returns.
     const SEEDS_MAX: u32 = 10;
@@ -96,7 +94,12 @@ mod enabled {
                     .iter()
                     .map(|lane| format!("search lane `{}` did not run: {}", lane.lane, lane.reason)),
             );
-            let seeds: Vec<Candidate> = ranking.hits.iter().enumerate().map(|(rank, hit)| seed(rank, hit)).collect();
+            let seeds: Vec<Candidate> = ranking
+                .hits
+                .iter()
+                .enumerate()
+                .map(|(rank, hit)| seed(rank, hit))
+                .collect();
             let seed_count = seeds.len();
             let related = if p.estimate {
                 notes.push(ESTIMATE_UNEXPANDED.to_string());
@@ -105,7 +108,10 @@ mod enabled {
                 self.expand(&seeds, &mut notes)
             };
             let candidates: Vec<Candidate> = seeds.into_iter().chain(related).collect();
-            let texts: Vec<Texts> = candidates.iter().map(|c| self.texts(c, p.estimate, &mut notes)).collect();
+            let texts: Vec<Texts> = candidates
+                .iter()
+                .map(|c| self.texts(c, p.estimate, &mut notes))
+                .collect();
             let rows: Vec<(Fidelity, Costs)> = candidates
                 .iter()
                 .zip(&texts)
@@ -158,7 +164,7 @@ mod enabled {
                 let found = self.callers(seed, notes).into_iter().chain(self.callees(seed, notes));
                 graded.extend(found.filter(|(_, c)| seen.admit(&c.item)));
             }
-            graded.sort_by(|a, b| b.0.cmp(&a.0));
+            graded.sort_by_key(|item| std::cmp::Reverse(item.0));
             graded.into_iter().map(|(_, candidate)| candidate).collect()
         }
 
@@ -172,7 +178,7 @@ mod enabled {
                     return Vec::new();
                 }
             };
-            let mut found: Vec<(u8, Candidate)> = answer
+            let found: Vec<(u8, Candidate)> = answer
                 .hits
                 .iter()
                 .filter(|hit| grade(hit.resolution) > 0)
@@ -284,7 +290,7 @@ mod enabled {
     /// The best graded caller definitions, each once: several call sites in one definition are one
     /// caller, so the cut keeps `CALLERS_KEPT` distinct ones.
     fn best_callers(mut found: Vec<(u8, Candidate)>) -> Vec<(u8, Candidate)> {
-        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.sort_by_key(|item| std::cmp::Reverse(item.0));
         let mut seen = Seen::default();
         found.retain(|(_, candidate)| seen.admit(&candidate.item));
         found.truncate(CALLERS_KEPT);
@@ -405,12 +411,22 @@ mod enabled {
 
         #[test]
         fn an_empty_task_a_zero_budget_and_an_estimate_with_an_etag_are_refused() {
-            assert!(check("", &params("")).unwrap_err().to_string().contains("`task` is empty"));
+            assert!(
+                check("", &params(""))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("`task` is empty")
+            );
             let zero = TaskContextParams {
                 token_budget: Some(0),
                 ..params("a")
             };
-            assert!(check("a", &zero).unwrap_err().to_string().contains("`token_budget` is 0"));
+            assert!(
+                check("a", &zero)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("`token_budget` is 0")
+            );
             let both = TaskContextParams {
                 estimate: true,
                 if_none_match: Some("x".into()),
@@ -491,8 +507,14 @@ mod enabled {
                 body: Some("fn f() {}".into()),
             };
             let item = || seed(0, &hit("f", 1, 1)).item;
-            assert_eq!(packed(item(), Fidelity::Body, texts(), false).text.as_deref(), Some("fn f() {}"));
-            assert_eq!(packed(item(), Fidelity::Signature, texts(), false).text.as_deref(), Some("fn f()"));
+            assert_eq!(
+                packed(item(), Fidelity::Body, texts(), false).text.as_deref(),
+                Some("fn f() {}")
+            );
+            assert_eq!(
+                packed(item(), Fidelity::Signature, texts(), false).text.as_deref(),
+                Some("fn f()")
+            );
             assert_eq!(packed(item(), Fidelity::Pointer, texts(), false).text, None);
             assert_eq!(packed(item(), Fidelity::Body, texts(), true).text, None);
         }

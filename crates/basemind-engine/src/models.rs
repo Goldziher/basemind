@@ -71,10 +71,7 @@ pub enum ModelError {
     Unknown { kind: &'static str, name: String },
     /// The build does not include the model's feature.
     #[error("this build cannot fetch {kind} models: it lacks the `{feature}` feature")]
-    NotBuilt {
-        kind: &'static str,
-        feature: &'static str,
-    },
+    NotBuilt { kind: &'static str, feature: &'static str },
     /// The download or load failed.
     #[error("fetch {kind} '{name}': {reason}")]
     Fetch {
@@ -174,7 +171,12 @@ fn fetch(entry: &ModelEntry) -> Result<(), ModelError> {
     })
 }
 
-#[cfg(any(feature = "intelligence", feature = "code-search", feature = "documents", feature = "tokenizer"))]
+#[cfg(any(
+    feature = "intelligence",
+    feature = "code-search",
+    feature = "documents",
+    feature = "tokenizer"
+))]
 fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
     match entry.kind {
         #[cfg(feature = "intelligence")]
@@ -209,7 +211,12 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
     }
 }
 
-#[cfg(not(any(feature = "intelligence", feature = "code-search", feature = "documents", feature = "tokenizer")))]
+#[cfg(not(any(
+    feature = "intelligence",
+    feature = "code-search",
+    feature = "documents",
+    feature = "tokenizer"
+)))]
 fn fetch_kind(_entry: &ModelEntry) -> Result<(), String> {
     Err("not built into this binary".to_string())
 }
@@ -236,10 +243,7 @@ mod tests {
         let error = prefetch(&selection, |_| seen += 1).expect_err("refused");
         assert_eq!(seen, 0, "no download starts for a name that is not a preset");
         assert!(
-            matches!(
-                error,
-                ModelError::Unknown { .. } | ModelError::NotBuilt { .. }
-            ),
+            matches!(error, ModelError::Unknown { .. } | ModelError::NotBuilt { .. }),
             "{error}"
         );
     }
@@ -249,18 +253,30 @@ mod tests {
         let defaults = Selection::defaults();
         let listed = list();
         for name in &defaults.embeddings {
-            assert!(listed.iter().any(|e| e.kind == ModelKind::Embedding && &e.name == name), "{name}");
+            assert!(
+                listed.iter().any(|e| e.kind == ModelKind::Embedding && &e.name == name),
+                "{name}"
+            );
         }
         for name in &defaults.rerankers {
-            assert!(listed.iter().any(|e| e.kind == ModelKind::Reranker && &e.name == name), "{name}");
+            assert!(
+                listed.iter().any(|e| e.kind == ModelKind::Reranker && &e.name == name),
+                "{name}"
+            );
         }
-        assert_eq!(defaults.tokenizer, listed.iter().any(|e| e.kind == ModelKind::Tokenizer));
+        assert_eq!(
+            defaults.tokenizer,
+            listed.iter().any(|e| e.kind == ModelKind::Tokenizer)
+        );
     }
 
     #[cfg(feature = "tokenizer")]
     #[test]
     fn the_tokenizer_is_listed_by_its_repository() {
-        let entry = list().into_iter().find(|e| e.kind == ModelKind::Tokenizer).expect("listed");
+        let entry = list()
+            .into_iter()
+            .find(|e| e.kind == ModelKind::Tokenizer)
+            .expect("listed");
         assert_eq!(entry.name, xberg::chunking::DEFAULT_COUNT_TOKENS_MODEL);
     }
 }

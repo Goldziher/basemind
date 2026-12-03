@@ -49,7 +49,10 @@ impl Workspace {
         }
         let scope = crate::engine::changed::resolve(self, "find_files", p.changed.as_deref())?;
         let mut response = self.find_files_in(p, scope.as_ref())?;
-        response.scope_importers_unknown = scope.as_ref().map(|scope| scope.importers_unknown().to_vec()).unwrap_or_default();
+        response.scope_importers_unknown = scope
+            .as_ref()
+            .map(|scope| scope.importers_unknown().to_vec())
+            .unwrap_or_default();
         response.scope_files = scope.map(|scope| scope.len());
         Ok(response)
     }

@@ -99,7 +99,10 @@ fn a_file_at_the_size_cap_runs_alone_against_the_in_flight_bound() {
 
     let slot = budget.acquire(limits.max_file_bytes);
 
-    assert_eq!(slot.weight, limits.in_flight_bytes, "the weight is clamped to the capacity");
+    assert_eq!(
+        slot.weight, limits.in_flight_bytes,
+        "the weight is clamped to the capacity"
+    );
     assert!(
         budget.used.try_lock().is_ok_and(|used| *used == limits.in_flight_bytes),
         "nothing else fits beside it"

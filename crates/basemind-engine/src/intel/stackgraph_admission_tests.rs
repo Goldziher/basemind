@@ -154,7 +154,11 @@ fn a_file_heavier_than_the_floor_still_binds_the_budget() {
 fn a_budget_below_the_floor_admits_one_build_at_a_time_without_deadlock() {
     let admission = Admission::new(MIN_WEIGHT_BYTES / 4);
     let first = admission.acquire(weight_for(1));
-    assert_eq!(first.weight(), MIN_WEIGHT_BYTES / 4, "the floor is clamped to the budget");
+    assert_eq!(
+        first.weight(),
+        MIN_WEIGHT_BYTES / 4,
+        "the floor is clamped to the budget"
+    );
     assert!(admission.try_acquire(weight_for(1)).is_none());
     drop(first);
     assert!(admission.try_acquire(weight_for(1)).is_some());

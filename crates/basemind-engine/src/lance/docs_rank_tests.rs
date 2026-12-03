@@ -236,7 +236,10 @@ impl crate::embeddings::Reranker for Reverse {
         docs: &[&str],
         top: usize,
     ) -> Result<Vec<(usize, f32)>, crate::scan_retrieval::RetrievalError> {
-        Ok((0..docs.len().min(top)).rev().map(|index| (index, f32::from(u8::try_from(index).unwrap()))).collect())
+        Ok((0..docs.len().min(top))
+            .rev()
+            .map(|index| (index, f32::from(u8::try_from(index).unwrap())))
+            .collect())
     }
 }
 

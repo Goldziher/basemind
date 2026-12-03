@@ -98,7 +98,10 @@ impl Workspace {
             cancelled,
             out_of_time,
         )?;
-        response.scope_importers_unknown = scope.as_ref().map(|scope| scope.importers_unknown().to_vec()).unwrap_or_default();
+        response.scope_importers_unknown = scope
+            .as_ref()
+            .map(|scope| scope.importers_unknown().to_vec())
+            .unwrap_or_default();
         response.scope_files = scope.map(|scope| scope.len());
         Ok(response)
     }

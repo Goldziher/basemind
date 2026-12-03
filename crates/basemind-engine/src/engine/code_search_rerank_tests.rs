@@ -16,7 +16,10 @@ struct Reverse;
 
 impl Reranker for Reverse {
     fn rerank(&self, _query: &str, docs: &[&str], top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
-        Ok((0..docs.len().min(top)).rev().map(|index| (index, f32::from(u8::try_from(index).unwrap()))).collect())
+        Ok((0..docs.len().min(top))
+            .rev()
+            .map(|index| (index, f32::from(u8::try_from(index).unwrap())))
+            .collect())
     }
 }
 

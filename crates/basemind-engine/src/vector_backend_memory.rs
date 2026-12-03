@@ -47,12 +47,7 @@ impl MemoryBackend {
         self.deleted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    fn with_rows<T>(
-        &self,
-        ns: &VectorNamespace,
-        collection: Collection,
-        work: impl FnOnce(&mut Rows) -> T,
-    ) -> T {
+    fn with_rows<T>(&self, ns: &VectorNamespace, collection: Collection, work: impl FnOnce(&mut Rows) -> T) -> T {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
         work(tables.entry((ns.clone(), collection)).or_default())
     }
@@ -69,7 +64,11 @@ fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let dot: f64 = a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum();
     let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
     let denominator = norm(a) * norm(b);
-    if denominator == 0.0 { 0.0 } else { (dot / denominator) as f32 }
+    if denominator == 0.0 {
+        0.0
+    } else {
+        (dot / denominator) as f32
+    }
 }
 
 /// The lowercase alphanumeric words of `text`: the boundaries rows and queries are both split on.
@@ -92,13 +91,15 @@ impl VectorBackend for MemoryBackend {
 
     fn upsert(&self, ns: &VectorNamespace, collection: Collection, rows: RowBatch) -> Result<(), RetrievalError> {
         if let Some(row) = rows.0.iter().find(|row| row.vector.len() != usize::from(ns.dim)) {
-            return Err(RetrievalError::Store(format!(
-                "row {:?} has {} dimensions, the namespace holds {}",
-                row.key.0,
-                row.vector.len(),
-                ns.dim
-            )
-            .into()));
+            return Err(RetrievalError::Store(
+                format!(
+                    "row {:?} has {} dimensions, the namespace holds {}",
+                    row.key.0,
+                    row.vector.len(),
+                    ns.dim
+                )
+                .into(),
+            ));
         }
         self.with_rows(ns, collection, |table| {
             for row in rows.0 {
@@ -134,12 +135,14 @@ impl VectorBackend for MemoryBackend {
         k: usize,
     ) -> Result<Vec<VectorHit>, RetrievalError> {
         if query.len() != usize::from(ns.dim) {
-            return Err(RetrievalError::Store(format!(
-                "the query has {} dimensions, the namespace holds {}",
-                query.len(),
-                ns.dim
-            )
-            .into()));
+            return Err(RetrievalError::Store(
+                format!(
+                    "the query has {} dimensions, the namespace holds {}",
+                    query.len(),
+                    ns.dim
+                )
+                .into(),
+            ));
         }
         Ok(self.with_rows(ns, collection, |table| {
             let scored = table

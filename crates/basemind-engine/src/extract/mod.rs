@@ -1,11 +1,13 @@
 #[cfg(test)]
-mod call_position_tests;
+mod c_family_parity_tests;
 #[cfg(test)]
-mod csharp_parity_tests;
+mod call_position_tests;
 #[cfg(test)]
 mod call_site_tests;
 #[cfg(test)]
 mod const_signature_tests;
+#[cfg(test)]
+mod csharp_parity_tests;
 #[cfg(feature = "documents")]
 pub mod doc;
 #[cfg(feature = "documents")]
@@ -17,12 +19,10 @@ pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
 #[cfg(feature = "documents")]
-pub mod doc_worker;
-#[cfg(feature = "documents")]
 pub mod doc_tiers;
+#[cfg(feature = "documents")]
+pub mod doc_worker;
 pub(crate) mod http;
-#[cfg(test)]
-mod c_family_parity_tests;
 #[cfg(test)]
 mod java_modifier_tests;
 #[cfg(test)]
@@ -37,20 +37,20 @@ mod rationale;
 mod rust_macro_items;
 mod sql_header;
 mod starlark_header;
-mod test_marker;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
-#[cfg(test)]
-mod symbol_metrics_tests;
-#[cfg(test)]
-mod symbol_test_marker_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
 mod symbol_kinds_script_tests;
 #[cfg(test)]
 mod symbol_kinds_tests;
+#[cfg(test)]
+mod symbol_metrics_tests;
+#[cfg(test)]
+mod symbol_test_marker_tests;
+mod test_marker;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

@@ -147,7 +147,16 @@ fn a_feature_gated_refusal_is_skipped_not_failed() {
 fn every_tool_in_the_table_is_one_the_harness_may_call() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for case in cases::table(root) {
-        assert!(super::super::KNOWN_TOOLS.contains(&case.tool), "{}: {}", case.label, case.tool);
-        assert!(case.label.starts_with(case.tool), "{} is recorded under its tool", case.label);
+        assert!(
+            super::super::KNOWN_TOOLS.contains(&case.tool),
+            "{}: {}",
+            case.label,
+            case.tool
+        );
+        assert!(
+            case.label.starts_with(case.tool),
+            "{} is recorded under its tool",
+            case.label
+        );
     }
 }

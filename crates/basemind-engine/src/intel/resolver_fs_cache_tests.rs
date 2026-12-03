@@ -71,7 +71,10 @@ fn a_not_a_directory_probe_is_remembered_as_missing_on_every_platform() {
     let second = memo.get_or_probe(path, || panic!("a known absence must not be probed again"));
 
     assert_eq!(first.expect_err("beneath a file").kind(), io::ErrorKind::NotADirectory);
-    assert_eq!(second.expect_err("still beneath a file").kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        second.expect_err("still beneath a file").kind(),
+        io::ErrorKind::NotFound
+    );
 }
 
 #[test]

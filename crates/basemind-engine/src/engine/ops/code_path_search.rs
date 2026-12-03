@@ -105,7 +105,11 @@ pub(super) fn search<G: CallGraph>(graph: &mut G, from: &PathNode, to: &PathNode
             break;
         }
     }
-    let routes = if met { routes(&forward, &backward, k) } else { Vec::new() };
+    let routes = if met {
+        routes(&forward, &backward, k)
+    } else {
+        Vec::new()
+    };
     Search {
         routes,
         truncated: run.truncated,
@@ -203,7 +207,7 @@ fn routes(forward: &Side, backward: &Side, k: usize) -> Vec<Vec<PathStep>> {
     };
     let mut seen: BTreeSet<Vec<PathNode>> = BTreeSet::new();
     let mut out: Vec<Vec<PathStep>> = Vec::new();
-    let meets = forward.dist.iter().filter(|(node, d)| total(*node, *d) == Some(best));
+    let meets = forward.dist.iter().filter(|(node, d)| total(node, d) == Some(best));
     for (meet, _) in meets {
         let heads = chains(&forward.toward, meet, k);
         let tails = chains(&backward.toward, meet, k);

@@ -149,8 +149,14 @@ fn a_typescript_default_value_does_not_change_the_id_but_a_function_type_does() 
     assert_eq!(base, id_of("typescript", "function f(a: number = 2) {}\n", "f"));
     assert_ne!(base, id_of("typescript", "function f(a: string = 'x') {}\n", "f"));
     let callback = id_of("typescript", "function g(cb: (x: number) => void) {}\n", "g");
-    assert_eq!(callback, id_of("typescript", "function g(cb: (x: number) => void = noop) {}\n", "g"));
-    assert_ne!(callback, id_of("typescript", "function g(cb: (x: string) => void) {}\n", "g"));
+    assert_eq!(
+        callback,
+        id_of("typescript", "function g(cb: (x: number) => void = noop) {}\n", "g")
+    );
+    assert_ne!(
+        callback,
+        id_of("typescript", "function g(cb: (x: string) => void) {}\n", "g")
+    );
 }
 
 #[test]

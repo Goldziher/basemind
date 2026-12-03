@@ -85,8 +85,15 @@ fn render(entries: &[ModelEntry], json: bool, out: &mut impl Write) -> Result<()
         return render_json(&value, out);
     }
     for entry in entries {
-        writeln!(out, "{}\t{}\t{}\t{}", kind_label(entry.kind), entry.name, entry.repo, entry.description)
-            .context("write the model list")?;
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}",
+            kind_label(entry.kind),
+            entry.name,
+            entry.repo,
+            entry.description
+        )
+        .context("write the model list")?;
     }
     Ok(())
 }

@@ -63,8 +63,14 @@ impl Workspace {
                 note_unresolved(&mut out.unresolved_languages, rel);
                 continue;
             };
-            if [&old, &new].into_iter().flatten().any(|b| b.len() as u64 > DIFF_SIDE_MAX_BYTES) {
-                out.notes.push(format!("{path}: over the comparison size ceiling, symbols not compared"));
+            if [&old, &new]
+                .into_iter()
+                .flatten()
+                .any(|b| b.len() as u64 > DIFF_SIDE_MAX_BYTES)
+            {
+                out.notes.push(format!(
+                    "{path}: over the comparison size ceiling, symbols not compared"
+                ));
                 continue;
             }
             let hunks = repo
@@ -155,7 +161,9 @@ impl<'a> Side<'a> {
 
     fn span(&self, symbol: &Symbol) -> LineSpan {
         let line = |offset: usize| self.newlines.partition_point(|&at| at < offset) as u32 + 1;
-        let end = (symbol.end_byte as usize).saturating_sub(1).max(symbol.start_byte as usize);
+        let end = (symbol.end_byte as usize)
+            .saturating_sub(1)
+            .max(symbol.start_byte as usize);
         LineSpan {
             start: line(symbol.start_byte as usize),
             end: line(end),
@@ -176,7 +184,10 @@ fn symbol_changes(
     let mut unmatched: AHashMap<(&str, SymbolKind), VecDeque<usize>> = AHashMap::new();
     if let Some(side) = &old {
         for (index, symbol) in side.symbols.iter().enumerate() {
-            unmatched.entry((&symbol.name, symbol.kind)).or_default().push_back(index);
+            unmatched
+                .entry((&symbol.name, symbol.kind))
+                .or_default()
+                .push_back(index);
         }
     }
     let row = |symbol: &Symbol, change, old_span, new_span| ChangedSymbol {
@@ -236,11 +247,13 @@ fn classify(lang: LangId, old: &Symbol, old_text: &[u8], new: &Symbol, new_text:
 /// The hunks that touch a changed line inside either span.
 fn overlapping(hunks: &[Hunk], old: Option<LineSpan>, new: Option<LineSpan>) -> Vec<HunkRange> {
     let touches = |span: Option<LineSpan>, start: u32, lines: u32| {
-        span.is_some_and(|span| lines > 0 && start <= span.end && start + lines - 1 >= span.start)
+        span.is_some_and(|span| lines > 0 && start <= span.end && start + lines > span.start)
     };
     hunks
         .iter()
-        .filter(|h| touches(old, h.old_line_start, h.old_line_count) || touches(new, h.new_line_start, h.new_line_count))
+        .filter(|h| {
+            touches(old, h.old_line_start, h.old_line_count) || touches(new, h.new_line_start, h.new_line_count)
+        })
         .map(|h| HunkRange {
             old_start: h.old_line_start,
             old_lines: h.old_line_count,

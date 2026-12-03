@@ -47,11 +47,7 @@ pub(super) async fn call(tools: &CliContext, args: ContractsArgs) -> Result<Call
 pub(super) fn fail_on_finding(result: &CallToolResult) -> anyhow::Result<()> {
     let report = super::super::render::result_to_value(result)?;
     let count = |kind: &str| report["counts"][kind].as_u64().unwrap_or(0);
-    let (providers, consumers, ambiguous) = (
-        count("orphan_providers"),
-        count("orphan_consumers"),
-        count("ambiguous"),
-    );
+    let (providers, consumers, ambiguous) = (count("orphan_providers"), count("orphan_consumers"), count("ambiguous"));
     if providers + consumers + ambiguous == 0 {
         return Ok(());
     }

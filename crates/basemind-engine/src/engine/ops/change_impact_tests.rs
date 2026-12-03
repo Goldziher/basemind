@@ -32,7 +32,8 @@ fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> Hunk 
 
 #[test]
 fn an_edited_function_and_an_edited_comment_are_a_body_change_and_a_format_only_change() {
-    let head = "fn kept() -> u32 {\n    1\n}\n\nfn edited() -> u32 {\n    // note\n    3\n}\n\nfn gone() {\n    // why\n}\n";
+    let head =
+        "fn kept() -> u32 {\n    1\n}\n\nfn edited() -> u32 {\n    // note\n    3\n}\n\nfn gone() {\n    // why\n}\n";
     let found = changes(Some(BASE), Some(head), &[]);
     assert_eq!(
         kinds(&found),

@@ -27,7 +27,13 @@ fn test_paths_are_demoted_by_directory_and_by_file_name() {
 
 #[test]
 fn source_paths_are_not_taken_for_tests() {
-    for path in ["src/search.rs", "src/latest.rs", "src/contest/mod.rs", "src/attest.py", "testing.rs"] {
+    for path in [
+        "src/search.rs",
+        "src/latest.rs",
+        "src/contest/mod.rs",
+        "src/attest.py",
+        "testing.rs",
+    ] {
         assert_eq!(test_demotion(path), 0.0, "{path}");
     }
 }

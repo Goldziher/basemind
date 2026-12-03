@@ -59,7 +59,11 @@ const FIXTURES: &[(&str, &str, &str)] = &[
         "text/html",
         "<html><head><title>Page</title></head><body><h1>Heading</h1><p>Body text.</p></body></html>",
     ),
-    ("data.json", "application/json", r#"{"name": "demo", "items": [1, 2, 3]}"#),
+    (
+        "data.json",
+        "application/json",
+        r#"{"name": "demo", "items": [1, 2, 3]}"#,
+    ),
 ];
 
 #[test]
@@ -91,7 +95,13 @@ fn a_worker_that_aborts_fails_its_document_and_is_replaced() {
     for _ in 0..3 {
         let error = extract_doc(&crash, Some("text/markdown"), &config).expect_err("the worker aborts");
         assert!(
-            matches!(error, ExtractError::DocWorker { reason: "worker_crashed", .. }),
+            matches!(
+                error,
+                ExtractError::DocWorker {
+                    reason: "worker_crashed",
+                    ..
+                }
+            ),
             "got {error:?}"
         );
         let doc = extract_doc(&fine, Some("text/markdown"), &config).expect("a fresh worker serves the next document");
@@ -114,7 +124,13 @@ fn a_worker_that_never_answers_is_killed_at_the_limit() {
     let error = extract_doc(&hang, Some("text/markdown"), &config).expect_err("the worker hangs");
 
     assert!(
-        matches!(error, ExtractError::DocWorker { reason: "worker_timeout", .. }),
+        matches!(
+            error,
+            ExtractError::DocWorker {
+                reason: "worker_timeout",
+                ..
+            }
+        ),
         "got {error:?}"
     );
     assert!(
