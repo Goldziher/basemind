@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# basemind SubagentStart hook.
+#
+# A subagent starts with a fresh context and none of the tool guidance session-start gave the
+# parent. This hook injects the short tool-swap guidance into the subagent's context, but only
+# where the code tools can answer: session-start leaves an `indexed/<session>` marker in the
+# private state directory when its probe found this workspace indexed. Without the marker (an
+# unscanned repository, a failed probe, an unwritable directory) the hook says nothing.
+#
+# BASEMIND_GUARD=off silences it. Hard rule: this never blocks or fails a subagent's start; every
+# failure exits 0 with no output.
+set -uo pipefail
+
+[ "${BASEMIND_GUARD:-nudge}" = "off" ] && exit 0
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source-path=SCRIPTDIR source=json-lib.sh
+. "${SCRIPT_DIR}/json-lib.sh" 2>/dev/null || exit 0
+
+input="$(cat 2>/dev/null || true)"
+[ -n "${input}" ] || exit 0
+session="$(json_get "$(printf '%s' "${input}" | json_fields)" session_id string)"
+[ -n "${session}" ] || exit 0
+
+# The private state directory the guard and session-start share: only this user can write it, and
+# a link, another user's directory or one open to others is not used.
+private_state_dir() {
+  local dir="${XDG_RUNTIME_DIR:-}"
+  if [ -n "${dir}" ] && [ -d "${dir}" ] && [ ! -L "${dir}" ] && [ -O "${dir}" ]; then
+    dir="${dir}/basemind"
+  else
+    dir="${TMPDIR:-/tmp}"
+    dir="${dir%/}/basemind-$(id -u)"
+  fi
+  mkdir -m 700 "${dir}" 2>/dev/null || true
+  [ -d "${dir}" ] && [ ! -L "${dir}" ] && [ -O "${dir}" ] || return 1
+  case "$(ls -ld "${dir}" 2>/dev/null)" in
+  drwx------*) printf '%s' "${dir}" ;;
+  *) return 1 ;;
+  esac
+}
+safe_session="$(printf '%s' "${session}" | tr -c 'A-Za-z0-9._-' '_')"
+state_dir="$(private_state_dir)" || exit 0
+[ -f "${state_dir}/indexed/${safe_session}" ] || exit 0
+
+GUIDANCE='basemind is indexed for this repo and its tools are always loaded, so call them directly with no tool search. Use them before shell rg, grep, find and git, and before reading whole files. What a file contains: code_outline {"path":"src/store.rs"}, then code_read {"path":"src/store.rs","symbol":"open"} for only the body you need. Where a name is defined: code_symbols {"name":"open_store"}. What calls or implements it: code_refs {"name":"open_store"}. Exact text in code, markdown and config: code_grep {"pattern":"cache_root("}. Code by what it does: code_search {"query":"retry a failed upload"}. A file by name: find_files {"query":"readme"}. History: git_log {}, git_blame {"path":"src/store.rs"}, git_diff {}. Fall back to ordinary tools when basemind cannot answer, and run index_rescan {"paths":["src/store.rs"]} for a file a result calls stale.'
+
+printf '{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"%s"}}\n' "$(json_escape "${GUIDANCE}")"
+exit 0

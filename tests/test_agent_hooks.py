@@ -400,7 +400,7 @@ class AgentAsManifestTests(unittest.TestCase):
             self.assertIn("agent-as", by_command, manifest)
             self.assertLessEqual(set(by_command), {"pre-tool-guard", "agent-as"}, manifest)
             if "pre-tool-guard" in by_command:
-                self.assertEqual(by_command["pre-tool-guard"]["matcher"], "Grep|Glob|Bash", manifest)
+                self.assertEqual(by_command["pre-tool-guard"]["matcher"], "Grep|Glob|Bash|Read", manifest)
             matcher = re.compile(by_command["agent-as"]["matcher"])
             for tool in ("agent_post", "agent_inbox", "agent_threads"):
                 self.assertTrue(matcher.fullmatch(f"mcp__plugin_basemind_basemind__{tool}"), (manifest, tool))
