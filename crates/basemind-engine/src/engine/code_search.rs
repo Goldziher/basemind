@@ -628,8 +628,8 @@ fn signal_rerank(hits: Vec<CodeSearchHit>, debug: bool) -> Vec<CodeSearchHit> {
 const RERANK_CANDIDATES: usize = 50;
 
 /// Reorder the first hits, one per body in `texts` (at most [`RERANK_CANDIDATES`]), by the
-/// cross-encoder, the rest following in fused order. Nothing is dropped. A failure returns the hits
-/// as they came, with the reason.
+/// cross-encoder, the rest following in fused order. Nothing is dropped. A failure, or an answer naming
+/// an index outside the candidates, returns the hits as they came, with the reason.
 fn rerank_hits(
     ws: &Workspace,
     query: &str,
@@ -640,28 +640,20 @@ fn rerank_hits(
     if hits.is_empty() || texts.is_empty() {
         return (hits, None);
     }
-    if xberg::get_reranker_preset(preset).is_none() {
-        return (hits, Some(format!("unknown reranker preset {preset:?}")));
-    }
     let candidates = texts.len().min(hits.len());
-    let config = xberg::core::config::RerankerConfig {
-        model: xberg::core::config::RerankerModelType::Preset {
-            name: preset.to_string(),
-        },
-        top_k: Some(candidates),
-        acceleration: crate::embeddings::acceleration(ws.config.resources.onnx_provider),
-        cache_dir: crate::config::engine::model_cache_dir(),
-        ..Default::default()
-    };
-    let scored = match crate::embeddings::rerank(query.to_string(), texts, &config, preset) {
+    let bodies: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let scored = match ws.reranker_for(preset).rerank(query, &bodies[..candidates], candidates) {
         Ok(scored) => scored,
-        Err(error) => return (hits, Some(format!("the reranker failed: {error}"))),
+        Err(error) => return (hits, Some(error.0)),
     };
+    if let Some(&(bad, _)) = scored.iter().find(|&&(index, _)| index >= candidates) {
+        return (hits, Some(format!("the reranker returned index {bad} of {candidates} candidates")));
+    }
     let mut head: Vec<Option<CodeSearchHit>> = hits.drain(..candidates).map(Some).collect();
     let mut reordered = Vec::with_capacity(candidates);
-    for result in &scored {
-        if let Some(mut hit) = head.get_mut(result.index).and_then(Option::take) {
-            hit.rerank_score = Some(result.score);
+    for &(index, score) in &scored {
+        if let Some(mut hit) = head.get_mut(index).and_then(Option::take) {
+            hit.rerank_score = Some(score);
             reordered.push(hit);
         }
     }
@@ -677,3 +669,6 @@ mod tests;
 #[cfg(test)]
 #[path = "code_search_scope_tests.rs"]
 mod scope_tests;
+
+#[path = "code_search_rerank_tests.rs"]
+mod rerank_tests;

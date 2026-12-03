@@ -5,9 +5,14 @@ use std::sync::OnceLock;
 mod residency;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod failure;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+mod reranker;
 mod windows;
 
 pub use windows::DEFAULT_BATCH_TOKENS;
+
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use reranker::{NoReranker, Reranker, XbergReranker};
 
 use residency::Use;
 #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -536,6 +541,7 @@ pub fn with_query_prefix(prefix: Option<&str>, query: &str) -> String {
 /// release. A reranker that failed to load is not tried again for a while, so an offline machine
 /// does not retry the download on every search.
 #[cfg(any(feature = "documents", feature = "code-search"))]
+#[deprecated(note = "use `Reranker`; its implementations keep this bookkeeping and name no xberg type")]
 pub fn rerank(
     query: String,
     documents: Vec<String>,

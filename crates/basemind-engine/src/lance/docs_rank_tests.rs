@@ -193,12 +193,8 @@ fn ranked_chunk(doc: &str, ord: u32, text: &str) -> RankedChunk {
     }
 }
 
-fn scored(index: usize, score: f32) -> xberg::RerankedDocument {
-    xberg::RerankedDocument {
-        index,
-        score,
-        document: String::new(),
-    }
+fn scored(index: usize, score: f32) -> (usize, f32) {
+    (index, score)
 }
 
 #[test]
@@ -227,4 +223,58 @@ fn a_bad_reranker_answer_keeps_the_fused_order() {
     let order: Vec<u32> = hits.iter().map(|h| h.ord).collect();
     assert_eq!(order, vec![0, 1, 2, 3]);
     assert!(hits.iter().all(|h| h.rerank_score.is_none()));
+}
+
+/// Ranks the documents in reverse order, the last one best.
+#[derive(Debug)]
+struct Reverse;
+
+impl crate::embeddings::Reranker for Reverse {
+    fn rerank(
+        &self,
+        _query: &str,
+        docs: &[&str],
+        top: usize,
+    ) -> Result<Vec<(usize, f32)>, crate::scan_retrieval::RetrievalError> {
+        Ok((0..docs.len().min(top)).rev().map(|index| (index, f32::from(u8::try_from(index).unwrap()))).collect())
+    }
+}
+
+fn ranking_of(count: u32) -> DocsRanking {
+    DocsRanking {
+        hits: (0..count).map(|i| ranked_chunk("d", i, "x")).collect(),
+        ..DocsRanking::default()
+    }
+}
+
+#[test]
+fn a_host_reranker_reorders_the_docs_hits() {
+    let mut ranking = ranking_of(3);
+    let settings = RerankSettings {
+        reranker: std::sync::Arc::new(Reverse),
+        candidates: 3,
+    };
+
+    rerank("query", &settings, &mut ranking);
+
+    let order: Vec<u32> = ranking.hits.iter().map(|h| h.ord).collect();
+    assert_eq!(order, vec![2, 1, 0]);
+    assert!(ranking.rerank.ran);
+    assert_eq!(ranking.rerank.reason, None);
+}
+
+#[test]
+fn no_reranker_keeps_the_fused_docs_order_and_reports_the_skip() {
+    let mut ranking = ranking_of(3);
+    let settings = RerankSettings {
+        reranker: std::sync::Arc::new(crate::embeddings::NoReranker),
+        candidates: 3,
+    };
+
+    rerank("query", &settings, &mut ranking);
+
+    let order: Vec<u32> = ranking.hits.iter().map(|h| h.ord).collect();
+    assert_eq!(order, vec![0, 1, 2]);
+    assert!(!ranking.rerank.ran);
+    assert!(ranking.rerank.reason.is_some_and(|reason| reason.contains("skipped")));
 }

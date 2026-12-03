@@ -33,7 +33,7 @@ pub(super) const UNFILTERED: Filters<'static> = Filters {
     language: None,
 };
 
-fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
+pub(super) fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
     let db = store.index_db.as_ref().expect("index db");
     bm25_search(&db.view(), query, 50)
         .into_iter()

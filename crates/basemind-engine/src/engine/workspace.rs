@@ -125,6 +125,10 @@ pub struct Workspace {
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
+    /// xberg's configured cross-encoder otherwise.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::embeddings::Reranker>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(super) embedder_loading: Mutex<()>,
@@ -379,6 +383,8 @@ impl Workspace {
             lance: Default::default(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "documents", feature = "code-search"))]
+            reranker: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder_loading: Mutex::new(()),
             #[cfg(feature = "memory")]
