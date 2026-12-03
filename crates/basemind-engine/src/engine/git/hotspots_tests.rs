@@ -61,6 +61,7 @@ fn the_window_ends_at_the_given_end_and_counts_commits_and_authors_per_path() {
         101 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!((window.start, window.end), (94 * day, 101 * day));
     assert_eq!(window.commits, 3);
@@ -85,6 +86,7 @@ fn one_backdated_commit_does_not_end_the_window_but_a_run_of_them_does() {
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert!(window.per_path.contains_key(&RelPath::from("late.rs")));
     assert!(!window.per_path.contains_key(&RelPath::from("beyond.rs")));
@@ -111,6 +113,7 @@ fn a_run_of_commits_authored_before_the_window_but_made_in_it_does_not_end_the_w
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!(window.commits, 2);
     let mut paths: Vec<&str> = window.per_path.keys().map(|path| path.as_str().unwrap()).collect();
@@ -135,6 +138,7 @@ fn a_commit_authored_after_the_end_is_skipped_and_both_ends_are_inclusive() {
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!((window.start, window.end), (93 * day, 100 * day));
     assert_eq!(window.commits, 2);
@@ -152,6 +156,7 @@ fn the_walk_stops_at_its_cap_and_says_so() {
         1000,
         SECS_PER_DAY,
         10,
+        false,
     );
     assert_eq!(window.commits, 10);
     assert_eq!(window.truncated_reason, Some("commit_cap"));

@@ -1,6 +1,7 @@
 //! The engine's request and response types. Their doc comments are what an agent reads: a params
 //! struct's field docs are its tool's schema descriptions (ADR-0018), so they move byte for byte.
 
+pub mod cochange;
 pub mod code;
 pub mod deadcode;
 pub mod explain;

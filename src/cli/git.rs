@@ -14,7 +14,8 @@ use super::context::CliContext;
 use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::git::{
-    FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams, HotspotsParams,
+    CochangeParams, FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams,
+    HotspotsParams,
 };
 
 use super::render::{Emit, emit};
@@ -235,6 +236,28 @@ pub enum GitCmd {
         /// Rows to print (default 20, at most 200).
         #[arg(long)]
         limit: Option<u32>,
+    },
+    /// Files that changed in the same commits as one file: co-change counted over a window, not
+    /// a dependency (CLI only).
+    #[command(after_long_help = crate::cli::help_code::GIT_COCHANGE)]
+    Cochange {
+        /// The file whose co-changing files are listed.
+        path: String,
+        /// Window ending at HEAD's commit time: `<N>d`, `<N>w` or `<N>y` (default `90d`).
+        #[arg(long)]
+        since: Option<String>,
+        /// Fewest commits a file must share with the path (default 2).
+        #[arg(long)]
+        min_support: Option<u32>,
+        /// Rows to print (default 20, at most 200).
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Skip commits touching more files than this: merges, reformats, mass renames (default 50).
+        #[arg(long)]
+        max_files: Option<u32>,
+        /// List files of a role excluded by default: `generated` or `vendored`. Repeatable.
+        #[arg(long = "include-role")]
+        include_roles: Vec<String>,
     },
     /// Commits whose changed paths match a regex (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_BY_PATH)]
@@ -528,6 +551,31 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 tools
                     .call("git_hotspots", p, async |s, p| {
                         s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
+                    })
+                    .await,
+            )
+        }
+        GitCmd::Cochange {
+            path,
+            since,
+            min_support,
+            limit,
+            max_files,
+            include_roles,
+        } => {
+            let p = CochangeParams {
+                path: resolve_path(tools, &path),
+                since,
+                min_support,
+                limit,
+                max_files,
+                include_roles: (!include_roles.is_empty()).then_some(include_roles),
+            };
+            (
+                "git_cochange",
+                tools
+                    .call("git_cochange", p, async |s, p| {
+                        s.cli_op("git_cochange", p, Workspace::git_cochange).await
                     })
                     .await,
             )
