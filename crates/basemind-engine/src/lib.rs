@@ -49,6 +49,7 @@ pub mod lang_rules;
 pub mod once_map;
 pub mod path;
 pub mod path_filter;
+pub mod permit_gate;
 pub mod pool_config;
 pub mod process_start;
 pub mod query;
