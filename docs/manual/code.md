@@ -90,7 +90,10 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   against the working tree (`""` means `HEAD`: the uncommitted changes; `main` is the branch's own
   changes since it left `main`), `A..B` diffed tree to tree, or `A...B`, what `B` changed since its
   merge base with `A` (`main...HEAD+importers`). Append `+importers` to add the files importing
-  them. `code_search` ranks eight times as deep under a scope and keeps only the hits in it.
+  them. `code_search` ranks within the scope's files, so the best match in a change is found however
+  many better matches the rest of the repository holds; a scope too large for the vector lane to
+  name (more files than the live-content pre-filter holds) ranks eight times as deep and keeps
+  only the hits in it.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
   revision an error. A changed file in a language no import resolver reads has importers that are
   unknown, not none: `+importers` adds none for it and the response lists the language under

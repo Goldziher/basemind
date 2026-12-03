@@ -16,7 +16,7 @@ use super::scope::ChangeScope;
 use super::types::search::{CodeSearchHit, CodeSearchRanking, LaneUnavailable};
 use super::{EngineError, Workspace};
 use crate::path::RelPath;
-use crate::search::bm25::bm25_search;
+use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
 use crate::search::hydrate::ChunkHydrator;
 use crate::search::lanes::{Degraded, LaneCause, LaneOutcome};
@@ -42,12 +42,48 @@ fn stop_if(cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
 /// it passes among them.
 const FILTERED_LANE_DEPTH: usize = 1_000;
 
-/// How many more chunks the lanes rank when a `changed` scope will drop the ones outside it.
+/// How many more chunks the lanes rank when a `changed` scope is too large to rank within, and will
+/// drop the ones outside it.
 const SCOPED_OVERFETCH: usize = 8;
 
+/// The contents a `changed` scope's files hold, which the lanes rank within instead of ranking the
+/// repository and dropping what falls outside the scope.
+struct ScopeContents {
+    /// Content hashes in hex, for the keyword lane.
+    set: AHashSet<String>,
+    /// The same, sorted, for the vector lane's pre-filter; `None` when the scope holds more
+    /// contents than [`crate::lance::CODE_LIVE_PREFILTER`], which that filter cannot name.
+    sorted: Option<Vec<String>>,
+}
+
+impl ScopeContents {
+    /// The contents of `scope`'s files that `ws`'s index holds.
+    fn of(ws: &Workspace, scope: &ChangeScope) -> Self {
+        let store = ws.store_read();
+        let set: AHashSet<String> = scope
+            .paths()
+            .iter()
+            .filter_map(|path| store.lookup(path.as_bytes()).map(|entry| entry.hash_hex.clone()))
+            .collect();
+        let sorted = (set.len() <= crate::lance::CODE_LIVE_PREFILTER).then(|| {
+            let mut hashes: Vec<String> = set.iter().cloned().collect();
+            hashes.sort_unstable();
+            hashes
+        });
+        Self { set, sorted }
+    }
+
+    /// Whether every lane ranks within the scope, so none needs to rank deeper to find it.
+    fn is_prefiltered(&self) -> bool {
+        self.sorted.is_some()
+    }
+}
+
 /// The ranking of `query` over `lane` (default `hybrid`), at most `limit` hits after hydration, each
-/// in a file `filters` passes. With a `scope`, the lanes rank [`SCOPED_OVERFETCH`] times as deep and
-/// only the hits in its files are kept, so a change's chunks ranked below that depth are not found.
+/// in a file `filters` passes. With a `scope`, the lanes rank within its files' contents, so the
+/// answer is the unscoped ranking restricted to the scope; a scope of more contents than
+/// [`crate::lance::CODE_LIVE_PREFILTER`] cannot be named to the vector lane, and then the lanes rank
+/// [`SCOPED_OVERFETCH`] times as deep and a change's chunks ranked below that depth are not found.
 /// Stops with [`EngineError::Cancelled`] once `cancelled` says so, checked between the lanes, every
 /// [`HYDRATE_CANCEL_EVERY`] hydrated hits and before the rerank: it runs on a blocking thread that
 /// abandoning the call does not stop.
@@ -69,23 +105,24 @@ pub(super) fn retrieve(
     } else {
         FILTERED_LANE_DEPTH.max(fetch_n)
     };
-    if scope.is_some() {
+    let contents = scope.map(|scope| ScopeContents::of(ws, scope));
+    if contents.as_ref().is_some_and(|contents| !contents.is_prefiltered()) {
         depth = depth.max(fetch_n.saturating_mul(SCOPED_OVERFETCH));
     }
 
     let mode = lane.map(str::trim).unwrap_or("hybrid");
     let (seeds, report): (Vec<CodeSearchHit>, LaneReport) = if mode.is_empty() || mode.eq_ignore_ascii_case("hybrid") {
-        hybrid_hits(ws, &query, depth, cancelled)?
+        hybrid_hits(ws, &query, depth, contents.as_ref(), cancelled)?
     } else if mode.eq_ignore_ascii_case("semantic") {
         if !ws.config.code_search.embed {
             return Err(embeddings_off_refusal());
         }
         (
-            semantic_hits(ws, &query, depth, SEMANTIC_MEANWHILE)?,
+            semantic_hits(ws, &query, depth, contents.as_ref(), SEMANTIC_MEANWHILE)?,
             LaneReport::ran_only("vector"),
         )
     } else if mode.eq_ignore_ascii_case("keyword") {
-        (keyword_hits(ws, &query, depth)?, LaneReport::ran_only("keyword"))
+        (keyword_hits(ws, &query, depth, contents.as_ref())?, LaneReport::ran_only("keyword"))
     } else {
         return Err(EngineError::unavailable(format!(
             "`code_search`: unknown lane {mode:?}; expected \"hybrid\", \"semantic\", or \"keyword\""
@@ -205,6 +242,7 @@ fn hybrid_hits(
     ws: &Workspace,
     query: &str,
     limit: usize,
+    scope: Option<&ScopeContents>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<CodeSearchHit>, LaneReport), EngineError> {
     // A scoped search ranks deeper than 200, so the cap must not fall below `limit`.
@@ -218,7 +256,7 @@ fn hybrid_hits(
     // degraded — it was never asked to run. ~keep
     let mut vector_ran = false;
     let vector_ids: Vec<String> = if ws.config.code_search.embed {
-        match semantic_hits(ws, query, fuse_limit, None) {
+        match semantic_hits(ws, query, fuse_limit, scope, None) {
             Ok(hits) => {
                 vector_ran = true;
                 report.ran.push("vector");
@@ -241,7 +279,7 @@ fn hybrid_hits(
     };
 
     stop_if(cancelled)?;
-    let lanes = fjall_lanes(ws, query, fuse_limit, true, cancelled)?;
+    let lanes = fjall_lanes(ws, query, fuse_limit, true, scope.map(|scope| &scope.set), cancelled)?;
     match &lanes.degraded {
         Some(degraded) => report.degrade(&["keyword", "exact"], degraded.reason.clone()),
         None => report.ran.extend(["keyword", "exact"]),
@@ -346,18 +384,30 @@ fn fjall_lanes(
     query: &str,
     limit: usize,
     want_exact: bool,
+    within: Option<&AHashSet<String>>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<LaneOutcome, EngineError> {
     let rescan_owed = {
         let store = ws.store_read();
         if let Some(db) = store.read_index_view() {
-            let keyword = bm25_search(&*db, query, limit)
+            let ranked = match within {
+                Some(allow) => bm25_search_within(&*db, query, limit, allow),
+                None => bm25_search(&*db, query, limit),
+            };
+            let keyword = ranked
                 .into_iter()
                 .map(|hit| (hit.chunk_id, hit.score))
                 .collect();
             let exact = if want_exact {
                 stop_if(cancelled)?;
-                exact_lane_chunk_ids(&store, &*db, query, limit)
+                // A scoped search keeps only the definitions in the scope, so the symbol scan runs as
+                // deep as a filtered search ranks: the cap must not fill with definitions elsewhere.
+                let scan = if within.is_some() {
+                    limit.max(FILTERED_LANE_DEPTH)
+                } else {
+                    limit
+                };
+                exact_lane_chunk_ids(&store, &*db, query, scan, within)
             } else {
                 Vec::new()
             };
@@ -386,13 +436,18 @@ fn semantic_hits(
     ws: &Workspace,
     query: &str,
     limit: usize,
+    scope: Option<&ScopeContents>,
     meanwhile: Option<&str>,
 ) -> Result<Vec<CodeSearchHit>, EngineError> {
     let embedding = ws.embed_query(query)?;
     let lance = ws
         .lance_store()
         .map_err(|unavailable| unavailable.refusal("code_search", meanwhile))?;
-    let live = ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER);
+    // A change scope narrows the candidates to its contents, which are the view's own; a scope too
+    // large to name leaves the view's list and the caller's deeper fetch.
+    let live = scope
+        .and_then(|scope| scope.sorted.clone())
+        .or_else(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER));
     let hits_raw = lance
         .search_code_chunks(embedding, limit, live.as_deref())
         .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))?;
@@ -412,8 +467,13 @@ fn semantic_hits(
 /// Keyword lane: native BM25 over the Fjall index, hydrating each ranked `chunk_id` into a pointer.
 /// Each hit carries a BM25 `score` (higher = better) and no `distance`. Refused, never an empty vec,
 /// when this session cannot read the index.
-fn keyword_hits(ws: &Workspace, query: &str, limit: usize) -> Result<Vec<CodeSearchHit>, EngineError> {
-    let lanes = fjall_lanes(ws, query, limit, false, &|| false)?;
+fn keyword_hits(
+    ws: &Workspace,
+    query: &str,
+    limit: usize,
+    scope: Option<&ScopeContents>,
+) -> Result<Vec<CodeSearchHit>, EngineError> {
+    let lanes = fjall_lanes(ws, query, limit, false, scope.map(|scope| &scope.set), &|| false)?;
     // `lane: "keyword"` has no other lane to fall back on, so a degraded read is a hard error. There
     // is no honest partial here — an empty list would claim the BM25 index was searched. ~keep
     if let Some(Degraded { reason, cause }) = lanes.degraded {
@@ -589,3 +649,7 @@ fn rerank_hits(
 #[cfg(test)]
 #[path = "code_search_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "code_search_scope_tests.rs"]
+mod scope_tests;
