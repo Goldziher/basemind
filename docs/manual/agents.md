@@ -45,3 +45,18 @@ one retention sweep. `basemind agent hook` answers the plugin hooks.
 `basemind workspace workspaces`, `basemind workspace worktrees <repo-id>` and
 `basemind workspace branches <repo-id>` list the daemon's machine-wide registry; they have no MCP
 tool.
+
+## Hooks that steer toward indexed reads
+
+The Claude Code plugin ships a pre-tool guard and a SubagentStart hook. Both are quiet by default and never block or fail a tool call or a subagent start: when the daemon, the index or the private state directory is unavailable, they allow and say nothing.
+
+`BASEMIND_GUARD` selects the guard's mode:
+
+- `nudge` (default) suggests the indexed verbs.
+- `redirect-read` denies a whole-file read (no `offset` or `limit`) of an indexed code file of `BASEMIND_GUARD_READ_MIN_LINES` lines or more (default 80) and points to `code_outline` and `code_read`. Narrow reads, unindexed files and short files are allowed.
+- `off` silences the guard and the SubagentStart hook.
+
+Every `redirect-read` decision appends `redirected` or `allowed` to `counters/read-redirect` in the hook state directory, so the redirected-to-allowed ratio can be read back.
+
+The SubagentStart hook injects the short tool-swap guidance into a new subagent's context, only for a session whose start-up probe found the workspace indexed.
+

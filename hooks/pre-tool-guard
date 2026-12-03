@@ -1,22 +1,29 @@
 #!/usr/bin/env bash
 # basemind PreToolUse guard.
 #
-# Fires for the codebase-search tools and for Bash (matcher "Grep|Glob|Bash" in hooks.json)
+# Fires for the codebase-search tools, Bash and Read (matcher "Grep|Glob|Bash|Read" in hooks.json)
 # and steers the agent toward basemind's indexed tools, which return paths + line numbers
 # instead of file bodies. Every suggestion is a callable tool with its arguments: the tools are
 # always loaded, so the agent can issue the call as written. For Bash it only reacts to a code search or history lookup
 # (rg, grep, git log/blame/show/diff/status, find -name); every other command proceeds silently.
-# Three modes via the BASEMIND_GUARD env var:
+# Four modes via the BASEMIND_GUARD env var:
 #
 #   nudge    (default) — leave the permission decision to the host and attach a one-time
 #                        advisory naming the basemind call that replaces it. Fires once per
 #                        agent per tool kind.
 #   redirect           — deny a Grep/Glob call with a reason telling the agent to use the
 #                        basemind tool instead. Enforcing; no dedup. Bash stays advisory.
+#   redirect-read      — nudge for Grep/Glob/Bash, and deny a whole-file Read (no offset, no
+#                        limit) of an indexed code file of BASEMIND_GUARD_READ_MIN_LINES lines or
+#                        more (default 80), pointing to code_outline / code_read. Opt-in: a Read
+#                        is never touched in the other modes. Each Read decision is counted in
+#                        <state dir>/counters/read-redirect ("redirected" or "allowed" lines).
+#                        Like every mode it allows when the session-start probe did not find the
+#                        workspace indexed.
 #   off                — no-op.
 #
 # Hook input fields used: tool_name, tool_input.command (Bash), tool_input.pattern, .path and
-# .glob (Grep), cwd, session_id and, when the call comes from a subagent, agent_id. Without
+# .glob (Grep), tool_input.file_path, .offset and .limit (Read), cwd, session_id and, when the call comes from a subagent, agent_id. Without
 # agent_id the marker is per session.
 #
 # Output is the PreToolUse JSON result on stdout; the hook never blocks startup and
@@ -39,6 +46,15 @@ tool="$(json_get "${fields}" tool_name string)"
 session="$(json_get "${fields}" session_id string)"
 agent="$(json_get "${fields}" agent_id string)"
 [ -n "${agent}" ] || agent="main"
+
+# redirect-read enforces only the Read rule; every other tool keeps the nudge.
+READ_MIN_LINES="${BASEMIND_GUARD_READ_MIN_LINES:-80}"
+case "${READ_MIN_LINES}" in
+'' | *[!0-9]*) READ_MIN_LINES=80 ;;
+esac
+if [ "${MODE}" = "redirect-read" ] && [ "${tool}" != "Read" ]; then
+  MODE="nudge"
+fi
 
 # Name the basemind call that replaces a Bash search or history command; empty when the
 # command is something else. Only a command in leading position counts (start, or after
@@ -164,6 +180,19 @@ Grep)
 Glob)
   alt='basemind find_files {"query":"…"} (fuzzy file name or path; omit "query" and pass "path" (a prefix, or a glob with *) or "language" to list)'
   ;;
+Read)
+  [ "${MODE}" = "redirect-read" ] || exit 0
+  read_file="$(json_get "${fields}" tool_input.file_path string)"
+  [ -n "${read_file}" ] || exit 0
+  # A ranged read already asks for a slice, which is what code_read would return.
+  [ -z "$(json_get "${fields}" tool_input.offset number)" ] || exit 0
+  [ -z "$(json_get "${fields}" tool_input.limit number)" ] || exit 0
+  read_cwd="$(json_get "${fields}" cwd string)"
+  [ -n "${read_cwd}" ] || read_cwd="$(pwd)"
+  read_rel="$(repo_relative "${read_file}" "${read_cwd}")"
+  [ -n "${read_rel}" ] || exit 0
+  [ -f "${read_file}" ] || [ -f "${read_cwd%/}/${read_file}" ] || exit 0
+  ;;
 *)
   exit 0
   ;;
@@ -205,6 +234,39 @@ safe_session="$(printf '%s' "${session}" | tr -c 'A-Za-z0-9._-' '_')"
 [ -n "${safe_session}" ] || safe_session="nosession"
 state_dir="$(private_state_dir)" || exit 0
 [ -f "${state_dir}/indexed/${safe_session}" ] || exit 0
+
+# The extensions the code index parses. Anything else (markdown, config, data) is read as usual.
+is_code_file() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  *.rs | *.py | *.ts | *.tsx | *.js | *.jsx | *.mjs | *.cjs | *.go | *.java | *.kt | *.c | *.h | *.cc | *.cpp | *.hpp | *.cs | *.rb | *.php | *.swift | *.scala | *.sh | *.lua | *.ex | *.exs | *.zig) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# Count a Read decision where `basemind doctor` reads it. Best-effort: a counter that cannot be
+# written never changes the decision.
+count_read() {
+  local counters="${state_dir}/counters"
+  mkdir -m 700 "${counters}" 2>/dev/null || true
+  [ -d "${counters}" ] && [ ! -L "${counters}" ] || return 0
+  printf '%s\n' "$1" >>"${counters}/read-redirect" 2>/dev/null || true
+}
+
+if [ "${tool}" = "Read" ]; then
+  read_abs="${read_file}"
+  [ -f "${read_abs}" ] || read_abs="${read_cwd%/}/${read_file}"
+  read_lines="$(awk 'END { print NR }' "${read_abs}" 2>/dev/null || true)"
+  if is_code_file "${read_rel}" && [ -n "${read_lines}" ] && [ "${read_lines}" -ge "${READ_MIN_LINES}" ]; then
+    count_read redirected
+    emit_deny "This is an indexed code file of ${read_lines} lines: use basemind code_outline {\"path\":\"${read_rel}\"} \
+for its symbols, then code_read {\"path\":\"${read_rel}\",\"symbol\":\"…\"} (or \"line\" and \"end_line\" for a span) \
+for only the body you need. To read the file anyway, call Read with offset and limit. Set \
+BASEMIND_GUARD=nudge to disable this redirect."
+  else
+    count_read allowed
+  fi
+  exit 0
+fi
 
 if [ "${MODE}" = "redirect" ]; then
   emit_deny "Use ${alt} instead of ${tool} for codebase navigation — it answers from the index \
