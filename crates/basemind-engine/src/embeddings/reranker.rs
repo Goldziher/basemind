@@ -17,7 +17,7 @@ pub struct NoReranker;
 
 impl Reranker for NoReranker {
     fn rerank(&self, _query: &str, _docs: &[&str], _top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
-        Err(RetrievalError(
+        Err(RetrievalError::ModelUnavailable(
             "the rerank stage was skipped: no reranker is configured".to_string(),
         ))
     }
@@ -47,7 +47,10 @@ impl XbergReranker {
 impl Reranker for XbergReranker {
     fn rerank(&self, query: &str, docs: &[&str], top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
         if xberg::get_reranker_preset(&self.preset).is_none() {
-            return Err(RetrievalError(format!("unknown reranker preset {:?}", self.preset)));
+            return Err(RetrievalError::ModelUnavailable(format!(
+                "unknown reranker preset {:?}",
+                self.preset
+            )));
         }
         let config = xberg::core::config::RerankerConfig {
             model: xberg::core::config::RerankerModelType::Preset {
@@ -63,7 +66,7 @@ impl Reranker for XbergReranker {
             xberg::rerank(query.to_string(), documents, &config).map_err(anyhow::Error::from)
         })
         .map(|scored| scored.into_iter().map(|result| (result.index, result.score)).collect())
-        .map_err(|error| RetrievalError(format!("the reranker failed: {error}")))
+        .map_err(|error| RetrievalError::Embed(format!("the reranker failed: {}", RetrievalError::boxed(&error)).into()))
     }
 }
 
@@ -74,7 +77,7 @@ mod tests {
     #[test]
     fn no_reranker_reports_the_stage_as_skipped() {
         let error = NoReranker.rerank("query", &["a", "b"], 2).unwrap_err();
-        assert!(error.0.contains("skipped"), "{error}");
+        assert!(error.to_string().contains("skipped"), "{error}");
     }
 
     #[test]
@@ -82,6 +85,9 @@ mod tests {
         let error = XbergReranker::new("no-such-reranker", None)
             .rerank("query", &["a"], 1)
             .unwrap_err();
-        assert_eq!(error.0, "unknown reranker preset \"no-such-reranker\"");
+        assert_eq!(
+            error.to_string(),
+            "model unavailable: unknown reranker preset \"no-such-reranker\""
+        );
     }
 }

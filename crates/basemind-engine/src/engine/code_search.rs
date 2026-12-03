@@ -644,7 +644,7 @@ fn rerank_hits(
     let bodies: Vec<&str> = texts.iter().map(String::as_str).collect();
     let scored = match ws.reranker_for(preset).rerank(query, &bodies[..candidates], candidates) {
         Ok(scored) => scored,
-        Err(error) => return (hits, Some(error.0)),
+        Err(error) => return (hits, Some(error.to_string())),
     };
     if let Some(&(bad, _)) = scored.iter().find(|&&(index, _)| index >= candidates) {
         return (hits, Some(format!("the reranker returned index {bad} of {candidates} candidates")));
@@ -670,5 +670,6 @@ mod tests;
 #[path = "code_search_scope_tests.rs"]
 mod scope_tests;
 
+#[cfg(test)]
 #[path = "code_search_rerank_tests.rs"]
 mod rerank_tests;

@@ -103,13 +103,13 @@ pub(super) fn assign(rows: &[(Fidelity, Costs)], budget: u64) -> Vec<Option<Fide
 }
 
 /// How far a call site's resolution grade backs the caller or callee it brought in: 3 for a site
-/// bound to the definition, 2 for a local or route binding, 1 for a name match, 0 for a site that
+/// bound to the definition, 2 for a local or route binding, 1 for a name match, unique or not, 0 for a site that
 /// binds elsewhere or to nothing indexed, which the pack leaves out.
 pub(super) fn grade(resolution: Resolution) -> u8 {
     match resolution {
         Resolution::SameFile | Resolution::Imported => 3,
         Resolution::ScopeResolved | Resolution::PathMatch => 2,
-        Resolution::NameOnly => 1,
+        Resolution::NameOnly | Resolution::NameUnique => 1,
         Resolution::Elsewhere | Resolution::External => 0,
     }
 }

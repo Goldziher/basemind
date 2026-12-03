@@ -413,7 +413,7 @@ impl FsProbeCache {
 
     /// The workspace packages under `root`. The walk that finds them runs once per pass however
     /// many workers ask; a cache that remembers nothing, or a different `root`, walks again.
-    pub(super) fn workspace(&self, root: &Path) -> Arc<Workspace> {
+    pub(crate) fn workspace(&self, root: &Path) -> Arc<Workspace> {
         if !self.enabled {
             return Arc::new(Workspace::discover(root));
         }

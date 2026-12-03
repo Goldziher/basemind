@@ -37,3 +37,7 @@ pub fn footprint_gate(
     let ceiling_mb = setting.resolve_mb_from(|| probe.reading());
     FootprintGate::with_sampler(ceiling_mb, move || probe.reading().map(|reading| reading.used_bytes))
 }
+
+#[cfg(test)]
+#[path = "memory_probe_tests.rs"]
+mod tests;

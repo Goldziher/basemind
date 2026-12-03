@@ -41,7 +41,7 @@ pub enum EmbedResponse {
 
 /// Whether a retrieval failure came from a timeout or an overloaded service: a later call may succeed.
 pub fn is_retryable(error: &RetrievalError) -> bool {
-    error.0.starts_with(RETRYABLE_PREFIX)
+    error.to_string().contains(RETRYABLE_PREFIX)
 }
 
 /// An [`Embedder`] that sends each call to a [`tower::Service`] and blocks on a runtime for the
@@ -68,7 +68,7 @@ impl<S> ServiceEmbedder<S> {
     /// Fails when `runtime` is a current-thread runtime, which a blocked `Handle::block_on` cannot drive.
     pub fn new(service: S, runtime: Handle) -> Result<Self, RetrievalError> {
         if runtime.runtime_flavor() == RuntimeFlavor::CurrentThread {
-            return Err(RetrievalError(
+            return Err(RetrievalError::ModelUnavailable(
                 "the embedding service needs a multi-thread runtime: a current-thread runtime is not driven while a call blocks"
                     .to_owned(),
             ));
@@ -96,12 +96,12 @@ where
 /// The retrieval failure a service error is: retryable when `tower` timed the call out or shed it.
 fn classify(error: BoxError) -> RetrievalError {
     if error.is::<tower::timeout::error::Elapsed>() {
-        return RetrievalError(format!("{RETRYABLE_PREFIX}the embedding service timed out"));
+        return RetrievalError::Embed(format!("{RETRYABLE_PREFIX}the embedding service timed out").into());
     }
     if error.is::<tower::load_shed::error::Overloaded>() {
-        return RetrievalError(format!("{RETRYABLE_PREFIX}the embedding service is overloaded"));
+        return RetrievalError::Embed(format!("{RETRYABLE_PREFIX}the embedding service is overloaded").into());
     }
-    RetrievalError(format!("the embedding service failed: {error}"))
+    RetrievalError::Embed(format!("the embedding service failed: {error}").into())
 }
 
 impl<S> Embedder for ServiceEmbedder<S>
@@ -114,8 +114,8 @@ where
             preset: spec.preset.to_owned(),
         })? {
             EmbedResponse::Dimension(dim) => Ok(dim),
-            EmbedResponse::Batch(_) => Err(RetrievalError(
-                "the embedding service answered a dimension request with vectors".to_owned(),
+            EmbedResponse::Batch(_) => Err(RetrievalError::Embed(
+                "the embedding service answered a dimension request with vectors".into(),
             )),
         }
     }
@@ -127,13 +127,16 @@ where
         };
         match self.call(request)? {
             EmbedResponse::Batch(vectors) if vectors.len() == texts.len() => Ok(vectors),
-            EmbedResponse::Batch(vectors) => Err(RetrievalError(format!(
-                "the embedding service answered {} vectors for {} texts",
-                vectors.len(),
-                texts.len()
-            ))),
-            EmbedResponse::Dimension(_) => Err(RetrievalError(
-                "the embedding service answered a batch request with a dimension".to_owned(),
+            EmbedResponse::Batch(vectors) => Err(RetrievalError::Embed(
+                format!(
+                    "the embedding service answered {} vectors for {} texts",
+                    vectors.len(),
+                    texts.len()
+                )
+                .into(),
+            )),
+            EmbedResponse::Dimension(_) => Err(RetrievalError::Embed(
+                "the embedding service answered a batch request with a dimension".into(),
             )),
         }
     }

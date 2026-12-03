@@ -16,7 +16,7 @@ use crate::index::view::IndexView;
 use crate::path::RelPath;
 
 /// A call site within a file: the callee identifier, its start byte offset, and its position.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct CallRef {
     pub callee: String,
     pub start_byte: u32,

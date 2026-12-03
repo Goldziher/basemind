@@ -9,8 +9,6 @@ mod builder;
 mod builder_tests;
 pub mod by_path;
 pub mod call_control;
-#[cfg(test)]
-mod call_control_tests;
 pub mod changed;
 mod code_search;
 pub mod content_pools;

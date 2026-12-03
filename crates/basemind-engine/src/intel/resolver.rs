@@ -146,6 +146,12 @@ impl SpecifierResolver {
         Self::for_language_cached(language, fs)
     }
 
+    /// Whether `language` is resolved by the JS/TS resolver.
+    #[cfg(feature = "code-intel-js")]
+    pub(crate) fn is_js(language: &str) -> bool {
+        matches!(language, "javascript" | "typescript" | "tsx")
+    }
+
     /// Whether a resolver is compiled in for `language` — the capability check, with no resolver
     /// construction. The incremental pass tests this once per indexed file, so it must stay free.
     pub(crate) fn supports(language: &str) -> bool {

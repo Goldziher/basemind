@@ -90,8 +90,6 @@ pub mod lang_grammars;
 pub mod lang_rules;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod memory_probe;
-#[cfg(test)]
-mod memory_probe_tests;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod models;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

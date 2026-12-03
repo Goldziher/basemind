@@ -57,7 +57,7 @@ fn a_timeout_layer_turns_a_slow_service_into_a_retryable_error() {
     let started = std::time::Instant::now();
     let error = embedder.embed_batch(&spec(), &["text"]).expect_err("the call times out");
     assert!(is_retryable(&error), "{error}");
-    assert!(error.0.contains("timed out"), "{error}");
+    assert!(error.to_string().contains("timed out"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10), "the call waited for the slow service");
 }
 
@@ -68,7 +68,7 @@ fn a_service_failure_is_not_retryable() {
     let embedder = ServiceEmbedder::new(failing, runtime.handle().clone()).expect("embedder");
     let error = embedder.dim(&spec()).expect_err("the service fails");
     assert!(!is_retryable(&error), "{error}");
-    assert!(error.0.contains("model gone"), "{error}");
+    assert!(error.to_string().contains("model gone"), "{error}");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_batch_answered_with_the_wrong_number_of_vectors_is_refused() {
     let short = service_fn(|_: EmbedRequest| async { Ok::<_, BoxError>(EmbedResponse::Batch(vec![vec![1.0]])) });
     let embedder = ServiceEmbedder::new(short, runtime.handle().clone()).expect("embedder");
     let error = embedder.embed_batch(&spec(), &["a", "b"]).expect_err("one vector for two texts");
-    assert!(error.0.contains("1 vectors for 2 texts"), "{error}");
+    assert!(error.to_string().contains("1 vectors for 2 texts"), "{error}");
 }
 
 #[test]
@@ -97,5 +97,5 @@ fn a_current_thread_runtime_is_refused() {
     let error = ServiceEmbedder::new(service_fn(answer), runtime.handle().clone())
         .err()
         .expect("a current-thread runtime is refused");
-    assert!(error.0.contains("multi-thread"), "{error}");
+    assert!(error.to_string().contains("multi-thread"), "{error}");
 }

@@ -114,3 +114,7 @@ impl CallControl {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "call_control_tests.rs"]
+mod tests;

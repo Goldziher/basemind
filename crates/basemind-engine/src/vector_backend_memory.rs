@@ -92,12 +92,13 @@ impl VectorBackend for MemoryBackend {
 
     fn upsert(&self, ns: &VectorNamespace, collection: Collection, rows: RowBatch) -> Result<(), RetrievalError> {
         if let Some(row) = rows.0.iter().find(|row| row.vector.len() != usize::from(ns.dim)) {
-            return Err(RetrievalError(format!(
+            return Err(RetrievalError::Store(format!(
                 "row {:?} has {} dimensions, the namespace holds {}",
                 row.key.0,
                 row.vector.len(),
                 ns.dim
-            )));
+            )
+            .into()));
         }
         self.with_rows(ns, collection, |table| {
             for row in rows.0 {
@@ -133,11 +134,12 @@ impl VectorBackend for MemoryBackend {
         k: usize,
     ) -> Result<Vec<VectorHit>, RetrievalError> {
         if query.len() != usize::from(ns.dim) {
-            return Err(RetrievalError(format!(
+            return Err(RetrievalError::Store(format!(
                 "the query has {} dimensions, the namespace holds {}",
                 query.len(),
                 ns.dim
-            )));
+            )
+            .into()));
         }
         Ok(self.with_rows(ns, collection, |table| {
             let scored = table
@@ -162,7 +164,7 @@ impl VectorBackend for MemoryBackend {
         fuzzy: bool,
     ) -> Result<Vec<VectorHit>, RetrievalError> {
         if !self.capabilities.lexical {
-            return Err(RetrievalError("this backend has no lexical lane".to_string()));
+            return Err(RetrievalError::Store("this backend has no lexical lane".into()));
         }
         let terms: Vec<String> = words(text).collect();
         Ok(self.with_rows(ns, collection, |table| {

@@ -549,7 +549,7 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
             }
             Err(reason) => ranking.rerank = fail(reason),
         },
-        Err(error) => ranking.rerank = fail(error.0),
+        Err(error) => ranking.rerank = fail(error.to_string()),
     }
 }
 
