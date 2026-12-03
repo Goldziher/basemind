@@ -149,6 +149,7 @@ impl Workspace {
         };
         let notice = self.lifecycle_notice();
         let watches = watch_status(&self.watch_health, crate::watch_health::max_user_watches);
+        let watch_degraded = self.watch_health.is_degraded();
         let cache_dir = crate::store::workspace_cache_dir(&self.root);
         let scan_progress = crate::scan_evidence::live_progress(&cache_dir);
         let embeddings = crate::embed_progress::status(&cache_dir, crate::embed_progress::now_unix_ms());
@@ -179,6 +180,7 @@ impl Workspace {
                 history_syncing,
                 notice,
                 watches,
+                watch_degraded,
                 scan_progress,
                 embeddings,
                 git_history_build,
@@ -238,6 +240,7 @@ impl Workspace {
             history_syncing,
             notice,
             watches,
+            watch_degraded,
             scan_progress,
             embeddings,
             git_history_build,
@@ -289,7 +292,11 @@ impl Workspace {
         };
         let root = self.root.display().to_string();
         progress.started();
+        let whole_tree = scoped_paths.is_none();
         let stats = scan(self, scoped_paths)?;
+        if whole_tree {
+            self.watch_health.note_rescanned();
+        }
         progress.finished(stats.scanned);
         Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
     }
@@ -689,6 +696,59 @@ mod tests {
 
         crate::git_history::progress::clear(&history_dir);
         assert_eq!(status(&ws), None);
+    }
+
+    struct Quiet;
+    impl RescanProgress for Quiet {}
+
+    /// A watcher that exited leaves the index stale: `index_status` says so and reads carry the
+    /// `watch_degraded` notice until a whole-tree rescan; a rescan of named paths does not clear it.
+    #[test]
+    fn a_stopped_watcher_degrades_status_and_reads_until_a_whole_tree_rescan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ws = unscanned_workspace(dir.path());
+        let degraded = |ws: &Workspace| ws.index_status(IndexStatusParams {}).expect("status").watch_degraded;
+        let notice = |ws: &Workspace| ws.watch_degraded_notice().map(|notice| notice.state);
+
+        ws.watch_health.begin();
+        assert!(!degraded(&ws), "a running watcher is not degraded");
+        assert_eq!(notice(&ws), None);
+
+        ws.watch_health.clear();
+        assert!(degraded(&ws), "the watcher exited");
+        assert_eq!(notice(&ws), Some("watch_degraded"));
+
+        let scan = |_: &Workspace, _: Option<Vec<std::path::PathBuf>>| -> Result<RescanStats, EngineError> {
+            Ok(RescanStats::default())
+        };
+        std::fs::write(dir.path().join("a.rs"), "pub fn a() {}\n").expect("a.rs");
+        ws.index_rescan(
+            IndexRescanParams {
+                paths: Some(vec!["a.rs".to_string()]),
+            },
+            &mut Quiet,
+            scan,
+        )
+        .expect("scoped rescan");
+        assert!(degraded(&ws), "a rescan of one file does not make the whole index current");
+
+        ws.index_rescan(IndexRescanParams::default(), &mut Quiet, scan)
+            .expect("whole-tree rescan");
+        assert!(!degraded(&ws), "a whole-tree rescan clears the degradation");
+        assert_eq!(notice(&ws), None);
+    }
+
+    /// Drift the janitor found marks the workspace degraded without the watcher having exited.
+    #[test]
+    fn drift_found_by_the_janitor_degrades_status_until_a_rescan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ws = unscanned_workspace(dir.path());
+        ws.watch_health.note_drift();
+        assert!(ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
+        assert_eq!(ws.watch_degraded_notice().map(|notice| notice.state), Some("watch_degraded"));
+        ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| Ok(RescanStats::default()))
+            .expect("rescan");
+        assert!(!ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
     }
 
     /// `rescanning` and a progress block are claims that a scan is running: with no pass holding the

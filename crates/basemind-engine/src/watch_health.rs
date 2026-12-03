@@ -7,7 +7,7 @@
 //! counts here, `index_status` reports them, and the daemon log names the sysctl to raise.
 //! macOS and Windows watch the tree with one recursive watch and publish nothing.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use tracing::{info, warn};
 
@@ -26,6 +26,11 @@ const MAX_USER_WATCHES_PATH: &str = "/proc/sys/fs/inotify/max_user_watches";
 pub struct WatchHealth {
     held: AtomicUsize,
     unwatched: AtomicUsize,
+    /// Set by [`begin`](Self::begin) while a watcher runs; cleared when it exits.
+    running: AtomicBool,
+    /// The index may no longer match the tree: the watcher exited, or a janitor walk found a file
+    /// that differs from its indexed stamp. Only a whole-tree rescan clears it.
+    stale: AtomicBool,
 }
 
 impl WatchHealth {
@@ -42,11 +47,43 @@ impl WatchHealth {
         }
     }
 
+    /// Record that a watcher is starting for this workspace, so its exit is a loss of liveness.
+    pub fn begin(&self) {
+        self.running.store(true, Ordering::Relaxed);
+    }
+
     /// Drop the counts once the watcher has exited: it holds no watches, and the directories it
-    /// could not watch are no longer its to report. Silent, unlike [`record`](Self::record).
+    /// could not watch are no longer its to report. Silent, unlike [`record`](Self::record). A
+    /// watcher that [began](Self::begin) leaves the index stale: edits made after it exits are
+    /// seen by nothing until a rescan.
     pub fn clear(&self) {
         self.held.store(0, Ordering::Relaxed);
         self.unwatched.store(0, Ordering::Relaxed);
+        if self.running.swap(false, Ordering::Relaxed) {
+            self.stale.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Record that the tree differs from the index although the watcher reported nothing.
+    pub fn note_drift(&self) {
+        self.stale.store(true, Ordering::Relaxed);
+    }
+
+    /// A whole-tree rescan made the index match the tree again.
+    pub fn note_rescanned(&self) {
+        self.stale.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the index may lag the tree: the watcher exited or a drift was found, and no
+    /// whole-tree rescan has run since. Reads carry a notice while it holds.
+    pub fn is_stale(&self) -> bool {
+        self.stale.load(Ordering::Relaxed)
+    }
+
+    /// Whether the watcher cannot be trusted to keep the index current: it exited, directories are
+    /// unwatched, or the index is [stale](Self::is_stale). `false` for a host that runs no watcher.
+    pub fn is_degraded(&self) -> bool {
+        self.is_stale() || self.unwatched() > 0
     }
 
     /// Watches the watcher holds.
@@ -110,6 +147,37 @@ pub fn exhaustion_note(unwatched: usize, limit: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_without_a_watcher_is_not_degraded() {
+        let health = WatchHealth::default();
+        health.clear();
+        assert!(!health.is_degraded());
+    }
+
+    #[test]
+    fn a_watcher_that_exits_leaves_the_index_stale_until_a_rescan() {
+        let health = WatchHealth::default();
+        health.begin();
+        assert!(!health.is_degraded());
+        health.clear();
+        assert!(health.is_stale() && health.is_degraded());
+        health.note_rescanned();
+        assert!(!health.is_degraded());
+    }
+
+    #[test]
+    fn drift_degrades_until_a_rescan_and_unwatched_directories_degrade_on_their_own() {
+        let health = WatchHealth::default();
+        health.note_drift();
+        assert!(health.is_degraded());
+        health.note_rescanned();
+        assert!(!health.is_degraded());
+        health.record(4, 1);
+        assert!(health.is_degraded());
+        health.record(5, 0);
+        assert!(!health.is_degraded());
+    }
 
     #[test]
     fn a_refused_watch_is_recognised_as_the_watch_limit() {

@@ -115,6 +115,16 @@ server runs at once, how many run now and how many wait; a call that waits too l
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
 
+## A watcher that stopped or missed events
+
+A watcher that died or lost events leaves an index that no longer matches the tree. `index_status`
+answers `watch_degraded: true` when the watcher has exited, when directories are unwatched, or when
+the daemon's janitor walk found drift: every few minutes it compares the size and mtime of a window
+of indexed files with the tree, and a difference that persists 15 seconds is drift. While the watcher
+has exited or drift was found, every read carries a `notice` with `state: "watch_degraded"`. A
+whole-tree `index_rescan` makes the index current again and clears both; the janitor then keeps
+watching for new drift.
+
 ## Large repositories: the inotify watch limit
 
 On Linux the daemon watches each directory of each workspace with its own inotify watch, and the

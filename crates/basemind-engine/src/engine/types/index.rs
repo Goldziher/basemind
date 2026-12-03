@@ -93,6 +93,12 @@ pub struct StatusResponse {
     /// one recursive watch, and a read-only serve or the CLI watches nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watches: Option<WatchStatus>,
+    /// `true` when the working-tree watcher cannot be trusted to keep the index current: it exited,
+    /// directories went unwatched, or a janitor walk found files that differ from the index. Reads
+    /// then carry a `watch_degraded` notice until a whole-tree `index_rescan` refreshes the index.
+    /// Absent (false) otherwise, and on a host that runs no watcher.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub watch_degraded: bool,
     /// The full scan running now for this workspace, in this process or another: its `phase`, the
     /// candidate files extracted (`files_done`) of those it works through (`files_total`), and
     /// `eta_secs`, the seconds extraction has left at the rate it has run so far. Absent when no

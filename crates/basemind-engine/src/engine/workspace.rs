@@ -585,6 +585,13 @@ impl Workspace {
         LifecycleNotice::for_state(self.lifecycle())
             .or_else(|| self.index_rebuilding_notice())
             .or_else(|| self.empty_index_notice())
+            .or_else(|| self.watch_degraded_notice())
+    }
+
+    /// The `watch_degraded` notice while the watcher exited or drift was found and no whole-tree
+    /// rescan has run since.
+    pub(crate) fn watch_degraded_notice(&self) -> Option<LifecycleNotice> {
+        self.watch_health.is_stale().then(LifecycleNotice::watch_degraded)
     }
 }
 

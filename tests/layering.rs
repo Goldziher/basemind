@@ -64,6 +64,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("deps_docs", Core),
     ("dispatch", Root),
     ("disk_space", Core),
+    ("drift", Core),
     ("embed_progress", Core),
     ("embeddings", Retrieval),
     ("engine", Engine),
