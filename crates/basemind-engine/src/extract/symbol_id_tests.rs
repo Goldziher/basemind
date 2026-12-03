@@ -152,3 +152,24 @@ fn a_typescript_default_value_does_not_change_the_id_but_a_function_type_does() 
     assert_eq!(callback, id_of("typescript", "function g(cb: (x: number) => void = noop) {}\n", "g"));
     assert_ne!(callback, id_of("typescript", "function g(cb: (x: string) => void) {}\n", "g"));
 }
+
+#[test]
+fn sql_tables_of_one_name_in_different_schemas_are_separate_symbols() {
+    let map = outline(
+        "sql",
+        "CREATE TABLE a.users (id int);\nCREATE TABLE b.users (id int);\nCREATE TABLE users (id int);\n",
+    );
+    let ids = symbol_ids(&map.language, &map.symbols);
+    let users = named(&map, "users");
+    assert_eq!(users.len(), 3);
+    let mut qualified: Vec<_> = users
+        .iter()
+        .map(|(_, symbol)| symbol.scope.qualified_name.clone().expect("qualified"))
+        .collect();
+    qualified.sort();
+    assert_eq!(qualified, ["a.users", "b.users", "users"]);
+    let mut distinct: Vec<_> = users.iter().map(|(at, _)| ids[*at].clone()).collect();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 3);
+}

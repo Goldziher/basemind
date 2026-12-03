@@ -20,7 +20,8 @@ const ID_HEX_LEN: usize = 32;
 
 /// Set `container` and `qualified_name` on every symbol: its container is the nearest symbol whose
 /// byte range holds its own, and its qualified name is the container's qualified name and its own,
-/// joined by `::` for Rust and `.` otherwise.
+/// joined by `::` for Rust and `.` otherwise. A qualified name the extractor already wrote (a SQL
+/// object's `schema.table`) stands in for the symbol's own name.
 pub(super) fn assign_scopes(lang: LangId, symbols: &mut [Symbol]) {
     let separator = if lang == "rust" { "::" } else { "." };
     let mut order: Vec<usize> = (0..symbols.len()).collect();
@@ -37,13 +38,14 @@ pub(super) fn assign_scopes(lang: LangId, symbols: &mut [Symbol]) {
             let (outer, inner) = (&symbols[top], &symbols[i]);
             inner.end_byte <= outer.end_byte && (inner.start_byte, inner.end_byte) != (outer.start_byte, outer.end_byte)
         });
+        let own = symbols[i].scope.qualified_name.take().unwrap_or_else(|| symbols[i].name.clone());
         let qualified = match container {
             Some(top) => {
                 let outer = &symbols[top];
                 let prefix = outer.scope.qualified_name.as_deref().unwrap_or(&outer.name);
-                format!("{prefix}{separator}{}", symbols[i].name)
+                format!("{prefix}{separator}{own}")
             }
-            None => symbols[i].name.clone(),
+            None => own,
         };
         symbols[i].scope.container = container.map(|top| top as u32);
         symbols[i].scope.qualified_name = Some(qualified);

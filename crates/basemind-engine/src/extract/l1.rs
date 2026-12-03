@@ -239,6 +239,10 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
         }
     }
 
+    if lang == "sql" {
+        scope.qualified_name = name_node.and_then(|n| sql_qualified_name(n, source));
+    }
+
     if matches!(kind, Some(SymbolKind::Const))
         && let Some(sig) = name_node.and_then(|n| const_member_signature(n, source))
     {
@@ -256,6 +260,16 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
         decorators,
         scope,
     })
+}
+
+/// The schema-qualified name of a SQL object (`public.users`), read from the `object_reference` that
+/// owns `name_node`. `None` for an unqualified name, which the name itself already says.
+fn sql_qualified_name(name_node: Node<'_>, source: &[u8]) -> Option<String> {
+    let reference = name_node.parent().filter(|p| p.kind() == "object_reference")?;
+    let qualified =
+        reference.child_by_field_name("schema").is_some() || reference.child_by_field_name("database").is_some();
+    let text = reference.utf8_text(source).ok().filter(|_| qualified)?;
+    Some(text.split_whitespace().collect())
 }
 
 /// The span of a definition: from its first decorator or attribute to its end. A Python decorator

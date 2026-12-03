@@ -152,7 +152,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call sites.
 /// - 14: a symbol records its container, qualified name and full span (first attribute or decorator
 ///   to the end of the definition, with the end position).
-pub const EXTRACT_EPOCH: u16 = 14;
+/// - 15: a SQL object's qualified name keeps its schema (`public.users`).
+pub const EXTRACT_EPOCH: u16 = 15;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
