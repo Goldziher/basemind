@@ -387,6 +387,21 @@ Example:
 
 Next: `basemind code explain <path>` on a hotspot.";
 
+/// `basemind git symbol-diff`.
+pub const GIT_SYMBOL_DIFF: &str = "\
+When to use: you want to know which functions and types a branch or a range of commits added,
+removed, renamed or changed, not which lines.
+
+Returns: per changed symbol, how it changed (`added`, `removed`, `renamed`, `signature_changed`,
+`body_changed`, `format_only`), its kind, and its line span on each side. Files git pairs with a
+rename pair their symbols across it. Read from the blobs at the two revisions, so the working tree
+does not matter.
+
+Example:
+  basemind git symbol-diff main --to HEAD --path src/
+
+Next: `basemind code read <path> --symbol <name>` on a changed symbol.";
+
 /// `basemind git by-path`.
 pub const GIT_BY_PATH: &str = "\
 When to use: you want the commits that touched any path matching a pattern.

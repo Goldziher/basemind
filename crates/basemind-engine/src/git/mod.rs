@@ -6,6 +6,7 @@
 
 mod changes;
 mod commit;
+pub use changes::RevFileChange;
 pub use commit::TouchingSpan;
 #[cfg(test)]
 pub(crate) use commit::{FILE_LISTINGS, TOUCHING_TESTS};
@@ -912,6 +913,7 @@ fn looks_like_shallow_blame_error<E: std::fmt::Display>(err: &E) -> bool {
         || msg.contains("shallow")
 }
 
+/// The tree `rev_sha` names, through any annotated tag or commit on the way.
 fn resolve_tree<'r>(local: &'r gix::Repository, rev_sha: &str) -> Result<gix::Tree<'r>, GitError> {
     let object = local
         .rev_parse_single(rev_sha)
@@ -924,15 +926,9 @@ fn resolve_tree<'r>(local: &'r gix::Repository, rev_sha: &str) -> Result<gix::Tr
             what: rev_sha.to_string(),
             msg: e.to_string(),
         })?;
-    let kind = object.kind;
-    match kind {
-        gix::object::Kind::Commit => object.try_into_commit().ok().and_then(|c| c.tree().ok()),
-        gix::object::Kind::Tree => object.try_into_tree().ok(),
-        _ => None,
-    }
-    .ok_or_else(|| GitError::Read {
+    object.peel_to_tree().map_err(|_| GitError::Read {
         what: rev_sha.to_string(),
-        msg: "not a commit or tree".to_string(),
+        msg: "not a commit, tag or tree".to_string(),
     })
 }
 

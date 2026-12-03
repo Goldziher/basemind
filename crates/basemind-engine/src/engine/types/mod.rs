@@ -15,6 +15,7 @@ pub mod migration;
 pub mod overview;
 pub mod refs;
 pub mod search;
+pub mod symbol_diff;
 pub mod telemetry;
 
 use serde::Serialize;
