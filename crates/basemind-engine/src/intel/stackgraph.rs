@@ -293,8 +293,11 @@ impl Deadline {
     /// spent clock [`DegradedReason::Timeout`], and neither is an engine [`DegradedReason::Error`].
     fn failure(&self, detail: String) -> StitchFailure {
         use std::sync::atomic::Ordering::Relaxed;
-        let over_count = self.steps.load(Relaxed) > MAX_STEPS
-            || self.phases.load(Relaxed) > MAX_STITCH_PHASES
+        // The counters hold the polls made, and `expired` cancels on the value before its own
+        // increment, so a count-cancelled poll leaves at least `MAX + 2`; `MAX + 1` is the poll the
+        // clock cancelled while the count was still within budget.
+        let over_count = self.steps.load(Relaxed) > MAX_STEPS + 1
+            || self.phases.load(Relaxed) > MAX_STITCH_PHASES + 1
             || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS;
         let reason = if over_count {
             DegradedReason::NodeCap
@@ -823,6 +826,32 @@ mod tests {
                 "`Foo.greet()` must not conflate with the local `greet` method"
             );
         }
+    }
+
+    #[test]
+    fn a_clock_cancel_at_the_step_boundary_is_a_timeout_not_a_node_cap() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let deadline = Deadline::start(std::time::Duration::ZERO);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        deadline.steps.store(MAX_STEPS, Relaxed);
+        assert!(tree_sitter_stack_graphs::CancellationFlag::check(&deadline, "executing statement").is_err());
+        assert_eq!(deadline.failure(String::new()).reason, DegradedReason::Timeout);
+
+        let deadline = Deadline::start(std::time::Duration::ZERO);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        deadline.phases.store(MAX_STITCH_PHASES, Relaxed);
+        assert!(stack_graphs::CancellationFlag::check(&deadline, STITCH_PHASE_CHECK).is_err());
+        assert_eq!(deadline.failure(String::new()).reason, DegradedReason::Timeout);
+    }
+
+    #[test]
+    fn a_spent_step_count_is_a_node_cap_even_with_the_clock_spent() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let deadline = Deadline::start(std::time::Duration::ZERO);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        deadline.steps.store(MAX_STEPS + 1, Relaxed);
+        assert!(tree_sitter_stack_graphs::CancellationFlag::check(&deadline, "executing statement").is_err());
+        assert_eq!(deadline.failure(String::new()).reason, DegradedReason::NodeCap);
     }
 
     #[test]
