@@ -95,3 +95,6 @@ What this does not cover:
   every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
   one.
 
+## Embedding tiers
+
+`[documents] embedding_preset` picks the embedding tier. The default is the ONNX `balanced` preset, which downloads its model on first use. `static-hash` is a built-in tier that embeds in process with a deterministic hashing backend: no model file, no network, and weaker semantic recall than an ONNX preset. Vectors carry the tier in their model key, so changing the preset (or a static backend's version) re-embeds the index on the next scan instead of mixing vector spaces.
