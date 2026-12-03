@@ -28,7 +28,11 @@ pub(crate) fn refuse_offline_download(lang: &str) -> Result<(), LangError> {
         || tree_sitter_language_pack::has_parser(lang),
         || offline_refusal(&[lang], grammar_cache_dir().as_deref()),
     )
-    .map_err(LangError::Download)
+    .map_err(LangError::Download)?;
+    if !grammars_offline() && !tree_sitter_language_pack::has_parser(lang) {
+        crate::grammar_pins::enforce_bundle_pin()?;
+    }
+    Ok(())
 }
 
 /// `refusal` when `offline` and the grammar is not `installed`; `installed` is asked only offline.
@@ -124,6 +128,7 @@ pub fn ensure_grammars() -> Result<Arc<BootstrapSummary>, Arc<LangError>> {
                         Some(cache_dir.as_path()),
                     ))));
                 }
+                crate::grammar_pins::enforce_bundle_pin().map_err(Arc::new)?;
                 tree_sitter_language_pack::prefetch(&missing)
                     .map_err(|e| Arc::new(LangError::Download(format!("{e}"))))?;
             }
@@ -158,6 +163,7 @@ pub fn ensure_extra_grammars(names: &[LangId]) -> Result<Vec<String>, LangError>
             grammar_cache_dir().as_deref(),
         )));
     }
+    crate::grammar_pins::enforce_bundle_pin()?;
     tree_sitter_language_pack::prefetch(&missing).map_err(|e| LangError::Download(format!("{e}")))?;
     Ok(missing.into_iter().map(str::to_string).collect())
 }

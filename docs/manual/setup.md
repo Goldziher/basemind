@@ -59,7 +59,7 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 
 | Command | Job |
 |---|---|
-| `basemind lang list` | Installed tree-sitter grammars and where they live. |
+| `basemind lang list` | Installed tree-sitter grammars, whether each is pinned to a release hash, a non-default manifest, and where they live. |
 | `basemind lang install` | Download every supported grammar now (otherwise each downloads on first use). |
 | `basemind lang clean` | Delete the grammar cache; offline it refuses (exit 2) unless `--yes` is passed. |
 | `basemind hook install` | Add a git pre-commit hook running `basemind scan --staged`; it never blocks a commit. |

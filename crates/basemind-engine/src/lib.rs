@@ -41,6 +41,7 @@ pub mod intel;
 #[cfg(feature = "intelligence")]
 pub mod lance;
 pub mod lang;
+pub mod grammar_pins;
 pub mod lang_grammars;
 pub mod lang_rules;
 pub mod once_map;

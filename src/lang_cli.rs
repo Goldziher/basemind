@@ -17,6 +17,16 @@ pub(crate) fn cmd_lang_list(no_color: bool) -> Result<()> {
     let warn = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Yellow)));
     let dim = Style::new().dimmed();
 
+    let pin = basemind::grammar_pins::pin_status();
+    if let basemind::grammar_pins::PinStatus::CustomManifest(url) = &pin {
+        let _ = writeln!(
+            out,
+            "{w}non-default manifest {url} ({env}); release pins do not apply{r}",
+            w = warn.render(),
+            r = Reset.render(),
+            env = basemind::grammar_pins::MANIFEST_URL_ENV,
+        );
+    }
     let _ = writeln!(out, "supported by basemind (queries shipped):");
     for &name in basemind::lang::SUPPORTED_LANGUAGES {
         let (sym, label, style) = if installed_set.contains(name) {
@@ -26,9 +36,11 @@ pub(crate) fn cmd_lang_list(no_color: bool) -> Result<()> {
         };
         let _ = writeln!(
             out,
-            "  {s}{sym} {label:<7}{r} {name}",
+            "  {s}{sym} {label:<7}{r} {name} {d}({pinned}){r}",
             s = style.render(),
             r = Reset.render(),
+            d = dim.render(),
+            pinned = pin.label(),
             sym = sym,
             label = label,
             name = name,
