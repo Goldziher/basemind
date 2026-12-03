@@ -37,7 +37,7 @@ impl Retrieval {
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
 fn absent() -> RetrievalError {
-    RetrievalError("no retrieval stack in this scan".to_string())
+    RetrievalError::ModelUnavailable("no retrieval stack in this scan".to_string())
 }
 
 #[cfg(feature = "code-search")]

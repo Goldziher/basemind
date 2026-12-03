@@ -29,12 +29,49 @@ use crate::scanner_filter::Filters;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 use crate::store::Store;
 
-/// A failure of the retrieval side, as text: the scan only logs it. Built from an `anyhow` error
-/// with `{:#}`, so the text carries the whole cause chain; log it with `%`.
+/// A failure of the retrieval side, told apart by what the caller can do about it. The scan only
+/// logs it; a host that embeds the engine reads [`RetrievalError::retryable`] to decide whether to
+/// call again. A wrapped cause keeps its whole chain in its message, so log the error with `%`.
 #[cfg(any(feature = "documents", feature = "code-search"))]
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct RetrievalError(pub String);
+#[non_exhaustive]
+pub enum RetrievalError {
+    /// The model cannot be had: not cached and offline, or an unknown preset. Retrying the same
+    /// call does not help.
+    #[error("model unavailable: {0}")]
+    ModelUnavailable(String),
+    /// The model was found but failed to load.
+    #[error("model failed to load: {0}")]
+    ModelLoad(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A model call failed on its input or timed out; the same call can succeed later.
+    #[error("embedding failed: {0}")]
+    Embed(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The vector store failed.
+    #[error("vector store: {0}")]
+    Store(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The caller cancelled the operation before it finished.
+    #[error("cancelled")]
+    Cancelled,
+}
+
+#[cfg(any(feature = "documents", feature = "code-search"))]
+impl RetrievalError {
+    /// Whether the same call, unchanged, can succeed later: an embedding call that failed or was
+    /// cancelled, as against a model that is missing or will not load and a store that is failing.
+    pub const fn retryable(&self) -> bool {
+        matches!(self, Self::Embed(_) | Self::Cancelled)
+    }
+
+    /// An `anyhow` cause as a boxed error whose message holds the whole chain (`{:#}`).
+    pub(crate) fn boxed(error: &anyhow::Error) -> Box<dyn std::error::Error + Send + Sync> {
+        format!("{error:#}").into()
+    }
+
+    /// A vector-store failure.
+    pub(crate) fn store(error: &anyhow::Error) -> Self {
+        Self::Store(Self::boxed(error))
+    }
+}
 
 /// Which embedding model to run, and how.
 #[cfg(feature = "code-search")]
