@@ -20,6 +20,7 @@ pub mod search;
 pub mod symbol_diff;
 pub mod task_context;
 pub mod telemetry;
+pub mod tests_reach;
 
 use serde::Serialize;
 

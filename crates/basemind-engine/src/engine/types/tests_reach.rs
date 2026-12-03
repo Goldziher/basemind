@@ -1,0 +1,95 @@
+//! Request and answer of `basemind code tests` and `basemind code untested`. CLI-only (ADR-0047
+//! decision 1): these types never reach `tools/list`, so their docs are for the reader of the code,
+//! not an agent's schema. `code tests` takes [`super::graph::ImpactParams`].
+
+use serde::{Deserialize, Serialize};
+
+use super::LifecycleNotice;
+use super::graph::GraphCoverage;
+use crate::path::RelPath;
+
+/// One test file that reaches the target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TestHit {
+    pub path: RelPath,
+    /// Hops from the nearest target, by import or call.
+    pub depth: u8,
+    /// How the test reaches the target by its best route: `import` (file-level import edges) or
+    /// `call` (call sites).
+    pub reached_by: &'static str,
+    /// The weakest edge on that route: `imported` for an import route; for a call route the
+    /// resolution of the weakest site, one of `same_file`, `imported`, `path_match`, `name_only`.
+    /// Only a proven (`same_file` or `imported`) route is a sure reach.
+    pub grade: &'static str,
+    /// The test framework the file's language and the repository's manifests point to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub framework: Option<&'static str>,
+    /// A command that runs this file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+}
+
+/// The answer of `basemind code tests`.
+#[derive(Debug, Serialize)]
+pub struct TestsResponse {
+    /// What named the target: `file`, `symbol` or `diff`.
+    pub target: &'static str,
+    pub targets: Vec<RelPath>,
+    /// The test files that reach a target, nearest first.
+    pub tests: Vec<TestHit>,
+    pub test_files: usize,
+    /// The distinct commands that run `tests`, in order.
+    pub run: Vec<String>,
+    /// More files lay beyond the walk's bound.
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<&'static str>,
+    pub coverage: GraphCoverage,
+    pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<LifecycleNotice>,
+    pub elapsed_us: u64,
+}
+
+/// `basemind code untested`: the symbols no test file reaches through the import graph.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct UntestedParams {
+    /// Only symbols in a file at this path or under this directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Symbols listed (default 100, at most 10,000); the counts cover the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// One symbol no test reaches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UntestedSymbol {
+    pub name: String,
+    pub kind: &'static str,
+    pub path: RelPath,
+    /// 1-based line of the definition.
+    pub line: u32,
+    /// Files importing the symbol's file.
+    pub fan_in: usize,
+}
+
+/// The answer of `basemind code untested`.
+#[derive(Debug, Serialize)]
+pub struct UntestedResponse {
+    /// Production files a test file reaches by imports.
+    pub tested_files: usize,
+    /// Production files no test file reaches.
+    pub untested_files: usize,
+    /// Symbols in the untested files, before `limit`.
+    pub untested_symbols: usize,
+    /// The symbols, highest fan-in first, then by path and line.
+    pub symbols: Vec<UntestedSymbol>,
+    pub truncated: bool,
+    pub coverage: GraphCoverage,
+    pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<LifecycleNotice>,
+    pub elapsed_us: u64,
+}

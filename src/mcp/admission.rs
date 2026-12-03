@@ -26,6 +26,8 @@ const MEDIUM_CALLS: &[&str] = &[
     "code_deadcode",
     "code_safe_delete",
     "code_rename_plan",
+    "code_tests",
+    "code_untested",
     "overview",
 ];
 
@@ -490,7 +492,14 @@ mod tests {
             WorkClass::Control
         );
         assert_eq!(class("code_refs", serde_json::json!({"name": "f"})), WorkClass::Control);
-        for name in ["code_impact", "code_cycles", "code_deadcode", "overview"] {
+        for name in [
+            "code_impact",
+            "code_cycles",
+            "code_deadcode",
+            "code_tests",
+            "code_untested",
+            "overview",
+        ] {
             assert_eq!(WorkClass::of(name, None), WorkClass::Medium, "{name}");
         }
         assert_eq!(WorkClass::of("index_rescan", None), WorkClass::Heavy);

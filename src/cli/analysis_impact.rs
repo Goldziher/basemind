@@ -106,7 +106,7 @@ fn gate(result: &CallToolResult, limit: usize) -> anyhow::Result<()> {
 
 /// The repository file `target` names, a `:line` suffix dropped: one that exists, or any target
 /// holding a `/` (the op then says whether it is indexed).
-fn file_target(root: &std::path::Path, target: &str) -> Option<RelPath> {
+pub(super) fn file_target(root: &std::path::Path, target: &str) -> Option<RelPath> {
     let path = match target.rsplit_once(':') {
         Some((path, line)) if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) => path,
         _ => target,

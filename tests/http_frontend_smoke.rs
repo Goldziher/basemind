@@ -279,6 +279,8 @@ async fn streamable_http_serves_initialize_and_tools_list() {
         "code_cycles",
         "code_migration_check",
         "code_deadcode",
+        "code_tests",
+        "code_untested",
         "overview",
         "git_hotspots",
         "git_symbol_diff",
