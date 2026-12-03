@@ -449,6 +449,10 @@ pub struct FindReferencesResponse {
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
+    /// Languages of changed files whose importers a `+importers` scope could not add, because no
+    /// resolver reads them: their importers are unknown, not none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_importers_unknown: Vec<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -497,6 +501,10 @@ pub struct FindCallersResponse {
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
+    /// Languages of changed files whose importers a `+importers` scope could not add, because no
+    /// resolver reads them: their importers are unknown, not none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_importers_unknown: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

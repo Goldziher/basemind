@@ -92,7 +92,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   merge base with `A` (`main...HEAD+importers`). Append `+importers` to add the files importing
   them. `code_search` ranks eight times as deep under a scope and keeps only the hits in it.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
-  revision an error.
+  revision an error. A changed file in a language no import resolver reads has importers that are
+  unknown, not none: `+importers` adds none for it and the response lists the language under
+  `scope_importers_unknown`.
 
 ## Failures name their fix
 
