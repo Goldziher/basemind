@@ -30,7 +30,7 @@ fn a_vector_store_that_would_not_open_is_tried_once_per_scan_pass() {
         &crate::config::Config::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
     assert!(store.lance_or_open(4, "model").is_ok(), "the next pass opens it");
@@ -244,7 +244,7 @@ fn a_reopened_index_publishes_the_written_file_map_not_the_unflushed_one() {
         &crate::config::ConfigV1::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
     let entry = store.lookup("a.rs").cloned().expect("indexed");

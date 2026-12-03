@@ -24,7 +24,7 @@ fn full_scan(root: &std::path::Path, store: &mut Store) -> ScanReport {
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("a full scan")
 }
@@ -81,7 +81,7 @@ fn edit_and_scan(root: &std::path::Path, store: &mut Store, body: &str) -> ScanR
         &ConfigV1::with_defaults(),
         &[root.join("alpha.rs")],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("incremental pass")
 }
@@ -190,7 +190,7 @@ fn a_delta_log_replays_removals_and_is_ignored_for_a_replaced_base() {
         &ConfigV1::with_defaults(),
         &[root.join("beta.rs")],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("removal pass");
     let view_dir = store.view_dir.clone();

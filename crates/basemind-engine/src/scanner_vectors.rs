@@ -17,18 +17,15 @@ use crate::store::Store;
 pub struct LanceVectors;
 
 /// This build's retrieval stack, for the retrieval layer's own tests, which may not reach the engine
-/// layer's binding (`crate::retrieval_wiring::backend`, which binds the same implementations).
+/// layer's binding (`Retrieval::local`, which binds the same implementations).
 #[cfg(test)]
 pub(crate) fn test_retrieval() -> crate::scan_retrieval::Retrieval {
-    crate::scan_retrieval::Retrieval {
-        #[cfg(feature = "code-search")]
-        embedder: &crate::embeddings::ScanEmbedder,
-        #[cfg(feature = "code-search")]
-        model_key: |preset| crate::embeddings::model_key(preset).into_owned(),
-        vectors: &LanceVectors,
-        #[cfg(feature = "documents")]
-        documents: &crate::scanner_docs_lane::DocumentLane,
-    }
+    let retrieval = crate::scan_retrieval::Retrieval::none().vectors(std::sync::Arc::new(LanceVectors));
+    #[cfg(feature = "code-search")]
+    let retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder));
+    #[cfg(feature = "documents")]
+    let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane));
+    retrieval
 }
 
 impl VectorStore for LanceVectors {

@@ -97,7 +97,7 @@ fn a_full_disk_under_a_blob_write_aborts_the_scan_and_its_status_reads_partial()
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
     crate::disk_space::fake_free_bytes(None);
 

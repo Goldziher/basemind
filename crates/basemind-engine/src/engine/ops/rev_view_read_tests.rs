@@ -44,7 +44,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
             sha: sha.clone(),
         },
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan the revision");
     match since {
@@ -70,7 +70,7 @@ fn working_view() -> (tempfile::TempDir, Workspace) {
         &Config::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan the working tree");
     let repo = crate::git::Repo::discover(root).expect("repo");

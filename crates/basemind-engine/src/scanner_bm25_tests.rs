@@ -29,7 +29,7 @@ fn full_scan(root: &Path, store: &mut Store, config: &Config) -> crate::index::b
         config,
         ScanSource::WorkingTree,
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .unwrap();
     LAST_BM25_OUTCOME
@@ -76,7 +76,7 @@ fn a_full_pass_after_a_watcher_batch_takes_the_shortcut() {
         &config,
         &[root.join("src/a.rs"), root.join("src/b.rs")],
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .unwrap();
     exact_state(&store);

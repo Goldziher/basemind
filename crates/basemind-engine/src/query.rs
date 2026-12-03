@@ -202,7 +202,7 @@ mod tests {
             &ConfigV1::with_defaults(),
             ScanSource::WorkingTree,
             crate::scanner::EmbedMode::Inline,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan");
         store

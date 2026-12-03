@@ -30,7 +30,7 @@ fn scan_source_with_free(
         &ConfigV1::with_defaults(),
         source,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
     disk_space::fake_free_bytes(None);
     outcome

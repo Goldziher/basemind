@@ -47,7 +47,7 @@ fn full_scan(root: &std::path::Path, store: &mut Store, config: &Config) -> Scan
         config,
         ScanSource::WorkingTree,
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan")
 }
@@ -107,7 +107,7 @@ fn a_file_that_cannot_be_read_keeps_its_indexed_rows() {
         &config,
         std::slice::from_ref(&file),
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("rescan");
     assert_eq!(report.stats.read_failed, 1);

@@ -406,7 +406,7 @@ pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::
     let asks = Asks::of(root);
     let mut report = WorkerReport::default();
     #[cfg(feature = "documents")]
-    if !embed_owed_documents(root, config, retrieval, &asks, &mut report)? {
+    if !embed_owed_documents(root, config, retrieval.clone(), &asks, &mut report)? {
         report.stopped = true;
         return Ok(report);
     }
@@ -432,7 +432,7 @@ pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::
                 EmbedMode::Inline,
                 &cancel,
                 &mut NullObserver,
-                retrieval,
+                retrieval.clone(),
             )
             .context("the background working-tree embedding pass")?
             .cancelled
@@ -487,7 +487,7 @@ fn embed_owed_documents(
                 EmbedMode::Inline,
                 &cancel,
                 &mut NullObserver,
-                retrieval,
+                retrieval.clone(),
             )
             .context("a background document embedding batch")?
             .cancelled

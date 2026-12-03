@@ -276,6 +276,10 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         known_preset_dimension(spec.preset)
     }
 
+    fn model_id(&self, spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+        model_key(spec.preset).into_owned()
+    }
+
     fn embed_batch(
         &self,
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,

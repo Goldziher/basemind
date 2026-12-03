@@ -84,7 +84,7 @@ fn a_read_only_open_shares_the_group_index_only_when_its_process_holds_it() {
         &crate::config::ConfigV1::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
 
@@ -123,7 +123,7 @@ fn a_query_open_reads_the_group_index_under_a_free_group_lock() {
         &crate::config::ConfigV1::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
     drop(writer);
@@ -405,7 +405,7 @@ fn a_sealed_index_without_symbols_is_not_rebuilt_on_every_open() {
             &crate::config::ConfigV1::with_defaults(),
             crate::scanner::ScanSource::WorkingTree,
             crate::scanner::EmbedMode::Deferred,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan");
         assert_eq!(store.index.files.len(), 1, "the fixture file must be indexed");
@@ -456,7 +456,7 @@ fn a_writer_open_rebuilds_a_damaged_index_and_a_read_only_open_leaves_it() {
             &crate::config::ConfigV1::with_defaults(),
             crate::scanner::ScanSource::WorkingTree,
             crate::scanner::EmbedMode::Deferred,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan");
         assert!(
@@ -505,7 +505,7 @@ pub(super) fn rescan(root: &Path, store: &mut Store) -> Result<crate::scanner::S
         &crate::config::ConfigV1::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
 }
 
@@ -617,7 +617,7 @@ fn a_file_map_from_before_the_blob_namespaces_is_discarded_by_the_writer_open() 
             &crate::config::Config::with_defaults(),
             crate::scanner::ScanSource::WorkingTree,
             crate::scanner::EmbedMode::Deferred,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan")
     };
@@ -673,7 +673,7 @@ fn a_file_map_from_before_the_blob_namespaces_reads_as_a_rescan_owed() {
         &crate::config::Config::with_defaults(),
         crate::scanner::ScanSource::WorkingTree,
         crate::scanner::EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
     let view_dir = store.view_dir.clone();
