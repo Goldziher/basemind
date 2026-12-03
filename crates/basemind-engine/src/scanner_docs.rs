@@ -48,6 +48,9 @@ use crate::store::Store;
 /// silent fallback would create a LanceDB table with the wrong dim and force a
 /// later wipe-and-rebuild.
 pub(crate) fn preset_dim(name: &str) -> anyhow::Result<u16> {
+    if let Some(backend) = crate::embeddings::static_tier::backend_for(name) {
+        return Ok(backend.dim());
+    }
     let preset: &EmbeddingPreset = EMBEDDING_PRESETS
         .iter()
         .find(|p| p.name == name)

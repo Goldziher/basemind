@@ -48,3 +48,7 @@ The hidden `memory documents` command is the same search under its earlier name.
   large, instead of being chunked and indexed without vectors.
 - Archives (`.zip`, `.tar`, …) are never extracted. Which files become documents, the embedding
   model and the size and time limits are set in the `[documents]` table of `basemind.toml`.
+
+## Embedding tiers
+
+`[documents] embedding_preset` picks the embedding tier. The default is the ONNX `balanced` preset, which downloads its model on first use. `static-hash` is a built-in tier that embeds in process with a deterministic hashing backend: no model file, no network, and weaker semantic recall than an ONNX preset. Vectors carry the tier in their model key, so changing the preset (or a static backend's version) re-embeds the index on the next scan instead of mixing vector spaces.
