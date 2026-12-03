@@ -171,6 +171,21 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   and every proven call site, by path and line. Name-only sites are `unverified` and left out of the
   edits, `collisions` lists definitions of the new name in a file the rename touches, and `complete`
   is true only when nothing is unverified, cut short or pending. The plan is never applied.
+- `basemind code context "<task>"` returns the working set for a task in one call, packed under a
+  token budget (`--token-budget`, default 6000). A hybrid search picks up to 10 seeds
+  (`--path` narrows it to a path prefix); the top three seeds are expanded one hop to the
+  definitions holding their call sites, graded by how the site resolved (a site that binds
+  elsewhere or to nothing indexed is left out), and to the definitions their bodies call that the
+  resolution facts bind. Fidelity is graded by rank: the top three seeds carry their source (200
+  lines at most, and only while it costs at most half of what is left of the budget), the next five
+  seeds and the callers their declaration line, everything else a pointer. When the budget runs
+  out an item gets the next lower fidelity, and an item that fits at none, with every item after
+  it, is left out: the answer sets `budgeted`, `truncated`, `truncated_reason: token_budget` and
+  `omitted`. `--estimate` reports the size and the fidelity each item would get without reading
+  any source. The answer's `etag` hashes its items; pass it as `--if-none-match` and an unchanged
+  pack comes back as `unchanged` with no items. While the index is not settled the answer carries
+  the lifecycle `notice` and no `etag`. CLI only, and it needs a build with the `code-search`
+  feature. A symbol seed and a recall score under `admin eval` are not part of this first command.
 - `basemind code deadcode` reports files no entry point reaches through the import graph,
   definitions whose name nothing else in the indexed code spells, and imports that resolve to
   nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus a coverage

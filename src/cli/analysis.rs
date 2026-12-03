@@ -11,6 +11,8 @@ use super::context::CliContext;
 
 #[path = "analysis_change.rs"]
 mod change;
+#[path = "analysis_context.rs"]
+mod context;
 #[path = "analysis_cycles.rs"]
 mod cycles;
 #[path = "analysis_deadcode.rs"]
@@ -34,6 +36,11 @@ pub enum AnalysisCmd {
     /// callees, importers and history, or outline, imports, importers, hotspot and owners (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_EXPLAIN)]
     Explain(explain::ExplainArgs),
+    /// The working set for a task under a token budget: the best matches of a search with their
+    /// callers and callees, full bodies for the top ones, signatures and pointers for the rest
+    /// (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_CONTEXT)]
+    Context(context::ContextArgs),
     /// Files no entry point reaches, symbols nothing else names and imports that resolve to
     /// nothing, each with a confidence tier and its reason (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_DEADCODE)]
@@ -60,6 +67,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Impact(args) => ("code_impact", impact::call(tools, args).await),
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
+        AnalysisCmd::Context(args) => ("code_context", context::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
         AnalysisCmd::SafeDelete(args) => (change::SAFE_DELETE, change::safe_delete(tools, args).await),
         AnalysisCmd::RenamePlan(args) => (change::RENAME_PLAN, change::rename_plan(tools, args).await),
@@ -87,5 +95,6 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
         | AnalysisCmd::Explain(_)
         | AnalysisCmd::SafeDelete(_)
         | AnalysisCmd::RenamePlan(_) => None,
+        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) | AnalysisCmd::Context(_) => None,
     }
 }

@@ -285,6 +285,7 @@ async fn streamable_http_serves_initialize_and_tools_list() {
         "code_explain",
         "code_safe_delete",
         "code_rename_plan",
+        "code_context",
         "agent_launch",
         "agent_stop",
     ]

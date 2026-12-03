@@ -192,6 +192,11 @@ pub fn table() -> Vec<Row> {
              eval kind earns one (ADR-0047)",
         ),
         cli_only(
+            "code context",
+            "the working set for a task, composed from search, refs and reads under a token budget; no verb tool \
+             because the verb-schema budget is full (ADR-0047)",
+        ),
+        cli_only(
             "code deadcode",
             "an analysis answered by the daemon, no verb tool until an eval kind earns one (ADR-0047)",
         ),
