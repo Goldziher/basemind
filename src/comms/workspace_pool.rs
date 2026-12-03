@@ -23,61 +23,23 @@ use crate::config::{self, Config};
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
 use crate::store::{self, LockHolder, Store, VIEW_WORKING};
 
-/// Default number of workspaces the daemon keeps hot in RAM at once. A cold workspace opened past
-/// this evicts the least-recently-used entry; it re-opens lazily on its next request.
-pub(crate) const DEFAULT_HOT_CAP: usize = 4;
+pub(crate) use crate::pool_config::DEFAULT_HOT_CAP;
+use crate::pool_config::{PoolConfig, warm_read_stack_cap_from};
 
-/// Default number of daemon-hosted READ STACKS kept warm at once — deliberately far below
-/// [`DEFAULT_HOT_CAP`], which governs something much cheaper.
-///
-/// A hot entry is an open `Store` handle. A warm read stack is an O(corpus) resident structure per
-/// workspace (the in-RAM code map, term index, git caches, LanceDB, ONNX; its decoded outlines live
-/// in the cache every hosted stack shares, under one budget), so letting
-/// one grow per hot entry multiplies the whole read stack by 16 — the daemon-specific multiplier
-/// behind issue #62's 43.8 GiB. Three lets a developer alternate between a couple of repos without
-/// paying a rebuild, and a rebuild is transparent anyway: dropping a stack changes latency, not
-/// answers.
-pub(crate) const DEFAULT_WARM_READ_STACK_CAP: usize = 3;
-
-/// Env override for [`DEFAULT_WARM_READ_STACK_CAP`]. Zero or unparseable falls back to the default.
+/// Env override for [`DEFAULT_WARM_READ_STACK_CAP`](crate::pool_config::DEFAULT_WARM_READ_STACK_CAP). Zero or unparseable falls back to the default.
 ///
 /// A const + env knob rather than a `[resources]` config key: the pool is machine-global and is
 /// built before any workspace is known ([`super::daemon::Broker::with_registry`]), so a
 /// per-workspace config key would have no answer to "which workspace's number governs the shared
 /// daemon". This mirrors the other machine-global daemon knobs
-/// ([`crate::daemon_lock::MAX_LIVE_DAEMONS_ENV`], `WORKSPACE_HOT_TTL`).
+/// ([`crate::daemon_lock::MAX_LIVE_DAEMONS_ENV`], `WORKSPACE_HOT_TTL`). The engine's
+/// [`PoolConfig`] reads no environment variable: this layer reads it and passes the number in.
 pub(crate) const WARM_READ_STACK_CAP_ENV: &str = "BASEMIND_WARM_READ_STACKS";
 
-/// How long a hosted read stack may sit unrequested before the daemon drops it while KEEPING the
-/// workspace's hot store entry.
-///
-/// Shorter than [`super::daemon::WORKSPACE_HOT_TTL`], because the two things are not comparable: the
-/// store handle is a file descriptor and an index lock that cannot be reacquired for free, while the
-/// read stack is a whole-corpus projection that any later connection rebuilds from the same on-disk
-/// blobs. Shedding the expensive, rebuildable half early is what keeps a long-lived daemon's
-/// resident set proportional to what is actually being served rather than to everything it has ever
-/// served.
-///
-/// Two thirds rather than the more aggressive third it started at, because this clock is NOT what
-/// bounds memory — [`DEFAULT_WARM_READ_STACK_CAP`] is. The cap already holds residency to three
-/// stacks no matter how many workspaces the daemon has served; the TTL only reclaims *below* the
-/// cap, so shortening it further buys at most three stacks. It is not free, either: dropping a
-/// stack drops its `WatcherGuard` (they cannot be separated — the watcher task holds the read stack
-/// it would keep fresh), and a rebuild must then run a catch-up scan over everything edited while
-/// the workspace was shed. There is no reason to triple how often that is paid in exchange for
-/// memory the cap has already bounded.
-pub(crate) const READ_STACK_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
-
-/// The effective warm-stack cap: [`DEFAULT_WARM_READ_STACK_CAP`] unless [`WARM_READ_STACK_CAP_ENV`]
+/// The effective warm-stack cap: [`DEFAULT_WARM_READ_STACK_CAP`](crate::pool_config::DEFAULT_WARM_READ_STACK_CAP) unless [`WARM_READ_STACK_CAP_ENV`]
 /// overrides it.
 pub(crate) fn warm_read_stack_cap() -> usize {
-    match std::env::var(WARM_READ_STACK_CAP_ENV) {
-        Ok(raw) => match raw.trim().parse::<usize>() {
-            Ok(n) if n > 0 => n,
-            _ => DEFAULT_WARM_READ_STACK_CAP,
-        },
-        Err(_) => DEFAULT_WARM_READ_STACK_CAP,
-    }
+    warm_read_stack_cap_from(std::env::var(WARM_READ_STACK_CAP_ENV).ok().as_deref())
 }
 
 /// Failure opening or scanning a workspace through the pool. Surfaced to the dispatch layer, which
@@ -262,8 +224,9 @@ pub(crate) struct WorkspacePool {
     /// a re-check under it) guarantees exactly one opener per key. Opens are one-time-per-workspace
     /// and fast, so serializing them across workspaces too is a non-issue; it never wraps a scan.
     open_lock: Mutex<()>,
-    /// Maximum hot entries; opening past this evicts the least-recently-used.
-    cap: usize,
+    /// The pool's bounds: hot entries (opening past the cap evicts the least-recently-used), warm
+    /// read stacks and the read stack's idle clock.
+    config: PoolConfig,
     /// The broker's drain token, shared so a hosted session's rescan ([`Self::rescan_as`]) cancels on
     /// drain exactly like the socket path does. The broker adopts this token (see [`Self::scan_cancel`]) rather
     /// than holding a separate one, so `begin_drain` trips a single flag that every scan path — socket
@@ -282,12 +245,22 @@ pub(crate) struct WorkspacePool {
 }
 
 impl WorkspacePool {
-    /// Construct an empty pool bounded at `cap` hot workspaces.
+    /// Construct an empty pool bounded at `cap` hot workspaces, with the warm read-stack cap from
+    /// [`WARM_READ_STACK_CAP_ENV`] and the default idle clock.
     pub(crate) fn new(cap: usize) -> Self {
+        Self::with_config(
+            PoolConfig::default()
+                .with_hot_cap(cap)
+                .with_warm_read_stack_cap(warm_read_stack_cap()),
+        )
+    }
+
+    /// Construct an empty pool bounded by `config`.
+    pub(crate) fn with_config(config: PoolConfig) -> Self {
         Self {
             map: Mutex::new(AHashMap::new()),
             open_lock: Mutex::new(()),
-            cap: cap.max(1),
+            config,
             scan_cancel: ScanCancel::new(),
             cleanup_signal: std::sync::Arc::new(tokio::sync::Notify::new()),
             blob_gc: std::sync::Arc::default(),
@@ -641,7 +614,7 @@ impl WorkspacePool {
         // fjall database, which must not happen while every other request waits on the map.
         let mut evicted = Vec::new();
         let mut map = self.lock_map();
-        while map.len() >= self.cap {
+        while map.len() >= self.config.hot_cap {
             // ~keep Only evict entries with no live relay connection and no in-flight scan or store op
             // ~keep — a hosted workspace must not be dropped from under an rmcp session, and a scanning
             // ~keep one still holds its index lock. If every entry is busy, exceed the cap rather than
@@ -709,3 +682,7 @@ mod read_stack;
 #[cfg(test)]
 #[path = "workspace_pool_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workspace_pool_config_tests.rs"]
+mod config_tests;
