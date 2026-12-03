@@ -58,6 +58,9 @@ mod enabled {
     /// Grade of a callee, between a bound caller and a name match: the resolution facts bind it.
     const CALLEE_GRADE: u8 = 2;
     const BUDGET_REASON: &str = "token_budget";
+    /// The note of an `estimate`: finding callers and callees reads source, which an estimate never does.
+    const ESTIMATE_UNEXPANDED: &str =
+        "estimate: the callers and callees of the top seeds are not sized, because finding them reads source";
 
     /// A definition on its way into the pack, with what it needs to be read and ranked.
     struct Candidate {
@@ -84,7 +87,9 @@ mod enabled {
             let token_budget = budget(p.token_budget).unwrap_or(u32::MAX);
             let mut notes = Vec::new();
             let search = search_params(&task, p.path.as_deref())?;
-            let ranking = self.code_search(search, &|| false)?.ranking;
+            let page = self.code_search(search, &|| false)?;
+            let search_notice = page.notice;
+            let ranking = page.ranking;
             notes.extend(
                 ranking
                     .lanes_unavailable
@@ -93,7 +98,12 @@ mod enabled {
             );
             let seeds: Vec<Candidate> = ranking.hits.iter().enumerate().map(|(rank, hit)| seed(rank, hit)).collect();
             let seed_count = seeds.len();
-            let related = self.expand(&seeds, &mut notes);
+            let related = if p.estimate {
+                notes.push(ESTIMATE_UNEXPANDED.to_string());
+                Vec::new()
+            } else {
+                self.expand(&seeds, &mut notes)
+            };
             let candidates: Vec<Candidate> = seeds.into_iter().chain(related).collect();
             let texts: Vec<Texts> = candidates.iter().map(|c| self.texts(c, p.estimate, &mut notes)).collect();
             let rows: Vec<(Fidelity, Costs)> = candidates
@@ -113,7 +123,7 @@ mod enabled {
                 items.push(packed(candidate.item, fidelity, texts, p.estimate));
             }
             let omitted = rows.len() - items.len();
-            let notice = self.lifecycle_notice();
+            let notice = self.lifecycle_notice().or(search_notice);
             let tag = (!p.estimate && notice.is_none()).then(|| etag(&items, token_budget));
             let unchanged = tag.is_some() && tag == p.if_none_match;
             let coverage = coverage(&items, seed_count, &ranking.lanes_ran, omitted);
@@ -139,14 +149,14 @@ mod enabled {
         /// The callers and callees of the leading expandable seeds, best graded first, without a
         /// definition the seeds already name.
         fn expand(&self, seeds: &[Candidate], notes: &mut Vec<String>) -> Vec<Candidate> {
-            let mut seen: AHashSet<(RelPath, String)> = seeds
-                .iter()
-                .map(|seed| (seed.item.path.clone(), seed.item.symbol.clone()))
-                .collect();
+            let mut seen = Seen::default();
+            for seed in seeds {
+                seen.admit(&seed.item);
+            }
             let mut graded: Vec<(u8, Candidate)> = Vec::new();
             for seed in seeds.iter().filter(|seed| expandable(seed)).take(EXPAND_SEEDS) {
                 let found = self.callers(seed, notes).into_iter().chain(self.callees(seed, notes));
-                graded.extend(found.filter(|(_, c)| seen.insert((c.item.path.clone(), c.item.symbol.clone()))));
+                graded.extend(found.filter(|(_, c)| seen.admit(&c.item)));
             }
             graded.sort_by(|a, b| b.0.cmp(&a.0));
             graded.into_iter().map(|(_, candidate)| candidate).collect()
@@ -180,9 +190,7 @@ mod enabled {
                     Some((grade(hit.resolution), related(caller, Fidelity::Signature)))
                 })
                 .collect();
-            found.sort_by(|a, b| b.0.cmp(&a.0));
-            found.truncate(CALLERS_KEPT);
-            found
+            best_callers(found)
         }
 
         /// The definitions the body of `seed` calls that the resolution facts bind.
@@ -249,6 +257,38 @@ mod enabled {
                 body: None,
             }
         }
+    }
+
+    /// The definitions already in the pack: by declaration line where one is known, and by name for a
+    /// callee whose line is not.
+    #[derive(Default)]
+    struct Seen {
+        located: AHashSet<(RelPath, String, u32)>,
+        named: AHashSet<(RelPath, String)>,
+    }
+
+    impl Seen {
+        /// Record `item`; false when the pack already holds that definition. Two definitions of one
+        /// name in a file differ by line; a callee without a line matches any definition of its name.
+        fn admit(&mut self, item: &ContextItem) -> bool {
+            let name = (item.path.clone(), item.symbol.clone());
+            if item.line == 0 {
+                return self.named.insert(name);
+            }
+            let fresh = self.located.insert((name.0.clone(), name.1.clone(), item.line));
+            self.named.insert(name);
+            fresh
+        }
+    }
+
+    /// The best graded caller definitions, each once: several call sites in one definition are one
+    /// caller, so the cut keeps `CALLERS_KEPT` distinct ones.
+    fn best_callers(mut found: Vec<(u8, Candidate)>) -> Vec<(u8, Candidate)> {
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut seen = Seen::default();
+        found.retain(|(_, candidate)| seen.admit(&candidate.item));
+        found.truncate(CALLERS_KEPT);
+        found
     }
 
     /// Refuse arguments the command cannot serve, naming the fix.
@@ -400,6 +440,33 @@ mod enabled {
             assert_eq!(wanted[..3], [Fidelity::Body; 3]);
             assert_eq!(wanted[3..8], [Fidelity::Signature; 5]);
             assert_eq!(wanted[8..], [Fidelity::Pointer; 2]);
+        }
+
+        fn caller(symbol: &str, line: u32) -> (u8, Candidate) {
+            let mut item = seed(0, &hit(symbol, line, line)).item;
+            item.role = Role::Caller;
+            (3, related(item, Fidelity::Signature))
+        }
+
+        #[test]
+        fn several_call_sites_in_one_definition_do_not_crowd_out_other_callers() {
+            let mut found: Vec<_> = (0..CALLERS_KEPT).map(|_| caller("a", 1)).collect();
+            found.push(caller("b", 9));
+            let kept: Vec<_> = best_callers(found).into_iter().map(|(_, c)| c.item.symbol).collect();
+            assert_eq!(kept, ["a", "b"]);
+        }
+
+        #[test]
+        fn two_methods_of_one_name_in_a_file_are_two_definitions() {
+            let mut seen = Seen::default();
+            assert!(seen.admit(&caller("run", 10).1.item));
+            assert!(seen.admit(&caller("run", 40).1.item));
+            assert!(!seen.admit(&caller("run", 40).1.item));
+            let mut callee = caller("run", 0).1.item;
+            assert!(!seen.admit(&callee));
+            callee.symbol = "other".into();
+            assert!(seen.admit(&callee));
+            assert!(!seen.admit(&callee));
         }
 
         #[test]

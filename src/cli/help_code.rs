@@ -218,8 +218,8 @@ the call site resolved, and the definitions their bodies call. The top seeds car
 the next tier and the callers their declaration line, the rest a pointer; the whole pack stays
 within `--token-budget` (default 6000). `budgeted`, `truncated_reason` and `omitted` say what the
 budget cost; `notice` is set, and no `etag` given, while the index is not settled. `--estimate`
-sizes the pack without reading source; `--if-none-match <etag>` answers `unchanged` when the pack
-is the one you hold. Needs a build with the `code-search` feature.
+sizes the seeds without reading source and leaves their callers and callees out;
+`--if-none-match <etag>` answers `unchanged` when the pack is the one you hold. Needs a build with the `code-search` feature.
 
 Example:
   basemind code context \"retry a failed upload with backoff\" --token-budget 4000

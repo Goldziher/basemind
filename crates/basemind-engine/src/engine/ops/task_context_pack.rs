@@ -54,8 +54,14 @@ impl Costs {
     }
 }
 
+/// Bytes of the `"text":` key a serialized item carries around its text.
+const TEXT_KEY_BYTES: u64 = 7;
+
+/// Tokens of `text` as the response carries it: a JSON string, with its quotes and escapes, under
+/// its key.
 fn text_tokens(text: &str) -> u64 {
-    bytes_to_tokens(text.len() as u64)
+    let serialized = serde_json::to_string(text).map_or(text.len() as u64 + 2, |json| json.len() as u64);
+    bytes_to_tokens(serialized + TEXT_KEY_BYTES)
 }
 
 /// Estimated tokens of an item written as a pointer.
@@ -76,7 +82,7 @@ pub(super) fn assign(rows: &[(Fidelity, Costs)], budget: u64) -> Vec<Option<Fide
             }
             let chosen = [Fidelity::Body, Fidelity::Signature, Fidelity::Pointer]
                 .into_iter()
-                .filter(|fidelity| fidelity <= *wanted)
+                .filter(|fidelity| fidelity <= wanted)
                 .find_map(|fidelity| {
                     let cost = costs.at(fidelity)?;
                     let share = fidelity != Fidelity::Body || cost <= remaining / BODY_SHARE;
@@ -198,11 +204,25 @@ mod tests {
     #[test]
     fn measured_costs_count_the_text_and_estimated_costs_the_lines() {
         let measured = Costs::measured(4, Some("fn a()"), Some(&"x".repeat(40)));
-        assert_eq!((measured.signature, measured.body), (Some(5), Some(14)));
+        assert_eq!(
+            (measured.signature, measured.body),
+            (
+                Some(4 + bytes_to_tokens(6 + 2 + TEXT_KEY_BYTES)),
+                Some(4 + bytes_to_tokens(40 + 2 + TEXT_KEY_BYTES))
+            )
+        );
         let estimated = Costs::estimated(4, Some(1000), true);
         assert_eq!(estimated.body, Some(4 + 200 * 12));
         assert_eq!(estimated.signature, Some(24));
         assert_eq!(Costs::estimated(4, None, false).signature, None);
+    }
+
+    #[test]
+    fn escaped_text_costs_what_its_serialized_form_does() {
+        let plain = Costs::measured(0, Some(&"a".repeat(400)), None).signature;
+        let escaped = Costs::measured(0, Some(&"\\".repeat(400)), None).signature;
+        assert_eq!(escaped, Some(bytes_to_tokens(800 + 2 + TEXT_KEY_BYTES)));
+        assert!(escaped > plain);
     }
 
     #[test]
