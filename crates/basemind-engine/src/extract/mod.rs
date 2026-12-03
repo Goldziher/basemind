@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod call_position_tests;
 #[cfg(test)]
+mod csharp_parity_tests;
+#[cfg(test)]
 mod call_site_tests;
 #[cfg(test)]
 mod const_signature_tests;
@@ -143,7 +145,9 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
 ///   `new` expressions and method references, and Go generic calls through an index expression are
 ///   call sites.
-pub const EXTRACT_EPOCH: u16 = 13;
+/// - 14: C# has an override query: calls, `new` expressions, base-list implementations, `using`
+///   imports, and struct, record, enum, enum member, delegate, constructor, property and field symbols.
+pub const EXTRACT_EPOCH: u16 = 14;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
