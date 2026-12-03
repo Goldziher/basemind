@@ -451,5 +451,6 @@ pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource<'_>)
             Ok(repo) => crate::git::scope_key(&repo),
             Err(_) => crate::git::path_scope_key(root),
         },
+        crate::scanner::ScanSource::Custom(_) => crate::git::path_scope_key(root),
     }
 }

@@ -698,6 +698,14 @@ pub(crate) fn candidates_for_source(
         }
         ScanSource::Staged(repo) => (repo.list_paths_staged()?, Vec::new()),
         ScanSource::Rev { repo, sha } => (repo.list_paths_rev(sha)?, Vec::new()),
+        ScanSource::Custom(tree) => (
+            tree.list()
+                .map_err(|error| ScanError::Source(error.to_string()))?
+                .into_iter()
+                .filter_map(|entry| entry.path.as_str().map(str::to_string))
+                .collect(),
+            Vec::new(),
+        ),
     };
     let mut keys: Vec<String> = match source {
         ScanSource::WorkingTree => {

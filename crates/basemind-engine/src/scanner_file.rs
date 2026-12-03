@@ -21,7 +21,6 @@ use rayon::prelude::*;
 
 use crate::config::Config;
 use crate::extract::{self, ExtractError, FileMapL1, FileMapL2};
-use crate::git::GitError;
 use crate::hashing;
 use crate::index::IndexDb;
 use crate::path::RelPath;
@@ -409,6 +408,20 @@ fn process_file(
                 return FileResult::bare(rel.to_string(), status);
             }
         },
+        ScanSource::Custom(tree) => {
+            let blob = match tree.read(&RelPath::from(rel), filters.max_file_bytes) {
+                Err(crate::source_tree::SourceError::TooLarge { size }) => {
+                    return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size });
+                }
+                other => other,
+            };
+            match read_via_git(filters.max_file_bytes, blob) {
+                Ok(triple) => triple,
+                Err(status) => {
+                    return FileResult::bare(rel.to_string(), status);
+                }
+            }
+        }
     };
 
     if looks_binary(&bytes) {
@@ -717,7 +730,7 @@ pub(crate) fn read_working_tree(
 
 fn read_via_git(
     max_file_bytes: u64,
-    blob: Result<Option<Vec<u8>>, GitError>,
+    blob: Result<Option<Vec<u8>>, impl std::fmt::Display>,
 ) -> Result<(Vec<u8>, u64, i64), FileStatus> {
     let blob = blob.map_err(|e| FileStatus::ReadFailed {
         kind: std::io::ErrorKind::Other,

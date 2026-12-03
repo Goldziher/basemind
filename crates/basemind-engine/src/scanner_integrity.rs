@@ -7,6 +7,7 @@
 
 use crate::disk_space;
 use crate::index::IndexDb;
+use crate::path::RelPath;
 use crate::scanner::{ScanError, ScanSource};
 use crate::store::{ScanHealth, Store, StoreError};
 
@@ -174,6 +175,15 @@ pub(crate) fn ensure_scan_space(
         ScanSource::WorkingTree => disk_space::new_source_bytes(root, unlisted, cap),
         ScanSource::Staged(repo) => disk_space::capped_bytes(repo.staged_blob_sizes(unlisted)?, cap),
         ScanSource::Rev { repo, sha } => disk_space::capped_bytes(repo.rev_blob_sizes(sha, unlisted)?, cap),
+        ScanSource::Custom(tree) => {
+            let sizes: ahash::AHashMap<RelPath, u64> = tree
+                .list()
+                .map_err(|error| ScanError::Source(error.to_string()))?
+                .into_iter()
+                .map(|entry| (entry.path, entry.size))
+                .collect();
+            disk_space::capped_bytes(unlisted.filter_map(|rel| sizes.get(&RelPath::from(rel)).copied()), cap)
+        }
     };
     let vectors = cfg!(feature = "code-search") && config.code_search.enabled && config.code_search.embed;
     let group_dir = crate::store_layout::group_index_dir(&store.root);

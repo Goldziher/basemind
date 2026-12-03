@@ -54,11 +54,16 @@ pub use crate::scanner_incremental::{
 ///   pre-commit hook index *what is about to be committed* rather than whatever stale work
 ///   is sitting in the working tree.
 /// - `Rev { sha }` — list the tree at `sha`, read blob bytes from that tree.
+/// - `Custom` — list and read through a [`SourceTree`](crate::source_tree::SourceTree) the host
+///   supplies (a bare repository's commit, a tree in memory). Nothing is read from the file system
+///   for the files; `scan`'s `root` still names the workspace the index is stored under.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ScanSource<'a> {
     WorkingTree,
     Staged(&'a Repo),
     Rev { repo: &'a Repo, sha: String },
+    Custom(Arc<dyn crate::source_tree::SourceTree>),
 }
 
 impl<'a> ScanSource<'a> {
@@ -67,6 +72,7 @@ impl<'a> ScanSource<'a> {
             ScanSource::WorkingTree => "working tree".to_string(),
             ScanSource::Staged(_) => "staged index".to_string(),
             ScanSource::Rev { sha, .. } => format!("rev {}", &sha[..7.min(sha.len())]),
+            ScanSource::Custom(_) => "custom source tree".to_string(),
         }
     }
 }
@@ -81,6 +87,9 @@ pub enum ScanError {
     BadLanguage(String),
     #[error("git error: {0}")]
     Git(#[from] GitError),
+    /// A [`ScanSource::Custom`] tree could not list its files.
+    #[error("source tree error: {0}")]
+    Source(String),
     /// The walk hit `crate::config::ScanConfig::max_candidates`. Raised from the walk loop
     /// itself — before extraction, before any index write — so a pathological root costs one
     /// truncated walk instead of a 40 GiB resident scan (issue #62).
@@ -421,6 +430,7 @@ pub(crate) fn submodule_roots_for_source(root: &Path, source: &ScanSource<'_>) -
             Ok(r) => r.submodule_paths(),
             Err(_) => Vec::new(),
         },
+        ScanSource::Custom(_) => Vec::new(),
     };
     paths.into_iter().map(|p| p.to_str_lossy().into_owned()).collect()
 }
