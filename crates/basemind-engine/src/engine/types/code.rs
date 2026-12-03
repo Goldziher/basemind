@@ -85,6 +85,9 @@ pub struct OutlineSymbol {
     /// The whole definition, from its first decorator or attribute.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub span: Option<SymbolSpan>,
+    /// A test: marked by an attribute or annotation, or named as its runner expects.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_test: bool,
 }
 
 /// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes and `end_col` is

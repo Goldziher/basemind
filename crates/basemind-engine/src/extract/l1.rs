@@ -190,6 +190,7 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
     let mut signature: Option<String> = None;
     let mut decorators: Vec<String> = Vec::new();
     let mut scope = SymbolScope::default();
+    let mut definition: Option<Node> = None;
     // The outline is a map of what a file exposes, not of what its function bodies compute:
     // bindings and nested definitions inside a function/method/lambda are implementation detail.
     // A Rust `fn` item is the exception: it is a named item callable by path in its scope (test
@@ -226,6 +227,7 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             start_row = p.row as u32;
             start_col = p.column as u32;
             scope = definition_span(node);
+            definition = Some(node);
             if let Ok(text) = node.utf8_text(source) {
                 let text = text.get(begin.start_byte() - node.start_byte()..).unwrap_or(text);
                 signature = signature_slice(header_text(node, begin.start_byte(), text));
@@ -248,6 +250,17 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             )
             .then(|| super::metrics::measure(node, source));
         }
+    }
+
+    if let (Some(node), Some(name)) = (definition, name.as_deref()) {
+        scope.is_test = super::test_marker::is_test(
+            lang,
+            node,
+            source,
+            name,
+            kind.unwrap_or(SymbolKind::Unknown),
+            signature.as_deref().unwrap_or_default(),
+        );
     }
 
     if lang == "sql" {
@@ -299,6 +312,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         span_start_col: start.column as u32,
         end_row: end.row as u32,
         end_col: end.column as u32,
+        is_test: false,
         metrics: None,
     }
 }

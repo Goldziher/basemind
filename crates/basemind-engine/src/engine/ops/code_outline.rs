@@ -103,6 +103,7 @@ impl Workspace {
                     symbol_id,
                     qualified_name: symbol.scope.qualified_name.clone(),
                     span: symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope)),
+                    is_test: symbol.scope.is_test,
                 }
             })
             .collect();
