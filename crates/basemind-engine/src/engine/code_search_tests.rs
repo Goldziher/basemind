@@ -565,3 +565,22 @@ fn chunks_that_only_share_a_file_or_a_name_stay_apart() {
     let ids: Vec<&str> = merged.iter().map(|hit| hit.chunk_id.as_str()).collect();
     assert_eq!(ids, ["a", "b", "c", "d"]);
 }
+
+#[test]
+fn signal_rerank_demotes_tests_keeps_every_hit_and_reports_only_on_debug() {
+    let hits = || {
+        vec![
+            located("t", "tests/search.rs", "helper", (1, 5), (0, 50)),
+            located("s", "src/search.rs", "search", (1, 5), (0, 50)),
+        ]
+    };
+    let ids = |hits: &[CodeSearchHit]| hits.iter().map(|hit| hit.chunk_id.clone()).collect::<Vec<_>>();
+
+    let quiet = signal_rerank(hits(), false);
+    assert_eq!(ids(&quiet), ["s", "t"]);
+    assert!(quiet.iter().all(|hit| hit.signals.is_none()));
+
+    let debug = signal_rerank(hits(), true);
+    assert_eq!(ids(&debug), ["s", "t"]);
+    assert_eq!(debug[1].signals.map(|signals| signals.test), Some(-signals::TEST_PENALTY));
+}
