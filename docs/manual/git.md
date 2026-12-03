@@ -56,6 +56,21 @@ repository as the reason, and never read outside the repository directory. Libra
 `Repo::open_bare(path)`, or wrap a `gix::ThreadSafeRepository` they opened with `Repo::from_gix`.
 Scanning a bare repository's tree at a revision is a separate step.
 
+## How a symbol's history compares bodies
+
+`git_log` with `symbol` lists the commits where the symbol's body changed. The comparison is chosen
+by `hash_mode`, `basemind git log --symbol <name> --hash-mode <mode>` or
+`basemind git symbol-history <path> <name> --hash-mode <mode>`. The `git_log` tool accepts the same
+`hash_mode` argument but does not advertise it in its schema.
+
+| Mode | A commit counts as a change when |
+| --- | --- |
+| `normalized` (default) | the bytes differ after comments are removed and whitespace runs collapsed |
+| `structural` | the syntax tree differs: a name, an operator, a keyword or a literal's contents |
+| `structural-loose` (CLI) or `structural_loose` (`git_log` `hash_mode`) | as `structural`, except a literal's contents, so a number or string edit is not a change |
+
+Comments, whitespace, brackets, commas, semicolons and line ends never count in the structural modes.
+
 ## CLI shorthands and CLI-only commands
 
 `basemind git status`, `basemind git recent`, `basemind git touching <path>`,

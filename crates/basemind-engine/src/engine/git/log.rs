@@ -94,12 +94,15 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
                 kind: None,
                 line: p.line,
                 limit: p.limit,
-                hash_mode: None,
+                hash_mode: p.hash_mode,
                 cursor: p.cursor,
                 max_tokens,
             },
         )
         .map(GitLogResult::Symbol);
+    }
+    if p.hash_mode.is_some() {
+        return Err(shape_error("`hash_mode` picks how `symbol` history compares bodies and needs it"));
     }
     if p.line.is_some() {
         return Err(shape_error("`line` picks one definition of `symbol` and needs it"));

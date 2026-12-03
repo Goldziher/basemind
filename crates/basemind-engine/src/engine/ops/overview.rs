@@ -269,6 +269,7 @@ impl Workspace {
             cursor: None,
             max_tokens: None,
             files: false,
+            hash_mode: None,
         };
         let Ok(GitLogResult::Recent(log)) = self.git_log(params) else {
             return None;

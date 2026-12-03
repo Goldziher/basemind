@@ -106,7 +106,7 @@ basemind code migration check [name] [--fail-on-remaining --ranges]
 Requires running inside a git repository.
 
 ```bash
-basemind git log [--path --query --author --symbol --rev --limit --cursor --max-tokens]
+basemind git log [--path --query --author --symbol --hash-mode --rev --limit --cursor --max-tokens]
 basemind git blame <path> [--line --end-line --symbol --rev --limit --cursor]
 basemind git diff [path] [--from --to --structural]
 basemind git status
@@ -114,7 +114,7 @@ basemind git recent [--limit --cursor --max-tokens]
 basemind git touching <path> [--limit --cursor --max-tokens]
 basemind git search <query> [--author --limit --cursor --max-tokens]
 basemind git show <rev>
-basemind git symbol-history <path> <name> [--limit --cursor]
+basemind git symbol-history <path> <name> [--hash-mode --limit --cursor]
 basemind git blame-symbol <path> <name> [--rev --limit --cursor]
 basemind git diff-outline <path> [--rev]
 basemind git churn [--window --top-k]
@@ -125,7 +125,7 @@ basemind git symbol-diff <base> [--to <rev> --path --max-tokens]
 
 | Command | Purpose |
 |---|---|
-| `log [--path --query --author --symbol --rev]` | No flags: recent commits. `--path`: commits touching a file, or a directory when it ends with `/`. `--query` / `--author`: full-text search. `--path` with `--symbol`: when that symbol's body changed. `--rev`: that one commit in full. |
+| `log [--path --query --author --symbol --rev]` | No flags: recent commits. `--path`: commits touching a file, or a directory when it ends with `/`. `--query` / `--author`: full-text search. `--path` with `--symbol`: when that symbol's body changed; `--hash-mode normalized|structural|structural-loose` picks how a change is detected. `--rev`: that one commit in full. |
 | `blame <path> [--line --end-line --symbol --rev]` | Who last changed a file, a 1-based line span, or one symbol. |
 | `diff [path] [--from --to --structural]` | No arguments: working-tree status. A path alone: that file's working-tree diff against HEAD. `--from` / `--to`: diff between revisions. `--structural`: symbols added and removed instead of text hunks. |
 | `status` | Shorthand for `diff` with no arguments. |

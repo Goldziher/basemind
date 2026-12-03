@@ -76,6 +76,9 @@ pub enum GitCmd {
         /// Also list the files each commit changed (recent and directory lists).
         #[arg(long)]
         files: bool,
+        /// With `--symbol`: how a body change is detected.
+        #[arg(long, value_enum)]
+        hash_mode: Option<HashModeArg>,
     },
     /// Who last changed each line of a file, a 1-based line span, or one symbol.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME)]
@@ -185,6 +188,9 @@ pub enum GitCmd {
         /// Resume token: pass the previous page's `next_cursor`.
         #[arg(long)]
         cursor: Option<String>,
+        /// How a body change is detected.
+        #[arg(long, value_enum)]
+        hash_mode: Option<HashModeArg>,
     },
     /// Blame for one symbol's line span. Shorthand for `blame <path> --symbol <name>`.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME_SYMBOL)]
@@ -269,6 +275,29 @@ pub enum GitCmd {
     },
 }
 
+/// `--hash-mode`: how a symbol's history decides a commit changed its body.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashModeArg {
+    /// Bytes after comments and whitespace are stripped (the default).
+    Normalized,
+    /// The syntax tree, operators, keywords and literal contents included.
+    Structural,
+    /// The syntax tree as `structural`, literal contents left out.
+    StructuralLoose,
+}
+
+impl HashModeArg {
+    /// The `hash_mode` string the engine parses.
+    fn wire(self) -> String {
+        match self {
+            Self::Normalized => "normalized",
+            Self::Structural => "structural",
+            Self::StructuralLoose => "structural_loose",
+        }
+        .to_string()
+    }
+}
+
 /// A `git_log` call with no filter set.
 fn log() -> GitLogParams {
     GitLogParams {
@@ -284,6 +313,7 @@ fn log() -> GitLogParams {
         cursor: None,
         max_tokens: None,
         files: false,
+        hash_mode: None,
     }
 }
 
@@ -303,6 +333,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             cursor,
             max_tokens,
             files,
+            hash_mode,
         } => {
             let p = GitLogParams {
                 path: path.map(|path| resolve_path(tools, &path)),
@@ -317,6 +348,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 cursor: cursor.map(Cursor),
                 max_tokens,
                 files,
+                hash_mode: hash_mode.map(HashModeArg::wire),
             };
             (
                 "git_log",
@@ -409,6 +441,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             line,
             limit,
             cursor,
+            hash_mode,
         } => {
             let p = GitLogParams {
                 path: Some(resolve_path(tools, &path)),
@@ -416,6 +449,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 line,
                 limit,
                 cursor: cursor.map(Cursor),
+                hash_mode: hash_mode.map(HashModeArg::wire),
                 ..log()
             };
             (

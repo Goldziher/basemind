@@ -28,6 +28,14 @@ same-named definitions, so a history that used to follow another definition afte
 above it now lists the commits of the definition asked for. Nothing is rebuilt; the commits listed
 for such a symbol can change.
 
+## Structural symbol history
+
+Symbol history in `structural` and `structural_loose` mode now counts an operator or keyword change
+as a change to the symbol, and `structural` mode also counts a changed numeric literal in Java, C and
+C++ and changed Go string contents (`structural_loose` ignores literal contents by design), so it lists
+commits it used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
+nothing is rebuilt.
+
 ## Upgrading from 0.33 to 0.34
 
 0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:

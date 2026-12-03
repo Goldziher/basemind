@@ -216,6 +216,7 @@ fn log(path: Option<&str>, symbol: Option<&str>, cursor: Option<Cursor>) -> GitL
         cursor,
         max_tokens: None,
         files: true,
+        hash_mode: None,
     }
 }
 

@@ -117,7 +117,7 @@ fn structural_hash_of_symbol(
 ) -> Option<[u8; 32]> {
     let tree = parse(lang, source)?;
     if let Some(node) = find_node_for_range(tree.root_node(), range.0, range.1) {
-        return Some(hash_node(node, source, include_literals, lang));
+        return Some(hash_node(node, source, include_literals));
     }
     // No node spans exactly the symbol when it was read out of a macro body, which the file's own
     // parse leaves as an opaque token tree. Parse the symbol's text alone and hash the item it
@@ -131,7 +131,7 @@ fn structural_hash_of_symbol(
         .find(|n| !n.is_extra())
         .filter(|_| !root.has_error());
     Some(match item {
-        Some(item) => hash_node(item, text, include_literals, lang),
+        Some(item) => hash_node(item, text, include_literals),
         None => *blake3::hash(&normalize_for_history(lang, text)).as_bytes(),
     })
 }
@@ -143,9 +143,9 @@ fn parse(lang: LangId, source: &[u8]) -> Option<tree_sitter::Tree> {
     }
 }
 
-fn hash_node(node: tree_sitter::Node, source: &[u8], include_literals: bool, lang: LangId) -> [u8; 32] {
+fn hash_node(node: tree_sitter::Node, source: &[u8], include_literals: bool) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
-    walk_structural(node, source, include_literals, lang, &mut hasher);
+    walk_structural(node, source, include_literals, &mut hasher);
     *hasher.finalize().as_bytes()
 }
 
@@ -163,13 +163,11 @@ fn find_node_for_range(root: tree_sitter::Node, start: usize, end: usize) -> Opt
     }
 }
 
-fn walk_structural(
-    node: tree_sitter::Node,
-    source: &[u8],
-    include_literals: bool,
-    lang: LangId,
-    hasher: &mut blake3::Hasher,
-) {
+/// Anonymous tokens that only lay code out (a line end that stands for `;` included). Every other anonymous token (operators, keywords)
+/// carries meaning and moves the hash.
+const LAYOUT_TOKENS: &[&str] = &["(", ")", "[", "]", "{", "}", ",", ";", ":", "\n", "\0"];
+
+fn walk_structural(node: tree_sitter::Node, source: &[u8], include_literals: bool, hasher: &mut blake3::Hasher) {
     if node.is_extra() {
         return;
     }
@@ -177,27 +175,35 @@ fn walk_structural(
     hasher.update(&(kind_name.len() as u32).to_le_bytes());
     hasher.update(kind_name.as_bytes());
 
-    let nc = node.named_child_count() as u32;
-    let named_count: u32 = (0..nc)
-        .filter(|&i| node.named_child(i).is_some_and(|c| !c.is_extra()))
-        .count() as u32;
+    let mut cursor = node.walk();
+    let children: Vec<tree_sitter::Node> = node
+        .children(&mut cursor)
+        .filter(|c| !c.is_extra() && (c.is_named() || !LAYOUT_TOKENS.contains(&c.kind())))
+        .collect();
+    let has_named_child = children.iter().any(tree_sitter::Node::is_named);
 
-    if named_count == 0 {
-        let emit_text = is_identifier_kind(kind_name) || (include_literals && is_literal_kind(lang, kind_name));
+    if !has_named_child {
+        let leaf_literal = is_literal_kind(kind_name);
+        let emit_text = is_identifier_kind(kind_name) || (include_literals && leaf_literal);
         if emit_text && let Ok(text) = node.utf8_text(source) {
             hasher.update(&(text.len() as u32).to_le_bytes());
             hasher.update(text.as_bytes());
-        } else {
-            hasher.update(&0u32.to_le_bytes());
+            return;
         }
-        return;
+        if leaf_literal {
+            hasher.update(&0u32.to_le_bytes());
+            return;
+        }
     }
-    hasher.update(&named_count.to_le_bytes());
-    for i in 0..nc {
-        if let Some(child) = node.named_child(i)
-            && !child.is_extra()
-        {
-            walk_structural(child, source, include_literals, lang, hasher);
+    hasher.update(&(children.len() as u32).to_le_bytes());
+    for child in children {
+        if child.is_named() {
+            walk_structural(child, source, include_literals, hasher);
+        } else {
+            let token = child.kind();
+            hasher.update(&[1]);
+            hasher.update(&(token.len() as u32).to_le_bytes());
+            hasher.update(token.as_bytes());
         }
     }
 }
@@ -217,46 +223,29 @@ fn is_identifier_kind(kind: &str) -> bool {
     )
 }
 
-fn is_literal_kind(lang: LangId, kind: &str) -> bool {
-    if matches!(
-        kind,
-        "string"
-            | "string_fragment"
-            | "string_content"
-            | "template_string"
-            | "template_substitution"
-            | "number"
-            | "integer"
-            | "float"
-            | "true"
-            | "false"
-            | "null"
-            | "none"
-    ) {
-        return true;
-    }
-    match lang {
-        "rust" => matches!(
+/// Whether a leaf of this kind holds a literal's contents. Grammars name theirs `*_literal`
+/// (`integer_literal`, `decimal_integer_literal`, `number_literal`, `rune_literal`), so the suffix
+/// covers every language; the list holds the names that do not follow it.
+fn is_literal_kind(kind: &str) -> bool {
+    kind.ends_with("literal")
+        || matches!(
             kind,
-            "char_literal"
-                | "string_literal"
-                | "byte_string_literal"
-                | "raw_string_literal"
-                | "integer_literal"
-                | "float_literal"
-                | "boolean_literal"
-        ),
-        "go" => matches!(
-            kind,
-            "interpreted_string_literal"
-                | "raw_string_literal"
-                | "rune_literal"
-                | "int_literal"
-                | "float_literal"
-                | "imaginary_literal"
-        ),
-        _ => false,
-    }
+            "string"
+                | "string_fragment"
+                | "string_content"
+                | "interpreted_string_literal_content"
+                | "raw_string_literal_content"
+                | "escape_sequence"
+                | "template_string"
+                | "template_substitution"
+                | "number"
+                | "integer"
+                | "float"
+                | "true"
+                | "false"
+                | "null"
+                | "none"
+        )
 }
 
 #[cfg(test)]
@@ -321,5 +310,101 @@ mod tests {
             None,
             "by order alone the definition is not found"
         );
+    }
+
+    /// `(language, source, source with a comment added)`: `a + 1 < 7 && b` in each language, with
+    /// an operator of each kind and a number, so one edit of each can be told apart.
+    const SOURCES: [(LangId, &str, &str); 5] = [
+        (
+            "rust",
+            "fn g(a: i32, b: bool) -> bool { a + 1 < 7 && b }",
+            "fn g(a: i32, b: bool) -> bool { /* c */ a + 1 < 7 && b }",
+        ),
+        (
+            "go",
+            "func g(a int, b bool) bool { return a + 1 < 7 && b }",
+            "func g(a int, b bool) bool { /* c */ return a + 1 < 7 && b }",
+        ),
+        (
+            "java",
+            "class A { boolean g(int a, boolean b) { return a + 1 < 7 && b; } }",
+            "class A { boolean g(int a, boolean b) { /* c */ return a + 1 < 7 && b; } }",
+        ),
+        (
+            "c",
+            "int g(int a, int b) { return a + 1 < 7 && b; }",
+            "int g(int a, int b) { /* c */ return a + 1 < 7 && b; }",
+        ),
+        (
+            "typescript",
+            "function g(a: number, b: boolean): boolean { return a + 1 < 7 && b; }",
+            "function g(a: number, b: boolean): boolean { /* c */ return a + 1 < 7 && b; }",
+        ),
+    ];
+
+    const PYTHON: (LangId, &str, &str) = (
+        "python",
+        "def g(a, b):\n    return a + 1 < 7 and b",
+        "def g(a, b):\n    # c\n    return a + 1 < 7 and b",
+    );
+
+    fn cases() -> impl Iterator<Item = (LangId, &'static str, &'static str)> {
+        SOURCES.into_iter().chain([PYTHON])
+    }
+
+    fn whole(lang: LangId, src: &str, include_literals: bool) -> [u8; 32] {
+        structural_hash_of_symbol(lang, src.as_bytes(), (0, src.len()), include_literals).expect("hash")
+    }
+
+    #[test]
+    fn an_operator_edit_moves_the_structural_hash_in_every_language() {
+        for (lang, src, _) in cases() {
+            let (and, or) = if lang == "python" { ("and", "or") } else { ("&&", "||") };
+            let edits = [("+", "-"), ("<", "<="), (and, or)];
+            for (from, to) in edits {
+                let edited = src.replacen(from, to, 1);
+                assert_ne!(edited, src, "{lang}: `{from}` is not in the fixture");
+                for include_literals in [true, false] {
+                    assert_ne!(
+                        whole(lang, src, include_literals),
+                        whole(lang, &edited, include_literals),
+                        "{lang}: `{from}` to `{to}` did not move the hash (literals {include_literals})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_literal_edit_moves_only_the_hash_that_includes_literals() {
+        for (lang, src, _) in cases() {
+            let edited = src.replacen('7', "8", 1);
+            assert_ne!(whole(lang, src, true), whole(lang, &edited, true), "{lang}: literal ignored");
+            assert_eq!(
+                whole(lang, src, false),
+                whole(lang, &edited, false),
+                "{lang}: literal moved the loose hash"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rename_moves_the_structural_hash_in_every_language() {
+        for (lang, src, _) in cases() {
+            let renamed = src.replacen("g(", "h(", 1);
+            assert_ne!(whole(lang, src, true), whole(lang, &renamed, true), "{lang}: rename ignored");
+        }
+    }
+
+    #[test]
+    fn whitespace_and_comment_edits_leave_the_structural_hash_alone() {
+        for (lang, src, commented) in cases() {
+            let spaced = src.replace(' ', "  ");
+            for include_literals in [true, false] {
+                let hash = whole(lang, src, include_literals);
+                assert_eq!(hash, whole(lang, &spaced, include_literals), "{lang}: whitespace moved the hash");
+                assert_eq!(hash, whole(lang, commented, include_literals), "{lang}: a comment moved the hash");
+            }
+        }
     }
 }
