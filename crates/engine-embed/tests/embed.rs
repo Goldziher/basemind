@@ -4,14 +4,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use basemind_engine::config::Config;
-use basemind_engine::config::engine::EngineConfig;
-use basemind_engine::data_root::DataRoot;
-use basemind_engine::engine::types::code::CodeOutlineParams;
-use basemind_engine::engine::types::refs::CodeRefsParams;
-use basemind_engine::engine::workspace::{ConfigSource, WorkspaceSpec};
-use basemind_engine::engine::{Engine, Workspace};
-use basemind_engine::path::RelPath;
+use basemind_engine::api::types::code::CodeOutlineParams;
+use basemind_engine::api::types::refs::CodeRefsParams;
+use basemind_engine::api::{
+    Config, ConfigSource, DataRoot, Engine, EngineConfig, RelPath, Workspace, WorkspaceSpec,
+};
 
 const FIXTURE: &str = "pub fn helper() {}\n\npub fn driver() {\n    helper();\n}\n";
 

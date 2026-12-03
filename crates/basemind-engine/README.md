@@ -32,6 +32,12 @@ The crate never depends on `rmcp`, `clap` or `hyper`.
 - `engine`: `Workspace`, the caches it reads through and its operations, each failing with an
   `EngineError`.
 
+## The supported surface
+
+`basemind_engine::api` is what an embedder may depend on; every other top-level module is an internal,
+hidden from the documentation unless the `unstable-internals` feature is on. The guide is
+[`docs/embedding.md`](../../docs/embedding.md); `crates/engine-embed` is the recipe as a program.
+
 ## One call over the operations
 
 `engine::api` holds `Request`, `Response` and `Workspace::call`: a request names an operation (the
