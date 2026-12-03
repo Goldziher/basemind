@@ -516,19 +516,22 @@ mod tests {
 
     #[test]
     fn the_tessdata_directory_comes_from_the_variable_over_the_user_settings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (from_settings, from_env) = (tmp.path().join("from_settings"), tmp.path().join("from_env"));
+        let env_value = from_env.to_str().expect("utf-8 path");
         let mut settings = UserSettings::default();
-        settings.ocr.tessdata_dir = Some(PathBuf::from("/from/settings"));
+        settings.ocr.tessdata_dir = Some(from_settings.clone());
         let dir = |vars: &[(&str, &str)], settings: &UserSettings| config_with(vars, settings).ocr.tessdata_dir;
         assert_eq!(dir(&[], &UserSettings::default()), None, "xberg resolves and downloads");
-        assert_eq!(dir(&[], &settings), Some(PathBuf::from("/from/settings")));
+        assert_eq!(dir(&[], &settings), Some(from_settings.clone()));
         assert_eq!(
-            dir(&[(TESSDATA_DIR_ENV, "/from/env")], &settings),
-            Some(PathBuf::from("/from/env")),
+            dir(&[(TESSDATA_DIR_ENV, env_value)], &settings),
+            Some(from_env),
             "the variable wins over the file"
         );
         assert_eq!(
             dir(&[(TESSDATA_DIR_ENV, " ")], &settings),
-            Some(PathBuf::from("/from/settings")),
+            Some(from_settings),
             "a blank variable counts as unset"
         );
     }

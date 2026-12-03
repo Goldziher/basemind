@@ -58,6 +58,22 @@ impl Tessdata {
     }
 }
 
+/// `digest` marked when this build OCRs but the configured tessdata directory lacks a trained-data
+/// file. A document extracted then carries no OCR text, and installing the file leaves its content
+/// hash unchanged, so the mark makes the digest differ and the document is extracted again.
+pub(crate) fn mark_digest(digest: String) -> String {
+    let dir = crate::config::engine::with(|config| config.ocr.tessdata_dir.clone());
+    mark_digest_for(digest, super::doc_tiers::ocr_compiled(), dir.as_deref())
+}
+
+fn mark_digest_for(digest: String, ocr_compiled: bool, dir: Option<&Path>) -> String {
+    if ocr_compiled && matches!(Tessdata::resolve(dir), Tessdata::Missing(_)) {
+        format!("{digest}/tessdata-missing")
+    } else {
+        digest
+    }
+}
+
 /// The first `<language>.traineddata` under `dir` that is not a file.
 fn missing_file(dir: &Path, languages: &[String]) -> Option<PathBuf> {
     languages

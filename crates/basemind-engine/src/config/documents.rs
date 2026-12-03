@@ -765,12 +765,6 @@ pub struct OcrConfig {
     /// non-default value).
     #[serde(default = "OcrConfig::default_languages")]
     pub languages: Vec<String>,
-    /// Accepted so a repository that sets it still loads, then dropped with a notice: the operator
-    /// alone chooses the tessdata directory (`BASEMIND_TESSDATA_DIR`, or `[ocr] tessdata_dir` in the
-    /// user settings), because native Tesseract code loads the files in it.
-    #[serde(default, skip_serializing)]
-    #[schemars(skip)]
-    pub tessdata_dir: Option<std::path::PathBuf>,
 }
 
 impl OcrConfig {
@@ -785,7 +779,6 @@ impl Default for OcrConfig {
             enabled: false,
             backend: OcrBackend::default(),
             languages: Self::default_languages(),
-            tessdata_dir: None,
         }
     }
 }
