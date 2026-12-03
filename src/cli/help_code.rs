@@ -259,6 +259,21 @@ Example:
 
 Next: `basemind code explain <path>:<line>` on one item of the pack.";
 
+/// `basemind code path`.
+pub const CODE_PATH: &str = "\
+When to use: you need to know how one function reaches another, or why it does not.
+
+Returns: up to `--routes` (default 3) shortest call routes, each step with the grade of the edge
+into it (`same_file` or `imported`; only proven edges are followed). When there is none, the
+unfollowed calls where the chain dies, those that would link the two sides first, each a
+`name_only` binding, `dynamic_dispatch` on an unbound receiver or an `external` symbol; a bound
+the search hit is named in `truncated_reason`.
+
+Example:
+  basemind code path main::run store::open --max-depth 8
+
+Next: `basemind code refs <name>` on a boundary call to see its call sites.";
+
 /// `basemind code deadcode`.
 pub const CODE_DEADCODE: &str = "\
 When to use: looking for files, definitions or imports nothing uses, before deleting them.

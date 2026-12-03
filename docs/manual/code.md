@@ -198,6 +198,18 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   pack comes back as `unchanged` with no items. While the index is not settled the answer carries
   the lifecycle `notice` and no `etag`. CLI only, and it needs a build with the `code-search`
   feature. A symbol seed and a recall score under `admin eval` are not part of this first command.
+- `basemind code path <from> <to>` finds how one definition reaches another. Both are a symbol name
+  (`name`, `Type::name`) or `path:line`. It searches the call graph from both ends, one hop at a
+  time, following only edges the index proves (`same_file` or `imported`), and lists up to
+  `--routes` (default 3, at most 10) shortest routes of at most `--max-depth` calls (default 6, at
+  most 12); each step carries the grade of the call into it. When no route exists, `unreachable`
+  says why: `boundary` lists the calls the search did not follow, those that link the two sides
+  first (a `name_only` binding, a `dynamic_dispatch` call on a receiver the resolver did not bind,
+  or an `external` symbol outside the index); `closed` means every reached definition's calls were
+  followed and none leads across; `search_bound` means the search stopped first. `truncated_reason`
+  is `depth`, `scan_cap` (300 definitions read) or `limit` (a definition has more call sites than
+  were read), and then a missing route is not proven. A language without resolution facts has no
+  proven edges, so its routes come back as boundaries.
 - `basemind code deadcode` reports files no entry point reaches through the import graph,
   definitions whose name nothing else in the indexed code spells, and imports that resolve to
   nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus a coverage

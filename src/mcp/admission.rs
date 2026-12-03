@@ -29,6 +29,7 @@ const MEDIUM_CALLS: &[&str] = &[
     "code_tests",
     "code_untested",
     "code_contracts",
+    "code_path",
     "overview",
 ];
 

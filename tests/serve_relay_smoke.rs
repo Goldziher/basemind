@@ -215,6 +215,7 @@ const CLI_ONLY: [(&str, &str); 99] = [
     ("code_tests", r#"{"path":"a.rs"}"#),
     ("code_untested", "{}"),
     ("code_contracts", "{}"),
+    ("code_path", r#"{"from":"a","to":"b"}"#),
 ];
 
 /// A relay session is an agent's unless its hello says it is a CLI command's. An agent session (a

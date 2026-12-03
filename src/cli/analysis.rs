@@ -25,6 +25,8 @@ mod explain;
 mod impact;
 #[path = "analysis_reach.rs"]
 mod reach;
+#[path = "analysis_path.rs"]
+mod path;
 
 #[derive(Subcommand, Debug)]
 pub enum AnalysisCmd {
@@ -68,6 +70,10 @@ pub enum AnalysisCmd {
     /// linked by contract id; `--check` lists the orphans (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_CONTRACTS)]
     Contracts(contracts::ContractsArgs),
+    /// The shortest call routes from one definition to another over proven edges, each edge graded;
+    /// when there is none, the unfollowed calls where the chain dies (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_PATH)]
+    Path(path::PathArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -83,6 +89,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
         AnalysisCmd::Context(args) => ("code_context", context::call(tools, args).await),
+        AnalysisCmd::Path(args) => ("code_path", path::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
         AnalysisCmd::SafeDelete(args) => (change::SAFE_DELETE, change::safe_delete(tools, args).await),
         AnalysisCmd::RenamePlan(args) => (change::RENAME_PLAN, change::rename_plan(tools, args).await),
@@ -117,6 +124,7 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
         | AnalysisCmd::RenamePlan(_)
         | AnalysisCmd::Tests(_)
         | AnalysisCmd::Untested(_)
-        | AnalysisCmd::Contracts(_) => None,
+        | AnalysisCmd::Contracts(_)
+        | AnalysisCmd::Path(_) => None,
     }
 }
