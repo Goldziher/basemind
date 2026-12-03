@@ -16,7 +16,7 @@ use crate::engine::files::{IndexedFiles, indexed_file, not_indexed_in};
 use crate::engine::freshness::load_fresh;
 use crate::engine::types::refs::{DefinitionLocation, GotoDefinitionParams, GotoDefinitionResponse};
 use crate::engine::workspace::Workspace;
-use crate::intel::model::ResolvedEdge;
+use crate::intel::model::{DegradedReason, ResolveEngine, ResolvedEdge};
 use crate::path::RelPath;
 
 /// Body of `code_refs` relation `definition`. Resolves the reference at `path`:`line`:`column` to
@@ -80,8 +80,10 @@ pub(crate) fn run_goto_definition(
     };
 
     let (line, column) = offset_to_line_col(&source, pos);
+    let degraded = refs.as_ref().and_then(|r| degraded_note(r.engine, r.degraded_reason));
     let resolution_note = match &definition {
         _ if refused => Some(SNAPSHOT_REFUSED.to_string()),
+        _ if degraded.is_some() => degraded,
         Some(_) => None,
         None if !resolution_ran => resolution_gap(Some(&entry.language), pass_complete),
         None => None,
@@ -114,6 +116,18 @@ pub(crate) fn resolution_gap(language: Option<&str>, pass_complete: bool) -> Opt
         Some(language) => Some(format!("unsupported for {language}")),
         None => Some("unsupported for this language".to_string()),
     }
+}
+
+/// `resolution_note` for a file whose precise engine gave up: which engine answered instead and
+/// why. `None` for a file the preferred engine resolved.
+pub(crate) fn degraded_note(engine: Option<ResolveEngine>, reason: Option<DegradedReason>) -> Option<String> {
+    let reason = reason?;
+    let engine = engine.unwrap_or(ResolveEngine::None);
+    Some(format!(
+        "resolution degraded for this file: {} (engine: {})",
+        reason.as_str(),
+        engine.as_str()
+    ))
 }
 
 /// `resolution_note` for a file of a supported language that produced no resolution facts.

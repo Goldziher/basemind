@@ -37,7 +37,64 @@ pub use crate::extract::SCHEMA_VER;
 /// - 4: the blob is stamped with the `precise` switch and the JS/TS dialect it was computed under,
 ///   and a file that yields no facts is recorded as an empty blob instead of no blob.
 /// - 5: a Python module-level assignment (`NAME = ...`) is recorded as an export.
-pub const RESOLVE_EPOCH: u16 = 5;
+/// - 6: the blob records the [`ResolveEngine`] that produced it and, when a precise engine gave
+///   up on the file, the [`DegradedReason`].
+pub const RESOLVE_EPOCH: u16 = 6;
+
+/// The engine that produced a file's resolution facts.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveEngine {
+    /// oxc scopes joined to imports and exports (JavaScript and TypeScript).
+    Oxc,
+    /// Stack graphs (Python and Java).
+    Stackgraph,
+    /// tree-sitter `locals` scope binding.
+    Locals,
+    /// No engine produced facts for the file.
+    None,
+}
+
+/// Why a file did not get the facts of its preferred engine.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DegradedReason {
+    /// The per-file wall-clock budget ran out.
+    Timeout,
+    /// A node, step, path or size cap was reached.
+    NodeCap,
+    /// The source is not valid UTF-8.
+    NonUtf8,
+    /// The engine failed on the file.
+    Error,
+    /// The engine has no ruleset, grammar or recognised file type for the file.
+    Unsupported,
+}
+
+impl DegradedReason {
+    /// The snake_case name used in answers and logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::NodeCap => "node_cap",
+            Self::NonUtf8 => "non_utf8",
+            Self::Error => "error",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+impl ResolveEngine {
+    /// The snake_case name used in answers and logs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Oxc => "oxc",
+            Self::Stackgraph => "stackgraph",
+            Self::Locals => "locals",
+            Self::None => "none",
+        }
+    }
+}
 
 /// A resolved intra-file reference edge: a use identifier binds to a definition in the SAME file.
 /// Both endpoints are byte spans into the file. Cross-file edges are never stored here (see the
@@ -151,6 +208,12 @@ pub struct FileResolvedRefs {
     /// parsing); empty for every other language. Part of the cache key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dialect: String,
+    /// The engine that produced these facts; absent on blobs written before epoch 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<ResolveEngine>,
+    /// Why the preferred engine did not produce these facts; absent when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<DegradedReason>,
     /// Intra-file resolved reference edges (use span → in-file definition span).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intra: Vec<ResolvedEdge>,
@@ -174,6 +237,8 @@ impl FileResolvedRefs {
             language: language.into(),
             precise: false,
             dialect: String::new(),
+            engine: None,
+            degraded_reason: None,
             intra: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
