@@ -283,7 +283,7 @@ basemind statusline
 | `doctor` | Check root, config, index, grammars, pre-commit hook and daemon; exits 1 when a check fails. |
 | `completions <shell>` | Print a shell completion script to stdout. |
 | `man` | Print the man page (roff) to stdout. |
-| `manual [topic]` | Print the offline manual: an index, or one topic (`code`, `resolution`, `git`, `documents`, `memory`, `agents`, `indexing`, `paging`, `setup`, `exit-codes`, `environment`, `tracing`, `observability`, `troubleshooting`). Needs no index. |
+| `manual [topic]` | Print the offline manual: an index, or one topic (`code`, `resolution`, `git`, `documents`, `memory`, `agents`, `indexing`, `paging`, `setup`, `exit-codes`, `environment`, `deploy`, `tracing`, `observability`, `troubleshooting`). Needs no index. |
 | `init [--yes --with --without --rules-target --settings-target --config-dir --no-rules --no-usage-rules --no-setup-notes --print]` | Re-runnable onboarding: write `basemind.toml`, select capabilities, inject usage rules into a gitignored local rules file by default, optionally auto-approve basemind's tools in Claude Code settings. See [Get started](/start/installation/#get-started). |
 | `lang list\|install\|clean` | Manage downloaded tree-sitter grammars. `install` also fetches every grammar marked `preload = true` under `[languages.<name>]`. |
 | `hook install [--force]` | Add a git pre-commit hook that runs `basemind scan --staged`. Honours `core.hooksPath`, works in linked worktrees, never blocks a commit, and refuses to replace a hook basemind did not write unless `--force` (the old one is kept as `pre-commit.bak`, or `pre-commit.bak.1`, `.bak.2`, … when earlier backups exist). |

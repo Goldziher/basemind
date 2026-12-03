@@ -209,7 +209,7 @@ sit at the top level. Add `--json` to a query for the response the MCP tool retu
 
 - `basemind <command> --help`: a command's flags.
 - `basemind manual`: the offline manual (code, resolution, git, documents, memory, agents, indexing,
-  paging, setup, exit codes, environment, troubleshooting). It needs no index.
+  paging, setup, exit codes, environment, deploy, troubleshooting). It needs no index.
 - The [CLI reference](https://basemind.ai/reference/cli/).
 
 ## How it works
