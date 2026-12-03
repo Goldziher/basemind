@@ -29,6 +29,8 @@ pub struct EngineConfig {
     pub trust: TrustPolicy,
     /// Where tree-sitter grammars may come from.
     pub grammars: GrammarPolicy,
+    /// Where the embedding and reranker models are cached.
+    pub models: ModelPolicy,
     /// How long one parse may run before it is abandoned (`BASEMIND_PARSE_TIMEOUT_MS`).
     pub parse_timeout: Duration,
     /// What the machine-wide cache sweeps keep.
@@ -62,6 +64,7 @@ impl Default for EngineConfig {
             data_root: DataRoot::platform_default(),
             trust: TrustPolicy::default(),
             grammars: GrammarPolicy::default(),
+            models: ModelPolicy::default(),
             parse_timeout: crate::lang::DEFAULT_PARSE_TIMEOUT,
             gc: GcPolicy::default(),
             min_free_bytes: crate::disk_space::headroom_bytes(None),
@@ -229,6 +232,21 @@ pub struct GrammarPolicy {
     /// Base directory of the downloaded grammar cache (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`).
     /// `None` keeps it under the data home, at [`DataRoot::grammars_dir`].
     pub cache_dir: Option<PathBuf>,
+}
+
+/// Where the embedding and reranker models are cached. Process-wide, like [`GrammarPolicy`]: the
+/// model cache is shared by every engine in the process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelPolicy {
+    /// Base directory of the Hugging Face model cache (`BASEMIND_MODEL_CACHE_DIR`). `None` keeps
+    /// the Hugging Face client's own location (`HF_HUB_CACHE`, `HF_HOME`, the platform cache).
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// The configured model cache directory, if any.
+pub fn model_cache_dir() -> Option<PathBuf> {
+    with(|config| config.models.cache_dir.clone())
 }
 
 /// Operator grants. A repository's own `basemind.toml` can ask for each of these but never grant

@@ -547,6 +547,7 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
         },
         top_k: Some(candidates),
         acceleration: settings.acceleration.clone(),
+        cache_dir: crate::config::engine::model_cache_dir(),
         ..Default::default()
     };
     match crate::embeddings::rerank(query.to_string(), documents, &config, &settings.preset) {

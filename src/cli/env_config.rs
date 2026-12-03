@@ -39,6 +39,8 @@ pub const OFFLINE_ENV: &str = "BASEMIND_OFFLINE";
 pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
 /// The language pack's own override of its grammar cache base, honoured as before.
 pub const GRAMMAR_CACHE_DIR_ENV: &str = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR";
+/// Base directory of the embedding and reranker model cache.
+pub const MODEL_CACHE_DIR_ENV: &str = "BASEMIND_MODEL_CACHE_DIR";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
 pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
@@ -113,6 +115,9 @@ pub fn engine_config_from(
     config.grammars.offline = flag(&lookup, GRAMMAR_OFFLINE_ENV)?.unwrap_or(false) || offline_all;
     // Blank counts as unset, as the language pack reads it. ~keep
     config.grammars.cache_dir = lookup(GRAMMAR_CACHE_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(absolute);
+    config.models.cache_dir = lookup(MODEL_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
     config.gc.budget = cache_budget_with(text(&lookup, CACHE_BUDGET_ENV).as_deref(), settings.cache.budget_mb);
@@ -518,6 +523,22 @@ mod tests {
         assert_eq!(
             config_of(&[(GRAMMAR_CACHE_DIR_ENV, "grammars")]).grammars.cache_dir,
             Some(cwd.join("grammars"))
+        );
+    }
+
+    #[test]
+    fn the_model_cache_variable_moves_the_model_cache() {
+        assert_eq!(config_of(&[]).models.cache_dir, None, "the Hugging Face default");
+        assert_eq!(config_of(&[(MODEL_CACHE_DIR_ENV, " ")]).models.cache_dir, None);
+        let cwd = std::env::current_dir().expect("cwd");
+        assert_eq!(
+            config_of(&[(MODEL_CACHE_DIR_ENV, "models")]).models.cache_dir,
+            Some(cwd.join("models"))
+        );
+        let absolute = cwd.join("srv").join("models");
+        assert_eq!(
+            config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))]).models.cache_dir,
+            Some(absolute)
         );
     }
 
