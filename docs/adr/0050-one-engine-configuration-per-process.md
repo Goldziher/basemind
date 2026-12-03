@@ -61,6 +61,12 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    abandoned extraction thread outlives any handle that could own its count. With one
    configuration per process a field on the engine would be the same value threaded through
    every rayon worker.
+
+   These statics are the process default. What an embedder that owns the memory budget may replace
+   is where the footprint gate reads its numbers: `EngineBuilder::memory_probe` takes a
+   `MemoryProbe` (a usage and a limit, no tokio or rayon type), and `memory_probe::footprint_gate`
+   builds a gate over it. The default probe is `sysres`, so the process default is unchanged.
+   Per-store runtimes stay owned by their store, as before.
 7. **Retrieval builds its runtimes in one module** (`lance::runtime`, ADR-0023 rule 3): document
    extraction's multi-thread runtime, and one current-thread runtime per vector store that the
    store shuts down when dropped. They never share a blocking pool: an extraction past its

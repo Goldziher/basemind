@@ -1,12 +1,14 @@
 //! The process's engine handle: it installs the [`EngineConfig`] every layer below reads in place
 //! of the environment (ADR-0050).
 
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::data_root::DataRoot;
 use crate::engine::EngineError;
 use crate::engine::builder::{EngineBuilder, isolated_conflict, lock_live};
+use crate::memory_probe::MemoryProbe;
 
 /// The configuration the first engine of this process installed. The blob store, the parser pool,
 /// the daemon registry and the resource ceilings are process-wide, so every later engine shares it.
@@ -17,9 +19,19 @@ static BUILT: Mutex<Option<Arc<EngineConfig>>> = Mutex::new(None);
 /// A process has one configuration. The first `Engine::new` installs it; a later one with the same
 /// configuration is another handle on it, and one with any other configuration is refused, so the
 /// [`Engine::config`] of every handle is the configuration the library uses.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Engine {
     config: Arc<EngineConfig>,
+    memory_probe: Option<Arc<dyn MemoryProbe>>,
+}
+
+impl fmt::Debug for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Engine")
+            .field("config", &self.config)
+            .field("memory_probe", &self.memory_probe.is_some())
+            .finish()
+    }
 }
 
 impl Engine {
@@ -44,6 +56,7 @@ impl Engine {
             }
             return Ok(Self {
                 config: Arc::clone(first),
+                memory_probe: None,
             });
         }
         let installed = engine_config::current();
@@ -52,7 +65,10 @@ impl Engine {
         }
         let config = engine_config::install(config);
         *built = Some(Arc::clone(&config));
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            memory_probe: None,
+        })
     }
 
     /// A builder for a self-contained engine that installs nothing process-wide.
@@ -61,8 +77,14 @@ impl Engine {
     }
 
     /// An engine over `config` that did not install it as the process default.
-    pub(super) fn isolated(config: Arc<EngineConfig>) -> Self {
-        Self { config }
+    pub(super) fn isolated(config: Arc<EngineConfig>, memory_probe: Option<Arc<dyn MemoryProbe>>) -> Self {
+        Self { config, memory_probe }
+    }
+
+    /// The host's memory probe, when it supplied one through [`EngineBuilder::memory_probe`]; the
+    /// footprint gate reads [`crate::sysres`] otherwise.
+    pub fn memory_probe(&self) -> Option<&Arc<dyn MemoryProbe>> {
+        self.memory_probe.as_ref()
     }
 
     /// The installed process default, when `Engine::new` has run in this process.

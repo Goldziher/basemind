@@ -48,6 +48,9 @@ pub mod lance;
 pub mod lang;
 pub mod lang_grammars;
 pub mod lang_rules;
+pub mod memory_probe;
+#[cfg(test)]
+mod memory_probe_tests;
 pub mod once_map;
 pub mod path;
 pub mod path_filter;
