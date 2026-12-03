@@ -16,6 +16,7 @@ use crate::engine::types::tests_reach::{TestHit, TestsResponse, UntestedParams, 
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
 use crate::path::RelPath;
+use crate::upgrade_plan::shell_quote;
 
 use super::graph_report::notes;
 use super::impact_order::bucket_of;
@@ -59,18 +60,21 @@ fn run_hint(path: &RelPath, js: JsRunner) -> Option<(&'static str, String)> {
     let text = path.as_str().filter(|text| !text.contains(char::is_whitespace))?;
     let (dir, name) = text.rsplit_once('/').unwrap_or(("", text));
     let (stem, extension) = name.rsplit_once('.')?;
+    let arg = shell_quote(text);
     match extension {
-        "rs" if dir == "tests" || dir.ends_with("/tests") => Some(("cargo", format!("cargo test --test {stem}"))),
+        "rs" if dir == "tests" || dir.ends_with("/tests") => {
+            Some(("cargo", format!("cargo test --test {}", shell_quote(stem))))
+        }
         "rs" => Some(("cargo", "cargo test".to_string())),
-        "py" => Some(("pytest", format!("pytest {text}"))),
+        "py" => Some(("pytest", format!("pytest {arg}"))),
         "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts" => Some(match js {
-            JsRunner::Vitest => ("vitest", format!("npx vitest run {text}")),
-            JsRunner::Jest => ("jest", format!("npx jest {text}")),
+            JsRunner::Vitest => ("vitest", format!("npx vitest run {arg}")),
+            JsRunner::Jest => ("jest", format!("npx jest {arg}")),
             JsRunner::Npm => ("npm", "npm test".to_string()),
         }),
         "go" if dir.is_empty() => Some(("go", "go test .".to_string())),
-        "go" => Some(("go", format!("go test ./{dir}"))),
-        "rb" => Some(("rspec", format!("bundle exec rspec {text}"))),
+        "go" => Some(("go", format!("go test {}", shell_quote(&format!("./{dir}"))))),
+        "rb" => Some(("rspec", format!("bundle exec rspec {arg}"))),
         _ => None,
     }
 }
@@ -139,8 +143,8 @@ fn tests_of(impact: ImpactResponse, js: JsRunner) -> TestsResponse {
         test_files: tests.len(),
         tests,
         run,
-        truncated: impact.truncated,
-        truncated_reason: impact.truncated_reason,
+        truncated: impact.truncated || impact.callers_truncated_reason.is_some(),
+        truncated_reason: impact.truncated_reason.or(impact.callers_truncated_reason),
         coverage: impact.coverage,
         notes: impact.notes,
         notice: impact.notice,

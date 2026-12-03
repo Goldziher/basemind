@@ -100,6 +100,10 @@ fn a_run_hint_names_the_framework_and_a_command_per_language() {
     );
     assert_eq!(hint("tests/fixtures/data.txt", JsRunner::Npm), None);
     assert_eq!(hint("tests/has space.py", JsRunner::Npm), None);
+    assert_eq!(
+        hint("tests/test_user's.py", JsRunner::Npm),
+        Some(("pytest", r"pytest 'tests/test_user'\''s.py'".to_string()))
+    );
 }
 
 #[test]
@@ -185,6 +189,16 @@ fn only_test_files_past_the_target_are_listed_with_distinct_run_commands() {
     assert_eq!(response.targets, [RelPath::from("src/lib.rs")]);
     assert_eq!((response.truncated, response.truncated_reason), (true, Some("depth")));
     assert_eq!(response.notes, ["a note"]);
+}
+
+#[test]
+fn a_stopped_caller_walk_makes_the_test_list_truncated() {
+    let mut answer = impact(Vec::new(), Vec::new(), Vec::new());
+    answer.truncated = false;
+    answer.truncated_reason = None;
+    answer.callers_truncated_reason = Some("scan_cap");
+    let response = tests_of(answer, JsRunner::Npm);
+    assert_eq!((response.truncated, response.truncated_reason), (true, Some("scan_cap")));
 }
 
 #[test]
