@@ -60,6 +60,7 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
     };
     let result = result.map_err(|e| match e {
         crate::git::GitError::OutsideRepo(path) => crate::engine::files::outside_repository("git_diff", &path),
+        error @ crate::git::GitError::NoWorkTree { .. } => EngineError::Git(error),
         other => EngineError::internal(format!("`git_diff`: {other}")),
     })?;
     let Some(diff) = result else {

@@ -46,6 +46,16 @@ repository.
   then inconclusive. Answers taken while the clone is shallow are not cached, so the call after a
   `git fetch --unshallow` answers from the full history.
 
+## Bare repositories
+
+A bare clone (`git clone --bare`, `--mirror`) or a bare repository handed to the library works for
+history, blame, tree listing and revision diffs: they need only the object database. The workspace
+root guard accepts a bare repository root. The operations that need a work tree (`git_diff` with no
+`to`, the dirty-file status, `changed` scopes built on it) answer unavailable, naming the bare
+repository as the reason, and never read outside the repository directory. Library users open one with
+`Repo::open_bare(path)`, or wrap a `gix::ThreadSafeRepository` they opened with `Repo::from_gix`.
+Scanning a bare repository's tree at a revision is a separate step.
+
 ## CLI shorthands and CLI-only commands
 
 `basemind git status`, `basemind git recent`, `basemind git touching <path>`,

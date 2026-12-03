@@ -367,7 +367,10 @@ fn run_status(ws: &Workspace, within: Option<RelPath>) -> Result<WorkingTreeStat
         Some(_) => repo.status_per_file(),
         None => repo.status_porcelain(),
     }
-    .map_err(|e| EngineError::internal(format!("git status: {e}")))?;
+    .map_err(|e| match e {
+        crate::git::GitError::NoWorkTree { .. } => EngineError::Git(e),
+        other => EngineError::internal(format!("git status: {other}")),
+    })?;
     let mut omitted = 0;
     let mut any = false;
     let mut bucket = |mut paths: Vec<RelPath>| {
