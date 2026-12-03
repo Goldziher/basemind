@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::data_root::DataRoot;
 use crate::engine::EngineError;
-use crate::engine::builder::EngineBuilder;
+use crate::engine::builder::{EngineBuilder, isolated_conflict, lock_live};
 
 /// The configuration the first engine of this process installed. The blob store, the parser pool,
 /// the daemon registry and the resource ceilings are process-wide, so every later engine shares it.
@@ -30,8 +30,13 @@ impl Engine {
     /// # Errors
     ///
     /// [`EngineError::Unavailable`] when this process already built an engine with another
-    /// configuration, or when its data home differs from the one already installed.
+    /// configuration, when its data home differs from the one already installed, or when a live
+    /// [`Engine::builder`] engine uses the same data home with another configuration.
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
+        let live = lock_live();
+        if let Some(other) = isolated_conflict(&live, &config) {
+            return Err(EngineError::unavailable(refusal(&other, &config)));
+        }
         let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(first) = built.as_ref() {
             if !same_config(first, &config) {

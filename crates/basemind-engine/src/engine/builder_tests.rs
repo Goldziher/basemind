@@ -38,3 +38,27 @@ fn a_dropped_engine_releases_its_home() {
     granted.trust.allow_follow_symlinks = !granted.trust.allow_follow_symlinks;
     Engine::builder().config(granted).build().expect("the home is free again");
 }
+
+#[test]
+fn engine_new_is_refused_against_a_live_isolated_engine_with_another_trust_policy() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let first = Engine::builder().config(config_at(&home)).build().expect("first engine");
+    let mut granted = config_at(&home);
+    granted.trust.allow_follow_symlinks = !granted.trust.allow_follow_symlinks;
+    let refused = Engine::new(granted);
+    assert!(matches!(refused, Err(EngineError::Unavailable(_))), "{refused:?}");
+    assert_eq!(first.data_root().path(), home.path());
+}
+
+#[test]
+fn two_spellings_of_a_home_not_created_yet_must_agree() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir(tmp.path().join("spare")).expect("spare");
+    let plain = EngineConfig::new(DataRoot::new(tmp.path().join("home")));
+    let mut dotted = EngineConfig::new(DataRoot::new(tmp.path().join("spare").join("..").join("home")));
+    dotted.trust.allow_follow_symlinks = !dotted.trust.allow_follow_symlinks;
+    let first = Engine::builder().config(plain).build().expect("first engine");
+    let refused = Engine::builder().config(dotted).build();
+    assert!(matches!(refused, Err(EngineError::Unavailable(_))), "{refused:?}");
+    drop(first);
+}

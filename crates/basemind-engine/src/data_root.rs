@@ -16,6 +16,39 @@ use crate::store_layout::{
 
 const GRAMMARS_DIR: &str = "grammars";
 
+/// `path` made absolute with its existing part canonicalised and its missing suffix normalised
+/// lexically: a directory that does not exist cannot be a symlink, so `..` in it only names its
+/// parent. Two spellings of a home that is not created yet resolve alike.
+fn resolve(path: &Path) -> PathBuf {
+    use std::path::Component;
+
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut base = PathBuf::new();
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => base.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if missing.pop().is_none() {
+                    base.pop();
+                }
+            }
+            Component::Normal(name) => {
+                if missing.is_empty()
+                    && let Ok(existing) = base.join(name).canonicalize()
+                {
+                    base = existing;
+                } else {
+                    missing.push(name.to_os_string());
+                }
+            }
+        }
+    }
+    base.extend(missing);
+    base
+}
+
 /// Root of basemind's global on-disk state, shared by every workspace on the machine. Everything
 /// rebuildable sits under [`DataRoot::cache_dir`]: a global `blobs/` (content-addressed) plus
 /// per-workspace state under `workspaces/<workspace_key>/`.
@@ -48,16 +81,10 @@ impl DataRoot {
         &self.0
     }
 
-    /// Whether `self` and `other` are one directory: equal paths, or paths that canonicalise to the
-    /// same one, so a symlinked spelling of a home is that home.
+    /// Whether `self` and `other` are one directory: equal paths, or paths that resolve to the same
+    /// one, so a symlinked or `..` spelling of a home is that home, whether or not it exists yet.
     pub fn same_home(&self, other: &DataRoot) -> bool {
-        if self.0 == other.0 {
-            return true;
-        }
-        match (self.0.canonicalize(), other.0.canonicalize()) {
-            (Ok(mine), Ok(theirs)) => mine == theirs,
-            _ => false,
-        }
+        self.0 == other.0 || resolve(&self.0) == resolve(&other.0)
     }
 
     /// `<data home>/grammars`: the base of the downloaded tree-sitter grammar cache, unless the
@@ -132,6 +159,19 @@ impl AsRef<Path> for DataRoot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_spellings_of_a_home_that_does_not_exist_yet_are_one_home() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(tmp.path().join("spare")).expect("spare");
+        let home = DataRoot::new(tmp.path().join("home"));
+        let dotted = DataRoot::new(tmp.path().join("spare").join("..").join("home"));
+        let other = DataRoot::new(tmp.path().join("spare").join("home"));
+
+        assert!(home.same_home(&dotted));
+        assert!(dotted.same_home(&home));
+        assert!(!home.same_home(&other));
+    }
 
     #[test]
     fn every_directory_sits_under_the_data_home() {

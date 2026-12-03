@@ -1,6 +1,6 @@
 //! `Engine::builder()`: a self-contained engine that installs nothing process-wide (ADR-0050).
 
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::engine::EngineError;
@@ -9,6 +9,23 @@ use crate::engine::handle::{Engine, refusal, same_config};
 /// The configurations of the live isolated engines. A weak reference, so a dropped engine releases
 /// its data home for another configuration.
 static ISOLATED: Mutex<Vec<Weak<EngineConfig>>> = Mutex::new(Vec::new());
+
+/// The live isolated engines' configurations, locked. Take it before the process default's lock,
+/// as [`EngineBuilder::build`] does, so two constructors never wait on each other.
+pub(super) type Live = MutexGuard<'static, Vec<Weak<EngineConfig>>>;
+
+pub(super) fn lock_live() -> Live {
+    let mut live = ISOLATED.lock().unwrap_or_else(PoisonError::into_inner);
+    live.retain(|weak| weak.strong_count() > 0);
+    live
+}
+
+/// A live isolated engine's configuration that shares `config`'s data home with other settings.
+pub(super) fn isolated_conflict(live: &Live, config: &EngineConfig) -> Option<Arc<EngineConfig>> {
+    live.iter()
+        .filter_map(Weak::upgrade)
+        .find(|other| other.data_root.same_home(&config.data_root) && !same_config(other, config))
+}
 
 /// Configures and builds an [`Engine`] that owns its configuration.
 ///
@@ -37,13 +54,14 @@ impl EngineBuilder {
     /// the same data home with a different configuration.
     pub fn build(self) -> Result<Engine, EngineError> {
         let config = self.config.unwrap_or_else(|| EngineConfig::clone(&engine_config::current()));
-        let mut live = ISOLATED.lock().unwrap_or_else(PoisonError::into_inner);
-        live.retain(|weak| weak.strong_count() > 0);
-        let siblings = live.iter().filter_map(Weak::upgrade);
+        let mut live = lock_live();
+        if let Some(other) = isolated_conflict(&live, &config) {
+            return Err(EngineError::unavailable(refusal(&other, &config)));
+        }
         let defaults = Engine::process_default()
             .into_iter()
             .chain(engine_config::is_installed().then(engine_config::current));
-        for other in siblings.chain(defaults) {
+        for other in defaults {
             if other.data_root.same_home(&config.data_root) && !same_config(&other, &config) {
                 return Err(EngineError::unavailable(refusal(&other, &config)));
             }
