@@ -14,6 +14,8 @@ use crate::store_layout::{
     workspace_key,
 };
 
+use crate::workspace_id::{GroupId, WorkspaceId};
+
 const GRAMMARS_DIR: &str = "grammars";
 
 /// Root of basemind's global on-disk state, shared by every workspace on the machine. Everything
@@ -79,6 +81,17 @@ impl DataRoot {
     /// `<data home>/cache/workspaces/<workspace_key>/`: views, the per-workspace lock and markers.
     pub fn workspace_cache_dir(&self, root: &Path) -> PathBuf {
         self.workspaces_dir().join(workspace_key(root))
+    }
+
+    /// `<data home>/cache/workspaces/<id>/` of the workspace `id`, a caller-supplied identity or the
+    /// default derived from a root ([`WorkspaceId::from_root`]).
+    pub fn workspace_cache_dir_of(&self, id: &WorkspaceId) -> PathBuf {
+        self.workspaces_dir().join(id.as_str())
+    }
+
+    /// `<data home>/cache/groups/<id>/`: the group index of the repository group `id`.
+    pub fn group_index_dir_of(&self, id: &GroupId) -> PathBuf {
+        self.cache_dir().join(GROUPS_DIR).join(id.as_str())
     }
 
     /// `<data home>/cache/repos/<group>/`: the user-authored state of the repository group `group`.

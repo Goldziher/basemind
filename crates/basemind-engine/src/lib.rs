@@ -111,6 +111,7 @@ pub mod upgrade_plan;
 pub mod version;
 pub mod watch_health;
 pub mod wire;
+pub mod workspace_id;
 pub use config::Config;
 
 /// Test-only helpers exposed from the library so integration tests can mint cursors
