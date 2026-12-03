@@ -97,7 +97,10 @@ pub fn gc() -> Span {
 pub fn op(name: &str, root: &Path) -> Span {
     let span = op_unscoped(name);
     if !span.is_disabled() {
-        span.record(FIELD_WORKSPACE, tracing::field::display(crate::store_layout::workspace_key(root)));
+        span.record(
+            FIELD_WORKSPACE,
+            tracing::field::display(crate::store_layout::workspace_key(root)),
+        );
     }
     span
 }
