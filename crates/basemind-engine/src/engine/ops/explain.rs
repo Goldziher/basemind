@@ -32,7 +32,7 @@ mod pick;
 #[path = "explain_symbol.rs"]
 mod symbol;
 
-pub(super) use symbol::{callees_of, callers_page, holding_callable};
+pub(super) use symbol::{callable_at_byte, callees_of, callers_page, holding_callable};
 
 /// Rows per list section when the caller passes no `limit`, and the most it may ask for.
 const LIMIT_DEFAULT: u32 = 20;
@@ -182,6 +182,27 @@ fn classify(ws: &Workspace, target: &str) -> Result<Target, EngineError> {
         return Err(not_indexed_in(&store, &ws.root, "code explain", &RelPath::from(path)));
     }
     Ok(Target::Name(target.to_string()))
+}
+
+/// The definition a `code path` endpoint names: a symbol name or `path:line`, as its name, file and
+/// 1-based first line. A file target is no definition.
+pub(super) fn endpoint(ws: &Workspace, target: &str) -> Result<(RelPath, String, u32), EngineError> {
+    let chosen = match classify(ws, target)? {
+        Target::File(path) => {
+            return Err(EngineError::invalid_argument(format!(
+                "`code path`: `{path}` is a file; pass a symbol name or `{path}:<line>` of a definition in it"
+            )));
+        }
+        Target::At(path, line) => pick::symbol_at(ws, path, line)?,
+        Target::Name(name) => pick::symbol_named(ws, &name)?,
+    };
+    let symbol = &chosen.loaded.l1.symbols[chosen.index];
+    Ok((chosen.path, symbol.name.clone(), symbol.start_row + 1))
+}
+
+/// The kinds of the indexed definitions named `name`.
+pub(super) fn kinds_named(ws: &Workspace, name: &str) -> Vec<crate::extract::SymbolKind> {
+    pick::kinds_named(ws, name)
 }
 
 /// `path` as it is now.

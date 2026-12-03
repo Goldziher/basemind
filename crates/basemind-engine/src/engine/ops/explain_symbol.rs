@@ -349,11 +349,25 @@ pub(in crate::engine::ops) fn holding_callable(ws: &Workspace, path: &RelPath, l
         .map(|symbol| (symbol.name.clone(), symbol.start_row + 1))
 }
 
+/// The innermost callable definition of `path` whose span holds byte `at`: its name and first line.
+pub(in crate::engine::ops) fn callable_at_byte(ws: &Workspace, path: &RelPath, at: u32) -> Option<(String, u32)> {
+    let loaded = load(ws, path).ok()?;
+    loaded
+        .l1
+        .symbols
+        .iter()
+        .filter(|symbol| callable(symbol.kind) && (symbol.start_byte..symbol.end_byte).contains(&at))
+        .min_by_key(|symbol| symbol.end_byte.saturating_sub(symbol.start_byte))
+        .map(|symbol| (symbol.name.clone(), symbol.start_row + 1))
+}
+
 /// One call a definition's body makes, as `callees_of` lists it.
 pub(in crate::engine::ops) struct Callee {
     pub(in crate::engine::ops) name: String,
     /// The file defining the callee, when the resolution facts bind the call.
     pub(in crate::engine::ops) definition: Option<RelPath>,
+    /// The byte the binding points at in `definition`, inside the callee's definition.
+    pub(in crate::engine::ops) at: Option<u32>,
 }
 
 /// The distinct calls the definition holding 1-based `line` of `path` makes, each bound to its
@@ -403,11 +417,12 @@ pub(in crate::engine::ops) fn callees_of(
         {
             continue;
         }
-        let definition = bound.map(|(definition, _)| definition);
+        let (definition, at) = bound.unzip();
         if seen.insert((site.callee.clone(), definition.clone())) {
             callees.push(Callee {
                 name: site.callee.clone(),
                 definition,
+                at,
             });
         }
     }

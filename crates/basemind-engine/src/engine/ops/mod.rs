@@ -45,6 +45,9 @@ mod search_limit_tests {
 
 pub mod code_grep;
 mod code_outline;
+mod code_path;
+mod code_path_graph;
+mod code_path_search;
 mod code_read;
 mod code_refs;
 mod code_search;

@@ -17,6 +17,8 @@ mod deadcode;
 mod explain;
 #[path = "analysis_impact.rs"]
 mod impact;
+#[path = "analysis_path.rs"]
+mod path;
 
 #[derive(Subcommand, Debug)]
 pub enum AnalysisCmd {
@@ -36,6 +38,10 @@ pub enum AnalysisCmd {
     /// nothing, each with a confidence tier and its reason (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_DEADCODE)]
     Deadcode(deadcode::DeadcodeArgs),
+    /// The shortest call routes from one definition to another over proven edges, each edge graded;
+    /// when there is none, the unfollowed calls where the chain dies (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_PATH)]
+    Path(path::PathArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -50,6 +56,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Impact(args) => ("code_impact", impact::call(tools, args).await),
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
+        AnalysisCmd::Path(args) => ("code_path", path::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
         AnalysisCmd::Migration(cmd) => analysis_migration::call(tools, cmd).await,
     }
@@ -70,6 +77,6 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
             Box::new(cycles::fail_on_cycle)
         }),
         AnalysisCmd::Impact(args) => args.fail_above.map(impact::fail_above),
-        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) => None,
+        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) | AnalysisCmd::Path(_) => None,
     }
 }

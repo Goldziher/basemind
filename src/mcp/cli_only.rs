@@ -15,10 +15,11 @@ use crate::engine::types::graph::{CyclesParams, ImpactParams};
 use crate::engine::types::memory::{MemoryClearParams, MemoryDeleteParams, MemoryExportParams, MemoryImportParams};
 use crate::engine::types::migration::MigrationCheckParams;
 use crate::engine::types::overview::OverviewParams;
+use crate::engine::types::path::PathParams;
 use crate::engine::types::search::GetChunkParams;
 
 /// The CLI-only commands (`git churn`, `git by-path`, `code chunk`, `memory delete|clear|export|import`, and the
-/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain` and `overview`), which ADR-0018 keeps
+/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain`, `code path` and `overview`), which ADR-0018 keeps
 /// off the agent surface. A CLI session ([`BasemindServer::for_cli`]) answers them by name,
 /// off `tools/list`; any other session answers them as unknown tools.
 pub(super) const CLI_ONLY: &[&str] = &[
@@ -36,6 +37,7 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_migration_check",
     "code_explain",
     "code_deadcode",
+    "code_path",
 ];
 
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
@@ -111,6 +113,10 @@ impl BasemindServer {
             },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_deadcode", p, Workspace::code_deadcode).await,
+                Err(error) => Err(error),
+            },
+            "code_path" => match params::<PathParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_path", p, Workspace::code_path).await,
                 Err(error) => Err(error),
             },
             _ => Err(McpError::invalid_params(

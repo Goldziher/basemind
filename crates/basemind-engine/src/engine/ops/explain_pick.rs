@@ -219,6 +219,16 @@ fn candidates(ws: &Workspace, bare: &str, qualifier: Option<&str>) -> Result<(Ve
     Ok((out, capped))
 }
 
+/// The kinds of the indexed definitions named `name` (a `Type::name` qualifier is ignored); empty
+/// when none is indexed or the lookup cannot run.
+pub(super) fn kinds_named(ws: &Workspace, name: &str) -> Vec<SymbolKind> {
+    let (_, bare) = split_qualified(name);
+    candidates(ws, bare, None).map_or_else(
+        |_| Vec::new(),
+        |(found, _)| found.into_iter().map(|candidate| candidate.kind).collect(),
+    )
+}
+
 /// The index of the candidate to brief: the only one, or the only callable one. Refused, listing
 /// them, when that does not settle it.
 fn choose(candidates: &[Candidate], name: &str, capped: bool) -> Result<usize, EngineError> {

@@ -52,7 +52,7 @@ pub(super) async fn call(tools: &CliContext, args: ExplainArgs) -> Result<CallTo
 
 /// `target` with a file part made repository-relative (an absolute path, `./`, `..` inside the
 /// repository), its `:line` suffix kept; a symbol name is left as it is.
-fn normalized(root: &std::path::Path, target: &str) -> String {
+pub(super) fn normalized(root: &std::path::Path, target: &str) -> String {
     let (path, line) = match target.rsplit_once(':') {
         Some((path, line)) if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) => (path, Some(line)),
         _ => (target, None),

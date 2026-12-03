@@ -13,6 +13,7 @@ pub mod index;
 pub mod memory;
 pub mod migration;
 pub mod overview;
+pub mod path;
 pub mod refs;
 pub mod search;
 pub mod telemetry;
