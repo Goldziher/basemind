@@ -344,6 +344,29 @@ mod scanned {
     }
 
     #[test]
+    fn a_callee_carries_the_line_of_its_call() {
+        let (_dir, ws) = workspace_with_files(&[
+            ("src/g.rs", "pub fn one() {\n    alpha();\n}\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod g;\n"),
+        ]);
+        let callees =
+            crate::engine::ops::explain::callees_of(&ws, &RelPath::from("src/g.rs"), "one", 1).expect("callees");
+        let listed: Vec<_> = callees.iter().map(|callee| (callee.name.as_str(), callee.site_line)).collect();
+        assert_eq!(listed, [("alpha", 2)]);
+    }
+
+    #[test]
+    fn two_callables_on_one_line_do_not_settle_the_holder_of_a_call_there() {
+        let (_dir, ws) = workspace_with_files(&[
+            ("src/h.rs", "pub fn other() { target(); } pub fn decoy() {}\npub fn solo() {\n    target();\n}\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod h;\n"),
+        ]);
+        let holder = |line| crate::engine::ops::explain::holding_callable_exact(&ws, &RelPath::from("src/h.rs"), line);
+        assert_eq!(holder(1).map(|(_, _, exact)| exact), Some(false));
+        assert_eq!(holder(3), Some(("solo".to_string(), 2, true)));
+    }
+
+    #[test]
     fn a_definition_that_moved_since_the_scan_lists_no_calls_and_says_so() {
         let (dir, ws) = workspace_for_answers();
         write(

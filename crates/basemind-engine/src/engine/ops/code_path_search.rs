@@ -93,7 +93,7 @@ pub(super) fn search<G: CallGraph>(graph: &mut G, from: &PathNode, to: &PathNode
             (false, false) => forward.frontier.len() <= backward.frontier.len(),
         };
         if forward.depth + backward.depth >= max_depth {
-            run.truncated = Some("depth");
+            run.truncated.get_or_insert("depth");
             break;
         }
         met = if expand_forward {

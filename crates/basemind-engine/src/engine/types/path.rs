@@ -88,7 +88,7 @@ pub struct PathUnreachable {
     pub reached_from: usize,
     /// Definitions that reach `to`, itself included.
     pub reached_to: usize,
-    /// Unfollowed calls, the ones that link the two sides first. Cut at `boundaries_total`.
+    /// Unfollowed calls, the ones that link the two sides first. At most the display cap of them; `boundaries_total` counts them before the cap.
     pub boundaries: Vec<PathBoundary>,
     pub boundaries_total: usize,
 }

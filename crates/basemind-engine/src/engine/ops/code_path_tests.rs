@@ -158,6 +158,22 @@ fn partial_callers_are_reported_as_a_limit() {
 }
 
 #[test]
+fn a_partial_caller_page_stays_a_limit_when_the_depth_bound_is_reached_too() {
+    let mut graph = Scripted::edges(&[("z", "p"), ("z", "q")]);
+    graph.incomplete.push("b");
+    let found = search(&mut graph, &n("z"), &n("b"), 2, 3);
+    assert!(found.routes.is_empty());
+    assert_eq!(found.truncated, Some("limit"));
+}
+
+#[test]
+fn a_run_that_only_reaches_the_depth_bound_is_a_depth_truncation() {
+    let mut graph = Scripted::edges(&[("z", "p"), ("z", "q")]);
+    let found = search(&mut graph, &n("z"), &n("b"), 2, 3);
+    assert_eq!(found.truncated, Some("depth"));
+}
+
+#[test]
 fn unfollowed_calls_that_link_the_sides_come_first() {
     let mut graph = Scripted::edges(&[("a", "b"), ("c", "d")]);
     graph.unfollowed = vec![
@@ -291,6 +307,21 @@ mod scanned {
         let backward = path(&ws, "bee", "dee");
         assert!(!backward.reachable);
         assert!(backward.unreachable.is_some());
+    }
+
+    #[test]
+    fn an_invalid_endpoint_is_refused_with_code_path_guidance() {
+        let (_dir, ws) = workspace();
+        let refused = ws
+            .code_path(PathParams {
+                from: "src/lib.rs:0".to_string(),
+                to: "bee".to_string(),
+                ..PathParams::default()
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("`code path`") && refused.contains("lines are 1-based"), "{refused}");
+        assert!(!refused.contains("no_code"), "{refused}");
     }
 
     #[test]

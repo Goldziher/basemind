@@ -335,8 +335,19 @@ fn indirect_callers(
 
 /// The innermost callable definition of `path` holding 1-based `line`: its name and first line.
 pub(in crate::engine::ops) fn holding_callable(ws: &Workspace, path: &RelPath, line: u32) -> Option<(String, u32)> {
+    holding_callable_exact(ws, path, line).map(|(name, first, _)| (name, first))
+}
+
+/// [`holding_callable`], and whether the line settles the holder: `false` when another callable
+/// whose span holds the line does not enclose it (two siblings on one line), so a call on that line
+/// may belong to either.
+pub(in crate::engine::ops) fn holding_callable_exact(
+    ws: &Workspace,
+    path: &RelPath,
+    line: u32,
+) -> Option<(String, u32, bool)> {
     let loaded = load(ws, path).ok()?;
-    loaded
+    let spanning: Vec<_> = loaded
         .l1
         .symbols
         .iter()
@@ -345,13 +356,21 @@ pub(in crate::engine::ops) fn holding_callable(ws: &Workspace, path: &RelPath, l
             let (first, last) = line_span(symbol, Some(&loaded.bytes));
             (first..=last).contains(&line)
         })
-        .min_by_key(|symbol| symbol.end_byte.saturating_sub(symbol.start_byte))
-        .map(|symbol| (symbol.name.clone(), symbol.start_row + 1))
+        .collect();
+    let innermost = spanning
+        .iter()
+        .min_by_key(|symbol| symbol.end_byte.saturating_sub(symbol.start_byte))?;
+    let exact = spanning
+        .iter()
+        .all(|symbol| symbol.start_byte <= innermost.start_byte && innermost.end_byte <= symbol.end_byte);
+    Some((innermost.name.clone(), innermost.start_row + 1, exact))
 }
 
 /// The innermost callable definition of `path` whose span holds byte `at`: its name and first line.
+/// `None` when the file cannot be loaded or changed since the scan, since `at` is an offset of the
+/// indexed bytes and would name whatever sits there now.
 pub(in crate::engine::ops) fn callable_at_byte(ws: &Workspace, path: &RelPath, at: u32) -> Option<(String, u32)> {
-    let loaded = load(ws, path).ok()?;
+    let loaded = load(ws, path).ok().filter(|loaded| !loaded.stale)?;
     loaded
         .l1
         .symbols
@@ -368,6 +387,8 @@ pub(in crate::engine::ops) struct Callee {
     pub(in crate::engine::ops) definition: Option<RelPath>,
     /// The byte the binding points at in `definition`, inside the callee's definition.
     pub(in crate::engine::ops) at: Option<u32>,
+    /// The 1-based line of the call in the file holding the call.
+    pub(in crate::engine::ops) site_line: u32,
 }
 
 /// The distinct calls the definition holding 1-based `line` of `path` makes, each bound to its
@@ -418,13 +439,21 @@ pub(in crate::engine::ops) fn callees_of(
             continue;
         }
         let (definition, at) = bound.unzip();
-        if seen.insert((site.callee.clone(), definition.clone())) {
+        if seen.insert((site.callee.clone(), definition.clone(), at)) {
             callees.push(Callee {
                 name: site.callee.clone(),
                 definition,
                 at,
+                site_line: line_of_byte(&loaded.bytes, site.start_byte),
             });
         }
     }
     Ok(callees)
+}
+
+/// The 1-based line holding byte `at` of `bytes`.
+fn line_of_byte(bytes: &[u8], at: u32) -> u32 {
+    let end = (at as usize).min(bytes.len());
+    let newlines = bytes[..end].iter().filter(|byte| **byte == b'\n').count();
+    u32::try_from(newlines).map_or(u32::MAX, |count| count.saturating_add(1))
 }
