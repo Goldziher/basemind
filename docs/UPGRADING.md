@@ -14,6 +14,12 @@ alone `name_unique` instead of `name_only` when the index holds exactly one defi
 `name_unique`, and the `resolution` filter accepts it. `code impact --follow-name-unique` follows such
 callers when walking beyond the first level; by default they are listed and not followed.
 
+## Java import rows
+
+Java files now carry import rows in their outline, so the import-text form of `code_refs` (`relation:
+"importers"` with a `name`) finds Java importers. The next scan re-extracts the Java files once;
+nothing is wiped.
+
 ## Constructor, component and generic-call uses
 
 TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go

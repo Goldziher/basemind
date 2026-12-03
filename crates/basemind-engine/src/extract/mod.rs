@@ -163,7 +163,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   cyclomatic}`.
 /// - 17: a symbol marked as a test (`#[test]`, `@Test`, `[Fact]`, a Python `test_*` function, a Go
 ///   `TestXxx`) records `is_test`.
-pub const EXTRACT_EPOCH: u16 = 17;
+/// - 18: Java files gain import rows (single-type, static and wildcard declarations).
+pub const EXTRACT_EPOCH: u16 = 18;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

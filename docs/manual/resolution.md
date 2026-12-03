@@ -40,6 +40,11 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding.
+- **Java imports.** A Java outline carries one import row per declaration (single-type, static and
+  wildcard), so `code_refs {name, relation: "importers"}` matches import text for Java as it does
+  for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,
+  `import static a.b.C.*;`) are edges to the file of the class. A package wildcard (`import a.b.*;`)
+  and a reference to a class in the importer's own package name no single file and are not edges.
 - **JS/TS workspaces.** A bare import of a workspace package (`@acme/ui`, `@acme/ui/button`)
   resolves to its source with no `node_modules`. Packages come from the root `pnpm-workspace.yaml`
   `packages:` globs and the root `package.json` `workspaces` field, each match with a named

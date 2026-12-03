@@ -67,3 +67,27 @@ fn java_extraction_keeps_the_fallback_counts() {
     assert_eq!(l2.calls.len(), 13, "{:?}", l2.calls);
     assert_eq!(l1.implementations.len(), 1, "{:?}", l1.implementations);
 }
+
+/// Removing the `imports` section of `java.scm` leaves a Java outline with no import rows, so the
+/// import-text form of `code refs` finds no importer; this fails then.
+#[test]
+fn java_outline_carries_an_import_row_per_declaration() {
+    let l1 = super::l1::extract_l1("java", FIXTURE.as_bytes()).expect("l1");
+    let modules: Vec<_> = l1.imports.iter().filter_map(|i| i.module.as_deref()).collect();
+    assert_eq!(modules, ["java.util.List", "org.springframework.web.bind.annotation"]);
+}
+
+#[test]
+fn java_static_and_wildcard_imports_keep_their_dotted_name_and_raw_text() {
+    let src = "package p;\nimport a.b.Foo;\nimport static a.b.C.m;\nimport static a.b.C.*;\nimport a.b.*;\nclass K {}\n";
+    let l1 = super::l1::extract_l1("java", src.as_bytes()).expect("l1");
+    let rows: Vec<_> = l1
+        .imports
+        .iter()
+        .map(|i| (i.module.as_deref().unwrap_or_default(), i.raw.contains("static")))
+        .collect();
+    assert_eq!(
+        rows,
+        [("a.b.Foo", false), ("a.b.C.m", true), ("a.b.C", true), ("a.b", false)]
+    );
+}
