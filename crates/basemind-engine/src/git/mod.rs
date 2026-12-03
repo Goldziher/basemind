@@ -13,6 +13,9 @@ mod diff;
 mod eol_config;
 mod export;
 mod git_form;
+mod provider;
+#[cfg(test)]
+mod provider_tests;
 mod remote;
 mod signature;
 mod status;
@@ -21,6 +24,7 @@ mod tracked;
 mod worktree;
 use commit::{build_commit_info, commit_files, decode_path};
 pub use diff::FileDiff;
+pub use provider::{BlameOpts, GitProvider, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use tracked::TrackedFiles;
 pub use worktree::{BranchInfo, WorktreeInfo};
