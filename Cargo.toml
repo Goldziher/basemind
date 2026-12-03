@@ -45,8 +45,8 @@ categories = ["command-line-utilities", "development-tools"]
 cargo-args = ["--config", 'env.TSLP_OFFLINE="1"']
 
 [workspace]
-# ~keep The embed check is a downstream crate of its own workspace (its CI job builds it apart).
-exclude = ["crates/engine-embed"]
+# ~keep The embed check and the tower adapters are downstream crates of workspaces of their own (CI builds each apart).
+exclude = ["crates/engine-embed", "crates/basemind-engine-tower"]
 members = [
   "crates/basemind-agents",
   "crates/basemind-engine",
