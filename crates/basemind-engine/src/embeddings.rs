@@ -436,13 +436,14 @@ impl SharedEmbedder {
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
-            let started = std::time::Instant::now();
             let outcome = self.run_tracked(Use::Pass, move || {
                 let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                xberg::embeddings::embed_texts(&refs, &config)
-                    .with_context(|| format!("embed_texts(preset={model}, batch={})", refs.len()))
+                let started = std::time::Instant::now();
+                let embedded = xberg::embeddings::embed_texts(&refs, &config)
+                    .with_context(|| format!("embed_texts(preset={model}, batch={})", refs.len()));
+                crate::embed_observer::observe_batch(started.elapsed());
+                embedded
             })?;
-            crate::embed_observer::observe_batch(started.elapsed());
             load_failure::remember(&self.model_name, outcome)
         })
     }
