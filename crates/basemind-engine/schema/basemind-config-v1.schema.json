@@ -492,6 +492,10 @@
           "enabled": false,
           "preset": "bge-reranker-base",
           "top_k": 50
+        },
+        "signal_rerank": {
+          "enabled": false,
+          "debug": false
         }
       }
     },
