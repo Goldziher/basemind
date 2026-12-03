@@ -9,6 +9,8 @@ use rmcp::model::CallToolResult;
 use super::analysis_migration::{self, MigrationCmd};
 use super::context::CliContext;
 
+#[path = "analysis_change.rs"]
+mod change;
 #[path = "analysis_cycles.rs"]
 mod cycles;
 #[path = "analysis_deadcode.rs"]
@@ -36,6 +38,14 @@ pub enum AnalysisCmd {
     /// nothing, each with a confidence tier and its reason (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_DEADCODE)]
     Deadcode(deadcode::DeadcodeArgs),
+    /// What deleting a symbol would break: proven callers in production code, tests and other
+    /// roots, and name-only sites reported as unverified (CLI only, writes nothing).
+    #[command(after_long_help = crate::cli::help_code::CODE_SAFE_DELETE)]
+    SafeDelete(change::SafeDeleteArgs),
+    /// The edit list of a rename, from the definitions and proven call sites; never applied (CLI
+    /// only).
+    #[command(after_long_help = crate::cli::help_code::CODE_RENAME_PLAN)]
+    RenamePlan(change::RenamePlanArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -51,6 +61,8 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Cycles(args) => ("code_cycles", cycles::call(tools, args).await),
         AnalysisCmd::Explain(args) => ("code_explain", explain::call(tools, args).await),
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
+        AnalysisCmd::SafeDelete(args) => (change::SAFE_DELETE, change::safe_delete(tools, args).await),
+        AnalysisCmd::RenamePlan(args) => (change::RENAME_PLAN, change::rename_plan(tools, args).await),
         AnalysisCmd::Migration(cmd) => analysis_migration::call(tools, cmd).await,
     }
 }
@@ -70,6 +82,10 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
             Box::new(cycles::fail_on_cycle)
         }),
         AnalysisCmd::Impact(args) => args.fail_above.map(impact::fail_above),
-        AnalysisCmd::Cycles(_) | AnalysisCmd::Deadcode(_) | AnalysisCmd::Explain(_) => None,
+        AnalysisCmd::Cycles(_)
+        | AnalysisCmd::Deadcode(_)
+        | AnalysisCmd::Explain(_)
+        | AnalysisCmd::SafeDelete(_)
+        | AnalysisCmd::RenamePlan(_) => None,
     }
 }

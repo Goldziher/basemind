@@ -155,6 +155,18 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   cut, and a briefing that still does not fit is refused with the smallest budget that does. Every
   cut section is listed in `truncated_sections` with the call that continues it. `--sections` picks
   sections and `--no-code` leaves the body out.
+- `basemind code safe-delete <symbol>` checks what deleting every indexed definition of a symbol
+  breaks, from the direct call sites `code impact` grades. Call sites bound by the resolution facts
+  (`same_file`, `imported`) are sorted into production and configuration code (`callers`), tests
+  (`test_callers`) and vendored or external code (`other_root_callers`); a site that only shares the
+  name is listed under `unverified` and is not breakage. The `verdict` is `unsafe` when any proven
+  site exists, `safe` when none does, and `unverified` whenever it cannot be trusted: name-only
+  sites, a call-site list cut at its limit, an index that is stale, building or empty, or a resolve
+  pass that has not covered the index. Nothing is written.
+- `basemind code rename-plan <symbol> <new-name>` lists the edits a rename needs: every definition
+  and every proven call site, by path and line. Name-only sites are `unverified` and left out of the
+  edits, `collisions` lists definitions of the new name in a file the rename touches, and `complete`
+  is true only when nothing is unverified, cut short or pending. The plan is never applied.
 - `basemind code deadcode` reports files no entry point reaches through the import graph,
   definitions whose name nothing else in the indexed code spells, and imports that resolve to
   nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus a coverage

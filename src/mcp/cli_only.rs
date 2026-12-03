@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
 use crate::engine::Workspace;
+use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams};
 use crate::engine::types::deadcode::DeadcodeParams;
 use crate::engine::types::explain::ExplainParams;
 use crate::engine::types::git::{FindCommitsByPathParams, HotFilesParams, HotspotsParams};
@@ -38,6 +39,8 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_migration_check",
     "code_explain",
     "code_deadcode",
+    "code_safe_delete",
+    "code_rename_plan",
 ];
 
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
@@ -117,6 +120,14 @@ impl BasemindServer {
             },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_deadcode", p, Workspace::code_deadcode).await,
+                Err(error) => Err(error),
+            },
+            "code_safe_delete" => match params::<SafeDeleteParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_safe_delete", p, Workspace::code_safe_delete).await,
+                Err(error) => Err(error),
+            },
+            "code_rename_plan" => match params::<RenamePlanParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_rename_plan", p, Workspace::code_rename_plan).await,
                 Err(error) => Err(error),
             },
             _ => Err(McpError::invalid_params(

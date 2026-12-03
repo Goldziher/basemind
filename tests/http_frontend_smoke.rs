@@ -283,6 +283,8 @@ async fn streamable_http_serves_initialize_and_tools_list() {
         "git_hotspots",
         "git_symbol_diff",
         "code_explain",
+        "code_safe_delete",
+        "code_rename_plan",
         "agent_launch",
         "agent_stop",
     ]
