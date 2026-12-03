@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -123,4 +123,94 @@ fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
     assert_eq!(budget_for_footprint_mb(1 << 20), MAX_BUDGET_BYTES);
     assert_eq!(budget_for_footprint_mb(u64::MAX), MAX_BUDGET_BYTES);
     assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
+}
+
+const CEILING: u64 = 1000;
+
+/// An admission whose sampler reads `reading`, with the measured gate armed at [`CEILING`]; `0`
+/// stands for a platform that gives no reading.
+fn gated(reading: &AtomicU64) -> Admission<impl Fn() -> Option<u64> + '_> {
+    let admission = Admission::with_sampler(100, move || match reading.load(Relaxed) {
+        0 => None,
+        bytes => Some(bytes),
+    });
+    admission.set_ceiling(CEILING);
+    admission
+}
+
+#[test]
+fn a_build_parks_while_the_footprint_is_over_the_ceiling() {
+    let reading = AtomicU64::new(CEILING + 1);
+    let admission = gated(&reading);
+    let _held = admission.acquire(10);
+    assert!(
+        admission.try_acquire(10).is_none(),
+        "the weight fits but the footprint is over the ceiling"
+    );
+    reading.store(CEILING, Relaxed);
+    assert!(admission.try_acquire(10).is_none(), "at the ceiling is still over it");
+}
+
+#[test]
+fn a_parked_build_is_admitted_once_the_footprint_falls() {
+    let reading = AtomicU64::new(CEILING + 1);
+    let admission = gated(&reading);
+    let _held = admission.acquire(10);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            started_tx.send(()).expect("send");
+            let _permit = admission.acquire(10);
+            done_tx.send(()).expect("send");
+        });
+        started_rx.recv_timeout(GUARD).expect("waiter started");
+        assert!(
+            done_rx.recv_timeout(RECHECK_INTERVAL * 4).is_err(),
+            "the waiter stays parked while the footprint is over the ceiling"
+        );
+        reading.store(CEILING - 1, Relaxed);
+        done_rx
+            .recv_timeout(GUARD)
+            .expect("the waiter re-samples on its own and is admitted once the footprint falls");
+    });
+}
+
+#[test]
+fn a_build_is_admitted_over_the_ceiling_when_nothing_is_held() {
+    let reading = AtomicU64::new(u64::MAX);
+    let admission = gated(&reading);
+    let first = admission.acquire(10);
+    assert_eq!(first.weight(), 10, "admitted whatever the reading");
+    assert!(admission.try_acquire(10).is_none());
+    drop(first);
+    assert!(admission.try_acquire(10).is_some(), "admitted again once nothing is held");
+}
+
+#[test]
+fn without_a_footprint_reading_admission_is_weight_only() {
+    let reading = AtomicU64::new(0);
+    let admission = gated(&reading);
+    let _first = admission.acquire(60);
+    assert!(admission.try_acquire(40).is_some(), "an unavailable sampler does not gate");
+    assert!(admission.try_acquire(1).is_none(), "the weight budget still binds");
+}
+
+#[test]
+fn a_disabled_ceiling_never_samples() {
+    let polled = AtomicUsize::new(0);
+    let admission = Admission::with_sampler(100, || {
+        polled.fetch_add(1, Relaxed);
+        Some(u64::MAX)
+    });
+    let _first = admission.acquire(10);
+    assert!(admission.try_acquire(10).is_some());
+    assert_eq!(polled.load(Relaxed), 0);
+}
+
+#[test]
+fn the_ceiling_is_two_thirds_of_the_footprint_limit() {
+    assert_eq!(ceiling_for_footprint_mb(0), 0);
+    assert_eq!(ceiling_for_footprint_mb(12 * 1024), 8 << 30);
+    assert_eq!(ceiling_for_footprint_mb(u64::MAX), u64::MAX / 3 * 2);
 }

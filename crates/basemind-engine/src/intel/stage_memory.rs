@@ -20,10 +20,12 @@ pub(crate) struct StageReading {
 }
 
 impl StageReading {
-    /// `sample` and the estimated heap bytes of the structure the stage keeps, in MiB.
-    pub(crate) fn new(sample: RssSample, resident_bytes: Option<u64>) -> Self {
+    /// `footprint_bytes` (the memory the OS charges the process, as the periodic `memory` line
+    /// reads it), the peak in `sample`, and the estimated heap bytes of the structure the stage
+    /// keeps, in MiB. Resident size is not reported: pages the allocator handed back stay in it.
+    pub(crate) fn new(footprint_bytes: Option<u64>, sample: RssSample, resident_bytes: Option<u64>) -> Self {
         Self {
-            rss_mb: sample.current_bytes.map(|bytes| bytes / MIB),
+            rss_mb: footprint_bytes.map(|bytes| bytes / MIB),
             peak_rss_mb: sample.peak_bytes.map(|bytes| bytes / MIB),
             resident_mb: resident_bytes.map(|bytes| bytes / MIB),
         }
@@ -33,7 +35,7 @@ impl StageReading {
 /// Write the reading of `stage`, which keeps `resident_bytes` of estimated heap in the structure it
 /// names (`None` when it keeps none).
 pub(crate) fn record(stage: &'static str, resident_bytes: Option<u64>) {
-    let reading = StageReading::new(sysres::sample(), resident_bytes);
+    let reading = StageReading::new(sysres::phys_footprint(), sysres::sample(), resident_bytes);
     tracing::info!(
         stage,
         rss_mb = reading.rss_mb,
