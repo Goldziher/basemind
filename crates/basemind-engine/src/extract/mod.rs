@@ -27,6 +27,7 @@ pub mod l1;
 pub mod l2;
 pub mod l3;
 pub mod locals;
+mod metrics;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
@@ -35,6 +36,8 @@ mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
+#[cfg(test)]
+mod symbol_metrics_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
@@ -153,7 +156,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 14: a symbol records its container, qualified name and full span (first attribute or decorator
 ///   to the end of the definition, with the end position).
 /// - 15: a SQL object's qualified name keeps its schema (`public.users`).
-pub const EXTRACT_EPOCH: u16 = 15;
+/// - 16: a function, method, constructor or accessor records `{lines, params, max_nesting,
+///   cyclomatic}`.
+pub const EXTRACT_EPOCH: u16 = 16;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -305,6 +310,23 @@ pub struct SymbolScope {
     pub span_start_col: u32,
     pub end_row: u32,
     pub end_col: u32,
+    /// Size and branching of a function-like symbol; `None` for any other symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<SymbolMetrics>,
+}
+
+/// Complexity of one function-like symbol, counted from node kinds in the outline walk.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SymbolMetrics {
+    /// Rows the definition spans.
+    pub lines: u32,
+    /// Entries in its parameter list.
+    pub params: u32,
+    /// Deepest nesting of branches, loops, `match` and `try` in its body; an `else if` adds none.
+    pub max_nesting: u32,
+    /// One plus the branches, loops, cases, handlers, conditional expressions and short-circuit
+    /// operators in its body, not counting a nested function.
+    pub cyclomatic: u32,
 }
 
 impl SymbolScope {

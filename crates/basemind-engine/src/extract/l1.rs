@@ -236,6 +236,17 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                     kind = Some(promoted);
                 }
             }
+            scope.metrics = matches!(
+                kind,
+                Some(
+                    SymbolKind::Function
+                        | SymbolKind::Method
+                        | SymbolKind::Constructor
+                        | SymbolKind::Getter
+                        | SymbolKind::Setter
+                )
+            )
+            .then(|| super::metrics::measure(node, source));
         }
     }
 
@@ -288,6 +299,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         span_start_col: start.column as u32,
         end_row: end.row as u32,
         end_col: end.column as u32,
+        metrics: None,
     }
 }
 
@@ -379,7 +391,7 @@ fn is_static_final(node: Node, source: &[u8]) -> bool {
 /// Node kinds (across the bundled grammars) whose subtree is a function, method or lambda body.
 /// Matched by kind name so the check is language-generic; a kind that a grammar does not use
 /// simply never matches.
-const FUNCTION_SCOPE_KINDS: &[&str] = &[
+pub(super) const FUNCTION_SCOPE_KINDS: &[&str] = &[
     "function_definition",
     "function_declaration",
     "function_item",
