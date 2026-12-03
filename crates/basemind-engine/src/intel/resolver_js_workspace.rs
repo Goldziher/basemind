@@ -10,7 +10,7 @@
 //!   root `package.json` (an array, or an object with a `packages` array); a `!` glob excludes;
 //! - every directory those globs match that holds a `package.json` with a `name`.
 //!
-//! The packages are found once per resolver, by walking the repository. A package added or renamed
+//! The packages are found once per stitch, by walking the repository, and shared by its resolvers. A package added or renamed
 //! after that walk is seen by the next stitch, not by the importers of the current one.
 
 use std::collections::BTreeMap;
@@ -33,13 +33,13 @@ const EXPORT_CONDITIONS: &[&str] = &["source", "types", "import", "default", "re
 
 /// The workspace packages of a repository: name to repo-relative, forward-slashed directory.
 #[derive(Default)]
-pub(super) struct Workspace {
+pub(crate) struct Workspace {
     packages: BTreeMap<String, String>,
 }
 
 impl Workspace {
     /// Read the workspace declaration under `root` and map every package it names.
-    pub(super) fn discover(root: &Path) -> Self {
+    pub(crate) fn discover(root: &Path) -> Self {
         let Some(matcher) = DirMatcher::declared(root) else {
             return Self::default();
         };
