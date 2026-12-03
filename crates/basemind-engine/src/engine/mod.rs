@@ -2,6 +2,7 @@
 //! through, and its operations, each failing with an [`EngineError`]. Nothing here names rmcp, clap
 //! or tokio types (ADR-0039); the MCP adapter and the CLI reach it from the `basemind` crate.
 
+pub mod api;
 pub mod budget;
 mod builder;
 #[cfg(test)]
