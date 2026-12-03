@@ -68,16 +68,40 @@ fn languages_without_resolver(ws: &Workspace, graph: &ImportGraph, scope: &Chang
     scope
         .paths()
         .iter()
-        .filter_map(|path| store.lookup(path))
-        .map(|entry| entry.language.as_str())
-        .filter(|language| !resolved.contains(language))
-        .map(str::to_string)
+        .filter_map(|path| changed_language(&store, path))
+        .filter(|language| !resolved.contains(language.as_str()))
         .collect::<std::collections::BTreeSet<String>>()
         .into_iter()
         .collect()
 }
 
+/// The language of the changed `path`: the index's record when it holds the file, else the language
+/// its name resolves to, so a staged-deleted or untracked file is still reported when its language
+/// has no resolver. `None` for a path no grammar reads.
+fn changed_language(store: &crate::store::Store, path: &RelPath) -> Option<String> {
+    store
+        .lookup(path)
+        .map(|entry| entry.language.clone())
+        .or_else(|| language_from_name(path))
+}
+
+/// The language `path`'s name resolves to, as the scanner would index it.
+fn language_from_name(path: &RelPath) -> Option<String> {
+    crate::lang::detect(std::path::Path::new(path.as_str()?)).map(str::to_string)
+}
+
 /// Whether `path` passes the scope: every path does when there is none.
 pub(crate) fn admits(scope: Option<&ChangeScope>, path: &RelPath) -> bool {
     scope.is_none_or(|scope| scope.contains(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_missing_from_the_index_gets_the_language_of_its_name() {
+        assert_eq!(language_from_name(&RelPath::from("src/new.rs")).as_deref(), Some("rust"));
+        assert_eq!(language_from_name(&RelPath::from("notes.no-such-extension")), None);
+    }
 }
