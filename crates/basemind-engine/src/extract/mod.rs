@@ -28,6 +28,9 @@ mod rationale;
 mod rust_macro_items;
 mod sql_header;
 mod starlark_header;
+pub mod symbol_id;
+#[cfg(test)]
+mod symbol_id_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
@@ -143,7 +146,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
 ///   `new` expressions and method references, and Go generic calls through an index expression are
 ///   call sites.
-pub const EXTRACT_EPOCH: u16 = 13;
+/// - 14: a symbol records its container, qualified name and full span (first attribute or decorator
+///   to the end of the definition, with the end position).
+pub const EXTRACT_EPOCH: u16 = 14;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -267,6 +272,40 @@ pub struct Symbol {
     /// concept. Serde-default so old msgpack indices without this field still deserialize.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
+    /// Where the symbol sits: its container, qualified name and full span. Unset in a blob written
+    /// before [`EXTRACT_EPOCH`] 14 and for symbols a query does not position (document headings).
+    #[serde(default, skip_serializing_if = "SymbolScope::is_unset")]
+    pub scope: SymbolScope,
+}
+
+/// The placement of a [`Symbol`] in its file, beyond the start `Symbol` itself records.
+///
+/// The span covers the whole definition including leading attributes and decorators (not doc
+/// comments); rows and columns are 0-based, columns count UTF-8 bytes, and the end is exclusive.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SymbolScope {
+    /// Index in [`FileMapL1::symbols`] of the nearest symbol whose range holds this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<u32>,
+    /// The container chain and the name, joined by `::` for Rust and `.` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    pub span_start_row: u32,
+    pub span_start_col: u32,
+    pub end_row: u32,
+    pub end_col: u32,
+}
+
+impl SymbolScope {
+    /// True for a scope no extractor filled: the serializer leaves it out.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// True when the span was recorded: a definition always ends past column 0 of row 0.
+    pub fn has_span(&self) -> bool {
+        (self.end_row, self.end_col) != (0, 0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]

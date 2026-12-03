@@ -706,6 +706,7 @@ mod tests {
                 start_col: 0,
                 signature: Some("x".repeat(padding)),
                 decorators: Vec::new(),
+                scope: Default::default(),
             }],
             imports: Vec::new(),
             implementations: Vec::new(),

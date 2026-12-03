@@ -9,7 +9,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
 use crate::engine::timing::elapsed_us;
-use crate::engine::types::code::{CodeOutlineParams, OutlineResponse, OutlineSymbol, kind_to_str};
+use crate::engine::types::code::{CodeOutlineParams, OutlineResponse, OutlineSymbol, SymbolSpan, kind_to_str};
 use crate::engine::workspace::Workspace;
 
 /// Symbols returned by one `code_outline` page when the caller passes no `limit`.
@@ -84,12 +84,14 @@ impl Workspace {
         let newlines: Vec<usize> = memchr::memchr_iter(b'\n', &source).collect();
 
         let total = l1.symbols.len();
+        let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
         let page: Vec<OutlineSymbol> = l1
             .symbols
             .iter()
+            .zip(ids)
             .skip(skip)
             .take(limit)
-            .map(|symbol| {
+            .map(|(symbol, symbol_id)| {
                 let line = symbol.start_row + 1;
                 let end_line = end_line_of(&newlines, line, symbol.end_byte as usize, source.len());
                 OutlineSymbol {
@@ -98,6 +100,9 @@ impl Workspace {
                     line,
                     end_line,
                     signature: symbol.signature.clone(),
+                    symbol_id,
+                    qualified_name: symbol.scope.qualified_name.clone(),
+                    span: symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope)),
                 }
             })
             .collect();

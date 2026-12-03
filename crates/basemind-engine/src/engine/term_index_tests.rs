@@ -38,6 +38,7 @@ fn corpus() -> Vec<(RelPath, FileMapL1)> {
                         start_col: 0,
                         signature: None,
                         decorators: Vec::new(),
+                        scope: Default::default(),
                     }
                 })
                 .collect();

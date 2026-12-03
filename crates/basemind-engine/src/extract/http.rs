@@ -233,6 +233,7 @@ impl Routes {
                 start_col: r.start.start_col,
                 signature: r.handler.clone(),
                 decorators: Vec::new(),
+                scope: Default::default(),
             });
         }
         out

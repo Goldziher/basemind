@@ -71,6 +71,7 @@ fn symbol(name: &str, kind: SymbolKind, start: usize, end: usize) -> Symbol {
         start_col: 0,
         signature: None,
         decorators: Vec::new(),
+        scope: Default::default(),
     }
 }
 

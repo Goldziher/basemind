@@ -76,6 +76,36 @@ pub struct OutlineSymbol {
     pub end_line: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// Stable across scans and revisions while the symbol's container chain, name, kind and
+    /// parameter types (parameter count in Python and JavaScript) do not change.
+    pub symbol_id: String,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole definition, from its first decorator or attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<SymbolSpan>,
+}
+
+/// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes and `end_col` is
+/// the column just past the last byte.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct SymbolSpan {
+    pub start_line: u32,
+    pub start_col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+}
+
+impl From<&crate::extract::SymbolScope> for SymbolSpan {
+    fn from(scope: &crate::extract::SymbolScope) -> Self {
+        Self {
+            start_line: scope.span_start_row + 1,
+            start_col: scope.span_start_col + 1,
+            end_line: scope.end_row + 1,
+            end_col: scope.end_col + 1,
+        }
+    }
 }
 
 /// The wire name of a symbol kind, as every tool reports it.

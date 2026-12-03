@@ -32,6 +32,7 @@ fn outline(name: &str) -> FileMapL1 {
             start_col: 0,
             signature: None,
             decorators: Vec::new(),
+            scope: Default::default(),
         }],
         imports: Vec::new(),
         implementations: Vec::new(),

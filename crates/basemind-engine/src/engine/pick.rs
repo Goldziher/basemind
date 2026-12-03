@@ -248,6 +248,7 @@ mod tests {
             start_col: 0,
             signature: None,
             decorators: Vec::new(),
+            scope: Default::default(),
         }
     }
 

@@ -306,6 +306,9 @@ fn shift_symbol(mut s: Symbol, o: Origin) -> Symbol {
     s.start_byte = o.shift_byte(s.start_byte);
     s.end_byte = o.shift_byte(s.end_byte);
     (s.start_row, s.start_col) = o.shift_point(s.start_row, s.start_col);
+    let scope = &mut s.scope;
+    (scope.span_start_row, scope.span_start_col) = o.shift_point(scope.span_start_row, scope.span_start_col);
+    (scope.end_row, scope.end_col) = o.shift_point(scope.end_row, scope.end_col);
     s
 }
 
