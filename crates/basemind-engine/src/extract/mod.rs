@@ -22,6 +22,8 @@ pub mod doc_worker;
 pub mod doc_tiers;
 pub(crate) mod http;
 #[cfg(test)]
+mod c_family_parity_tests;
+#[cfg(test)]
 mod java_modifier_tests;
 #[cfg(test)]
 mod java_parity_tests;
@@ -168,7 +170,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 18: Java files gain import rows (single-type, static and wildcard declarations).
 /// - 19: C# has an override query: calls, `new` expressions, base-list implementations, `using`
 ///   imports, and struct, record, enum, enum member, delegate, constructor, property and field symbols.
-pub const EXTRACT_EPOCH: u16 = 19;
+/// - 20: C and C++ files gain `#define` macros, `#include` imports, call sites and (C++) base-class
+///   implementations, and C++ namespaces, aliases, destructors and operators are symbols.
+pub const EXTRACT_EPOCH: u16 = 20;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

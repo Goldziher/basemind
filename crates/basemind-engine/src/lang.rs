@@ -74,6 +74,8 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
     "scss",
     "proto",
     "starlark",
+    "c",
+    "cpp",
 ];
 
 /// Languages with a hand-written override that is not pre-fetched: their grammar is downloaded on
@@ -104,6 +106,8 @@ fn override_query_source(lang: LangId) -> Option<&'static str> {
         "proto" => include_str!("queries/proto.scm"),
         "starlark" => include_str!("queries/starlark.scm"),
         "csharp" => include_str!("queries/csharp.scm"),
+        "c" => include_str!("queries/c.scm"),
+        "cpp" => include_str!("queries/cpp.scm"),
         _ => return None,
     })
 }
