@@ -24,7 +24,7 @@ fn full_scan(root: &std::path::Path, store: &mut Store, config: &Config) -> Scan
         config,
         ScanSource::WorkingTree,
         EmbedMode::Inline,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan")
 }

@@ -9,7 +9,7 @@ use crate::scanner::{EmbedMode, ScanSource, scan};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
 
 fn filters_for(config: &Config) -> Filters {
-    Filters::build(config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).expect("filters")
+    Filters::build(config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters")
 }
 
 fn init_repo(dir: &Path) {
@@ -85,7 +85,7 @@ fn rescan(root: &Path, store: &mut Store) -> crate::scanner::ScanReport {
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan")
 }

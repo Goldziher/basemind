@@ -108,6 +108,7 @@ impl Engine {
     pub(crate) fn unchecked_for_test(config: EngineConfig) -> Self {
         Self {
             config: Arc::new(config),
+            memory_probe: None,
         }
     }
 }

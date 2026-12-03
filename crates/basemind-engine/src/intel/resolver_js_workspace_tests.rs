@@ -170,7 +170,7 @@ fn every_resolver_of_a_stitch_shares_one_workspace() {
     // A package added after the first walk is not seen: the walk ran once for the cache.
     write(tmp.path(), "packages/late/package.json", r#"{"name":"late"}"#);
     let second = cache.workspace(tmp.path());
-    assert!(std::ptr::eq(first, second));
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
     assert_eq!(second.locate("@acme/lib"), Some(("packages/lib", "")));
     assert_eq!(second.locate("late"), None);
 }

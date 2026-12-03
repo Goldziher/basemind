@@ -651,6 +651,7 @@ fn concurrent_impact_calls_after_an_edit_build_the_graph_once() {
                             depth: None,
                             include_type_imports: false,
                             include_module_decls: false,
+                            follow_name_unique: false,
                             symbols: false,
                         })
                         .expect("impact");

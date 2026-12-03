@@ -121,7 +121,7 @@ fn driven_file_map(max_queued_op_bytes: usize) -> (BTreeMap<String, (String, u64
     }
     let config = config();
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
-    let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).expect("filters");
+    let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters");
     let source = ScanSource::WorkingTree;
     let scope = crate::scanner_flush::derive_scope(root, &source);
     let cancel = ScanCancel::new();

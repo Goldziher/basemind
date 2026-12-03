@@ -28,7 +28,7 @@ fn marked_root() -> tempfile::TempDir {
 
 fn scan_source(root: &Path, source: ScanSource<'_>, config: &Config) -> Store {
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
-    scan(root, &mut store, config, source, EmbedMode::Inline, Retrieval::inert()).expect("scan");
+    scan(root, &mut store, config, source, EmbedMode::Inline, Retrieval::none()).expect("scan");
     store
 }
 

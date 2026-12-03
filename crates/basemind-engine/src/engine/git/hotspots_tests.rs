@@ -397,6 +397,7 @@ fn the_window_counts_each_authors_commits_per_path() {
         100 * day,
         7 * day,
         100,
+        true,
     );
     let (_, authors) = &window.per_path[&RelPath::from("a.rs")];
     assert_eq!(shares_of(authors), [("a@x".to_string(), 2), ("b@x".to_string(), 1)]);

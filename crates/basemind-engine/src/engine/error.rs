@@ -588,7 +588,7 @@ mod tests {
                 "unavailable",
                 false,
             ),
-            (EngineError::Git(GitError::OutsideRepo(PathBuf::from("/x"))), "invalid_argument", false),
+            (EngineError::Git(GitError::OutsideRepo(crate::path::RelPath::from("x"))), "invalid_argument", false),
             (
                 EngineError::GitCache(CacheError::Git(GitError::NotARepo(PathBuf::from("/x")))),
                 "unavailable",
