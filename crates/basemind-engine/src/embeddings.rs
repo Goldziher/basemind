@@ -11,7 +11,7 @@ pub use windows::DEFAULT_BATCH_TOKENS;
 
 use residency::Use;
 #[cfg(any(feature = "documents", feature = "code-search"))]
-pub use failure::embed_failure;
+pub use failure::{embed_failure, known_preset_dimension};
 
 use anyhow::{Context, Result, anyhow};
 use xberg::embeddings::EMBEDDING_PRESETS;
@@ -273,8 +273,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         &self,
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
     ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
-        preset_dimension(spec.preset)
-            .map_err(|error| crate::scan_retrieval::RetrievalError::ModelUnavailable(format!("{error:#}")))
+        known_preset_dimension(spec.preset)
     }
 
     fn embed_batch(
@@ -282,6 +281,7 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+        known_preset_dimension(spec.preset)?;
         SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)
             .map(|embedder| embedder.with_batch_tokens(spec.batch_tokens))
             .and_then(|embedder| embedder.embed_batch(texts))

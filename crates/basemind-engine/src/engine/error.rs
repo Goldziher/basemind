@@ -93,7 +93,10 @@ impl EngineError {
 
 /// A retrieval failure as the caller reads it: a model that is not to be had is unavailable, a
 /// cancellation is a cancellation and the rest are internal, the cause kept in the message for the
-/// log. The stable [`ErrorKind`] of each is unchanged.
+/// log. The conversion drops the retry flag: an embedding failure becomes a non-retryable
+/// `Internal`, so a host that retries reads [`RetrievalError::retryable`] before converting.
+///
+/// [`RetrievalError::retryable`]: crate::scan_retrieval::RetrievalError::retryable
 #[cfg(any(feature = "documents", feature = "code-search"))]
 impl From<crate::scan_retrieval::RetrievalError> for EngineError {
     fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
@@ -618,8 +621,11 @@ mod tests {
             let what = format!("{error:?}");
             assert_eq!(EngineError::from(error).kind().code(), code, "{what}");
         }
-        let error = EngineError::from(RetrievalError::Embed("tokenizer panicked".into()));
+        let embed = RetrievalError::Embed("tokenizer panicked".into());
+        assert!(embed.retryable());
+        let error = EngineError::from(embed);
         assert!(error.to_string().contains("tokenizer panicked"), "{error}");
+        assert!(!error.kind().retryable(), "the conversion drops the retry flag");
     }
 
     #[test]

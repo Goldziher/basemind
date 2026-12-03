@@ -12,6 +12,13 @@ pub fn embed_failure(error: &anyhow::Error) -> RetrievalError {
     }
 }
 
+/// The vector length of `preset`, or [`RetrievalError::ModelUnavailable`] when no such preset exists
+/// (a configuration error that retrying cannot clear). Checked before a model is loaded, so the load
+/// failures that follow are the model's own.
+pub fn known_preset_dimension(preset: &str) -> Result<u16, RetrievalError> {
+    super::preset_dimension(preset).map_err(|error| RetrievalError::ModelUnavailable(format!("{error:#}")))
+}
+
 #[cfg(test)]
 mod tests {
     use anyhow::anyhow;
@@ -31,6 +38,14 @@ mod tests {
         let timeout = embed_failure(&anyhow!("embed: the model call timed out"));
         assert!(matches!(timeout, RetrievalError::Embed(_)), "{timeout:?}");
         assert!(timeout.retryable());
+    }
+
+    #[test]
+    fn an_unknown_preset_is_unavailable_and_a_known_one_has_its_dimension() {
+        let unknown = known_preset_dimension("no-such-preset").unwrap_err();
+        assert!(matches!(unknown, RetrievalError::ModelUnavailable(_)), "{unknown:?}");
+        assert!(!unknown.retryable());
+        assert!(known_preset_dimension("fast").is_ok_and(|dim| dim > 0));
     }
 
     #[test]
