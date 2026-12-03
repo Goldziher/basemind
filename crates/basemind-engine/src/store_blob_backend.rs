@@ -11,7 +11,7 @@ use std::time::SystemTime;
 use crate::hashing::{Hash, from_hex, hex};
 use crate::store::StoreError;
 use crate::store_blob::{read_if_exists, write_bytes_atomic};
-use crate::store_blob_layout::{blob_files, blob_path, locate_blob};
+use crate::store_blob_layout::{blob_files, blob_path, displaced_blob_path, locate_blob};
 
 /// The file-suffix tier of a blob: which record the content hash names. (`BlobKind` names the
 /// envelope kind inside the file.)
@@ -134,12 +134,19 @@ impl BlobStore for FsBlobStore {
     }
 
     fn delete(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError> {
-        let path = locate_blob(&self.dir, &hex(hash), tier.suffix());
-        match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(source) => Err(io_error(path, source)),
+        let hash_hex = hex(hash);
+        // Both layouts: a copy left in the other one would be moved back into place by the next read.
+        for path in [
+            blob_path(&self.dir, &hash_hex, tier.suffix()),
+            displaced_blob_path(&self.dir, &hash_hex, tier.suffix()),
+        ] {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(io_error(path, source)),
+            }
         }
+        Ok(())
     }
 
     fn list(&self, tier: BlobTier) -> Box<dyn Iterator<Item = Result<BlobEntry, StoreError>> + '_> {
@@ -147,23 +154,39 @@ impl BlobStore for FsBlobStore {
             Ok(files) => files,
             Err(source) => return Box::new(std::iter::once(Err(io_error(self.dir.clone(), source)))),
         };
-        Box::new(files.into_iter().filter_map(move |path| {
-            let (found, hash) = BlobTier::parse_file_name(path.file_name()?.to_str()?)?;
-            if found != tier {
-                return None;
-            }
-            match std::fs::metadata(&path) {
-                Ok(meta) => Some(Ok(BlobEntry {
-                    tier,
-                    hash,
-                    size: meta.len(),
-                    touched: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
-                })),
-                // Gone since the directory was read: a concurrent delete, not damage.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(source) => Some(Err(io_error(path, source))),
-            }
-        }))
+        Box::new(
+            files
+                .into_iter()
+                .scan(false, move |ended, path| {
+                    if *ended {
+                        return None;
+                    }
+                    let item = list_entry(tier, path);
+                    *ended = matches!(item, Some(Err(_)));
+                    Some(item)
+                })
+                .flatten(),
+        )
+    }
+}
+
+/// The entry for the blob file `path` when it is a blob of `tier`; `None` for any other file or one
+/// deleted since the directory was read.
+fn list_entry(tier: BlobTier, path: PathBuf) -> Option<Result<BlobEntry, StoreError>> {
+    let (found, hash) = BlobTier::parse_file_name(path.file_name()?.to_str()?)?;
+    if found != tier {
+        return None;
+    }
+    match std::fs::metadata(&path) {
+        Ok(meta) => Some(Ok(BlobEntry {
+            tier,
+            hash,
+            size: meta.len(),
+            touched: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        })),
+        // Gone since the directory was read: a concurrent delete, not damage.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => Some(Err(io_error(path, source))),
     }
 }
 

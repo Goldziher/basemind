@@ -90,7 +90,6 @@ pub(crate) fn blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathB
 
 /// The path the blob `<hash_hex><suffix>` has under `blobs_dir` in the layout this binary does not
 /// use: where a release of that layout leaves a twin. Pure: touches no file.
-#[cfg(test)]
 pub(crate) fn displaced_blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
     current_layout().other().path(blobs_dir, hash_hex, suffix)
 }

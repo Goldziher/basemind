@@ -87,3 +87,14 @@ fn a_custom_lock_is_used_through_the_trait_object() {
     assert!(matches!(refused, Err(StoreError::Locked { .. })));
     assert_eq!(refusing.acquired.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_timed_acquire_waits_out_a_wait_shorter_than_the_retry_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let _held = FlockLock.acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO)).unwrap();
+    let wait = RETRY_INTERVAL / 2;
+    let started = Instant::now();
+    let refused = FlockLock.acquire(dir.path(), LockHolder::Rescan, Some(wait));
+    assert!(matches!(refused, Err(StoreError::Locked { .. })), "{:?}", refused.err());
+    assert!(started.elapsed() >= wait, "returned after {:?}, before {wait:?}", started.elapsed());
+}

@@ -97,3 +97,20 @@ fn file_names_parse_to_their_tier_and_hash() {
         assert_eq!(BlobTier::parse_file_name(name), None, "{name}");
     }
 }
+
+#[test]
+fn a_delete_removes_a_copy_left_in_the_other_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FsBlobStore::new(dir.path());
+    let h = hash("twin");
+    store.put(BlobTier::Doc, &h, b"x").unwrap();
+    let twin = crate::store_blob_layout::displaced_blob_path(dir.path(), &hex(&h), BlobTier::Doc.suffix());
+    std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
+    std::fs::write(&twin, b"x").unwrap();
+
+    store.delete(BlobTier::Doc, &h).unwrap();
+
+    assert!(!twin.exists());
+    assert!(!store.contains(BlobTier::Doc, &h).unwrap());
+    assert_eq!(store.get(BlobTier::Doc, &h).unwrap(), None);
+}
