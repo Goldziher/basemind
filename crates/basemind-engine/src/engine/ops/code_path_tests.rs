@@ -45,7 +45,7 @@ impl CallGraph for Scripted {
                 .iter()
                 .filter(|(from, _, _)| *from == node.name)
                 .map(|(_, name, kind)| Unfollowed {
-                    kind: kind,
+                    kind,
                     name: (*name).to_string(),
                     site: None,
                 })
