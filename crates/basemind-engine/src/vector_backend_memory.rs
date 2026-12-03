@@ -64,21 +64,24 @@ fn ranked(mut scored: Vec<VectorHit>, k: usize) -> Vec<VectorHit> {
     scored
 }
 
+/// Cosine similarity, accumulated in `f64` so a large component cannot overflow the squared norm.
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
-    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum();
+    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x) * f64::from(*x)).sum::<f64>().sqrt();
     let denominator = norm(a) * norm(b);
-    if denominator == 0.0 { 0.0 } else { dot / denominator }
+    if denominator == 0.0 { 0.0 } else { (dot / denominator) as f32 }
+}
+
+/// The lowercase alphanumeric words of `text`: the boundaries rows and queries are both split on.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
 }
 
 fn term_matches(row_text: &str, term: &str, fuzzy: bool) -> usize {
-    row_text
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .filter(|word| {
-            let word = word.to_lowercase();
-            if fuzzy { word.contains(term) } else { word == term }
-        })
+    words(row_text)
+        .filter(|word| if fuzzy { word.contains(term) } else { word == term })
         .count()
 }
 
@@ -161,7 +164,7 @@ impl VectorBackend for MemoryBackend {
         if !self.capabilities.lexical {
             return Err(RetrievalError("this backend has no lexical lane".to_string()));
         }
-        let terms: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        let terms: Vec<String> = words(text).collect();
         Ok(self.with_rows(ns, collection, |table| {
             let scored = table
                 .values()

@@ -210,3 +210,37 @@ fn a_host_collected_backend_is_never_swept() {
     assert!(backend.deleted().is_empty());
     assert_eq!(backend.present(&ns, Collection::Code, &[key("far")]).unwrap().len(), 1);
 }
+
+#[test]
+fn a_large_component_does_not_overflow_the_similarity() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let rows = RowBatch(vec![row("a", [1e20, 0.0], ""), row("b", [1.0, 1.0], "")]);
+    backend.upsert(&ns, Collection::Code, rows).unwrap();
+
+    let hits = backend
+        .nearest(&ns, Collection::Code, &[1.0, 0.0], &Filter::default(), 1)
+        .unwrap();
+
+    assert_eq!(keys(&hits), ["a"]);
+    assert_eq!(hits[0].score, 1.0);
+}
+
+#[test]
+fn a_query_is_split_on_the_same_boundaries_as_a_row() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let rows = RowBatch(vec![row("file", [1.0, 0.0], "config.toml"), row("note", [0.0, 1.0], "retry again")]);
+    backend.upsert(&ns, Collection::Code, rows).unwrap();
+
+    for fuzzy in [false, true] {
+        let dotted = backend
+            .lexical(&ns, Collection::Code, "config.toml", &Filter::default(), 10, fuzzy)
+            .unwrap();
+        let punctuated = backend
+            .lexical(&ns, Collection::Code, "retry,", &Filter::default(), 10, fuzzy)
+            .unwrap();
+        assert_eq!(keys(&dotted), ["file"], "fuzzy={fuzzy}");
+        assert_eq!(keys(&punctuated), ["note"], "fuzzy={fuzzy}");
+    }
+}
