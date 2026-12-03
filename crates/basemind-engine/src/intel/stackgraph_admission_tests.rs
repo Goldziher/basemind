@@ -122,5 +122,5 @@ fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
     assert_eq!(budget_for_footprint_mb(16 * 1024), MAX_BUDGET_BYTES);
     assert_eq!(budget_for_footprint_mb(1 << 20), MAX_BUDGET_BYTES);
     assert_eq!(budget_for_footprint_mb(u64::MAX), MAX_BUDGET_BYTES);
-    assert!(budget_for_footprint_mb(4096) < MAX_BUDGET_BYTES);
+    assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
 }

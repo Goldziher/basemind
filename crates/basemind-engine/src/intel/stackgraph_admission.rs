@@ -29,7 +29,7 @@ const MIN_BUDGET_BYTES: usize = 256 << 20;
 /// is the stitching phase's memory ceiling whatever the machine has: a quarter of a large
 /// footprint would otherwise let the pass grow by that much. Ordinary files weigh tens of
 /// megabytes each, so the cap still admits more builds than the pool has workers.
-pub(super) const MAX_BUDGET_BYTES: usize = 2 << 30;
+pub(super) const MAX_BUDGET_BYTES: usize = 4 << 30;
 
 /// Divisor applied to the footprint ceiling: stitching may hold a quarter of the process budget,
 /// leaving the rest to extraction, parsing and the index.
