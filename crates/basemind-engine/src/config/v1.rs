@@ -182,6 +182,13 @@ pub struct ScanConfig {
     /// which enumerate from git rather than from a walk. `0` disables both bounds.
     #[serde(default = "ScanConfig::default_max_candidates")]
     pub max_candidates: usize,
+    /// The most files (changed plus removed) a full working-tree scan may find and still re-stitch
+    /// only those files and their importers, instead of running the wholesale cross-file resolve
+    /// pass. A scan that moved more runs the wholesale pass. `0` (the default) keeps the built-in
+    /// proportional bound: a quarter of the indexed files. Raise it to keep the scoped pass for a
+    /// larger delta, for example a fresh checkout of a distant revision.
+    #[serde(default = "ScanConfig::default_incremental_resolve_max")]
+    pub incremental_resolve_max: usize,
 }
 
 impl ScanConfig {
@@ -235,6 +242,9 @@ impl ScanConfig {
     fn default_max_candidates() -> usize {
         500_000
     }
+    fn default_incremental_resolve_max() -> usize {
+        0
+    }
 }
 
 impl Default for ScanConfig {
@@ -253,6 +263,7 @@ impl Default for ScanConfig {
             eager_l2: Self::default_eager_l2(),
             extra_roots: Self::default_extra_roots(),
             max_candidates: Self::default_max_candidates(),
+            incremental_resolve_max: Self::default_incremental_resolve_max(),
         }
     }
 }
