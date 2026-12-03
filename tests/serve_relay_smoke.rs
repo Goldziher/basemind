@@ -193,7 +193,7 @@ async fn live_serve_sessions(root: &Path) -> u64 {
 }
 
 /// The CLI-only commands, which ADR-0018 and ADR-0047 keep off the agent surface.
-const CLI_ONLY: [(&str, &str); 99] = [
+const CLI_ONLY: [(&str, &str); 23] = [
     ("memory_delete", r#"{"key":"k"}"#),
     ("memory_clear", "{}"),
     ("memory_export", "{}"),
@@ -206,6 +206,7 @@ const CLI_ONLY: [(&str, &str); 99] = [
     ("overview", "{}"),
     ("git_hotspots", "{}"),
     ("git_symbol_diff", r#"{"base":"HEAD"}"#),
+    ("git_cochange", r#"{"path":"a.rs"}"#),
     ("code_migration_check", "{}"),
     ("code_explain", r#"{"target":"a.rs"}"#),
     ("code_deadcode", "{}"),
