@@ -545,8 +545,8 @@ fn hydrate_hits(
 const RERANK_CANDIDATES: usize = 50;
 
 /// Reorder the first hits, one per body in `texts` (at most [`RERANK_CANDIDATES`]), by the
-/// cross-encoder, the rest following in fused order. Nothing is dropped. A failure returns the hits
-/// as they came, with the reason.
+/// cross-encoder, the rest following in fused order. Nothing is dropped. A failure, or an answer naming
+/// an index outside the candidates, returns the hits as they came, with the reason.
 fn rerank_hits(
     ws: &Workspace,
     query: &str,
@@ -563,6 +563,9 @@ fn rerank_hits(
         Ok(scored) => scored,
         Err(error) => return (hits, Some(error.0)),
     };
+    if let Some(&(bad, _)) = scored.iter().find(|&&(index, _)| index >= candidates) {
+        return (hits, Some(format!("the reranker returned index {bad} of {candidates} candidates")));
+    }
     let mut head: Vec<Option<CodeSearchHit>> = hits.drain(..candidates).map(Some).collect();
     let mut reordered = Vec::with_capacity(candidates);
     for &(index, score) in &scored {

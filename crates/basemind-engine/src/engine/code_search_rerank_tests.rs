@@ -70,3 +70,26 @@ fn no_reranker_keeps_the_fused_order_and_reports_the_skip() {
     assert!(kept.iter().all(|hit| hit.rerank_score.is_none()));
     assert!(failure.is_some_and(|reason| reason.contains("skipped")));
 }
+
+/// Answers one valid index and one past the candidates.
+#[derive(Debug)]
+struct OutOfRange;
+
+impl Reranker for OutOfRange {
+    fn rerank(&self, _query: &str, docs: &[&str], _top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
+        Ok(vec![(docs.len() - 1, 0.9), (docs.len() + 5, 0.1)])
+    }
+}
+
+#[test]
+fn an_index_outside_the_candidates_keeps_the_fused_order_and_reports_the_reason() {
+    let (workspace, hits, texts, _dir) = two_hits();
+    let fused = ids(&hits);
+    assert!(workspace.set_reranker(Arc::new(OutOfRange)));
+
+    let (kept, failure) = rerank_hits(&workspace, "retry upload", hits, texts, PRESET);
+
+    assert_eq!(ids(&kept), fused);
+    assert!(kept.iter().all(|hit| hit.rerank_score.is_none()));
+    assert!(failure.is_some_and(|reason| reason.contains("returned index")));
+}
