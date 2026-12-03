@@ -28,6 +28,7 @@ const MEDIUM_CALLS: &[&str] = &[
     "code_rename_plan",
     "code_tests",
     "code_untested",
+    "code_contracts",
     "overview",
 ];
 
@@ -498,6 +499,7 @@ mod tests {
             "code_deadcode",
             "code_tests",
             "code_untested",
+            "code_contracts",
             "overview",
         ] {
             assert_eq!(WorkClass::of(name, None), WorkClass::Medium, "{name}");

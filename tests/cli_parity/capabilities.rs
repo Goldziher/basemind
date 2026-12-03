@@ -221,6 +221,11 @@ pub fn table() -> Vec<Row> {
              (ADR-0047)",
         ),
         cli_only(
+            "code contracts",
+            "gRPC providers linked to their consumers, with a CI exit gate; no tool until an eval kind measures it \
+             (ADR-0047)",
+        ),
+        cli_only(
             "code migration check",
             "a report over repository rule files with a CI exit gate; no tool until an eval kind measures it (ADR-0047)",
         ),

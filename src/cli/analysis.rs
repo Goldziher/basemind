@@ -13,6 +13,8 @@ use super::context::CliContext;
 mod change;
 #[path = "analysis_context.rs"]
 mod context;
+#[path = "analysis_contracts.rs"]
+mod contracts;
 #[path = "analysis_cycles.rs"]
 mod cycles;
 #[path = "analysis_deadcode.rs"]
@@ -62,6 +64,10 @@ pub enum AnalysisCmd {
     /// Symbols no test file reaches through the import graph, most imported first (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_UNTESTED)]
     Untested(reach::UntestedArgs),
+    /// The gRPC services the `.proto` files declare and the generated-stub clients that call them,
+    /// linked by contract id; `--check` lists the orphans (CLI only).
+    #[command(after_long_help = crate::cli::help_code::CODE_CONTRACTS)]
+    Contracts(contracts::ContractsArgs),
     /// Track a migration away from old forms (`check`).
     #[command(subcommand)]
     Migration(MigrationCmd),
@@ -82,6 +88,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::RenamePlan(args) => (change::RENAME_PLAN, change::rename_plan(tools, args).await),
         AnalysisCmd::Tests(args) => ("code_tests", reach::call_tests(tools, args).await),
         AnalysisCmd::Untested(args) => ("code_untested", reach::call_untested(tools, args).await),
+        AnalysisCmd::Contracts(args) => (contracts::TOOL, contracts::call(tools, args).await),
         AnalysisCmd::Migration(cmd) => analysis_migration::call(tools, cmd).await,
     }
 }
@@ -90,6 +97,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
 pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
     match cmd {
         AnalysisCmd::Migration(cmd) => analysis_migration::gate(cmd),
+        AnalysisCmd::Contracts(args) if args.check => Some(Box::new(contracts::fail_on_finding)),
         AnalysisCmd::Deadcode(args) if args.fail_on_dead_code => Some(if args.tier.is_some() {
             Box::new(deadcode::fail_on_listed)
         } else {
@@ -108,6 +116,7 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
         | AnalysisCmd::SafeDelete(_)
         | AnalysisCmd::RenamePlan(_)
         | AnalysisCmd::Tests(_)
-        | AnalysisCmd::Untested(_) => None,
+        | AnalysisCmd::Untested(_)
+        | AnalysisCmd::Contracts(_) => None,
     }
 }

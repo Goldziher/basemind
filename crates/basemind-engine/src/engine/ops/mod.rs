@@ -52,6 +52,8 @@ mod code_read;
 mod code_refs;
 mod code_search;
 mod code_symbols;
+mod contracts;
+mod contracts_match;
 mod cycles;
 mod deadcode;
 mod deadcode_files;

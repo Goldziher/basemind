@@ -193,7 +193,7 @@ async fn live_serve_sessions(root: &Path) -> u64 {
 }
 
 /// The CLI-only commands, which ADR-0018 and ADR-0047 keep off the agent surface.
-const CLI_ONLY: [(&str, &str); 18] = [
+const CLI_ONLY: [(&str, &str); 99] = [
     ("memory_delete", r#"{"key":"k"}"#),
     ("memory_clear", "{}"),
     ("memory_export", "{}"),
@@ -214,6 +214,7 @@ const CLI_ONLY: [(&str, &str); 18] = [
     ("code_context", r#"{"task":"a"}"#),
     ("code_tests", r#"{"path":"a.rs"}"#),
     ("code_untested", "{}"),
+    ("code_contracts", "{}"),
 ];
 
 /// A relay session is an agent's unless its hello says it is a CLI command's. An agent session (a

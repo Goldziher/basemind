@@ -5,6 +5,7 @@ pub mod change;
 pub mod change_impact;
 pub mod cochange;
 pub mod code;
+pub mod contracts;
 pub mod deadcode;
 pub mod explain;
 pub mod files;

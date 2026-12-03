@@ -303,6 +303,22 @@ Example:
 
 Next: `basemind code tests <path>` on a file to see what already reaches it.";
 
+/// `basemind code contracts`.
+pub const CODE_CONTRACTS: &str = "\
+When to use: finding which client calls reach a gRPC service, which `rpc` has no caller, and which
+generated-stub client has no service in the repository.
+
+Returns: each `rpc` of the indexed `.proto` files as `grpc::pkg.Svc/Method` with the client calls
+that reach it, the `rpc`s no call reaches (with the files that build a stub of the service), the
+stub clients whose service no `.proto` file declares, and calls that match more than one contract
+(listed with every candidate, none picked). `--check` leaves the matched links out and exits 1 when
+anything else is listed, for CI.
+
+Example:
+  basemind code contracts --check
+
+Next: `basemind code read <path> --line <n>` on the evidence of a finding.";
+
 /// `basemind code migration check`.
 pub const CODE_MIGRATION_CHECK: &str = "\
 When to use: tracking a migration away from old calls, imports or identifiers.
