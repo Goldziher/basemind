@@ -176,6 +176,33 @@ Example:
 
 Next: `basemind admin telemetry` for the tool calls basemind recorded.";
 
+/// `basemind models list`.
+pub const MODELS_LIST: &str = "\
+When to use: you want to know which models this build downloads, before fetching them or copying a
+model cache to an offline machine.
+
+Returns: one row per embedding preset, reranker preset and the tokenizer, with the Hugging Face
+repository each comes from. What is listed follows the build's features.
+
+Example:
+  basemind models list --json
+
+Next: `basemind models prefetch` to download them.";
+
+/// `basemind models prefetch`.
+pub const MODELS_PREFETCH: &str = "\
+When to use: before going offline, or when baking a CI image, so the first scan or search does not
+download.
+
+Returns: the models fetched. With no flag, the embedding and reranker preset and the tokenizer a
+default configuration uses. Models are cached under `BASEMIND_MODEL_CACHE_DIR` (else the Hugging
+Face cache); the tokenizer under `BASEMIND_TOKENIZER_CACHE_DIR` when set.
+
+Example:
+  basemind models prefetch --embedding balanced --tokenizer
+
+Next: copy the cache directory to the offline machine and set `BASEMIND_OFFLINE=1` there.";
+
 /// `basemind memory put`.
 pub const MEMORY_PUT: &str = "\
 When to use: recording a decision, a convention or a finding that a later session or another

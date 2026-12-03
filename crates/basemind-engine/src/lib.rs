@@ -43,6 +43,7 @@ pub mod lance;
 pub mod lang;
 pub mod lang_grammars;
 pub mod lang_rules;
+pub mod models;
 pub mod once_map;
 pub mod path;
 pub mod path_filter;

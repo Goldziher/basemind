@@ -66,6 +66,8 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 | `basemind cache stats` | Disk footprint per component and process memory. |
 | `basemind cache gc` | Reap the caches of deleted worktrees and their groups, then remove blobs no workspace on the machine references (`--dry-run` only counts). |
 | `basemind cache clear` | Clear one component (`--component`); everything but `git-cache` needs `--yes` off a terminal. |
+| `basemind models list` | The embedding presets, reranker presets and tokenizer this build can download. |
+| `basemind models prefetch` | Download models into the model cache ahead of use (`--embedding`, `--reranker`, `--tokenizer`; no flag fetches a default configuration's). |
 | `basemind upgrade --plan` | Before a release-minor rebuild: per group and workspace, what is rebuilt, the bytes freed and needed, and a scan estimate. Writes nothing. |
 
 ## Admin and reports
