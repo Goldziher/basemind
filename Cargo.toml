@@ -190,7 +190,7 @@ ignore = "0.4"
 # ~keep It pulls tonic/arrow-flight/reqwest in but nothing is invoked; drop it once upstream fixes the gate.
 # ~keep Arrow is never a direct dependency: `src/lance` takes it from `lancedb::arrow`, so schema and array
 # types always share LanceDB's identity. A separate Arrow major forks them and breaks `Scannable`/`Schema`. ~keep
-lancedb = { version = "0.41.0", features = ["remote"], optional = true }
+lancedb = { version = "0.42.1", features = ["remote"], optional = true }
 libc = "0.2"
 memchr = "2"
 notify = "9"
@@ -221,7 +221,7 @@ toml = "1.2"
 tracing = "0.1"
 tracing-chrome = { version = "0.7", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-xberg = { version = "1.5.4", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
+xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
 zstd = "0.14.5"
 
 # ~keep `basemind serve --lead` (ADR-0040) hosts the agent-launch supervisor; launching is Unix-only.
