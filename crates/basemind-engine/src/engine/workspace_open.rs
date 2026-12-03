@@ -18,8 +18,13 @@
 //! # }
 //! ```
 //!
+//! A workspace opened with [`OpenOptions::background`] over an existing index returns with its map
+//! still empty and [`Workspace::cache_warming`] set: `open` does not build the map, so the host
+//! owes the warm. Run [`Workspace::warm`] (on a thread of its own, to keep serving meanwhile); until
+//! it returns, [`Workspace::wait_for_warm`] waits and queries see the empty map.
+//!
 //! To wait for a workspace to be ready, read [`Workspace::lifecycle`], block on
-//! [`Workspace::wait_for_warm`], or build the map on first use with
+//! [`Workspace::wait_for_warm`] once the warm runs, or build the map on first use with
 //! [`Workspace::build_map_on_demand`] when [`OpenOptions::lazy_cache`] is set.
 
 use std::fmt;
@@ -268,7 +273,7 @@ impl Workspace {
             GitCache::open(&basemind_dir, GIT_CACHE_MEM, false)
                 .map_err(|e| EngineError::unavailable(format!("open the git cache: {e}")))?,
         );
-        let git_history = open_history(&root, repo.is_some(), &options);
+        let git_history = open_history(&root, repo.is_some(), &options, &basemind_dir);
         let plan = boot_plan(&store, &options);
         let mut workspace = Workspace::new(store, root, config, repo, git_cache, git_history, options);
         apply_hooks(&mut workspace, hooks);
@@ -320,11 +325,13 @@ fn open_store(root: &Path, view: &str, options: &OpenOptions) -> Result<Store, E
 }
 
 /// The git-history handle: opened when this process may write the index (or the index exists),
-/// absent when history reads should live-walk.
+/// absent when history reads should live-walk. `held_dir` is the cache directory whose writer lock
+/// this opening already holds; a lock there is this workspace's own, not another writer's.
 fn open_history(
     root: &Path,
     has_repo: bool,
     options: &OpenOptions,
+    held_dir: &Path,
 ) -> Option<Arc<crate::git_history::GitHistoryIndex>> {
     if !has_repo || !crate::git_history::index_enabled() {
         return None;
@@ -335,7 +342,7 @@ fn open_history(
     }
     let opened = if options.background {
         crate::git_history::GitHistoryIndex::open(&dir)
-    } else if crate::store_lock::writer_lock_is_held(&dir) {
+    } else if dir != held_dir && crate::store_lock::writer_lock_is_held(&dir) {
         return None;
     } else {
         crate::git_history::GitHistoryIndex::open_once(&dir)

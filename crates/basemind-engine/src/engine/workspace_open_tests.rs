@@ -16,7 +16,8 @@ fn fixture_repo() -> tempfile::TempDir {
 
 fn process_engine() -> Engine {
     crate::store::init_isolated_cache();
-    Engine::builder().build().expect("an engine on the process configuration")
+    Engine::new(crate::config::engine::EngineConfig::clone(&crate::config::engine::current()))
+        .expect("an engine on the process configuration")
 }
 
 fn spec(root: &Path) -> WorkspaceSpec {
@@ -81,10 +82,38 @@ fn a_hook_that_captures_state_runs_on_a_history_sync_request() {
 fn an_engine_on_another_data_home_cannot_open_a_workspace() {
     crate::store::init_isolated_cache();
     let (repo, elsewhere) = (fixture_repo(), tempfile::tempdir().expect("data home"));
-    let engine = Engine::builder()
-        .config(crate::config::engine::EngineConfig::new(DataRoot::new(elsewhere.path())))
-        .build()
-        .expect("an engine on its own home");
+    let engine = Engine::unchecked_for_test(crate::config::engine::EngineConfig::new(DataRoot::new(
+        elsewhere.path(),
+    )));
     let refused = Workspace::open(&engine, spec(repo.path()));
     assert!(matches!(refused, Err(EngineError::Unavailable(_))), "{:?}", refused.err());
+}
+
+#[test]
+fn a_background_open_over_an_index_leaves_the_warm_to_the_caller() {
+    let (repo, engine) = (fixture_repo(), process_engine());
+    drop(Workspace::open(&engine, spec(repo.path()).run_boot_scan(true)).expect("index the fixture"));
+    let options = OpenOptions::default().background(true);
+    let workspace = Workspace::open(&engine, spec(repo.path()).options(options)).expect("reopen");
+    assert!(workspace.cache_warming.load(Ordering::Relaxed), "the map is still owed");
+    assert_eq!(workspace.cache.load().len(), 0, "open built no map");
+
+    workspace.warm();
+
+    assert!(!workspace.cache_warming.load(Ordering::Relaxed));
+    assert_eq!(workspace.cache.load().len(), 1, "the warm built the map");
+}
+
+#[test]
+fn a_default_open_keeps_the_history_index_its_own_writer_lock_guards() {
+    let (repo, engine) = (fixture_repo(), process_engine());
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(repo.path()).status();
+    assert!(init.expect("run git").success());
+    let dir = crate::git_history::shared_history_basemind_dir(repo.path());
+    std::fs::create_dir_all(&dir).expect("cache directory");
+    drop(crate::git_history::GitHistoryIndex::open(&dir).expect("create the history index"));
+
+    let workspace = Workspace::open(&engine, spec(repo.path())).expect("open");
+
+    assert!(workspace.git_history.is_some(), "the index is served, not live-walked");
 }
