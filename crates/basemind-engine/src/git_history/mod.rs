@@ -76,13 +76,13 @@ use thiserror::Error;
 
 use crate::path::RelPath;
 
-/// On-disk schema for the git-history store. Offset from [`crate::version::RELEASE_MINOR`] (the
-/// code index owns `+2`, git_cache `+1`), so it moves with each minor release but is independent of
+/// On-disk schema for the git-history store: [`crate::version::GIT_HISTORY_FORMAT`], independent of
 /// the code-map index schema. An older on-disk schema wipes `git-history.fjall/` on open and the next
 /// scan rebuilds; a newer one is refused ([`GitHistoryError::NewerSchema`]).
 ///
-/// The offset is `+5`: bumped from `+4` when the stored commit-meta head gained an `author_email`
-/// field (`sha ‖ time ‖ author ‖ email ‖ summary ‖ files`) for git-history full-text search. The
+/// The history below counts the revisions that were added to the release minor. `+5` was bumped from
+/// `+4` when the stored commit-meta head gained an `author_email` field
+/// (`sha ‖ time ‖ author ‖ email ‖ summary ‖ files`) for git-history full-text search. The
 /// prior `+4` bump switched the posting-list byte format from ascending (full-scan tail) to
 /// **newest-first** delta-varints (O(n) head decode). The format is part of this still-unreleased
 /// feature, so the bump only forces in-flight dev indexes to rebuild.
@@ -111,7 +111,7 @@ use crate::path::RelPath;
 ///
 /// `+13` adds the `gh_term_dict` keyspace and indexes identifier parts (`BulkConfig` → `bulk`,
 /// `config`) beside the whole term, for typo-tolerant search.
-pub const GIT_HISTORY_SCHEMA: u32 = crate::version::RELEASE_MINOR as u32 + 13;
+pub const GIT_HISTORY_SCHEMA: u32 = crate::version::GIT_HISTORY_FORMAT;
 
 /// How many tips the index keeps reachability for. Each is a bitset of one bit per indexed commit
 /// (32 KiB at a quarter-million commits), so the bound is a few MiB; past it the tip synced least

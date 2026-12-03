@@ -36,7 +36,7 @@ publish workflow both run it, and it fails on any surface that is missing or dis
 | `plugin/.hermes/plugins/basemind/{__init__.py,plugin.yaml}` | Cargo form | Generated copy of the Hermes plugin. |
 | `plugin/{package.json,plugin.json,gemini-extension.json,kimi.plugin.json}` and `plugin/.{claude,codex,cursor,factory}-plugin/plugin.json` `version` | `X.Y.Z` or `X.Y.Z-rc.N` | Generated per-runtime manifests of the marketplace bundle. |
 | `kimi.plugin.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | Root Kimi manifest. |
-| `crates/basemind-engine/src/version.rs` `RELEASE_MINOR` | `u16` | Bumped only when the MINOR component changes (or major-100 carry for `1.X` and beyond). |
+| `crates/basemind-engine/src/version.rs` `RELEASE_MINOR` | `u16` | Bumped only when the MINOR component changes (or major-100 carry for `1.X` and beyond). Tracks the release for tooling; no persisted format reads it. |
 | `package.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | Workspace root marker (private). |
 | `opencode-plugin/package.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | `basemind-opencode` npm package. |
 | `.claude-plugin/plugin.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | Claude Code plugin manifest. |
@@ -50,8 +50,9 @@ publish workflow both run it, and it fails on any surface that is missing or dis
 - **Patch** (`0.1.0` → `0.1.1`): blob + index format MUST stay compatible. `RELEASE_MINOR`
   unchanged. `release:sync-version` enforces this — it only edits `RELEASE_MINOR` if the minor
   component actually changed.
-- **Minor** (`0.1.x` → `0.2.0`): `RELEASE_MINOR` bumps by 1. All users wipe `.basemind/` on
-  next scan (intentional). Mention the wipe in the CHANGELOG `## [0.X.0]` heading.
+- **Minor** (`0.1.x` → `0.2.0`): `RELEASE_MINOR` bumps by 1. Only the stores whose format constant
+  (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`) moved in that release
+  are rebuilt on next scan; mention any rebuild in the CHANGELOG `## [0.X.0]` heading.
 - **Major** (`0.X.y` → `1.0.0`): `RELEASE_MINOR` jumps to `100`. After 1.0, the formula is
   `major * 100 + minor`. Encode this carefully — the `release:sync-version` script already does the
   arithmetic.

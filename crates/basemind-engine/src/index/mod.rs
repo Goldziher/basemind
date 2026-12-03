@@ -52,29 +52,11 @@ use fjall::config::CompressionPolicy;
 use fjall::{CompressionType, Database, Keyspace, KeyspaceCreateOptions};
 use thiserror::Error;
 
-/// The index-layout revision, added to `RELEASE_MINOR` to form [`INDEX_SCHEMA_VER`]. Bump this
-/// (per the `index-keyspace-evolution` skill) whenever the on-disk keyspace layout changes
-/// independently of a release: `+1` was the `imports_by_path` companion partition; `+2` the
-/// `implementations_by_trait` / `implementations_by_path` partitions for `find_implementations`;
-/// `+3` the `refs_by_def` / `refs_by_path` partitions for the code-intelligence tier's
-/// scope/import-resolved `find_references` / `goto_definition`; `+4` the `code_bm25_postings` /
-/// `code_bm25_by_path` partitions for the code-search BM25 keyword lane (`search_code mode=keyword`);
-/// `+5` the per-keyspace [`KEYSPACE_MEMTABLE_BYTES`] sizing — fjall persists `max_memtable_size`
-/// into its meta keyspace at *create* time and recovers it on reopen, ignoring the create options
-/// for a keyspace that already exists, so an index built by an earlier build would keep the 64 MiB
-/// default forever unless the schema mismatch forces it to be recreated; `+6` the LZ4-at-every-level
-/// block compression ([`index_keyspace_options`]), persisted at create time for the same reason;
-/// `+7` the key-per-restart data blocks of the scan-read keyspaces ([`DENSE_RESTART_KEYSPACES`]),
-/// persisted at create time too, and the write-only `imports_by_module` / `imports_by_path`
-/// partitions dropped (ADR-0028 rule 6).
-const INDEX_PARTITION_REVISION: u32 = 7;
-
-/// Bumped whenever the on-disk key layout changes — the sum of `RELEASE_MINOR` and the
-/// `INDEX_PARTITION_REVISION` offset, monotonic across both. When `RELEASE_MINOR` next bumps,
-/// both move together. Decoupled from blob schema ([`crate::extract::SCHEMA_VER`]) which stays tied
-/// to `RELEASE_MINOR` — blobs remain valid across a pure index revision; only the secondary index
+/// The version of the index's on-disk layout: [`crate::version::INDEX_FORMAT`]. A mismatch wipes the
+/// group index and the next scan rebuilds it; a newer one is refused. Blobs stay valid across an
+/// index-only bump ([`crate::extract::SCHEMA_VER`] is its own format); only the secondary index
 /// rebuilds on next open via the wipe-on-mismatch flow in [`IndexDb::open`].
-pub const INDEX_SCHEMA_VER: u32 = crate::version::RELEASE_MINOR as u32 + INDEX_PARTITION_REVISION;
+pub const INDEX_SCHEMA_VER: u32 = crate::version::INDEX_FORMAT;
 
 const META_SCHEMA_VER: &[u8] = b"schema_ver";
 
@@ -204,7 +186,7 @@ const fn memtable_ceiling_bytes() -> u64 {
 ///
 /// fjall reads `max_memtable_size` from the create options only when the keyspace does not yet
 /// exist; every later open recovers the value it persisted then. That is what couples this sizing
-/// to [`INDEX_PARTITION_REVISION`] — without the bump, an index created by an earlier build would
+/// to [`INDEX_SCHEMA_VER`] — without the bump, an index created by an earlier build would
 /// never pick the new sizes up.
 fn open_keyspace(db: &Database, name: &str) -> Result<Keyspace, IndexError> {
     let bytes = memtable_bytes_for(name);
@@ -236,7 +218,7 @@ const DENSE_RESTART_KEYSPACES: [&str; 4] = [
 /// L1 — where most of a freshly bulk-built index sits — uncompressed. Blocks record their own
 /// compression in the table metadata, so tables written under the old policy still read; the policy
 /// itself is persisted at keyspace creation, which is why this ships with an
-/// [`INDEX_PARTITION_REVISION`] bump.
+/// [`INDEX_SCHEMA_VER`] bump.
 fn index_keyspace_options(memtable_bytes: u64) -> KeyspaceCreateOptions {
     KeyspaceCreateOptions::default()
         .max_memtable_size(memtable_bytes)
