@@ -16,8 +16,9 @@ languages once; nothing is wiped.
 ## Structural symbol history
 
 Symbol history in `structural` and `structural_loose` mode now counts an operator or keyword change
-and a changed numeric literal in Java, C and C++ as a change to the symbol, so it lists commits it
-used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
+as a change to the symbol, and `structural` mode also counts a changed numeric literal in Java, C and
+C++ and changed Go string contents (`structural_loose` ignores literal contents by design), so it lists
+commits it used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
 nothing is rebuilt.
 
 ## Upgrading from 0.33 to 0.34

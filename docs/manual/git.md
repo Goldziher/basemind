@@ -57,7 +57,7 @@ by `hash_mode`, `basemind git log --symbol <name> --hash-mode <mode>` or
 | --- | --- |
 | `normalized` (default) | the bytes differ after comments are removed and whitespace runs collapsed |
 | `structural` | the syntax tree differs: a name, an operator, a keyword or a literal's contents |
-| `structural_loose` | as `structural`, except a literal's contents, so a number or string edit is not a change |
+| `structural-loose` (CLI) or `structural_loose` (`git_log` `hash_mode`) | as `structural`, except a literal's contents, so a number or string edit is not a change |
 
 Comments, whitespace, brackets, commas, semicolons and line ends never count in the structural modes.
 

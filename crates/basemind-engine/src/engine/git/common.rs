@@ -392,6 +392,7 @@ mod tests {
     use crate::lang::LangId;
     const RUST: LangId = "rust";
     const PYTHON: LangId = "python";
+    const GO: LangId = "go";
 
     fn hunk(sha: &str, start_line: u32, end_line: u32, source: Option<&str>) -> crate::git::BlameHunk {
         crate::git::BlameHunk {
@@ -539,6 +540,31 @@ mod tests {
             fingerprint_for(b, RUST, HashMode::Structural),
             "Structural mode must register a literal value change as a body change"
         );
+    }
+
+    #[test]
+    fn go_string_content_edits_are_structural_but_not_loose_changes() {
+        for (a, b) in [
+            (
+                &b"package p\nfunc alpha() string {\n\treturn \"a\"\n}\n"[..],
+                &b"package p\nfunc alpha() string {\n\treturn \"b\"\n}\n"[..],
+            ),
+            (
+                &b"package p\nfunc alpha() string {\n\treturn `a`\n}\n"[..],
+                &b"package p\nfunc alpha() string {\n\treturn `b`\n}\n"[..],
+            ),
+        ] {
+            assert_ne!(
+                fingerprint_for(a, GO, HashMode::Structural),
+                fingerprint_for(b, GO, HashMode::Structural),
+                "Structural mode must register a Go string content change"
+            );
+            assert_eq!(
+                fingerprint_for(a, GO, HashMode::StructuralLoose),
+                fingerprint_for(b, GO, HashMode::StructuralLoose),
+                "StructuralLoose must ignore a Go string content change"
+            );
+        }
     }
 
     #[test]

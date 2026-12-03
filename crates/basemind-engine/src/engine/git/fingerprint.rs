@@ -228,6 +228,8 @@ fn is_literal_kind(kind: &str) -> bool {
             "string"
                 | "string_fragment"
                 | "string_content"
+                | "interpreted_string_literal_content"
+                | "raw_string_literal_content"
                 | "escape_sequence"
                 | "template_string"
                 | "template_substitution"
