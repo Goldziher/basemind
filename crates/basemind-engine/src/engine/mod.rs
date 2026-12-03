@@ -62,6 +62,9 @@ pub mod tool_args;
 pub mod tool_names;
 pub mod types;
 pub mod workspace;
+mod workspace_open;
+#[cfg(test)]
+mod workspace_open_tests;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;

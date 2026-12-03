@@ -79,6 +79,17 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+impl Engine {
+    /// A handle on `config` without checking it against the installed configuration. A test uses it
+    /// to build an engine on another data home.
+    pub(crate) fn unchecked_for_test(config: EngineConfig) -> Self {
+        Self {
+            config: Arc::new(config),
+        }
+    }
+}
+
 /// `a` and `b` are one configuration: every setting equal, the data homes one directory.
 pub(super) fn same_config(a: &EngineConfig, b: &EngineConfig) -> bool {
     a.data_root.same_home(&b.data_root)
