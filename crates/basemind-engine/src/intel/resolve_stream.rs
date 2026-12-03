@@ -48,7 +48,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 
@@ -89,6 +89,9 @@ struct Job {
 struct Shared {
     /// Set to drop the queued work instead of doing it.
     abandon: AtomicBool,
+    /// Milliseconds on the process clock until which jobs are left to the pass without waiting,
+    /// set when one waited for headroom in vain.
+    hold_until_ms: AtomicU64,
     offered: AtomicUsize,
     /// Not queued: the queue was full or already closed.
     dropped: AtomicUsize,
@@ -309,7 +312,7 @@ impl Worker {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            if !wait_for_headroom(&self.shared.abandon) {
+            if !wait_for_headroom(&self.shared.abandon, &self.shared.hold_until_ms) {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -381,9 +384,19 @@ pub(crate) const WARM_RSS_CEILING_BYTES: u64 = 3 << 30;
 
 /// Longest a job waits for the resident set to fall under [`WARM_RSS_CEILING_BYTES`] before it is
 /// left to the resolve pass.
-const WARM_HEADROOM_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const WARM_HEADROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
-const WARM_HEADROOM_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// How long every job is left to the pass, without waiting, after one waited in vain. Without it a
+/// queue of thousands of jobs would each wait out [`WARM_HEADROOM_WAIT`] in turn.
+const WARM_HOLD_MS: u64 = 1_000;
+
+const WARM_HEADROOM_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// Milliseconds since the first call in this process.
+fn process_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    u64::try_from(START.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+}
 
 /// Whether the resident set is under `ceiling`; true when it cannot be read.
 fn rss_under(ceiling: u64) -> bool {
@@ -391,15 +404,23 @@ fn rss_under(ceiling: u64) -> bool {
 }
 
 /// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under the warm-up ceiling,
-/// handing freed pages back while waiting. False when it stayed over or the warm-up was abandoned.
-fn wait_for_headroom(abandon: &AtomicBool) -> bool {
-    wait_for_headroom_under(WARM_RSS_CEILING_BYTES, abandon)
+/// handing freed pages back while waiting. False when it stayed over (the other jobs then skip for
+/// [`WARM_HOLD_MS`]) or the warm-up was abandoned.
+fn wait_for_headroom(abandon: &AtomicBool, hold_until_ms: &AtomicU64) -> bool {
+    wait_for_headroom_under(WARM_RSS_CEILING_BYTES, abandon, hold_until_ms)
 }
 
-fn wait_for_headroom_under(ceiling: u64, abandon: &AtomicBool) -> bool {
+fn wait_for_headroom_under(ceiling: u64, abandon: &AtomicBool, hold_until_ms: &AtomicU64) -> bool {
+    if rss_under(ceiling) {
+        return true;
+    }
+    if process_ms() < hold_until_ms.load(Ordering::Relaxed) {
+        return false;
+    }
     let deadline = std::time::Instant::now() + WARM_HEADROOM_WAIT;
     while !rss_under(ceiling) {
         if abandon.load(Ordering::Relaxed) || std::time::Instant::now() >= deadline {
+            hold_until_ms.store(process_ms().saturating_add(WARM_HOLD_MS), Ordering::Relaxed);
             return false;
         }
         crate::allocator::release_unused_memory();
