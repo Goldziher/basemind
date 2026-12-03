@@ -23,6 +23,14 @@ pub struct ImpactArgs {
     /// The target is this symbol, whatever files exist.
     #[arg(long, conflicts_with_all = ["diff", "changed"])]
     symbol: Option<String>,
+    /// With a symbol target: pin it to the definition in this file, and follow only callers bound
+    /// to it.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["diff", "changed"])]
+    symbol_path: Option<String>,
+    /// With `--symbol-path`: the 1-based line the definition starts on, to tell apart definitions
+    /// of one name in one file.
+    #[arg(long, value_name = "LINE", requires = "symbol_path")]
+    symbol_line: Option<u32>,
     /// The files a change touches: a revision's merge base with `HEAD` diffed against the working
     /// tree, `A..B` or `A...B`.
     #[arg(long, conflicts_with = "changed")]
@@ -56,8 +64,12 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
         depth: args.depth,
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
+        symbol_line: args.symbol_line,
         ..ImpactParams::default()
     };
+    if let Some(pinned) = args.symbol_path {
+        p.symbol_path = crate::path::normalize_query_path(&pinned, tools.root()).map(RelPath::from);
+    }
     if let Some(target) = args.target {
         match file_target(tools.root(), &target) {
             Some(path) => p.path = Some(path),
