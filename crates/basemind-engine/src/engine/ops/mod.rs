@@ -44,6 +44,8 @@ mod search_limit_tests {
 }
 
 mod change_check;
+#[cfg(all(test, any(feature = "code-intel-js", feature = "code-intel-stack")))]
+mod call_control_tests;
 pub mod code_grep;
 mod code_outline;
 mod code_read;

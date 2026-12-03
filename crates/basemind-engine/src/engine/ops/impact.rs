@@ -5,6 +5,7 @@
 
 use ahash::AHashSet;
 
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::freshness;
 use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tiers, WalkLimits, import_graph};
@@ -34,6 +35,14 @@ impl Workspace {
     /// `basemind code impact`: the files that import the target files and the files they import,
     /// transitively to `depth`, and for a symbol its graded callers and calls.
     pub fn code_impact(&self, p: ImpactParams) -> Result<ImpactResponse, EngineError> {
+        self.code_impact_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_impact`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before the target is resolved, after it, after the import graph is built, and before the
+    /// call-level answer of a symbol.
+    pub fn code_impact_until(&self, p: ImpactParams, control: &CallControl) -> Result<ImpactResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let named = usize::from(p.path.is_some()) + usize::from(p.symbol.is_some()) + usize::from(p.diff.is_some());
         if named != 1 {
@@ -53,8 +62,11 @@ impl Workspace {
         } else {
             diff_target(self, p.diff.as_deref().unwrap_or_default())?
         };
+        control.check()?;
         let graph = import_graph(self)?;
+        control.check()?;
         let mut response = answer(&graph, targets, limits, tiers);
+        control.check()?;
         if let Some(name) = symbol {
             add_calls(self, &mut response, &name, limits.depth, follow_name_unique);
         }

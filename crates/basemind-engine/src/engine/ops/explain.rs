@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::engine::budget::budget;
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
@@ -86,6 +87,13 @@ struct Briefing {
 impl Workspace {
     /// `basemind code explain`: a briefing on a symbol, a file, or the definition at `path:line`.
     pub fn code_explain(&self, p: ExplainParams) -> Result<ExplainResponse, EngineError> {
+        self.code_explain_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_explain`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before the target is classified, after it, and after the briefing is built.
+    pub fn code_explain_until(&self, p: ExplainParams, control: &CallControl) -> Result<ExplainResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let limit = p.limit.unwrap_or(LIMIT_DEFAULT);
         if limit == 0 || limit > LIMIT_MAX {
@@ -96,6 +104,7 @@ impl Workspace {
             return Err(shape(&format!("`depth` is 1 to {DEPTH_MAX}")));
         }
         let target = classify(self, &p.target)?;
+        control.check()?;
         let file = matches!(target, Target::File(_));
         if file && p.depth.is_some() {
             return Err(shape("`depth` walks a symbol's callers; a file target takes none"));
@@ -116,6 +125,7 @@ impl Workspace {
             Target::At(path, line) => symbol::briefing(self, pick::symbol_at(self, path, line)?, &asked)?,
             Target::Name(name) => symbol::briefing(self, pick::symbol_named(self, &name)?, &asked)?,
         };
+        control.check()?;
         let budget = budget(p.max_tokens).map_or(u64::MAX, u64::from);
         fit(&mut briefing, budget, p.sections.as_deref())?;
         let mut response = briefing.response;

@@ -8,6 +8,9 @@ mod builder;
 #[cfg(test)]
 mod builder_tests;
 pub mod by_path;
+pub mod call_control;
+#[cfg(test)]
+mod call_control_tests;
 pub mod changed;
 mod code_search;
 pub mod content_pools;
@@ -70,6 +73,7 @@ mod workspace_open_tests;
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
 pub use builder::EngineBuilder;
+pub use call_control::{CallControl, CancelToken};
 pub use error::{BUSY_DATA, EngineError};
 pub use handle::Engine;
 pub use map_cache::MapCache;
