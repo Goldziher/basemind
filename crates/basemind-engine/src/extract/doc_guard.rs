@@ -19,8 +19,10 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 /// Size cutovers above which a text-like document skips the markdown splitter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChunkCutovers {
     /// Structured or marked-up text: markdown, csv, json, yaml, xml, toml, ini.
     pub markdown_bytes: u64,

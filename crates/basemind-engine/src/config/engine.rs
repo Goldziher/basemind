@@ -52,6 +52,8 @@ pub struct EngineConfig {
     pub admission: super::daemon::AdmissionLimits,
     /// Package caches outside the repository that `[documents.dependencies]` reads from.
     pub dependency_homes: DependencyHomes,
+    /// Where document extraction runs: on a thread of this process, or in worker processes.
+    pub doc_isolation: DocIsolationPolicy,
 }
 
 impl Default for EngineConfig {
@@ -70,6 +72,66 @@ impl Default for EngineConfig {
             daemon_caps: super::daemon::DaemonCaps::default(),
             admission: super::daemon::AdmissionLimits::default(),
             dependency_homes: DependencyHomes::default(),
+            doc_isolation: DocIsolationPolicy::default(),
+        }
+    }
+}
+
+/// Where document extraction (PDF, Office, HTML, images) runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocIsolation {
+    /// On a dedicated thread of the scanning process, abandoned if it overruns its budget.
+    #[default]
+    Thread,
+    /// In a pool of worker processes: a parser that crashes or never returns costs one document, not
+    /// the scan. Faults only; the worker is not sandboxed (see the manual's "Isolating document
+    /// extraction").
+    Process,
+}
+
+impl DocIsolation {
+    /// The spelling the setting, the variable and `index_status` use.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Thread => "thread",
+            Self::Process => "process",
+        }
+    }
+
+    /// The mode `value` spells, ignoring case and surrounding whitespace.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Thread, Self::Process]
+            .into_iter()
+            .find(|mode| value.trim().eq_ignore_ascii_case(mode.as_str()))
+    }
+}
+
+/// Worker processes a scan starts at most, unless the operator sets another count.
+pub const DEFAULT_DOC_WORKERS: usize = 4;
+
+/// The operator's choice of document-extraction isolation. Only the operator makes it: a
+/// repository's own `basemind.toml` can neither pick `process` nor weaken it back to `thread`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DocIsolationPolicy {
+    /// Where extraction runs (`BASEMIND_DOCUMENTS_ISOLATE`, else `[documents] isolate` in the user
+    /// settings file).
+    pub mode: DocIsolation,
+    /// Most worker processes alive at once in `process` mode (`BASEMIND_DOCUMENT_WORKERS`, else
+    /// `[documents] workers` in the user settings file).
+    pub workers: usize,
+    /// The program that runs as a worker, invoked with `extract-worker`. `None` is this
+    /// executable; a program embedding the engine names the `basemind` binary here.
+    pub program: Option<PathBuf>,
+}
+
+impl Default for DocIsolationPolicy {
+    fn default() -> Self {
+        Self {
+            mode: DocIsolation::Thread,
+            workers: DEFAULT_DOC_WORKERS,
+            program: None,
         }
     }
 }

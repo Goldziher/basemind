@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::config::daemon::{AdmissionLimits, DaemonCaps};
-use crate::config::engine::DependencyHomes;
+use crate::config::engine::{DependencyHomes, DocIsolation};
 use crate::config::engine::{ExtraRootsGrant, bool_env};
 use crate::config::root_guard::ALLOW_ANY_ROOT_ENV;
 use crate::config::trust::{ALLOW_DEPENDENCY_ROOTS_ENV, ALLOW_FOLLOW_SYMLINKS_ENV};
@@ -43,6 +43,10 @@ pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
 pub const GIT_CACHE_MAX_BYTES_ENV: &str = "BASEMIND_GIT_CACHE_LOG_MAX_BYTES";
 pub const GREP_BLOOM_ENV: &str = "BASEMIND_GREP_BLOOM";
+/// `thread` or `process`: where document extraction runs.
+pub const DOCUMENTS_ISOLATE_ENV: &str = "BASEMIND_DOCUMENTS_ISOLATE";
+/// Most document extraction worker processes alive at once in `process` mode.
+pub const DOCUMENT_WORKERS_ENV: &str = "BASEMIND_DOCUMENT_WORKERS";
 /// Cargo's home; `~/.cargo` when unset.
 pub const CARGO_HOME_ENV: &str = "CARGO_HOME";
 /// The Go module cache; `$GOPATH/pkg/mod` when unset.
@@ -119,10 +123,43 @@ pub fn engine_config_from(
     git(&lookup, &mut config)?;
     config.index_cache_bytes = text(&lookup, INDEX_CACHE_BYTES_ENV).and_then(|raw| raw.parse::<u64>().ok());
     config.grep_bloom = flag(&lookup, GREP_BLOOM_ENV)?.unwrap_or(true);
+    doc_isolation(&lookup, settings, &mut config)?;
     config.daemon_caps = DaemonCaps::from_vars(|name| text(&lookup, name));
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
     check_runtime_flags(&lookup)?;
     Ok(config)
+}
+
+/// The document-extraction isolation: the variable over the user settings over the default. A mode
+/// that is neither `thread` nor `process`, or a worker count that is not a positive integer, is an
+/// error: a misspelt isolation setting must not fall back to the weaker mode in silence.
+fn doc_isolation(
+    lookup: &impl Fn(&str) -> Option<OsString>,
+    settings: &UserSettings,
+    config: &mut EngineConfig,
+) -> Result<(), EngineError> {
+    let policy = &mut config.doc_isolation;
+    if let Some(mode) = settings.documents.isolate {
+        policy.mode = mode;
+    }
+    if let Some(workers) = settings.documents.workers.filter(|workers| *workers > 0) {
+        policy.workers = workers;
+    }
+    if let Some(value) = text(lookup, DOCUMENTS_ISOLATE_ENV) {
+        policy.mode = DocIsolation::parse(&value).ok_or_else(|| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENTS_ISOLATE_ENV} must be `thread` or `process`, not {value:?}"
+            ))
+        })?;
+    }
+    if let Some(value) = text(lookup, DOCUMENT_WORKERS_ENV) {
+        policy.workers = value.trim().parse::<usize>().ok().filter(|workers| *workers > 0).ok_or_else(|| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENT_WORKERS_ENV} must be a positive integer, not {value:?}"
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 /// Refuse a non-boolean value of the booleans the comms layer reads when it acts rather than at
@@ -544,6 +581,49 @@ mod tests {
             assert_eq!(
                 config_with(&vars, &settings).gc.budget,
                 Some(CacheBudget::Fixed(8192 << 20))
+            );
+        }
+    }
+
+    #[test]
+    fn document_extraction_runs_on_a_thread_unless_the_operator_says_otherwise() {
+        let policy = config_of(&[]).doc_isolation;
+        assert_eq!(policy.mode, DocIsolation::Thread);
+        assert_eq!(policy.workers, crate::config::engine::DEFAULT_DOC_WORKERS);
+        assert_eq!(policy.program, None);
+    }
+
+    #[test]
+    fn the_isolation_variables_win_over_the_user_settings() {
+        let mut settings = UserSettings::default();
+        settings.documents.isolate = Some(DocIsolation::Process);
+        settings.documents.workers = Some(2);
+        let from_settings = config_with(&[], &settings).doc_isolation;
+        assert_eq!((from_settings.mode, from_settings.workers), (DocIsolation::Process, 2));
+
+        let overridden = config_with(
+            &[(DOCUMENTS_ISOLATE_ENV, " Thread "), (DOCUMENT_WORKERS_ENV, "6")],
+            &settings,
+        )
+        .doc_isolation;
+        assert_eq!((overridden.mode, overridden.workers), (DocIsolation::Thread, 6));
+
+        let blank = config_with(&[(DOCUMENTS_ISOLATE_ENV, " ")], &settings).doc_isolation;
+        assert_eq!(blank.mode, DocIsolation::Process, "a blank variable counts as unset");
+    }
+
+    #[test]
+    fn a_misspelt_isolation_setting_is_an_error_not_the_weaker_mode() {
+        for (name, value) in [
+            (DOCUMENTS_ISOLATE_ENV, "sandbox"),
+            (DOCUMENTS_ISOLATE_ENV, "1"),
+            (DOCUMENT_WORKERS_ENV, "0"),
+            (DOCUMENT_WORKERS_ENV, "many"),
+        ] {
+            let refused = try_config_of(&[(name, value)]);
+            assert!(
+                refused.is_err_and(|error| error.to_string().contains(name)),
+                "{name}={value} must be refused by name"
             );
         }
     }

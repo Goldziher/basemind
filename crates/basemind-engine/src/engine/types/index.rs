@@ -170,6 +170,11 @@ pub struct StatusResponse {
     /// many run and how many wait. Absent when no server answered (an in-process engine call).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<AdmissionStatus>,
+    /// Where document extraction runs: `thread` (this process) or `process` (pooled worker
+    /// processes, so a parser crash costs one document). `process` contains faults, not hostile
+    /// input: the workers are not sandboxed. Always reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_isolation: Option<String>,
     /// The decoded-outline cache behind this workspace's read stack: its resident bytes against its
     /// budget, and how much of it is this stack's own. Absent while the read stack is still booting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
