@@ -192,7 +192,8 @@ fn without_a_footprint_reading_admission_is_weight_only() {
     let reading = AtomicU64::new(0);
     let admission = gated(&reading);
     let _first = admission.acquire(60);
-    assert!(admission.try_acquire(40).is_some(), "an unavailable sampler does not gate");
+    let second = admission.try_acquire(40);
+    assert!(second.is_some(), "an unavailable sampler does not gate");
     assert!(admission.try_acquire(1).is_none(), "the weight budget still binds");
 }
 

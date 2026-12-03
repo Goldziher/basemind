@@ -322,6 +322,7 @@ pub(crate) fn probe(path: &Path, exists: bool, coverage: Coverage) {
 
 /// Record the canonical form (`canonical`) or the link target (otherwise) a resolver got for
 /// `path`; `target` is `None` when the lookup failed.
+#[cfg(any(feature = "code-intel-js", test))]
 pub(crate) fn link(path: &Path, target: Option<&Path>, canonical: bool, coverage: Coverage) {
     let class = if canonical { Class::Canon } else { Class::Link };
     let seen = target.map_or(Seen::Absent, |target| {
