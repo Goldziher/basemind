@@ -220,6 +220,8 @@ pub fn is_non_code(lang: &str) -> bool {
             | "gitignore"
             | "gitattributes"
             | "fluent"
+            | "log"
+            | "mail"
     )
 }
 
