@@ -1,5 +1,6 @@
 use super::*;
 use crate::data_root::DataRoot;
+use crate::engine::EngineError;
 
 #[test]
 fn default_identities_are_the_keys_the_data_home_already_uses() {

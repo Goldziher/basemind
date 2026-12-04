@@ -180,7 +180,7 @@ impl ResolveWarmer {
             return None;
         }
         // A diagnostic switch for measuring a scan without the warm-up.
-        if std::env::var_os("BASEMIND_RESOLVE_WARM").is_some_and(|value| value == "off") {
+        if !crate::config::engine::with(|config| config.resolve_warm) {
             return None;
         }
         #[cfg(feature = "code-intel-stack")]

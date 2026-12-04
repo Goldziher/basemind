@@ -408,6 +408,35 @@ pub enum SymbolKind {
     Route,
 }
 
+/// The wire name of a symbol kind, as every tool reports it.
+pub(crate) fn kind_to_str(k: SymbolKind) -> &'static str {
+    match k {
+        SymbolKind::Function => "function",
+        SymbolKind::Method => "method",
+        SymbolKind::Struct => "struct",
+        SymbolKind::Enum => "enum",
+        SymbolKind::Class => "class",
+        SymbolKind::Interface => "interface",
+        SymbolKind::Trait => "trait",
+        SymbolKind::Type => "type",
+        SymbolKind::Const => "const",
+        SymbolKind::Module => "module",
+        SymbolKind::Macro => "macro",
+        SymbolKind::Impl => "impl",
+        SymbolKind::Namespace => "namespace",
+        SymbolKind::Getter => "getter",
+        SymbolKind::Setter => "setter",
+        SymbolKind::Field => "field",
+        SymbolKind::Variable => "variable",
+        SymbolKind::EnumVariant => "enum_variant",
+        SymbolKind::Constructor => "constructor",
+        SymbolKind::Decorator => "decorator",
+        SymbolKind::Heading => "heading",
+        SymbolKind::Route => "route",
+        SymbolKind::Unknown => "unknown",
+    }
+}
+
 impl SymbolKind {
     pub fn from_capture_suffix(suffix: &str) -> Self {
         match suffix {

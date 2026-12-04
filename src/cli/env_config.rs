@@ -50,6 +50,8 @@ pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
 pub const GIT_CACHE_MAX_BYTES_ENV: &str = "BASEMIND_GIT_CACHE_LOG_MAX_BYTES";
 pub const GREP_BLOOM_ENV: &str = "BASEMIND_GREP_BLOOM";
+/// `off` skips the reference-resolution warm-up during a scan; any other value keeps it.
+pub const RESOLVE_WARM_ENV: &str = "BASEMIND_RESOLVE_WARM";
 /// `thread` or `process`: where document extraction runs.
 pub const DOCUMENTS_ISOLATE_ENV: &str = "BASEMIND_DOCUMENTS_ISOLATE";
 /// Most document extraction worker processes alive at once in `process` mode.
@@ -135,6 +137,7 @@ pub fn engine_config_from(
     git(&lookup, &mut config)?;
     config.index_cache_bytes = text(&lookup, INDEX_CACHE_BYTES_ENV).and_then(|raw| raw.parse::<u64>().ok());
     config.grep_bloom = flag(&lookup, GREP_BLOOM_ENV)?.unwrap_or(true);
+    config.resolve_warm = lookup(RESOLVE_WARM_ENV).is_none_or(|value| value != "off");
     doc_isolation(&lookup, settings, &mut config)?;
     config.daemon_caps = DaemonCaps::from_vars(|name| text(&lookup, name));
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
@@ -715,6 +718,9 @@ mod tests {
         assert!(!config.git.history_index);
         assert_eq!(config.index_cache_bytes, Some(1 << 20));
         assert!(!config.grep_bloom);
+        assert!(!config_of(&[(RESOLVE_WARM_ENV, "off")]).resolve_warm);
+        assert!(config_of(&[(RESOLVE_WARM_ENV, "on")]).resolve_warm);
+        assert!(config_of(&[]).resolve_warm);
 
         let defaults = config_of(&[
             (DISCOVER_PARENTS_ENV, "0"),

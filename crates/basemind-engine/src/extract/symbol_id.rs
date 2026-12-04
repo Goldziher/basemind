@@ -8,8 +8,7 @@ use std::cmp::Reverse;
 
 use ahash::AHashMap;
 
-use super::{Symbol, SymbolKind};
-use crate::engine::types::code::kind_to_str;
+use super::{Symbol, SymbolKind, kind_to_str};
 use crate::lang::LangId;
 
 /// Languages that do not write parameter types: their identity counts parameters instead.

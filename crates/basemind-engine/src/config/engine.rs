@@ -48,6 +48,9 @@ pub struct EngineConfig {
     /// Let `code_grep` skip files by their trigram bloom; `false` forces the full sweep
     /// (`BASEMIND_GREP_BLOOM=0`).
     pub grep_bloom: bool,
+    /// Run the reference-resolution warm-up during a scan; `false` measures a scan without it
+    /// (`BASEMIND_RESOLVE_WARM=off`).
+    pub resolve_warm: bool,
     /// Ceilings the daemon applies to every workspace's `basemind.toml`.
     pub daemon_caps: super::daemon::DaemonCaps,
     /// How many heavy and medium MCP calls a server runs at once, and how long one waits for a slot.
@@ -72,6 +75,7 @@ impl Default for EngineConfig {
             git: GitLimits::default(),
             index_cache_bytes: None,
             grep_bloom: true,
+            resolve_warm: true,
             daemon_caps: super::daemon::DaemonCaps::default(),
             admission: super::daemon::AdmissionLimits::default(),
             dependency_homes: DependencyHomes::default(),

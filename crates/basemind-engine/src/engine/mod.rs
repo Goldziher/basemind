@@ -21,6 +21,7 @@ pub mod filters;
 pub mod freshness;
 pub mod git;
 pub mod grep_text;
+mod identity;
 mod handle;
 #[cfg_attr(
     not(all(test, any(feature = "code-intel-js", feature = "code-intel-stack"))),

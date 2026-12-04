@@ -111,34 +111,7 @@ impl From<&crate::extract::SymbolScope> for SymbolSpan {
     }
 }
 
-/// The wire name of a symbol kind, as every tool reports it.
-pub(crate) fn kind_to_str(k: SymbolKind) -> &'static str {
-    match k {
-        SymbolKind::Function => "function",
-        SymbolKind::Method => "method",
-        SymbolKind::Struct => "struct",
-        SymbolKind::Enum => "enum",
-        SymbolKind::Class => "class",
-        SymbolKind::Interface => "interface",
-        SymbolKind::Trait => "trait",
-        SymbolKind::Type => "type",
-        SymbolKind::Const => "const",
-        SymbolKind::Module => "module",
-        SymbolKind::Macro => "macro",
-        SymbolKind::Impl => "impl",
-        SymbolKind::Namespace => "namespace",
-        SymbolKind::Getter => "getter",
-        SymbolKind::Setter => "setter",
-        SymbolKind::Field => "field",
-        SymbolKind::Variable => "variable",
-        SymbolKind::EnumVariant => "enum_variant",
-        SymbolKind::Constructor => "constructor",
-        SymbolKind::Decorator => "decorator",
-        SymbolKind::Heading => "heading",
-        SymbolKind::Route => "route",
-        SymbolKind::Unknown => "unknown",
-    }
-}
+pub(crate) use crate::extract::kind_to_str;
 
 /// The [`SymbolKind`] a `kind` argument names; the inverse of [`kind_to_str`], plus `variant`.
 pub(crate) fn parse_kind(s: &str) -> Result<SymbolKind, EngineError> {
