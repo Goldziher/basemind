@@ -311,8 +311,15 @@ class Scanner(unittest.TestCase):
         found = lg.import_statements(src, "go")
         self.assertEqual([specs for _, specs in found], [["fmt", "strings"], ["net/http"]])
 
-    def test_java_has_no_import_statements(self) -> None:
-        self.assertEqual(lg.import_statements(JAVA, "java"), [])
+    def test_java_imports_read_single_static_and_wildcard_declarations(self) -> None:
+        src = (
+            "package p;\nimport a.b.Foo;\nimport static a.b.C.m;\nimport static a.b.C.*;\nimport a.b.*;\n"
+            '// import x.Commented;\nclass K { String t = """\n import y.InText;\n"""; }\n'
+        )
+        found = lg.import_statements(src, "java")
+        self.assertEqual([specs for _, specs in found], [["a.b.Foo"], ["a.b.C.m"], ["a.b.C"], ["a.b"]])
+        self.assertEqual(found[1][0], "import static a.b.C.m;")
+        self.assertEqual([specs for _, specs in lg.import_statements(JAVA, "java")], [["java.util.List"], ["java.util.Objects.requireNonNull"]])
 
 
 class Generator(unittest.TestCase):
@@ -401,10 +408,11 @@ class Generator(unittest.TestCase):
         self.assertNotIn("./dynamic", ts)
         self.assertEqual(self.gen("go", "dependents")["strings"]["gold"], ["svc/main.go"])
 
-    def test_java_has_no_dependents_gold(self) -> None:
-        proc = self.run_gen("--lang", "java", "--kind", "dependents")
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("no `dependents` gold for java", proc.stderr)
+    def test_java_dependents_gold_is_every_file_importing_the_dotted_name(self) -> None:
+        java = self.gen("java", "dependents")
+        self.assertEqual(java["java.util.List"]["gold"], ["lib/Greeter.java"])
+        self.assertEqual(java["java.util.List"]["args"], {"name": "java.util.List", "relation": "importers"})
+        self.assertEqual(java["java.util.Objects.requireNonNull"]["gold"], ["lib/Greeter.java"])
 
     def test_the_kinds_a_language_has_gold_for_are_listed(self) -> None:
         listed = {lang: self.run_gen("--lang", lang, "--list-kinds").stdout.split() for lang in lg.LANGUAGES}
@@ -413,7 +421,7 @@ class Generator(unittest.TestCase):
             {
                 "typescript": ["symbols", "references", "dependents"],
                 "go": ["symbols", "references", "dependents"],
-                "java": ["symbols", "references"],
+                "java": ["symbols", "references", "dependents"],
             },
         )
 

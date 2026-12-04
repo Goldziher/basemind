@@ -16,8 +16,8 @@ What basemind lists (`src/queries/<language>.scm`), and so what the gold must ho
 - references: a call expression, by its callee name, at the line the expression starts. A `new X(...)` is not
   a call. A method call counts only when its receiver is a plain identifier chain on the same line, so the
   expression starts where the name does.
-- dependents: the text of an import statement (`import_statement` in TypeScript, `import_declaration` in Go).
-  Java has no `imports` section, so Java has no dependents gold.
+- dependents: the text of an import statement (`import_statement` in TypeScript, `import_declaration` in Go and
+  Java). A Java declaration's module is its dotted name without a trailing `.*`, as `java.scm` records it.
 
 Known undercounts, which lower a tool's precision and never its recall: Go grouped `const (...)` and `var (...)`
 specs, TypeScript interface members and object-literal methods, and Java record components are not listed.
@@ -36,11 +36,11 @@ IDENT = r"[A-Za-z_$][\w$]*"
 # The extensions each language's gold reads, as `--ext` takes them.
 EXTENSIONS = {"typescript": "ts,tsx,mts,cts", "go": "go", "java": "java"}
 LANGUAGES = tuple(EXTENSIONS)
-# The structural kinds each language has gold for (Java has no import statements in basemind's index).
+# The structural kinds each language has gold for.
 KINDS = {
     "typescript": ("symbols", "references", "dependents"),
     "go": ("symbols", "references", "dependents"),
-    "java": ("symbols", "references"),
+    "java": ("symbols", "references", "dependents"),
 }
 
 # A raw (multi-line) string opener per language; Go's backtick string and Java's text block.
@@ -368,6 +368,7 @@ TS_IMPORT = re.compile(
 )
 GO_IMPORT = re.compile(r"^import\b(?:\s*\((?P<block>[^)]*)\)|(?P<single>[^\n]*))", re.MULTILINE)
 GO_PATH = re.compile(r'"([^"\n]+)"')
+JAVA_IMPORT = re.compile(r"^[ \t]*import\s+(?:static\s+)?(?P<name>[\w$]+(?:\.[\w$]+)*)(?:\.\*)?\s*;", re.MULTILINE)
 
 
 def import_statements(src: str, lang: str) -> list[tuple[str, list[str]]]:
@@ -383,6 +384,10 @@ def import_statements(src: str, lang: str) -> list[tuple[str, list[str]]]:
         masked = blank_noncode(src, lang)
         # An `import` keyword inside a raw string is blanked in `masked`; a real one is not.
         return [(m.group(0), GO_PATH.findall(m.group(0))) for m in GO_IMPORT.finditer(code) if masked[m.start()] == "i"]
+    if lang == "java":
+        # Comments and text blocks are blanked, so an `import` line inside either is not read.
+        masked = blank_noncode(src, lang)
+        return [(m.group(0).strip(), [m.group("name")]) for m in JAVA_IMPORT.finditer(masked)]
     return []
 
 
