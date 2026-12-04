@@ -76,8 +76,13 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
   generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
   Nothing is dropped, and it runs after the cross-encoder when that is on. `debug = true` adds a
-  `signals` object to each hit with what each signal contributed. Call-graph signals are not part
-  of it.
+  `signals` object to each hit with what each signal contributed. The in-degree signal over resolved
+  call edges (`search::graph_signals`: a site counts 1 when `same_file` or `imported`, 0.5 when
+  `name_unique` or `path_match`, 0.1 when `name_only`; the bonus is the logarithm of the weighted
+  count, at most 3) exists as a tested function and contributes zero until caller counts are fed
+  to the stage.
+- A `code_search` query of eight or more terms with no function word reads as a bag of keywords:
+  the answer carries `query_advice` suggesting one search per concept.
 - `code_refs` matches the whole identifier: `bar` finds `Foo::bar()` and `bar()`, not `bar_baz()`.
   `match: "substring"` widens it. Each call site carries a `resolution` grade; see
   `basemind manual resolution`.

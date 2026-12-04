@@ -234,6 +234,9 @@ impl Serialize for CodeSearchPage {
         if !ranking.lanes_unavailable.is_empty() {
             map.serialize_entry("lanes_unavailable", &ranking.lanes_unavailable)?;
         }
+        if let Some(advice) = crate::search::graph_signals::query_advice(&ranking.query) {
+            map.serialize_entry("query_advice", advice)?;
+        }
         map.serialize_entry("hits", &ranking.hits)?;
         if self.budgeted {
             map.serialize_entry("budgeted", &true)?;

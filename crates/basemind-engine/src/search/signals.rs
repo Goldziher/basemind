@@ -7,8 +7,9 @@
 //! keeps its place relative to the others and nothing is dropped.
 //!
 //! The stage is off by default (`[code_search.signal_rerank] enabled`); whether a signal is
-//! admitted is decided by `admin eval`, not here. The call-graph signals (in-degree, PageRank over
-//! resolved edges) are not part of this stage.
+//! admitted is decided by `admin eval`, not here. The call-graph signal (in-degree over resolved
+//! edges, [`super::graph_signals`]) is a pure function of caller counts the stage does not read from
+//! the index yet, so it contributes zero until a caller supplies them.
 
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +95,10 @@ pub struct SignalContribution {
     pub generated: f32,
     pub vendored: f32,
     pub depth: f32,
+    /// Rank positions the in-degree over resolved call edges moved the hit up
+    /// ([`super::graph_signals`]); zero until the caller counts are supplied.
+    #[serde(default)]
+    pub in_degree: f32,
 }
 
 impl SignalContribution {
@@ -105,12 +110,19 @@ impl SignalContribution {
             generated: generated_demotion(path),
             vendored: vendored_demotion(path),
             depth: depth_penalty(path),
+            in_degree: 0.0,
         }
+    }
+
+    /// These signals with the in-degree signal of a definition called as `counts`.
+    pub fn with_callers(mut self, counts: super::graph_signals::CallerCounts) -> Self {
+        self.in_degree = super::graph_signals::in_degree_bonus(counts);
+        self
     }
 
     /// Rank positions the signals together move the hit up (negative: down).
     pub fn total(&self) -> f32 {
-        self.definition + self.test + self.generated + self.vendored + self.depth
+        self.definition + self.test + self.generated + self.vendored + self.depth + self.in_degree
     }
 }
 
