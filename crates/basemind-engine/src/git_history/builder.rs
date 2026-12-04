@@ -15,6 +15,7 @@ use ahash::AHashMap;
 use rayon::prelude::*;
 
 use super::reach::Reach;
+use super::stats::StatRow;
 use super::{CommitMeta, GitHistoryError, GitHistoryIndex, encoding, keys};
 use crate::git::Repo;
 use crate::path::RelPath;
@@ -499,11 +500,13 @@ fn fold_chunked(
         let records = compute_records(repo, chunk);
         for (offset, record) in records.into_iter().enumerate() {
             let ord = start_ord + (base + offset) as u32;
-            let Some(record) = record else { continue };
+            let Some((record, stats)) = record else { continue };
             let Some(sha20) = keys::sha_hex_to_raw(&record.sha) else {
                 continue;
             };
             let files = intern_files(interner, postings, ord, &record.files, writer)?;
+            let stat_rows = intern_stats(interner, &stats, writer)?;
+            writer.put_file_stats(ord, &stat_rows)?;
             super::fts::index_commit_terms(
                 term_postings,
                 ord,
@@ -538,15 +541,18 @@ fn fold_chunked(
 /// saturates, while live handles — and their caches — stay bounded by the worker count.
 const RECORD_BATCH: usize = 128;
 
+/// A commit's full record with the line counts of its changed files.
+type Record = (crate::git::CommitInfo, Vec<crate::git::FileStat>);
+
 /// Compute a chunk of commits' full records in parallel. Each rayon task gets its own thread-local
-/// gix repository via `Repo::commit_records` → `Repo::local`, so the `!Sync` gix repo is never
-/// shared. rayon's `collect` is order-preserving, so records still line up with `chrono`.
-fn compute_records(repo: &Repo, chrono: &[&String]) -> Vec<Option<crate::git::CommitInfo>> {
+/// gix repository via `Repo::commit_records_with_stats` → `Repo::local`, so the `!Sync` gix repo is
+/// never shared. rayon's `collect` is order-preserving, so records still line up with `chrono`.
+fn compute_records(repo: &Repo, chrono: &[&String]) -> Vec<Option<Record>> {
     chrono
         .par_chunks(RECORD_BATCH)
         .flat_map(|batch| {
             let shas: Vec<&str> = batch.iter().map(|sha| sha.as_str()).collect();
-            repo.commit_records(&shas)
+            repo.commit_records_with_stats(&shas)
         })
         .collect()
 }
@@ -564,6 +570,29 @@ fn intern_files(
         let path_id = interner.intern(rel, writer)?;
         out.push((path_id, keys::change_kind_byte(*kind)));
         postings.entry(path_id).or_default().push(ord);
+    }
+    Ok(out)
+}
+
+/// Intern the paths of a commit's file statistics (a rename source too) to `path_id`s.
+fn intern_stats(
+    interner: &mut PathInterner,
+    stats: &[crate::git::FileStat],
+    writer: &mut super::GitHistoryWriter,
+) -> Result<Vec<StatRow>, GitHistoryError> {
+    let mut out = Vec::with_capacity(stats.len());
+    for stat in stats {
+        let path_id = interner.intern(&stat.path, writer)?;
+        let renamed_from = match &stat.renamed_from {
+            Some(from) => Some(interner.intern(from, writer)?),
+            None => None,
+        };
+        out.push(StatRow {
+            path_id,
+            added: stat.added,
+            removed: stat.removed,
+            renamed_from,
+        });
     }
     Ok(out)
 }

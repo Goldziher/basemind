@@ -499,14 +499,22 @@ fn cli(root: &Path, args: &[&str]) -> String {
 fn git_churn_and_by_path_print_byte_for_byte() {
     let dir = dated_repo();
     super::scan(dir.path());
-    let cases: [(&[&str], &str); 7] = [
+    let cases: [(&[&str], &str); 9] = [
         (
             &["churn"],
-            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0},{"path":"notes/readme.txt","commits_touching":1,"added":1,"modified":0,"deleted":0},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0}]}"#,
+            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"notes/readme.txt","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":0,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
         ),
         (
             &["churn", "--window", "2", "--top-k", "1"],
-            r#"{"window_inspected":2,"total_files_changed":2,"files":[{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0}]}"#,
+            r#"{"window_inspected":2,"total_files_changed":2,"files":[{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
+        ),
+        (
+            &["churn", "--sort", "lines", "--top-k", "2"],
+            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
+        ),
+        (
+            &["churn", "--sort", "size"],
+            r#"Error: `git_churn`: `sort` must be `commits` or `lines`, not `size`"#,
         ),
         (
             &["by-path", "^src/"],

@@ -15,16 +15,15 @@ use super::search::{no_such_path, run_search};
 use super::show::{budget_commits, budget_commits_with_files, run_show};
 use crate::engine::budget::budget;
 use crate::engine::error::EngineError;
-use crate::engine::timing::elapsed_us;
 use crate::engine::types::SPAN_LIMIT;
 use crate::engine::types::git::{
     BlameFileParams, BlameSymbolParams, CommitView, CommitsTouchingParams, CommitsTouchingResponse, DiffFileParams,
     DiffOutlineParams, FindCommitsByPathParams, GitBlameParams, GitBlameResult, GitDiffParams, GitDiffResult,
-    GitLogParams, GitLogResult, HotFileEntry, HotFilesParams, HotFilesResponse, RecentChangesParams,
+    GitLogParams, GitLogResult, HotFilesParams, HotFilesResponse, RecentChangesParams,
     RecentChangesResponse, SearchGitHistoryParams, SymbolHistoryParams, WorkingTreeStatusView,
 };
 use crate::engine::workspace::Workspace;
-use crate::git::{CommitInfo, TouchingSpan};
+use crate::git::TouchingSpan;
 use crate::path::RelPath;
 
 /// The argument shapes `git_log` accepts, quoted in every shape error.
@@ -52,7 +51,7 @@ impl Workspace {
 
     /// `basemind git churn`: the top-K most-frequently-modified files in a recent window.
     pub fn git_churn(&self, p: HotFilesParams) -> Result<HotFilesResponse, EngineError> {
-        run_churn(self, p)
+        super::churn::run_churn(self, p)
     }
 }
 
@@ -661,57 +660,6 @@ fn touching_response(
     }
 }
 
-/// The `churn` operation: the top-K most-frequently-modified files in a recent window.
-fn run_churn(ws: &Workspace, params: HotFilesParams) -> Result<HotFilesResponse, EngineError> {
-    let started = std::time::Instant::now();
-    let repo = require_git_repo(ws)?;
-    let window = params.window.unwrap_or(200).min(2000);
-    let top_k = params.top_k.unwrap_or(20).min(200) as usize;
-    let head = head_sha(repo)?;
-    let commits: Vec<CommitInfo> = match git_history_if_fresh(ws, &head) {
-        Some(index) => index.window_commits(window as usize),
-        None => ws
-            .git_cache
-            .log(repo, &head, None, window, true)
-            .map_err(|e| EngineError::internal(format!("log: {e}")))?
-            .as_ref()
-            .clone(),
-    };
-
-    let mut counts: ahash::AHashMap<RelPath, (u32, u32, u32, u32)> = ahash::AHashMap::new();
-    for c in commits.iter() {
-        for (path, kind) in &c.files {
-            let entry = counts.entry(path.clone()).or_insert((0, 0, 0, 0));
-            entry.0 += 1;
-            match kind {
-                crate::git::ChangeKind::Added => entry.1 += 1,
-                crate::git::ChangeKind::Modified | crate::git::ChangeKind::Renamed => entry.2 += 1,
-                crate::git::ChangeKind::Deleted => entry.3 += 1,
-            }
-        }
-    }
-    let total_files_changed = counts.len() as u32;
-    let mut ranked: Vec<HotFileEntry> = counts
-        .into_iter()
-        .map(|(path, (n, added, modified, deleted))| HotFileEntry {
-            path,
-            commits_touching: n,
-            added,
-            modified,
-            deleted,
-        })
-        .collect();
-    ranked.sort_by(|a, b| b.commits_touching.cmp(&a.commits_touching).then(a.path.cmp(&b.path)));
-    ranked.truncate(top_k);
-
-    Ok(HotFilesResponse {
-        window_inspected: window,
-        total_files_changed,
-        files: ranked,
-        elapsed_us: elapsed_us(started),
-    })
-}
-
 #[cfg(test)]
 #[path = "touching_tests.rs"]
 mod touching_tests;
@@ -719,6 +667,7 @@ mod touching_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::CommitInfo;
 
     fn commit(ordinal: usize, author: &str) -> CommitInfo {
         CommitInfo {

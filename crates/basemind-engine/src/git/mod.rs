@@ -19,6 +19,7 @@ mod provider;
 mod provider_tests;
 mod remote;
 mod signature;
+mod stats;
 mod status;
 mod status_cache;
 mod tracked;
@@ -27,6 +28,7 @@ use commit::{build_commit_info, commit_files, decode_path};
 pub use diff::{DIFF_SIDE_MAX_BYTES, FileDiff};
 pub use provider::{BlameOpts, GitProvider, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
+pub use stats::FileStat;
 pub use tracked::TrackedFiles;
 pub use worktree::{BranchInfo, WorktreeInfo};
 

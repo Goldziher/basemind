@@ -68,6 +68,7 @@ pub mod progress;
 pub mod proto;
 pub mod reach;
 pub mod reader;
+pub mod stats;
 use std::path::{Path, PathBuf};
 
 use fjall::config::CompressionPolicy;
@@ -111,6 +112,10 @@ use crate::path::RelPath;
 ///
 /// `+13` adds the `gh_term_dict` keyspace and indexes identifier parts (`BulkConfig` → `bulk`,
 /// `config`) beside the whole term, for typo-tolerant search.
+///
+/// `+14` adds the `gh_file_stats_by_ord` keyspace: per commit, the lines each changed file gained and
+/// lost and the path a moved file came from (see [`stats`]). A store built before has no rows, so
+/// it is rebuilt rather than answering a ranking by lines from a partial index.
 pub const GIT_HISTORY_SCHEMA: u32 = crate::version::GIT_HISTORY_FORMAT;
 
 /// How many tips the index keeps reachability for. Each is a bitset of one bit per indexed commit
@@ -369,6 +374,9 @@ pub struct LocalDb {
     /// `gh_term_dict`: the keys of `gh_term_to_ords` with empty values, so a typo-tolerant query reads
     /// the vocabulary without reading the posting lists. See [`fuzzy`].
     term_dict: Keyspace,
+    /// `gh_file_stats_by_ord`: ord → the lines each changed file gained and lost, and where a moved
+    /// file came from. See [`stats`].
+    file_stats_by_ord: Keyspace,
     /// Serializes syncs of this database (see [`builder::sync`]): every holder of a clone of the
     /// handle (the daemon's socket path, each session it hosts) shares it, so N sessions asking at
     /// once produce one history walk and the rest find the index fresh.
@@ -469,6 +477,7 @@ impl GitHistoryIndex {
         let commit_text_by_ord = db.keyspace("gh_commit_text_by_ord", keyspace_options)?;
         let term_to_ords = db.keyspace("gh_term_to_ords", keyspace_options)?;
         let term_dict = db.keyspace("gh_term_dict", keyspace_options)?;
+        let file_stats_by_ord = db.keyspace("gh_file_stats_by_ord", keyspace_options)?;
         meta.insert(keys::META_SCHEMA_VER, GIT_HISTORY_SCHEMA.to_be_bytes())?;
         Ok(Self {
             db: LocalDb {
@@ -482,6 +491,7 @@ impl GitHistoryIndex {
                 commit_text_by_ord,
                 term_to_ords,
                 term_dict,
+                file_stats_by_ord,
                 build_lock: std::sync::Arc::default(),
             },
         })
@@ -657,6 +667,7 @@ impl LocalDb {
             &self.commit_text_by_ord,
             &self.term_to_ords,
             &self.term_dict,
+            &self.file_stats_by_ord,
         ] {
             ks.clear()?;
         }

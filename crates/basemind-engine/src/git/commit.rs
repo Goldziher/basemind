@@ -84,6 +84,19 @@ pub(super) fn commit_files(
     local: &gix::Repository,
     commit_id: gix::ObjectId,
 ) -> Option<Vec<(crate::path::RelPath, ChangeKind)>> {
+    commit_files_with_stats(local, commit_id, None)
+}
+
+/// [`commit_files`], also pushing onto `stats` the line counts and rename source of each file the
+/// first parent this clone holds lists as changed. A merge's list is cut to the files it changed
+/// against every parent, so a file only the first parent changed has no stat. A root commit pushes
+/// none: every file it holds is added, and counting the lines of a whole tree is not what a
+/// per-commit change count means.
+pub(super) fn commit_files_with_stats(
+    local: &gix::Repository,
+    commit_id: gix::ObjectId,
+    mut stats: Option<&mut Vec<super::FileStat>>,
+) -> Option<Vec<(crate::path::RelPath, ChangeKind)>> {
     let commit = local.find_commit(commit_id).ok()?;
     let tree = commit.tree().ok()?;
     let parents = readable_parent_trees(local, &commit);
@@ -138,6 +151,12 @@ pub(super) fn commit_files(
                 && let Some(source) = decode_path(source_location)
             {
                 record(source, ChangeKind::Deleted);
+            }
+            if compared == 1
+                && let Some(sink) = stats.as_deref_mut()
+                && let Some(stat) = super::stats::change_stat(local, &change)
+            {
+                sink.push(stat);
             }
             Ok(gix::object::tree::diff::Action::Continue(()))
         });

@@ -480,10 +480,12 @@ pub const GIT_CHURN: &str = "\
 When to use: you want the files that change most often.
 
 Returns: the top `--top-k` files (default 20) by commit count over the last `--window` commits
-(default 200).
+(default 200). Each row carries `lines_changed` (lines added plus removed), `ownership` weighted
+by those lines, and `old_path` when a commit in the window moved the file: its earlier commits
+count under the new path. `--sort lines` ranks by lines changed instead of commits.
 
 Example:
-  basemind git churn --top-k 10
+  basemind git churn --top-k 10 --sort lines
 
 Next: `basemind git hotspots` to weigh change against size.";
 

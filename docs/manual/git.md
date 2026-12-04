@@ -78,6 +78,15 @@ Comments, whitespace, brackets, commas, semicolons and line ends never count in 
 `basemind git blame-symbol <path> <name>` and `basemind git diff-outline <path>` each stand for one
 shape of the calls above. `basemind git churn` ranks the most frequently changed files and
 `basemind git by-path <regex>` finds commits whose changed paths match a regex.
+Each churn row also carries `lines_changed`, the lines the window's commits added plus the lines they
+removed, counted against a commit's first parent (a binary file, a file over 4 MiB, a submodule and a
+repository's first commit count zero), and `ownership`: the `top_author`, their `top_share` and the
+`bus_factor`, weighted by changed lines (a commit that changed none counts once). `--sort lines`
+ranks by `lines_changed` instead of commits, then commits, then path. A file a commit in the window
+moved is one row at its newest path, its earlier commits counted under it, with the oldest path it had
+in `old_path`; the move's source is not a deleted file. The counts are stored in the git-history
+index, which a binary of this version rebuilds once; while it does not answer for HEAD the live walk
+computes them for the window, slower, with the same answer.
 `basemind git hotspots` lists the files where change and size meet: the commits and authors in a
 window (`--since`, default `90d`), lines, symbols, the longest function and importers, keeping the
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
@@ -95,7 +104,10 @@ that over the commits touching `<path>`, `lift` how far above chance the two cha
 are skipped, files with the `generated` or `vendored` role are left out unless named with
 `--include-role`, and `--min-support` (default 2) and `--limit` (default 20) bound the rows. The
 answer reports `commits_considered` and the window. It measures change together, not dependency:
-two files can change together with no import between them.
+two files can change together with no import between them. A file moved inside the window is
+followed: its commits under the old path count under the newest one, and `<path>` may name either.
+That needs the git-history index to answer for HEAD; when the live walk answers, a note says renames
+are not followed.
 `basemind git symbol-diff <base> [--to <rev>]` lists the symbols that differ between two revisions
 (`--to` defaults to `HEAD`; `--path` narrows it; `--max-tokens` bounds the list and sets `truncated`).
 Each change is `added`, `removed`, `renamed` (the same text under a new name, with `old_name`),

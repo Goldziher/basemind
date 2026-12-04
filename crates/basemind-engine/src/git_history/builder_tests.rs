@@ -496,3 +496,52 @@ fn an_unborn_head_reaches_no_commit() {
     let repo = Repo::discover(repo_dir.path()).expect("discover");
     assert_eq!(repo.reachable_commit_count().expect("count"), 0);
 }
+
+/// A one-line edit and a hundred-line file land in the index with their own line counts, a move
+/// names its source, and the root commit has no counts.
+#[test]
+fn the_index_stores_line_counts_and_the_source_of_a_move() {
+    let repo_dir = tempfile::tempdir().expect("tempdir");
+    let root = repo_dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    commit(root, "a.rs", "one\ntwo\nthree\n", "root");
+    commit(root, "a.rs", "one\ntwo\nthree\nfour\n", "one line");
+    commit(root, "big.rs", &"x\n".repeat(100), "hundred lines");
+    git(root, &["mv", "a.rs", "b.rs"]);
+    git(root, &["commit", "-qm", "move"]);
+
+    let cache = tempfile::tempdir().expect("cache dir");
+    let index = GitHistoryIndex::open(cache.path()).expect("open the index");
+    let repo = Repo::discover(root).expect("discover");
+    sync(&index, &repo, cache.path()).expect("build");
+
+    let window = index.latest().expect("an ordered tip").window_commits_with_stats(10);
+    let stats: Vec<(&str, Vec<(String, u32, u32, Option<String>)>)> = window
+        .iter()
+        .map(|(commit, stats)| {
+            let rows = stats
+                .iter()
+                .map(|stat| {
+                    (
+                        stat.path.to_string(),
+                        stat.added,
+                        stat.removed,
+                        stat.renamed_from.as_ref().map(ToString::to_string),
+                    )
+                })
+                .collect();
+            (commit.summary.as_str(), rows)
+        })
+        .collect();
+    assert_eq!(
+        stats,
+        vec![
+            ("move", vec![("b.rs".to_string(), 0, 0, Some("a.rs".to_string()))]),
+            ("hundred lines", vec![("big.rs".to_string(), 100, 0, None)]),
+            ("one line", vec![("a.rs".to_string(), 1, 0, None)]),
+            ("root", Vec::new()),
+        ]
+    );
+}

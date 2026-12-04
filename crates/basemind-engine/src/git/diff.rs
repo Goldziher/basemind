@@ -29,7 +29,7 @@ const BINARY_SNIFF_BYTES: usize = 8_000;
 /// at once, and a file this size is generated output whose hunks nobody reads.
 pub const DIFF_SIDE_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
-fn looks_binary(bytes: &[u8]) -> bool {
+pub(super) fn looks_binary(bytes: &[u8]) -> bool {
     memchr::memchr(0, &bytes[..bytes.len().min(BINARY_SNIFF_BYTES)]).is_some()
 }
 

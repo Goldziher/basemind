@@ -220,13 +220,16 @@ pub enum GitCmd {
         #[arg(long)]
         rev: Option<String>,
     },
-    /// Top-K hot files by commit count over a recent window (CLI only).
+    /// Top-K hot files by commit count or lines changed over a recent window (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_CHURN)]
     Churn {
         #[arg(long)]
         window: Option<u32>,
         #[arg(long)]
         top_k: Option<u32>,
+        /// What ranks the rows: `commits` (default) or `lines`, the lines added and removed.
+        #[arg(long)]
+        sort: Option<String>,
     },
     /// Files where change and size meet: commits and authors in a window, lines, symbols, the
     /// longest function and importers, listing files with two or more signals in the top 10% of
@@ -582,10 +585,10 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                     .await,
             )
         }
-        GitCmd::Churn { window, top_k } => (
+        GitCmd::Churn { window, top_k, sort } => (
             "git_churn",
             tools
-                .call("git_churn", HotFilesParams { window, top_k }, async |s, p| {
+                .call("git_churn", HotFilesParams { window, top_k, sort }, async |s, p| {
                     s.cli_op("git_churn", p, Workspace::git_churn).await
                 })
                 .await,

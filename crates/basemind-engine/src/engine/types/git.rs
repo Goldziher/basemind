@@ -243,6 +243,9 @@ pub struct HotFilesParams {
     pub window: Option<u32>,
     #[serde(default)]
     pub top_k: Option<u32>,
+    /// What ranks the rows: `commits` (the default) or `lines`, the lines added and removed.
+    #[serde(default)]
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -767,11 +770,21 @@ pub struct FindCommitsByPathResponse {
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct HotFileEntry {
+    /// The file's path at the newest commit of the window that touched it.
     pub path: RelPath,
     pub commits_touching: u32,
     pub added: u32,
     pub modified: u32,
     pub deleted: u32,
+    /// Lines the window's commits added to the file plus lines they removed. A binary file, a file
+    /// over the diff size ceiling and the first commit of a repository count zero.
+    pub lines_changed: u32,
+    /// The oldest path the file had in the window, when a commit in it moved the file: its commits
+    /// before the move count under `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<RelPath>,
+    /// Author shares, weighted by lines changed (a commit that changed none counts once).
+    pub ownership: crate::engine::types::hotspots::Ownership,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
