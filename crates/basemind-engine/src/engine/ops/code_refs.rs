@@ -188,6 +188,7 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams, control: &CallControl) -> Result
                     cursor: p.cursor,
                 },
                 &cache,
+                ws.token_estimate(),
                 || ws.lifecycle_notice(),
             )
             .map(|mut implementations| {
@@ -384,7 +385,7 @@ fn run_dependents(
     }
     let total = paths.len();
     let page: Vec<crate::path::RelPath> = paths.into_iter().skip(skip).take(limit).collect();
-    let budgeted = apply_budget(page, max_tokens);
+    let budgeted = apply_budget(page, max_tokens, ws.token_estimate());
     let next = skip + budgeted.items.len();
     let next_cursor = (next < total).then(|| Cursor::encode_in_memory(next as u64, generation));
     Ok(DependentsResponse {

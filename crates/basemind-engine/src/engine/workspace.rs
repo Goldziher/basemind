@@ -129,6 +129,9 @@ pub struct Workspace {
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::embeddings::Reranker>>,
+    /// The host's budget estimate, when it supplied one ([`Workspace::set_token_estimate`]); budgets
+    /// estimate bytes / 4 otherwise.
+    pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(super) embedder_loading: Mutex<()>,
@@ -385,6 +388,7 @@ impl Workspace {
             embedder: std::sync::OnceLock::new(),
             #[cfg(any(feature = "documents", feature = "code-search"))]
             reranker: std::sync::OnceLock::new(),
+            token_estimate: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder_loading: Mutex::new(()),
             #[cfg(feature = "memory")]
@@ -437,6 +441,20 @@ impl Workspace {
     /// cache of its own.
     pub fn outlines(&self) -> crate::engine::l1_shared::Outlines<'_> {
         outlines_of(self.shared_outlines.as_deref(), &self.config)
+    }
+
+    /// Budget `max_tokens` by `estimate` in place of bytes / 4. The first estimate set stays:
+    /// `false` when one was already set.
+    pub fn set_token_estimate(&self, estimate: Arc<dyn crate::engine::tokens::TokenEstimate>) -> bool {
+        self.token_estimate.set(estimate).is_ok()
+    }
+
+    /// What a `max_tokens` budget estimates a list item's cost by: the host's, or bytes / 4.
+    pub(crate) fn token_estimate(&self) -> &dyn crate::engine::tokens::TokenEstimate {
+        self.token_estimate.get().map_or(
+            &crate::engine::tokens::BytesPerFour as &dyn crate::engine::tokens::TokenEstimate,
+            |estimate| estimate.as_ref(),
+        )
     }
 
     /// The compiled `[languages]` overrides. A table that does not compile was already reported

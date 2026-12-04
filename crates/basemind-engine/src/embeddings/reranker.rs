@@ -4,11 +4,71 @@
 
 use crate::scan_retrieval::RetrievalError;
 
+/// What stops one rerank call: the caller's cancellation check. A reranker that runs long polls
+/// [`RerankControl::check`] between steps; one that cannot be interrupted checks once before it starts.
+/// The engine's `CallControl` converts into it, so no call-control type is named in this layer.
+#[derive(Clone, Copy)]
+pub struct RerankControl<'a> {
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl<'a> RerankControl<'a> {
+    /// A control that stops when `cancelled` returns `true`.
+    #[must_use]
+    pub fn new(cancelled: &'a dyn Fn() -> bool) -> Self {
+        Self { cancelled }
+    }
+
+    /// A control that never stops the call.
+    #[must_use]
+    pub fn none() -> RerankControl<'static> {
+        RerankControl { cancelled: &never }
+    }
+
+    /// Whether the call must stop.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        (self.cancelled)()
+    }
+
+    /// `Ok` while the call may continue.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Cancelled`] once the caller has cancelled.
+    pub fn check(&self) -> Result<(), RetrievalError> {
+        if self.is_cancelled() {
+            return Err(RetrievalError::Cancelled);
+        }
+        Ok(())
+    }
+}
+
+fn never() -> bool {
+    false
+}
+
+impl std::fmt::Debug for RerankControl<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RerankControl")
+            .field("cancelled", &self.is_cancelled())
+            .finish()
+    }
+}
+
 /// Scores `docs` against `query` for a search's rerank stage.
 pub trait Reranker: Send + Sync + std::fmt::Debug {
     /// `(index into docs, score)` for at most `top` of `docs`, best first. An index outside `docs`
     /// is a failure of the reranker, which the search reports as its rerank lane being unavailable.
-    fn rerank(&self, query: &str, docs: &[&str], top: usize) -> Result<Vec<(usize, f32)>, RetrievalError>;
+    /// `control` carries the call's cancellation; a cancelled call returns
+    /// [`RetrievalError::Cancelled`].
+    fn rerank(
+        &self,
+        query: &str,
+        docs: &[&str],
+        top: usize,
+        control: &RerankControl<'_>,
+    ) -> Result<Vec<(usize, f32)>, RetrievalError>;
 }
 
 /// Skips the rerank stage: the search keeps its fused order and reports the stage as skipped.
@@ -16,7 +76,13 @@ pub trait Reranker: Send + Sync + std::fmt::Debug {
 pub struct NoReranker;
 
 impl Reranker for NoReranker {
-    fn rerank(&self, _query: &str, _docs: &[&str], _top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
+    fn rerank(
+        &self,
+        _query: &str,
+        _docs: &[&str],
+        _top: usize,
+        _control: &RerankControl<'_>,
+    ) -> Result<Vec<(usize, f32)>, RetrievalError> {
         Err(RetrievalError::ModelUnavailable(
             "the rerank stage was skipped: no reranker is configured".to_string(),
         ))
@@ -45,7 +111,14 @@ impl XbergReranker {
 }
 
 impl Reranker for XbergReranker {
-    fn rerank(&self, query: &str, docs: &[&str], top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
+    fn rerank(
+        &self,
+        query: &str,
+        docs: &[&str],
+        top: usize,
+        control: &RerankControl<'_>,
+    ) -> Result<Vec<(usize, f32)>, RetrievalError> {
+        control.check()?;
         if xberg::get_reranker_preset(&self.preset).is_none() {
             return Err(RetrievalError::ModelUnavailable(format!(
                 "unknown reranker preset {:?}",
@@ -78,14 +151,23 @@ mod tests {
 
     #[test]
     fn no_reranker_reports_the_stage_as_skipped() {
-        let error = NoReranker.rerank("query", &["a", "b"], 2).unwrap_err();
+        let error = NoReranker.rerank("query", &["a", "b"], 2, &RerankControl::none()).unwrap_err();
         assert!(error.to_string().contains("skipped"), "{error}");
+    }
+
+    #[test]
+    fn a_cancelled_call_stops_before_any_model_loads() {
+        let cancelled = || true;
+        let error = XbergReranker::new("no-such-reranker", None)
+            .rerank("query", &["a"], 1, &RerankControl::new(&cancelled))
+            .unwrap_err();
+        assert!(matches!(error, RetrievalError::Cancelled), "{error}");
     }
 
     #[test]
     fn an_unknown_preset_fails_before_any_model_loads() {
         let error = XbergReranker::new("no-such-reranker", None)
-            .rerank("query", &["a"], 1)
+            .rerank("query", &["a"], 1, &RerankControl::none())
             .unwrap_err();
         assert_eq!(
             error.to_string(),

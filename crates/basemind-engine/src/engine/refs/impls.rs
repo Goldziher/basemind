@@ -38,6 +38,7 @@ pub(crate) fn run_find_implementations(
     idx: &dyn crate::index::view::IndexView,
     params: FindImplementationsParams,
     cache: &MapCache,
+    estimate: &dyn crate::engine::tokens::TokenEstimate,
     notice: impl FnOnce() -> Option<LifecycleNotice>,
 ) -> Result<FindImplementationsResponse, EngineError> {
     let (limit, limit_clamped) = search_limit(params.limit, SEARCH_LIMIT_DEFAULT);
@@ -66,7 +67,7 @@ pub(crate) fn run_find_implementations(
         stopped_after.as_deref().map(Cursor::encode_fjall)
     };
     let hits: Vec<_> = hits.into_iter().map(|hit| hit.named(&params.trait_name)).collect();
-    let budget = crate::engine::budget::apply_budget_by_path(hits, params.max_tokens);
+    let budget = crate::engine::budget::apply_budget_by_path(hits, params.max_tokens, estimate);
     let (hits, budgeted, next_cursor) = if budget.budgeted {
         let kept = budget.items.len();
         let cursor = hit_keys.get(kept - 1).map(|k| Cursor::encode_fjall(k));

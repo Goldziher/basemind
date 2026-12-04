@@ -28,8 +28,11 @@ pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
 pub use crate::engine::api::{CallControl, Request, Response};
 pub use crate::engine::error_kind::ErrorKind;
+pub use crate::engine::tokens::{BytesPerFour, TokenEstimate};
 pub use crate::engine::workspace::{ConfigSource, OpenOptions, WorkspaceSpec};
-pub use crate::engine::{Engine, EngineError, Workspace, types};
+pub use crate::engine::{Engine, EngineBuilder, EngineError, Workspace, types};
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use crate::embeddings::{NoReranker, RerankControl, Reranker};
 pub use crate::git_cache::GitCache;
 pub use crate::path::RelPath;
 pub use crate::retrieval_wiring;

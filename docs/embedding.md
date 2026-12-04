@@ -30,3 +30,16 @@ Every operation is synchronous. Run it on a blocking thread from an async runtim
 
 `crates/engine-embed` is this recipe as a program that CI builds and runs on every platform the
 binaries ship for; it imports from `basemind_engine::api` only.
+
+## Seams on the engine
+
+`Engine::builder()` takes the parts a host supplies, and every workspace opened with
+`Workspace::open(&engine, spec)` uses them:
+
+- `token_estimate(Arc<dyn TokenEstimate>)` sets how a `max_tokens` budget costs a list item
+  (`estimate_bytes(bytes)`; the default `BytesPerFour` is bytes / 4). A client that budgets in another
+  unit gets `budgeted` and `next_cursor` that agree with its budget.
+- `reranker(Arc<dyn Reranker>)` replaces the cross-encoder of `code_search` and `docs_search`;
+  `NoReranker` skips the stage. `Reranker::rerank` receives a `RerankControl` and returns
+  `RetrievalError::Cancelled` once the caller has cancelled.
+- `memory_probe(Arc<dyn MemoryProbe>)` supplies the footprint gate's memory numbers.

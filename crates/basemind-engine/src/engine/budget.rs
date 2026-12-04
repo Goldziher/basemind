@@ -3,8 +3,8 @@
 //! An agent can pass `max_tokens` to bound how many tokens a list-returning tool's
 //! result list costs. The result list is already best-first (the tools rank as they
 //! build), so budgeting is a keep-prefix-that-fits operation: walk the items in order,
-//! sum each item's estimated token cost (serialized bytes / 4, the same factor the
-//! telemetry estimator in `engine::savings` uses), and drop the suffix once the running
+//! sum each item's estimated token cost (serialized bytes through the engine's
+//! [`TokenEstimate`], bytes / 4 by default, the factor the telemetry estimator in `engine::savings` uses), and drop the suffix once the running
 //! total would exceed the budget.
 //!
 //! The budget bounds the RESULT LIST, not the whole response envelope — the surrounding
@@ -14,7 +14,7 @@
 
 use serde::Serialize;
 
-use crate::engine::tokens::bytes_to_tokens;
+use crate::engine::tokens::TokenEstimate;
 
 /// Token budget a list response is trimmed to when the caller passes no `max_tokens`. One unbudgeted
 /// outline once returned 832 KB; a default bounds every list without the caller having to ask.
@@ -36,7 +36,7 @@ pub struct Budgeted<T> {
 }
 
 /// Keep the longest leading prefix of `items` whose cumulative estimated token cost
-/// stays within `max_tokens`, estimating each item's cost as `serialized_bytes / 4`.
+/// stays within `max_tokens`, estimating each item's cost from its serialized bytes with `estimate`.
 ///
 /// - `max_tokens = None` keeps everything (`budgeted = false`, `dropped = 0`) and never
 ///   serializes — the zero-overhead path for callers that didn't ask for a budget.
@@ -47,18 +47,28 @@ pub struct Budgeted<T> {
 ///
 /// Each item is serialized exactly once (its bytes feed the running total directly), so
 /// there is no per-item re-serialize in the accumulation loop.
-pub(crate) fn apply_budget<T: Serialize>(items: Vec<T>, max_tokens: Option<u32>) -> Budgeted<T> {
+pub(crate) fn apply_budget<T: Serialize>(
+    items: Vec<T>,
+    max_tokens: Option<u32>,
+    estimate: &dyn TokenEstimate,
+) -> Budgeted<T> {
     keep_prefix(items, max_tokens, |item| {
-        serde_json::to_vec(item).map_or(0, |bytes| bytes_to_tokens(bytes.len() as u64))
+        serde_json::to_vec(item).map_or(0, |bytes| estimate.estimate_bytes(bytes.len() as u64))
     })
 }
 
 /// [`apply_budget`] for a list an answer writes as a TOON array (`code_outline` symbols, a
 /// `find_files` list; ADR-0053): each item costs its bytes as TOON writes it
 /// ([`crate::wire::toon_element_bytes`]), a table row where the item is flat.
-pub(crate) fn apply_budget_toon<T: Serialize>(items: Vec<T>, max_tokens: Option<u32>) -> Budgeted<T> {
+pub(crate) fn apply_budget_toon<T: Serialize>(
+    items: Vec<T>,
+    max_tokens: Option<u32>,
+    estimate: &dyn TokenEstimate,
+) -> Budgeted<T> {
     keep_prefix(items, max_tokens, |item| {
-        serde_json::to_value(item).map_or(0, |value| crate::wire::toon_element_bytes(&value).div_ceil(4))
+        serde_json::to_value(item).map_or(0, |value| {
+            estimate.estimate_bytes_rounded_up(crate::wire::toon_element_bytes(&value))
+        })
     })
 }
 
@@ -69,9 +79,12 @@ pub(crate) fn apply_budget_toon<T: Serialize>(items: Vec<T>, max_tokens: Option<
 pub(crate) fn apply_budget_grep_rows(
     items: Vec<super::types::grep::GrepHit>,
     max_tokens: Option<u32>,
+    estimate: &dyn TokenEstimate,
 ) -> Budgeted<super::types::grep::GrepHit> {
     let mut seen = GrepSeen::default();
-    keep_prefix(items, max_tokens, |hit| grep_hit_bytes(hit, &mut seen).div_ceil(4))
+    keep_prefix(items, max_tokens, |hit| {
+        estimate.estimate_bytes_rounded_up(grep_hit_bytes(hit, &mut seen))
+    })
 }
 
 /// The files and (file, symbol) groups a `code_grep` block has written a header for so far.
@@ -130,7 +143,11 @@ pub(crate) fn keep_prefix<T>(items: Vec<T>, max_tokens: Option<u32>, mut cost: i
 /// writes: its own fields with its column, plus its file's key the first time a kept row is in that
 /// file, and its group's key the first time a kept row is in that file and group, since each key is
 /// written once and not on the row.
-pub(crate) fn apply_budget_by_path<T: super::by_path::Located>(items: Vec<T>, max_tokens: Option<u32>) -> Budgeted<T> {
+pub(crate) fn apply_budget_by_path<T: super::by_path::Located>(
+    items: Vec<T>,
+    max_tokens: Option<u32>,
+    estimate: &dyn TokenEstimate,
+) -> Budgeted<T> {
     let mut files: ahash::AHashSet<crate::path::RelPath> = ahash::AHashSet::new();
     let mut groups: ahash::AHashSet<(crate::path::RelPath, String)> = ahash::AHashSet::new();
     keep_prefix(items, max_tokens, |row| {
@@ -153,13 +170,14 @@ pub(crate) fn apply_budget_by_path<T: super::by_path::Located>(items: Vec<T>, ma
             _ => 0,
         };
         // Rounded up, so the costs of many small rows do not sum below what they write.
-        (row_bytes + key_bytes + group_bytes).div_ceil(4)
+        estimate.estimate_bytes_rounded_up(row_bytes + key_bytes + group_bytes)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::tokens::BytesPerFour;
     use serde::Serialize;
 
     /// A fixed-size item: serializes to a predictable byte count so token math is exact.
@@ -182,7 +200,7 @@ mod tests {
     fn none_budget_keeps_everything_without_serializing() {
         let items: Vec<Item> = ('a'..='e').map(item).collect();
         let input_len = 5;
-        let out = apply_budget(items, None);
+        let out = apply_budget(items, None, &BytesPerFour);
         assert_eq!(out.items.len(), 5);
         assert!(!out.budgeted);
         assert_eq!(input_len - out.items.len(), 0, "nothing dropped");
@@ -193,7 +211,7 @@ mod tests {
         let items: Vec<Item> = ('a'..='e').map(item).collect();
         let input_len = items.len();
         let budget = ITEM_TOKENS * 2 + 1;
-        let out = apply_budget(items, Some(budget as u32));
+        let out = apply_budget(items, Some(budget as u32), &BytesPerFour);
         assert_eq!(out.items.len(), 2, "exactly the 2-item prefix fits");
         assert_eq!(
             out.items.iter().map(|i| i.v.clone()).collect::<Vec<_>>(),
@@ -207,7 +225,7 @@ mod tests {
     #[test]
     fn budget_exactly_at_boundary_keeps_all() {
         let items: Vec<Item> = ('a'..='c').map(item).collect();
-        let out = apply_budget(items, Some((ITEM_TOKENS * 3) as u32));
+        let out = apply_budget(items, Some((ITEM_TOKENS * 3) as u32), &BytesPerFour);
         assert_eq!(out.items.len(), 3);
         assert!(!out.budgeted);
     }
@@ -216,11 +234,35 @@ mod tests {
     fn zero_budget_still_keeps_first_item_for_forward_progress() {
         let items: Vec<Item> = ('a'..='c').map(item).collect();
         let input_len = items.len();
-        let out = apply_budget(items, Some(0));
+        let out = apply_budget(items, Some(0), &BytesPerFour);
         assert_eq!(out.items.len(), 1, "first item always admitted");
         assert_eq!(out.items[0].v, "aaaaaaaaaa");
         assert!(out.budgeted);
         assert_eq!(input_len - out.items.len(), 2, "dropped count");
+    }
+
+    /// One token per byte, whatever the bytes are.
+    #[derive(Debug)]
+    struct PerByte;
+
+    impl TokenEstimate for PerByte {
+        fn estimate_bytes(&self, bytes: u64) -> u64 {
+            bytes
+        }
+    }
+
+    #[test]
+    fn a_host_estimate_sets_the_prefix_the_budget_keeps() {
+        let items: Vec<Item> = ('a'..='e').map(item).collect();
+        // Each item is 18 bytes, so 18 tokens at one per byte: 40 holds two, and 4 per item at the
+        // default holds all five.
+        let by_byte = apply_budget(items, Some(40), &PerByte);
+        assert_eq!(by_byte.items.len(), 2);
+        assert!(by_byte.budgeted);
+        let items: Vec<Item> = ('a'..='e').map(item).collect();
+        let by_default = apply_budget(items, Some(40), &BytesPerFour);
+        assert_eq!(by_default.items.len(), 5);
+        assert!(!by_default.budgeted);
     }
 
     /// A row under a file and a group, writing `"x"`.
@@ -254,17 +296,17 @@ mod tests {
         // ceil(50 / 4) = 13 tokens, a row in a second group ceil(40 / 4) = 10, a row in a group
         // already written ceil(4 / 4) = 1.
         let rows = || vec![Grouped(GROUP), Grouped(OTHER), Grouped(GROUP)];
-        let out = apply_budget_by_path(rows(), Some(22));
+        let out = apply_budget_by_path(rows(), Some(22), &BytesPerFour);
         assert_eq!(out.items.len(), 1, "the second group's key does not fit");
         assert!(out.budgeted);
-        let out = apply_budget_by_path(rows(), Some(24));
+        let out = apply_budget_by_path(rows(), Some(24), &BytesPerFour);
         assert_eq!(out.items.len(), 3, "the third row's group is already written");
         assert!(!out.budgeted);
     }
 
     #[test]
     fn empty_input_is_never_budgeted() {
-        let out = apply_budget(Vec::<Item>::new(), Some(0));
+        let out = apply_budget(Vec::<Item>::new(), Some(0), &BytesPerFour);
         assert!(out.items.is_empty());
         assert!(!out.budgeted);
     }

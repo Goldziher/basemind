@@ -626,7 +626,7 @@ pub(super) fn run_symbol_history(
 
     let offsets: Vec<usize> = history.iter().map(|(offset, _)| *offset).collect();
     let page: Vec<SymbolHistoryEntry> = history.into_iter().map(|(_, entry)| entry).take(limit).collect();
-    let budget = crate::engine::budget::apply_budget(page, params.max_tokens);
+    let budget = crate::engine::budget::apply_budget(page, params.max_tokens, ws.token_estimate());
     let (page, budgeted) = (budget.items, budget.budgeted);
     // The next page starts at the first change this one left out, or past the window when the
     // window held no more changes and the history goes on.
