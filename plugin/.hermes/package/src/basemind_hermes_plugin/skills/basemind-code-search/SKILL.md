@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:6689446a12fd35d47597d1da23aa2982b592c600e0eced8532d5a52bf4b1ae16
-Source-Hash: blake3:11a23a6d3c751db118d1e1a4e792adeaeaee2df475d1cc56ff4f9c5596237a44
+Content-Hash: blake3:8e942f96f5f08eaf55475091051ffe9aaef971712970e6be01bd48e543ce0983
+Source-Hash: blake3:67508d7ad2dd3afbf9b0532f983958137dd3ce1f23b594387e468b053b8094e8
 Schema-Version: v1
 -->
 
@@ -143,6 +143,7 @@ Each call site carries `resolution`, one of:
 | `scope_resolved` | Binds to a local binding that is not an indexed definition: a variable, a parameter, or an import whose target is not indexed. |
 | `elsewhere` | Checked against the definition pinned with `path`, and binds to another one. |
 | `name_only` | No resolution facts for the site: matched by name alone. |
+| `name_unique` | Matched by name alone on a pinned-definition (`path`) page, and the index holds exactly one definition of the name: the site can only call that one, though nothing proves it does. |
 | `external` | No resolution facts, and the index defines no symbol of the name. |
 | `path_match` | An HTTP call linked to a route by its method and normalized path. |
 
@@ -163,6 +164,11 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding.
+- **Java imports.** A Java outline carries one import row per declaration (single-type, static and
+  wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
+  for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,
+  `import static a.b.C.*;`) are edges to the file of the class. A package wildcard (`import a.b.*;`)
+  and a reference to a class in the importer's own package name no single file and are not edges.
 - **JS/TS workspaces.** A bare import of a workspace package (`@acme/ui`, `@acme/ui/button`)
   resolves to its source with no `node_modules`. Packages come from the root `pnpm-workspace.yaml`
   `packages:` globs and the root `package.json` `workspaces` field, each match with a named
@@ -170,6 +176,14 @@ the rows per grade, before any filter.
   `require('./x')` is a file edge.
 - **From a reference to its definition.** `relation: "definition"` returns the definition the
   reference at `path` / `line` binds to, or a `resolution_note` when there is none.
+- **Degraded files.** A precise engine can give up on a file: the stack-graph engine on its time
+  or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
+  UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
+  scope binding where the language has it, and records the engine that answered (`oxc`,
+  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
+  so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
+  file the preferred engine resolved carries no note.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
