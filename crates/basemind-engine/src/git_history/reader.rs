@@ -8,7 +8,7 @@ use ahash::AHashMap;
 
 use super::reach::Reach;
 use super::{CommitMeta, GitHistoryError, GitHistoryIndex, LocalDb, encoding, keys};
-use crate::git::CommitInfo;
+use crate::git::{CommitInfo, FileStat};
 use crate::path::RelPath;
 
 /// Per-call cache resolving `path_id → RelPath` so a window scan resolves each distinct path once.
@@ -106,6 +106,24 @@ impl HistoryAt<'_> {
         self.db.window_commits(&self.reach, window)
     }
 
+    /// [`HistoryAt::window_commits`] with each commit's [`FileStat`]s: the lines each file gained and
+    /// lost, and the path a moved file came from. A commit with no statistics (a root commit) pairs
+    /// with an empty list.
+    pub fn window_commits_with_stats(&self, window: usize) -> Vec<(CommitInfo, Vec<FileStat>)> {
+        self.db.window_commits_with_stats(&self.reach, window)
+    }
+
+    /// The statistics of the commit `sha` names, when this head reaches it; empty when it has none.
+    pub fn file_stats_of(&self, sha: &str) -> Vec<FileStat> {
+        let Some(ord) = keys::sha_hex_to_raw(sha).and_then(|sha20| self.db.ord_for_sha(&sha20)) else {
+            return Vec::new();
+        };
+        if !self.reach.contains(ord) {
+            return Vec::new();
+        }
+        self.db.resolved_file_stats(ord, &mut PathCache::new())
+    }
+
     /// How many commits this head reaches: the length of the newest-first list the paged reads
     /// skip into.
     pub fn commit_count(&self) -> usize {
@@ -197,6 +215,37 @@ impl LocalDb {
             .filter(|(ord, _)| reach.contains(*ord))
             .take(window)
             .map(|(_, meta)| self.meta_to_info(meta, &mut cache))
+            .collect()
+    }
+
+    fn window_commits_with_stats(&self, reach: &Reach, window: usize) -> Vec<(CommitInfo, Vec<FileStat>)> {
+        let mut cache = PathCache::new();
+        self.commits_desc(true)
+            .filter(|(ord, _)| reach.contains(*ord))
+            .take(window)
+            .map(|(ord, meta)| {
+                let stats = self.resolved_file_stats(ord, &mut cache);
+                (self.meta_to_info(meta, &mut cache), stats)
+            })
+            .collect()
+    }
+
+    /// The stored statistics of commit `ord` with their path ids resolved; empty when it has none.
+    fn resolved_file_stats(&self, ord: u32, cache: &mut PathCache) -> Vec<FileStat> {
+        let Some(rows) = self.file_stats(ord) else {
+            return Vec::new();
+        };
+        rows.into_iter()
+            .filter_map(|row| {
+                let path = self.resolve_path(row.path_id, cache)?;
+                let renamed_from = row.renamed_from.and_then(|id| self.resolve_path(id, cache));
+                Some(FileStat {
+                    path,
+                    added: row.added,
+                    removed: row.removed,
+                    renamed_from,
+                })
+            })
             .collect()
     }
 

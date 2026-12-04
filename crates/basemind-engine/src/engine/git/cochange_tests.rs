@@ -114,3 +114,56 @@ fn zero_is_refused_for_the_counts() {
     assert_eq!(at_least_one("limit", None, 5).unwrap(), 5);
     assert_eq!(at_least_one("limit", Some(7), 5).unwrap(), 7);
 }
+
+fn moved(path: &str, from: &str) -> FileStat {
+    FileStat {
+        path: RelPath::from(path),
+        added: 0,
+        removed: 0,
+        renamed_from: Some(RelPath::from(from)),
+    }
+}
+
+/// Three commits, newest first: `new.rs` with `b.rs`, the move `old.rs` -> `new.rs`, and `old.rs`
+/// with `b.rs`.
+fn a_window_with_one_move() -> Window {
+    Window {
+        commit_files: vec![
+            (3, paths(&["new.rs", "b.rs"])),
+            (2, paths(&["new.rs", "old.rs"])),
+            (1, paths(&["old.rs", "b.rs"])),
+        ],
+        commit_shas: vec!["c3".to_string(), "c2".to_string(), "c1".to_string()],
+        ..Window::default()
+    }
+}
+
+fn stats_of(sha: &str) -> Vec<FileStat> {
+    match sha {
+        "c2" => vec![moved("new.rs", "old.rs")],
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_file_renamed_once_couples_across_both_paths() {
+    let mut window = a_window_with_one_move();
+    window.follow_renames(stats_of);
+    assert!(window.renames_followed);
+    assert_eq!(window.commit_files[0].1, paths(&["b.rs", "new.rs"]));
+    assert_eq!(window.commit_files[1].1, paths(&["new.rs"]), "the move's source is not listed");
+    assert_eq!(window.commit_files[2].1, paths(&["b.rs", "new.rs"]), "the old path is the new one");
+    let target = window.renamed_to.get(&RelPath::from("old.rs")).expect("old.rs was moved");
+    assert_eq!(target, &RelPath::from("new.rs"));
+    let rows = tally(&window.commit_files, target, 50).rows(1, |_| true);
+    let listed: Vec<_> = rows.iter().map(|row| (row.path.to_string(), row.support)).collect();
+    assert_eq!(listed, [("b.rs".to_string(), 2)], "b.rs changed with the file under both names");
+}
+
+#[test]
+fn without_renames_a_move_splits_the_file_in_two() {
+    let window = a_window_with_one_move();
+    let rows = tally(&window.commit_files, &RelPath::from("new.rs"), 50).rows(1, |_| true);
+    let listed: Vec<_> = rows.iter().map(|row| (row.path.to_string(), row.support)).collect();
+    assert_eq!(listed, [("b.rs".to_string(), 1), ("old.rs".to_string(), 1)]);
+}

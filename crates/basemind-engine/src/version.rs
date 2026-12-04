@@ -61,7 +61,7 @@ pub const GIT_CACHE_FORMAT: u16 = 39;
 /// Version of the git-history store, independent of the code-map index. An older on-disk format
 /// wipes `git-history.fjall/` on open and the next scan rebuilds; a newer one is refused. Its
 /// history is in the documentation of `crate::git_history::GIT_HISTORY_SCHEMA`.
-pub const GIT_HISTORY_FORMAT: u32 = 47;
+pub const GIT_HISTORY_FORMAT: u32 = 48;
 
 /// Reported when the running executable cannot be located or read.
 pub const UNKNOWN_BUILD_ID: &str = "unknown";
@@ -100,15 +100,15 @@ pub fn build_id() -> &'static str {
 mod tests {
     use super::*;
 
-    /// The four formats as the last release that derived them from the release minor wrote them:
-    /// adopting independent constants changes no byte on disk. A change to a value here is a format
-    /// bump and belongs to the change that alters the format.
+    /// The four formats: the values the last release that derived them from the release minor wrote,
+    /// plus every bump since. A change to a value here is a format bump and belongs to the change that
+    /// alters the format.
     #[test]
     fn the_formats_start_at_the_values_the_release_minor_derived() {
         assert_eq!(BLOB_FORMAT, 34);
         assert_eq!(INDEX_FORMAT, 41);
         assert_eq!(GIT_CACHE_FORMAT, 39);
-        assert_eq!(GIT_HISTORY_FORMAT, 47);
+        assert_eq!(GIT_HISTORY_FORMAT, 48);
     }
 
     #[test]

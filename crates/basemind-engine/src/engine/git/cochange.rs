@@ -7,14 +7,15 @@
 //! `generated` or `vendored` role are left out unless asked for. This is co-change, not
 //! dependency: the import graph answers the latter.
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 
-use super::hotspots::{parse_since, window_of};
+use super::hotspots::{Window, parse_since, window_of};
 use crate::config::{PathRoles, Role};
 use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::git::{CochangeParams, CochangeResponse, CochangeRow};
 use crate::engine::workspace::Workspace;
+use crate::git::FileStat;
 use crate::path::RelPath;
 
 const SINCE_DEFAULT: &str = "90d";
@@ -40,7 +41,8 @@ impl Workspace {
         let roles = PathRoles::from_scan(&self.config.scan);
 
         let window = window_of(self, span, true)?;
-        let tally = tally(&window.commit_files, &p.path, max_files);
+        let target = window.renamed_to.get(&p.path).unwrap_or(&p.path);
+        let tally = tally(&window.commit_files, target, max_files);
         let mut files = tally.rows(min_support, |path| {
             let Some(path) = path.as_str() else { return true };
             !roles.roles_of(path).iter().any(|role| excluded.contains(role))
@@ -48,6 +50,12 @@ impl Workspace {
         let total = files.len() as u32;
         files.truncate(limit);
         let mut notes = Vec::new();
+        if !window.renames_followed {
+            notes.push(
+                "renames are not followed: the git-history index does not answer for HEAD yet, so a file moved in the window counts under each of its paths"
+                    .to_string(),
+            );
+        }
         if tally.target_commits == 0 {
             notes.push(format!(
                 "no commit in the window touched `{}`: widen `since` or check the path",
@@ -69,6 +77,34 @@ impl Workspace {
             notes,
             elapsed_us: elapsed_us(started),
         })
+    }
+}
+
+impl Window {
+    /// Name every file by the newest path it had in the window. `stats_of` gives a commit's file
+    /// statistics by sha; one that moved a file names its old path, and the commits before it that
+    /// list the old path list the new one. A move's source, listed as a removal, is left out.
+    pub(super) fn follow_renames(&mut self, stats_of: impl Fn(&str) -> Vec<FileStat>) {
+        for ((_, files), sha) in self.commit_files.iter_mut().zip(&self.commit_shas) {
+            let stats = stats_of(sha);
+            let changed: AHashSet<&RelPath> = stats.iter().map(|stat| &stat.path).collect();
+            let sources: AHashSet<&RelPath> = stats.iter().filter_map(|stat| stat.renamed_from.as_ref()).collect();
+            let mut named: Vec<RelPath> = files
+                .drain(..)
+                .filter(|path| !sources.contains(path) || changed.contains(path))
+                .map(|path| self.renamed_to.get(&path).cloned().unwrap_or(path))
+                .collect();
+            named.sort_unstable();
+            named.dedup();
+            *files = named;
+            for stat in &stats {
+                if let Some(from) = &stat.renamed_from {
+                    let newest = self.renamed_to.get(&stat.path).unwrap_or(&stat.path).clone();
+                    self.renamed_to.insert(from.clone(), newest);
+                }
+            }
+        }
+        self.renames_followed = true;
     }
 }
 

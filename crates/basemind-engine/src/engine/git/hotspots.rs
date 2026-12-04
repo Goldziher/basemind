@@ -101,20 +101,23 @@ pub(super) struct Window {
     /// Per commit in the window, its author time and the files it changed; kept only when asked
     /// (`git cochange` pairs files within a commit).
     pub(super) commit_files: Vec<(i64, Vec<RelPath>)>,
+    /// The sha of each commit of [`Window::commit_files`], in the same order.
+    pub(super) commit_shas: Vec<String>,
+    /// Whether [`Window::commit_files`] names a file moved in the window by its newest path.
+    pub(super) renames_followed: bool,
+    /// Per path a commit of the window moved a file from, the path it moved to (its newest).
+    pub(super) renamed_to: AHashMap<RelPath, RelPath>,
     pub(super) truncated_reason: Option<&'static str>,
 }
 
 impl Window {
     fn add(&mut self, commit: CommitInfo) {
         self.commits += 1;
-        let author = if commit.author_email.is_empty() {
-            commit.author
-        } else {
-            commit.author_email.to_lowercase()
-        };
+        let author = author_key(&commit);
         if self.keep_files {
             let files = commit.files.iter().map(|(path, _)| path.clone()).collect();
             self.commit_files.push((commit.author_time_unix, files));
+            self.commit_shas.push(commit.sha.clone());
         }
         for (path, _) in commit.files {
             let (commits, authors) = self.per_path.entry(path).or_default();
@@ -189,14 +192,18 @@ pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<W
         .ok_or_else(|| EngineError::internal(format!("HEAD {head}: no commit time")))?;
     let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
     if let Some(index) = git_history_if_fresh(ws, &head) {
-        return Ok(collect_window(
+        let mut window = collect_window(
             |skip, take| index.recent_commits(skip, take, true),
             committed,
             end,
             span,
             INDEXED_COMMIT_CAP,
             keep_files,
-        ));
+        );
+        if keep_files {
+            window.follow_renames(|sha| index.file_stats_of(sha));
+        }
+        return Ok(window);
     }
     let log = ws
         .git_cache
@@ -216,26 +223,41 @@ pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<W
     Ok(window)
 }
 
+/// How a commit's author is told from another: the lowercased email, the name when it has none.
+pub(super) fn author_key(commit: &CommitInfo) -> String {
+    if commit.author_email.is_empty() {
+        commit.author.clone()
+    } else {
+        commit.author_email.to_lowercase()
+    }
+}
+
 /// The author shares of one file from each author's commit count.
 fn ownership(commits_by_author: &AHashMap<String, u32>) -> Ownership {
-    let mut ranked: Vec<(&String, u32)> = commits_by_author.iter().map(|(author, n)| (author, *n)).collect();
+    ownership_by_weight(commits_by_author.iter().map(|(author, n)| (author, u64::from(*n))))
+}
+
+/// The author shares of one file from the weight each author's changes carry: commits for
+/// `git hotspots`, changed lines for `git churn`. Authors with no weight are not counted.
+pub(super) fn ownership_by_weight<'a>(weights: impl Iterator<Item = (&'a String, u64)>) -> Ownership {
+    let mut ranked: Vec<(&String, u64)> = weights.filter(|(_, weight)| *weight > 0).collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let total: u64 = ranked.iter().map(|(_, n)| u64::from(*n)).sum();
+    let total: u64 = ranked.iter().map(|(_, weight)| *weight).sum();
     let Some((top_author, top)) = ranked.first().copied() else {
         return Ownership::default();
     };
     let mut covered = 0u64;
     let bus_factor = ranked
         .iter()
-        .take_while(|(_, n)| {
+        .take_while(|(_, weight)| {
             let reached = covered * 100 >= total * BUS_FACTOR_PERCENT;
-            covered += u64::from(*n);
+            covered += *weight;
             !reached
         })
         .count();
     Ownership {
         top_author: top_author.clone(),
-        top_share: ((u64::from(top) * 100 + total / 2) / total) as u32,
+        top_share: ((top * 100 + total / 2) / total) as u32,
         bus_factor: bus_factor as u32,
     }
 }

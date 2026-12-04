@@ -37,7 +37,7 @@ pub struct HotspotThresholds {
 }
 
 /// Who has changed a file in the window, by share of its commits.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Ownership {
     /// The author with the most commits to the file (the lowercased email, or the name when a
     /// commit has none); the alphabetically first on a tie.
