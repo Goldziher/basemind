@@ -1,4 +1,11 @@
 {
-  "pack_version": "1.28.0",
-  "bundles": {}
+  "pack_version": "1.29.0",
+  "bundles": {
+    "linux-aarch64": "06dadfbb46367ef8c7d63e1475bb58f1076c17f252f3d9417fb464ddef928c24",
+    "linux-x86_64": "e0d0020a31a9c16c701d46d529f42d962085dc101091d324c8f7f7b434e01a28",
+    "macos-arm64": "3270e52f8edb9a0a449f158e273803eebeff3f55eb3f3630f2348c88e6215637",
+    "macos-x86_64": "ab02391d0a8da4cc960cf92ab2998983e73e9e4c82c1701a360b07703e5b4184",
+    "windows-aarch64": "4edfbd40bf6108ce1ac1262b91a53891ec8a1433c0df8b89bc6aa1260ce1a3d2",
+    "windows-x86_64": "ef6f92397f3807022fd92b7a338dd74ea8b0454429f5d032544e819f6f04364d"
+  }
 }

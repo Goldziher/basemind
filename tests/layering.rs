@@ -70,6 +70,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("doc_budget", Retrieval),
     ("drift", Core),
     ("embed_observer", Core),
+    ("events", Core),
     ("embed_progress", Core),
     ("embeddings", Retrieval),
     ("engine", Engine),
@@ -80,6 +81,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("extract::doc_fallback", Retrieval),
     ("extract::doc_guard", Retrieval),
     ("extract::doc_pool", Retrieval),
+    ("extract::doc_tessdata", Retrieval),
     ("extract::doc_tiers", Retrieval),
     ("extract::doc_worker", Retrieval),
     ("git", Core),
@@ -92,6 +94,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("intel", Core),
     ("lance", Retrieval),
     ("lang", Core),
+    ("grammar_pins", Core),
     ("lang_grammars", Core),
     ("lang_rules", Core),
     ("lead", Root),
@@ -192,6 +195,7 @@ const FORBIDDEN_CRATES: &[(Layer, &[&str])] = &[
 /// step named beside it.
 const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/config/validate.rs -> extern jsonschema",
+    "crates/basemind-engine/src/scanner_filter.rs -> extract::doc_tessdata",
     "crates/basemind-engine/src/store.rs -> lance",
     "crates/basemind-engine/src/store_vector_tests.rs -> lance [test]",
 ];
@@ -1346,6 +1350,8 @@ const ALLOWED_ENV_READS: &[(&str, usize)] = &[
         1,
     ),
     ("crates/basemind-engine/src/config/secrets.rs -> std::env::var", 1),
+    // The pack's own manifest override, read to tell a custom manifest from the pinned release.
+    ("crates/basemind-engine/src/grammar_pins.rs -> std::env::var", 1),
     (
         "crates/basemind-engine/src/data_root.rs -> directories::ProjectDirs::from",
         1,

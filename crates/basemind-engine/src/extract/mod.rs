@@ -18,6 +18,7 @@ pub mod doc_fallback;
 pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
+#[cfg(feature = "documents")]
 pub(crate) mod doc_tessdata;
 #[cfg(feature = "documents")]
 pub mod doc_tiers;
