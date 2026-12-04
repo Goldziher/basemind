@@ -40,3 +40,17 @@ fn an_end_past_the_file_or_an_empty_span_stays_on_its_first_line() {
     assert_eq!(end_line_of(&newlines, 1, 0, source.len()), 1);
     assert_eq!(end_line_of(&[], 1, 0, 0), 1);
 }
+
+#[test]
+fn metrics_are_copied_field_for_field_into_the_outline_row() {
+    let metrics = OutlineMetrics::from(crate::extract::SymbolMetrics {
+        lines: 200,
+        params: 3,
+        max_nesting: 4,
+        cyclomatic: 17,
+    });
+    assert_eq!(
+        (metrics.lines, metrics.params, metrics.max_nesting, metrics.cyclomatic),
+        (200, 3, 4, 17)
+    );
+}

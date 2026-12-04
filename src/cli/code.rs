@@ -41,6 +41,9 @@ pub enum CodeCmd {
         /// Token budget for the returned list; overflow is dropped and flagged `budgeted`.
         #[arg(long)]
         max_tokens: Option<u32>,
+        /// Add lines, params, max_nesting and cyclomatic to each function-like symbol.
+        #[arg(long)]
+        metrics: bool,
     },
     /// Find a definition by name across every indexed file.
     #[command(after_long_help = crate::cli::help_code::CODE_SYMBOLS)]
@@ -324,6 +327,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             limit,
             cursor,
             max_tokens,
+            metrics,
         } => (
             "code_outline",
             tools
@@ -334,6 +338,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         limit,
                         cursor: cursor.map(Cursor),
                         max_tokens,
+                        metrics: metrics.then_some(true),
                     },
                     async |s, p| s.op(p, Workspace::code_outline).await,
                 )

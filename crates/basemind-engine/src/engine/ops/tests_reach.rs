@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::time::Instant;
 
+use crate::config::PathRoles;
 use crate::engine::error::EngineError;
 use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tiers, import_graph};
 use crate::engine::timing::elapsed_us;
@@ -160,10 +161,10 @@ struct TestReach<'g> {
 }
 
 impl<'g> TestReach<'g> {
-    fn of(graph: &'g ImportGraph) -> Self {
+    fn of(graph: &'g ImportGraph, roles: &PathRoles) -> Self {
         let roots: Vec<NodeId> = (0..graph.len())
             .filter_map(|at| NodeId::try_from(at).ok())
-            .filter(|&node| bucket_of(graph.path(node)) == ImpactBucket::Test)
+            .filter(|&node| bucket_of(graph.path(node), roles) == ImpactBucket::Test)
             .collect();
         Self {
             graph,
@@ -185,11 +186,11 @@ impl<'g> TestReach<'g> {
 }
 
 /// Whether `path` is a file `code untested` judges: the repository's own production code.
-fn is_production_code(path: &RelPath, language: &str) -> bool {
+fn is_production_code(path: &RelPath, language: &str, roles: &PathRoles) -> bool {
     !path.is_external()
         && !path.as_bytes().starts_with(b".basemind/")
         && !crate::lang::is_non_code(language)
-        && bucket_of(path) == ImpactBucket::Prod
+        && bucket_of(path, roles) == ImpactBucket::Prod
 }
 
 /// Whether `path` is the `scope` file or lies under the `scope` directory; every path when none.
@@ -250,11 +251,12 @@ impl Workspace {
         let graph = import_graph(self)?;
         self.wait_map_ready();
         let cache = self.cache.load_full();
-        let reach = TestReach::of(&graph);
+        let roles = PathRoles::from_scan(&self.config.scan);
+        let reach = TestReach::of(&graph, &roles);
         let (mut tested_files, mut untested_files) = (0, 0);
         let mut symbols: Vec<UntestedSymbol> = Vec::new();
         cache.for_each(|path, l1| {
-            if !is_production_code(path, &l1.language) || !in_scope(path, scope) {
+            if !is_production_code(path, &l1.language, &roles) || !in_scope(path, scope) {
                 return;
             }
             let (tested, fan_in) = reach.of_file(path);

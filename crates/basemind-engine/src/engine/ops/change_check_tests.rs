@@ -6,6 +6,10 @@ use crate::engine::types::LifecycleNotice;
 use crate::engine::types::graph::{GraphCoverage, ImpactBuckets};
 use crate::path::RelPath;
 
+fn roles() -> crate::config::PathRoles {
+    crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan)
+}
+
 fn caller(path: &str, line: u32, resolution: &'static str, depth: u8) -> ImpactCaller {
     ImpactCaller {
         path: RelPath::from(path),
@@ -54,7 +58,7 @@ fn response(callers: Vec<ImpactCaller>) -> ImpactResponse {
 }
 
 fn delete_of(response: ImpactResponse) -> SafeDeleteResponse {
-    delete_answer("f".to_string(), response, 0)
+    delete_answer("f".to_string(), response, &roles(), 0)
 }
 
 #[test]
@@ -129,7 +133,7 @@ fn the_edit_list_holds_definitions_and_proven_calls_by_path_and_line() {
         caller("src/f.rs", 9, "same_file", 1),
         caller("src/a.rs", 2, "name_only", 1),
     ]);
-    let sites = sort_sites(&response.callers);
+    let sites = sort_sites(&response.callers, &roles());
     let edits: Vec<_> = edits_of(&response, &sites)
         .into_iter()
         .map(|edit| (edit.path.to_string(), edit.line, edit.role))
@@ -148,11 +152,11 @@ fn the_edit_list_holds_definitions_and_proven_calls_by_path_and_line() {
 #[test]
 fn a_call_found_through_an_import_leaves_an_unlisted_import_declaration() {
     let response = response(vec![caller("src/z.rs", 1, "imported", 1)]);
-    let edits = edits_of(&response, &sort_sites(&response.callers));
+    let edits = edits_of(&response, &sort_sites(&response.callers, &roles()));
     assert!(reaches_through_imports(&edits));
 
     let response = self::response(vec![caller("src/f.rs", 9, "same_file", 1)]);
-    let edits = edits_of(&response, &sort_sites(&response.callers));
+    let edits = edits_of(&response, &sort_sites(&response.callers, &roles()));
     assert!(!reaches_through_imports(&edits));
 }
 

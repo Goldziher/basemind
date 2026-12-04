@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn roles() -> crate::config::PathRoles {
+    crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan)
+}
+
 fn hit(path: &str, depth: u8) -> ImpactHit {
     ImpactHit {
         path: RelPath::from(path),
@@ -58,7 +62,7 @@ fn a_path_is_bucketed_as_external_test_config_or_prod() {
         ("/abs/outside/root/lib.rs", External),
     ];
     for (path, expected) in cases {
-        assert_eq!(bucket_of(&RelPath::from(path)), expected, "{path}");
+        assert_eq!(bucket_of(&RelPath::from(path), &roles()), expected, "{path}");
     }
 }
 
@@ -73,7 +77,7 @@ fn the_order_puts_targets_first_then_nearest_files_prod_config_test_external() {
         hit("src/a.rs", 1),
         hit("src/deep.rs", 2),
     ];
-    let (impacted, buckets, order) = order_of_work(&targets, &affected, &[]);
+    let (impacted, buckets, order) = order_of_work(&targets, &affected, &[], &roles());
     let rows: Vec<(&str, u8, ImpactBucket)> = order
         .iter()
         .map(|step| (step.path.as_str().unwrap(), step.depth, step.bucket))
@@ -111,7 +115,7 @@ fn a_file_reached_twice_counts_once_at_its_nearest_depth_and_a_target_is_not_imp
         caller("tests/a_tests.rs", 2),
         caller("src/core.rs", 1),
     ];
-    let (impacted, buckets, order) = order_of_work(&targets, &affected, &callers);
+    let (impacted, buckets, order) = order_of_work(&targets, &affected, &callers, &roles());
     let rows: Vec<(&str, u8)> = order
         .iter()
         .map(|step| (step.path.as_str().unwrap(), step.depth))
@@ -123,7 +127,7 @@ fn a_file_reached_twice_counts_once_at_its_nearest_depth_and_a_target_is_not_imp
 
 #[test]
 fn nothing_impacted_leaves_only_the_targets() {
-    let (impacted, buckets, order) = order_of_work(&[RelPath::from("src/core.rs")], &[], &[]);
+    let (impacted, buckets, order) = order_of_work(&[RelPath::from("src/core.rs")], &[], &[], &roles());
     assert_eq!((impacted, buckets), (0, ImpactBuckets::default()));
     assert_eq!(order.len(), 1);
 }

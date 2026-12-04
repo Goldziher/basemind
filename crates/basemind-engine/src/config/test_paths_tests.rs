@@ -34,6 +34,12 @@ const TEST_PATHS: &[&str] = &[
     "api/test_client.py",
     "web/a.test.ts",
     "web/a.spec.ts",
+    "app/spec/store.rb",
+    "app/specs/store.rb",
+    "app/StoreTest.php",
+    "app/StoreTests.cs",
+    "app/store_spec.rb",
+    "app/store_tests.go",
 ];
 
 /// Production paths that only look like test paths.

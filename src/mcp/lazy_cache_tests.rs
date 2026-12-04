@@ -155,6 +155,7 @@ async fn outline_answers_from_the_store_without_building_the_corpus_map() {
         limit: None,
         cursor: None,
         max_tokens: None,
+        metrics: None,
     };
     let result = server.code_outline_call(params).await.expect("outline");
     let payload = json_of(&result);
@@ -335,6 +336,7 @@ async fn an_outline_cursor_survives_the_map_being_built() {
         limit: Some(1),
         cursor,
         max_tokens: None,
+        metrics: None,
     };
     let names = |payload: &Value| -> Vec<String> {
         payload["symbols"]

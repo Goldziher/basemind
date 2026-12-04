@@ -159,7 +159,7 @@ pub(super) fn retrieve(
     };
     let sr = &ws.config.code_search.signal_rerank;
     let hits = if sr.enabled {
-        signal_rerank(hits, sr.debug)
+        signal_rerank(hits, sr.debug, &crate::config::PathRoles::from_scan(&ws.config.scan))
     } else {
         hits
     };
@@ -611,10 +611,10 @@ fn hydrate_hits(
 
 /// `hits` reordered by the pure signals of [`crate::search::signals`], nothing dropped; each hit
 /// carries its contribution when `debug`.
-fn signal_rerank(hits: Vec<CodeSearchHit>, debug: bool) -> Vec<CodeSearchHit> {
+fn signal_rerank(hits: Vec<CodeSearchHit>, debug: bool, roles: &crate::config::PathRoles) -> Vec<CodeSearchHit> {
     let contributions: Vec<SignalContribution> = hits
         .iter()
-        .map(|hit| SignalContribution::of(&hit.path, &hit.kind))
+        .map(|hit| SignalContribution::of(&hit.path, &hit.kind, roles))
         .collect();
     let totals: Vec<f32> = contributions.iter().map(SignalContribution::total).collect();
     let mut slots: Vec<Option<CodeSearchHit>> = hits.into_iter().map(Some).collect();

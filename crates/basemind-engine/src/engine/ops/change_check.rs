@@ -3,6 +3,7 @@
 //! the resolution facts is breakage; a site that only shares the name is listed as unverified, and
 //! an answer is never `safe` or `complete` while the index is stale, pending or cut short.
 
+use crate::config::PathRoles;
 use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::change::{
@@ -50,7 +51,7 @@ fn site(caller: &ImpactCaller) -> ChangeSite {
 }
 
 /// Sort the direct callers: proven ones by the bucket of their file, the rest as unverified.
-fn sort_sites(callers: &[ImpactCaller]) -> Sites {
+fn sort_sites(callers: &[ImpactCaller], roles: &PathRoles) -> Sites {
     let mut sites = Sites::default();
     for caller in callers.iter().filter(|caller| caller.depth == 1) {
         let row = site(caller);
@@ -58,7 +59,7 @@ fn sort_sites(callers: &[ImpactCaller]) -> Sites {
             sites.unverified.push(row);
             continue;
         }
-        match bucket_of(&caller.path) {
+        match bucket_of(&caller.path, roles) {
             ImpactBucket::Test => sites.tests.push(row),
             ImpactBucket::External => sites.other_roots.push(row),
             ImpactBucket::Prod | ImpactBucket::Config => sites.production.push(row),
@@ -91,8 +92,8 @@ fn verdict(sites: &Sites, trusted: bool) -> DeleteVerdict {
     }
 }
 
-fn delete_answer(symbol: String, response: ImpactResponse, elapsed: u64) -> SafeDeleteResponse {
-    let sites = sort_sites(&response.callers);
+fn delete_answer(symbol: String, response: ImpactResponse, roles: &PathRoles, elapsed: u64) -> SafeDeleteResponse {
+    let sites = sort_sites(&response.callers, roles);
     SafeDeleteResponse {
         symbol,
         verdict: verdict(&sites, trustworthy(&response)),
@@ -172,7 +173,7 @@ impl Workspace {
     pub fn code_safe_delete(&self, p: SafeDeleteParams) -> Result<SafeDeleteResponse, EngineError> {
         let started = std::time::Instant::now();
         let response = self.direct_callers(&p.symbol)?;
-        Ok(delete_answer(p.symbol, response, elapsed_us(started)))
+        Ok(delete_answer(p.symbol, response, &PathRoles::from_scan(&self.config.scan), elapsed_us(started)))
     }
 
     /// `basemind code rename-plan`: the edits renaming a symbol needs, from its definitions and
@@ -191,7 +192,7 @@ impl Workspace {
             ));
         }
         let response = self.direct_callers(&p.symbol)?;
-        let sites = sort_sites(&response.callers);
+        let sites = sort_sites(&response.callers, &PathRoles::from_scan(&self.config.scan));
         let edits = edits_of(&response, &sites);
         let collisions = self.collisions_in(&edits, &p.new_name)?;
         let imports_unlisted = reaches_through_imports(&edits);

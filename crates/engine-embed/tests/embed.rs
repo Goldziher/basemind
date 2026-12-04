@@ -38,6 +38,7 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
             limit: None,
             cursor: None,
             max_tokens: None,
+            metrics: None,
         })
         .expect("outline of the fixture file");
     let names: Vec<&str> = outline.symbols.iter().map(|symbol| symbol.name.as_str()).collect();

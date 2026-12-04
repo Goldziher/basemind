@@ -575,12 +575,13 @@ fn signal_rerank_demotes_tests_keeps_every_hit_and_reports_only_on_debug() {
         ]
     };
     let ids = |hits: &[CodeSearchHit]| hits.iter().map(|hit| hit.chunk_id.clone()).collect::<Vec<_>>();
+    let roles = crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan);
 
-    let quiet = signal_rerank(hits(), false);
+    let quiet = signal_rerank(hits(), false, &roles);
     assert_eq!(ids(&quiet), ["s", "t"]);
     assert!(quiet.iter().all(|hit| hit.signals.is_none()));
 
-    let debug = signal_rerank(hits(), true);
+    let debug = signal_rerank(hits(), true, &roles);
     assert_eq!(ids(&debug), ["s", "t"]);
     assert_eq!(
         debug[1].signals.map(|signals| signals.test),

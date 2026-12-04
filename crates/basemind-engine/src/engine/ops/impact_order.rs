@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::config::{PathRoles, Role};
 use crate::engine::types::graph::{ImpactBucket, ImpactBuckets, ImpactCaller, ImpactHit, ImpactResponse, ImpactStep};
 use crate::path::RelPath;
 
@@ -15,21 +16,6 @@ const EXTERNAL_DIRS: &[&str] = &[
     "thirdparty",
     "site-packages",
     ".venv",
-];
-
-/// Directories holding tests and their support files.
-const TEST_DIRS: &[&str] = &[
-    "test",
-    "tests",
-    "__tests__",
-    "spec",
-    "specs",
-    "e2e",
-    "testdata",
-    "test-data",
-    "fixtures",
-    "__fixtures__",
-    "__mocks__",
 ];
 
 /// Directories holding configuration and automation.
@@ -68,31 +54,17 @@ const CONFIG_NAMES: &[&str] = &[
     "gemfile",
 ];
 
-/// Name suffixes (before the extension) of test files, in lower case.
-const TEST_STEM_SUFFIXES: &[&str] = &["_test", "_tests", ".test", ".spec", "_spec"];
-
-/// Whether a file name marks a test: `test_x`, `x_test`, `x.spec`, `conftest`, or a `FooTest` class.
-fn is_test_name(raw_name: &str) -> bool {
-    let raw_stem = raw_name.rsplit_once('.').map_or(raw_name, |(stem, _)| stem);
-    let stem = raw_stem.to_lowercase();
-    stem == "conftest"
-        || stem.starts_with("test_")
-        || TEST_STEM_SUFFIXES.iter().any(|suffix| stem.ends_with(suffix))
-        || (raw_stem.len() > "Test".len() && (raw_stem.ends_with("Test") || raw_stem.ends_with("Tests")))
-}
-
 /// The bucket of one repository path: external code first, then tests, then configuration, else
-/// production code. Judged from the path alone.
-pub(super) fn bucket_of(path: &RelPath) -> ImpactBucket {
+/// production code. Judged from the path alone; a test is a path carrying the `test` role.
+pub(super) fn bucket_of(path: &RelPath, roles: &PathRoles) -> ImpactBucket {
     let raw = path.to_str_lossy();
     let text = raw.to_lowercase();
     let (dirs, name) = text.rsplit_once('/').unwrap_or(("", text.as_str()));
-    let raw_name = raw.rsplit_once('/').map_or(raw.as_ref(), |(_, name)| name);
     let in_dir = |names: &[&str]| dirs.split('/').any(|dir| names.contains(&dir));
     if path.is_external() || in_dir(EXTERNAL_DIRS) {
         return ImpactBucket::External;
     }
-    if in_dir(TEST_DIRS) || is_test_name(raw_name) {
+    if roles.has(&raw, Role::Test) {
         return ImpactBucket::Test;
     }
     let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
@@ -112,6 +84,7 @@ pub(super) fn order_of_work(
     targets: &[RelPath],
     affected: &[ImpactHit],
     callers: &[ImpactCaller],
+    roles: &PathRoles,
 ) -> (usize, ImpactBuckets, Vec<ImpactStep>) {
     let mut depths: BTreeMap<&RelPath, u8> = BTreeMap::new();
     let reached = affected
@@ -131,7 +104,7 @@ pub(super) fn order_of_work(
     let mut order: Vec<ImpactStep> = depths
         .into_iter()
         .map(|(path, depth)| {
-            let bucket = bucket_of(path);
+            let bucket = bucket_of(path, roles);
             buckets.add(bucket);
             ImpactStep {
                 path: path.clone(),
@@ -147,7 +120,7 @@ pub(super) fn order_of_work(
         .map(|path| ImpactStep {
             path: path.clone(),
             depth: 0,
-            bucket: bucket_of(path),
+            bucket: bucket_of(path, roles),
         })
         .collect();
     steps.extend(order);
@@ -155,8 +128,8 @@ pub(super) fn order_of_work(
 }
 
 /// Fill the response's `impacted_files`, `buckets` and `order` from its walks.
-pub(super) fn finish(response: &mut ImpactResponse) {
-    let (impacted, buckets, order) = order_of_work(&response.targets, &response.affected, &response.callers);
+pub(super) fn finish(response: &mut ImpactResponse, roles: &PathRoles) {
+    let (impacted, buckets, order) = order_of_work(&response.targets, &response.affected, &response.callers, roles);
     response.impacted_files = impacted;
     response.buckets = buckets;
     response.order = order;

@@ -45,9 +45,10 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
   separate symbols. Definitions nested inside function bodies are still left out of the outline. The index also records
   `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
-  counted from syntax-tree node kinds by one table shared by all languages; it is not yet part of any answer. A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
+  counted from syntax-tree node kinds by one table shared by all languages. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
   function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
+- One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a

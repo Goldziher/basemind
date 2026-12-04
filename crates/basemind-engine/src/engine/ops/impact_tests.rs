@@ -4,6 +4,10 @@
 use super::*;
 use crate::engine::ops::graph_report::tests::{I, graph_of};
 
+fn roles() -> crate::config::PathRoles {
+    crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan)
+}
+
 fn rows(response: &ImpactResponse) -> Vec<(String, u8, String, bool)> {
     response
         .affected
@@ -105,7 +109,7 @@ fn the_answer_buckets_its_impacted_files_and_orders_the_work() {
         true,
     );
     let mut response = answer(&graph, targets(&["leaf"]), WalkLimits::new(Some(2)), Tiers::RUNTIME);
-    super::impact_order::finish(&mut response);
+    super::impact_order::finish(&mut response, &roles());
     assert_eq!(response.impacted_files, 3);
     assert_eq!(
         response.buckets,
