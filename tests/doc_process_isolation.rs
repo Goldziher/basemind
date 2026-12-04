@@ -82,6 +82,29 @@ fn a_worker_extracts_exactly_what_a_thread_extracts() {
     }
 }
 
+/// The parsers the isolation exists for: a PDF and an Office document from the evaluation corpus.
+const BINARY_FIXTURES: &[(&str, &str)] = &[
+    ("benchmarks/eval/docs/corpus/game/rulebook-appendix.pdf", "application/pdf"),
+    (
+        "benchmarks/eval/docs/corpus/game/club-handbook.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+];
+
+#[test]
+fn a_worker_extracts_a_pdf_and_an_office_document_exactly_as_a_thread_does() {
+    isolated();
+    for (relative, mime) in BINARY_FIXTURES {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+
+        let on_thread = extract_doc(&path, Some(mime), &doc_config(DocIsolation::Thread)).expect("thread");
+        let in_worker = extract_doc(&path, Some(mime), &doc_config(DocIsolation::Process)).expect("worker");
+
+        assert!(!on_thread.chunks.is_empty(), "{relative}: the fixture must produce chunks");
+        assert_eq!(on_thread, in_worker, "{relative}: worker and thread extractions differ");
+    }
+}
+
 #[test]
 fn a_worker_that_aborts_fails_its_document_and_is_replaced() {
     isolated();
