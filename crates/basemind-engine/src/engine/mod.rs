@@ -21,8 +21,8 @@ pub mod filters;
 pub mod freshness;
 pub mod git;
 pub mod grep_text;
-mod identity;
 mod handle;
+mod identity;
 #[cfg_attr(
     not(all(test, any(feature = "code-intel-js", feature = "code-intel-stack"))),
     allow(dead_code, reason = "the import graph's commands and arguments land in later waves")

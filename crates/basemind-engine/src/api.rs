@@ -33,6 +33,10 @@ pub use crate::engine::{Engine, EngineError, Workspace, types};
 pub use crate::git_cache::GitCache;
 pub use crate::path::RelPath;
 pub use crate::retrieval_wiring;
-pub use crate::scan_retrieval::{Embedder, EmbedderSpec, Retrieval, RetrievalError};
+pub use crate::scan_retrieval::Retrieval;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use crate::scan_retrieval::RetrievalError;
+#[cfg(feature = "code-search")]
+pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
 pub use crate::store::{Store, VIEW_WORKING};

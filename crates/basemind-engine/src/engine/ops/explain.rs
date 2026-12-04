@@ -33,9 +33,9 @@ mod pick;
 #[path = "explain_symbol.rs"]
 mod symbol;
 
-pub(super) use symbol::{
-    callable_at_byte, callees_of, callers_page, holding_callable, holding_callable_exact, holding_definition,
-};
+#[cfg(feature = "code-search")]
+pub(super) use symbol::holding_callable;
+pub(super) use symbol::{callable_at_byte, callees_of, callers_page, holding_callable_exact, holding_definition};
 
 /// Rows per list section when the caller passes no `limit`, and the most it may ask for.
 const LIMIT_DEFAULT: u32 = 20;

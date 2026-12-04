@@ -103,10 +103,7 @@ fn probe_reading() -> MemoryReading {
 fn a_built_engine_hands_back_the_probe_it_was_given() {
     let tmp = tempfile::tempdir().expect("data home");
     let config = config_at(&tmp);
-    let plain = Engine::builder()
-        .config(config.clone())
-        .build()
-        .expect("engine");
+    let plain = Engine::builder().config(config.clone()).build().expect("engine");
     assert!(plain.memory_probe().is_none());
     let probe: Arc<dyn MemoryProbe> = Arc::new(FixedProbe(Some(probe_reading())));
     let engine = Engine::builder()

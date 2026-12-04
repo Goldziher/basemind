@@ -4,6 +4,7 @@
 //! lives with it, in the retrieval layer.
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(feature = "documents")]
 use std::path::Path;
 
 use super::Retrieval;

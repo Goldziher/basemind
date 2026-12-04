@@ -10,7 +10,9 @@
 
 use std::path::Path;
 
-use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, ResolvedEdge};
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+use crate::intel::model::DegradedReason;
+use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
 
 /// TSLP pack names oxc handles. JSX lives under the `javascript` grammar; `.jsx`/`.tsx`/`.mjs`

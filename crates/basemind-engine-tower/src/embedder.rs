@@ -120,6 +120,10 @@ where
         }
     }
 
+    fn model_id(&self, spec: &EmbedderSpec<'_>) -> String {
+        spec.preset.to_owned()
+    }
+
     fn embed_batch(&self, spec: &EmbedderSpec<'_>, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
         let request = EmbedRequest::Batch {
             preset: spec.preset.to_owned(),

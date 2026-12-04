@@ -241,7 +241,11 @@ mod scanned {
         // Rust has no resolution engine, so the call in `src/b.rs` is only a name match: it is not
         // an edit, its file is not touched, and the plan says it is not the whole truth.
         assert!(plan.edits.iter().all(|edit| edit.path != RelPath::from("src/b.rs")));
-        assert!(plan.unverified.iter().any(|site| site.path == RelPath::from("src/b.rs")));
+        assert!(
+            plan.unverified
+                .iter()
+                .any(|site| site.path == RelPath::from("src/b.rs"))
+        );
         assert!(!plan.complete);
         assert!(plan.collisions.is_empty());
     }

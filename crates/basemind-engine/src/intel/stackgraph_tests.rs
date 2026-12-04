@@ -52,8 +52,7 @@ fn typed_splat_parameter_does_not_abort_resolution() {
 /// lock the grammar-drift / upstream-rule fixes found by sweeping real Python (grantflow).
 fn assert_import_resolves(src: &str, use_marker: &str) {
     let refs = resolved("python", src);
-    let import_binding =
-        src.find("from m import f").expect("import present") as u32 + "from m import ".len() as u32;
+    let import_binding = src.find("from m import f").expect("import present") as u32 + "from m import ".len() as u32;
     let use_site = src.find(use_marker).expect("use present") as u32 + (use_marker.len() - 3) as u32;
     assert_eq!(
         refs.intra.iter().find(|e| e.use_start == use_site).map(|e| e.def_start),
