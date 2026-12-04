@@ -1,5 +1,8 @@
 use super::*;
+use std::sync::Arc;
+
 use crate::data_root::DataRoot;
+use crate::memory_probe::MemoryProbe;
 use crate::sysres::{MemoryReading, MemorySource};
 
 fn config_at(dir: &tempfile::TempDir) -> EngineConfig {

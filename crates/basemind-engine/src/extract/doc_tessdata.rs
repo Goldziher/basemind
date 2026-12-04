@@ -14,7 +14,7 @@ pub(crate) enum Tessdata {
     /// No directory configured: xberg resolves and downloads as it always did.
     Unset,
     /// OCR reads this directory and nothing else.
-    Supplied(OcrConfig),
+    Supplied(Box<OcrConfig>),
     /// The directory lacks this file: OCR is unavailable and the rest of the document tier runs.
     Missing(PathBuf),
 }
@@ -32,14 +32,14 @@ impl Tessdata {
         };
         match missing_file(dir, &config.language) {
             Some(file) => Self::Missing(file),
-            None => Self::Supplied(config),
+            None => Self::Supplied(Box::new(config)),
         }
     }
 
     /// The OCR block to hand xberg; `None` unless a usable directory is configured.
     pub(crate) fn into_ocr(self) -> Option<OcrConfig> {
         match self {
-            Self::Supplied(config) => Some(config),
+            Self::Supplied(config) => Some(*config),
             Self::Unset | Self::Missing(_) => None,
         }
     }

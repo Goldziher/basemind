@@ -55,7 +55,7 @@ fn scan_workspace() -> String {
         &config(dir.path()),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
     crate::store_layout::workspace_key(dir.path())

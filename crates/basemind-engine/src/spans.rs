@@ -146,8 +146,9 @@ impl PhaseSpan {
     /// [`crate::events`] sink as a [`ScanPhase`](crate::events::EngineEvent::ScanPhase) event.
     pub fn for_workspace(root: &Path) -> Self {
         Self {
+            current: None,
             workspace: crate::store_layout::workspace_key(root),
-            ..Self::default()
+            phase: None,
         }
     }
 
