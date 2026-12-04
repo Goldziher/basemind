@@ -230,7 +230,7 @@ mod scanned {
     }
 
     #[test]
-    fn a_rename_onto_a_name_defined_in_a_caller_file_is_a_collision() {
+    fn a_rename_leaves_an_unproven_caller_file_unverified_and_the_plan_incomplete() {
         let (_dir, ws) = workspace();
         let plan = ws
             .code_rename_plan(RenamePlanParams {
@@ -238,9 +238,12 @@ mod scanned {
                 new_name: "bee".to_string(),
             })
             .expect("rename plan");
-        assert!(plan.edits.iter().any(|edit| edit.path == RelPath::from("src/b.rs")));
-        assert_eq!(plan.collisions.len(), 1);
-        assert_eq!(plan.collisions[0].path, RelPath::from("src/b.rs"));
+        // Rust has no resolution engine, so the call in `src/b.rs` is only a name match: it is not
+        // an edit, its file is not touched, and the plan says it is not the whole truth.
+        assert!(plan.edits.iter().all(|edit| edit.path != RelPath::from("src/b.rs")));
+        assert!(plan.unverified.iter().any(|site| site.path == RelPath::from("src/b.rs")));
+        assert!(!plan.complete);
+        assert!(plan.collisions.is_empty());
     }
 
     #[test]

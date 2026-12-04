@@ -540,8 +540,11 @@ mod scanned {
         assert_eq!(both.definitions.len(), 2, "{:?}", both.definitions);
         let one = pinned(&ws, "src/f.rs", None);
         assert_eq!(one.targets, [RelPath::from("src/f.rs")]);
+        // Rust has no resolution engine, so no site is proven to bind to the pinned definition: both
+        // files' calls are listed by name only, and none is followed.
         let files: Vec<_> = one.callers.iter().map(|caller| caller.path.to_string()).collect();
-        assert_eq!(files, ["src/f.rs"], "{:?}", one.callers);
+        assert_eq!(files, ["src/e.rs", "src/f.rs"], "{:?}", one.callers);
+        assert!(one.callers.iter().all(|caller| !caller.proven), "{:?}", one.callers);
     }
 
     #[test]
@@ -592,7 +595,14 @@ mod scanned {
             .filter_map(|caller| caller.holder.as_ref())
             .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind))
             .collect();
-        assert_eq!(holders, [("src/e.rs".to_string(), "use_e".to_string(), 2, "function")]);
+        assert_eq!(
+            holders,
+            [
+                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function"),
+                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function"),
+            ],
+            "every name-only site names its holder"
+        );
     }
 
     #[test]
