@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use basemind_engine::config::OnnxProvider;
-use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec};
+use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec, RetrievalError};
 use tower::{ServiceBuilder, service_fn};
 
 use super::*;
@@ -56,18 +56,19 @@ fn a_timeout_layer_turns_a_slow_service_into_a_retryable_error() {
     let embedder = ServiceEmbedder::new(service, runtime.handle().clone()).expect("embedder");
     let started = std::time::Instant::now();
     let error = embedder.embed_batch(&spec(), &["text"]).expect_err("the call times out");
-    assert!(is_retryable(&error), "{error}");
+    assert!(matches!(error, RetrievalError::Embed(_)), "{error}");
+    assert!(error.retryable(), "{error}");
     assert!(error.to_string().contains("timed out"), "{error}");
     assert!(started.elapsed() < Duration::from_secs(10), "the call waited for the slow service");
 }
 
 #[test]
-fn a_service_failure_is_not_retryable() {
+fn a_service_failure_is_an_embed_error_naming_the_cause() {
     let runtime = runtime();
     let failing = service_fn(|_: EmbedRequest| async { Err::<EmbedResponse, BoxError>("model gone".into()) });
     let embedder = ServiceEmbedder::new(failing, runtime.handle().clone()).expect("embedder");
     let error = embedder.dim(&spec()).expect_err("the service fails");
-    assert!(!is_retryable(&error), "{error}");
+    assert!(matches!(error, RetrievalError::Embed(_)), "{error}");
     assert!(error.to_string().contains("model gone"), "{error}");
 }
 

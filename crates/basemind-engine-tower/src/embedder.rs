@@ -1,17 +1,13 @@
 //! An [`Embedder`] over a [`tower::Service`].
 
-use std::sync::{Mutex, PoisonError};
-
 use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec, RetrievalError};
-use tokio::runtime::{Handle, RuntimeFlavor};
-use tower::{Service, ServiceExt};
+use tokio::runtime::Handle;
+use tower::Service;
 
-/// The error type a service's own error converts into.
-pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+use crate::caller::Caller;
+use crate::classify::BoxError;
 
-/// Starts the message of a [`RetrievalError`] a retry may clear: the service timed out or shed the
-/// call. Test for it with [`is_retryable`].
-pub const RETRYABLE_PREFIX: &str = "retryable: ";
+const WHAT: &str = "embedding";
 
 /// What an [`Embedder`] asks of its service.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,16 +35,11 @@ pub enum EmbedResponse {
     Batch(Vec<Vec<f32>>),
 }
 
-/// Whether a retrieval failure came from a timeout or an overloaded service: a later call may succeed.
-pub fn is_retryable(error: &RetrievalError) -> bool {
-    error.to_string().contains(RETRYABLE_PREFIX)
-}
-
 /// An [`Embedder`] that sends each call to a [`tower::Service`] and blocks on a runtime for the
 /// answer, so a scan thread waits for the service as it waits for a local model.
 ///
-/// A timeout or load-shed error of the service becomes a [retryable](is_retryable)
-/// [`RetrievalError`]; the scan logs it and carries on. The service is cloned per call, so a layer's
+/// A failure of the service, a timeout or a shed call included, becomes a [`RetrievalError::Embed`],
+/// which [`RetrievalError::retryable`] reports as retryable; the scan logs it and carries on. The service is cloned per call, so a layer's
 /// state (a rate limit, a concurrency limit) is shared the way the layer shares it across clones.
 ///
 /// The calls block: make them from a thread that is not a worker of the runtime `runtime` belongs to.
@@ -56,8 +47,7 @@ pub fn is_retryable(error: &RetrievalError) -> bool {
 /// runtime is driven only by `Runtime::block_on`, which this embedder does not hold, so a call on
 /// one would never see its timers or I/O advance.
 pub struct ServiceEmbedder<S> {
-    service: Mutex<S>,
-    runtime: Handle,
+    caller: Caller<S>,
 }
 
 impl<S> ServiceEmbedder<S> {
@@ -67,15 +57,8 @@ impl<S> ServiceEmbedder<S> {
     ///
     /// Fails when `runtime` is a current-thread runtime, which a blocked `Handle::block_on` cannot drive.
     pub fn new(service: S, runtime: Handle) -> Result<Self, RetrievalError> {
-        if runtime.runtime_flavor() == RuntimeFlavor::CurrentThread {
-            return Err(RetrievalError::ModelUnavailable(
-                "the embedding service needs a multi-thread runtime: a current-thread runtime is not driven while a call blocks"
-                    .to_owned(),
-            ));
-        }
         Ok(Self {
-            service: Mutex::new(service),
-            runtime,
+            caller: Caller::new(WHAT, service, runtime)?,
         })
     }
 }
@@ -86,22 +69,8 @@ where
     S::Error: Into<BoxError>,
 {
     fn call(&self, request: EmbedRequest) -> Result<EmbedResponse, RetrievalError> {
-        let service = self.service.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        self.runtime
-            .block_on(service.oneshot(request))
-            .map_err(|error| classify(error.into()))
+        self.caller.call(WHAT, request)
     }
-}
-
-/// The retrieval failure a service error is: retryable when `tower` timed the call out or shed it.
-fn classify(error: BoxError) -> RetrievalError {
-    if error.is::<tower::timeout::error::Elapsed>() {
-        return RetrievalError::Embed(format!("{RETRYABLE_PREFIX}the embedding service timed out").into());
-    }
-    if error.is::<tower::load_shed::error::Overloaded>() {
-        return RetrievalError::Embed(format!("{RETRYABLE_PREFIX}the embedding service is overloaded").into());
-    }
-    RetrievalError::Embed(format!("the embedding service failed: {error}").into())
 }
 
 impl<S> Embedder for ServiceEmbedder<S>
