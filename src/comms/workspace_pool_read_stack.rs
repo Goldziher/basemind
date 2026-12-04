@@ -159,7 +159,7 @@ impl WorkspacePool {
         Ok(read)
     }
 
-    /// Drop least-recently-used hosted read stacks until at most [`warm_read_stack_cap`] stay warm,
+    /// Drop least-recently-used hosted read stacks until at most [`PoolConfig::warm_read_stack_cap`] stay warm,
     /// leaving every workspace's hot store entry in place.
     ///
     /// Follows the store LRU in [`Self::get_or_open`] exactly — same `last_used` clock, same
@@ -172,7 +172,7 @@ impl WorkspacePool {
     /// waiting for it.
     fn trim_warm_read_stacks(&self, just_built: &str) {
         use std::sync::atomic::Ordering::Acquire;
-        let cap = warm_read_stack_cap();
+        let cap = self.config.warm_read_stack_cap;
         let entries: Vec<std::sync::Arc<WorkspaceEntry>> = self.lock_map().values().cloned().collect();
         let mut warm = 0usize;
         let mut evictable: Vec<std::sync::Arc<WorkspaceEntry>> = Vec::new();
@@ -193,6 +193,7 @@ impl WorkspacePool {
             return;
         };
         evictable.sort_by_key(|entry| entry.last_used());
+        let mut shed = false;
         for entry in evictable {
             if over == 0 {
                 break;
@@ -201,15 +202,19 @@ impl WorkspacePool {
                 && slot.take().is_some()
             {
                 over -= 1;
+                shed = true;
                 tracing::info!(root = %entry.root.display(), cap, "daemon: shed a warm read stack over the cap");
             }
+        }
+        if shed {
+            crate::allocator::release_unused_memory();
         }
     }
 
     /// Drop the hosted read stack of every workspace idle for at least `idle`, KEEPING its hot store
     /// entry, and return the count dropped.
     ///
-    /// The counterpart to [`Self::evict_idle`] on a much shorter clock ([`READ_STACK_IDLE_TTL`]): a
+    /// The counterpart to [`Self::evict_idle`] on a much shorter clock ([`PoolConfig::read_stack_idle_ttl`]): a
     /// read stack is an O(corpus) projection any later connection rebuilds from the same blobs,
     /// whereas the store handle it sits next to holds the workspace's index lock. An entry with a
     /// live connection is skipped, exactly as in the entry sweep — dropping a stack out from under
@@ -230,6 +235,11 @@ impl WorkspacePool {
             }
         }
         dropped
+    }
+
+    /// [`Self::evict_idle_read_stacks`] past the pool's configured read-stack idle clock.
+    pub(crate) fn evict_read_stacks_past_idle_ttl(&self) -> usize {
+        self.evict_idle_read_stacks(self.config.read_stack_idle_ttl)
     }
 
     /// Drop every hosted read stack, live sessions or not, and return the count dropped. For the

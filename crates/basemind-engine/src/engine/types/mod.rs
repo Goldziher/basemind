@@ -1,7 +1,11 @@
 //! The engine's request and response types. Their doc comments are what an agent reads: a params
 //! struct's field docs are its tool's schema descriptions (ADR-0018), so they move byte for byte.
 
+pub mod change;
+pub mod change_impact;
+pub mod cochange;
 pub mod code;
+pub mod contracts;
 pub mod deadcode;
 pub mod explain;
 pub mod files;
@@ -13,9 +17,13 @@ pub mod index;
 pub mod memory;
 pub mod migration;
 pub mod overview;
+pub mod path;
 pub mod refs;
 pub mod search;
+pub mod symbol_diff;
+pub mod task_context;
 pub mod telemetry;
+pub mod tests_reach;
 
 use serde::Serialize;
 
@@ -28,7 +36,7 @@ use crate::engine::Lifecycle;
 /// [`Ready`]: crate::engine::Lifecycle::Ready
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct LifecycleNotice {
-    /// Machine-readable state tag: `"warming_up"`, `"building_index"`, `"rescanning"`, or `"index_rebuilding"`.
+    /// Machine-readable state tag: `"warming_up"`, `"building_index"`, `"rescanning"`, `"index_rebuilding"`, or `"watch_degraded"`.
     pub state: &'static str,
     /// Human/agent-readable explanation of what the server is doing and what it means for this result.
     pub message: &'static str,
@@ -81,6 +89,18 @@ impl LifecycleNotice {
                       says nothing about the code. Run `index_rescan {}` (or `basemind scan` \
                       in a shell) and retry.",
             retry: true,
+        }
+    }
+
+    /// The notice for a workspace whose working-tree watcher exited, or whose janitor walk found a
+    /// file that no longer matches its indexed stamp: the index may lag the tree until a rescan.
+    pub(crate) fn watch_degraded() -> Self {
+        Self {
+            state: "watch_degraded",
+            message: "The file watcher is not keeping the index current (it stopped, or files changed \
+                      without an event), so this result may not reflect recent edits. Run \
+                      `index_rescan {}` (or `basemind scan` in a shell) to refresh it.",
+            retry: false,
         }
     }
 

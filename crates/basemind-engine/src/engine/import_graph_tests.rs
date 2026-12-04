@@ -512,7 +512,6 @@ fn scanned_workspace(root: &std::path::Path) -> Workspace {
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     );
@@ -646,10 +645,14 @@ fn concurrent_impact_calls_after_an_edit_build_the_graph_once() {
                         .code_impact(crate::engine::types::graph::ImpactParams {
                             path: Some(RelPath::from("src/b.rs")),
                             symbol: None,
+                            symbol_path: None,
+                            symbol_line: None,
                             diff: None,
                             depth: None,
                             include_type_imports: false,
                             include_module_decls: false,
+                            follow_name_unique: false,
+                            symbols: false,
                         })
                         .expect("impact");
                     impact.affected.iter().map(|hit| hit.path.to_string()).collect()

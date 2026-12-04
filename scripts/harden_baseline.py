@@ -2,18 +2,27 @@
 
 Usage:
     python3 scripts/harden_baseline.py <results.ndjson> [--baselines FILE] [--machine LABEL]
-        [--features SET] [--strict]
+        [--features SET] [--verbs verbs.ndjson] [--strict]
 
 `benchmarks/harden-baselines.json` keys its numbers by a machine label and the cargo features the
 numbers were measured with. A run is compared only when a baseline exists for its machine label and
 features: a different machine class (a CI runner against an Apple M4) or feature set times a different
 thing, so it prints its measurements as a candidate baseline entry and passes. Each repository holds
-`scan_ms`, `git_build_ms`, `rescan_ms` (the warm no-change rescan) and one `phase.<name>.millis` per scan
-phase; a baseline compares only the keys it lists, so an entry without the newer keys still works. A
-repository is flagged when a time exceeds its baseline by more than `threshold_pct` and by more than `min_abs_ms`, the
+`scan_ms`, `git_build_ms`, `rescan_ms` (the warm no-change rescan), one `phase.<name>.millis` per scan
+phase, `peak_rss_mb` (peak resident set after both scans) and the user and system CPU of the cold scan and
+the warm rescan (`scan_user_ms`, `scan_sys_ms`, `rescan_user_ms`, `rescan_sys_ms`); a baseline compares only the keys it lists, so an entry without the newer keys still works. A
+repository is flagged when a value exceeds its baseline by more than `threshold_pct` and by more than the floor of its
+unit (`min_abs_ms` for times, `min_abs_mb` for memory, 256 when omitted), the
 second bound keeping a sub-second scan's timer granularity from reading as a regression. A
 regression is printed (and annotated for GitHub Actions); the exit status is non-zero only with
 `--strict`, because shared runners vary by more than the threshold run to run.
+
+`--verbs` names the NDJSON the verb pass (`tests/harden/verbs.rs`) wrote: one record per run holding, per
+golden query, its p50 and p95 in microseconds. A machine entry's `verbs` object keys them by repository
+and case (`{"basemind": {"code_symbols:exact": {"p50_us": 900, "p95_us": 3000}}}`); a case is flagged when
+a percentile exceeds its baseline by more than `verbs.threshold_pct` and `verbs.min_abs_us` of the file's
+top-level `verbs` object (50 % and 2000 us when omitted), looser than the scan thresholds because a
+millisecond call varies more run to run. Skipped and failed cases carry no timing and are not compared.
 
 The machine label is `--machine`, else `BASEMIND_HARDEN_MACHINE`, else derived: `github-ubuntu-latest`
 on a GitHub-hosted Linux x64 runner, `apple-m4` on an Apple M4.
@@ -30,7 +39,24 @@ import sys
 from pathlib import Path
 
 DEFAULT_BASELINES = Path(__file__).resolve().parents[1] / "benchmarks" / "harden-baselines.json"
-LABELS = {"scan_ms": "scan", "git_build_ms": "git-history build", "rescan_ms": "warm rescan"}
+LABELS = {
+    "scan_ms": "scan",
+    "git_build_ms": "git-history build",
+    "rescan_ms": "warm rescan",
+    "peak_rss_mb": "peak RSS",
+    "scan_user_ms": "scan user CPU",
+    "scan_sys_ms": "scan system CPU",
+    "rescan_user_ms": "warm rescan user CPU",
+    "rescan_sys_ms": "warm rescan system CPU",
+}
+CPU_KEYS = {
+    ("scan_cpu", "user"): "scan_user_ms",
+    ("scan_cpu", "sys"): "scan_sys_ms",
+    ("rescan_cpu", "user"): "rescan_user_ms",
+    ("rescan_cpu", "sys"): "rescan_sys_ms",
+}
+DEFAULT_MIN_ABS_MB = 256
+BYTES_PER_MB = 1024 * 1024
 PHASE_KEY = "phase.{name}.millis"
 
 
@@ -50,7 +76,7 @@ def detect_machine(env: dict[str, str]) -> str | None:
 
 
 def measurements(results: Path) -> dict[str, dict[str, int]]:
-    """Per repository, the last recorded scan, warm rescan, per-phase and git-history build time in ms."""
+    """Per repository, the last recorded times (ms), CPU (ms) and peak RSS (MB)."""
     found: dict[str, dict[str, int]] = {}
     for line in results.read_text().splitlines():
         if not line.strip():
@@ -64,8 +90,68 @@ def measurements(results: Path) -> dict[str, dict[str, int]]:
             entry["rescan_ms"] = int(record["rescan_elapsed_ms"])
         for phase in record.get("phases") or []:
             entry[PHASE_KEY.format(name=phase["phase"])] = int(phase["millis"])
+        for (field, kind), key in CPU_KEYS.items():
+            if record.get(field):
+                entry[key] = round(float(record[field][kind]) * 1000)
+        if record.get("peak_rss_bytes") is not None:
+            entry["peak_rss_mb"] = round(int(record["peak_rss_bytes"]) / BYTES_PER_MB)
         found[record["repo_name"]] = entry
     return found
+
+
+DEFAULT_VERB_THRESHOLD_PCT = 50
+DEFAULT_VERB_MIN_ABS_US = 2000
+VERB_PERCENTILES = ("p50_us", "p95_us")
+
+
+def verb_measurements(results: Path) -> dict[str, dict[str, dict[str, int]]]:
+    """Per repository and golden case, the last recorded p50 and p95 (us) of a case that ran."""
+    found: dict[str, dict[str, dict[str, int]]] = {}
+    for line in results.read_text().splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        cases = found.setdefault(record["repo_name"], {})
+        for verb in record.get("verbs") or []:
+            if verb.get("status") == "skipped" or not verb.get("calls"):
+                continue
+            cases[verb["label"]] = {key: int(verb[key]) for key in VERB_PERCENTILES}
+    return found
+
+
+def verb_regressions(
+    measured: dict[str, dict[str, dict[str, int]]],
+    baseline: dict[str, dict[str, dict[str, int]]],
+    threshold_pct: float,
+    min_abs_us: int,
+) -> list[str]:
+    """One line per case percentile that exceeds its baseline by the threshold and the absolute floor."""
+    lines = []
+    for repo, cases in sorted(measured.items()):
+        for label, now in sorted(cases.items()):
+            for key, base in sorted(baseline.get(repo, {}).get(label, {}).items()):
+                if key not in now or base <= 0:
+                    continue
+                excess = now[key] - base
+                if excess > min_abs_us and excess * 100 > base * threshold_pct:
+                    lines.append(
+                        f"{repo}: {label} {key[:-3]} {now[key]} us vs baseline {base} us "
+                        f"(+{excess * 100 / base:.0f}%, limit {threshold_pct:g}%)"
+                    )
+    return lines
+
+
+def verb_failures(results: Path) -> list[str]:
+    """One line per golden case that answered wrongly, with the notes that say how."""
+    lines = []
+    for line in results.read_text().splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        for verb in record.get("verbs") or []:
+            if verb.get("status") == "fail":
+                lines.append(f"{record['repo_name']}: {verb['label']}: {'; '.join(verb.get('notes') or [])}")
+    return lines
 
 
 def label_of(key: str) -> str:
@@ -75,19 +161,29 @@ def label_of(key: str) -> str:
     return f"phase {key.removeprefix('phase.').removesuffix('.millis')}"
 
 
+def unit_of(key: str) -> str:
+    """The unit a measurement key is in."""
+    return "MB" if key.endswith("_mb") else "ms"
+
+
 def regressions(
-    measured: dict[str, dict[str, int]], baseline: dict[str, dict[str, int]], threshold_pct: float, min_abs_ms: int
+    measured: dict[str, dict[str, int]],
+    baseline: dict[str, dict[str, int]],
+    threshold_pct: float,
+    min_abs_ms: int,
+    min_abs_mb: int = DEFAULT_MIN_ABS_MB,
 ) -> list[str]:
-    """One line per time that exceeds its baseline by more than the threshold and the absolute floor."""
+    """One line per value that exceeds its baseline by more than the threshold and the absolute floor."""
     lines = []
     for repo, now in sorted(measured.items()):
         for key, base in sorted(baseline.get(repo, {}).items()):
             if key not in now or base <= 0:
                 continue
             excess = now[key] - base
-            if excess > min_abs_ms and excess * 100 > base * threshold_pct:
+            floor = min_abs_mb if unit_of(key) == "MB" else min_abs_ms
+            if excess > floor and excess * 100 > base * threshold_pct:
                 lines.append(
-                    f"{repo}: {label_of(key)} {now[key]} ms vs baseline {base} ms "
+                    f"{repo}: {label_of(key)} {now[key]} {unit_of(key)} vs baseline {base} {unit_of(key)} "
                     f"(+{excess * 100 / base:.0f}%, limit {threshold_pct:g}%)"
                 )
     return lines
@@ -105,6 +201,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("results", type=Path)
     parser.add_argument("--baselines", type=Path, default=DEFAULT_BASELINES)
     parser.add_argument("--machine")
+    parser.add_argument("--verbs", type=Path, help="NDJSON written by the verb pass (tests/harden/verbs.rs)")
     parser.add_argument("--features", default=os.environ.get("BASEMIND_HARDEN_FEATURES", "full"))
     parser.add_argument(
         "--strict", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_BASELINE_STRICT"))
@@ -125,11 +222,29 @@ def main(argv: list[str]) -> int:
             "Candidate entry for benchmarks/harden-baselines.json:"
         )
         print(candidate(label, args.features, measured))
+        if args.verbs:
+            print(json.dumps({"verbs": verb_measurements(args.verbs)}, indent=2))
         return 0
 
-    found = regressions(measured, entry["repos"], baselines["threshold_pct"], baselines["min_abs_ms"])
+    found = regressions(
+        measured,
+        entry["repos"],
+        baselines["threshold_pct"],
+        baselines["min_abs_ms"],
+        baselines.get("min_abs_mb", DEFAULT_MIN_ABS_MB),
+    )
     compared = sum(1 for repo in measured if repo in entry["repos"])
     print(f"baseline: {machine}, features {args.features!r}, {compared} of {len(measured)} repositories compared")
+    if args.verbs:
+        verbs = baselines.get("verbs", {})
+        found += verb_regressions(
+            verb_measurements(args.verbs),
+            entry.get("verbs", {}),
+            verbs.get("threshold_pct", DEFAULT_VERB_THRESHOLD_PCT),
+            verbs.get("min_abs_us", DEFAULT_VERB_MIN_ABS_US),
+        )
+        for line in verb_failures(args.verbs):
+            print(f"VERB FAILURE {line}")
     for line in found:
         print(f"REGRESSION {line}")
         print(f"::warning title=harden baseline::{line}")

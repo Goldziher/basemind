@@ -51,6 +51,7 @@ fn write_dead_content(store: &Store, hash: &str) {
             start_col: 0,
             signature: None,
             decorators: Vec::new(),
+            scope: Default::default(),
         }],
         imports: Vec::new(),
         implementations: Vec::new(),

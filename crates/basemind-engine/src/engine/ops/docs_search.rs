@@ -167,9 +167,8 @@ mod enabled {
             };
             let reranker = &config.documents.reranker;
             let rerank = reranker.enabled.then(|| RerankSettings {
-                preset: reranker.preset.clone(),
+                reranker: self.reranker_for(&reranker.preset),
                 candidates: reranker.top_k,
-                acceleration: crate::embeddings::acceleration(config.resources.onnx_provider),
             });
             let embed = |text: &str| -> Result<Vec<f32>, String> {
                 match &embedder {

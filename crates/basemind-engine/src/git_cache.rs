@@ -36,22 +36,9 @@ use crate::git::{BlameResult, ChangeKind, CommitInfo, GitError, Repo};
 pub use crate::git_cache_disk::LOG_CACHE_DEFAULT_MAX_BYTES;
 use crate::git_cache_disk::{DiskTier, Subdir};
 
-/// Git-cache payload schema version, derived from [`crate::version::RELEASE_MINOR`] so it
-/// moves in lock-step with the other on-disk caches (`crate::extract::SCHEMA_VER`,
-/// `crate::index::INDEX_SCHEMA_VER`) on every minor-release bump. The offset started
-/// from the index's `+2` convention: a fixed offset from `RELEASE_MINOR` that (a) changes
-/// whenever `RELEASE_MINOR` changes and (b) differs from the historical hardcoded `1`, so
-/// the next release invalidates stale git-cache payloads exactly once. A mismatch on read
-/// is a cache miss — the value is recomputed from `gix` and rewritten, so this rebuilds
-/// lazily and cheaply with no destructive wipe.
-///
-/// The offset is `+2` since commit file lists stopped naming directories and started naming a
-/// merge's files only when they differ from every parent: the cached lists of earlier builds are
-/// misses. `+3` since a root commit's list stopped naming the directories of its tree. `+4` since an
-/// author name or email that is not UTF-8 is decoded instead of cached as `?` or empty. `+5` since
-/// answers computed in a shallow clone stopped being cached: earlier builds' payloads may hold one,
-/// and would outlive `git fetch --unshallow`.
-pub const GIT_CACHE_SCHEMA: u16 = crate::version::RELEASE_MINOR + 5;
+/// Git-cache payload schema version: [`crate::version::GIT_CACHE_FORMAT`]. A mismatch on read is a
+/// cache miss, recomputed from `gix` and rewritten.
+pub const GIT_CACHE_SCHEMA: u16 = crate::version::GIT_CACHE_FORMAT;
 pub const GIT_CACHE_DIR: &str = "git-cache";
 
 #[derive(Debug, Error)]

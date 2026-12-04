@@ -117,7 +117,7 @@ elif [ "${STATUS_RC}" -ne 0 ] || [ -z "${STATUS_JSON}" ]; then
 elif [ -z "${FILE_COUNT}" ]; then
   STATUS_LINE="basemind returned an unreadable status (no file_count). ${FALLBACK}"
 elif [ "${FILE_COUNT}" -eq 0 ]; then
-  STATUS_LINE="basemind index is empty for ${WORKSPACE}: run /bm-scan (basemind scan) before relying on its tools. Use ordinary file and git tools until then."
+  STATUS_LINE="The index is empty for ${WORKSPACE}: run /bm-scan (basemind scan) before relying on its tools. Use ordinary file and git tools until then."
 else
   STATUS_LINE="basemind verified: ${FILE_COUNT} files indexed (schema ${SCHEMA_VER:-unknown}).${CALL_TOOLS}"
 fi

@@ -459,3 +459,70 @@ fn a_python_candidate_is_stated_once_per_pass() {
     assert!(calls[0] > 0);
     assert_eq!(calls, vec![calls[0]; 3], "importers 2 and 3 are answered from the memo");
 }
+
+#[test]
+fn directory_listings_and_shared_parses_resolve_exactly_as_per_path_stats_do() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(
+        tmp.path(),
+        "package.json",
+        r#"{"private":true,"workspaces":["packages/*"]}"#,
+    );
+    write(
+        tmp.path(),
+        "packages/ui/package.json",
+        r#"{"name":"@acme/ui","main":"src/index"}"#,
+    );
+    write(tmp.path(), "packages/ui/src/index.ts", "");
+    write(tmp.path(), "packages/ui/src/button.tsx", "");
+    write(tmp.path(), "src/app.ts", "");
+    write(tmp.path(), "src/util/index.ts", "");
+    write(tmp.path(), "src/Mixed.ts", "");
+    write(tmp.path(), "src/data.json", "{}");
+    let specifiers = [
+        "./util",
+        "./util/index",
+        "./Mixed",
+        "./mixed",
+        "./data.json",
+        "./absent",
+        "../packages/ui/src/button",
+        "@acme/ui",
+        "@acme/ui/button",
+        "@acme/missing",
+        "left-pad",
+    ];
+    let resolve_all = |cache: FsProbeCache| {
+        let cache = std::sync::Arc::new(cache);
+        let resolver = SpecifierResolver::for_language_cached("typescript", &cache).expect("resolver");
+        specifiers
+            .iter()
+            .map(|specifier| {
+                resolver.begin_importer();
+                let mut probes = ProbeSet::default();
+                let hit = resolver.resolve(
+                    tmp.path(),
+                    "src/app.ts",
+                    &import("x", specifier, Some("x"), 0),
+                    &mut probes,
+                );
+                (hit.and_then(|rel| rel.as_str().map(str::to_string)), probes.hashes())
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let cached = resolve_all(FsProbeCache::default());
+    let reference = resolve_all(FsProbeCache::disabled());
+
+    assert_eq!(cached, reference);
+    assert!(
+        cached
+            .iter()
+            .any(|(hit, _)| hit.as_deref() == Some("src/util/index.ts"))
+    );
+    assert!(
+        cached
+            .iter()
+            .any(|(hit, _)| hit.as_deref() == Some("packages/ui/src/index.ts"))
+    );
+}

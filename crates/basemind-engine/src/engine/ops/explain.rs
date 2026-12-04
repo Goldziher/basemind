@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::engine::budget::budget;
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
@@ -32,7 +33,9 @@ mod pick;
 #[path = "explain_symbol.rs"]
 mod symbol;
 
-pub(super) use symbol::{callees_of, callers_page, holding_callable};
+#[cfg(feature = "code-search")]
+pub(super) use symbol::holding_callable;
+pub(super) use symbol::{callable_at_byte, callees_of, callers_page, holding_callable_exact, holding_definition};
 
 /// Rows per list section when the caller passes no `limit`, and the most it may ask for.
 const LIMIT_DEFAULT: u32 = 20;
@@ -86,6 +89,13 @@ struct Briefing {
 impl Workspace {
     /// `basemind code explain`: a briefing on a symbol, a file, or the definition at `path:line`.
     pub fn code_explain(&self, p: ExplainParams) -> Result<ExplainResponse, EngineError> {
+        self.code_explain_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_explain`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before the target is classified, after it, and after the briefing is built.
+    pub fn code_explain_until(&self, p: ExplainParams, control: &CallControl) -> Result<ExplainResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let limit = p.limit.unwrap_or(LIMIT_DEFAULT);
         if limit == 0 || limit > LIMIT_MAX {
@@ -95,7 +105,8 @@ impl Workspace {
         if depth == 0 || depth > DEPTH_MAX {
             return Err(shape(&format!("`depth` is 1 to {DEPTH_MAX}")));
         }
-        let target = classify(self, &p.target)?;
+        let target = classify(self, &p.target, Command::Explain)?;
+        control.check()?;
         let file = matches!(target, Target::File(_));
         if file && p.depth.is_some() {
             return Err(shape("`depth` walks a symbol's callers; a file target takes none"));
@@ -116,6 +127,7 @@ impl Workspace {
             Target::At(path, line) => symbol::briefing(self, pick::symbol_at(self, path, line)?, &asked)?,
             Target::Name(name) => symbol::briefing(self, pick::symbol_named(self, &name)?, &asked)?,
         };
+        control.check()?;
         let budget = budget(p.max_tokens).map_or(u64::MAX, u64::from);
         fit(&mut briefing, budget, p.sections.as_deref())?;
         let mut response = briefing.response;
@@ -150,11 +162,36 @@ fn sections(asked: Option<&str>, known: &'static [&'static str]) -> Result<Vec<&
     Ok(out)
 }
 
+/// The command a target is classified for, which words its refusals.
+#[derive(Clone, Copy)]
+enum Command {
+    Explain,
+    Path,
+}
+
+impl Command {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Explain => "code explain",
+            Self::Path => "code path",
+        }
+    }
+
+    fn shape(self, problem: &str) -> EngineError {
+        match self {
+            Self::Explain => shape(problem),
+            Self::Path => EngineError::invalid_argument(format!(
+                "`code path`: {problem}; pass a symbol name or `path:<line>` of a definition"
+            )),
+        }
+    }
+}
+
 /// Whether `target` is a file, a definition at `path:line`, or a symbol name.
-fn classify(ws: &Workspace, target: &str) -> Result<Target, EngineError> {
+fn classify(ws: &Workspace, target: &str, command: Command) -> Result<Target, EngineError> {
     let target = target.trim();
     if target.is_empty() {
-        return Err(shape("`target` is empty"));
+        return Err(command.shape("`target` is empty"));
     }
     let path = target.strip_prefix("./").unwrap_or(target);
     let store = ws.store_read();
@@ -165,23 +202,44 @@ fn classify(ws: &Workspace, target: &str) -> Result<Target, EngineError> {
     {
         let line: u32 = line
             .parse()
-            .map_err(|_| shape(&format!("line `{line}` is out of range")))?;
+            .map_err(|_| command.shape(&format!("line `{line}` is out of range")))?;
         if line == 0 {
-            return Err(shape("lines are 1-based"));
+            return Err(command.shape("lines are 1-based"));
         }
         if indexed(file) {
             return Ok(Target::At(RelPath::from(file), line));
         }
-        return Err(not_indexed_in(&store, &ws.root, "code explain", &RelPath::from(file)));
+        return Err(not_indexed_in(&store, &ws.root, command.name(), &RelPath::from(file)));
     }
     if indexed(path) {
         return Ok(Target::File(RelPath::from(path)));
     }
     // A file on disk the scan left out (`Makefile`, an ignored `a.rs`) is no symbol name.
     if path.contains('/') || ws.root.join(path).is_file() {
-        return Err(not_indexed_in(&store, &ws.root, "code explain", &RelPath::from(path)));
+        return Err(not_indexed_in(&store, &ws.root, command.name(), &RelPath::from(path)));
     }
     Ok(Target::Name(target.to_string()))
+}
+
+/// The definition a `code path` endpoint names: a symbol name or `path:line`, as its name, file and
+/// 1-based first line. A file target is no definition.
+pub(super) fn endpoint(ws: &Workspace, target: &str) -> Result<(RelPath, String, u32), EngineError> {
+    let chosen = match classify(ws, target, Command::Path)? {
+        Target::File(path) => {
+            return Err(EngineError::invalid_argument(format!(
+                "`code path`: `{path}` is a file; pass a symbol name or `{path}:<line>` of a definition in it"
+            )));
+        }
+        Target::At(path, line) => pick::symbol_at(ws, path, line)?,
+        Target::Name(name) => pick::symbol_named(ws, &name)?,
+    };
+    let symbol = &chosen.loaded.l1.symbols[chosen.index];
+    Ok((chosen.path, symbol.name.clone(), symbol.start_row + 1))
+}
+
+/// The kinds of the indexed definitions named `name`; `None` when the lookup cannot run.
+pub(super) fn kinds_named(ws: &Workspace, name: &str) -> Option<Vec<crate::extract::SymbolKind>> {
+    pick::kinds_named(ws, name)
 }
 
 /// `path` as it is now.

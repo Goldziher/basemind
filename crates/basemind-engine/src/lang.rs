@@ -74,7 +74,14 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
     "scss",
     "proto",
     "starlark",
+    "c",
+    "cpp",
 ];
+
+/// Languages with a hand-written override that is not pre-fetched: their grammar is downloaded on
+/// first use of a matching file, like any other pack grammar, so a first scan does not grow for
+/// users who never open them.
+pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp"];
 
 /// Back-compat alias used by `basemind lang install` and tests that pre-warm the cache.
 pub const SUPPORTED_LANGUAGES: &[LangId] = OVERRIDE_LANGUAGES;
@@ -98,6 +105,9 @@ fn override_query_source(lang: LangId) -> Option<&'static str> {
         "scss" => include_str!("queries/scss.scm"),
         "proto" => include_str!("queries/proto.scm"),
         "starlark" => include_str!("queries/starlark.scm"),
+        "csharp" => include_str!("queries/csharp.scm"),
+        "c" => include_str!("queries/c.scm"),
+        "cpp" => include_str!("queries/cpp.scm"),
         _ => return None,
     })
 }
@@ -210,6 +220,8 @@ pub fn is_non_code(lang: &str) -> bool {
             | "gitignore"
             | "gitattributes"
             | "fluent"
+            | "log"
+            | "mail"
     )
 }
 
@@ -735,10 +747,11 @@ fn classify_combined_l1(lang: LangId) -> Result<ClassifiedOutcome, LangError> {
 /// and `Err` only on a compile error in source we do have.
 ///
 /// Language coverage is three concentric rings over TSLP's ~306-grammar registry:
-/// - **Override ring** ([`OVERRIDE_LANGUAGES`], 15 today): hand-written
+/// - **Override ring** ([`OVERRIDE_LANGUAGES`], 15 today, pre-fetched, plus
+///   [`LAZY_OVERRIDE_LANGUAGES`], fetched on first use): hand-written
 ///   `src/queries/<lang>.scm` with full symbol/import/call/doc sections.
 /// - **TSLP `tags.scm` ring** (~100 grammars in the published bundle — e.g. kotlin,
-///   csharp, swift, cpp, scala, solidity): adapted on the fly via `adapt_tslp_tags`.
+///   swift, cpp, scala, solidity): adapted on the fly via `adapt_tslp_tags`.
 ///   Best-effort symbol/call/implementation extraction; no import/doc sections.
 /// - **Detect-only ring** (the remaining grammars — JSON, YAML, TOML, …): the file
 ///   is detected, parsed, and listed by `list_files`, but extraction yields empty
@@ -851,7 +864,7 @@ mod tests {
 
     #[test]
     fn has_override_for_each_supported() {
-        for &name in OVERRIDE_LANGUAGES {
+        for &name in OVERRIDE_LANGUAGES.iter().chain(LAZY_OVERRIDE_LANGUAGES) {
             assert!(has_override(name), "missing override source for {name}");
         }
     }

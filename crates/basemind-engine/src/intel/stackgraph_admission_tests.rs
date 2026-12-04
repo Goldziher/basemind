@@ -113,6 +113,53 @@ fn budget_derives_from_the_footprint_with_a_floor() {
     assert_eq!(budget_for_footprint_mb(0), DEFAULT_BUDGET_BYTES);
     assert_eq!(budget_for_footprint_mb(8192), 2 << 30);
     assert_eq!(budget_for_footprint_mb(1), MIN_BUDGET_BYTES);
-    assert_eq!(weight_for(10), 10 * BYTES_PER_SOURCE_BYTE);
+    assert_eq!(weight_for(MIN_WEIGHT_BYTES), MIN_WEIGHT_BYTES * BYTES_PER_SOURCE_BYTE);
+}
+
+#[test]
+fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
+    assert_eq!(budget_for_footprint_mb(16 * 1024), MAX_BUDGET_BYTES);
+    assert_eq!(budget_for_footprint_mb(1 << 20), MAX_BUDGET_BYTES);
+    assert_eq!(budget_for_footprint_mb(u64::MAX), MAX_BUDGET_BYTES);
+    assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
+}
+
+#[test]
+fn tiny_files_weigh_the_floor() {
+    assert_eq!(weight_for(0), MIN_WEIGHT_BYTES);
+    assert_eq!(weight_for(10), MIN_WEIGHT_BYTES);
     assert_eq!(weight_for(usize::MAX), usize::MAX);
+}
+
+#[test]
+fn the_floor_caps_concurrency_at_budget_over_floor() {
+    let admission = Admission::new(3 * MIN_WEIGHT_BYTES);
+    let _a = admission.acquire(weight_for(1));
+    let _b = admission.acquire(weight_for(100));
+    let _c = admission.acquire(weight_for(1));
+    assert!(
+        admission.try_acquire(weight_for(1)).is_none(),
+        "a fourth tiny file exceeds the budget"
+    );
+}
+
+#[test]
+fn a_file_heavier_than_the_floor_still_binds_the_budget() {
+    let admission = Admission::new(2 * MIN_WEIGHT_BYTES);
+    let _big = admission.acquire(weight_for(MIN_WEIGHT_BYTES / BYTES_PER_SOURCE_BYTE * 3 / 2));
+    assert!(admission.try_acquire(weight_for(1)).is_none());
+}
+
+#[test]
+fn a_budget_below_the_floor_admits_one_build_at_a_time_without_deadlock() {
+    let admission = Admission::new(MIN_WEIGHT_BYTES / 4);
+    let first = admission.acquire(weight_for(1));
+    assert_eq!(
+        first.weight(),
+        MIN_WEIGHT_BYTES / 4,
+        "the floor is clamped to the budget"
+    );
+    assert!(admission.try_acquire(weight_for(1)).is_none());
+    drop(first);
+    assert!(admission.try_acquire(weight_for(1)).is_some());
 }

@@ -358,7 +358,6 @@ fn a_scoped_rescan_of_a_touched_file_maps_its_new_stamp() {
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     );

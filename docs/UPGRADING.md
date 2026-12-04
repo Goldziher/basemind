@@ -6,12 +6,41 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## A `name_unique` resolution grade
+
+A `code_refs` callers page for a pinned definition (`path`) grades a call site that is matched by name
+alone `name_unique` instead of `name_only` when the index holds exactly one definition of the name. The
+`resolution` field is an additive value: a consumer that matches on `name_only` should also match
+`name_unique`, and the `resolution` filter accepts it. `code impact --follow-name-unique` follows such
+callers when walking beyond the first level; by default they are listed and not followed.
+
+## Java import rows
+
+Java files now carry import rows in their outline, so the import-text form of `code_refs` (`relation:
+"importers"` with a `name`) finds Java importers. The next scan re-extracts the Java files once;
+nothing is wiped.
+
 ## Constructor, component and generic-call uses
 
 TypeScript, TSX, Java and Go files now record constructor calls, JSX components, Java method references and Go
 generic calls as call sites, so `code_refs` callers, `code_impact` and `code_deadcode` report more uses than
 before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
 languages once; nothing is wiped.
+
+## Symbol history follows a signature
+
+`git_log` with a symbol identifies the definition by its signature as well as its position among the
+same-named definitions, so a history that used to follow another definition after one was inserted
+above it now lists the commits of the definition asked for. Nothing is rebuilt; the commits listed
+for such a symbol can change.
+
+## Structural symbol history
+
+Symbol history in `structural` and `structural_loose` mode now counts an operator or keyword change
+as a change to the symbol, and `structural` mode also counts a changed numeric literal in Java, C and
+C++ and changed Go string contents (`structural_loose` ignores literal contents by design), so it lists
+commits it used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
+nothing is rebuilt.
 
 ## Upgrading from 0.33 to 0.34
 
@@ -670,7 +699,8 @@ workspace rebuilds it too.
 | --- | --- | --- |
 | Prose, data and config files (markdown, json, yaml, toml, xml, csv, ini, ...) left the code map for the document tier | The next scan, full or incremental, notices a path indexed in the other tier, purges its code-map rows (file map, fjall `files` / calls / implementations / resolved / bm25 entries, code-search chunks) and indexes it as a document | Documents are chunked, and embedded when `[documents] embed` is on |
 | Symbol `signature` now ends at the grammar's body field instead of embedding the body | `EXTRACT_EPOCH` (see below): only files whose entry or blob predates the epoch are re-extracted, in the normal bounded scan | One parse per affected file, no wipe |
-| Release-minor schema bump (`0.28.x` to `0.29.x`) | `RELEASE_MINOR` mismatch: each view's `index.msgpack` and fjall index are reset on open and every file is re-extracted, overwriting stale blobs in place | Full re-extraction, by design |
+| Format bump of `BLOB_FORMAT` or `INDEX_FORMAT` (a format constant moved in a release) | Format mismatch: each view's `index.msgpack` and fjall index are reset on open and every file is re-extracted, overwriting stale blobs in place | Full re-extraction, by design |
+| Format bump of `GIT_CACHE_FORMAT` | Cached Git answers miss and are recomputed from `gix` and rewritten; no index is reset and no file is re-extracted | Recomputing the Git answers asked for |
 | `grep_bloom` index keyspace (per-file trigram bloom for `code_grep`) | A new keyspace, so `INDEX_SCHEMA_VER` is not bumped. An index without it opens with an empty `grep_bloom` and greps correctly at once (every file is a candidate); the next scan builds the rows from the bytes it reads, and an unchanged file with no row is read once to backfill it | One read per unchanged file, once; about 12.8 % of the indexed code bytes on disk |
 | Blob store namespaced by blob schema: `cache/blobs/v<schema>/` instead of `cache/blobs/` | Nothing is moved. A file map records the layout it was written for (`blob_layout`); one from before the namespaces is discarded with its index at the first open, so the first scan re-extracts into the new namespace and embeds every document and code chunk again (the embeddings live in the blobs). The blob GC removes un-namespaced blob files and the namespaces of older schemas, by the rule in [Per-version binaries](#per-version-binaries): not while a process of that version runs, and not until nothing has been written into them for `BASEMIND_PRUNE_AFTER_DAYS` days (default 14; `0` removes the wait). It never touches, counts or evicts for the namespace of a newer schema, so two installed versions no longer overwrite each other's blobs. This ships with the 0.34 release-minor bump: an older basemind left installed keeps its blobs while it is in use, and once they are reaped re-extracts on its next scan | Full re-extraction and re-embedding, once |
 | File map written as a base plus a delta log (`index.delta`); `blob_layout` stays `1` | Nothing is converted: an existing map is the base, and the first incremental pass starts the log. 0.34.0 left installed reads and writes the same map: it reads the base alone (the map of the last full write) and its scan indexes what differs from the working tree; its write renames a new base over the old one, so the log no longer matches that base and is ignored, then removed by the next full write. Its blob sweep counts the blobs the base names, so a blob only the log names may be reaped after the grace period; the next scan here extracts that file again | None |

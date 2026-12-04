@@ -1,0 +1,356 @@
+//! `code tests` and `code untested` over synthetic graphs and impact answers (reach, route grades,
+//! run hints, scope and limit), and through a scanned Rust crate.
+
+use super::*;
+use crate::engine::ops::graph_report::tests::{I, graph_of};
+use crate::engine::types::graph::{ImpactBuckets, ImpactCaller, ImpactHit, ImpactStep};
+
+fn hit(path: &str, depth: u8, via: &str) -> ImpactHit {
+    ImpactHit {
+        path: RelPath::from(path),
+        depth,
+        via: RelPath::from(via),
+        in_cycle: false,
+    }
+}
+
+fn caller(path: &str, depth: u8, resolution: &'static str) -> ImpactCaller {
+    ImpactCaller {
+        path: RelPath::from(path),
+        line: 3,
+        depth,
+        symbol: None,
+        holder: None,
+        calls: "target".to_string(),
+        resolution,
+        proven: matches!(resolution, "same_file" | "imported"),
+    }
+}
+
+fn step(path: &str, depth: u8) -> ImpactStep {
+    ImpactStep {
+        path: RelPath::from(path),
+        depth,
+        bucket: bucket_of(&RelPath::from(path)),
+    }
+}
+
+/// An impact answer for the target `src/lib.rs` holding the given routes and order of work.
+fn impact(affected: Vec<ImpactHit>, callers: Vec<ImpactCaller>, order: Vec<ImpactStep>) -> ImpactResponse {
+    ImpactResponse {
+        target: "file",
+        targets: vec![RelPath::from("src/lib.rs")],
+        definitions: Vec::new(),
+        targets_truncated: false,
+        scope_files: None,
+        targets_in_cycles: Vec::new(),
+        not_in_graph: Vec::new(),
+        depth: DEPTH_MAX,
+        affected_files: affected.len(),
+        affected,
+        truncated: true,
+        truncated_reason: Some("depth"),
+        callers,
+        callers_truncated_reason: None,
+        dependencies: Vec::new(),
+        dependencies_truncated_reason: None,
+        calls: Vec::new(),
+        impacted_files: order.len(),
+        buckets: ImpactBuckets::default(),
+        order,
+        changes: None,
+        coverage: crate::engine::types::graph::GraphCoverage::default(),
+        notes: vec!["a note".to_string()],
+        notice: None,
+        elapsed_us: 0,
+    }
+}
+
+#[test]
+fn a_run_hint_names_the_framework_and_a_command_per_language() {
+    let hint = |path: &str, js| run_hint(&RelPath::from(path), js);
+    let cargo = Some(("cargo", "cargo test --test reach".to_string()));
+    assert_eq!(hint("tests/reach.rs", JsRunner::Npm), cargo);
+    assert_eq!(hint("crates/x/tests/reach.rs", JsRunner::Npm), cargo);
+    assert_eq!(
+        hint("src/a_tests.rs", JsRunner::Npm),
+        Some(("cargo", "cargo test".to_string()))
+    );
+    assert_eq!(
+        hint("pkg/test_a.py", JsRunner::Npm),
+        Some(("pytest", "pytest pkg/test_a.py".to_string()))
+    );
+    assert_eq!(
+        hint("web/a.test.ts", JsRunner::Vitest),
+        Some(("vitest", "npx vitest run web/a.test.ts".to_string()))
+    );
+    assert_eq!(
+        hint("web/a.spec.js", JsRunner::Jest),
+        Some(("jest", "npx jest web/a.spec.js".to_string()))
+    );
+    assert_eq!(
+        hint("web/a.test.tsx", JsRunner::Npm),
+        Some(("npm", "npm test".to_string()))
+    );
+    assert_eq!(
+        hint("pkg/a_test.go", JsRunner::Npm),
+        Some(("go", "go test ./pkg".to_string()))
+    );
+    assert_eq!(hint("a_test.go", JsRunner::Npm), Some(("go", "go test .".to_string())));
+    assert_eq!(
+        hint("spec/a_spec.rb", JsRunner::Npm),
+        Some(("rspec", "bundle exec rspec spec/a_spec.rb".to_string()))
+    );
+    assert_eq!(hint("tests/fixtures/data.txt", JsRunner::Npm), None);
+    assert_eq!(hint("tests/has space.py", JsRunner::Npm), None);
+    assert_eq!(
+        hint("tests/test_user's.py", JsRunner::Npm),
+        Some(("pytest", r"pytest 'tests/test_user'\''s.py'".to_string()))
+    );
+}
+
+#[test]
+fn the_js_runner_is_read_from_the_root_manifest() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert_eq!(JsRunner::detect(dir.path()), JsRunner::Npm);
+    std::fs::write(dir.path().join("package.json"), r#"{"devDependencies":{"jest":"29"}}"#).unwrap();
+    assert_eq!(JsRunner::detect(dir.path()), JsRunner::Jest);
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"devDependencies":{"jest":"29","vitest":"2"}}"#,
+    )
+    .unwrap();
+    assert_eq!(JsRunner::detect(dir.path()), JsRunner::Vitest);
+}
+
+#[test]
+fn a_test_carries_the_grade_of_its_best_route() {
+    let answer = impact(
+        vec![
+            hit("src/mid.rs", 1, "src/lib.rs"),
+            hit("tests/by_import.rs", 2, "src/mid.rs"),
+        ],
+        vec![
+            caller("tests/by_call.rs", 1, "name_only"),
+            caller("tests/mixed.rs", 1, "name_only"),
+            caller("tests/mixed.rs", 1, "same_file"),
+            caller("tests/both.rs", 1, "name_only"),
+        ],
+        vec![],
+    );
+    let mut with_import = answer;
+    with_import.affected.push(hit("tests/both.rs", 1, "src/lib.rs"));
+    let route = |path: &str| route_of(&RelPath::from(path), &with_import);
+    assert_eq!(route("tests/by_import.rs"), ("import", "imported"));
+    assert_eq!(route("tests/by_call.rs"), ("call", "name_only"));
+    assert_eq!(route("tests/mixed.rs"), ("call", "same_file"));
+    assert_eq!(route("tests/both.rs"), ("import", "imported"));
+}
+
+#[test]
+fn only_test_files_past_the_target_are_listed_with_distinct_run_commands() {
+    let answer = impact(
+        vec![
+            hit("src/mid.rs", 1, "src/lib.rs"),
+            hit("tests/a.rs", 2, "src/mid.rs"),
+            hit("tests/b.rs", 2, "src/mid.rs"),
+        ],
+        vec![caller("web/c.test.ts", 1, "name_only")],
+        vec![
+            step("src/lib.rs", 0),
+            step("src/mid.rs", 1),
+            step("web/c.test.ts", 1),
+            step("tests/a.rs", 2),
+            step("tests/b.rs", 2),
+            step("vendor/tests/v.rs", 2),
+        ],
+    );
+    let response = tests_of(answer, JsRunner::Vitest);
+    let rows: Vec<(String, u8, &str, &str)> = response
+        .tests
+        .iter()
+        .map(|test| (test.path.to_string(), test.depth, test.reached_by, test.grade))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("web/c.test.ts".to_string(), 1, "call", "name_only"),
+            ("tests/a.rs".to_string(), 2, "import", "imported"),
+            ("tests/b.rs".to_string(), 2, "import", "imported"),
+        ]
+    );
+    assert_eq!(response.test_files, 3);
+    assert_eq!(
+        response.run,
+        [
+            "npx vitest run web/c.test.ts",
+            "cargo test --test a",
+            "cargo test --test b"
+        ]
+    );
+    assert_eq!(response.tests[0].framework, Some("vitest"));
+    assert_eq!(response.targets, [RelPath::from("src/lib.rs")]);
+    assert_eq!((response.truncated, response.truncated_reason), (true, Some("depth")));
+    assert_eq!(response.notes, ["a note"]);
+}
+
+#[test]
+fn a_stopped_caller_walk_makes_the_test_list_truncated() {
+    let mut answer = impact(Vec::new(), Vec::new(), Vec::new());
+    answer.truncated = false;
+    answer.truncated_reason = None;
+    answer.callers_truncated_reason = Some("scan_cap");
+    let response = tests_of(answer, JsRunner::Npm);
+    assert_eq!(
+        (response.truncated, response.truncated_reason),
+        (true, Some("scan_cap"))
+    );
+}
+
+#[test]
+fn a_target_no_test_reaches_has_no_tests() {
+    let answer = impact(
+        vec![hit("src/mid.rs", 1, "src/lib.rs")],
+        vec![],
+        vec![step("src/lib.rs", 0), step("src/mid.rs", 1)],
+    );
+    let response = tests_of(answer, JsRunner::Npm);
+    assert!(response.tests.is_empty() && response.run.is_empty());
+    assert_eq!(response.test_files, 0);
+}
+
+#[test]
+fn test_reach_follows_imports_from_every_test_file() {
+    let graph = graph_of(
+        &[
+            ("tests/t.rs", "src/a.rs", I),
+            ("src/a.rs", "src/b.rs", I),
+            ("src/c.rs", "src/b.rs", I),
+            ("src/c.rs", "src/d.rs", I),
+        ],
+        "rust",
+        true,
+    );
+    let reach = TestReach::of(&graph);
+    assert_eq!(reach.test_files, 1);
+    let file = |path: &str| reach.of_file(&RelPath::from(path));
+    assert_eq!(file("src/a.rs"), (true, 1));
+    assert_eq!(file("src/b.rs"), (true, 2));
+    assert_eq!(file("src/c.rs"), (false, 0));
+    assert_eq!(file("src/d.rs"), (false, 1));
+    assert_eq!(file("src/not_in_graph.rs"), (false, 0));
+}
+
+#[test]
+fn a_graph_without_tests_reaches_nothing() {
+    let graph = graph_of(&[("src/a.rs", "src/b.rs", I)], "rust", true);
+    let reach = TestReach::of(&graph);
+    assert_eq!(reach.test_files, 0);
+    assert_eq!(reach.of_file(&RelPath::from("src/b.rs")), (false, 1));
+}
+
+#[test]
+fn only_the_repositorys_production_code_is_judged() {
+    let judged = |path: &str, language: &str| is_production_code(&RelPath::from(path), language);
+    assert!(judged("src/a.rs", "rust"));
+    assert!(!judged("tests/a.rs", "rust"));
+    assert!(!judged("src/a_test.go", "go"));
+    assert!(!judged("vendor/a.go", "go"));
+    assert!(!judged(".basemind/a.rs", "rust"));
+    assert!(!judged("config/a.py", "python"));
+    assert!(!judged("README.md", "markdown"));
+}
+
+#[test]
+fn a_scope_is_a_file_or_a_directory() {
+    let within = |path: &str, scope: Option<&str>| in_scope(&RelPath::from(path), scope);
+    assert!(within("src/a.rs", None));
+    assert!(within("src/a.rs", Some("")));
+    assert!(within("src/a.rs", Some("src")));
+    assert!(within("src/a.rs", Some("src/a.rs")));
+    assert!(!within("src/a.rs", Some("sr")));
+    assert!(!within("src/a.rs", Some("lib")));
+}
+
+#[test]
+fn the_limit_is_one_to_the_maximum() {
+    assert_eq!(untested_limit(None).unwrap(), 100);
+    assert_eq!(untested_limit(Some(1)).unwrap(), 1);
+    assert_eq!(untested_limit(Some(10_000)).unwrap(), 10_000);
+    for bad in [0, 10_001] {
+        let error = untested_limit(Some(bad)).expect_err("out of range");
+        assert!(error.to_string().contains("`limit` is 1 to 10000"), "{error}");
+    }
+}
+
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+mod scanned {
+    use super::*;
+    use crate::engine::ops::graph_report::tests::{rust_crate, scanned_workspace};
+
+    #[test]
+    fn untested_symbols_are_ranked_by_the_fan_in_of_their_file() {
+        crate::store::init_isolated_cache();
+        let dir = tempfile::tempdir().expect("tempdir");
+        rust_crate(dir.path());
+        let ws = scanned_workspace(dir.path(), false);
+        let response = ws.code_untested(UntestedParams::default()).expect("untested");
+        assert_eq!(response.tested_files, 0);
+        assert_eq!(response.untested_files, 5);
+        assert_eq!(response.untested_symbols, response.symbols.len());
+        assert!(!response.truncated);
+        let first = &response.symbols[0];
+        assert_eq!((first.name.as_str(), first.fan_in), ("ay", 2));
+        let last = response.symbols.last().expect("a symbol");
+        assert_eq!((last.name.as_str(), last.fan_in), ("dee", 0));
+        assert!(
+            response.notes.contains(&NO_TESTS_NOTE.to_string()),
+            "{:?}",
+            response.notes
+        );
+
+        let limited = ws
+            .code_untested(UntestedParams {
+                limit: Some(1),
+                ..UntestedParams::default()
+            })
+            .expect("untested");
+        assert_eq!(limited.symbols.len(), 1);
+        assert!(limited.truncated);
+        assert_eq!(limited.untested_symbols, response.untested_symbols);
+
+        let scoped = ws
+            .code_untested(UntestedParams {
+                path: Some("src/c.rs".to_string()),
+                ..UntestedParams::default()
+            })
+            .expect("untested");
+        assert_eq!(scoped.untested_files, 1);
+        assert!(
+            scoped
+                .symbols
+                .iter()
+                .all(|symbol| symbol.path == RelPath::from("src/c.rs"))
+        );
+    }
+
+    #[test]
+    fn tests_of_a_file_no_test_imports_is_empty_and_walks_to_the_deepest_level() {
+        crate::store::init_isolated_cache();
+        let dir = tempfile::tempdir().expect("tempdir");
+        rust_crate(dir.path());
+        let ws = scanned_workspace(dir.path(), false);
+        let response = ws
+            .code_tests(ImpactParams {
+                path: Some(RelPath::from("src/c.rs")),
+                ..ImpactParams::default()
+            })
+            .expect("tests");
+        assert_eq!(response.target, "file");
+        assert!(response.tests.is_empty());
+        assert!(
+            !response.truncated,
+            "the walk ran to its end, not the default depth of 1"
+        );
+    }
+}

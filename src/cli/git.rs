@@ -14,8 +14,10 @@ use super::context::CliContext;
 use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::git::{
-    FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams, HotspotsParams,
+    CochangeParams, FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams,
+    HotspotsParams,
 };
+use crate::engine::types::symbol_diff::SymbolDiffParams;
 
 use super::render::{Emit, emit};
 use super::{resolve_path, run_tool};
@@ -75,6 +77,9 @@ pub enum GitCmd {
         /// Also list the files each commit changed (recent and directory lists).
         #[arg(long)]
         files: bool,
+        /// With `--symbol`: how a body change is detected.
+        #[arg(long, value_enum)]
+        hash_mode: Option<HashModeArg>,
     },
     /// Who last changed each line of a file, a 1-based line span, or one symbol.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME)]
@@ -184,6 +189,9 @@ pub enum GitCmd {
         /// Resume token: pass the previous page's `next_cursor`.
         #[arg(long)]
         cursor: Option<String>,
+        /// How a body change is detected.
+        #[arg(long, value_enum)]
+        hash_mode: Option<HashModeArg>,
     },
     /// Blame for one symbol's line span. Shorthand for `blame <path> --symbol <name>`.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME_SYMBOL)]
@@ -236,6 +244,43 @@ pub enum GitCmd {
         #[arg(long)]
         limit: Option<u32>,
     },
+    /// The symbols added, removed, renamed or changed between two revisions (CLI only).
+    #[command(after_long_help = crate::cli::help_code::GIT_SYMBOL_DIFF)]
+    SymbolDiff {
+        /// The older revision.
+        base: String,
+        /// The newer revision (default `HEAD`).
+        #[arg(long)]
+        to: Option<String>,
+        /// Only files at this path or under this directory.
+        #[arg(long)]
+        path: Option<String>,
+        /// Token budget for the returned changes; overflow is dropped and flagged `truncated`.
+        #[arg(long)]
+        max_tokens: Option<u32>,
+    },
+    /// Files that changed in the same commits as one file: co-change counted over a window, not
+    /// a dependency (CLI only).
+    #[command(after_long_help = crate::cli::help_code::GIT_COCHANGE)]
+    Cochange {
+        /// The file whose co-changing files are listed.
+        path: String,
+        /// Window ending at HEAD's commit time: `<N>d`, `<N>w` or `<N>y` (default `90d`).
+        #[arg(long)]
+        since: Option<String>,
+        /// Fewest commits a file must share with the path (default 2).
+        #[arg(long)]
+        min_support: Option<u32>,
+        /// Rows to print (default 20, at most 200).
+        #[arg(long)]
+        limit: Option<u32>,
+        /// Skip commits touching more files than this: merges, reformats, mass renames (default 50).
+        #[arg(long)]
+        max_files: Option<u32>,
+        /// List files of a role excluded by default: `generated` or `vendored`. Repeatable.
+        #[arg(long = "include-role")]
+        include_roles: Vec<String>,
+    },
     /// Commits whose changed paths match a regex (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_BY_PATH)]
     ByPath {
@@ -253,6 +298,29 @@ pub enum GitCmd {
     },
 }
 
+/// `--hash-mode`: how a symbol's history decides a commit changed its body.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HashModeArg {
+    /// Bytes after comments and whitespace are stripped (the default).
+    Normalized,
+    /// The syntax tree, operators, keywords and literal contents included.
+    Structural,
+    /// The syntax tree as `structural`, literal contents left out.
+    StructuralLoose,
+}
+
+impl HashModeArg {
+    /// The `hash_mode` string the engine parses.
+    fn wire(self) -> String {
+        match self {
+            Self::Normalized => "normalized",
+            Self::Structural => "structural",
+            Self::StructuralLoose => "structural_loose",
+        }
+        .to_string()
+    }
+}
+
 /// A `git_log` call with no filter set.
 fn log() -> GitLogParams {
     GitLogParams {
@@ -268,6 +336,7 @@ fn log() -> GitLogParams {
         cursor: None,
         max_tokens: None,
         files: false,
+        hash_mode: None,
     }
 }
 
@@ -287,6 +356,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             cursor,
             max_tokens,
             files,
+            hash_mode,
         } => {
             let p = GitLogParams {
                 path: path.map(|path| resolve_path(tools, &path)),
@@ -301,6 +371,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 cursor: cursor.map(Cursor),
                 max_tokens,
                 files,
+                hash_mode: hash_mode.map(HashModeArg::wire),
             };
             (
                 "git_log",
@@ -393,6 +464,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             line,
             limit,
             cursor,
+            hash_mode,
         } => {
             let p = GitLogParams {
                 path: Some(resolve_path(tools, &path)),
@@ -400,6 +472,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 line,
                 limit,
                 cursor: cursor.map(Cursor),
+                hash_mode: hash_mode.map(HashModeArg::wire),
                 ..log()
             };
             (
@@ -528,6 +601,52 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 tools
                     .call("git_hotspots", p, async |s, p| {
                         s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
+                    })
+                    .await,
+            )
+        }
+        GitCmd::SymbolDiff {
+            base,
+            to,
+            path,
+            max_tokens,
+        } => {
+            let p = SymbolDiffParams {
+                base,
+                to,
+                path: path.map(|path| resolve_path(tools, &path)),
+                max_tokens,
+            };
+            (
+                "git_symbol_diff",
+                tools
+                    .call("git_symbol_diff", p, async |s, p| {
+                        s.cli_op("git_symbol_diff", p, Workspace::symbol_diff).await
+                    })
+                    .await,
+            )
+        }
+        GitCmd::Cochange {
+            path,
+            since,
+            min_support,
+            limit,
+            max_files,
+            include_roles,
+        } => {
+            let p = CochangeParams {
+                path: resolve_path(tools, &path),
+                since,
+                min_support,
+                limit,
+                max_files,
+                include_roles: (!include_roles.is_empty()).then_some(include_roles),
+            };
+            (
+                "git_cochange",
+                tools
+                    .call("git_cochange", p, async |s, p| {
+                        s.cli_op("git_cochange", p, Workspace::git_cochange).await
                     })
                     .await,
             )

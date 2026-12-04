@@ -80,6 +80,10 @@ impl Workspace {
             },
             scope.as_ref(),
         )?;
+        response.scope_importers_unknown = scope
+            .as_ref()
+            .map(|scope| scope.importers_unknown().to_vec())
+            .unwrap_or_default();
         response.scope_files = scope.map(|scope| scope.len());
         Ok(response)
     }
@@ -107,6 +111,7 @@ fn search_symbols(
         next_cursor: None,
         cursor_invalidated,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         notice: ws.lifecycle_notice(),
     };
 
@@ -250,6 +255,7 @@ fn search_symbols(
         next_cursor,
         cursor_invalidated: false,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         notice: ws.lifecycle_notice(),
     })
 }

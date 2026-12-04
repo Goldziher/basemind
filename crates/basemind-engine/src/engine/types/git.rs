@@ -48,6 +48,12 @@ pub struct GitLogParams {
     /// Also list each commit's changed files in a recent or directory list (capped; see `files_more`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub files: bool,
+    /// With `symbol`: how a body change is detected, `normalized` (default), `structural` or
+    /// `structural_loose`. Accepted on the wire, kept out of the advertised schema (ADR-0022 byte
+    /// ceiling); the CLI sets it with `--hash-mode`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub hash_mode: Option<String>,
 }
 
 /// Arguments of `git_blame`.
@@ -924,4 +930,7 @@ pub enum GitDiffResult {
 }
 
 pub use super::hotspots::HotspotsParams;
-pub(crate) use super::hotspots::{HotspotRow, HotspotThresholds, HotspotsResponse};
+pub(crate) use super::hotspots::{HotspotRow, HotspotThresholds, HotspotsResponse, Ownership};
+
+pub use super::cochange::CochangeParams;
+pub(crate) use super::cochange::{CochangeResponse, CochangeRow};

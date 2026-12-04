@@ -161,3 +161,53 @@ fn entry_candidates_prefer_exports_then_manifest_fields_then_conventions() {
     );
     assert_eq!(entry_candidates(&manifest, "a/b"), ["./a/b", "./src/a/b"]);
 }
+
+#[test]
+fn every_resolver_of_a_stitch_shares_one_workspace() {
+    let tmp = two_packages(PNPM);
+    let cache = std::sync::Arc::new(FsProbeCache::default());
+    let first = cache.workspace(tmp.path());
+    // A package added after the first walk is not seen: the walk ran once for the cache.
+    write(tmp.path(), "packages/late/package.json", r#"{"name":"late"}"#);
+    let second = cache.workspace(tmp.path());
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(second.locate("@acme/lib"), Some(("packages/lib", "")));
+    assert_eq!(second.locate("late"), None);
+}
+
+#[test]
+fn nested_packages_under_a_recursive_glob_are_found() {
+    let tmp = two_packages(("pnpm-workspace.yaml", "packages:\n  - 'packages/**'\n"));
+    write(tmp.path(), "packages/group/inner/package.json", r#"{"name":"inner"}"#);
+    let workspace = Workspace::discover(tmp.path());
+    assert_eq!(workspace.locate("inner"), Some(("packages/group/inner", "")));
+    assert_eq!(workspace.locate("@acme/app"), Some(("packages/app", "")));
+}
+
+#[test]
+fn packages_inside_node_modules_and_ignored_directories_are_not_discovered() {
+    let tmp = two_packages(("pnpm-workspace.yaml", "packages:\n  - 'packages/**'\n"));
+    write(
+        tmp.path(),
+        "packages/app/node_modules/dep/package.json",
+        r#"{"name":"dep"}"#,
+    );
+    write(tmp.path(), "packages/generated/package.json", r#"{"name":"generated"}"#);
+    write(tmp.path(), ".gitignore", "generated/\n");
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    let workspace = Workspace::discover(tmp.path());
+    assert_eq!(workspace.locate("dep"), None);
+    assert_eq!(workspace.locate("generated"), None);
+    assert_eq!(workspace.locate("@acme/lib"), Some(("packages/lib", "")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_package_directory_is_not_followed_by_the_walk() {
+    let tmp = two_packages(PNPM);
+    write(tmp.path(), "elsewhere/linked/package.json", r#"{"name":"linked"}"#);
+    std::os::unix::fs::symlink(tmp.path().join("elsewhere/linked"), tmp.path().join("packages/linked")).unwrap();
+    let workspace = Workspace::discover(tmp.path());
+    assert_eq!(workspace.locate("linked"), None);
+    assert_eq!(workspace.locate("@acme/lib"), Some(("packages/lib", "")));
+}

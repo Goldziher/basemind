@@ -1,0 +1,199 @@
+//! The backend-neutral vector store (ADR-0028, ADR-0029): one trait over the three vector
+//! collections (code chunks, document chunks, memory) in which no signature names a `Store`, a
+//! `Config`, a path or SQL text. A backend is addressed by a [`VectorNamespace`] the host supplies,
+//! rows are keyed by content ([`RowKey`]), and filters are the typed [`Filter`], which each backend
+//! translates into its own query language.
+//!
+//! The Lance implementation and the engine's queries through this trait follow; the in-memory
+//! backend in [`crate::vector_backend_memory`] is the reference the others are compared with.
+
+use std::collections::HashSet;
+
+use crate::scan_retrieval::RetrievalError;
+
+/// The identity of an embedding model that stored vectors carry ([`crate::scan_retrieval::Embedder::model_id`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModelId(pub String);
+
+/// The rows one caller sees: a host-chosen `partition`, the `model` that embedded them and the
+/// vector length `dim`. Two namespaces of one backend never see each other's rows.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VectorNamespace {
+    /// The unit a host partitions by: the repository group by default, or an owner or project.
+    pub partition: String,
+    /// The embedding model of every vector in the namespace.
+    pub model: ModelId,
+    /// Vector length of the namespace's model.
+    pub dim: u16,
+}
+
+/// One of the three vector collections of a namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Collection {
+    /// Code chunks, keyed by content (`cck`).
+    Code,
+    /// Document chunks, keyed by document (`doc_key`) and chunk.
+    Documents,
+    /// Memory notes.
+    Memory,
+}
+
+/// The content key of a row: writes are idempotent by key, so two hosts that embed the same
+/// content converge.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct RowKey(pub String);
+
+/// A set of row keys.
+pub type KeySet = HashSet<RowKey>;
+
+/// One stored row: its vector, the text a lexical lane searches, and the attributes a [`Filter`]
+/// tests.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VectorRow {
+    /// The row's content key.
+    pub key: RowKey,
+    /// The embedding, of the namespace's `dim`.
+    pub vector: Vec<f32>,
+    /// The text the lexical lane matches; empty for a row with none.
+    pub text: String,
+    /// The document's MIME type.
+    pub mime_type: Option<String>,
+    /// The MIME group of the document ("pdf", "office", ...).
+    pub mime_group: Option<String>,
+    /// The categories of the entities the row names.
+    pub entity_categories: Vec<String>,
+    /// A memory note's visibility.
+    pub visibility: Option<String>,
+    /// A memory note's owner.
+    pub owner: Option<String>,
+    /// A memory note's tags.
+    pub tags: Vec<String>,
+}
+
+impl VectorRow {
+    /// A row with `key` and `vector` and no text or attributes.
+    #[must_use]
+    pub fn new(key: impl Into<String>, vector: Vec<f32>) -> Self {
+        Self {
+            key: RowKey(key.into()),
+            vector,
+            ..Self::default()
+        }
+    }
+}
+
+/// The rows of one write.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RowBatch(pub Vec<VectorRow>);
+
+/// A typed predicate over rows: every field set must hold. Backends translate it; no SQL text
+/// crosses the trait.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Filter {
+    /// Only these rows (the live-content pre-filter); `None` leaves the rows unrestricted.
+    pub keys: Option<KeySet>,
+    /// The document's MIME type.
+    pub mime_type: Option<String>,
+    /// The document's MIME group.
+    pub mime_group: Option<String>,
+    /// A category the row's entities include.
+    pub entity_category: Option<String>,
+    /// A memory note's visibility.
+    pub visibility: Option<String>,
+    /// A memory note's owner.
+    pub owner: Option<String>,
+    /// Tags of which the row holds at least one; empty leaves the rows unrestricted.
+    pub tags: Vec<String>,
+}
+
+impl Filter {
+    /// Whether `row` passes every field that is set.
+    #[must_use]
+    pub fn matches(&self, row: &VectorRow) -> bool {
+        self.keys.as_ref().is_none_or(|keys| keys.contains(&row.key))
+            && (self.mime_type.is_none() || self.mime_type == row.mime_type)
+            && (self.mime_group.is_none() || self.mime_group == row.mime_group)
+            && self
+                .entity_category
+                .as_ref()
+                .is_none_or(|category| row.entity_categories.contains(category))
+            && (self.visibility.is_none() || self.visibility == row.visibility)
+            && (self.owner.is_none() || self.owner == row.owner)
+            && (self.tags.is_empty() || self.tags.iter().any(|tag| row.tags.contains(tag)))
+    }
+}
+
+/// A row a query found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorHit {
+    /// The row's key.
+    pub key: RowKey,
+    /// How well it matched; higher is better in both lanes.
+    pub score: f32,
+}
+
+/// What a backend offers for a namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VectorCapabilities {
+    /// Whether [`VectorBackend::lexical`] exists. A backend without it makes `docs_search` serve its
+    /// lexical lane from the index postings, or report the lane as unavailable.
+    pub lexical: bool,
+    /// Whether the host collects dead rows itself: the engine's sweeps stay off.
+    pub host_collected: bool,
+}
+
+/// The vector store behind the engine's searches and a scan's writes.
+pub trait VectorBackend: Send + Sync {
+    /// What this backend offers for `ns`.
+    fn capabilities(&self, ns: &VectorNamespace) -> Result<VectorCapabilities, RetrievalError>;
+
+    /// Write `rows`, replacing the rows of the same keys.
+    fn upsert(&self, ns: &VectorNamespace, collection: Collection, rows: RowBatch) -> Result<(), RetrievalError>;
+
+    /// Remove the rows of `keys`; a key with no row is not an error.
+    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError>;
+
+    /// The subset of `keys` that has a row.
+    fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError>;
+
+    /// The `k` rows passing `filter` whose vectors are nearest `query`, best first.
+    fn nearest(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        query: &[f32],
+        filter: &Filter,
+        k: usize,
+    ) -> Result<Vec<VectorHit>, RetrievalError>;
+
+    /// The `k` rows passing `filter` that best match `text`, best first; `fuzzy` also matches a
+    /// term inside a longer word. Optional: [`VectorBackend::capabilities`] says whether it exists.
+    fn lexical(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        text: &str,
+        filter: &Filter,
+        k: usize,
+        fuzzy: bool,
+    ) -> Result<Vec<VectorHit>, RetrievalError>;
+
+    /// Compact and prune the namespace after a scan's writes.
+    fn maintain(&self, ns: &VectorNamespace) -> Result<(), RetrievalError>;
+}
+
+/// Delete `dead`, the keys the engine itself saw die, unless the backend leaves collection to the
+/// host (`host_collected`). A store shared by several hosts has a live set that is not the whole
+/// truth, so a sweep never deletes keys it did not see die. Returns how many keys it deleted.
+pub fn sweep_dead(
+    backend: &dyn VectorBackend,
+    ns: &VectorNamespace,
+    collection: Collection,
+    dead: &[RowKey],
+) -> Result<usize, RetrievalError> {
+    if dead.is_empty() || backend.capabilities(ns)?.host_collected {
+        return Ok(0);
+    }
+    backend.delete(ns, collection, dead)?;
+    Ok(dead.len())
+}

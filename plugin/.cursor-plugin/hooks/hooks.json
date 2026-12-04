@@ -1,48 +1,24 @@
 {
+  "version": 1,
   "hooks": {
-    "PreToolUse": [
+    "beforeSubmitPrompt": [
       {
-        "matcher": "Grep|Glob|Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" pre-tool-guard",
-            "async": false
-          }
-        ]
+        "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" inbox-notify"
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" pre-tool-guard",
+        "matcher": "Grep|Glob|Bash"
       },
       {
-        "matcher": "mcp__.*basemind.*__agent_(post|inbox|threads)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" agent-as",
-            "async": false
-          }
-        ]
+        "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" agent-as",
+        "matcher": "mcp__.*basemind.*__agent_(post|inbox|threads)"
       }
     ],
-    "SessionStart": [
+    "sessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" session-start",
-            "async": false
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" inbox-notify",
-            "async": false
-          }
-        ]
+        "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" session-start"
       }
     ]
   }

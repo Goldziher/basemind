@@ -15,6 +15,7 @@ fn rows(response: &ImpactResponse) -> Vec<(String, u8, String, bool)> {
 fn targets(paths: &[&str]) -> Targets {
     Targets {
         kind: "file",
+        truncated: false,
         paths: paths.iter().map(|path| RelPath::from(*path)).collect(),
         definitions: Vec::new(),
         scope_files: None,
@@ -344,6 +345,35 @@ mod scanned {
     }
 
     #[test]
+    fn a_callee_carries_the_line_of_its_call() {
+        let (_dir, ws) = workspace_with_files(&[
+            ("src/g.rs", "pub fn one() {\n    alpha();\n}\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod g;\n"),
+        ]);
+        let callees =
+            crate::engine::ops::explain::callees_of(&ws, &RelPath::from("src/g.rs"), "one", 1).expect("callees");
+        let listed: Vec<_> = callees
+            .iter()
+            .map(|callee| (callee.name.as_str(), callee.site_line))
+            .collect();
+        assert_eq!(listed, [("alpha", 2)]);
+    }
+
+    #[test]
+    fn two_callables_on_one_line_do_not_settle_the_holder_of_a_call_there() {
+        let (_dir, ws) = workspace_with_files(&[
+            (
+                "src/h.rs",
+                "pub fn other() { target(); } pub fn decoy() {}\npub fn solo() {\n    target();\n}\n",
+            ),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod h;\n"),
+        ]);
+        let holder = |line| crate::engine::ops::explain::holding_callable_exact(&ws, &RelPath::from("src/h.rs"), line);
+        assert_eq!(holder(1).map(|(_, _, exact)| exact), Some(false));
+        assert_eq!(holder(3), Some(("solo".to_string(), 2, true)));
+    }
+
+    #[test]
     fn a_definition_that_moved_since_the_scan_lists_no_calls_and_says_so() {
         let (dir, ws) = workspace_for_answers();
         write(
@@ -482,5 +512,121 @@ mod scanned {
             Err(EngineError::Unavailable(message)) => assert!(message.contains("git"), "{message}"),
             other => panic!("no repository, got {other:?}"),
         }
+    }
+
+    /// Two `render` definitions in different files, each called from its own file.
+    fn two_renders() -> (tempfile::TempDir, Workspace) {
+        workspace_with_files(&[
+            ("src/e.rs", "pub fn render() {}\npub fn use_e() { render(); }\n"),
+            ("src/f.rs", "pub fn render() {}\npub fn use_f() { render(); }\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n"),
+        ])
+    }
+
+    fn pinned(ws: &Workspace, path: &str, line: Option<u32>) -> ImpactResponse {
+        ws.code_impact(ImpactParams {
+            symbol: Some("render".to_string()),
+            symbol_path: Some(RelPath::from(path)),
+            symbol_line: line,
+            ..ImpactParams::default()
+        })
+        .expect("impact")
+    }
+
+    #[test]
+    fn a_pinned_symbol_targets_only_the_definition_in_its_file() {
+        let (_dir, ws) = two_renders();
+        let both = symbol_impact(&ws, "render");
+        assert_eq!(both.definitions.len(), 2, "{:?}", both.definitions);
+        let one = pinned(&ws, "src/f.rs", None);
+        assert_eq!(one.targets, [RelPath::from("src/f.rs")]);
+        // Rust has no resolution engine, so no site is proven to bind to the pinned definition: both
+        // files' calls are listed by name only, and none is followed.
+        let files: Vec<_> = one.callers.iter().map(|caller| caller.path.to_string()).collect();
+        assert_eq!(files, ["src/e.rs", "src/f.rs"], "{:?}", one.callers);
+        assert!(one.callers.iter().all(|caller| !caller.proven), "{:?}", one.callers);
+    }
+
+    #[test]
+    fn a_pin_naming_no_definition_is_refused_with_its_place() {
+        let (_dir, ws) = two_renders();
+        let refused = |path: &str, line: Option<u32>| match ws.code_impact(ImpactParams {
+            symbol: Some("render".to_string()),
+            symbol_path: Some(RelPath::from(path)),
+            symbol_line: line,
+            ..ImpactParams::default()
+        }) {
+            Err(EngineError::InvalidArgument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(refused("src/a.rs", None).contains("src/a.rs"));
+        assert!(refused("src/e.rs", Some(40)).contains("src/e.rs:40"));
+        assert_eq!(pinned(&ws, "src/e.rs", Some(1)).definitions.len(), 1);
+    }
+
+    #[test]
+    fn a_pin_without_a_symbol_or_a_line_without_a_path_is_refused() {
+        let (_dir, ws) = two_renders();
+        let refused = |p: ImpactParams| match ws.code_impact(p) {
+            Err(EngineError::InvalidArgument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        let no_symbol = refused(ImpactParams {
+            path: Some(RelPath::from("src/e.rs")),
+            symbol_path: Some(RelPath::from("src/e.rs")),
+            ..ImpactParams::default()
+        });
+        assert!(no_symbol.contains("symbol_path"), "{no_symbol}");
+        let no_path = refused(ImpactParams {
+            symbol: Some("render".to_string()),
+            symbol_line: Some(1),
+            ..ImpactParams::default()
+        });
+        assert!(no_path.contains("symbol_line"), "{no_path}");
+    }
+
+    #[test]
+    fn a_caller_names_its_holder_with_file_line_and_kind() {
+        let (_dir, ws) = two_renders();
+        let impact = pinned(&ws, "src/e.rs", None);
+        let holders: Vec<_> = impact
+            .callers
+            .iter()
+            .filter_map(|caller| caller.holder.as_ref())
+            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind))
+            .collect();
+        assert_eq!(
+            holders,
+            [
+                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function"),
+                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function"),
+            ],
+            "every name-only site names its holder"
+        );
+    }
+
+    #[test]
+    fn two_holders_of_one_name_in_one_file_are_distinct_rows() {
+        let (_dir, ws) = workspace_with_files(&[
+            (
+                "src/g.rs",
+                "pub fn target() {}\nmod one {\n    pub fn run() { super::target(); }\n}\nmod two {\n    pub fn run() { super::target(); }\n}\n",
+            ),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod g;\n"),
+        ]);
+        let impact = symbol_impact(&ws, "target");
+        let holders: Vec<_> = impact
+            .callers
+            .iter()
+            .filter_map(|caller| caller.holder.as_ref())
+            .map(|holder| (holder.name.as_str(), holder.line))
+            .collect();
+        assert_eq!(holders, [("run", 3), ("run", 6)], "{:?}", impact.callers);
+    }
+
+    #[test]
+    fn a_name_within_the_definition_cap_is_not_flagged_truncated() {
+        let (_dir, ws) = two_renders();
+        assert!(!symbol_impact(&ws, "render").targets_truncated);
     }
 }

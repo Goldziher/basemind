@@ -14,3 +14,5 @@ pub mod hydrate;
 pub(crate) mod lanes;
 #[cfg(any(feature = "code-search", feature = "documents"))]
 pub mod rrf;
+#[cfg(feature = "code-search")]
+pub mod signals;

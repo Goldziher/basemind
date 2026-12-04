@@ -23,7 +23,7 @@ pub(super) fn full_scan(root: &std::path::Path, store: &mut Store) -> ScanReport
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("a non-fatal commit failure degrades the scan, it does not fail it")
 }
@@ -99,7 +99,7 @@ fn rows_written_after_the_seal_are_synced_before_a_scan_returns() {
         &ConfigV1::with_defaults(),
         &[outer],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("incremental scan");
     assert_eq!(report.stats.updated, 1);
@@ -169,7 +169,7 @@ fn a_scan_that_sealed_no_journal_does_not_flush_the_memtables() {
         &ConfigV1::with_defaults(),
         &[alpha],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("incremental scan");
     assert_eq!(report.stats.updated, 1);
@@ -284,7 +284,7 @@ fn rescanning_a_named_file_rebuilds_its_torn_blob_and_a_watcher_batch_trusts_it(
         &config,
         std::slice::from_ref(&file),
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan_paths");
     assert_eq!(
@@ -301,7 +301,7 @@ fn rescanning_a_named_file_rebuilds_its_torn_blob_and_a_watcher_batch_trusts_it(
         EmbedMode::Deferred,
         &crate::scanner::ScanCancel::new(),
         &mut crate::scanner::NullObserver,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan the named path");
     assert_eq!(
@@ -331,7 +331,7 @@ fn a_cancelled_pass_leaves_the_blob_verification_owed() {
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
         &cancel,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("a cancelled pass returns");
 
@@ -386,7 +386,7 @@ fn a_rebuild_interrupted_after_the_emptied_file_map_is_finished_by_an_incrementa
         &ConfigV1::with_defaults(),
         &[],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan_paths");
 
@@ -449,7 +449,7 @@ fn a_deleted_file_stays_in_the_file_map_when_its_index_rows_could_not_be_removed
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
 
     assert!(failed.is_err(), "the failed purge commit must fail the scan");
@@ -497,7 +497,7 @@ fn a_failed_purge_does_not_keep_the_other_removals_out_of_the_file_map() {
         &ConfigV1::with_defaults(),
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
 
     assert!(failed.is_err(), "the failed purge still fails the scan");
@@ -536,7 +536,7 @@ fn a_failed_purge_in_an_incremental_scan_still_writes_the_file_map() {
         &ConfigV1::with_defaults(),
         &gone,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
 
     assert!(failed.is_err(), "the failed purge still fails the scan");
@@ -563,7 +563,7 @@ fn a_torn_chunk_sidecar_is_rebuilt_by_the_next_pass() {
             &config,
             ScanSource::WorkingTree,
             EmbedMode::Deferred,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan")
     };
@@ -620,7 +620,7 @@ fn a_scan_into_a_store_opened_beside_a_writer_is_refused_until_it_can_take_the_l
         &config,
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect_err("a full scan beside a writer");
     assert!(
@@ -634,7 +634,7 @@ fn a_scan_into_a_store_opened_beside_a_writer_is_refused_until_it_can_take_the_l
         &config,
         &named,
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect_err("an incremental scan beside a writer");
     assert!(
@@ -694,7 +694,7 @@ fn rows_a_killed_pass_left_of_a_file_no_map_lists_are_removed_by_the_next_pass()
         &config,
         &[alpha],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     );
     scanned.expect("incremental scan");
 
@@ -750,7 +750,7 @@ fn killed_full_pass(root: &std::path::Path, store: &mut Store) {
             EmbedMode::Deferred,
             &crate::scanner::ScanCancel::new(),
             &mut KilledAfterFirstChunk,
-            crate::scan_retrieval::Retrieval::inert(),
+            crate::scan_retrieval::Retrieval::none(),
         )
     }));
     assert!(pass.is_err(), "the pass was killed");
@@ -850,7 +850,7 @@ fn rows_of_a_killed_pass_outlive_no_seal_of_a_store_claimed_in_place() {
         &ConfigV1::with_defaults(),
         &[alpha],
         EmbedMode::Deferred,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("incremental scan");
 
@@ -963,7 +963,7 @@ fn an_incremental_pass_holds_a_hosting_marker_while_it_runs() {
         EmbedMode::Deferred,
         &crate::scanner::ScanCancel::new(),
         &mut seen,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("incremental scan");
 

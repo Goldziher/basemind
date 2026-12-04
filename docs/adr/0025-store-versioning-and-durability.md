@@ -56,9 +56,10 @@ Every store is classified as derived or user-authored, and the class decides its
 **(a) Derived stores** — file map, code index, blobs, base store, vectors, git history, git cache,
 status sidecar, registry snapshot:
 
-- The version is tied to the release minor, with a fixed offset where a store needs one. **Every
-  minor release therefore discards these stores and rescans**, automatically, whether or not a
-  format changed. The status sidecar and the registry snapshot keep their own constant, because a
+- The version is a persisted format constant (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`,
+  `GIT_HISTORY_FORMAT`), bumped only when the layout it names changes. **A release that changes no
+  format therefore rebuilds nothing**; a format bump discards the matching stores and rescans,
+  automatically. The status sidecar and the registry snapshot keep their own constant, because a
   mismatch costs nothing: they are rewritten by the next scan or registration.
 - An **older** version on disk is discarded and rebuilt. It is never served.
 - A **newer** version on disk is never wiped and never overwritten by an older binary. The older
@@ -124,7 +125,9 @@ Code on `main` that does not meet the policy:
 Costs of the policy itself:
 
 - **A rescan at every minor release**, for every workspace, including minors that change no
-  format. Decoupling each derived version from the minor would avoid it and is not decided here.
+  format. Decoupling each derived version from the minor would avoid it; the format versions are
+  now their own constants (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), so a
+  release that changes no format rebuilds nothing.
 - Versioned blob paths mean two installed minors each keep a full set of blobs for the same files.
   Disk use for blobs doubles while both are in use, and garbage collection must know which schema
   versions are still live.

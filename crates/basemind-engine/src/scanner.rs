@@ -54,11 +54,16 @@ pub use crate::scanner_incremental::{
 ///   pre-commit hook index *what is about to be committed* rather than whatever stale work
 ///   is sitting in the working tree.
 /// - `Rev { sha }` — list the tree at `sha`, read blob bytes from that tree.
+/// - `Custom` — list and read through a [`SourceTree`](crate::source_tree::SourceTree) the host
+///   supplies (a bare repository's commit, a tree in memory). Nothing is read from the file system
+///   for the files; `scan`'s `root` still names the workspace the index is stored under.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum ScanSource<'a> {
     WorkingTree,
     Staged(&'a Repo),
     Rev { repo: &'a Repo, sha: String },
+    Custom(Arc<dyn crate::source_tree::SourceTree>),
 }
 
 impl<'a> ScanSource<'a> {
@@ -67,6 +72,7 @@ impl<'a> ScanSource<'a> {
             ScanSource::WorkingTree => "working tree".to_string(),
             ScanSource::Staged(_) => "staged index".to_string(),
             ScanSource::Rev { sha, .. } => format!("rev {}", &sha[..7.min(sha.len())]),
+            ScanSource::Custom(_) => "custom source tree".to_string(),
         }
     }
 }
@@ -81,6 +87,9 @@ pub enum ScanError {
     BadLanguage(String),
     #[error("git error: {0}")]
     Git(#[from] GitError),
+    /// A [`ScanSource::Custom`] tree could not list its files.
+    #[error("source tree error: {0}")]
+    Source(String),
     /// The walk hit `crate::config::ScanConfig::max_candidates`. Raised from the walk loop
     /// itself — before extraction, before any index write — so a pathological root costs one
     /// truncated walk instead of a 40 GiB resident scan (issue #62).
@@ -421,6 +430,7 @@ pub(crate) fn submodule_roots_for_source(root: &Path, source: &ScanSource<'_>) -
             Ok(r) => r.submodule_paths(),
             Err(_) => Vec::new(),
         },
+        ScanSource::Custom(_) => Vec::new(),
     };
     paths.into_iter().map(|p| p.to_str_lossy().into_owned()).collect()
 }
@@ -541,6 +551,20 @@ pub fn scan_with_observer(
     let scope = derive_scope(root, &source);
     let mut report = ScanReport::default();
     let file_map_before = store.file_map_bytes_written();
+    // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
+    let warmer = if resolve_inputs.is_some() {
+        let scan_workers = scanner_pool(config.resources.scan_threads)?.current_num_threads();
+        crate::intel::resolve_stream::ResolveWarmer::start(
+            root,
+            store,
+            config.code_intel.precise_resolution,
+            config.resources.max_footprint_mb,
+            scan_workers,
+            cancel,
+        )
+    } else {
+        None
+    };
     let drive = ScanDrive {
         root,
         filters: &filters,
@@ -549,6 +573,7 @@ pub fn scan_with_observer(
         scope: &scope,
         embed,
         cancel,
+        warmer: warmer.as_ref(),
     };
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, true);
     let embed_reporter = begin_embed_reporter(root, store, config, &filters, &source, embed);
@@ -708,6 +733,19 @@ pub fn scan_with_observer(
 
     if matches!(source, ScanSource::WorkingTree) {
         advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_RESOLVE, None);
+        if let Some(warmer) = warmer {
+            let warmed = warmer.finish();
+            debug!(
+                offered = warmed.offered,
+                warmed = warmed.warmed,
+                cached = warmed.cached,
+                skipped = warmed.skipped,
+                dropped = warmed.dropped,
+                "resolve warm-up finished"
+            );
+            // The warm-up threads' heaps are abandoned as they end; free them before the pass allocates. ~keep
+            crate::allocator::release_unused_memory();
+        }
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
@@ -726,6 +764,7 @@ pub fn scan_with_observer(
                         config.resources.max_footprint_mb,
                         &before,
                         named,
+                        config.scan.incremental_resolve_max,
                     )
                 }));
                 resolved = complete;
@@ -862,6 +901,13 @@ fn advance(
     candidates: Option<usize>,
 ) {
     span.enter(phase);
+    peaks.sample_now();
+    if matches!(phase, PHASE_PURGE | PHASE_RESOLVE | PHASE_LANES) {
+        // Extract and resolve each free GBs of per-worker arenas (extract's include the warm-up
+        // threads'); hand the pages back before the next phase allocates its own so the two never
+        // stack in one resident set, and so the purge and flush do not idle on extract's high-water mark.
+        crate::allocator::release_unused_memory();
+    }
     peaks.enter(phase);
     if let Some(crumb) = breadcrumb.as_mut() {
         crumb.advance(phase, candidates);

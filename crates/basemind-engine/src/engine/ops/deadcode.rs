@@ -24,6 +24,7 @@ use super::deadcode_files::{
 };
 use super::deadcode_symbols::{Candidate, Judge, Names, SYMBOL_LANGUAGES, ScanFile, candidates_of, judge, text_pass};
 use super::graph_report::{coverage, notes};
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Sweep};
 use crate::engine::import_graph::{ImportGraph, import_graph};
@@ -152,10 +153,24 @@ impl Packages {
 impl Workspace {
     /// `basemind code deadcode`: unreachable files, unreferenced symbols and unresolved imports.
     pub fn code_deadcode(&self, p: DeadcodeParams) -> Result<DeadcodeResponse, EngineError> {
+        self.code_deadcode_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_deadcode`] that stops with [`EngineError::Cancelled`] once `control` says
+    /// so: before the import graph is read, after it, once the map is ready, and around the text
+    /// sweep that dominates the cost.
+    pub fn code_deadcode_until(
+        &self,
+        p: DeadcodeParams,
+        control: &CallControl,
+    ) -> Result<DeadcodeResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let request = Request::parse(p)?;
         let graph = import_graph(self)?;
+        control.check()?;
         self.wait_map_ready();
+        control.check()?;
         let cache = self.cache.load_full();
         let files: Vec<(&RelPath, &FileMeta)> = cache
             .file_metas()
@@ -266,10 +281,12 @@ impl Workspace {
                 entry_file: entry_files.contains(path),
             })
             .collect();
+        control.check()?;
         let sweep = Sweep::new(IndexedFiles::of(self));
         let outline = |path: &RelPath| cache.get(path);
         let scan = text_pass(&sweep, &outline, &scan_files, &candidates, &names);
         drop(scan_files);
+        control.check()?;
         let mut incomplete = Vec::new();
 
         let dead_files = request.wants("files").then(|| {
@@ -472,6 +489,7 @@ impl Workspace {
             imports: imports_out,
             omitted,
             entry_points: declared.len(),
+            symbols_not_judged: symbols_not_judged(&coverage_rows),
             coverage: coverage_rows,
             graph: coverage(&graph),
             notes,
@@ -793,6 +811,14 @@ fn language_coverage(graph: &ImportGraph, files: &[(&RelPath, &FileMeta)]) -> Ve
         .collect()
 }
 
+/// The languages of `rows` whose definitions the `symbols` pass does not judge.
+fn symbols_not_judged(rows: &[DeadcodeCoverage]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| !row.analysed.contains(&"symbols"))
+        .map(|row| row.language.clone())
+        .collect()
+}
+
 fn language_note(language: &str, resolved: bool, nothing: bool) -> Option<String> {
     if nothing {
         return Some("not analysed".to_string());
@@ -805,7 +831,8 @@ fn language_note(language: &str, resolved: bool, nothing: bool) -> Option<String
         "go" => "build tags are ignored; a capitalised name outside `package main` counts as exported",
         "python" => {
             "modules loaded by name are not seen unless a string spells their dotted path; a public module of a named \
-             package and a public module-level name are at most `low` unless `__all__` leaves it out"
+             package and a public module-level name are at most `low` unless `__all__` leaves it out; \
+             a decorator lowers the tier (decorators are read for Python only; other languages' decorators and annotations are not)"
         }
         "javascript" | "typescript" | "tsx" => {
             "dynamic `import()` is not seen; an `export` reached from a package's `main`, `exports`, `source`, `module` or \

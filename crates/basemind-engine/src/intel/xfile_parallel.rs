@@ -26,9 +26,9 @@ use rayon::prelude::*;
 use super::{
     COMMIT_BATCH, FactsCatalog, FileEdgesBuilder, FileFacts, Unbound, indexed_submodule, resolve_export_transitively,
 };
-use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
 #[cfg(test)]
 use crate::chunk_drive::drive_chunks_governed;
+use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
 use crate::index::IndexDb;
 use crate::index::keys::{FileEdges, ProbeHash};
 use crate::intel::model::ImportEdge;
@@ -150,6 +150,7 @@ pub(super) fn stitch(
         resolvers: ResolverPool::default(),
         exec,
     };
+    pass.warm_workspace();
     let mut keys: Vec<&String> = importers.keys().collect();
     keys.sort_unstable();
     let min_items = STITCH_MIN_IMPORTERS_PER_WORKER * rayon::current_num_threads();
@@ -186,6 +187,23 @@ pub(super) fn stitch(
 }
 
 impl Pass<'_> {
+    /// Find the JS/TS workspace packages before the workers start, when any importer is JS/TS, so
+    /// no worker waits on the walk from inside the parallel phase.
+    #[cfg(feature = "code-intel-js")]
+    fn warm_workspace(&self) {
+        let has_js = self.importers.keys().any(|key| {
+            self.store
+                .lookup(key)
+                .is_some_and(|file| SpecifierResolver::is_js(&file.language))
+        });
+        if has_js {
+            self.fs.workspace(self.root);
+        }
+    }
+
+    #[cfg(not(feature = "code-intel-js"))]
+    fn warm_workspace(&self) {}
+
     /// The cost of resolving `key`: its import bindings and the use sites the stitch redirects.
     fn weight(&self, key: &str) -> u64 {
         let facts = &self.importers[key];

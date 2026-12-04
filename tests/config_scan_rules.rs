@@ -362,10 +362,11 @@ mod documents {
     use super::*;
     use basemind::scanner::{CollectObserver, FileStatus, scan_with_observer};
 
-    /// `.eml` must stay outside the tree-sitter registry for these tests to reach the document tier.
+    /// `.eml` must not be code-mapped for these tests to reach the document tier: it either has no
+    /// grammar or its grammar is classed non-code.
     fn csv_is_a_document() {
         assert!(
-            basemind::lang::detect(Path::new("x.eml")).is_none(),
+            basemind::lang::detect(Path::new("x.eml")).is_none_or(basemind::lang::is_non_code),
             "x.eml became a code language; pick another non-code document extension for these tests"
         );
     }

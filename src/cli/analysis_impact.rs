@@ -23,6 +23,14 @@ pub struct ImpactArgs {
     /// The target is this symbol, whatever files exist.
     #[arg(long, conflicts_with_all = ["diff", "changed"])]
     symbol: Option<String>,
+    /// With a symbol target: pin it to the definition in this file, and follow only callers bound
+    /// to it.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["diff", "changed"])]
+    symbol_path: Option<String>,
+    /// With `--symbol-path`: the 1-based line the definition starts on, to tell apart definitions
+    /// of one name in one file.
+    #[arg(long, value_name = "LINE", requires = "symbol_path")]
+    symbol_line: Option<u32>,
     /// The files a change touches: a revision's merge base with `HEAD` diffed against the working
     /// tree, `A..B` or `A...B`.
     #[arg(long, conflicts_with = "changed")]
@@ -39,6 +47,15 @@ pub struct ImpactArgs {
     /// Also follow Rust `mod x;` declarations from a parent module to its child.
     #[arg(long)]
     include_module_decls: bool,
+    /// For a symbol target, also follow callers graded `name_unique` (matched by name alone, the
+    /// only definition of the name) when walking callers beyond the first level.
+    #[arg(long)]
+    follow_name_unique: bool,
+    /// With `--diff A..B` or `A...B`: also list the symbols the change touches (added, removed,
+    /// signature changed, body changed, format only) with their line spans and diff hunks, read
+    /// from the two revisions' git objects, so the working tree does not matter.
+    #[arg(long, requires = "diff", conflicts_with = "changed")]
+    symbols: bool,
     /// Exit 1 when more than this many files are impacted (targets not counted), for CI. A report
     /// from an index that is not ready also exits 1, saying why, instead of passing.
     #[arg(long, value_name = "N")]
@@ -56,8 +73,14 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
         depth: args.depth,
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
+        follow_name_unique: args.follow_name_unique,
+        symbols: args.symbols,
+        symbol_line: args.symbol_line,
         ..ImpactParams::default()
     };
+    if let Some(pinned) = args.symbol_path {
+        p.symbol_path = crate::path::normalize_query_path(&pinned, tools.root()).map(RelPath::from);
+    }
     if let Some(target) = args.target {
         match file_target(tools.root(), &target) {
             Some(path) => p.path = Some(path),
@@ -101,7 +124,7 @@ fn gate(result: &CallToolResult, limit: usize) -> anyhow::Result<()> {
 
 /// The repository file `target` names, a `:line` suffix dropped: one that exists, or any target
 /// holding a `/` (the op then says whether it is indexed).
-fn file_target(root: &std::path::Path, target: &str) -> Option<RelPath> {
+pub(super) fn file_target(root: &std::path::Path, target: &str) -> Option<RelPath> {
     let path = match target.rsplit_once(':') {
         Some((path, line)) if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit()) => path,
         _ => target,

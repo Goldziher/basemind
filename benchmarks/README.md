@@ -228,12 +228,14 @@ the last column is the multiplier `savings.rs` used at the time. `savings.rs` is
 
 `harden-baselines.json` holds the scan timings `scripts/harden.sh` compares a run with
 (`scripts/harden_baseline.py`; see `docs/hardening.md`). It is keyed by machine label and cargo
-features; each repository maps measurement keys to milliseconds:
+features; each repository maps measurement keys to milliseconds (memory keys to megabytes):
 
 - `scan_ms`: the cold scan.
 - `git_build_ms`: the git-history build.
 - `rescan_ms`: the warm rescan with nothing changed.
 - `phase.<name>.millis`: one scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`).
+- `scan_user_ms`, `scan_sys_ms`, `rescan_user_ms`, `rescan_sys_ms`: user and system CPU of the cold scan and the warm rescan.
+- `peak_rss_mb`: the peak resident set after both scans, in megabytes (judged against `min_abs_mb`, 256 by default, instead of `min_abs_ms`).
 
 A repository entry lists only the keys measured for it; the comparison skips a key the baseline lacks.
 Add the new keys by pasting the candidate entry the script prints for a machine with no baseline, from a

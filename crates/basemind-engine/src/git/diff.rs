@@ -173,6 +173,7 @@ impl Repo {
     /// is unchanged, and a clean-filtered file (Git LFS) diffs pointer against pointer. A filter
     /// that fails is [`GitError::Convert`].
     pub fn diff_file_worktree(&self, rev_old: &str, path: impl AsRef<Path>) -> Result<Option<FileDiff>, GitError> {
+        self.require_work_tree("a diff against the working tree")?;
         let path = path.as_ref();
         let rel = crate::path::RelPath::from(path);
         let outside = || GitError::OutsideRepo(rel.clone());

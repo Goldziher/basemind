@@ -45,7 +45,7 @@ scans of different roots running at once yield two separate trees.
 |---|---|---|---|
 | `scan` | debug | `workspace`, `view` | One scan pass (`scan`, `scan_with_cancel`, `scan_with_observer`). `workspace` is the workspace key of the root; `view` is `working`, `staged` or `rev-<sha>`. |
 | `scan_phase` | debug | `phase` | Each phase the pass enters: `candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`. A cancelled or failed pass opens only the phases it reached. |
-| `scan_lane` | debug | `lane` | Each optional lane: `resolve` (the resolve pass, under the `resolve` phase) with three children, `resolve_chunk` (one bounded compute chunk: cache lookups and resolution), `resolve_write` (staging that chunk's facts) and `resolve_catalogue` (the cross-file join, which loads re-export hops' facts from the catalogue; its two stitches are the children `resolve_xfile_stitch`, the binding join of JS/TS, Python and Java imports, and `resolve_module_stitch`, the file-level module edges of Rust, Go, proto and Starlark), `doc_batches` and `code_batches` (the vector lanes), `code_removals`, `doc_removals`, `embed_policy`, `bm25_stats`, `group_sweep`, `lance_maintenance`. An incremental scan (a watcher batch) opens its lanes without a `scan` root. |
+| `scan_lane` | debug | `lane` | Each optional lane: `resolve` (the resolve pass, under the `resolve` phase) with three children, `resolve_chunk` (one bounded compute chunk: cache lookups and resolution), `resolve_write` (staging that chunk's facts) and `resolve_warm` (one file resolved while extraction is still running, which only fills the per-file cache the pass then reads; it runs on its own threads, beside the `extract` phase and until the `resolve` phase begins), `resolve_catalogue` (the cross-file join, which loads re-export hops' facts from the catalogue; its two stitches are the children `resolve_xfile_stitch`, the binding join of JS/TS, Python and Java imports, and `resolve_module_stitch`, the file-level module edges of Rust, Go, proto and Starlark), `doc_batches` and `code_batches` (the vector lanes), `code_removals`, `doc_removals`, `embed_policy`, `bm25_stats`, `group_sweep`, `lance_maintenance`. An incremental scan (a watcher batch) opens its lanes without a `scan` root. |
 | `git_history_build` | debug | none | One build or sync of the git-history index, including one the daemon runs for a client. |
 | `embed_pass` | debug | none | One embedding pass: the guard `begin_embed_pass` returns, `resume_embedding`, and the background embedding worker. |
 | `gc` | debug | none | One garbage-collection run: the daemon's maintenance sweep, `basemind cache gc` and an in-process blob sweep (`gc_blobs`). |
@@ -104,7 +104,7 @@ A trace context is a W3C `traceparent` string; this build carries it opaquely an
 
 The resolve pass also logs one `debug` event, `resolve pass: per-file cache`, with `files`, `hits` and
 `misses`: the files it covered, those served from the persisted per-file resolution cache and those
-the engines recomputed. It carries no path. Per-file resolution stays event-only.
+the engines recomputed. Files with identical content, language and JS/TS dialect inside one chunk resolve once and the twins count as hits. It carries no path. Per-file resolution stays event-only.
 
 A working-tree scan logs one more `debug` event before the pass, `resolve pass: mode`, naming how the
 phase runs. `mode = skipped` means nothing indexed changed under the state the last completed pass
@@ -124,6 +124,7 @@ the indexed files changed). The same value is `ScanReport.resolve_mode`. The eve
 
 The `op` span's `op` field is the tool name or the request method; like every span it carries no path,
 symbol or query text.
+
 ## Export
 
 A build with the `otel` feature can export these spans as OpenTelemetry data; the observability page

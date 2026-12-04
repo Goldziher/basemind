@@ -5,10 +5,11 @@
 //! The scope is resolved before an op takes the map cache or the store lock, because the importer
 //! expansion builds the import graph under the store read lock. A `+importers` suffix adds the files
 //! importing a changed file directly (depth 1, runtime imports: `Tiers::RUNTIME`); a changed file
-//! in a language no resolver reads gets no importers.
+//! in a language no resolver reads gets no importers, and the scope lists those languages
+//! ([`ChangeScope::importers_unknown`]) so that an answer says "not known" instead of "none".
 
 use super::EngineError;
-use super::import_graph::{Tiers, import_graph};
+use super::import_graph::{ImportGraph, Tiers, import_graph};
 use super::scope::{ChangeScope, ChangeSpec, change_scope};
 use super::workspace::Workspace;
 use crate::path::RelPath;
@@ -40,12 +41,7 @@ pub(crate) fn resolve(ws: &Workspace, tool: &str, changed: Option<&str>) -> Resu
     let mut scope = change_scope(repo, &spec.base).map_err(named)?;
     if spec.importers && !scope.is_empty() {
         let graph = import_graph(ws)?;
-        if !graph.coverage().any_resolvable() {
-            return Err(EngineError::invalid_argument(format!(
-                "`{tool}`: `changed`: `+importers` needs import resolution, and no indexed language has a \
-                 resolver in this build; drop `+importers`."
-            )));
-        }
+        let unknown = languages_without_resolver(ws, &graph, &scope);
         let importers: Vec<RelPath> = scope
             .paths()
             .iter()
@@ -54,11 +50,61 @@ pub(crate) fn resolve(ws: &Workspace, tool: &str, changed: Option<&str>) -> Resu
             .map(|edge| graph.path(edge.node).clone())
             .collect();
         scope.extend(importers);
+        scope.set_importers_unknown(unknown);
     }
     Ok(Some(scope))
+}
+
+/// The languages of the changed files whose imports the graph cannot see, sorted.
+fn languages_without_resolver(ws: &Workspace, graph: &ImportGraph, scope: &ChangeScope) -> Vec<String> {
+    let store = ws.store_read();
+    let resolved: std::collections::BTreeSet<&str> = graph
+        .coverage()
+        .languages
+        .iter()
+        .filter(|language| language.resolver)
+        .map(|language| language.language.as_str())
+        .collect();
+    scope
+        .paths()
+        .iter()
+        .filter_map(|path| changed_language(&store, path))
+        .filter(|language| !resolved.contains(language.as_str()))
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
+        .collect()
+}
+
+/// The language of the changed `path`: the index's record when it holds the file, else the language
+/// its name resolves to, so a staged-deleted or untracked file is still reported when its language
+/// has no resolver. `None` for a path no grammar reads.
+fn changed_language(store: &crate::store::Store, path: &RelPath) -> Option<String> {
+    store
+        .lookup(path)
+        .map(|entry| entry.language.clone())
+        .or_else(|| language_from_name(path))
+}
+
+/// The language `path`'s name resolves to, as the scanner would index it.
+fn language_from_name(path: &RelPath) -> Option<String> {
+    crate::lang::detect(std::path::Path::new(path.as_str()?)).map(str::to_string)
 }
 
 /// Whether `path` passes the scope: every path does when there is none.
 pub(crate) fn admits(scope: Option<&ChangeScope>, path: &RelPath) -> bool {
     scope.is_none_or(|scope| scope.contains(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_missing_from_the_index_gets_the_language_of_its_name() {
+        assert_eq!(
+            language_from_name(&RelPath::from("src/new.rs")).as_deref(),
+            Some("rust")
+        );
+        assert_eq!(language_from_name(&RelPath::from("notes.no-such-extension")), None);
+    }
 }

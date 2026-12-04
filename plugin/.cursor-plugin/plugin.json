@@ -19,6 +19,7 @@
     "tree-sitter"
   ],
   "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
   "mcpServers": {
     "basemind": {
       "command": "./scripts/mcp-launch.cmd",

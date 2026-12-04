@@ -37,7 +37,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
     let root = dir.path();
     let config = config();
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
-    let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::inert()).expect("filters");
+    let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters");
     let source = ScanSource::WorkingTree;
     let scope = crate::scanner_flush::derive_scope(root, &source);
     let cancel = ScanCancel::new();
@@ -49,6 +49,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         scope: &scope,
         embed: EmbedMode::Deferred,
         cancel: &cancel,
+        warmer: None,
     };
     let pool = scanner_pool(config.resources.scan_threads).expect("pool");
     let gate = FootprintGate::with_sampler(100, move || Some(footprint_mb * MB))
@@ -64,6 +65,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         &mut CollectObserver::new(),
         governor,
         pool,
+        super::MAX_QUEUED_OP_BYTES,
     )
     .expect("drive");
     let mut seen: Vec<String> = outcome.seen.into_iter().collect();
@@ -128,7 +130,7 @@ fn a_scan_past_the_hard_ceiling_cancels_itself_and_leaves_the_index_partial() {
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
         &caller,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("a ceiling stop is a partial pass, not an error");
 
@@ -153,7 +155,7 @@ fn a_scan_past_the_hard_ceiling_cancels_itself_and_leaves_the_index_partial() {
         ScanSource::WorkingTree,
         EmbedMode::Deferred,
         &caller,
-        crate::scan_retrieval::Retrieval::inert(),
+        crate::scan_retrieval::Retrieval::none(),
     )
     .expect("rescan");
     assert!(!report.cancelled);

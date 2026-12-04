@@ -45,7 +45,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 
 | Variable | Default | Scope | Effect |
 |---|---|---|---|
-| `BASEMIND_OTEL_FILE` | unset | CLI | Where the file exporter (`OTEL_TRACES_EXPORTER=file`) writes OTLP JSON Lines spans. |
+| `BASEMIND_OTEL_FILE` | unset | CLI | Where the file exporter writes OTLP JSON Lines spans. Setting it alone turns the file export on; an `OTEL_TRACES_EXPORTER` that omits `file` overrides it with a warning. |
 | `BASEMIND_OTEL_METRICS_FILE` | `BASEMIND_OTEL_FILE` plus `.metrics` | CLI | Where the file exporter writes metrics. |
 | `BASEMIND_OTEL_FILE_MAX_BYTES` | `67108864` | CLI | The size past which the file exporter drops what it would write and counts the dropped spans. |
 
@@ -113,13 +113,20 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_GH_INDEX` | on | CLI, daemon | False turns the git-history index off; history queries then walk git. |
 | `BASEMIND_GIT_DISCOVER_PARENTS` | off | CLI, daemon | True indexes an ancestor repository's history for a workspace that is a subdirectory of it. |
 | `BASEMIND_GRAMMAR_OFFLINE` | off | CLI, daemon | Never download a grammar; a missing one is reported instead. Takes the values `BASEMIND_OFFLINE` takes. |
+| `BASEMIND_MODEL_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the embedding and reranker model cache; a relative path is resolved against the current directory. The engine's `EngineConfig::models.cache_dir` is the same setting for a library user. |
+| `BASEMIND_TOKENIZER_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the tokenizer cache, exported to the Hugging Face client as `HF_HUB_CACHE` because the tokenizer download takes no directory of its own. A model without `BASEMIND_MODEL_CACHE_DIR` follows it. A relative path is resolved against the current directory. |
+| `BASEMIND_RESOLVE_WARM` | on | CLI, daemon | `off` skips the reference-resolution warm-up during a scan, for measuring a scan without it. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |
 | `BASEMIND_CACHE_GRACE_MINUTES` | `360` | CLI, daemon | A workspace built this recently is not evicted for the budget. |
+| `BASEMIND_WORKSPACE_MAX_INDEX_MB` | unset | CLI, daemon | Cap in MiB on one workspace's index (its views and its repository group's code index). A workspace over it is evicted before any workspace within its own cap when the cache is over budget; `cache stats` reports `workspace_caps`. `0` or unset sets no cap. Operator setting only, never read from a repository's `basemind.toml`. Blobs are shared and outside the cap. |
+| `BASEMIND_WORKSPACE_MAX_VECTOR_MB` | unset | CLI, daemon | The same cap for one workspace's vector stores. |
 | `BASEMIND_BLOB_GC_GRACE_SECS` | `21600` | CLI, daemon | Age under which `basemind cache gc` keeps an unreferenced blob. |
 | `BASEMIND_INDEX_CACHE_BYTES` | sized from the index | CLI, daemon | Block cache of an opened index, in bytes. |
 | `BASEMIND_GREP_BLOOM` | on | CLI, daemon | False makes `code_grep` read every file instead of skipping those its trigram filter rules out. |
+| `BASEMIND_DOCUMENTS_ISOLATE` | `thread` | CLI, daemon | `process` runs document extraction in worker processes, so a parser crash costs one document; `thread` runs it in this process. Operator-only: a repository's `[documents] isolate` is ignored. Unset: `[documents] isolate` in the user settings file. Any other value is an error. See `basemind manual documents`. |
+| `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -162,6 +169,7 @@ like the matching `--documents-…` flag. Unset, the file's value applies.
 | `BASEMIND_PRUNE_AFTER_DAYS` | `14` | launcher | Days the plugin launcher keeps an unused version, and the blob sweep an older version's blobs after their last write. |
 | `BASEMIND_GUARD` | `nudge` | hook | What the pre-tool hook does with a search the indexed tools answer: `nudge` advises once, `redirect` refuses `Grep` and `Glob`, `off` does nothing. |
 | `BASEMIND_HOOK_STATUS_TIMEOUT` | `20` | hook | Seconds the session-start hook waits for the index status before it gives up. |
+| `BASEMIND_GUARD_READ_MIN_LINES` | `80` | hook | With the `redirect-read` guard mode, the line count from which a whole-file read of an indexed code file is denied. |
 | `BASEMIND_STATUSLINE` | `auto` | hook | Status-line layout: `full`, `compact`, `minimal`, or `auto` to pick by terminal width. |
 | `BASEMIND_STATUSLINE_CONTEXT` | on | hook | False hides the status line's top line. |
 | `BASEMIND_STATUSLINE_VERSION` | on | hook | False hides the plugin version on the status line. |
@@ -198,6 +206,10 @@ parse, or holds an unknown key, is ignored with a warning.
 ```toml
 [cache]
 budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
+
+[documents]
+isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
+workers = 4           # as BASEMIND_DOCUMENT_WORKERS
 ```
 
 A running daemon reads the file when it starts: restart it (`basemind comms stop`) after an edit.

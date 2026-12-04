@@ -53,8 +53,50 @@ interrupted.
   child processes. It needs a self-exec path, kill and reap handling, and a Windows variant. That is far from
   small; the cap bounds the damage at a fraction of the cost. Worth revisiting if xberg offers cooperative
   cancellation (which would make the thread cap unnecessary anyway).
+  Amended below: the default stays a thread, and a worker pool is available as an opt-in.
 - **Key tombstones by content hash alone.** Would also catch a renamed or copied file, but needs reference
   counting to prune; path-keyed entries are pruned with their file, and the hash inside still makes an edit
   retry.
 - **Clamp the per-file timeout to the remaining phase budget.** Would turn a healthy slow document into a
   false timeout (and tombstone) just because the budget ran low; deferring is the honest outcome.
+
+## Amendment: opt-in process isolation
+
+The reasons above hold for the default, so the default is unchanged: `[documents] isolate = "thread"`.
+For deployments that index files they do not control (untrusted repositories, archives, downloaded
+packages in CI) the trade reverses, and `isolate = "process"` runs extraction in a pool of worker
+processes:
+
+- **An operator setting.** `EngineConfig.doc_isolation`, from `BASEMIND_DOCUMENTS_ISOLATE` and
+  `BASEMIND_DOCUMENT_WORKERS`, else `[documents] isolate` and `workers` in the user settings file. A
+  repository's `basemind.toml` cannot set either: the keys are dropped with a warning, because a
+  scanned repository must not choose weaker isolation (or more processes) for itself, the rule of
+  every other operator grant.
+- **Extraction only.** The worker is the hidden `basemind extract-worker` command of the same binary,
+  serving one request and one response at a time over stdio (`extract::doc_worker`). It runs the part
+  of `extract_doc` that parses the document, chunks it and applies the chunk cap, and returns the
+  document without vectors. Embedding stays in the scanning process, which owns the embedder, so no
+  model state and no vectors cross the pipe, and the stored document is the same one the thread mode
+  produces.
+- **Faults cost one document.** A worker that exits, or whose pipe breaks, while it holds a document
+  fails that document with `worker_crashed`; one that does not answer within twice the extraction
+  budget (the extractor may make two attempts) plus a grace period is killed and fails it with
+  `worker_timeout`. Either way the pool starts a replacement and the pass continues. A worker that
+  reports its own timeout is killed too, which ends the extraction thread it abandoned. A worker is
+  replaced after 256 documents, so allocator growth does not accumulate.
+- **Observable.** `index_status` reports `document_isolation`.
+
+What the amendment does not change or add:
+
+- Grammars stay in-process: the code map needs them on the hot path. Code files are parsed in the
+  scanning process in both modes.
+- The worker is not sandboxed and not resource-limited. It has the privileges, environment and
+  filesystem view of the scanning process, and nothing bounds its memory or CPU. A runaway
+  allocation in a worker is not seen by the footprint gate, which reads this process alone. Resource
+  limits with footprint accounting, and per-platform sandboxes (Landlock, a seccomp deny list, the
+  macOS sandbox, a Windows job object), are follow-up work, each with its own design.
+- It does not make a hostile document safe: a parser bug that gives an attacker code execution gives
+  it inside a process with the user's privileges.
+
+The cost is process start and model loading per worker, and a copy of every extracted document through
+a pipe; `docs/manual/documents.md` states the trade.

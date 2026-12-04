@@ -8,17 +8,23 @@ use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
 use crate::engine::Workspace;
+use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams};
+use crate::engine::types::contracts::ContractsParams;
 use crate::engine::types::deadcode::DeadcodeParams;
 use crate::engine::types::explain::ExplainParams;
-use crate::engine::types::git::{FindCommitsByPathParams, HotFilesParams, HotspotsParams};
+use crate::engine::types::git::{CochangeParams, FindCommitsByPathParams, HotFilesParams, HotspotsParams};
 use crate::engine::types::graph::{CyclesParams, ImpactParams};
 use crate::engine::types::memory::{MemoryClearParams, MemoryDeleteParams, MemoryExportParams, MemoryImportParams};
 use crate::engine::types::migration::MigrationCheckParams;
 use crate::engine::types::overview::OverviewParams;
+use crate::engine::types::path::PathParams;
 use crate::engine::types::search::GetChunkParams;
+use crate::engine::types::symbol_diff::SymbolDiffParams;
+use crate::engine::types::task_context::TaskContextParams;
+use crate::engine::types::tests_reach::UntestedParams;
 
-/// The CLI-only commands (`git churn`, `git by-path`, `code chunk`, `memory delete|clear|export|import`, and the
-/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain` and `overview`), which ADR-0018 keeps
+/// The CLI-only commands (`git churn`, `git by-path`, `git cochange`, `git symbol-diff`, `code chunk`, `memory delete|clear|export|import`, and the
+/// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain`, `code path`, `code tests`, `code untested` and `overview`), which ADR-0018 keeps
 /// off the agent surface. A CLI session ([`BasemindServer::for_cli`]) answers them by name,
 /// off `tools/list`; any other session answers them as unknown tools.
 pub(super) const CLI_ONLY: &[&str] = &[
@@ -33,9 +39,18 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_cycles",
     "overview",
     "git_hotspots",
+    "git_symbol_diff",
+    "git_cochange",
     "code_migration_check",
     "code_explain",
     "code_deadcode",
+    "code_safe_delete",
+    "code_rename_plan",
+    "code_context",
+    "code_tests",
+    "code_untested",
+    "code_contracts",
+    "code_path",
 ];
 
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
@@ -98,6 +113,14 @@ impl BasemindServer {
                 Ok(p) => self.cli_op("git_hotspots", p, Workspace::git_hotspots).await,
                 Err(error) => Err(error),
             },
+            "git_symbol_diff" => match params::<SymbolDiffParams>(name, arguments) {
+                Ok(p) => self.cli_op("git_symbol_diff", p, Workspace::symbol_diff).await,
+                Err(error) => Err(error),
+            },
+            "git_cochange" => match params::<CochangeParams>(name, arguments) {
+                Ok(p) => self.cli_op("git_cochange", p, Workspace::git_cochange).await,
+                Err(error) => Err(error),
+            },
             "code_migration_check" => match params::<MigrationCheckParams>(name, arguments) {
                 Ok(p) => {
                     self.cli_op("code_migration_check", p, Workspace::code_migration_check)
@@ -109,8 +132,36 @@ impl BasemindServer {
                 Ok(p) => self.cli_op("code_explain", p, Workspace::code_explain).await,
                 Err(error) => Err(error),
             },
+            "code_tests" => match params::<ImpactParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_tests", p, Workspace::code_tests).await,
+                Err(error) => Err(error),
+            },
+            "code_untested" => match params::<UntestedParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_untested", p, Workspace::code_untested).await,
+                Err(error) => Err(error),
+            },
+            "code_contracts" => match params::<ContractsParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_contracts", p, Workspace::code_contracts).await,
+                Err(error) => Err(error),
+            },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_deadcode", p, Workspace::code_deadcode).await,
+                Err(error) => Err(error),
+            },
+            "code_safe_delete" => match params::<SafeDeleteParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_safe_delete", p, Workspace::code_safe_delete).await,
+                Err(error) => Err(error),
+            },
+            "code_rename_plan" => match params::<RenamePlanParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_rename_plan", p, Workspace::code_rename_plan).await,
+                Err(error) => Err(error),
+            },
+            "code_context" => match params::<TaskContextParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_context", p, Workspace::task_context).await,
+                Err(error) => Err(error),
+            },
+            "code_path" => match params::<PathParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_path", p, Workspace::code_path).await,
                 Err(error) => Err(error),
             },
             _ => Err(McpError::invalid_params(

@@ -25,6 +25,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 pub const LANE_RESOLVE: &str = "resolve";
 /// One bounded compute chunk of the resolve pass: per-file cache lookups and, on a miss, resolution.
 pub const LANE_RESOLVE_CHUNK: &str = "resolve_chunk";
+/// One file resolved ahead of the resolve pass, while extraction is still running
+/// (`intel::resolve_stream`); only the per-file cache is written.
+pub const LANE_RESOLVE_WARM: &str = "resolve_warm";
 /// Staging of one resolve chunk's facts into the index and their projection for the cross-file join.
 pub const LANE_RESOLVE_WRITE: &str = "resolve_write";
 /// The cross-file join of the resolve pass, which loads each re-export hop's facts from the catalogue.

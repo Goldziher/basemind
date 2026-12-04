@@ -29,12 +29,49 @@ use crate::scanner_filter::Filters;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 use crate::store::Store;
 
-/// A failure of the retrieval side, as text: the scan only logs it. Built from an `anyhow` error
-/// with `{:#}`, so the text carries the whole cause chain; log it with `%`.
+/// A failure of the retrieval side, told apart by what the caller can do about it. The scan only
+/// logs it; a host that embeds the engine reads [`RetrievalError::retryable`] to decide whether to
+/// call again. A wrapped cause keeps its whole chain in its message, so log the error with `%`.
 #[cfg(any(feature = "documents", feature = "code-search"))]
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct RetrievalError(pub String);
+#[non_exhaustive]
+pub enum RetrievalError {
+    /// The model cannot be had: not cached and offline, or an unknown preset. Retrying the same
+    /// call does not help.
+    #[error("model unavailable: {0}")]
+    ModelUnavailable(String),
+    /// The model was found but failed to load.
+    #[error("model failed to load: {0}")]
+    ModelLoad(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A model call failed on its input or timed out; the same call can succeed later.
+    #[error("embedding failed: {0}")]
+    Embed(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The vector store failed.
+    #[error("vector store: {0}")]
+    Store(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The caller cancelled the operation before it finished.
+    #[error("cancelled")]
+    Cancelled,
+}
+
+#[cfg(any(feature = "documents", feature = "code-search"))]
+impl RetrievalError {
+    /// Whether the same call, unchanged, can succeed later: an embedding call that failed or was
+    /// cancelled, as against a model that is missing or will not load and a store that is failing.
+    pub const fn retryable(&self) -> bool {
+        matches!(self, Self::Embed(_) | Self::Cancelled)
+    }
+
+    /// An `anyhow` cause as a boxed error whose message holds the whole chain (`{:#}`).
+    pub(crate) fn boxed(error: &anyhow::Error) -> Box<dyn std::error::Error + Send + Sync> {
+        format!("{error:#}").into()
+    }
+
+    /// A vector-store failure.
+    pub(crate) fn store(error: &anyhow::Error) -> Self {
+        Self::Store(Self::boxed(error))
+    }
+}
 
 /// Which embedding model to run, and how.
 #[cfg(feature = "code-search")]
@@ -52,11 +89,33 @@ pub struct EmbedderSpec<'a> {
     pub provider: OnnxProvider,
 }
 
+#[cfg(feature = "code-search")]
+impl<'a> EmbedderSpec<'a> {
+    /// The spec `config` selects: its preset and resource limits.
+    #[must_use]
+    pub fn from_config(config: &'a Config) -> Self {
+        Self {
+            preset: &config.documents.embedding_preset,
+            max_threads: config
+                .resources
+                .effective_embed_threads(config.documents.embed_max_threads),
+            batch_size: config.resources.embed_batch_size,
+            batch_tokens: config.resources.embed_batch_tokens,
+            provider: config.resources.onnx_provider,
+        }
+    }
+}
+
 /// Turns chunk text into vectors.
 #[cfg(feature = "code-search")]
-pub trait Embedder: Sync {
+pub trait Embedder: Send + Sync {
     /// Vector length of `spec`'s model. Fails for an unknown preset, exactly as loading it would.
     fn dim(&self, spec: &EmbedderSpec<'_>) -> Result<u16, RetrievalError>;
+
+    /// The identity stored vectors carry for `spec`'s model: rows written under one id are never
+    /// read as another's, so switching models never mixes vectors. A provider that is not an ONNX
+    /// preset treats `spec.preset` as an opaque model name.
+    fn model_id(&self, spec: &EmbedderSpec<'_>) -> String;
 
     /// One vector per text, in order.
     fn embed_batch(&self, spec: &EmbedderSpec<'_>, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError>;
@@ -65,7 +124,7 @@ pub trait Embedder: Sync {
 /// The vector store a scan writes chunk rows to. Each method logs its own failures where the
 /// scan has nothing to do with them.
 #[cfg(any(feature = "documents", feature = "code-search"))]
-pub trait VectorStore: Sync {
+pub trait VectorStore: Send + Sync {
     /// Open the store for the configured preset (creating it when absent). An error means no row
     /// can be written this scan.
     fn open(&self, store: &mut Store, config: &Config) -> Result<(), RetrievalError>;
@@ -146,7 +205,7 @@ pub struct PendingDocBatch {
 
 /// Where the scan hands a document: extraction, its blob, its chunk rows and their removal.
 #[cfg(feature = "documents")]
-pub trait DocumentSink: Sync {
+pub trait DocumentSink: Send + Sync {
     /// Warn once per filter build about `[documents]` settings this build cannot honour.
     fn warn_unavailable_settings(&self, cfg: &DocumentsConfig);
 
@@ -202,19 +261,43 @@ pub trait DocumentSink: Sync {
     fn purge_unembedded(&self, store: &mut Store, config: &Config, filters: &Filters, scope: &str) -> bool;
 }
 
-/// The retrieval implementations a scan runs with, passed to every scan entry point. The engine
-/// layer binds this build's (`crate::retrieval_wiring::backend`).
-#[derive(Clone, Copy)]
+/// The retrieval implementations a scan runs with, passed to every scan entry point and held by the
+/// engine. Build one with [`Retrieval::none`] and the `embedder`, `vectors` and `documents`
+/// builders, or take this build's with [`Retrieval::local`]. Cloning shares the implementations.
+#[derive(Clone)]
 pub struct Retrieval {
     #[cfg(feature = "code-search")]
-    pub(crate) embedder: &'static dyn Embedder,
-    /// The identity of a preset's model that stored vectors carry.
-    #[cfg(feature = "code-search")]
-    pub(crate) model_key: fn(&str) -> String,
+    pub(crate) embedder: std::sync::Arc<dyn Embedder>,
     #[cfg(any(feature = "documents", feature = "code-search"))]
-    pub(crate) vectors: &'static dyn VectorStore,
+    pub(crate) vectors: std::sync::Arc<dyn VectorStore>,
     #[cfg(feature = "documents")]
-    pub documents: &'static dyn DocumentSink,
+    pub(crate) documents: std::sync::Arc<dyn DocumentSink>,
+}
+
+impl Retrieval {
+    /// Use `embedder` for code chunks.
+    #[cfg(feature = "code-search")]
+    #[must_use]
+    pub fn embedder(mut self, embedder: std::sync::Arc<dyn Embedder>) -> Self {
+        self.embedder = embedder;
+        self
+    }
+
+    /// Write chunk rows to `vectors`.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub fn vectors(mut self, vectors: std::sync::Arc<dyn VectorStore>) -> Self {
+        self.vectors = vectors;
+        self
+    }
+
+    /// Hand documents to `documents`.
+    #[cfg(feature = "documents")]
+    #[must_use]
+    pub fn documents(mut self, documents: std::sync::Arc<dyn DocumentSink>) -> Self {
+        self.documents = documents;
+        self
+    }
 }
 
 impl std::fmt::Debug for Retrieval {
@@ -223,6 +306,9 @@ impl std::fmt::Debug for Retrieval {
     }
 }
 
-#[cfg(test)]
 #[path = "scan_retrieval_inert.rs"]
 mod inert;
+
+#[cfg(all(test, feature = "code-search"))]
+#[path = "scan_retrieval_tests.rs"]
+mod tests;

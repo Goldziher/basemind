@@ -5,7 +5,7 @@
 //! an endpoint or the file exporter; otherwise [`layer`] is `None` and the process pays nothing.
 //!
 //! Spans leave through a bounded queue to one background thread that batches them and posts them over
-//! HTTP/protobuf, or appends them as OTLP JSON Lines to a file. The metrics in [`metrics`] leave the
+//! HTTP/protobuf, or appends them as OTLP JSON Lines to a file. The metrics leave the
 //! same way. An unreachable collector costs a warning, once, and never fails or slows a command.
 //!
 //! Without the feature every public item here exists and does nothing, so callers need no `cfg`.

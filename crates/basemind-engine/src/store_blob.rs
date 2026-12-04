@@ -26,7 +26,7 @@ use crate::store_blob_codec::{
     BlobKind, CompressedPayload, checked_u32_len, compress_payload, corrupt_blob, decompress_payload, encode_prefix,
     envelope_prefix, read_u32,
 };
-use crate::store_blob_layout::{blob_path, locate_blob};
+use crate::store_blob_layout::{blob_path, locate_blob, with_located};
 
 const SINGLE_HEADER_LEN: usize = 16;
 const FILEMAP_HEADER_LEN: usize = 24;
@@ -63,11 +63,22 @@ struct BlobSchemaPeek {
 
 /// Filename suffix of the combined-filemap blob.
 const FM_SUFFIX: &str = ".fm.msgpack";
+/// Filename suffix of the document blob.
+#[cfg(feature = "documents")]
+const DOC_SUFFIX: &str = ".doc.msgpack";
 /// Filename suffix of the resolution blob.
 const RREF_SUFFIX: &str = ".rref.msgpack";
 /// Filename suffix of the code-chunk sidecar.
 #[cfg(feature = "code-search")]
 const CHUNK_SUFFIX: &str = ".chunk.msgpack";
+
+/// The suffixes of the blobs a reused file keeps alive: its file map, resolution facts and, with
+/// code search, its chunk sidecar.
+#[cfg(feature = "code-search")]
+pub(crate) const REUSED_BLOB_SUFFIXES: &[&str] = &[FM_SUFFIX, RREF_SUFFIX, CHUNK_SUFFIX];
+/// The suffixes of the blobs a reused file keeps alive: its file map and resolution facts.
+#[cfg(not(feature = "code-search"))]
+pub(crate) const REUSED_BLOB_SUFFIXES: &[&str] = &[FM_SUFFIX, RREF_SUFFIX];
 
 /// Read a file's bytes, mapping a missing file to `Ok(None)`. One `read` syscall instead of
 /// the `exists()` + `read` TOCTOU pair the blob readers used before.
@@ -255,10 +266,11 @@ fn decode_single_or_legacy<'a>(path: &Path, bytes: &'a [u8], expected: BlobKind)
 }
 
 #[cfg(feature = "documents")]
-fn is_current_single_blob(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
+fn is_current_single_blob(blobs_dir: &Path, hash_hex: &str) -> bool {
+    let Ok(Some((path, bytes))) = read_blob_located(blobs_dir, hash_hex, DOC_SUFFIX) else {
         return false;
     };
+    let path = path.as_path();
     let Ok(Some(prefix)) = envelope_prefix(path, &bytes) else {
         return false;
     };
@@ -271,10 +283,11 @@ fn is_current_single_blob(path: &Path) -> bool {
     rmp_serde::from_slice::<BlobSchemaPeek>(&decoded).is_ok_and(|peek| peek.schema_ver == SCHEMA_VER)
 }
 
-fn is_current_filemap_blob(path: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
+fn is_current_filemap_blob(blobs_dir: &Path, hash_hex: &str) -> bool {
+    let Ok(Some((path, bytes))) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX) else {
         return false;
     };
+    let path = path.as_path();
     let Ok(Some(prefix)) = envelope_prefix(path, &bytes) else {
         return false;
     };
@@ -582,6 +595,91 @@ fn encode_single_map<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, StoreErr
     encode_single_blob(&bytes, SCHEMA_VER)
 }
 
+/// [`write_blob_bytes`] for the blob at `path`, latching a write failure on `index_db` and noting a
+/// written blob in `presence`.
+fn write_tracked(
+    index_db: Option<&crate::index::IndexDb>,
+    presence: &crate::store_blob_presence::BlobPresence,
+    path: PathBuf,
+    bytes: &[u8],
+) -> Result<(), StoreError> {
+    let noted = path.clone();
+    #[cfg(test)]
+    let written = if index_db.is_some_and(|db| db.fault.take_injected_blob_full()) {
+        Err(StoreError::Io {
+            path,
+            source: std::io::Error::from(std::io::ErrorKind::StorageFull),
+        })
+    } else {
+        write_blob_bytes(path, bytes)
+    };
+    #[cfg(not(test))]
+    let written = write_blob_bytes(path, bytes);
+    if let (Err(error), Some(db)) = (&written, index_db) {
+        db.record_write_error(error);
+    }
+    if written.is_ok() {
+        presence.note_written(&noted);
+    }
+    written
+}
+
+/// The resolution facts stored for `hash_hex` under `blobs_dir`, as [`Store::read_resolved_by_hex`].
+fn read_resolved_blob(
+    blobs_dir: &Path,
+    hash_hex: &str,
+) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
+    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, RREF_SUFFIX)? else {
+        return Ok(None);
+    };
+    let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
+    let refs: crate::intel::model::FileResolvedRefs = rmp_serde::from_slice(&decoded)?;
+    check_schema(refs.schema_ver)?;
+    if refs.resolve_epoch < crate::intel::model::RESOLVE_EPOCH {
+        return Ok(None);
+    }
+    Ok(Some(refs))
+}
+
+/// A detached, `Send` handle on the resolution blobs of one [`Store`]: what a thread that may not
+/// borrow the store (the scan's resolve warm-up) needs to read and write them. It reads and writes
+/// exactly what [`Store::read_resolved_by_hex`] and [`Store::write_resolved_hex`] do, including
+/// latching a failed write on the index handle.
+#[derive(Clone)]
+pub(crate) struct ResolvedBlobHandle {
+    blobs_dir: PathBuf,
+    presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
+    index_db: Option<crate::index::IndexDb>,
+}
+
+impl ResolvedBlobHandle {
+    /// See [`Store::read_resolved_by_hex`].
+    pub(crate) fn read(&self, hash_hex: &str) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
+        read_resolved_blob(&self.blobs_dir, hash_hex)
+    }
+
+    /// See [`Store::write_resolved_hex`].
+    pub(crate) fn write(&self, hash_hex: &str, refs: &crate::intel::model::FileResolvedRefs) -> Result<(), StoreError> {
+        write_tracked(
+            self.index_db.as_ref(),
+            &self.presence,
+            blob_path(&self.blobs_dir, hash_hex, RREF_SUFFIX),
+            &encode_single_map(refs)?,
+        )
+    }
+}
+
+impl Store {
+    /// A detached handle on this store's resolution blobs.
+    pub(crate) fn resolved_blob_handle(&self) -> ResolvedBlobHandle {
+        ResolvedBlobHandle {
+            blobs_dir: self.blobs_dir.clone(),
+            presence: self.blob_presence.clone(),
+            index_db: self.index_db.clone(),
+        }
+    }
+}
+
 /// The blob store's read/write surface: one accessor group per content-addressed tier, all keyed
 /// by the source file's content hash under [`Store::blobs_dir`].
 impl Store {
@@ -590,29 +688,18 @@ impl Store {
     /// persist its work, and must stop and read partial as it does when an index commit hits a full
     /// disk.
     fn write_blob(&self, path: PathBuf, bytes: &[u8]) -> Result<(), StoreError> {
-        let noted = path.clone();
-        #[cfg(test)]
-        let written = if self
-            .index_db
-            .as_ref()
-            .is_some_and(|db| db.fault.take_injected_blob_full())
-        {
-            Err(StoreError::Io {
-                path,
-                source: std::io::Error::from(std::io::ErrorKind::StorageFull),
-            })
-        } else {
-            write_blob_bytes(path, bytes)
-        };
-        #[cfg(not(test))]
-        let written = write_blob_bytes(path, bytes);
-        if let (Err(error), Some(db)) = (&written, self.index_db.as_ref()) {
-            db.record_write_error(error);
-        }
-        if written.is_ok() {
-            self.blob_presence.note_written(&noted);
-        }
-        written
+        write_tracked(self.index_db.as_ref(), &self.blob_presence, path, bytes)
+    }
+
+    /// Run `op` on the blob `<hash_hex><suffix>`: its path in this binary's layout first, the other
+    /// layout only when that finds nothing (see [`with_located`]). Never stats before `op`.
+    pub(crate) fn with_blob<T>(
+        &self,
+        hash_hex: &str,
+        suffix: &str,
+        op: impl FnMut(&Path) -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        with_located(&self.blobs_dir, hash_hex, suffix, op)
     }
 
     /// Whether the combined-filemap blob for `hash_hex` is in place, answered from the presence
@@ -644,13 +731,13 @@ impl Store {
     /// the blob, so it is for the pass after an unclean shutdown, where existing proves nothing
     /// (see [`crate::scan_evidence::blobs_need_verifying`]); every other pass asks only `exists()`.
     pub fn filemap_blob_is_intact(&self, hash_hex: &str) -> bool {
-        is_current_filemap_blob(&self.blob_path_fm_hex(hash_hex))
+        is_current_filemap_blob(&self.blobs_dir, hash_hex)
     }
 
     /// [`Self::filemap_blob_is_intact`] for a document blob.
     #[cfg(feature = "documents")]
     pub fn doc_blob_is_intact(&self, hash_hex: &str) -> bool {
-        is_current_single_blob(&self.blob_path_doc_hex(hash_hex))
+        is_current_single_blob(&self.blobs_dir, hash_hex)
     }
 
     #[cfg(feature = "documents")]
@@ -661,7 +748,7 @@ impl Store {
 
     #[cfg(feature = "documents")]
     pub fn blob_path_doc_hex(&self, hash_hex: &str) -> PathBuf {
-        locate_blob(&self.blobs_dir, hash_hex, ".doc.msgpack")
+        locate_blob(&self.blobs_dir, hash_hex, DOC_SUFFIX)
     }
 
     /// Read the L1 outline from the combined-filemap blob. Deserializes only the L1 slice of
@@ -681,8 +768,7 @@ impl Store {
     /// Whether the combined-filemap blob carries an L2 tier, read from its header without
     /// decompressing or decoding the tier. `false` when the blob is absent or unreadable.
     pub fn has_l2_by_hex(&self, hash_hex: &str) -> bool {
-        let path = self.blob_path_fm_hex(hash_hex);
-        let Ok(Some(bytes)) = read_if_exists(&path) else {
+        let Ok(Some((path, bytes))) = read_blob_located(&self.blobs_dir, hash_hex, FM_SUFFIX) else {
             return false;
         };
         match envelope_prefix(&path, &bytes) {
@@ -698,7 +784,7 @@ impl Store {
     /// `create_new` + `write` per file (see [`write_blob_bytes`]) without making L1-only reads decompress L2.
     /// `l2 = None` writes an empty L2 frame.
     pub fn write_filemap_hex(&self, hash_hex: &str, l1: &FileMapL1, l2: Option<&FileMapL2>) -> Result<(), StoreError> {
-        if is_current_filemap_blob(&self.blob_path_fm_hex(hash_hex)) {
+        if is_current_filemap_blob(&self.blobs_dir, hash_hex) {
             return Ok(());
         }
         self.overwrite_filemap_hex(hash_hex, l1, l2)
@@ -714,7 +800,7 @@ impl Store {
         l2: Option<&FileMapL2>,
     ) -> Result<(), StoreError> {
         let bytes = frame_filemap(l1, l2)?;
-        self.write_blob(self.blob_path_fm_hex(hash_hex), &bytes)
+        self.write_blob(blob_path(&self.blobs_dir, hash_hex, FM_SUFFIX), &bytes)
     }
 
     /// Write a document blob. Always overwrites (issue #44): this call is only reached after
@@ -728,7 +814,9 @@ impl Store {
     /// Generic over the document type, which the retrieval layer owns (`extract::doc::DocBlobs`).
     #[cfg(feature = "documents")]
     pub fn write_doc_blob<T: serde::Serialize>(&self, hash: &Hash, map: &T) -> Result<(), StoreError> {
-        self.write_blob(self.blob_path_doc(hash), &encode_single_map(map)?)
+        let buf = hashing::hex_buf(hash);
+        let placed = blob_path(&self.blobs_dir, hashing::hex_str(&buf), DOC_SUFFIX);
+        self.write_blob(placed, &encode_single_map(map)?)
     }
 
     /// Read the document blob of `hash_hex` as `T`, refusing a blob whose schema version
@@ -739,8 +827,7 @@ impl Store {
         hash_hex: &str,
         schema_ver: impl FnOnce(&T) -> u16,
     ) -> Result<Option<T>, StoreError> {
-        let path = self.blob_path_doc_hex(hash_hex);
-        let Some(bytes) = read_if_exists(&path)? else {
+        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, DOC_SUFFIX)? else {
             return Ok(None);
         };
         let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
@@ -762,13 +849,13 @@ impl Store {
     /// cycle — it never fails the scan.
     #[cfg(feature = "documents")]
     pub fn touch_doc_blob(&self, hash_hex: &str) {
-        let path = self.blob_path_doc_hex(hash_hex);
-        if let Err(error) = std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(std::time::SystemTime::now()))
-        {
-            tracing::debug!(%error, path = %path.display(), "touch_doc_blob: refreshing mtime failed");
+        if let Err(error) = with_located(&self.blobs_dir, hash_hex, DOC_SUFFIX, |path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(std::time::SystemTime::now()))
+        }) {
+            tracing::debug!(%error, hash = hash_hex, "touch_doc_blob: refreshing mtime failed");
         }
     }
 
@@ -787,7 +874,10 @@ impl Store {
         hash_hex: &str,
         refs: &crate::intel::model::FileResolvedRefs,
     ) -> Result<(), StoreError> {
-        self.write_blob(self.blob_path_rref_hex(hash_hex), &encode_single_map(refs)?)
+        self.write_blob(
+            blob_path(&self.blobs_dir, hash_hex, RREF_SUFFIX),
+            &encode_single_map(refs)?,
+        )
     }
 
     /// Read a file's resolution facts. `Ok(None)` when the file has no resolution blob (never
@@ -798,16 +888,7 @@ impl Store {
         &self,
         hash_hex: &str,
     ) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, RREF_SUFFIX)? else {
-            return Ok(None);
-        };
-        let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
-        let refs: crate::intel::model::FileResolvedRefs = rmp_serde::from_slice(&decoded)?;
-        check_schema(refs.schema_ver)?;
-        if refs.resolve_epoch < crate::intel::model::RESOLVE_EPOCH {
-            return Ok(None);
-        }
-        Ok(Some(refs))
+        read_resolved_blob(&self.blobs_dir, hash_hex)
     }
 
     /// Path of a file's code-chunk sidecar (`<hash>.chunk.msgpack`) — the per-file chunk list +
@@ -827,7 +908,7 @@ impl Store {
     #[cfg(feature = "code-search")]
     pub fn write_chunks_hex(&self, hash_hex: &str, blob: &crate::chunk::CodeChunkBlob) -> Result<(), StoreError> {
         let encoded = encode_chunk_blob(blob)?;
-        self.write_blob(self.blob_path_chunk_hex(hash_hex), &encoded)
+        self.write_blob(blob_path(&self.blobs_dir, hash_hex, CHUNK_SUFFIX), &encoded)
     }
 
     /// Read a file's code-chunk sidecar. `Ok(None)` when the file has no chunk blob (never

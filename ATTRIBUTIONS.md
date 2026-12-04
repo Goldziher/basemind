@@ -37,7 +37,7 @@ import-aware navigation for Python and Java.
   basemind. A `;;`-comment attribution header (source, commit, license, target grammar version) is
   prepended to each file.
 - The rules were written against `tree-sitter-python =0.23.5` / `tree-sitter-java =0.23.4`; basemind
-  parses via `tree-sitter-language-pack` 1.28.0. Grammar-drift adaptations for node types that do not
+  parses via `tree-sitter-language-pack` 1.29.0. Grammar-drift adaptations for node types that do not
   exist in the current grammar (e.g. Python's `except_group_clause`) are stripped at engine-build
   time in `src/intel/stackgraph.rs`.
 - Rule bug fixes for valid modern constructs are applied **directly to the rule files**. Each of the
@@ -341,13 +341,13 @@ licences. The line numbers below are in the crates.io sources of the versions na
 ### Tree-sitter grammars
 
 - **Source**: <https://github.com/xberg-io/tree-sitter-language-pack> (crates.io
-  `tree-sitter-language-pack` 1.28.0, MIT). It downloads prebuilt grammar shared libraries and loads
+  `tree-sitter-language-pack` 1.29.0, MIT). It downloads prebuilt grammar shared libraries and loads
   them into the basemind process with `dlopen`.
 - **When**: `ensure_grammars` (`crates/basemind-engine/src/lang_grammars.rs`) fetches the grammars basemind ships queries
   for (`OVERRIDE_LANGUAGES` in `crates/basemind-engine/src/lang.rs`) the first time a process needs them; any other grammar
   is fetched the first time a file of its language is parsed. `basemind lang install` fetches them
   ahead of time.
-- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v1.28.0/libs`, or the same suffix under
+- **Cache**: `<data home>/grammars/tree-sitter-language-pack/v1.29.0/libs`, or the same suffix under
   `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (`DataRoot::grammars_dir` in `crates/basemind-engine/src/data_root.rs`,
   `cache_dir_from_base` in the pack's `src/download.rs`). `BASEMIND_OFFLINE` and
   `BASEMIND_GRAMMAR_OFFLINE` make `ensure_grammars`, `ensure_extra_grammars` and
@@ -357,7 +357,7 @@ licences. The line numbers below are in the crates.io sources of the versions na
 
 | Step | What is checked | Pack source |
 |---|---|---|
-| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v1.28.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots). It is not signed, and neither the pack nor basemind pins its hash. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:22`, `src/download/transport.rs:14` (`resolve_manifest_url`), `:58` (`build_agent`) |
+| Manifest | `parsers.json` is fetched over HTTPS from the pack's `v1.29.0` GitHub release, trusting the OS certificate store (`TREE_SITTER_LANGUAGE_PACK_TLS_ROOTS=webpki` selects the WebPKI roots). It is not signed, and neither the pack nor basemind pins its hash. `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the URL, `http://` and `file://` included. | `src/download.rs:22`, `src/download/transport.rs:14` (`resolve_manifest_url`), `:58` (`build_agent`) |
 | Bundle | The platform's `.tar.zst` is read up to the size the manifest gives (at most 2 GiB), and its SHA-256 must equal the manifest's before it is cached or unpacked. A cached bundle is hashed again before reuse and deleted on a mismatch. | `src/download.rs:39`, `:550`, `:573`, `:603` |
 | Unpack | Only the library file of each requested language is written, each atomically. | `src/download.rs:647` |
 | Cache directory | Before the cache becomes a library search path it must be owned by the current user or root and not be group- or other-writable (Unix); a directory the pack creates is mode `0700`. | `src/download/cache.rs:95`, `:133`; `src/lib.rs:428` |
@@ -537,11 +537,11 @@ PyPI carries.
 ## Tesseract (linked into every release binary)
 
 The OCR engine for images and PDF pages without a text layer. `xberg-tesseract` downloads
-Tesseract 5.5.4 (commit `7e548e6eff172f38f97664afe7f7ce40db36c8d6`) and compiles it into a static
+Tesseract 5.5.5 (commit `4292f6890aa86ef64eba32090358f40f69dd6d28`) and compiles it into a static
 library, without its optional image, archive, network and ICU dependencies.
 
 - **Source**: <https://github.com/tesseract-ocr/tesseract>
-- **Checked against**: `xberg-tesseract` 1.5.4
+- **Checked against**: `xberg-tesseract` 1.5.5
 - **License**: Apache-2.0
 - **Copyright**: Hewlett-Packard Ltd., Google Inc. and the Tesseract contributors
 - **Licence text**: `licenses/tesseract.txt` (the repository's `LICENSE` at that commit), shipped in
@@ -558,7 +558,7 @@ The image-processing library Tesseract is built on. `xberg-tesseract` downloads 
 zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 
 - **Source**: <https://github.com/DanBloomberg/leptonica>
-- **Checked against**: `xberg-tesseract` 1.5.4
+- **Checked against**: `xberg-tesseract` 1.5.5
 - **License**: BSD-2-Clause
 - **Copyright**: Leptonica
 - **Licence text**: `licenses/leptonica.txt` (the repository's `leptonica-license.txt` at that

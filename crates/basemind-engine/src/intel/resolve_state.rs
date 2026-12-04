@@ -24,7 +24,8 @@
 //!    time (`inputs_unbounded`).
 //!
 //! On top of that, a first scan and a scan that changed more than
-//! [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files run wholesale (the scoped pass stops
+//! [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files (or more than `[scan]
+//! incremental_resolve_max` files, when set) run wholesale (the scoped pass stops
 //! paying), and a scan that changed nothing at all skips the pass.
 //!
 //! The changed and removed sets come from comparing the file map before the drive with the file map
@@ -270,7 +271,13 @@ pub(crate) fn origin(view: &str, root: &Path) -> Hash {
 
 /// The indexed files as a scan found them before it ran: the path and a digest of what resolution
 /// reads of the entry (content hash and language).
-pub(crate) struct IndexedSnapshot(AHashMap<RelPath, [u8; 16]>);
+pub(crate) struct IndexedSnapshot {
+    files: AHashMap<RelPath, [u8; 16]>,
+    /// Whether a pass was already owed when the snapshot was taken. The scan marks its own change
+    /// owed before it decides the mode, so only the mark as it stood before the scan moved anything
+    /// says an earlier scan was interrupted.
+    owed: bool,
+}
 
 /// What a scan did to the indexed set, repo-relative.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -294,19 +301,20 @@ fn entry_digest(entry: &crate::store::FileEntry) -> [u8; 16] {
 impl IndexedSnapshot {
     /// The file map as it stands.
     pub(crate) fn capture(store: &Store) -> Self {
-        Self(
-            store
+        Self {
+            files: store
                 .index
                 .files
                 .iter()
                 .map(|(rel, entry)| (rel.clone(), entry_digest(entry)))
                 .collect(),
-        )
+            owed: store.index_db.as_ref().is_some_and(|db| db.resolve_dirty()),
+        }
     }
 
     /// Number of files indexed when the snapshot was taken.
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.files.len()
     }
 
     /// How the file map now differs from the snapshot. Sorted.
@@ -315,11 +323,11 @@ impl IndexedSnapshot {
             .index
             .files
             .iter()
-            .filter(|(rel, entry)| self.0.get(*rel) != Some(&entry_digest(entry)))
+            .filter(|(rel, entry)| self.files.get(*rel) != Some(&entry_digest(entry)))
             .map(|(rel, _)| rel.to_str_lossy().into_owned())
             .collect();
         let mut removed: Vec<String> = self
-            .0
+            .files
             .keys()
             .filter(|rel| !store.index.files.contains_key(*rel))
             .map(|rel| rel.to_str_lossy().into_owned())
@@ -438,6 +446,9 @@ pub(crate) struct ModeInputs<'a> {
     pub inputs: &'a dyn Fn() -> InputsVerdict,
     pub indexed_before: usize,
     pub delta: &'a IndexDelta,
+    /// `[scan] incremental_resolve_max`: the most moved files the scoped pass takes; `0` keeps the
+    /// proportional [`INCREMENTAL_MAX_CHANGED_PERCENT`] bound.
+    pub max_moved: usize,
 }
 
 /// The cheapest pass that is exactly as good as the wholesale one, with the reason when it is that.
@@ -480,10 +491,20 @@ pub(crate) fn decide(inputs: &ModeInputs<'_>) -> ResolveMode {
     if moved == 0 {
         return ResolveMode::Skipped;
     }
-    if moved * 100 > inputs.indexed_before * INCREMENTAL_MAX_CHANGED_PERCENT {
+    if exceeds_bound(moved, inputs.indexed_before, inputs.max_moved) {
         return wholesale(Why::TooManyChanges);
     }
     ResolveMode::Incremental
+}
+
+/// Whether `moved` files is more than the scoped pass takes: `max_moved` when the config sets one,
+/// else [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the `indexed_before` files.
+fn exceeds_bound(moved: usize, indexed_before: usize, max_moved: usize) -> bool {
+    if max_moved > 0 {
+        moved > max_moved
+    } else {
+        moved * 100 > indexed_before * INCREMENTAL_MAX_CHANGED_PERCENT
+    }
 }
 
 /// The recorded record, when it is whole: the state and the inputs it vouches for.
@@ -507,7 +528,7 @@ fn indexed_paths(store: &Store) -> AHashSet<String> {
 
 /// Run the resolve phase of a working-tree scan in the mode [`decide`] picks, and record the state
 /// it leaves when it completed. `before` is the file map as the scan found it and `named` the
-/// [`named_configs`] of its candidate walk. Returns whether the pass completed, and the mode.
+/// [`named_configs`] of its candidate walk; `max_moved` is `[scan] incremental_resolve_max`. Returns whether the pass completed, and the mode.
 pub(crate) fn resolve_for_scan(
     root: &Path,
     store: &Store,
@@ -515,6 +536,7 @@ pub(crate) fn resolve_for_scan(
     footprint: MaxFootprint,
     before: &IndexedSnapshot,
     named: NamedConfigs,
+    max_moved: usize,
 ) -> (bool, ResolveMode) {
     let Some(index_db) = store.index_db.as_ref() else {
         return (true, ResolveMode::Skipped);
@@ -529,12 +551,13 @@ pub(crate) fn resolve_for_scan(
     let probes_complete = true;
     let mode = decide(&ModeInputs {
         probes_complete,
-        dirty: index_db.resolve_dirty(),
+        dirty: before.owed,
         stored: stored.as_deref(),
         current: &current,
         inputs: &|| verdict(root, recorded.as_ref().map(|(_, inputs)| inputs), &named),
         indexed_before: before.len(),
         delta: &delta,
+        max_moved,
     });
     match mode {
         ResolveMode::Wholesale(reason) => {

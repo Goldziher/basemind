@@ -418,6 +418,36 @@ jobs:
       - name: Scan, outline and query a repository through the engine crate alone
         run: cargo test --manifest-path crates/engine-embed/Cargo.toml
 
+  # ~keep `basemind-engine-tower` adapts `tower` services to the engine's traits. It is a workspace of its
+  # ~keep own, so the engine crate gains no `tower` or `tokio` dependency from it; this job builds and tests
+  # ~keep it and proves the engine's tree still holds neither.
+  engine-tower:
+    name: engine tower
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - name: Install protoc
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/basemind-engine-tower
+          key: engine-tower
+          cache-on-failure: true
+      - name: The engine's dependency tree names no tower
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Proof the filter sees what it is meant to: the adapter crate's own tree names tower.
+          (cd crates/basemind-engine-tower && cargo tree --prefix none | grep -Eq '^tower v')
+          if cargo tree -p basemind-engine --prefix none | grep -E '^tower v'; then
+            echo "::error::basemind-engine depends on tower"
+            exit 1
+          fi
+      - name: Test the adapters
+        run: cargo test --manifest-path crates/basemind-engine-tower/Cargo.toml
+
   # ~keep The release renders THIRD_PARTY_LICENSES from Cargo.lock; rendering it here fails a change
   # ~keep that adds a licence about.toml does not accept before a release does. The native-notice
   # ~keep check fails a lock bump of a crate whose hand-written ATTRIBUTIONS.md entry needs re-checking.
@@ -702,6 +732,8 @@ jobs:
           cache-directories: ~/.cache/ort.pyke.io
 
       - name: run harden.sh
+        env:
+          BASEMIND_HARDEN_VERBS: "1"
         run: ./scripts/harden.sh
 
       # ~keep A root of its own: harden.sh truncates its root's results, and the bound is judged on a fresh cache.
@@ -720,6 +752,7 @@ jobs:
           name: harden-results
           path: |
             /tmp/basemind-harden/results.ndjson
+            /tmp/basemind-harden/verbs.ndjson
             /tmp/basemind-harden-worktrees/worktrees.md
             /tmp/basemind-harden-worktrees/worktrees.ndjson
 

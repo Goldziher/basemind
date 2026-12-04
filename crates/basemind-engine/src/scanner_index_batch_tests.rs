@@ -26,6 +26,7 @@ fn bulky_l1(symbols: usize) -> FileMapL1 {
                 start_col: 0,
                 signature: Some("x".repeat(256)),
                 decorators: Vec::new(),
+                scope: Default::default(),
             })
             .collect(),
         imports: Vec::new(),

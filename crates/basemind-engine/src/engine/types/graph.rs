@@ -15,9 +15,17 @@ pub struct ImpactParams {
     /// A repository-relative file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<RelPath>,
-    /// A symbol name: every file defining it is a target.
+    /// A symbol name: every file defining it is a target, unless `symbol_path` pins one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// With `symbol`: only the definition in this file is the target, and only the callers bound
+    /// to it are followed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_path: Option<RelPath>,
+    /// With `symbol_path`: the 1-based line the definition starts on, to tell apart definitions of
+    /// one name in one file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_line: Option<u32>,
     /// A change: a revision's merge base with `HEAD` against the working tree (`""` for `HEAD`),
     /// `A..B` or `A...B`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,6 +39,14 @@ pub struct ImpactParams {
     /// Also follow Rust `mod x;` declarations.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_module_decls: bool,
+    /// Symbol target: also follow callers graded `name_unique` (matched by name alone, the only
+    /// definition of the name) when walking callers beyond the first level.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follow_name_unique: bool,
+    /// With `diff` as `A..B` or `A...B`: also list the symbols the change touches (added, removed,
+    /// signature changed, body changed, format only), read from the two revisions' git objects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub symbols: bool,
 }
 
 /// One file the change can break.
@@ -56,6 +72,16 @@ pub struct ImpactDefinition {
     pub line: u32,
 }
 
+/// The callable definition holding a call site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImpactHolder {
+    pub path: RelPath,
+    pub name: String,
+    /// 1-based line the definition starts on: tells apart two holders of one name in one file.
+    pub line: u32,
+    pub kind: &'static str,
+}
+
 /// One call site of a symbol target, or of a definition holding such a site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ImpactCaller {
@@ -67,6 +93,9 @@ pub struct ImpactCaller {
     /// The callable definition holding the site; absent for a site outside any (module level).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
+    /// The same holder with its file, first line and kind; absent as `symbol` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holder: Option<ImpactHolder>,
     /// The definition the site calls: the target at depth 1, else the `symbol` one hop nearer.
     pub calls: String,
     /// How the site was established: `same_file` or `imported` (bound to `calls` by the resolution
@@ -148,6 +177,9 @@ pub struct ImpactResponse {
     /// The definitions of a symbol target.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub definitions: Vec<ImpactDefinition>,
+    /// A symbol name has more definitions than the walk reads: the targets are the first ones.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub targets_truncated: bool,
     /// Files the change touches, indexed or not: `0` means nothing changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
@@ -191,6 +223,9 @@ pub struct ImpactResponse {
     /// What to change, first to last: the targets, then the impacted files nearest first, production
     /// before configuration before tests before external code within a depth.
     pub order: Vec<ImpactStep>,
+    /// `--symbols`: the symbols the change touches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<crate::engine::types::change_impact::ChangeImpact>,
     pub coverage: GraphCoverage,
     /// What the graph cannot see that bears on this answer.
     #[serde(skip_serializing_if = "Vec::is_empty")]

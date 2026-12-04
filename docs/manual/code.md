@@ -34,7 +34,19 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `find_files` lists a file under (`rust`, `python`). `code_search` applies both to the 1,000 best
   candidates of each lane.
 - `code_outline` lists a code file's symbols (kind, name, signature, `line` / `end_line`) and its
-  imports. A Markdown, config or data file is a document, not code: the call says so and points at
+  imports. Each symbol also carries a `qualified_name` (`Parser::parse` in Rust, `Parser.parse`
+  elsewhere), a `span` and a `symbol_id`. `span` is `{start_line, start_col, end_line, end_col}` over
+  the whole definition from its first decorator or attribute (`line` still names the definition
+  itself); lines and columns are 1-based, columns count UTF-8 bytes and `end_col` is the column just
+  past the last byte. `symbol_id` is 32 hex characters that stay the same across scans and revisions
+  while the symbol's container chain, name, kind and parameter types do not change: renaming a
+  parameter keeps it, changing a parameter's type (a typed language) or the parameter count (Python,
+  JavaScript) changes it, and same-keyed symbols of one file are told apart by their order.
+  A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
+  separate symbols. Definitions nested inside function bodies are still left out of the outline. The index also records
+  `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
+  counted from syntax-tree node kinds by one table shared by all languages; it is not yet part of any answer. A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
+  function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
@@ -60,6 +72,12 @@ symbol or span you need. Paths are repository-relative with forward slashes.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
   lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
   `code-search` feature; without it the call is an error naming the feature.
+- `[code_search.signal_rerank] enabled = true` (off by default) reorders the fused hits by pure
+  path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
+  generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
+  Nothing is dropped, and it runs after the cross-encoder when that is on. `debug = true` adds a
+  `signals` object to each hit with what each signal contributed. Call-graph signals are not part
+  of it.
 - `code_refs` matches the whole identifier: `bar` finds `Foo::bar()` and `bar()`, not `bar_baz()`.
   `match: "substring"` widens it. Each call site carries a `resolution` grade; see
   `basemind manual resolution`.
@@ -82,9 +100,14 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   against the working tree (`""` means `HEAD`: the uncommitted changes; `main` is the branch's own
   changes since it left `main`), `A..B` diffed tree to tree, or `A...B`, what `B` changed since its
   merge base with `A` (`main...HEAD+importers`). Append `+importers` to add the files importing
-  them. `code_search` ranks eight times as deep under a scope and keeps only the hits in it.
+  them. `code_search` ranks within the scope's files, so the best match in a change is found however
+  many better matches the rest of the repository holds; a scope too large for the vector lane to
+  name (more files than the live-content pre-filter holds) ranks eight times as deep and keeps
+  only the hits in it.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
-  revision an error.
+  revision an error. A changed file in a language no import resolver reads has importers that are
+  unknown, not none: `+importers` adds none for it and the response lists the language under
+  `scope_importers_unknown`.
 
 ## Failures name their fix
 
@@ -104,15 +127,28 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   also lists the files the target imports (`dependencies`). For a symbol it adds `callers`, the
   call sites that reach it, followed up to `--depth` hops, and `calls`, what its body calls. Every
   caller says how it was established: `same_file` or `imported` (`proven`, bound to the definition
-  by the resolution facts), `name_only` (a callee named alike) or `path_match` (a call by a literal
-  route path), the last two listed but never followed and never proven. Call sites that bind to
+  by the resolution facts), `name_only` (a callee named alike), `name_unique` (named alike, and the only
+  definition of the name) or `path_match` (a call by a literal route path), the last three listed
+  and never proven; only `name_unique` is followed, and only with `--follow-name-unique`. Call sites that bind to
   another definition are not callers and are left out.
+  `--symbol-path <file>` (with `--symbol-line <n>` for two definitions of one name in a file) pins
+  a symbol target to that one definition, so only its callers are listed; a plain name targets every
+  definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
+  row's `holder` gives the file, name, first line and kind of the definition holding the site.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the
   targets, then the impacted files nearest first, prod before config before tests before external
   code. `--fail-above <n>` exits 1 for CI when `impacted_files` exceeds `n`; a report from an index
   that is not ready exits 1 instead of passing.
+  `--diff A..B --symbols` (or `A...B`) adds `changes`: the symbols the two revisions differ in,
+  read from the revisions' git objects, so the answer is the same whatever the working tree holds.
+  Each symbol is `added`, `removed`, `signature_changed`, `body_changed` or `format_only` (only
+  comments and whitespace differ), with its line span on each side and the diff hunks that overlap
+  it; `base` and `head` name the commits. Changed files in a language with no outline are listed
+  by extension in `unresolved_languages`. A renamed symbol is one removed and one added, and a
+  file moved to another path lists its symbols as removed and added; dependents of the changed
+  symbols are not part of `changes` yet. A diff against the working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
   `basemind code cycles --check <from> <to>` says whether `from` importing `to` would close a cycle.
@@ -135,6 +171,45 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   cut, and a briefing that still does not fit is refused with the smallest budget that does. Every
   cut section is listed in `truncated_sections` with the call that continues it. `--sections` picks
   sections and `--no-code` leaves the body out.
+- `basemind code safe-delete <symbol>` checks what deleting every indexed definition of a symbol
+  breaks, from the direct call sites `code impact` grades. Call sites bound by the resolution facts
+  (`same_file`, `imported`) are sorted into production and configuration code (`callers`), tests
+  (`test_callers`) and vendored or external code (`other_root_callers`); a site that only shares the
+  name is listed under `unverified` and is not breakage. The `verdict` is `unsafe` when any proven
+  site exists, `safe` when none does, and `unverified` whenever it cannot be trusted: name-only
+  sites, a call-site list cut at its limit, an index that is stale, building or empty, or a resolve
+  pass that has not covered the index. Nothing is written.
+- `basemind code rename-plan <symbol> <new-name>` lists the edits a rename needs: every definition
+  and every proven call site, by path and line. Name-only sites are `unverified` and left out of the
+  edits, `collisions` lists definitions of the new name in a file the rename touches, and `complete`
+  is true only when nothing is unverified, cut short or pending. The plan is never applied.
+- `basemind code context "<task>"` returns the working set for a task in one call, packed under a
+  token budget (`--token-budget`, default 6000). A hybrid search picks up to 10 seeds
+  (`--path` narrows it to a path prefix); the top three seeds are expanded one hop to the
+  definitions holding their call sites, graded by how the site resolved (a site that binds
+  elsewhere or to nothing indexed is left out), and to the definitions their bodies call that the
+  resolution facts bind. Fidelity is graded by rank: the top three seeds carry their source (200
+  lines at most, and only while it costs at most half of what is left of the budget), the next five
+  seeds and the callers their declaration line, everything else a pointer. When the budget runs
+  out an item gets the next lower fidelity, and an item that fits at none, with every item after
+  it, is left out: the answer sets `budgeted`, `truncated`, `truncated_reason: token_budget` and
+  `omitted`. `--estimate` reports the size and the fidelity each item would get without reading
+  any source. The answer's `etag` hashes its items; pass it as `--if-none-match` and an unchanged
+  pack comes back as `unchanged` with no items. While the index is not settled the answer carries
+  the lifecycle `notice` and no `etag`. CLI only, and it needs a build with the `code-search`
+  feature. A symbol seed and a recall score under `admin eval` are not part of this first command.
+- `basemind code path <from> <to>` finds how one definition reaches another. Both are a symbol name
+  (`name`, `Type::name`) or `path:line`. It searches the call graph from both ends, one hop at a
+  time, following only edges the index proves (`same_file` or `imported`), and lists up to
+  `--routes` (default 3, at most 10) shortest routes of at most `--max-depth` calls (default 6, at
+  most 12); each step carries the grade of the call into it. When no route exists, `unreachable`
+  says why: `boundary` lists the calls the search did not follow, those that link the two sides
+  first (a `name_only` binding, a `dynamic_dispatch` call on a receiver the resolver did not bind,
+  or an `external` symbol outside the index); `closed` means every reached definition's calls were
+  followed and none leads across; `search_bound` means the search stopped first. `truncated_reason`
+  is `depth`, `scan_cap` (300 definitions read) or `limit` (a definition has more call sites than
+  were read), and then a missing route is not proven. A language without resolution facts has no
+  proven edges, so its routes come back as boundaries.
 - `basemind code deadcode` reports files no entry point reaches through the import graph,
   definitions whose name nothing else in the indexed code spells, and imports that resolve to
   nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus a coverage
@@ -148,6 +223,11 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   publishes is at most `medium`, a public Python name in a module without `__all__` at most `low`,
   and a Rust `pub` item of a binary crate is judged like any other. A name spelled only in comments
   is `medium`, only in strings `low`; dispatch, decorators and attributes lower a tier and say why.
+  A finding is a lower bound on use, never proof of none: definitions are judged by name over the
+  indexed code, so a name another identifier spells counts as used. Definitions are judged for Rust,
+  Go, Python, JavaScript, TypeScript, TSX and Java only, and decorators are read for Python only;
+  `symbols_not_judged` lists the indexed languages whose definitions are not judged, and `coverage`
+  gives each language's analysed kinds and what the analysis cannot see.
   `--path` narrows to a file or directory, `--kind files|symbols|imports` to one kind, `--tier` sets
   the lowest confidence listed, and `--limit` caps each list (default 100). `--fail-on-dead-code`
   exits 1 for CI when a `high` finding is reported, or one at `--tier` when given: `low` means
@@ -155,6 +235,33 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   requested kind in full (the index is not ready, the resolve pass is unfinished, no import resolver
   in this build, unreadable files) lists why under `incomplete`, and the gate exits 1 on it instead
   of passing.
+- `basemind code tests <target>` lists the test files that reach a file (`path` or `path:line`), a
+  symbol (`--symbol`, or a name that is no file) or a change (`--diff`, `--changed`), through the
+  import graph and the call sites `code impact` walks, five levels unless `--depth` says less. A test is a file
+  whose path or name marks one (a `tests` directory, `test_x`, `x_test`, `x.spec`). Each carries its
+  route (`import` or `call`), the grade of the weakest edge on it (`imported`, `same_file`,
+  `path_match` or `name_only`; only the first two are proven), its framework and a command that runs
+  it, and `run` lists the distinct commands. Frameworks are cargo, pytest, go, rspec and, for
+  JavaScript and TypeScript, vitest or jest as the root `package.json` names them.
+- `basemind code untested` lists the symbols of production files that no test file reaches through
+  the import graph, the most imported first. `fan_in` is the number of files importing the symbol's
+  file; reach is judged per file, so a symbol in a file a test imports counts as reached, and unit
+  tests inside a source file are not told apart. `--path` scopes the report and `--limit` bounds the
+  list (default 100, at most 10000); `tested_files`, `untested_files` and `untested_symbols` cover all.
+- `basemind code contracts` links the gRPC services of the indexed `.proto` files to the generated-stub
+  clients that call them, by canonical contract id: `grpc::pkg.Svc/Method` (`grpc::Svc/Method` for a
+  file with no `package`). A client is a Go `New<Svc>Client`, a Python `<Svc>Stub` or a TypeScript or
+  JavaScript `new <Svc>Client` in a file that then calls the method by its name (a JavaScript stub's
+  lower-cased first letter included); generated code (`*.pb.go`, `*_pb2_grpc.py`, `*_pb.ts`, ...) is
+  not a client. The call and the stub are paired by file, not by receiver, since the index holds no
+  receiver types: a method of another receiver with the same name in such a file is linked too. Java
+  and Rust stubs and message topics are not read, and neither are contracts across `extra_roots` or
+  other workspaces. The report lists the links with the evidence path and line of both sides,
+  `rpc`s no call reaches (with the files that build a stub of their service), stub clients whose
+  service no indexed `.proto` file declares (only in a file importing a `grpc` module), and calls
+  that match the methods of more than one contract, listed with every candidate and never resolved
+  to one. `--check` leaves the links out and exits 1 when anything else is listed; `--path` scopes the
+  findings to a file or directory and `--limit` caps each list (default 100).
 - `basemind code migration check [name]` counts the remaining uses of the old forms each rule of
   `.basemind/migrations/<name>.toml` names (a `call`, `import`, `identifier` or `text` pattern),
   per rule and file, with the share migrated and the progress across runs; the history is kept in

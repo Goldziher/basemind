@@ -165,5 +165,172 @@ class PhaseTests(unittest.TestCase):
         self.assertEqual(repo["phase.extract.millis"], 6100)
 
 
+RESOURCE_BASELINES = {
+    "threshold_pct": 20,
+    "min_abs_ms": 500,
+    "min_abs_mb": 256,
+    "machines": {
+        "box": {
+            "features": "full",
+            "repos": {"big": {"peak_rss_mb": 4000, "scan_sys_ms": 20000, "rescan_user_ms": 3000}},
+        },
+    },
+}
+
+
+class ResourceTests(unittest.TestCase):
+    """Peak RSS and CPU seconds are read from a record, converted, and judged in their own unit."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.baselines = Path(self.dir.name) / "baselines.json"
+        self.baselines.write_text(json.dumps(RESOURCE_BASELINES))
+        self.results = Path(self.dir.name) / "results.ndjson"
+
+    def record(self, rss_mb: int, sys_secs: float) -> dict[str, object]:
+        return {
+            "repo_name": "big",
+            "scan_elapsed_ms": 10000,
+            "peak_rss_bytes": rss_mb * 1024 * 1024,
+            "scan_cpu": {"user": 30.0, "sys": sys_secs},
+            "rescan_cpu": {"user": 2.5, "sys": 0.25},
+        }
+
+    def run_main(self, record: dict[str, object], machine: str = "box") -> str:
+        self.results.write_text(json.dumps(record) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.module.main(
+                [str(self.results), "--baselines", str(self.baselines), "--machine", machine, "--features", "full"]
+            )
+        return out.getvalue()
+
+    def test_measurements_convert_cpu_seconds_and_rss_bytes(self) -> None:
+        self.results.write_text(json.dumps(self.record(4096, 21.5)) + "\n")
+        self.assertEqual(
+            self.module.measurements(self.results)["big"],
+            {
+                "scan_ms": 10000,
+                "peak_rss_mb": 4096,
+                "scan_user_ms": 30000,
+                "scan_sys_ms": 21500,
+                "rescan_user_ms": 2500,
+                "rescan_sys_ms": 250,
+            },
+        )
+
+    def test_a_record_without_resources_still_reads(self) -> None:
+        self.results.write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 5, "scan_cpu": None}) + "\n")
+        self.assertEqual(self.module.measurements(self.results)["big"], {"scan_ms": 5})
+
+    def test_a_memory_rise_is_flagged_in_megabytes(self) -> None:
+        out = self.run_main(self.record(5000, 20.0))
+        self.assertIn("REGRESSION big: peak RSS 5000 MB vs baseline 4000 MB (+25%", out)
+
+    def test_a_memory_rise_under_the_floor_is_not_flagged(self) -> None:
+        baselines = json.loads(self.baselines.read_text())
+        baselines["machines"]["box"]["repos"]["big"] = {"peak_rss_mb": 500}
+        self.baselines.write_text(json.dumps(baselines))
+        self.assertNotIn("REGRESSION", self.run_main(self.record(700, 1.0)))
+
+    def test_system_cpu_is_flagged_by_name(self) -> None:
+        out = self.run_main(self.record(4000, 30.0))
+        self.assertIn("REGRESSION big: scan system CPU 30000 ms vs baseline 20000 ms (+50%", out)
+
+    def test_the_candidate_entry_carries_the_resource_keys(self) -> None:
+        out = self.run_main(self.record(4096, 21.5), machine="elsewhere")
+        repo = json.loads(out[out.index("{") :])["elsewhere"]["repos"]["big"]
+        self.assertEqual(repo["peak_rss_mb"], 4096)
+        self.assertEqual(repo["scan_sys_ms"], 21500)
+
+
+class VerbTests(unittest.TestCase):
+    """The verb pass's timings are judged per repository and golden case, and its wrong answers are named."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.baselines = Path(self.dir.name) / "baselines.json"
+        baselines = {
+            "threshold_pct": 20,
+            "min_abs_ms": 500,
+            "verbs": {"threshold_pct": 50, "min_abs_us": 2000},
+            "machines": {
+                "box": {
+                    "features": "full",
+                    "repos": {"big": {"scan_ms": 10000}},
+                    "verbs": {"basemind": {"code_symbols:exact": {"p50_us": 1000, "p95_us": 4000}}},
+                }
+            },
+        }
+        self.baselines.write_text(json.dumps(baselines))
+
+    def run_main(self, verbs: list[dict], *extra: str, machine: str = "box") -> tuple[int, str]:
+        results = Path(self.dir.name) / "results.ndjson"
+        results.write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 10000}) + "\n")
+        verb_file = Path(self.dir.name) / "verbs.ndjson"
+        verb_file.write_text(json.dumps({"repo_name": "basemind", "verbs": verbs}) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = self.module.main(
+                [
+                    str(results),
+                    "--baselines",
+                    str(self.baselines),
+                    "--machine",
+                    machine,
+                    "--features",
+                    "full",
+                    "--verbs",
+                    str(verb_file),
+                    *extra,
+                ]
+            )
+        return status, out.getvalue()
+
+    @staticmethod
+    def verb(p50: int, p95: int, status: str = "pass", calls: int = 16, notes: list[str] | None = None) -> dict:
+        return {
+            "label": "code_symbols:exact",
+            "status": status,
+            "calls": calls,
+            "p50_us": p50,
+            "p95_us": p95,
+            "notes": notes or [],
+        }
+
+    def test_a_percentile_past_the_threshold_and_the_floor_is_flagged(self) -> None:
+        status, out = self.run_main([self.verb(1000, 7000)], "--strict")
+        self.assertIn("REGRESSION basemind: code_symbols:exact p95 7000 us vs baseline 4000 us (+75%", out)
+        self.assertNotIn("p50", out)
+        self.assertEqual(status, 1)
+
+    def test_a_rise_under_the_floor_is_not_flagged(self) -> None:
+        status, out = self.run_main([self.verb(2500, 4500)], "--strict")
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_a_skipped_case_carries_no_timing(self) -> None:
+        status, out = self.run_main([self.verb(0, 0, status="skipped", calls=0)], "--strict")
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_a_wrong_answer_is_named_with_its_notes(self) -> None:
+        _, out = self.run_main([self.verb(1000, 4000, status="fail", notes=["missing a.rs:3"])])
+        self.assertIn("VERB FAILURE basemind: code_symbols:exact: missing a.rs:3", out)
+
+    def test_an_unknown_machine_prints_the_measured_cases_as_a_candidate(self) -> None:
+        _, out = self.run_main([self.verb(1200, 3000)], machine="elsewhere")
+        candidate = json.loads(out[out.rindex("{\n  \"verbs\"") :])
+        self.assertEqual(candidate["verbs"]["basemind"]["code_symbols:exact"], {"p50_us": 1200, "p95_us": 3000})
+
+    def test_the_committed_baselines_name_the_verb_thresholds(self) -> None:
+        committed = json.loads(self.module.DEFAULT_BASELINES.read_text())
+        self.assertEqual(sorted(committed["verbs"]), ["min_abs_us", "threshold_pct"])
+
+
 if __name__ == "__main__":
     unittest.main()

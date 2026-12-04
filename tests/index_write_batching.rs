@@ -33,6 +33,7 @@ fn synthetic_l1(names: &[&str]) -> FileMapL1 {
                 start_col: 0,
                 signature: Some("fn(x: u32) -> u32".to_string()),
                 decorators: Vec::new(),
+                scope: Default::default(),
             })
             .collect(),
         imports: Vec::new(),
@@ -150,6 +151,7 @@ fn staged_bytes_charges_fjalls_per_entry_overhead_not_only_the_payload() {
             start_col: 0,
             signature: None,
             decorators: Vec::new(),
+            scope: Default::default(),
         })
         .collect();
 

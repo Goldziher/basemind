@@ -7,12 +7,10 @@
 
 use std::sync::Arc;
 
-/// Scans that may hold a blocking thread at once. A burst of rescans across workspaces once took
-/// every thread of the blocking pool and queued every read behind the scans.
-const MAX_CONCURRENT_RESCANS: usize = 4;
-
-/// The slots every daemon scan takes one of.
-pub(crate) static RESCAN_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CONCURRENT_RESCANS);
+/// The slots every daemon scan takes one of: [`DEFAULT_SCAN_SLOTS`](crate::pool_config::DEFAULT_SCAN_SLOTS)
+/// of them, the number the engine's [`PoolConfig`](crate::pool_config::PoolConfig) defaults to.
+pub(crate) static RESCAN_SLOTS: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(crate::pool_config::DEFAULT_SCAN_SLOTS);
 
 /// Run `f` on a blocking thread once one of `slots` is free. The permit moves into the closure, so
 /// it is held until the work itself ends, even when the caller stops waiting for it.

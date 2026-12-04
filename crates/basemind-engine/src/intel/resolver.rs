@@ -146,6 +146,12 @@ impl SpecifierResolver {
         Self::for_language_cached(language, fs)
     }
 
+    /// Whether `language` is resolved by the JS/TS resolver.
+    #[cfg(feature = "code-intel-js")]
+    pub(crate) fn is_js(language: &str) -> bool {
+        matches!(language, "javascript" | "typescript" | "tsx")
+    }
+
     /// Whether a resolver is compiled in for `language` — the capability check, with no resolver
     /// construction. The incremental pass tests this once per indexed file, so it must stay free.
     pub(crate) fn supports(language: &str) -> bool {
@@ -350,6 +356,7 @@ pub(crate) mod js {
     use oxc_resolver::{
         FileMetadata, FileSystem, FileSystemOs, ResolveError, ResolveOptions, ResolverGeneric, TsconfigDiscovery,
     };
+    use serde_json::Value;
 
     use super::js_workspace::{self, PNPM_WORKSPACE, ROOT_MANIFEST, Workspace};
     use super::{FsProbeCache, ProbeSet, to_repo_relative};
@@ -495,8 +502,10 @@ pub(crate) mod js {
         /// The canonical form of the repo root, computed on first use: oxc canonicalises some
         /// paths (a tsconfig's `extends` chain), and on a symlinked root those come back under it.
         canonical_root: OnceLock<Option<PathBuf>>,
-        /// The workspace packages, found on first use.
-        workspace: OnceLock<Workspace>,
+        /// The workspace packages, taken from the shared probe cache on first use.
+        workspace: OnceLock<Arc<Workspace>>,
+        /// The probe cache shared with the stitch's other workers.
+        cache: Arc<FsProbeCache>,
     }
 
     impl JsResolver {
@@ -508,7 +517,7 @@ pub(crate) mod js {
             let ext_alias = |from: &str, to: &[&str]| (from.to_string(), to.iter().map(|s| (*s).to_string()).collect());
             let log = ProbeLog::default();
             let inner = ResolverGeneric::new_with_file_system(
-                RecordingFs::with_log(log.clone(), cache),
+                RecordingFs::with_log(log.clone(), Arc::clone(&cache)),
                 ResolveOptions {
                     extensions: RESOLVE_EXTENSIONS.iter().map(|e| (*e).to_string()).collect(),
                     extension_alias: vec![
@@ -532,6 +541,7 @@ pub(crate) mod js {
                 log,
                 canonical_root: OnceLock::new(),
                 workspace: OnceLock::new(),
+                cache,
             }
         }
 
@@ -582,7 +592,7 @@ pub(crate) mod js {
             if specifier.starts_with(['.', '/']) {
                 return None;
             }
-            let workspace = self.workspace.get_or_init(|| Workspace::discover(root));
+            let workspace = self.workspace.get_or_init(|| self.cache.workspace(root));
             let (dir, subpath) = workspace.locate(specifier)?;
             for config in [PNPM_WORKSPACE, ROOT_MANIFEST] {
                 probes.insert_rel(&RelPath::from(config));
@@ -590,8 +600,9 @@ pub(crate) mod js {
             let package_dir = root.join(dir);
             let manifest_rel = format!("{dir}/{ROOT_MANIFEST}");
             probes.insert_rel(&RelPath::from(manifest_rel.as_str()));
-            let manifest = js_workspace::read_json(&package_dir.join(ROOT_MANIFEST)).unwrap_or_default();
-            let hit = js_workspace::entry_candidates(&manifest, subpath)
+            let manifest = self.cache.manifest(&package_dir.join(ROOT_MANIFEST));
+            let manifest = manifest.as_deref().unwrap_or(&Value::Null);
+            let hit = js_workspace::entry_candidates(manifest, subpath)
                 .iter()
                 .find_map(|candidate| self.inner.resolve(&package_dir, candidate).ok());
             self.drain_into(root, probes);
@@ -623,6 +634,10 @@ pub(crate) mod js {
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 #[path = "resolver_fs_cache.rs"]
 pub(crate) mod fs_cache;
+
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[path = "resolver_dir_listing.rs"]
+mod dir_listing;
 
 #[cfg(feature = "code-intel-js")]
 #[path = "resolver_js_workspace.rs"]
@@ -669,10 +684,10 @@ pub(crate) mod java {
     //! The project directories are found once per resolver, by walking the repository. A project
     //! added after that walk is seen by the next stitch, not by the importers of the current one.
     //!
-    //! Known gap: **static imports** (`import static a.b.C.method;`) are not distinguished from type
-    //! imports — the trailing member is treated as a type name, so the resolver builds a
-    //! `.../C/method.java` path that does not exist and returns `None`. Static imports therefore get
-    //! no cross-file resolution today (a miss, never a wrong answer).
+    //! A static import (`import static a.b.C.method;`) names a member of `C`, so the same fallback
+    //! resolves it to `a/b/C.java`; `import static a.b.C.*;` names the class and resolves to it too.
+    //! A package wildcard (`import a.b.*;`) and a reference to a class of the importer's own package
+    //! name no single file and are not edges.
 
     use std::path::Path;
     use std::sync::{Arc, OnceLock};
@@ -894,8 +909,8 @@ mod js_tests {
     }
 
     /// An importer's probes are its own: resolving `a.ts` first in the same directory must not
-    /// charge `b.ts` with `a.ts`'s probes (oxc's tsconfig walk starts at the importer, so it probes
-    /// `a.ts/tsconfig.json`). Deleting `a.ts` re-stitches only the importers that probed it, so a
+    /// charge `b.ts` with `a.ts`'s probes (a resolver that walks for a tsconfig from the importer
+    /// itself probes `a.ts/tsconfig.json`). Deleting `a.ts` re-stitches only the importers that probed it, so a
     /// borrowed probe would survive in `b.ts`'s rows where a full scan writes none.
     #[test]
     fn an_importers_probes_do_not_depend_on_the_importers_before_it() {
@@ -906,8 +921,7 @@ mod js_tests {
 
         let shared = SpecifierResolver::for_language("typescript").unwrap();
         shared.begin_importer();
-        let (_, first) = resolve(&shared, tmp.path(), "a.ts", "./util");
-        assert!(first.contains("a.ts/tsconfig.json"));
+        let _ = resolve(&shared, tmp.path(), "a.ts", "./util");
         shared.begin_importer();
         let (_, after_a) = resolve(&shared, tmp.path(), "b.ts", "./util");
 

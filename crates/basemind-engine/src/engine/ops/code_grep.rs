@@ -98,6 +98,10 @@ impl Workspace {
             cancelled,
             out_of_time,
         )?;
+        response.scope_importers_unknown = scope
+            .as_ref()
+            .map(|scope| scope.importers_unknown().to_vec())
+            .unwrap_or_default();
         response.scope_files = scope.map(|scope| scope.len());
         Ok(response)
     }
@@ -141,6 +145,7 @@ fn workspace_grep(
                     skipped_reasons: SkippedBreakdown::default(),
                     cursor_invalidated: true,
                     scope_files: None,
+                    scope_importers_unknown: Vec::new(),
                     notice: ws.lifecycle_notice(),
                 });
             }
@@ -314,6 +319,7 @@ fn workspace_grep(
         skipped_reasons,
         cursor_invalidated: false,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         notice: if timed_out {
             Some(time_budget_notice())
         } else {

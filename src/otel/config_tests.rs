@@ -167,3 +167,44 @@ fn an_unknown_sampler_warns_and_falls_back() {
     assert_eq!(Sampler::parse("jaeger_remote", None, &mut warnings), Sampler::default());
     assert_eq!(warnings.len(), 1);
 }
+
+#[test]
+fn the_file_path_alone_selects_the_file_exporter() {
+    let settings = settings(&[("BASEMIND_OTEL_FILE", "/tmp/out.jsonl")]);
+    assert_eq!(
+        settings.traces,
+        [Sink::File(FileTarget {
+            path: PathBuf::from("/tmp/out.jsonl"),
+            max_bytes: DEFAULT_FILE_MAX_BYTES
+        })]
+    );
+    assert_eq!(settings.metrics.len(), 1);
+    assert!(settings.warnings.is_empty());
+    assert!(settings.is_active());
+}
+
+#[test]
+fn a_file_path_with_an_exporter_list_lacking_file_warns() {
+    let settings = settings(&[
+        ("BASEMIND_OTEL_FILE", "/tmp/out.jsonl"),
+        ("OTEL_TRACES_EXPORTER", "otlp"),
+    ]);
+    assert!(settings.traces.is_empty());
+    assert!(
+        settings
+            .warnings
+            .iter()
+            .any(|w| w.contains("BASEMIND_OTEL_FILE is set but OTEL_TRACES_EXPORTER does not list `file`"))
+    );
+    assert_eq!(settings.metrics.len(), 1);
+}
+
+#[test]
+fn the_none_exporter_does_not_warn_about_a_file_path() {
+    let settings = settings(&[
+        ("BASEMIND_OTEL_FILE", "/tmp/out.jsonl"),
+        ("OTEL_TRACES_EXPORTER", "none"),
+    ]);
+    assert!(settings.traces.is_empty());
+    assert!(settings.warnings.is_empty());
+}

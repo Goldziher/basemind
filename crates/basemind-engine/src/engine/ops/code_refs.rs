@@ -5,6 +5,7 @@
 
 use super::{SEARCH_LIMIT_DEFAULT, search_limit};
 use crate::engine::budget::{apply_budget, budget};
+use crate::engine::call_control::CallControl;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::files::IndexedFiles;
@@ -70,11 +71,18 @@ impl Workspace {
     /// `code_refs`: usages of a name: call sites, implementations, importers, or the definition a
     /// reference binds to; or a file's importers and the import cycles.
     pub fn code_refs(&self, p: CodeRefsParams) -> Result<CodeRefsResult, EngineError> {
-        code_refs(self, p)
+        self.code_refs_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_refs`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before any index read, and again before the lookup the relation runs.
+    pub fn code_refs_until(&self, p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
+        control.check()?;
+        code_refs(self, p, control)
     }
 }
 
-fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, EngineError> {
+fn code_refs(ws: &Workspace, p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
     let relation = Relation::parse(p.relation.as_deref())?;
     let substring = Matching::parse(p.match_mode.as_deref())? == Matching::Substring;
     let shape_error = |problem: &str| EngineError::invalid_argument(format!("`code_refs`: {problem}; {REFS_SHAPES}"));
@@ -114,6 +122,7 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, Engine
         cursor: p.cursor.clone(),
         max_tokens: budget(p.max_tokens),
     };
+    control.check()?;
     match (relation, &p.path) {
         (Relation::Cycles, path) => {
             if p.name.is_some() || p.match_mode.is_some() {
@@ -137,12 +146,17 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, Engine
     let Some(name) = p.name else {
         return Err(shape_error(&format!("relation `{}` needs `name`", relation.as_str())));
     };
+    control.check()?;
     match relation {
         Relation::Callers => {
             // Resolved before the map cache or the store lock is taken: `+importers` builds the
             // import graph under the store read lock.
             let scope = crate::engine::changed::resolve(ws, "code_refs", p.changed.as_deref())?;
             let scope_files = scope.as_ref().map(|scope| scope.len());
+            let importers_unknown = scope
+                .as_ref()
+                .map(|scope| scope.importers_unknown().to_vec())
+                .unwrap_or_default();
             let call_sites = CallSites {
                 name,
                 path: p.path,
@@ -154,7 +168,7 @@ fn code_refs(ws: &Workspace, p: CodeRefsParams) -> Result<CodeRefsResult, Engine
                 resolution,
                 scope,
             };
-            run_call_sites(ws, call_sites, scope_files)
+            run_call_sites(ws, call_sites, scope_files, importers_unknown)
         }
         Relation::Implementations => {
             if p.path.is_some() {
@@ -239,7 +253,12 @@ struct CallSites {
 }
 
 /// Relation `callers`, with the `changed` scope's size.
-fn run_call_sites(ws: &Workspace, p: CallSites, scope_files: Option<usize>) -> Result<CodeRefsResult, EngineError> {
+fn run_call_sites(
+    ws: &Workspace,
+    p: CallSites,
+    scope_files: Option<usize>,
+    importers_unknown: Vec<String>,
+) -> Result<CodeRefsResult, EngineError> {
     let mut answer = match p.path {
         Some(path) => {
             let callers = FindCallersParams {
@@ -280,8 +299,14 @@ fn run_call_sites(ws: &Workspace, p: CallSites, scope_files: Option<usize>) -> R
         }
     };
     match &mut answer {
-        CodeRefsResult::Callers(callers) => callers.scope_files = scope_files,
-        CodeRefsResult::References(references) => references.scope_files = scope_files,
+        CodeRefsResult::Callers(callers) => {
+            callers.scope_files = scope_files;
+            callers.scope_importers_unknown = importers_unknown;
+        }
+        CodeRefsResult::References(references) => {
+            references.scope_files = scope_files;
+            references.scope_importers_unknown = importers_unknown;
+        }
         _ => unreachable!("relation `callers` answers call sites"),
     }
     Ok(answer)

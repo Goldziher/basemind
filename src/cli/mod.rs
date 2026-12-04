@@ -37,6 +37,7 @@ pub mod help;
 pub mod help_code;
 pub mod help_json;
 pub mod hook;
+pub mod index;
 pub mod init;
 pub mod init_capability_prompt;
 pub mod init_gitignore;
@@ -49,6 +50,7 @@ pub mod init_write;
 pub mod interrupt;
 pub mod manual;
 pub mod memory;
+pub mod models;
 pub mod overview;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub mod registry;

@@ -626,8 +626,15 @@ async fn code_refs_says_why_no_hit_was_checked() {
             "a count that was never computed must not be reported as 0: {body}"
         );
         assert!(
-            body.get("resolution_default").is_none() && body.get("resolution_counts").is_none(),
-            "every row is `name_only`, the default a page leaves unwritten: {body}"
+            body.get("resolution_counts").is_none(),
+            "no row was resolved, so there is nothing to count: {body}"
+        );
+        assert!(
+            matches!(
+                body.get("resolution_default").and_then(serde_json::Value::as_str),
+                None | Some("name_only" | "name_unique")
+            ),
+            "the default a page leaves unwritten is a name match, never a proven grade: {body}"
         );
         assert!(
             rows(&body["hits"]).iter().all(|hit| hit.get("resolution").is_none()),
@@ -821,6 +828,16 @@ async fn index_status_reports_basemind_s_cache_directory() {
         status["branch"].is_string() && status["head_sha"].is_string(),
         "{status}"
     );
+}
+
+/// Where document extraction runs is part of the status, so an operator can see whether the workers
+/// they asked for are in force. The default is the thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn index_status_reports_the_document_isolation() {
+    let (_dir, client) = started().await;
+
+    let status = call(&client, "index_status", json!({})).await;
+    assert_eq!(status["document_isolation"], "thread", "{status}");
 }
 
 /// Markdown and other documents are files too. Needs the document tier, which is what indexes them.

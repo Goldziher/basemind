@@ -338,6 +338,9 @@ pub enum Resolution {
     Elsewhere,
     /// No resolution facts for the site: matched by name alone.
     NameOnly,
+    /// Matched by name alone, and the index holds exactly one definition of the name, so the site
+    /// can only call that one. A guess a caller may choose to follow, never a proof.
+    NameUnique,
     /// No resolution facts for the site, and the index defines no symbol of the name.
     External,
     /// An HTTP client call linked to a route by its method and normalized path (ADR-0048).
@@ -346,12 +349,13 @@ pub enum Resolution {
 
 impl Resolution {
     /// Every value, in [`Resolution`] order.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::SameFile,
         Self::Imported,
         Self::ScopeResolved,
         Self::Elsewhere,
         Self::NameOnly,
+        Self::NameUnique,
         Self::External,
         Self::PathMatch,
     ];
@@ -364,6 +368,7 @@ impl Resolution {
             Self::ScopeResolved => "scope_resolved",
             Self::Elsewhere => "elsewhere",
             Self::NameOnly => "name_only",
+            Self::NameUnique => "name_unique",
             Self::External => "external",
             Self::PathMatch => "path_match",
         }
@@ -444,6 +449,10 @@ pub struct FindReferencesResponse {
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
+    /// Languages of changed files whose importers a `+importers` scope could not add, because no
+    /// resolver reads them: their importers are unknown, not none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_importers_unknown: Vec<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -492,6 +501,10 @@ pub struct FindCallersResponse {
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
+    /// Languages of changed files whose importers a `+importers` scope could not add, because no
+    /// resolver reads them: their importers are unknown, not none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_importers_unknown: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -770,6 +783,14 @@ mod tests {
             "{error}"
         );
         assert!(ResolutionFilter::parse("").is_err(), "an empty list admits nothing");
+    }
+
+    #[test]
+    fn name_unique_is_a_resolution_the_filter_admits_apart_from_name_only() {
+        let filter = ResolutionFilter::parse("name_unique").unwrap();
+        assert!(filter.admits(Resolution::NameUnique) && !filter.admits(Resolution::NameOnly));
+        assert_eq!(Resolution::NameUnique.as_str(), "name_unique");
+        assert_eq!(Resolution::ALL.len(), 8);
     }
 
     #[test]

@@ -68,6 +68,7 @@ STORE_POLL_INTERVAL = 0.5
 # The test hooks a `test-support` build reads, each set to a value that build trips on.
 TEST_HOOKS = {
     "BASEMIND_TEST_FAULT_LANE": "resolve:abort",
+    "BASEMIND_TEST_FAULT_DOC_WORKER": "fixture.pdf",
     "BASEMIND_TEST_COMMS_STORE_OPEN_DELAY_MS": str(60 * 60 * 1000),
 }
 

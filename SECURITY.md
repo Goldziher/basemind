@@ -79,6 +79,22 @@ user did not grant.
   trying launches against a throwaway policy: the file passes the same checks, and a host whose
   project settings supply that argument is the operator's configuration to trust.
 
+## Scanning untrusted input
+
+Document extraction (PDF, Office, HTML, images with OCR) and the tree-sitter grammars parse bytes
+inside the basemind process. A parser bug that corrupts memory, or an allocation bomb, can take the
+process down, and in the daemon that is every workspace it serves. The wall-clock deadline, the size,
+page and chunk ceilings and the archive entry limits bound the damage; they do not isolate it.
+
+- `[documents] isolate = "process"` (operator setting, see
+  [Isolating document extraction](docs/manual/documents.md#isolating-document-extraction)) runs
+  document extraction in worker processes, so a crash or a hang in a document parser costs that one
+  document. It is fault isolation only: a worker has the user's privileges and no filesystem,
+  network or resource limit, and its memory is not counted in the footprint reading.
+- Code files are always parsed in the scanning process, whatever the setting.
+- For input you do not control, also disable the document and OCR tiers (`[documents] enabled =
+  false`), or run the whole scan in a container or a VM.
+
 ## Operator grants
 
 The grants and what each one lifts are the Grants table of

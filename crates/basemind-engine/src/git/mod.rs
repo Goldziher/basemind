@@ -6,6 +6,7 @@
 
 mod changes;
 mod commit;
+pub use changes::RevFileChange;
 pub use commit::TouchingSpan;
 #[cfg(test)]
 pub(crate) use commit::{FILE_LISTINGS, TOUCHING_TESTS};
@@ -13,6 +14,9 @@ mod diff;
 mod eol_config;
 mod export;
 mod git_form;
+mod provider;
+#[cfg(test)]
+mod provider_tests;
 mod remote;
 mod signature;
 mod status;
@@ -20,7 +24,8 @@ mod status_cache;
 mod tracked;
 mod worktree;
 use commit::{build_commit_info, commit_files, decode_path};
-pub use diff::FileDiff;
+pub use diff::{DIFF_SIDE_MAX_BYTES, FileDiff};
+pub use provider::{BlameOpts, GitProvider, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use tracked::TrackedFiles;
 pub use worktree::{BranchInfo, WorktreeInfo};
@@ -54,6 +59,10 @@ pub enum GitError {
     /// failed, or the line-ending or attribute configuration could not be read.
     #[error("cannot convert the working-tree file {path} to its git form: {msg}")]
     Convert { path: crate::path::RelPath, msg: String },
+    /// The operation needs a work tree and this repository is bare: there is no index, no checkout
+    /// and nothing untracked to report. An unavailable result, not a fault of the repository.
+    #[error("{operation} is unavailable for a bare repository: it has no work tree")]
+    NoWorkTree { operation: &'static str },
     #[error("git error: {0}")]
     Other(String),
 }
@@ -67,7 +76,11 @@ pub enum GitError {
 /// boundaries without `Send`/`Sync` errors.
 pub struct Repo {
     inner: gix::ThreadSafeRepository,
+    /// The work tree root; for a bare repository, the repository directory itself (see
+    /// [`Repo::has_work_tree`]), so every path derived from it stays inside the repository.
     workdir: PathBuf,
+    /// Whether `workdir` is a real work tree. False for a bare repository.
+    has_work_tree: bool,
     /// The path [`Repo::discover`] was asked about, canonicalized. Discovery **ascends**, so this is
     /// `workdir` for a checkout root and a strict descendant of it for any subdirectory. Recorded so
     /// consumers whose cost scales with the whole repository — the git-history build above all — can
@@ -273,22 +286,72 @@ impl Repo {
         if !eol.is_empty() {
             inner = discover_with(start, &eol)?;
         }
+        Ok(Self::from_discovered(inner, canonical(start)))
+    }
+
+    /// Open the bare repository at `path` (a `*.git` directory or a `--mirror` clone). Unlike
+    /// [`Repo::discover`] it does not ascend: `path` is the repository. History, blame, tree
+    /// listing and revision diffs work; operations that need a work tree answer
+    /// [`GitError::NoWorkTree`].
+    pub fn open_bare(path: &Path) -> Result<Self, GitError> {
+        let trust = gix::sec::Trust::from_path_ownership(path).unwrap_or(gix::sec::Trust::Reduced);
+        let options = bounded_open_options(&[])(gix::open::Options::default_for_level(trust), trust);
+        let inner =
+            gix::ThreadSafeRepository::open_opts(path, options).map_err(|_| GitError::NotARepo(path.to_path_buf()))?;
+        if inner.work_dir().is_some() {
+            return Err(GitError::Other(format!(
+                "{} is not a bare repository; use Repo::discover",
+                path.display()
+            )));
+        }
+        Ok(Self::from_discovered(inner, canonical(path)))
+    }
+
+    /// Wrap a repository the caller already opened, bare or not. `origin` is the work tree (or the
+    /// repository directory when bare). The repository keeps the caller's open options, so the
+    /// resource bounds of [`Repo::discover`] apply only if the caller set them.
+    pub fn from_gix(inner: gix::ThreadSafeRepository) -> Self {
+        let origin = inner
+            .work_dir()
+            .map_or_else(|| inner.git_dir().to_path_buf(), Path::to_path_buf);
+        Self::from_discovered(inner, canonical(&origin))
+    }
+
+    fn from_discovered(inner: gix::ThreadSafeRepository, origin: PathBuf) -> Self {
+        let local = inner.to_thread_local();
+        let has_work_tree = inner.work_dir().is_some();
         let workdir = inner
             .work_dir()
-            .ok_or_else(|| GitError::Other("bare repositories are not supported".to_string()))?
-            .to_path_buf();
+            .map_or_else(|| canonical(inner.git_dir()), Path::to_path_buf);
         let shallow_file = local
             .shallow_file()
             .unwrap_or_else(|_| local.common_dir().join("shallow"));
-        Ok(Self {
+        Self {
             inner,
             workdir,
-            origin: canonical(start),
+            has_work_tree,
+            origin,
             shallow_file,
             status_cache: status_cache::StatusCache::default(),
-        })
+        }
     }
 
+    /// True when this repository has a work tree; false for a bare repository, where
+    /// [`Repo::workdir`] is the repository directory and the status operations are unavailable.
+    pub fn has_work_tree(&self) -> bool {
+        self.has_work_tree
+    }
+
+    pub(crate) fn require_work_tree(&self, operation: &'static str) -> Result<(), GitError> {
+        if self.has_work_tree {
+            Ok(())
+        } else {
+            Err(GitError::NoWorkTree { operation })
+        }
+    }
+
+    /// The work tree root; for a bare repository, the repository directory
+    /// (see [`Repo::has_work_tree`]).
     pub fn workdir(&self) -> &Path {
         &self.workdir
     }
@@ -563,6 +626,7 @@ impl Repo {
     /// Porcelain-style status: bucketed by stage vs working tree, including untracked files.
     /// An untracked directory is one entry or one per file, as `status.showUntrackedFiles` says.
     pub fn status_porcelain(&self) -> Result<WorkingTreeStatus, GitError> {
+        self.require_work_tree("the working-tree status")?;
         self.cached_status(status_cache::Listing::Porcelain, None)
     }
 
@@ -570,6 +634,7 @@ impl Repo {
     /// whatever the configuration collapses: the form a status narrowed to a directory needs, since
     /// a collapsed entry for an ancestor says nothing about the paths under it.
     pub fn status_per_file(&self) -> Result<WorkingTreeStatus, GitError> {
+        self.require_work_tree("the working-tree status")?;
         self.cached_status(status_cache::Listing::PerFile, Some(gix::status::UntrackedFiles::Files))
     }
 
@@ -848,6 +913,7 @@ fn looks_like_shallow_blame_error<E: std::fmt::Display>(err: &E) -> bool {
         || msg.contains("shallow")
 }
 
+/// The tree `rev_sha` names, through any annotated tag or commit on the way.
 fn resolve_tree<'r>(local: &'r gix::Repository, rev_sha: &str) -> Result<gix::Tree<'r>, GitError> {
     let object = local
         .rev_parse_single(rev_sha)
@@ -860,15 +926,9 @@ fn resolve_tree<'r>(local: &'r gix::Repository, rev_sha: &str) -> Result<gix::Tr
             what: rev_sha.to_string(),
             msg: e.to_string(),
         })?;
-    let kind = object.kind;
-    match kind {
-        gix::object::Kind::Commit => object.try_into_commit().ok().and_then(|c| c.tree().ok()),
-        gix::object::Kind::Tree => object.try_into_tree().ok(),
-        _ => None,
-    }
-    .ok_or_else(|| GitError::Read {
+    object.peel_to_tree().map_err(|_| GitError::Read {
         what: rev_sha.to_string(),
-        msg: "not a commit or tree".to_string(),
+        msg: "not a commit, tag or tree".to_string(),
     })
 }
 

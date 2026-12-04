@@ -29,6 +29,8 @@ pub struct EngineConfig {
     pub trust: TrustPolicy,
     /// Where tree-sitter grammars may come from.
     pub grammars: GrammarPolicy,
+    /// Where the embedding and reranker models are cached.
+    pub models: ModelPolicy,
     /// How long one parse may run before it is abandoned (`BASEMIND_PARSE_TIMEOUT_MS`).
     pub parse_timeout: Duration,
     /// What the machine-wide cache sweeps keep.
@@ -46,12 +48,17 @@ pub struct EngineConfig {
     /// Let `code_grep` skip files by their trigram bloom; `false` forces the full sweep
     /// (`BASEMIND_GREP_BLOOM=0`).
     pub grep_bloom: bool,
+    /// Run the reference-resolution warm-up during a scan; `false` measures a scan without it
+    /// (`BASEMIND_RESOLVE_WARM=off`).
+    pub resolve_warm: bool,
     /// Ceilings the daemon applies to every workspace's `basemind.toml`.
     pub daemon_caps: super::daemon::DaemonCaps,
     /// How many heavy and medium MCP calls a server runs at once, and how long one waits for a slot.
     pub admission: super::daemon::AdmissionLimits,
     /// Package caches outside the repository that `[documents.dependencies]` reads from.
     pub dependency_homes: DependencyHomes,
+    /// Where document extraction runs: on a thread of this process, or in worker processes.
+    pub doc_isolation: DocIsolationPolicy,
 }
 
 impl Default for EngineConfig {
@@ -60,6 +67,7 @@ impl Default for EngineConfig {
             data_root: DataRoot::platform_default(),
             trust: TrustPolicy::default(),
             grammars: GrammarPolicy::default(),
+            models: ModelPolicy::default(),
             parse_timeout: crate::lang::DEFAULT_PARSE_TIMEOUT,
             gc: GcPolicy::default(),
             min_free_bytes: crate::disk_space::headroom_bytes(None),
@@ -67,9 +75,70 @@ impl Default for EngineConfig {
             git: GitLimits::default(),
             index_cache_bytes: None,
             grep_bloom: true,
+            resolve_warm: true,
             daemon_caps: super::daemon::DaemonCaps::default(),
             admission: super::daemon::AdmissionLimits::default(),
             dependency_homes: DependencyHomes::default(),
+            doc_isolation: DocIsolationPolicy::default(),
+        }
+    }
+}
+
+/// Where document extraction (PDF, Office, HTML, images) runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocIsolation {
+    /// On a dedicated thread of the scanning process, abandoned if it overruns its budget.
+    #[default]
+    Thread,
+    /// In a pool of worker processes: a parser that crashes or never returns costs one document, not
+    /// the scan. Faults only; the worker is not sandboxed (see the manual's "Isolating document
+    /// extraction").
+    Process,
+}
+
+impl DocIsolation {
+    /// The spelling the setting, the variable and `index_status` use.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Thread => "thread",
+            Self::Process => "process",
+        }
+    }
+
+    /// The mode `value` spells, ignoring case and surrounding whitespace.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Thread, Self::Process]
+            .into_iter()
+            .find(|mode| value.trim().eq_ignore_ascii_case(mode.as_str()))
+    }
+}
+
+/// Worker processes a scan starts at most, unless the operator sets another count.
+pub const DEFAULT_DOC_WORKERS: usize = 4;
+
+/// The operator's choice of document-extraction isolation. Only the operator makes it: a
+/// repository's own `basemind.toml` can neither pick `process` nor weaken it back to `thread`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DocIsolationPolicy {
+    /// Where extraction runs (`BASEMIND_DOCUMENTS_ISOLATE`, else `[documents] isolate` in the user
+    /// settings file).
+    pub mode: DocIsolation,
+    /// Most worker processes alive at once in `process` mode (`BASEMIND_DOCUMENT_WORKERS`, else
+    /// `[documents] workers` in the user settings file).
+    pub workers: usize,
+    /// The program that runs as a worker, invoked with `extract-worker`. `None` is this
+    /// executable; a program embedding the engine names the `basemind` binary here.
+    pub program: Option<PathBuf>,
+}
+
+impl Default for DocIsolationPolicy {
+    fn default() -> Self {
+        Self {
+            mode: DocIsolation::Thread,
+            workers: DEFAULT_DOC_WORKERS,
+            program: None,
         }
     }
 }
@@ -135,6 +204,13 @@ pub struct GcPolicy {
     pub blob_grace: Duration,
     /// An older basemind's blob namespace written this recently is kept (`BASEMIND_PRUNE_AFTER_DAYS`).
     pub superseded_hold: Duration,
+    /// Cap on one workspace's index (its views and its repository group's code index); a workspace
+    /// over it is evicted before any within its own cap. `None` sets none
+    /// (`BASEMIND_WORKSPACE_MAX_INDEX_MB`; an operator setting, never read from a repository).
+    pub workspace_max_index_bytes: Option<u64>,
+    /// Cap on one workspace's vector stores, with the same ordering effect
+    /// (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`).
+    pub workspace_max_vector_bytes: Option<u64>,
 }
 
 impl Default for GcPolicy {
@@ -144,6 +220,8 @@ impl Default for GcPolicy {
             grace: crate::store_gc_protect::cache_grace_from(None),
             blob_grace: crate::store_gc::grace_from(None),
             superseded_hold: crate::store_gc_namespaces::prune_hold_from(None),
+            workspace_max_index_bytes: None,
+            workspace_max_vector_bytes: None,
         }
     }
 }
@@ -158,6 +236,21 @@ pub struct GrammarPolicy {
     /// Base directory of the downloaded grammar cache (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`).
     /// `None` keeps it under the data home, at [`DataRoot::grammars_dir`].
     pub cache_dir: Option<PathBuf>,
+}
+
+/// Where the embedding and reranker models are cached. Process-wide, like [`GrammarPolicy`]: the
+/// model cache is shared by every engine in the process.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ModelPolicy {
+    /// Base directory of the Hugging Face model cache (`BASEMIND_MODEL_CACHE_DIR`). `None` keeps
+    /// the Hugging Face client's own location (`HF_HUB_CACHE`, `HF_HOME`, the platform cache).
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// The configured model cache directory, if any.
+pub fn model_cache_dir() -> Option<PathBuf> {
+    with(|config| config.models.cache_dir.clone())
 }
 
 /// Operator grants. A repository's own `basemind.toml` can ask for each of these but never grant

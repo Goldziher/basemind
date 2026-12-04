@@ -38,7 +38,7 @@ pub const SCAN_PHASE: &str = "scan_phase";
 pub const SCAN_LANE: &str = "scan_lane";
 /// Build of the git-history index.
 pub const GIT_HISTORY_BUILD: &str = "git_history_build";
-/// One embedding pass, from [`crate::embeddings::begin_embed_pass`] to its guard's drop.
+/// One embedding pass, from `crate::embeddings::begin_embed_pass` to its guard's drop.
 pub const EMBED_PASS: &str = "embed_pass";
 /// One garbage-collection run over the cache.
 pub const GC: &str = "gc";
@@ -58,20 +58,23 @@ pub const FIELD_OP: &str = "op";
 /// Field of [`OP`]: whole milliseconds the call waited for an admission slot, absent when it did not wait.
 pub const FIELD_WAITED_MS: &str = "waited_ms";
 
+// String fields go in with `%`: the Chrome trace layer formats a plain `&str` with `Debug`, which
+// quotes and escapes it, and the quotes would otherwise leak into the trace.
+
 /// The root span of a scan of `root` into `view`.
 pub fn scan(root: &Path, view: &str) -> Span {
     let workspace = crate::store_layout::workspace_key(root);
-    tracing::debug_span!("scan", workspace = %workspace, view = view)
+    tracing::debug_span!("scan", workspace = %workspace, view = %view)
 }
 
 /// The span of one phase of a scan pass.
 pub fn scan_phase(phase: &str) -> Span {
-    tracing::debug_span!("scan_phase", phase = phase)
+    tracing::debug_span!("scan_phase", phase = %phase)
 }
 
 /// The span of one optional lane of a scan pass.
 pub fn scan_lane(lane: &str) -> Span {
-    tracing::debug_span!("scan_lane", lane = lane)
+    tracing::debug_span!("scan_lane", lane = %lane)
 }
 
 /// The span of one git-history index build.
@@ -94,7 +97,10 @@ pub fn gc() -> Span {
 pub fn op(name: &str, root: &Path) -> Span {
     let span = op_unscoped(name);
     if !span.is_disabled() {
-        span.record(FIELD_WORKSPACE, crate::store_layout::workspace_key(root).as_str());
+        span.record(
+            FIELD_WORKSPACE,
+            tracing::field::display(crate::store_layout::workspace_key(root)),
+        );
     }
     span
 }
@@ -104,7 +110,7 @@ pub fn op(name: &str, root: &Path) -> Span {
 pub fn op_unscoped(name: &str) -> Span {
     tracing::debug_span!(
         "op",
-        op = name,
+        op = %name,
         workspace = tracing::field::Empty,
         view = tracing::field::Empty,
         waited_ms = tracing::field::Empty,
@@ -114,7 +120,7 @@ pub fn op_unscoped(name: &str) -> Span {
 /// [`op`] for an operation that writes or reads one named `view`.
 pub fn op_in_view(name: &str, root: &Path, view: &str) -> Span {
     let span = op(name, root);
-    span.record(FIELD_VIEW, view);
+    span.record(FIELD_VIEW, tracing::field::display(view));
     span
 }
 

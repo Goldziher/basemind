@@ -24,7 +24,7 @@ The launcher downloads with `curl` (else `wget`) and the pip wrapper with Python
 honour `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. The npm installer does not read the proxy
 variables yet. The Hugging Face client reads `HTTPS_PROXY` too.
 
-Models are cached under `HF_HUB_CACHE` (else `$HF_HOME/hub`, else the platform's Hugging Face
+Models are cached under `BASEMIND_MODEL_CACHE_DIR` (else `HF_HUB_CACHE`, else `$HF_HOME/hub`, else the platform's Hugging Face
 cache) and grammars under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (else the data home). Each is
 downloaded once per cache.
 
@@ -50,6 +50,27 @@ intend to use offline while online: one run does not fill every cache (`basemind
 grammars only, and each embedding, reranker and tokenizer preset downloads on its own first use). Or
 copy the caches (`~/.cache/basemind/versions/`, the grammar cache that `basemind lang list` prints,
 and the Hugging Face cache) from a machine that has them.
+
+### Prefetch the models
+
+`basemind models prefetch` downloads the models without a scan or a search, and `basemind models list`
+shows the presets a build can fetch. On a connected machine:
+
+```sh
+export BASEMIND_MODEL_CACHE_DIR=/srv/basemind/models
+export BASEMIND_TOKENIZER_CACHE_DIR=/srv/basemind/tokenizers
+basemind lang install
+basemind models list
+basemind models prefetch --embedding balanced --reranker bge-reranker-base --tokenizer
+```
+
+With no flag, `prefetch` fetches the embedding preset, reranker preset and tokenizer of a default
+configuration. Copy the two directories (and the grammar cache) to the offline machine, set the same
+variables there, and run with `BASEMIND_OFFLINE=1`.
+
+`BASEMIND_TOKENIZER_CACHE_DIR` is exported to the Hugging Face client as `HF_HUB_CACHE`, because the
+tokenizer download takes no directory of its own. A model uses `BASEMIND_MODEL_CACHE_DIR` when it is
+set; without it, a model follows `HF_HUB_CACHE` and so lands beside the tokenizer.
 
 ## Release mirror
 

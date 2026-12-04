@@ -208,18 +208,131 @@ Example:
 
 Next: `basemind code read <path> --symbol <name>` for a body the briefing left out.";
 
+/// `basemind code safe-delete`.
+pub const CODE_SAFE_DELETE: &str = "\
+When to use: before deleting a function, type or constant, to learn what the deletion breaks.
+
+Returns: a verdict (`safe`, `unsafe`, `unverified`), the definitions, and the proven call sites in
+production code, in tests and in code from other roots. A site that only shares the name is listed
+as `unverified` and is not counted as breakage. The verdict is never `safe` while the index is
+stale or still building, the resolve pass is unfinished or the call-site list was cut short.
+Only calls are checked: a read of a constant or a use of a type is not a call site, so it is not
+listed and does not make the verdict `unsafe`; the compiler reports such leftovers at build time.
+Writes nothing.
+
+Example:
+  basemind code safe-delete parse_config
+
+Next: `basemind code refs <name>` to read the call sites.";
+
+/// `basemind code rename-plan`.
+pub const CODE_RENAME_PLAN: &str = "\
+When to use: before renaming a function, type or constant, to get the edit list.
+
+Returns: the edits (every definition and every proven call site, by path and line), the sites that
+only share the name (`unverified`, to check by hand), definitions of the new name already in a file
+the rename touches (`collisions`), and `complete`, which is false while the index is stale or
+building, the list was cut short, or a call is reached through an import (the import declaration is
+not an edit; update it by hand). Only calls are listed: a read of a constant or a use of a type is
+not, and the compiler reports such leftovers at build time. The plan is never applied.
+
+Example:
+  basemind code rename-plan parse_config load_config
+
+Next: apply the edits, then `basemind code refs <old-name>` to confirm nothing is left.";
+
+/// `basemind code context`.
+pub const CODE_CONTEXT: &str = "\
+When to use: starting a task and you want the code to read in one call instead of a search, an
+outline and several reads.
+
+Returns: the best search hits for the task (seeds) with the callers of the top seeds, graded by how
+the call site resolved, and the definitions their bodies call. The top seeds carry their source,
+the next tier and the callers their declaration line, the rest a pointer; the whole pack stays
+within `--token-budget` (default 6000). `budgeted`, `truncated_reason` and `omitted` say what the
+budget cost; `notice` is set, and no `etag` given, while the index is not settled. `--estimate`
+sizes the seeds without reading source and leaves their callers and callees out;
+`--if-none-match <etag>` answers `unchanged` when the pack is the one you hold. Needs a build with the `code-search` feature.
+
+Example:
+  basemind code context \"retry a failed upload with backoff\" --token-budget 4000
+
+Next: `basemind code explain <path>:<line>` on one item of the pack.";
+
+/// `basemind code path`.
+pub const CODE_PATH: &str = "\
+When to use: you need to know how one function reaches another, or why it does not.
+
+Returns: up to `--routes` (default 3) shortest call routes, each step with the grade of the edge
+into it (`same_file` or `imported`; only proven edges are followed). When there is none, the
+unfollowed calls where the chain dies, those that would link the two sides first, each a
+`name_only` binding, `dynamic_dispatch` on an unbound receiver or an `external` symbol; a bound
+the search hit is named in `truncated_reason`.
+
+Example:
+  basemind code path main::run store::open --max-depth 8
+
+Next: `basemind code refs <name>` on a boundary call to see its call sites.";
+
 /// `basemind code deadcode`.
 pub const CODE_DEADCODE: &str = "\
 When to use: looking for files, definitions or imports nothing uses, before deleting them.
 
 Returns: files no entry point reaches, symbols nothing else names and imports that resolve to
 nothing, each with a confidence tier (`high`, `medium`, `low`) and its reason, plus coverage per
-language. `--fail-on-dead-code` exits 1 for CI.
+language. A finding is a lower bound on use: definitions are judged by name, for Rust, Go, Python,
+JavaScript, TypeScript, TSX and Java only, and `symbols_not_judged` lists the indexed languages
+left out. `--fail-on-dead-code` exits 1 for CI.
 
 Example:
   basemind code deadcode --tier high
 
 Next: `basemind code refs <name>` to confirm a finding before deleting it.";
+
+/// `basemind code tests`.
+pub const CODE_TESTS: &str = "\
+When to use: you changed a file or symbol and need the tests to run, or want to know which tests
+cover it.
+
+Returns: the test files that reach the target through imports and call sites, nearest first. Each
+carries its route (`import` or `call`), the grade of the weakest edge on it (`imported`,
+`same_file`, `path_match`, `name_only`; only the first two are proven), its framework and a
+command that runs it; `run` lists the distinct commands. The walk goes five levels unless
+`--depth` says less. `--changed` and `--diff` take the files a change touches.
+
+Example:
+  basemind code tests src/store.rs
+
+Next: `basemind code untested` for the symbols no test reaches.";
+
+/// `basemind code untested`.
+pub const CODE_UNTESTED: &str = "\
+When to use: finding where tests are missing, or what to cover first.
+
+Returns: the symbols of production files no test file reaches through the import graph, the most
+imported first (`fan_in` is the number of files importing the symbol's file), with counts of tested
+and untested files. Reach is per file, not per symbol.
+
+Example:
+  basemind code untested --path src/engine --limit 20
+
+Next: `basemind code tests <path>` on a file to see what already reaches it.";
+
+/// `basemind code contracts`.
+pub const CODE_CONTRACTS: &str = "\
+When to use: finding which client calls reach a gRPC service, which `rpc` has no caller, and which
+generated-stub client has no service in the repository.
+
+Returns: each `rpc` of the indexed `.proto` files as `grpc::pkg.Svc/Method` with the client calls
+that reach it, the `rpc`s no call reaches (with the files that build a stub of the service), the
+stub clients whose service no `.proto` file declares, and calls that match more than one contract
+(listed with every candidate, none picked). `--check` leaves the matched links out and exits 1 when
+anything else is listed, for CI.
+
+Example:
+  basemind code contracts --check
+
+Next: `basemind code read <path> --line <n>` on the evidence of a finding.";
 
 /// `basemind code migration check`.
 pub const CODE_MIGRATION_CHECK: &str = "\
@@ -386,6 +499,39 @@ Example:
   basemind git hotspots --since 30d
 
 Next: `basemind code explain <path>` on a hotspot.";
+
+/// `basemind git symbol-diff`.
+pub const GIT_SYMBOL_DIFF: &str = "\
+When to use: you want to know which functions and types a branch or a range of commits added,
+removed, renamed or changed, not which lines.
+
+Returns: per changed symbol, how it changed (`added`, `removed`, `renamed`, `signature_changed`,
+`body_changed`, `format_only`), its kind, and its line span on each side. Files git pairs with a
+rename pair their symbols across it. Read from the blobs at the two revisions, so the working tree
+does not matter.
+
+Example:
+  basemind git symbol-diff main --to HEAD --path src/
+
+Next: `basemind code read <path> --symbol <name>` on a changed symbol.";
+
+/// `basemind git cochange`.
+pub const GIT_COCHANGE: &str = "\
+When to use: you want the files that usually change together with one file, such as a schema and
+its migration or a handler and its fixture.
+
+Returns: per file, `support` (commits touching both), `confidence` (support over the commits touching
+<path>), `lift` (above 1: together more often than chance) and `last_seen`, within the `--since`
+window (default `90d`). Commits touching more than `--max-files` files (default 50) are skipped;
+`generated` and `vendored` files are left out unless named with `--include-role`.
+
+This is co-change, not dependency: two files can change together with no import between them, and
+an import need not change together. Use `basemind code impact` for the import graph.
+
+Example:
+  basemind git cochange src/schema.sql --since 1y --min-support 3
+
+Next: `basemind git touching <path>` for the file's commit history.";
 
 /// `basemind git by-path`.
 pub const GIT_BY_PATH: &str = "\

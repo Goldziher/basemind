@@ -69,7 +69,7 @@ engine crate.
 src/
 ├── lib.rs                  — public re-exports
 ├── main.rs                 — CLI entry (scan, serve, watch, code, lang, …)
-├── version.rs              — RELEASE_MINOR — single source of truth for schema versions
+├── version.rs              — BLOB_FORMAT / INDEX_FORMAT / GIT_CACHE_FORMAT / GIT_HISTORY_FORMAT; RELEASE_MINOR
 ├── scanner.rs              — orchestrates the scan pipeline: extraction → Fjall index →
 │                             code-map persist barrier → optional enrichment lanes
 ├── scanner_file.rs         — per-file pipeline (read/classify/extract) + the rayon pool; routes
@@ -88,7 +88,7 @@ src/
 ├── scanner_index_batch.rs  — per-worker index write batch: commits on files OR staged bytes
 │                             OR the process-wide staging ceiling
 ├── scanner_drive.rs        — ScanObserver: per-file results are streamed, never accumulated
-├── chunk_drive.rs          — bounded process/absorb driver for whole-corpus passes
+├── chunk_drive.rs          — bounded process/absorb driver for whole-corpus passes; the scan's chunks overlap
 ├── scan_evidence.rs        — scan-inflight.json breadcrumb + rss/ceiling log line: what a
 │                             SIGKILLed scan leaves behind (see "Evidence" below)
 ├── backpressure.rs         — FootprintGate: best-effort memory admission control;
@@ -107,8 +107,11 @@ src/
 ├── embeddings.rs           — shared ONNX embedding engine (feature intelligence)
 ├── store.rs                — content-addressed msgpack blob store; Store facade; holds IndexDb
 ├── store_blob.rs           — blob (de)framing + atomic write
+├── store_blob_backend.rs   — `BlobStore` trait (`BlobTier`, `BlobEntry`), `FsBlobStore`, in-memory store under `test-support`
 ├── store_layout.rs         — cache root / workspace-dir mapping; workspace.json marker
+├── workspace_id.rs         — `WorkspaceId` / `GroupId`: path-derived defaults or validated caller-supplied ids
 ├── store_lock.rs           — workspace-cache `.lock` flock + holder metadata + writer probe
+├── store_lock_backend.rs   — `WorkspaceLock` trait and the default `FlockLock`
 ├── store_gc.rs             — tier-aware, cross-workspace reference-counted blob sweep (`cache gc`)
 ├── store_gc_live.rs        — liveness split by tier (code lane vs document lane) + the machine-wide
 │                             `cache/gc.lock` that serialises sweeps
@@ -146,6 +149,7 @@ src/
 │   ├── model.rs            — FileResolvedRefs / ResolvedEdge / ImportEdge / ExportEdge
 │   ├── resolve.rs          — per-file dispatch: oxc → stack-graphs → locals fallback
 │   ├── resolve_pass.rs     — post-scan pass: caching, index staging, cross-file trigger
+│   ├── resolve_stream.rs   — resolves re-extracted files beside the extract phase, warming the per-file cache
 │   ├── resolver.rs         — per-language SpecifierResolver (JS/TS, Python, Java)
 │   ├── resolver_python_ty.rs — Python imports via ty's module resolver
 │   │                         (feature code-intel-python)
@@ -386,6 +390,14 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   content hash, language, `precise_resolution` switch, JS/TS dialect and resolver version all match
   (`intel::resolve_cache`), so an unchanged file skips re-analysis on the next scan, including a
   file that yields no facts (an empty blob). An unreadable blob is recomputed, never an error.
+  A working-tree scan fills this cache ahead of the pass: `intel::resolve_stream` resolves each
+  re-extracted file on a few extra threads while extraction is still running (the bytes are
+  re-hashed first, so only the extracted content is cached), and the pass, whose decision and
+  staging are unchanged, then finds those files cached.
+  The warm-up is bounded in source bytes (`intel::resolve_stream_budget::WarmLimits`): the queue,
+  the largest file it resolves (a bigger one is left to the pass) and the source resolving at once.
+  The drive that feeds it queues its file-map changes and applies them each time the queue reaches
+  `MAX_QUEUED_OP_BYTES`, after the chunks in flight have finished (`chunk_drive::drive_epoch`).
 - **Cross-file resolution** links an importer's local binding to the definition it actually
   refers to in another file. `intel::xfile::stitch_cross_file_edges` runs once per scan: for
   each importer, it resolves the module specifier via a per-language
@@ -598,22 +610,22 @@ the sizing and measurements.
 
 ## Schema versioning
 
-Two on-disk schemas track `RELEASE_MINOR` from `src/version.rs`, plus a finer-grained extractor epoch:
+Each persisted format has its own constant in `src/version.rs` (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format and not by a release, plus a finer-grained extractor epoch:
 
-- `INDEX_SCHEMA_VER` in `src/index/mod.rs` — Fjall partition / key encoding: `RELEASE_MINOR` plus
-  `INDEX_PARTITION_REVISION`, bumped when the keyspace layout changes between releases. A wholly new
+- `INDEX_SCHEMA_VER` in `src/index/mod.rs` — Fjall partition / key encoding (`INDEX_FORMAT`),
+  bumped when the keyspace layout changes. A wholly new
   keyspace whose absence reads as "nothing known" (such as `grep_bloom`) needs no bump. The probe
   keyspaces are the variant that is not harmless empty, so they carry a `meta` stamp
   (`import_probe_ver`) instead: absent means "run the wholesale resolve pass once", with no wipe.
-- `SCHEMA_VER` in `src/extract/mod.rs` — msgpack blob format
+- `SCHEMA_VER` in `src/extract/mod.rs` — msgpack blob format (`BLOB_FORMAT`)
 - `EXTRACT_EPOCH` in `src/extract/mod.rs` — extraction *output* revision; see below.
 
 Bump cadence:
 
-- Minor release (`0.1.x` → `0.2.0`) bumps `RELEASE_MINOR` → each view's index and blobs reset
-  on next scan.
-- Patch release (`0.1.0` → `0.1.1`) MUST be cache-compatible — never bump `RELEASE_MINOR` from
-  a patch commit. A patch that changes what an unchanged file's blob should contain (not its
+- A format constant moves in the change that alters the format: only that store resets on next
+  scan. A minor release that moves none rebuilds nothing; `RELEASE_MINOR` is an input to no format.
+- Patch release (`0.1.0` → `0.1.1`) MUST be cache-compatible — never bump a format constant
+  from a patch commit. A patch that changes what an unchanged file's blob should contain (not its
   serialized shape) bumps `EXTRACT_EPOCH` instead: every `FileEntry` and L1 blob records the epoch it
   was produced under, and the next scan re-extracts only files whose entry or blob predates it, inside
   the normal memory-bounded pass and keeping their call tier. The scan summary reports `refreshed`
@@ -664,6 +676,13 @@ the workspace lock and after moving any notes it holds, and none while a 0.33 da
 With the cache over budget, budget enforcement deletes every per-view index left, adopted or not, by
 the same rules before it evicts any workspace; `cache stats` counts the ones left on the machine
 (`legacy_indexes`, `legacy_index_bytes`).
+
+The gate that keeps a sweep away from a running scan (`BlobGcGate`, `crates/basemind-engine/src/blob_gc_gate.rs`)
+is an engine type: scans hold its shared side, the sweep its exclusive side with a bounded wait. A host
+that keeps a data home alive without the daemon starts `GcScheduler::spawn(data, gate, config)`
+(`gc_scheduler.rs`), which runs `run_gc` on a stoppable thread, skips a cycle that scans starve, and
+returns an error unless a host registered on the gate (`BlobGcGate::register_host`; the workspace pool
+does so on construction). `GcHandle::stop` joins the thread.
 
 Before eviction or the orphan reaper removes a workspace, each view whose index still holds the notes
 keyspace of a release before 0.30 has its notes moved to the group store by a writer open under the
@@ -808,6 +827,8 @@ Contract of the 15 verb tools (`src/mcp/tool_contract.rs`, `src/mcp/strict.rs`):
   a document (use `docs_search`) or needs `index_rescan`; an empty index says to run `index_rescan`
   or `basemind scan`; a store or index that cannot be read says to run `basemind doctor`
   (`EngineError::settled`, `src/engine/error.rs`); a compiled-out feature names the Cargo feature.
+  `EngineError::kind()` returns the same code and retry flag for an error without matching its
+  variant, and a retrieval failure (`RetrievalError`) says whether `retryable()`.
   An empty index is never a plain empty result: responses carry a `notice` with
   `state: "empty_index"`. The text names no absolute host path (`src/mcp/error_text.rs`): a
   data-home path is written `$BASEMIND_DATA_HOME/…` and a repository path repository-relative, and

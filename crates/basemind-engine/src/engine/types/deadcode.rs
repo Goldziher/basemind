@@ -140,6 +140,10 @@ pub struct DeadcodeResponse {
     pub entry_points: usize,
     /// Per indexed code language, what was analysed.
     pub coverage: Vec<DeadcodeCoverage>,
+    /// The indexed code languages whose definitions are not judged: a `symbols` finding says
+    /// nothing about them, and their absence from the findings is not evidence of use.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub symbols_not_judged: Vec<String>,
     /// What the import graph knows.
     pub graph: GraphCoverage,
     /// What the analysis cannot see that bears on this answer.

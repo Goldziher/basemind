@@ -90,7 +90,6 @@ pub(crate) fn blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathB
 
 /// The path the blob `<hash_hex><suffix>` has under `blobs_dir` in the layout this binary does not
 /// use: where a release of that layout leaves a twin. Pure: touches no file.
-#[cfg(test)]
 pub(crate) fn displaced_blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
     current_layout().other().path(blobs_dir, hash_hex, suffix)
 }
@@ -123,6 +122,42 @@ fn locate_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str) -> 
         placed
     } else {
         displaced
+    }
+}
+
+/// Run `op` on the blob `<hash_hex><suffix>`, opening its path in this binary's layout first so a
+/// blob in place costs the one syscall of `op` and no probe. Only when that fails with `NotFound`
+/// does [`locate_blob`] look for (and move into place) a blob of the other layout, and `op` runs a
+/// second time on the path it returns. A blob in neither layout yields the original `NotFound`.
+pub(crate) fn with_located<T>(
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    op: impl FnMut(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    with_located_in(current_layout(), blobs_dir, hash_hex, suffix, op)
+}
+
+fn with_located_in<T>(
+    layout: Layout,
+    blobs_dir: &Path,
+    hash_hex: &str,
+    suffix: &str,
+    mut op: impl FnMut(&Path) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let placed = layout.path(blobs_dir, hash_hex, suffix);
+    match op(&placed) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let located = locate_in(layout, blobs_dir, hash_hex, suffix);
+            // `locate_in` returns the path in place both when the blob was never there and when it was
+            // just moved there, so only the file's presence tells the two apart.
+            if located == placed && !placed.exists() {
+                Err(error)
+            } else {
+                op(&located)
+            }
+        }
+        result => result,
     }
 }
 

@@ -533,7 +533,7 @@ fn a_blob_of_the_other_layout_is_read_and_moved_into_place() {
 }
 
 #[test]
-fn a_blob_written_over_a_displaced_one_replaces_it_instead_of_leaving_a_twin() {
+fn a_blob_written_beside_a_displaced_one_is_the_copy_every_read_finds() {
     init_isolated_cache();
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
@@ -545,8 +545,50 @@ fn a_blob_written_over_a_displaced_one_replaces_it_instead_of_leaving_a_twin() {
         .overwrite_filemap_hex(&hash_hex, &sample_l1(), None)
         .expect("overwrite");
 
-    assert!(!displaced.exists(), "no twin is left in the other layout");
+    let placed = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM);
+    assert!(placed.is_file(), "the write goes straight to the layout in place");
+    assert!(
+        crate::store_blob_layout::is_displaced_twin(&store.blobs_dir, &displaced, &hash_hex, FM),
+        "a stale copy in the other layout is a twin a sweep reaps"
+    );
     assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap(), Some(sample_l1()));
+}
+
+#[test]
+fn a_missing_blob_reads_as_none_in_every_tier_without_creating_anything() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = format!("c3{}", "4".repeat(62));
+
+    assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap(), None);
+    assert_eq!(store.read_l2_by_hex(&hash_hex).unwrap(), None);
+    assert_eq!(store.read_resolved_by_hex(&hash_hex).unwrap(), None);
+    assert!(!store.has_l2_by_hex(&hash_hex));
+    assert!(!store.filemap_blob_is_intact(&hash_hex));
+    assert!(
+        store
+            .with_blob(&hash_hex, FM, |path| std::fs::read(path))
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    );
+    assert!(!crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM).exists());
+}
+
+#[test]
+fn a_blob_of_the_other_layout_is_intact_and_has_its_l2_tier() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = format!("5d{}", "6".repeat(62));
+    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, FM);
+    plant(
+        &displaced,
+        &crate::store_blob::frame_filemap(&sample_l1(), Some(&sample_l2())).unwrap(),
+    );
+
+    assert!(store.filemap_blob_is_intact(&hash_hex));
+    assert!(!displaced.exists(), "the check moved it into place");
+    assert!(store.has_l2_by_hex(&hash_hex));
 }
 
 #[test]

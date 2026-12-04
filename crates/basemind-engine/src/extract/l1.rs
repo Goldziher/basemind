@@ -1,7 +1,9 @@
 use tree_sitter::{Node, Query, QueryMatch};
 
 use super::rust_macro_items::MacroBodies;
-use super::{ExtractError, FileMapL1, Implementation, Import, SCHEMA_VER, Symbol, SymbolKind, capture_name};
+use super::{
+    ExtractError, FileMapL1, Implementation, Import, SCHEMA_VER, Symbol, SymbolKind, SymbolScope, capture_name,
+};
 use crate::lang::{
     CaptureClass, LangId, ParseOutcome, parse_with_default_timeout, try_get_classified_combined_l1_query, with_parser,
 };
@@ -44,7 +46,8 @@ pub(super) fn extract_l1_from_tree(
     let mut partial = false;
     let mut combined = run_combined(lang, root, source, &mut partial)?;
     bodies.extend_l1(lang, source, &mut combined, &mut partial)?;
-    let (symbols, imports, implementations) = combined;
+    let (mut symbols, imports, implementations) = combined;
+    super::symbol_id::assign_scopes(lang, &mut symbols);
     let rationale = super::rationale::extract_rationale(lang, root, source);
 
     Ok(FileMapL1 {
@@ -186,6 +189,8 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
     let mut start_col = 0u32;
     let mut signature: Option<String> = None;
     let mut decorators: Vec<String> = Vec::new();
+    let mut scope = SymbolScope::default();
+    let mut definition: Option<Node> = None;
     // The outline is a map of what a file exposes, not of what its function bodies compute:
     // bindings and nested definitions inside a function/method/lambda are implementation detail.
     // A Rust `fn` item is the exception: it is a named item callable by path in its scope (test
@@ -221,6 +226,8 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             let p = begin.start_position();
             start_row = p.row as u32;
             start_col = p.column as u32;
+            scope = definition_span(node);
+            definition = Some(node);
             if let Ok(text) = node.utf8_text(source) {
                 let text = text.get(begin.start_byte() - node.start_byte()..).unwrap_or(text);
                 signature = signature_slice(header_text(node, begin.start_byte(), text));
@@ -231,7 +238,33 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                     kind = Some(promoted);
                 }
             }
+            scope.metrics = matches!(
+                kind,
+                Some(
+                    SymbolKind::Function
+                        | SymbolKind::Method
+                        | SymbolKind::Constructor
+                        | SymbolKind::Getter
+                        | SymbolKind::Setter
+                )
+            )
+            .then(|| super::metrics::measure(node, source));
         }
+    }
+
+    if let (Some(node), Some(name)) = (definition, name.as_deref()) {
+        scope.is_test = super::test_marker::is_test(
+            lang,
+            node,
+            source,
+            name,
+            kind.unwrap_or(SymbolKind::Unknown),
+            signature.as_deref().unwrap_or_default(),
+        );
+    }
+
+    if lang == "sql" {
+        scope.qualified_name = name_node.and_then(|n| sql_qualified_name(n, source));
     }
 
     if matches!(kind, Some(SymbolKind::Const))
@@ -249,7 +282,39 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
         start_col,
         signature,
         decorators,
+        scope,
     })
+}
+
+/// The schema-qualified name of a SQL object (`public.users`), read from the `object_reference` that
+/// owns `name_node`. `None` for an unqualified name, which the name itself already says.
+fn sql_qualified_name(name_node: Node<'_>, source: &[u8]) -> Option<String> {
+    let reference = name_node.parent().filter(|p| p.kind() == "object_reference")?;
+    let qualified =
+        reference.child_by_field_name("schema").is_some() || reference.child_by_field_name("database").is_some();
+    let text = reference.utf8_text(source).ok().filter(|_| qualified)?;
+    Some(text.split_whitespace().collect())
+}
+
+/// The span of a definition: from its first decorator or attribute to its end. A Python decorator
+/// sits on the wrapping `decorated_definition`, outside the captured definition; a Rust attribute
+/// and a Java or TypeScript annotation are inside it.
+fn definition_span(node: Node<'_>) -> SymbolScope {
+    let first = node
+        .parent()
+        .filter(|parent| parent.kind() == "decorated_definition")
+        .unwrap_or(node);
+    let (start, end) = (first.start_position(), node.end_position());
+    SymbolScope {
+        container: None,
+        qualified_name: None,
+        span_start_row: start.row as u32,
+        span_start_col: start.column as u32,
+        end_row: end.row as u32,
+        end_col: end.column as u32,
+        is_test: false,
+        metrics: None,
+    }
 }
 
 /// The signature of one constant member, `const NAME = value`, read from the declarator that owns
@@ -340,7 +405,7 @@ fn is_static_final(node: Node, source: &[u8]) -> bool {
 /// Node kinds (across the bundled grammars) whose subtree is a function, method or lambda body.
 /// Matched by kind name so the check is language-generic; a kind that a grammar does not use
 /// simply never matches.
-const FUNCTION_SCOPE_KINDS: &[&str] = &[
+pub(super) const FUNCTION_SCOPE_KINDS: &[&str] = &[
     "function_definition",
     "function_declaration",
     "function_item",

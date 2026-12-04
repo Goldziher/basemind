@@ -125,6 +125,8 @@ const fn mcp_only(tool: &'static str, mode: &'static str, reason: &'static str) 
 
 /// The reasons below are shared by several rows.
 const LIFECYCLE: &str = "process/index lifecycle, not a query an agent issues over MCP";
+const MODEL_CACHE: &str =
+    "model cache administration for an offline machine; downloads, so kept off the agent surface (ADR-0018)";
 const CACHE_ADMIN: &str = "machine-global cache administration; kept off the agent surface (ADR-0018) and run offline";
 #[cfg(all(feature = "comms", any(unix, windows)))]
 const BROKER: &str = "comms-broker daemon lifecycle; the MCP surface reaches the broker through the agent tools";
@@ -192,7 +194,41 @@ pub fn table() -> Vec<Row> {
              eval kind earns one (ADR-0047)",
         ),
         cli_only(
+            "code context",
+            "the working set for a task, composed from search, refs and reads under a token budget; no verb tool \
+             because the verb-schema budget is full (ADR-0047)",
+        ),
+        cli_only(
             "code deadcode",
+            "an analysis answered by the daemon, no verb tool until an eval kind earns one (ADR-0047)",
+        ),
+        cli_only(
+            "code safe-delete",
+            "a read-only check composed from the call sites `code impact` grades; no tool until an eval kind earns \
+             one (ADR-0047)",
+        ),
+        cli_only(
+            "code rename-plan",
+            "a read-only edit list composed from the call sites `code impact` grades; no tool until an eval kind \
+             earns one (ADR-0047)",
+        ),
+        cli_only(
+            "code tests",
+            "an analysis answered by the daemon over `code impact`'s test bucket, no verb tool until an eval kind \
+             earns one (ADR-0047)",
+        ),
+        cli_only(
+            "code untested",
+            "an analysis answered by the daemon over the import graph, no verb tool until an eval kind earns one \
+             (ADR-0047)",
+        ),
+        cli_only(
+            "code contracts",
+            "gRPC providers linked to their consumers, with a CI exit gate; no tool until an eval kind measures it \
+             (ADR-0047)",
+        ),
+        cli_only(
+            "code path",
             "an analysis answered by the daemon, no verb tool until an eval kind earns one (ADR-0047)",
         ),
         cli_only(
@@ -250,6 +286,14 @@ pub fn table() -> Vec<Row> {
             "a whole-repository ranking with no verb tool until an eval kind promotes it (ADR-0047)",
         ),
         cli_only(
+            "git symbol-diff",
+            "a range-wide symbol diff with no verb tool; the MCP argument has to fit the ADR-0022 byte ceiling first (ADR-0047)",
+        ),
+        cli_only(
+            "git cochange",
+            "file-level temporal coupling with no verb tool until an eval kind promotes it (ADR-0047)",
+        ),
+        cli_only(
             "git by-path",
             "arbitrary path-regex commit log; `git_log` covers a file or directory `path`",
         ),
@@ -265,6 +309,10 @@ pub fn table() -> Vec<Row> {
         cli_only("cache gc", CACHE_ADMIN),
         cli_only("cache clear", CACHE_ADMIN),
         cli_only("upgrade", CACHE_ADMIN),
+        cli_only("index export", CACHE_ADMIN),
+        cli_only("index import", CACHE_ADMIN),
+        cli_only("models list", MODEL_CACHE),
+        cli_only("models prefetch", MODEL_CACHE),
         cli_only(
             "admin telemetry",
             "usage summary for a human dashboard; kept off the agent surface (ADR-0018)",

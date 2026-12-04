@@ -11,7 +11,7 @@ use crate::search::bm25::bm25_search;
 const BODY: &str = "/// Retry a failed upload with exponential backoff.\npub fn retry_upload(attempts: u32) -> u32 {\n    \
                     attempts * 2\n}\n";
 
-fn scanned(root: &Path) -> Store {
+pub(super) fn scanned(root: &Path) -> Store {
     crate::store::init_isolated_cache();
     let cfg = ConfigV1::with_defaults();
     let mut store = Store::open(root, crate::store::VIEW_WORKING).expect("open");
@@ -27,13 +27,13 @@ fn scanned(root: &Path) -> Store {
     store
 }
 
-const UNFILTERED: Filters<'static> = Filters {
+pub(super) const UNFILTERED: Filters<'static> = Filters {
     tool: "code_search",
     path: None,
     language: None,
 };
 
-fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
+pub(super) fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
     let db = store.index_db.as_ref().expect("index db");
     bm25_search(&db.view(), query, 50)
         .into_iter()
@@ -41,7 +41,7 @@ fn keyword_seeds(store: &Store, query: &str) -> Vec<CodeSearchHit> {
         .collect()
 }
 
-fn read_only_workspace(store: Store, root: &Path) -> Workspace {
+pub(super) fn read_only_workspace(store: Store, root: &Path) -> Workspace {
     use std::sync::Arc;
 
     Workspace::new(
@@ -57,7 +57,6 @@ fn read_only_workspace(store: Store, root: &Path) -> Workspace {
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     )
@@ -331,7 +330,7 @@ fn the_keyword_lane_without_an_index_is_refused_with_the_fix() {
     let ws = read_only_workspace(store, root);
 
     let refused =
-        keyword_hits(&ws, "retry upload", 5).expect_err("a session with no index cannot run the keyword lane");
+        keyword_hits(&ws, "retry upload", 5, None).expect_err("a session with no index cannot run the keyword lane");
     let EngineError::Busy(message) = refused else {
         panic!("busy, so the CLI exits 3: {refused:?}");
     };
@@ -469,7 +468,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
     std::fs::write(root.join("lib.rs"), BODY).unwrap();
     let ws = read_only_workspace(scanned(root), root);
 
-    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, &|| false).expect("ranked");
+    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, &|| false).expect("ranked");
     assert_eq!(report.ran, vec!["keyword", "exact"]);
     assert!(
         hits.iter().any(|hit| hit.exact_rank == Some(1)),
@@ -481,7 +480,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
         checks.set(checks.get() + 1);
         checks.get() > 1
     };
-    let outcome = hybrid_hits(&ws, "retry_upload", 5, &cancelled);
+    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, &cancelled);
     assert!(matches!(outcome, Err(EngineError::Cancelled)));
     assert_eq!(
         checks.get(),
@@ -565,4 +564,26 @@ fn chunks_that_only_share_a_file_or_a_name_stay_apart() {
     let merged = merge_overlapping(apart);
     let ids: Vec<&str> = merged.iter().map(|hit| hit.chunk_id.as_str()).collect();
     assert_eq!(ids, ["a", "b", "c", "d"]);
+}
+
+#[test]
+fn signal_rerank_demotes_tests_keeps_every_hit_and_reports_only_on_debug() {
+    let hits = || {
+        vec![
+            located("t", "tests/search.rs", "helper", (1, 5), (0, 50)),
+            located("s", "src/search.rs", "search", (1, 5), (0, 50)),
+        ]
+    };
+    let ids = |hits: &[CodeSearchHit]| hits.iter().map(|hit| hit.chunk_id.clone()).collect::<Vec<_>>();
+
+    let quiet = signal_rerank(hits(), false);
+    assert_eq!(ids(&quiet), ["s", "t"]);
+    assert!(quiet.iter().all(|hit| hit.signals.is_none()));
+
+    let debug = signal_rerank(hits(), true);
+    assert_eq!(ids(&debug), ["s", "t"]);
+    assert_eq!(
+        debug[1].signals.map(|signals| signals.test),
+        Some(-signals::TEST_PENALTY)
+    );
 }

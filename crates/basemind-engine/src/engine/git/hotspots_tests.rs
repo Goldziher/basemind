@@ -61,6 +61,7 @@ fn the_window_ends_at_the_given_end_and_counts_commits_and_authors_per_path() {
         101 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!((window.start, window.end), (94 * day, 101 * day));
     assert_eq!(window.commits, 3);
@@ -85,6 +86,7 @@ fn one_backdated_commit_does_not_end_the_window_but_a_run_of_them_does() {
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert!(window.per_path.contains_key(&RelPath::from("late.rs")));
     assert!(!window.per_path.contains_key(&RelPath::from("beyond.rs")));
@@ -111,6 +113,7 @@ fn a_run_of_commits_authored_before_the_window_but_made_in_it_does_not_end_the_w
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!(window.commits, 2);
     let mut paths: Vec<&str> = window.per_path.keys().map(|path| path.as_str().unwrap()).collect();
@@ -135,6 +138,7 @@ fn a_commit_authored_after_the_end_is_skipped_and_both_ends_are_inclusive() {
         100 * day,
         7 * day,
         INDEXED_COMMIT_CAP,
+        false,
     );
     assert_eq!((window.start, window.end), (93 * day, 100 * day));
     assert_eq!(window.commits, 2);
@@ -152,6 +156,7 @@ fn the_walk_stops_at_its_cap_and_says_so() {
         1000,
         SECS_PER_DAY,
         10,
+        false,
     );
     assert_eq!(window.commits, 10);
     assert_eq!(window.truncated_reason, Some("commit_cap"));
@@ -234,6 +239,7 @@ fn the_longest_function_is_measured_in_lines_from_its_byte_span() {
         start_col: 0,
         signature: None,
         decorators: Vec::new(),
+        scope: Default::default(),
     };
     let b_start = 10;
     let b_end = b_start + 24;
@@ -297,7 +303,6 @@ fn workspace_over(
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     )
@@ -337,4 +342,70 @@ fn hotspots_count_the_history_an_unshallowed_clone_gained() {
         assert!(!repo.is_shallow());
         assert_eq!(window_commits(), 3, "indexed: {indexed}");
     }
+}
+
+fn shares(counts: &[(&str, u32)]) -> Ownership {
+    ownership(&counts.iter().map(|(author, n)| (author.to_string(), *n)).collect())
+}
+
+#[test]
+fn a_file_with_one_author_has_a_bus_factor_of_one() {
+    assert_eq!(
+        shares(&[("a@x", 7)]),
+        Ownership {
+            top_author: "a@x".to_string(),
+            top_share: 100,
+            bus_factor: 1
+        }
+    );
+}
+
+#[test]
+fn an_even_three_way_split_has_a_bus_factor_of_three() {
+    let owners = shares(&[("c@x", 4), ("a@x", 4), ("b@x", 4)]);
+    assert_eq!(
+        owners,
+        Ownership {
+            top_author: "a@x".to_string(),
+            top_share: 33,
+            bus_factor: 3
+        },
+        "a tie names the alphabetically first author"
+    );
+}
+
+#[test]
+fn authors_are_counted_until_their_commits_reach_eighty_percent() {
+    // 6 of 10 is short of 80%; adding the second author reaches 90%.
+    let owners = shares(&[("a@x", 6), ("b@x", 3), ("c@x", 1)]);
+    assert_eq!((owners.top_share, owners.bus_factor), (60, 2));
+    // A dominant author alone covers it.
+    assert_eq!(shares(&[("a@x", 9), ("b@x", 1)]).bus_factor, 1);
+}
+
+#[test]
+fn the_window_counts_each_authors_commits_per_path() {
+    let day = SECS_PER_DAY;
+    let history = [
+        commit(100 * day, "A@x", &["a.rs"]),
+        commit(99 * day, "a@x", &["a.rs"]),
+        commit(98 * day, "b@x", &["a.rs", "b.rs"]),
+    ];
+    let window = collect_window(
+        |skip, take| history.iter().skip(skip).take(take).cloned().collect(),
+        committed_when_authored,
+        100 * day,
+        7 * day,
+        100,
+        true,
+    );
+    let (_, authors) = &window.per_path[&RelPath::from("a.rs")];
+    assert_eq!(shares_of(authors), [("a@x".to_string(), 2), ("b@x".to_string(), 1)]);
+    assert_eq!(ownership(authors).top_share, 67);
+}
+
+fn shares_of(authors: &AHashMap<String, u32>) -> Vec<(String, u32)> {
+    let mut all: Vec<(String, u32)> = authors.iter().map(|(author, n)| (author.clone(), *n)).collect();
+    all.sort();
+    all
 }

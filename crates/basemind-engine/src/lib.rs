@@ -1,112 +1,244 @@
 //! The basemind engine: the code map, git history, document and memory indexes, the scan pipeline
 //! and the synchronous [`engine::Workspace`] operations over them. It names neither rmcp nor clap
 //! (ADR-0039); the `basemind` crate puts the CLI, the MCP adapter and the daemon on top.
+//!
+//! The supported surface is [`api`]. Every other top-level module is an internal that the `basemind`
+//! crate and the tools around it use: it is hidden from the documentation, and from the semver
+//! checks, unless the `unstable-internals` feature is on, and carries no compatibility promise.
 
 #![allow(missing_docs)]
 // Module docs name the crate-private items they describe; the links serve readers of the source, and
 // the published docs render them as plain text.
 #![allow(rustdoc::private_intra_doc_links)]
 
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod alloc_tag;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod allocator;
+/// The supported surface of the engine: what an embedder may depend on.
+pub mod api;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod backpressure;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod blob_gc_gate;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod boot_identity;
 #[cfg(feature = "code-search")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk;
 /// The scan pipeline's one chunked-drive primitive: a serial loop over weight-bounded chunks with
 /// a parallel interior, so no phase holds an O(corpus) set of per-file results live.
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk_drive;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod config;
 /// Single-owner daemon lock + pidfile + the machine-wide, kind-tagged live-daemon registry and
 /// ceiling, shared by every daemon family.
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod daemon_lock;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod data_root;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod deps_docs;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod disk_space;
+/// The byte budget on document extractions in flight, so concurrent large documents cannot add up.
+#[cfg(feature = "documents")]
+pub(crate) mod doc_budget;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod drift;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod embed_observer;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod embed_progress;
 #[cfg(feature = "intelligence")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod embeddings;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod engine;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod extract;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod gc_scheduler;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod git;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod git_cache;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod git_cache_disk;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod git_history;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod hashing;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod index;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod index_archive;
 /// Code-intelligence tier: scope/import-resolved navigation. Gated per-language on the
 /// engine that backs it (`code-intel-js` = oxc). See `src/extract/locals.rs` for the
 /// grammar-native intra-file layer that needs no feature flag.
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod intel;
 #[cfg(feature = "intelligence")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lance;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang_grammars;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang_rules;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod memory_probe;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod models;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod once_map;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod path;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod path_filter;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod permit_gate;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod pool_config;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod process_start;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod query;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod registry;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod retrieval_wiring;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_evidence;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_evidence_hosts;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_phase_peaks;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_retrieval;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_candidates;
 #[cfg(feature = "code-search")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_code;
 #[cfg(feature = "documents")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_docs;
 #[cfg(feature = "documents")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_docs_lane;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_drive;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_file;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_filter;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_flush;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_hold;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_incremental;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_index_batch;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_integrity;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_lanes;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_lines;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_named;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_policy;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_read;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_vectors;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod search;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod source_text;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod source_tree;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod spans;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod store_blob_backend;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_codec;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_layout;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_presence;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_cache_admin;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_doc_tombstone;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_budget;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_groups;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_legacy_views;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_live;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_namespaces;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_protect;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_gc_workspace;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod store_gc_workspace_cap;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_group_live;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_group_sweep;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_hash_refs;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_key_order;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_layout;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_lock;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod store_lock_backend;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_pending;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod sysres;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod textmatch;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod thread_pool;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod upgrade_plan;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod vector_backend;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod vector_backend_memory;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod version;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod watch_health;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod wire;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod workspace_id;
 pub use config::Config;
 
 /// Test-only helpers exposed from the library so integration tests can mint cursors

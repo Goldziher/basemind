@@ -30,7 +30,7 @@ exporter.
 | `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `OTEL_EXPORTER_OTLP_METRICS_PROTOCOL` | `http/protobuf` | The only protocol supported. |
 | `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, `OTEL_EXPORTER_OTLP_METRICS_HEADERS` | unset | Request headers, `name=value` pairs separated by commas, values percent-decoded. |
 | `OTEL_EXPORTER_OTLP_TIMEOUT`, `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`, `OTEL_EXPORTER_OTLP_METRICS_TIMEOUT` | `3000` | Milliseconds one export may take. Shorter than the SDK default so a command never waits long on a collector. |
-| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` | A comma list of `otlp`, `file` and `none`. `none` turns the signal off; `file` writes the file exporter's file; `otlp` needs an endpoint. |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp`, plus `file` when `BASEMIND_OTEL_FILE` is set | A comma list of `otlp`, `file` and `none`. `none` turns the signal off; `file` writes the file exporter's file; `otlp` needs an endpoint. A list that omits `file` while `BASEMIND_OTEL_FILE` is set warns at start. |
 | `OTEL_SERVICE_NAME` | `basemind` | The `service.name` resource attribute. |
 | `OTEL_RESOURCE_ATTRIBUTES` | unset | More resource attributes, `key=value` pairs separated by commas. `OTEL_SERVICE_NAME` wins over a `service.name` in it. |
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`; the argument is the ratio, 0 to 1. A `parentbased` sampler follows the sampled flag of `TRACEPARENT`. |
@@ -74,6 +74,8 @@ takes one of a fixed set of values; none carries a path, a symbol, a query or a 
 | `basemind.scan.files` | counter | `{file}` | `state`: `scanned`, `unchanged`, `read`, `failed` | Files a scan visited; `read` is the files it read and extracted again. |
 | `basemind.tool.call.duration` | histogram | `s` | `tool`, `outcome`: `ok`, `error` | Latency of each tool call. |
 | `basemind.admission.wait.duration` | histogram | `s` | none | Time a tool call waited for admission. |
+| `basemind.embed.batches` | counter | `{batch}` | none | Embedding batches run, one per model call. |
+| `basemind.embed.batch.duration` | histogram | `s` | none | Wall time of each embedding batch. |
 | `basemind.index.size` | gauge | `By` | none | The workspace cache directory after a scan. |
 | `basemind.vector.size` | gauge | `By` | none | The repository group's vector stores after a scan. |
 
@@ -81,8 +83,10 @@ takes one of a fixed set of values; none carries a path, a symbol, a query or a 
 
 ## The file exporter
 
-`OTEL_TRACES_EXPORTER=file` (and `OTEL_METRICS_EXPORTER=file`) with `BASEMIND_OTEL_FILE` set writes
-OTLP JSON Lines: one `ExportTraceServiceRequest` (or `ExportMetricsServiceRequest`) per line, in
+Setting `BASEMIND_OTEL_FILE` alone, in a build with the `otel` feature, turns the file export on for
+spans and metrics; no `OTEL_*` variable is needed. If `OTEL_TRACES_EXPORTER` or
+`OTEL_METRICS_EXPORTER` is set it decides instead: it must list `file`, and a list without it warns
+that the path is unused. The file holds OTLP JSON Lines: one `ExportTraceServiceRequest` (or `ExportMetricsServiceRequest`) per line, in
 the encoding of the OTLP file exporter specification, so a collector's `otlpjsonfile` receiver
 reads it. The file is appended to, so successive runs add lines.
 

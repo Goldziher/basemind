@@ -17,6 +17,9 @@ use arc_swap::ArcSwap;
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::engine::types::LifecycleNotice;
+pub use crate::engine::workspace_open::{
+    ConfigSource, HistorySync, Hooks, MemoryOwner, WorkspaceSource, WorkspaceSpec,
+};
 use crate::engine::{MapCache, outline_cache::OutlineCache};
 use crate::index::view::IndexView;
 use crate::store::Store;
@@ -122,6 +125,10 @@ pub struct Workspace {
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
+    /// xberg's configured cross-encoder otherwise.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    pub(crate) reranker: std::sync::OnceLock<Arc<dyn crate::embeddings::Reranker>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(super) embedder_loading: Mutex<()>,
@@ -184,8 +191,8 @@ pub struct Workspace {
     /// The working-tree watcher's watch counts, which `index_status` reports. Stays empty on a host
     /// that runs no per-directory watcher.
     pub watch_health: crate::watch_health::WatchHealth,
-    /// The host's git-history sync ([`OpenOptions::history_sync`]).
-    pub history_sync: Option<fn(&Workspace)>,
+    /// The host's git-history sync ([`OpenOptions::history_sync`] or [`Hooks::history_sync`]).
+    pub history_sync: Option<HistorySync>,
     /// Keeps the host process up while a git-history sync of this workspace runs detached. Set for a
     /// daemon-hosted workspace, whose syncs no client link waits on.
     pub work_pin: Option<WorkPin>,
@@ -205,7 +212,11 @@ fn last_scan_degraded(store: &Store) -> bool {
 
 /// How a [`Workspace`] is opened: which background facilities its host runs and how the index is
 /// written. The MCP adapter converts its `ServerOptions` into this.
+///
+/// Non-exhaustive: build it from [`OpenOptions::default`] and the chained setters, so a field added
+/// later breaks no embedder.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct OpenOptions {
     /// The host keeps the workspace fresh in the background: a deferred map warm, the git-history
     /// catch-up.
@@ -221,8 +232,8 @@ pub struct OpenOptions {
     /// `None` reads the live walk until something else syncs it.
     pub history_sync: Option<fn(&Workspace)>,
     /// The owner of the workspace's `individual` memory notes, from its root: the host's durable
-    /// principal for the checkout (the MCP adapter resolves the comms v2 identity).
-    #[cfg(feature = "memory")]
+    /// principal for the checkout (the MCP adapter resolves the comms v2 identity). Present in
+    /// every build, and read only by one with the `memory` feature.
     pub memory_owner: fn(&std::path::Path) -> String,
 }
 
@@ -372,6 +383,8 @@ impl Workspace {
             lance: Default::default(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "documents", feature = "code-search"))]
+            reranker: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder_loading: Mutex::new(()),
             #[cfg(feature = "memory")]
@@ -393,7 +406,7 @@ impl Workspace {
             history_catch_up: options.background,
             history_syncing: Arc::new(AtomicBool::new(false)),
             watch_health: crate::watch_health::WatchHealth::default(),
-            history_sync: options.history_sync,
+            history_sync: options.history_sync.map(|sync| Arc::new(sync) as HistorySync),
             work_pin: None,
             tracked: std::sync::Mutex::default(),
         }
@@ -520,7 +533,7 @@ impl Workspace {
     /// Ask the host to bring the git-history index up to HEAD, when it keeps one caught up
     /// ([`OpenOptions::history_sync`]).
     pub(crate) fn request_history_sync(&self) {
-        if let Some(sync) = self.history_sync {
+        if let Some(sync) = &self.history_sync {
             sync(self);
         }
     }
@@ -578,6 +591,13 @@ impl Workspace {
         LifecycleNotice::for_state(self.lifecycle())
             .or_else(|| self.index_rebuilding_notice())
             .or_else(|| self.empty_index_notice())
+            .or_else(|| self.watch_degraded_notice())
+    }
+
+    /// The `watch_degraded` notice while the watcher exited or drift was found and no whole-tree
+    /// rescan has run since.
+    pub(crate) fn watch_degraded_notice(&self) -> Option<LifecycleNotice> {
+        self.watch_health.is_stale().then(LifecycleNotice::watch_degraded)
     }
 }
 

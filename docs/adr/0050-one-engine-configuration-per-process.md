@@ -61,17 +61,31 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    abandoned extraction thread outlives any handle that could own its count. With one
    configuration per process a field on the engine would be the same value threaded through
    every rayon worker.
+
+   These statics are the process default. What an embedder that owns the memory budget may replace
+   is where the footprint gate reads its numbers: `EngineBuilder::memory_probe` takes a
+   `MemoryProbe` (a usage and a limit, no tokio or rayon type), and `memory_probe::footprint_gate`
+   builds a gate over it. The default probe is `sysres`, so the process default is unchanged.
+   Per-store runtimes stay owned by their store, as before.
 7. **Retrieval builds its runtimes in one module** (`lance::runtime`, ADR-0023 rule 3): document
    extraction's multi-thread runtime, and one current-thread runtime per vector store that the
    store shuts down when dropped. They never share a blocking pool: an extraction past its
    deadline is abandoned while its blocking work keeps its thread, so a shared pool would let hung
    parses hold up every search, and a dropped store's spawned lance tasks would keep its file
    handles open on a runtime that outlives it.
+8. **`Engine::builder` makes a self-contained engine.** `Engine::new` and decisions 1 and 2 describe
+   the process default. `Engine::builder().config(..).build()` returns an engine that owns its
+   configuration and installs nothing, so engines on different data homes coexist in one process.
+   Two live engines on one data home must hold equal configurations, trust grants included;
+   otherwise `build` returns `EngineError::Unavailable`, and a dropped engine releases its home.
+   Decision 5 (the language pack) and decisions 6 and 7 (the process-wide ceilings) are unchanged.
+   Readers below the engine layer move from the installed value to the per-engine context
+   incrementally, the hot-path set (parse timeout, git limits, data root) first.
 
 ## Consequences
 
-- An embedder configures basemind in code and may run several engine handles in one process only
-  if they agree; a second data home needs a second process.
+- An embedder configures basemind in code and may run several `Engine::new` handles in one process
+  only if they agree; a second data home needs `Engine::builder` (decision 8) or a second process.
 - Every variable's meaning, default and parsing is in one file, and its tests are table rows.
 - The hot-path reads (`lang::parse_timeout` twice per file on every scan worker) go through a
   per-thread snapshot refreshed by an install generation, not the shared lock.

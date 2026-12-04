@@ -1,6 +1,7 @@
 //! `basemind code cycles` (#135): the import cycles of the file-level graph, smallest first, each
 //! with one import chain that closes it; or whether a proposed import would close one.
 
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::import_graph::{ImportGraph, NodeId, Tiers, import_graph};
 use crate::engine::timing::elapsed_us;
@@ -17,6 +18,13 @@ impl Workspace {
     /// `basemind code cycles`: every import cycle, or with `check_from` and `check_to` whether that
     /// import would close one.
     pub fn code_cycles(&self, p: CyclesParams) -> Result<CyclesResponse, EngineError> {
+        self.code_cycles_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_cycles`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before the import graph is read, after it is built, and before each cycle is rendered.
+    pub fn code_cycles_until(&self, p: CyclesParams, control: &CallControl) -> Result<CyclesResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let tiers = tiers(p.include_type_imports, p.include_module_decls);
         match (p.check_from, p.check_to) {
@@ -24,9 +32,11 @@ impl Workspace {
                 if p.path.is_some() || p.max_size.is_some() {
                     return Err(shape("a check takes no `path` or `max_size`"));
                 }
-                check(self, from, to, tiers, started).map(CyclesResponse::Check)
+                check(self, from, to, tiers, started, control).map(CyclesResponse::Check)
             }
-            (None, None) => list(self, p.path.as_deref(), p.max_size, tiers, started).map(CyclesResponse::List),
+            (None, None) => {
+                list(self, p.path.as_deref(), p.max_size, tiers, started, control).map(CyclesResponse::List)
+            }
             _ => Err(shape("`check_from` and `check_to` go together")),
         }
     }
@@ -44,11 +54,13 @@ fn list(
     max_size: Option<u32>,
     tiers: Tiers,
     started: std::time::Instant,
+    control: &CallControl,
 ) -> Result<CyclesList, EngineError> {
     if max_size == Some(0) {
         return Err(shape("`max_size` is at least 1"));
     }
     let graph = import_graph(ws)?;
+    control.check()?;
     let mut notes = notes(&graph);
     let scope = path
         .map(|path| path.trim_end_matches('/'))
@@ -61,15 +73,16 @@ fn list(
     let (cycles, over_max_size) = select(&graph, tiers, scope, max_size);
     let languages = languages_of(ws, &graph, &cycles);
     let mut lines = ImportLines::new(ws);
-    let rows: Vec<CycleRow> = cycles
-        .iter()
-        .map(|members| CycleRow {
+    let mut rows: Vec<CycleRow> = Vec::with_capacity(cycles.len());
+    for members in &cycles {
+        control.check()?;
+        rows.push(CycleRow {
             size: members.len(),
             chain: lines.render(&graph, &closing_chain(&graph, members, tiers)),
             files: members.iter().map(|&node| graph.path(node).clone()).collect(),
             note: note(members.iter().map(|node| languages.get(node).map(String::as_str))),
-        })
-        .collect();
+        });
+    }
     Ok(CyclesList {
         cycle_count: rows.len(),
         files_in_cycles: rows.iter().map(|row| row.size).sum(),
@@ -155,8 +168,10 @@ fn check(
     to: RelPath,
     tiers: Tiers,
     started: std::time::Instant,
+    control: &CallControl,
 ) -> Result<CycleCheck, EngineError> {
     let graph = import_graph(ws)?;
+    control.check()?;
     {
         let store = ws.store_read();
         for path in [&from, &to] {

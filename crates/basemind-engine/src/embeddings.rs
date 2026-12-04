@@ -2,11 +2,24 @@
 
 use std::sync::OnceLock;
 
+#[cfg(any(feature = "documents", feature = "code-search"))]
+mod failure;
+mod model_key;
+#[cfg(any(feature = "documents", feature = "code-search"))]
+mod reranker;
 mod residency;
+pub mod static_tier;
 mod windows;
+
+pub use model_key::model_key;
 
 pub use windows::DEFAULT_BATCH_TOKENS;
 
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use reranker::{NoReranker, Reranker, XbergReranker};
+
+#[cfg(any(feature = "documents", feature = "code-search"))]
+pub use failure::{embed_failure, known_preset_dimension};
 use residency::Use;
 
 use anyhow::{Context, Result, anyhow};
@@ -14,36 +27,6 @@ use xberg::embeddings::EMBEDDING_PRESETS;
 use xberg::{EmbeddingConfig, EmbeddingModelType};
 
 use crate::config::OnnxProvider;
-
-/// The identity of `preset`'s model, stamped on every stored vector and naming the vector stores:
-/// the preset name, then a digest of what xberg loads for it (repository, file, sibling files,
-/// pooling, dimension, backend, query prefix). An xberg release that points a preset name at
-/// another model changes the digest, so vectors of the old model are re-embedded instead of being
-/// mixed with the new one's. An unknown preset is its own name.
-pub fn model_key(preset: &str) -> std::borrow::Cow<'static, str> {
-    static KEYS: OnceLock<ahash::AHashMap<String, String>> = OnceLock::new();
-    let keys = KEYS.get_or_init(|| {
-        EMBEDDING_PRESETS
-            .iter()
-            .map(|p| {
-                let identity = format!(
-                    "{}\0{}\0{:?}\0{}\0{}\0{:?}\0{:?}",
-                    p.model_repo, p.model_file, p.additional_files, p.pooling, p.dimensions, p.backend, p.query_prefix
-                );
-                let digest = crate::hashing::hash_bytes(identity.as_bytes());
-                let hex = crate::hashing::hex_buf(&digest);
-                (
-                    p.name.clone(),
-                    format!("{}@{}", p.name, &crate::hashing::hex_str(&hex)[..12]),
-                )
-            })
-            .collect()
-    });
-    match keys.get(preset) {
-        Some(key) => std::borrow::Cow::Borrowed(key.as_str()),
-        None => std::borrow::Cow::Owned(preset.to_string()),
-    }
-}
 
 /// Translate `[resources] onnx_provider` into xberg's acceleration setting. `Auto` yields `None`, so
 /// xberg applies its own platform default.
@@ -244,6 +227,9 @@ pub type FakeEmbed = fn(&str) -> Result<Vec<f32>>;
 /// Vector length of `preset`, or the error [`SharedEmbedder::load`] gives for it: the preset table
 /// lookup alone, with no model or config built.
 pub(crate) fn preset_dimension(preset: &str) -> Result<u16> {
+    if let Some(backend) = static_tier::backend_for(preset) {
+        return Ok(backend.dim());
+    }
     let meta = EMBEDDING_PRESETS.iter().find(|p| p.name == preset).ok_or_else(|| {
         anyhow!(
             "unknown embedding preset '{preset}'; available: {}",
@@ -269,7 +255,11 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         &self,
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
     ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
-        preset_dimension(spec.preset).map_err(|error| crate::scan_retrieval::RetrievalError(format!("{error:#}")))
+        known_preset_dimension(spec.preset)
+    }
+
+    fn model_id(&self, spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+        model_key(spec.preset).into_owned()
     }
 
     fn embed_batch(
@@ -277,10 +267,11 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+        known_preset_dimension(spec.preset)?;
         SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)
             .map(|embedder| embedder.with_batch_tokens(spec.batch_tokens))
             .and_then(|embedder| embedder.embed_batch(texts))
-            .map_err(|error| crate::scan_retrieval::RetrievalError(format!("{error:#}")))
+            .map_err(|error| embed_failure(&error))
     }
 }
 
@@ -297,6 +288,8 @@ pub struct SharedEmbedder {
     /// Padded-token budget of one model call (`[resources] embed_batch_tokens`); see
     /// [`windows::plan_windows`].
     batch_tokens: usize,
+    /// The in-process backend of a static-tier preset; `None` for an ONNX preset.
+    static_backend: Option<std::sync::Arc<dyn static_tier::StaticVectorBackend>>,
     /// A stand-in for the model: tests exercise the callers of an embedder without loading one.
     #[cfg(any(test, feature = "test-support"))]
     fake: Option<FakeEmbed>,
@@ -340,7 +333,7 @@ impl SharedEmbedder {
             normalize: true,
             batch_size,
             show_download_progress: false,
-            cache_dir: None,
+            cache_dir: crate::config::engine::model_cache_dir(),
             acceleration: acceleration(provider),
             max_embed_duration_secs: Some(60),
             max_sequence_length: None,
@@ -351,6 +344,7 @@ impl SharedEmbedder {
             model_name: preset.to_string(),
             max_embed_threads,
             batch_tokens: DEFAULT_BATCH_TOKENS,
+            static_backend: static_tier::backend_for(preset),
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
         })
@@ -385,6 +379,9 @@ impl SharedEmbedder {
         if let Some(fake) = self.fake {
             return fake(text);
         }
+        if let Some(backend) = &self.static_backend {
+            return Ok(backend.embed(text));
+        }
         load_failure::recent(&self.model_name)?;
         let (config, model, text) = (self.config.clone(), self.model_name.clone(), text.to_string());
         load_failure::remember(
@@ -408,6 +405,9 @@ impl SharedEmbedder {
 
     /// The preset's query prefix, if it has one.
     pub fn query_prefix(&self) -> Option<String> {
+        if self.static_backend.is_some() {
+            return None;
+        }
         xberg::embeddings::embedding_query_prefix(&self.config).filter(|prefix| !prefix.is_empty())
     }
 
@@ -432,18 +432,22 @@ impl SharedEmbedder {
         if let Some(fake) = self.fake {
             return texts.iter().map(|text| fake(text)).collect();
         }
+        if let Some(backend) = &self.static_backend {
+            return static_tier::embed_batch(backend.as_ref(), texts);
+        }
         load_failure::recent(&self.model_name)?;
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
-            load_failure::remember(
-                &self.model_name,
-                self.run_tracked(Use::Pass, move || {
-                    let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-                    xberg::embeddings::embed_texts(&refs, &config)
-                        .with_context(|| format!("embed_texts(preset={model}, batch={})", refs.len()))
-                })?,
-            )
+            let outcome = self.run_tracked(Use::Pass, move || {
+                let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+                let started = std::time::Instant::now();
+                let embedded = xberg::embeddings::embed_texts(&refs, &config)
+                    .with_context(|| format!("embed_texts(preset={model}, batch={})", refs.len()));
+                crate::embed_observer::observe_batch(started.elapsed());
+                embedded
+            })?;
+            load_failure::remember(&self.model_name, outcome)
         })
     }
 
@@ -527,6 +531,7 @@ pub fn with_query_prefix(prefix: Option<&str>, query: &str) -> String {
 /// release. A reranker that failed to load is not tried again for a while, so an offline machine
 /// does not retry the download on every search.
 #[cfg(any(feature = "documents", feature = "code-search"))]
+#[deprecated(note = "use `Reranker`; its implementations keep this bookkeeping and name no xberg type")]
 pub fn rerank(
     query: String,
     documents: Vec<String>,
@@ -969,24 +974,5 @@ mod tests {
             "query: rivers"
         );
         assert_eq!(super::with_query_prefix(None, "rivers"), "rivers");
-    }
-}
-
-#[cfg(test)]
-mod model_key_tests {
-    use super::model_key;
-
-    #[test]
-    fn a_preset_is_identified_by_its_model_not_only_its_name() {
-        let balanced = model_key("balanced");
-        assert!(balanced.starts_with("balanced@"), "{balanced}");
-        assert_eq!(balanced.len(), "balanced@".len() + 12);
-        assert_eq!(balanced, model_key("balanced"), "stable within a build");
-        assert_ne!(
-            balanced.trim_start_matches("balanced@"),
-            model_key("multilingual").trim_start_matches("multilingual@"),
-            "two models of one dimension have different digests"
-        );
-        assert_eq!(model_key("not-a-preset"), "not-a-preset");
     }
 }

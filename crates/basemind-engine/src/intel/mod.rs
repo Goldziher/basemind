@@ -37,8 +37,14 @@ pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;
+/// Chunk layout for the resolve pass: same-content files share one resolution, heaviest first.
+pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
+/// Resolves files beside the extract phase, warming the per-file cache the resolve pass reads.
+pub(crate) mod resolve_stream;
+/// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.
+pub(crate) mod resolve_stream_budget;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.
@@ -55,6 +61,8 @@ pub mod stackgraph;
 /// Byte-bounded serial index staging for the resolve pass and the cross-file stitch, reporting to
 /// the same process-wide staged-byte ledger the scanner's parallel path uses.
 pub(crate) mod stage_budget;
+/// Memory readings the resolve pass writes at its stage boundaries.
+pub(crate) mod stage_memory;
 /// Cross-file resolution stitch (importer binding → resolved target export), run once at the end
 /// of the scanner's resolve pass. Resolves each importer's specifiers via the per-language
 /// [`resolver::SpecifierResolver`], so it covers any language with a compiled-in resolver (JS/TS

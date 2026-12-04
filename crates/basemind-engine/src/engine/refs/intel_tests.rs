@@ -56,3 +56,21 @@ fn containing_edge_respects_spans() {
     assert!(containing_edge(std::slice::from_ref(&spanned), 24).is_some());
     assert!(containing_edge(std::slice::from_ref(&spanned), 25).is_none());
 }
+
+#[test]
+fn a_degraded_file_is_noted_with_its_reason_and_engine() {
+    assert_eq!(
+        degraded_note(Some(ResolveEngine::Locals), Some(DegradedReason::NodeCap)).as_deref(),
+        Some("resolution degraded for this file: node_cap (engine: locals)")
+    );
+    assert_eq!(
+        degraded_note(None, Some(DegradedReason::NonUtf8)).as_deref(),
+        Some("resolution degraded for this file: non_utf8 (engine: none)")
+    );
+}
+
+#[test]
+fn a_file_the_preferred_engine_resolved_gets_no_note() {
+    assert_eq!(degraded_note(Some(ResolveEngine::Stackgraph), None), None);
+    assert_eq!(degraded_note(None, None), None);
+}

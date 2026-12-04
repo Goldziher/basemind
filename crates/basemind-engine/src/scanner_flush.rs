@@ -350,7 +350,7 @@ fn flush_code_batches_if_any(
 /// reuses an already-open LanceStore.
 #[cfg(feature = "code-search")]
 pub(crate) fn flush_code_removals_if_any(store: &mut Store, config: &Config, filters: &Filters, stale: &[String]) {
-    crate::scanner_code::delete_stale_code_chunks(store, config, filters.retrieval.vectors, stale);
+    crate::scanner_code::delete_stale_code_chunks(store, config, &*filters.retrieval.vectors, stale);
 }
 
 #[cfg(not(feature = "code-search"))]
@@ -451,5 +451,6 @@ pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource<'_>)
             Ok(repo) => crate::git::scope_key(&repo),
             Err(_) => crate::git::path_scope_key(root),
         },
+        crate::scanner::ScanSource::Custom(_) => crate::git::path_scope_key(root),
     }
 }

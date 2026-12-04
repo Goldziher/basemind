@@ -63,6 +63,73 @@ pub struct FileFacts {
     pub import_uses: Vec<ResolvedEdge>,
 }
 
+impl FileFacts {
+    /// Give back the capacity the vectors and strings hold beyond their contents. Facts of every
+    /// importer stay resident for the whole stitch, and the growth slack of a collected vector or
+    /// a parsed string is memory nothing will use.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        for import in &mut self.imports {
+            import.local.shrink_to_fit();
+            import.specifier.shrink_to_fit();
+            if let Some(imported) = &mut import.imported {
+                imported.shrink_to_fit();
+            }
+        }
+        for export in &mut self.exports {
+            export.name.shrink_to_fit();
+        }
+        for reexport in &mut self.reexports {
+            reexport.specifier.shrink_to_fit();
+            if let Some(named) = &mut reexport.named {
+                named.exported.shrink_to_fit();
+                named.imported.shrink_to_fit();
+            }
+        }
+        self.imports.shrink_to_fit();
+        self.exports.shrink_to_fit();
+        self.reexports.shrink_to_fit();
+        self.import_uses.shrink_to_fit();
+    }
+
+    /// Estimated heap bytes the facts hold: the capacity of every vector and string, without
+    /// allocator overhead. What the stage memory readings report for the resident importers.
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let imports: usize = self
+            .imports
+            .iter()
+            .map(|i| i.local.capacity() + i.specifier.capacity() + i.imported.as_ref().map_or(0, String::capacity))
+            .sum();
+        let exports: usize = self.exports.iter().map(|e| e.name.capacity()).sum();
+        let reexports: usize = self
+            .reexports
+            .iter()
+            .map(|r| {
+                r.specifier.capacity()
+                    + r.named
+                        .as_ref()
+                        .map_or(0, |n| n.exported.capacity() + n.imported.capacity())
+            })
+            .sum();
+        imports
+            + exports
+            + reexports
+            + self.imports.capacity() * size_of::<ImportEdge>()
+            + self.exports.capacity() * size_of::<ExportEdge>()
+            + self.reexports.capacity() * size_of::<ReexportEdge>()
+            + self.import_uses.capacity() * size_of::<ResolvedEdge>()
+    }
+}
+
+/// Estimated heap bytes of every importer's facts in `importers`, keys included.
+pub(crate) fn resident_heap_bytes(importers: &AHashMap<String, FileFacts>) -> u64 {
+    let bytes: usize = importers
+        .iter()
+        .map(|(rel, facts)| rel.capacity() + facts.heap_bytes())
+        .sum();
+    u64::try_from(bytes).unwrap_or(u64::MAX)
+}
+
 /// Commit the cross-file edge batch in bounded chunks, matching the primary scan's
 /// `INDEX_COMMIT_BATCH`: caps peak memory and periodically releases Fjall's write lock so a
 /// concurrent MCP reader isn't blocked for the whole stitch. A count of edges is not itself a
@@ -142,16 +209,30 @@ impl<'a> FactsCatalog<'a> {
         })
     }
 
-    /// The `name_start` of `key`'s export called `name`.
+    /// The `name_start` of `key`'s export called `name`. A file with few exports is scanned in
+    /// place; only a barrel with many gets a name map, so the catalogue keeps a copy of the names of
+    /// the few files where a scan would be slow instead of those of every file a stitch touches.
     fn export_start(&self, key: &str, name: &str) -> Option<u32> {
+        let facts = self.facts(key)?;
+        if facts.exports.len() < EXPORT_MAP_MIN_EXPORTS {
+            return last_export_start(&facts.exports, name);
+        }
         let map = self.export_maps.get_or_init(key.to_string(), || {
-            let facts = self.facts(key)?;
             Some(Arc::new(
                 facts.exports.iter().map(|e| (e.name.clone(), e.name_start)).collect(),
             ))
         })?;
         map.get(name).copied()
     }
+}
+
+/// Exports a file needs before [`FactsCatalog::export_start`] builds a name map for it.
+const EXPORT_MAP_MIN_EXPORTS: usize = 64;
+
+/// The `name_start` of the export called `name`; the last one when a name is exported twice, as the
+/// name map of a file with many exports answers.
+fn last_export_start(exports: &[ExportEdge], name: &str) -> Option<u32> {
+    exports.iter().rev().find(|e| e.name == name).map(|e| e.name_start)
 }
 
 /// Resolve `wanted` to its ultimate exported definition starting from `target_rel`, transparently
@@ -465,6 +546,10 @@ impl FileEdgesBuilder {
 
 #[path = "xfile_parallel.rs"]
 mod parallel;
+
+#[cfg(test)]
+#[path = "xfile_catalog_tests.rs"]
+mod catalog_tests;
 
 #[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
 #[path = "xfile_parallel_tests.rs"]

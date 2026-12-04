@@ -32,6 +32,29 @@ The crate never depends on `rmcp`, `clap` or `hyper`.
 - `engine`: `Workspace`, the caches it reads through and its operations, each failing with an
   `EngineError`.
 
+## The supported surface
+
+`basemind_engine::api` is what an embedder may depend on; every other top-level module is an internal,
+hidden from the documentation unless the `unstable-internals` feature is on. The guide is
+[`docs/embedding.md`](../../docs/embedding.md); `crates/engine-embed` is the recipe as a program.
+
+## One call over the operations
+
+`engine::api` holds `Request`, `Response` and `Workspace::call`: a request names an operation (the
+tool's own name, such as `code_outline` or `git_log`) and carries its parameters; the response holds
+the operation's own result type, which serializes as the tool answers it. `call` runs the same
+`Workspace` method the MCP adapter and the CLI run, on the calling thread.
+
+```rust
+use basemind_engine::engine::api::{CallControl, Request};
+
+let request: Request = serde_json::from_str(r#"{"op": "code_outline", "params": {"path": "src/lib.rs"}}"#)?;
+let response = workspace.call(request, &CallControl::none())?;
+```
+
+`code_search`, `docs_search`, `code_chunk` and the memory operations are not in it yet: their
+signatures depend on a build's features.
+
 ## License
 
 MIT

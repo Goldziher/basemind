@@ -95,6 +95,11 @@ enum Cmd {
     /// when one already runs.
     #[command(name = "embed-worker", hide = true)]
     EmbedWorker,
+    /// Serve document extraction requests on stdin and stdout until stdin closes. A scan with
+    /// `[documents] isolate = "process"` starts a pool of these; nothing else should.
+    #[cfg(feature = "documents")]
+    #[command(name = "extract-worker", hide = true)]
+    ExtractWorker,
     /// Long-running watcher; keeps the code map current as files change.
     #[command(after_long_help = basemind::cli::help::WATCH)]
     Watch,
@@ -178,10 +183,18 @@ enum Cmd {
     /// the daemon.
     #[command(subcommand)]
     Cache(basemind::cli::admin::CacheCmd),
+    /// Carry the blob store to another data home: `export` writes an archive, `import` reads one. Runs
+    /// in this process, offline.
+    #[command(subcommand)]
+    Index(basemind::cli::index::IndexCmd),
     /// Before a release-minor rebuild: `--plan` prints, per repository group and workspace, what
     /// the next scan rebuilds, the bytes freed and needed, and a scan estimate. Offline, read-only.
     #[command(after_long_help = basemind::cli::help::UPGRADE)]
     Upgrade(basemind::cli::upgrade::UpgradeArgs),
+    /// List the embedding, reranker and tokenizer models this build downloads, or fetch them ahead
+    /// of use into the model cache (`models list` / `models prefetch`).
+    #[command(subcommand)]
+    Models(basemind::cli::models::ModelsCmd),
     /// Manage the user-global agent-comms broker daemon (needs `--features comms`).
     #[cfg(all(feature = "comms", any(unix, windows)))]
     Comms {
@@ -486,6 +499,8 @@ fn run() -> Result<()> {
         }
         Cmd::Rescan(args) => cmd_rescan(&root, &args, scan_output),
         Cmd::EmbedWorker => cmd_embed_worker(&root, verbosity),
+        #[cfg(feature = "documents")]
+        Cmd::ExtractWorker => basemind::extract::doc_worker::serve(std::io::stdin().lock(), std::io::stdout().lock()),
         Cmd::Watch => cmd_watch(&root, verbosity, no_color),
         Cmd::Code(c) => {
             let _ = basemind::lang::ensure_grammars();
@@ -519,7 +534,9 @@ fn run() -> Result<()> {
         },
         Cmd::Serve { lead, agents_policy } => cmd_serve(&root, &view, lead, agents_policy.as_deref()),
         Cmd::Cache(action) => basemind::cli::run_cache(&root, action, json),
+        Cmd::Index(cmd) => basemind::cli::index::run(&cmd, json, &mut std::io::stdout().lock()),
         Cmd::Upgrade(args) => basemind::cli::upgrade::run(&args, json, &mut std::io::stdout().lock()),
+        Cmd::Models(action) => basemind::cli::models::run(action, json, &mut std::io::stdout().lock()),
         Cmd::Sessions(args) => basemind::cli::sessions::run(&root, json, &args),
         // An explicit `--root` selects the per-repo line for that (resolved) workspace; bare
         // `basemind statusline` keeps the daemon hot-workspace summary.
@@ -538,7 +555,7 @@ fn run() -> Result<()> {
 
 /// Emit a `WARN` when a global flag was supplied to a subcommand that does not
 /// consume it. `--view` affects the tool subcommands, the coordination groups and `serve`; `--json`
-/// the tool subcommands, the coordination groups, `sessions`, `scan` and `rescan`. Everything else
+/// the tool subcommands, the coordination groups, `sessions`, `scan`, `rescan` and `models`. Everything else
 /// ignores them, so warning prevents a no-op flag from looking effective.
 fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
     let consumes_json = matches!(
@@ -550,6 +567,7 @@ fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
             | Cmd::Admin(_)
             | Cmd::Cache(_)
             | Cmd::Upgrade(_)
+            | Cmd::Index(_)
             | Cmd::Status
             | Cmd::Overview(_)
             | Cmd::Doctor
@@ -561,7 +579,8 @@ fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
             Cmd::Comms { .. } | Cmd::Agent { .. } | Cmd::Workspace { .. } | Cmd::Daemon { .. }
         );
     let consumes_view = consumes_json || matches!(cmd, Cmd::Serve { .. });
-    let consumes_json = consumes_json || matches!(cmd, Cmd::Sessions(_) | Cmd::Scan(_) | Cmd::Rescan(_));
+    let consumes_json =
+        consumes_json || matches!(cmd, Cmd::Sessions(_) | Cmd::Scan(_) | Cmd::Rescan(_) | Cmd::Models(_));
 
     if json && !consumes_json {
         tracing::warn!("--json has no effect on this subcommand; ignoring");

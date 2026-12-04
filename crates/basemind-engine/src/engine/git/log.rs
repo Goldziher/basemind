@@ -94,12 +94,17 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
                 kind: None,
                 line: p.line,
                 limit: p.limit,
-                hash_mode: None,
+                hash_mode: p.hash_mode,
                 cursor: p.cursor,
                 max_tokens,
             },
         )
         .map(GitLogResult::Symbol);
+    }
+    if p.hash_mode.is_some() {
+        return Err(shape_error(
+            "`hash_mode` picks how `symbol` history compares bodies and needs it",
+        ));
     }
     if p.line.is_some() {
         return Err(shape_error("`line` picks one definition of `symbol` and needs it"));
@@ -367,7 +372,10 @@ fn run_status(ws: &Workspace, within: Option<RelPath>) -> Result<WorkingTreeStat
         Some(_) => repo.status_per_file(),
         None => repo.status_porcelain(),
     }
-    .map_err(|e| EngineError::internal(format!("git status: {e}")))?;
+    .map_err(|e| match e {
+        crate::git::GitError::NoWorkTree { .. } => EngineError::Git(e),
+        other => EngineError::internal(format!("git status: {other}")),
+    })?;
     let mut omitted = 0;
     let mut any = false;
     let mut bucket = |mut paths: Vec<RelPath>| {

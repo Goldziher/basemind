@@ -18,6 +18,10 @@ pub(crate) const SCAN_FILES: &str = "basemind.scan.files";
 pub(crate) const TOOL_CALL_DURATION: &str = "basemind.tool.call.duration";
 /// Time a tool call waited for admission, in seconds.
 pub(crate) const ADMISSION_WAIT_DURATION: &str = "basemind.admission.wait.duration";
+/// Embedding batches run, one per model call.
+pub(crate) const EMBED_BATCHES: &str = "basemind.embed.batches";
+/// Wall time of one embedding batch, in seconds.
+pub(crate) const EMBED_BATCH_DURATION: &str = "basemind.embed.batch.duration";
 /// Size of the workspace index on disk, in bytes.
 pub(crate) const INDEX_SIZE: &str = "basemind.index.size";
 /// Size of the vector stores on disk, in bytes.
@@ -67,6 +71,18 @@ const SPECS: &[Spec] = &[
         name: ADMISSION_WAIT_DURATION,
         unit: "s",
         description: "Time a tool call waited for admission.",
+        kind: Kind::Histogram,
+    },
+    Spec {
+        name: EMBED_BATCHES,
+        unit: "{batch}",
+        description: "Embedding batches run.",
+        kind: Kind::Counter,
+    },
+    Spec {
+        name: EMBED_BATCH_DURATION,
+        unit: "s",
+        description: "Wall time of one embedding batch.",
         kind: Kind::Histogram,
     },
     Spec {
@@ -194,6 +210,11 @@ pub(crate) fn tool_call(tool: &'static str, outcome: &'static str, elapsed: Dura
 
 pub(crate) fn admission_wait(elapsed: Duration) {
     observe(ADMISSION_WAIT_DURATION, Vec::new(), elapsed);
+}
+
+pub(crate) fn embedding_batch(elapsed: Duration) {
+    add(EMBED_BATCHES, Vec::new(), 1);
+    observe(EMBED_BATCH_DURATION, Vec::new(), elapsed);
 }
 
 pub(crate) fn store_size(index_bytes: u64, vector_bytes: u64) {

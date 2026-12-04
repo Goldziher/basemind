@@ -48,6 +48,52 @@ fn occurrence_of(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) ->
     if nested { index | NESTED_OCCURRENCE } else { index }
 }
 
+/// A definition's identity beyond its position: its signature, whitespace runs collapsed, and its
+/// position among the same-named definitions of that nesting with that signature. `git_log` follows
+/// a symbol through history by it, so a definition inserted, removed or reordered among same-named
+/// ones with other signatures (overloads, same-named methods of other types) does not change which
+/// one is followed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureKey {
+    pub signature: String,
+    pub position: usize,
+}
+
+/// `symbol`'s signature with whitespace runs collapsed; empty when it has none.
+fn signature_text(symbol: &Symbol) -> String {
+    symbol
+        .signature
+        .as_deref()
+        .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default()
+}
+
+/// The [`SignatureKey`] of `picked` among `candidates`, the same-named definitions of `symbols`.
+pub(crate) fn signature_key(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) -> SignatureKey {
+    let nested = is_nested(symbols, picked);
+    let signature = signature_text(picked);
+    let position = candidates
+        .iter()
+        .filter(|c| is_nested(symbols, c) == nested && signature_text(c) == signature)
+        .position(|c| std::ptr::eq(*c, picked))
+        .unwrap_or(0);
+    SignatureKey { signature, position }
+}
+
+/// The definition `key` names among the same-named definitions of `symbols` that nest as
+/// `occurrence` does; `None` when no definition has that signature.
+pub(crate) fn nth_with_signature<'a>(
+    symbols: &'a [Symbol],
+    same_name: impl Iterator<Item = &'a Symbol>,
+    occurrence: usize,
+    key: &SignatureKey,
+) -> Option<&'a Symbol> {
+    let nested = occurrence & NESTED_OCCURRENCE != 0;
+    same_name
+        .filter(|s| is_nested(symbols, s) == nested && signature_text(s) == key.signature)
+        .nth(key.position)
+}
+
 /// The definition `occurrence` names among the same-named definitions of `symbols`.
 pub(crate) fn nth_occurrence<'a>(
     symbols: &'a [Symbol],
@@ -60,6 +106,7 @@ pub(crate) fn nth_occurrence<'a>(
 }
 
 /// 1-based inclusive line span of `symbol`. Without the file's bytes only the first line is known.
+/// A span that runs on past its last line's terminator ends on that line, not on the next one.
 pub(crate) fn line_span(symbol: &Symbol, source: Option<&[u8]>) -> (u32, u32) {
     let line = symbol.start_row + 1;
     let Some(bytes) = source else {
@@ -67,7 +114,9 @@ pub(crate) fn line_span(symbol: &Symbol, source: Option<&[u8]>) -> (u32, u32) {
     };
     let start = (symbol.start_byte as usize).min(bytes.len());
     let end = (symbol.end_byte as usize).min(bytes.len()).max(start);
-    let newlines = memchr::memchr_iter(b'\n', &bytes[start..end]).count() as u32;
+    let span = &bytes[start..end];
+    let span = span.strip_suffix(b"\n").unwrap_or(span);
+    let newlines = memchr::memchr_iter(b'\n', span).count() as u32;
     (line, line + newlines)
 }
 
@@ -199,6 +248,7 @@ mod tests {
             start_col: 0,
             signature: None,
             decorators: Vec::new(),
+            scope: Default::default(),
         }
     }
 
@@ -215,6 +265,20 @@ mod tests {
             Ok(_) => panic!("expected a refusal"),
             Err(error) => error.to_string(),
         }
+    }
+
+    #[test]
+    fn a_span_that_includes_its_last_terminator_ends_on_its_last_line() {
+        let with_terminator = symbol("new", 0, 0, 13);
+        assert_eq!(line_span(&with_terminator, Some(SOURCE)), (1, 2));
+        let without_terminator = symbol("new", 0, 0, 12);
+        assert_eq!(line_span(&without_terminator, Some(SOURCE)), (1, 2));
+        let blank_tail = symbol("new", 0, 0, 14);
+        assert_eq!(
+            line_span(&blank_tail, Some(SOURCE)),
+            (1, 3),
+            "a blank last line is a line"
+        );
     }
 
     #[test]

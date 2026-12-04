@@ -12,6 +12,9 @@
 //!   admitted when nothing else is held, so an oversized file runs alone and never deadlocks.
 //! - Waiters are admitted in arrival order, so a large file cannot be starved by a stream of small
 //!   ones slipping past it.
+//! - The weight is an estimate, and a small pathological file can cost far more than it weighs while
+//!   freed pages linger in each worker's heap. So every build weighs at least [`MIN_WEIGHT_BYTES`],
+//!   which caps concurrency at about the budget divided by that floor however small the files are.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -25,27 +28,41 @@ pub(super) const DEFAULT_BUDGET_BYTES: usize = 2 << 30;
 /// ordinary files through side by side.
 const MIN_BUDGET_BYTES: usize = 256 << 20;
 
+/// Largest budget a footprint ceiling may yield. Admitted builds are live at once, so the budget
+/// is the stitching phase's memory ceiling whatever the machine has: a quarter of a large
+/// footprint would otherwise let the pass grow by that much. Ordinary files weigh tens of
+/// megabytes each, so the cap still admits more builds than the pool has workers.
+pub(super) const MAX_BUDGET_BYTES: usize = 4 << 30;
+
 /// Divisor applied to the footprint ceiling: stitching may hold a quarter of the process budget,
 /// leaving the rest to extraction, parsing and the index.
 const FOOTPRINT_SHARE: u64 = 4;
+
+/// Least weight any build holds, so a swarm of tiny files cannot all be admitted at once: tiny
+/// files can still cost hundreds of megabytes of transient memory each. Clamped to the budget, so
+/// an oversized or floor-weight file is still admitted alone and never deadlocks.
+pub(super) const MIN_WEIGHT_BYTES: usize = 256 << 20;
 
 /// Estimated transient bytes held per source byte while a file is built and stitched. Measured
 /// large files (100-200 KB) hold 1-2 GB, about 10 KB per byte; the estimate is deliberately a little
 /// under that because the step, path and phase caps bound the pathological tail.
 pub(super) const BYTES_PER_SOURCE_BYTE: usize = 8 * 1024;
 
-/// The budget for a footprint ceiling of `limit_mb` MiB; `0` (no ceiling known) is the default.
+/// The budget for a footprint ceiling of `limit_mb` MiB, between [`MIN_BUDGET_BYTES`] and
+/// [`MAX_BUDGET_BYTES`]; `0` (no ceiling known) is the default.
 pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
     if limit_mb == 0 {
         return DEFAULT_BUDGET_BYTES;
     }
     let bytes = limit_mb.saturating_mul(1 << 20) / FOOTPRINT_SHARE;
-    usize::try_from(bytes).unwrap_or(usize::MAX).max(MIN_BUDGET_BYTES)
+    usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .clamp(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
 }
 
-/// Estimated admission weight of a file of `source_len` bytes.
+/// Estimated admission weight of a file of `source_len` bytes, never under [`MIN_WEIGHT_BYTES`].
 pub(super) fn weight_for(source_len: usize) -> usize {
-    source_len.saturating_mul(BYTES_PER_SOURCE_BYTE)
+    source_len.saturating_mul(BYTES_PER_SOURCE_BYTE).max(MIN_WEIGHT_BYTES)
 }
 
 #[derive(Default)]
@@ -90,6 +107,7 @@ impl Drop for Permit<'_> {
 }
 
 impl Admission {
+    /// An admission holding at most `budget` bytes of weight at once.
     pub(super) const fn new(budget: usize) -> Self {
         Self {
             budget: AtomicUsize::new(budget),
@@ -127,7 +145,8 @@ impl Admission {
         weight.clamp(1, self.budget().max(1))
     }
 
-    /// Whether `weight` fits beside what is held: always when nothing is held.
+    /// Whether `weight` may be admitted beside what is held: always when nothing is held, else when
+    /// it fits the budget.
     fn fits(&self, state: &State, weight: usize) -> bool {
         state.used == 0 || state.used.saturating_add(weight) <= self.budget()
     }

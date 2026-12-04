@@ -5,6 +5,7 @@
 
 use ahash::AHashSet;
 
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::freshness;
 use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tiers, WalkLimits, import_graph};
@@ -25,6 +26,7 @@ const SYMBOL_DEFINITIONS_MAX: usize = 256;
 /// The files the walk starts from, and what named them.
 struct Targets {
     kind: &'static str,
+    truncated: bool,
     paths: Vec<RelPath>,
     definitions: Vec<ImpactDefinition>,
     scope_files: Option<usize>,
@@ -34,6 +36,14 @@ impl Workspace {
     /// `basemind code impact`: the files that import the target files and the files they import,
     /// transitively to `depth`, and for a symbol its graded callers and calls.
     pub fn code_impact(&self, p: ImpactParams) -> Result<ImpactResponse, EngineError> {
+        self.code_impact_until(p, &CallControl::default())
+    }
+
+    /// [`Workspace::code_impact`] that stops with [`EngineError::Cancelled`] once `control` says so:
+    /// before the target is resolved, after it, after the import graph is built, and before the
+    /// call-level answer of a symbol.
+    pub fn code_impact_until(&self, p: ImpactParams, control: &CallControl) -> Result<ImpactResponse, EngineError> {
+        control.check()?;
         let started = std::time::Instant::now();
         let named = usize::from(p.path.is_some()) + usize::from(p.symbol.is_some()) + usize::from(p.diff.is_some());
         if named != 1 {
@@ -45,22 +55,61 @@ impl Workspace {
         let limits = WalkLimits::new(p.depth);
         let tiers = tiers(p.include_type_imports, p.include_module_decls);
         let symbol = p.symbol.clone();
+        let follow_name_unique = p.follow_name_unique;
+        let changed_symbols = if p.symbols {
+            let Some(diff) = p.diff.as_deref() else {
+                return Err(shape("`symbols` needs a `diff`"));
+            };
+            Some(self.change_impact(diff)?)
+        } else {
+            None
+        };
+        let pin = pin_of(&p)?;
         let targets = if let Some(path) = p.path {
             file_target(self, path)?
         } else if let Some(name) = p.symbol {
-            symbol_target(self, &name)?
+            symbol_target(self, &name, pin.as_ref())?
         } else {
             diff_target(self, p.diff.as_deref().unwrap_or_default())?
         };
+        control.check()?;
         let graph = import_graph(self)?;
+        control.check()?;
         let mut response = answer(&graph, targets, limits, tiers);
+        control.check()?;
         if let Some(name) = symbol {
-            add_calls(self, &mut response, &name, limits.depth);
+            add_calls(self, &mut response, &name, limits.depth, follow_name_unique);
         }
+        response.changes = changed_symbols;
         impact_order::finish(&mut response);
         response.notice = self.lifecycle_notice();
         response.elapsed_us = elapsed_us(started);
         Ok(response)
+    }
+}
+
+/// The definition a symbol target is pinned to: its file and, when given, its first line.
+struct Pin {
+    path: RelPath,
+    line: Option<u32>,
+}
+
+impl Pin {
+    fn matches(&self, definition: &ImpactDefinition) -> bool {
+        definition.path == self.path && self.line.is_none_or(|line| definition.line == line)
+    }
+}
+
+/// The pin `symbol_path` and `symbol_line` name, refused when they lack a `symbol` to pin.
+fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
+    match (&p.symbol_path, p.symbol_line) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(shape("`symbol_line` needs `symbol_path`")),
+        (Some(_), _) if p.symbol.is_none() => Err(shape("`symbol_path` pins a `symbol`; name one")),
+        (Some(path), line) => Ok(Some(Pin {
+            path: path.clone(),
+            line,
+        })),
     }
 }
 
@@ -83,14 +132,15 @@ fn file_target(ws: &Workspace, path: RelPath) -> Result<Targets, EngineError> {
     }
     Ok(Targets {
         kind: "file",
+        truncated: false,
         paths: vec![path],
         definitions: Vec::new(),
         scope_files: None,
     })
 }
 
-/// Every file defining `name`, exactly.
-fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
+/// Every file defining `name`, exactly, or only the definition `pin` names.
+fn symbol_target(ws: &Workspace, name: &str, pin: Option<&Pin>) -> Result<Targets, EngineError> {
     let store = ws.store_read();
     let Some(view) = store.read_index_view() else {
         drop(store);
@@ -99,8 +149,8 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
         }));
     };
     let cache = ws.cache.load_full();
-    let mut definitions: Vec<ImpactDefinition> = view
-        .symbols_by_name_lookup(name, SYMBOL_DEFINITIONS_MAX)
+    let mut found: Vec<ImpactDefinition> = view
+        .symbols_by_name_lookup(name, SYMBOL_DEFINITIONS_MAX + 1)
         .into_iter()
         .filter(|(found, _, path, _)| found == name && store.index.files.contains_key(path))
         .filter_map(|(_, kind, path, start_byte)| {
@@ -116,11 +166,23 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
             })
         })
         .collect();
+    found.retain(|definition| pin.is_none_or(|pin| pin.matches(definition)));
+    let truncated = found.len() > SYMBOL_DEFINITIONS_MAX;
+    found.truncate(SYMBOL_DEFINITIONS_MAX);
+    let mut definitions = found;
     if definitions.is_empty() {
         drop(view);
         drop(store);
         if let Some(refusal) = index_not_ready(ws, "code impact") {
             return Err(refusal);
+        }
+        if let Some(pin) = pin {
+            let line = pin.line.map_or_else(String::new, |line| format!(":{line}"));
+            return Err(EngineError::invalid_argument(format!(
+                "`code impact`: no definition named `{name}` at {}{line} is indexed; find its path and line with \
+                 `basemind code symbols {name}`",
+                pin.path
+            )));
         }
         return Err(EngineError::invalid_argument(format!(
             "`code impact`: no definition named `{name}` is indexed; find the exact name with `basemind code \
@@ -133,6 +195,7 @@ fn symbol_target(ws: &Workspace, name: &str) -> Result<Targets, EngineError> {
     paths.dedup();
     Ok(Targets {
         kind: "symbol",
+        truncated,
         paths,
         definitions,
         scope_files: None,
@@ -162,6 +225,7 @@ fn diff_target(ws: &Workspace, diff: &str) -> Result<Targets, EngineError> {
     paths.sort_unstable();
     Ok(Targets {
         kind: "diff",
+        truncated: false,
         paths,
         definitions: Vec::new(),
         scope_files: Some(scope.len()),
@@ -169,8 +233,8 @@ fn diff_target(ws: &Workspace, diff: &str) -> Result<Targets, EngineError> {
 }
 
 /// The call-level answer of a symbol target: its callers over proven edges and the calls it makes.
-fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u8) {
-    let callers = upstream(ws, &response.definitions, name, depth);
+fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u8, follow_name_unique: bool) {
+    let callers = upstream(ws, &response.definitions, name, depth, follow_name_unique);
     let callees = downstream(ws, &response.definitions, name);
     response.callers = callers.rows;
     response.callers_truncated_reason = callers.truncated;
@@ -217,6 +281,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
     ImpactResponse {
         target: targets.kind,
         targets: targets.paths,
+        targets_truncated: targets.truncated,
         definitions: targets.definitions,
         scope_files: targets.scope_files,
         targets_in_cycles,
@@ -234,6 +299,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         impacted_files: 0,
         buckets: ImpactBuckets::default(),
         order: Vec::new(),
+        changes: None,
         coverage: coverage(graph),
         notes: notes(graph),
         notice: None,

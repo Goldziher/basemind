@@ -1,9 +1,13 @@
 #[cfg(test)]
+mod c_family_parity_tests;
+#[cfg(test)]
 mod call_position_tests;
 #[cfg(test)]
 mod call_site_tests;
 #[cfg(test)]
 mod const_signature_tests;
+#[cfg(test)]
+mod csharp_parity_tests;
 #[cfg(feature = "documents")]
 pub mod doc;
 #[cfg(feature = "documents")]
@@ -13,7 +17,11 @@ pub mod doc_fallback;
 #[cfg(feature = "documents")]
 pub mod doc_guard;
 #[cfg(feature = "documents")]
+pub mod doc_pool;
+#[cfg(feature = "documents")]
 pub mod doc_tiers;
+#[cfg(feature = "documents")]
+pub mod doc_worker;
 pub(crate) mod http;
 #[cfg(test)]
 mod java_modifier_tests;
@@ -23,17 +31,26 @@ pub mod l1;
 pub mod l2;
 pub mod l3;
 pub mod locals;
+mod metrics;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
 mod sql_header;
 mod starlark_header;
+pub mod symbol_id;
+#[cfg(test)]
+mod symbol_id_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
 mod symbol_kinds_script_tests;
 #[cfg(test)]
 mod symbol_kinds_tests;
+#[cfg(test)]
+mod symbol_metrics_tests;
+#[cfg(test)]
+mod symbol_test_marker_tests;
+mod test_marker;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -97,7 +114,7 @@ pub fn extract_l1_l2(
 /// - v4: path keys in the index and msgpack store became `RelPath` (BString) — the wire
 ///   format is identical for ASCII/UTF-8 paths but non-UTF-8 paths now round-trip via a
 ///   discriminated `{"bytes": [u8...]}` object.
-pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
+pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 
 /// Extractor epoch: a finer-grained sibling of [`SCHEMA_VER`] for extraction-OUTPUT changes that keep
 /// the serialized shape readable.
@@ -143,7 +160,19 @@ pub const SCHEMA_VER: u16 = crate::version::RELEASE_MINOR;
 /// - 13: TypeScript and TSX `new` expressions and `super(..)` calls, TSX component elements, Java
 ///   `new` expressions and method references, and Go generic calls through an index expression are
 ///   call sites.
-pub const EXTRACT_EPOCH: u16 = 13;
+/// - 14: a symbol records its container, qualified name and full span (first attribute or decorator
+///   to the end of the definition, with the end position).
+/// - 15: a SQL object's qualified name keeps its schema (`public.users`).
+/// - 16: a function, method, constructor or accessor records `{lines, params, max_nesting,
+///   cyclomatic}`.
+/// - 17: a symbol marked as a test (`#[test]`, `@Test`, `[Fact]`, a Python `test_*` function, a Go
+///   `TestXxx`) records `is_test`.
+/// - 18: Java files gain import rows (single-type, static and wildcard declarations).
+/// - 19: C# has an override query: calls, `new` expressions, base-list implementations, `using`
+///   imports, and struct, record, enum, enum member, delegate, constructor, property and field symbols.
+/// - 20: C and C++ files gain `#define` macros, `#include` imports, call sites and (C++) base-class
+///   implementations, and C++ namespaces, aliases, destructors and operators are symbols.
+pub const EXTRACT_EPOCH: u16 = 20;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -168,6 +197,12 @@ pub enum ExtractError {
     #[cfg(feature = "documents")]
     #[error("document extraction deferred: {0}")]
     DocDeferred(String),
+    /// The document extraction worker process failed (`[documents] isolate = "process"`): `reason` is
+    /// `worker_crashed`, `worker_timeout`, `worker_protocol` or `worker_unavailable`. The file is
+    /// reported failed and the pass continues with a fresh worker.
+    #[cfg(feature = "documents")]
+    #[error("document extraction worker failed ({reason}): {detail}")]
+    DocWorker { reason: &'static str, detail: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -267,6 +302,61 @@ pub struct Symbol {
     /// concept. Serde-default so old msgpack indices without this field still deserialize.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decorators: Vec<String>,
+    /// Where the symbol sits: its container, qualified name and full span. Unset in a blob written
+    /// before [`EXTRACT_EPOCH`] 14 and for symbols a query does not position (document headings).
+    #[serde(default, skip_serializing_if = "SymbolScope::is_unset")]
+    pub scope: SymbolScope,
+}
+
+/// The placement of a [`Symbol`] in its file, beyond the start `Symbol` itself records.
+///
+/// The span covers the whole definition including leading attributes and decorators (not doc
+/// comments); rows and columns are 0-based, columns count UTF-8 bytes, and the end is exclusive.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SymbolScope {
+    /// Index in [`FileMapL1::symbols`] of the nearest symbol whose range holds this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<u32>,
+    /// The container chain and the name, joined by `::` for Rust and `.` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    pub span_start_row: u32,
+    pub span_start_col: u32,
+    pub end_row: u32,
+    pub end_col: u32,
+    /// The symbol is a test: marked by an attribute or annotation, or named as its language's test
+    /// runner expects.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_test: bool,
+    /// Size and branching of a function-like symbol; `None` for any other symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<SymbolMetrics>,
+}
+
+/// Complexity of one function-like symbol, counted from node kinds in the outline walk.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SymbolMetrics {
+    /// Rows the definition spans.
+    pub lines: u32,
+    /// Entries in its parameter list.
+    pub params: u32,
+    /// Deepest nesting of branches, loops, `match` and `try` in its body; an `else if` adds none.
+    pub max_nesting: u32,
+    /// One plus the branches, loops, cases, handlers, conditional expressions and short-circuit
+    /// operators in its body, not counting a nested function.
+    pub cyclomatic: u32,
+}
+
+impl SymbolScope {
+    /// True for a scope no extractor filled: the serializer leaves it out.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// True when the span was recorded: a definition always ends past column 0 of row 0.
+    pub fn has_span(&self) -> bool {
+        (self.end_row, self.end_col) != (0, 0)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -316,6 +406,35 @@ pub enum SymbolKind {
     /// An HTTP route a server framework registers (ADR-0048). The name is the method and the
     /// normalized path (`GET /users/:param`); the signature is the handler's name.
     Route,
+}
+
+/// The wire name of a symbol kind, as every tool reports it.
+pub(crate) fn kind_to_str(k: SymbolKind) -> &'static str {
+    match k {
+        SymbolKind::Function => "function",
+        SymbolKind::Method => "method",
+        SymbolKind::Struct => "struct",
+        SymbolKind::Enum => "enum",
+        SymbolKind::Class => "class",
+        SymbolKind::Interface => "interface",
+        SymbolKind::Trait => "trait",
+        SymbolKind::Type => "type",
+        SymbolKind::Const => "const",
+        SymbolKind::Module => "module",
+        SymbolKind::Macro => "macro",
+        SymbolKind::Impl => "impl",
+        SymbolKind::Namespace => "namespace",
+        SymbolKind::Getter => "getter",
+        SymbolKind::Setter => "setter",
+        SymbolKind::Field => "field",
+        SymbolKind::Variable => "variable",
+        SymbolKind::EnumVariant => "enum_variant",
+        SymbolKind::Constructor => "constructor",
+        SymbolKind::Decorator => "decorator",
+        SymbolKind::Heading => "heading",
+        SymbolKind::Route => "route",
+        SymbolKind::Unknown => "unknown",
+    }
 }
 
 impl SymbolKind {

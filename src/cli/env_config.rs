@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::config::daemon::{AdmissionLimits, DaemonCaps};
-use crate::config::engine::DependencyHomes;
+use crate::config::engine::{DependencyHomes, DocIsolation};
 use crate::config::engine::{ExtraRootsGrant, bool_env};
 use crate::config::root_guard::ALLOW_ANY_ROOT_ENV;
 use crate::config::trust::{ALLOW_DEPENDENCY_ROOTS_ENV, ALLOW_FOLLOW_SYMLINKS_ENV};
@@ -28,6 +28,7 @@ use crate::store_gc::{BLOB_GC_GRACE_ENV, grace_from};
 use crate::store_gc_budget::{CACHE_BUDGET_ENV, cache_budget_with};
 use crate::store_gc_namespaces::{PRUNE_AFTER_DAYS_ENV, prune_hold_from};
 use crate::store_gc_protect::{CACHE_GRACE_ENV, cache_grace_from};
+use crate::store_gc_workspace_cap::{WORKSPACE_MAX_INDEX_ENV, WORKSPACE_MAX_VECTOR_ENV, cap_bytes_from};
 use crate::store_layout::DATA_HOME_ENV;
 
 pub const PARSE_TIMEOUT_MS_ENV: &str = "BASEMIND_PARSE_TIMEOUT_MS";
@@ -38,11 +39,23 @@ pub const OFFLINE_ENV: &str = "BASEMIND_OFFLINE";
 pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
 /// The language pack's own override of its grammar cache base, honoured as before.
 pub const GRAMMAR_CACHE_DIR_ENV: &str = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR";
+/// Base directory of the embedding and reranker model cache.
+pub const MODEL_CACHE_DIR_ENV: &str = "BASEMIND_MODEL_CACHE_DIR";
+/// Base directory of the tokenizer cache.
+pub const TOKENIZER_CACHE_DIR_ENV: &str = "BASEMIND_TOKENIZER_CACHE_DIR";
+/// The Hugging Face client's own cache variable, which the tokenizer download reads.
+pub const HF_HUB_CACHE_ENV: &str = "HF_HUB_CACHE";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
 pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
 pub const GIT_CACHE_MAX_BYTES_ENV: &str = "BASEMIND_GIT_CACHE_LOG_MAX_BYTES";
 pub const GREP_BLOOM_ENV: &str = "BASEMIND_GREP_BLOOM";
+/// `off` skips the reference-resolution warm-up during a scan; any other value keeps it.
+pub const RESOLVE_WARM_ENV: &str = "BASEMIND_RESOLVE_WARM";
+/// `thread` or `process`: where document extraction runs.
+pub const DOCUMENTS_ISOLATE_ENV: &str = "BASEMIND_DOCUMENTS_ISOLATE";
+/// Most document extraction worker processes alive at once in `process` mode.
+pub const DOCUMENT_WORKERS_ENV: &str = "BASEMIND_DOCUMENT_WORKERS";
 /// Cargo's home; `~/.cargo` when unset.
 pub const CARGO_HOME_ENV: &str = "CARGO_HOME";
 /// The Go module cache; `$GOPATH/pkg/mod` when unset.
@@ -110,19 +123,63 @@ pub fn engine_config_from(
     config.grammars.cache_dir = lookup(GRAMMAR_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
+    config.models.cache_dir = lookup(MODEL_CACHE_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(absolute);
     config.gc.budget = cache_budget_with(text(&lookup, CACHE_BUDGET_ENV).as_deref(), settings.cache.budget_mb);
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
     config.gc.superseded_hold = prune_hold_from(text(&lookup, PRUNE_AFTER_DAYS_ENV).as_deref());
+    config.gc.workspace_max_index_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref());
+    config.gc.workspace_max_vector_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref());
     config.min_free_bytes = headroom_bytes(text(&lookup, MIN_FREE_ENV).as_deref());
     config.max_live_daemons = max_live_daemons_from(text(&lookup, MAX_LIVE_DAEMONS_ENV).as_deref());
     git(&lookup, &mut config)?;
     config.index_cache_bytes = text(&lookup, INDEX_CACHE_BYTES_ENV).and_then(|raw| raw.parse::<u64>().ok());
     config.grep_bloom = flag(&lookup, GREP_BLOOM_ENV)?.unwrap_or(true);
+    config.resolve_warm = lookup(RESOLVE_WARM_ENV).is_none_or(|value| value != "off");
+    doc_isolation(&lookup, settings, &mut config)?;
     config.daemon_caps = DaemonCaps::from_vars(|name| text(&lookup, name));
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
     check_runtime_flags(&lookup)?;
     Ok(config)
+}
+
+/// The document-extraction isolation: the variable over the user settings over the default. A mode
+/// that is neither `thread` nor `process`, or a worker count that is not a positive integer, is an
+/// error: a misspelt isolation setting must not fall back to the weaker mode in silence.
+fn doc_isolation(
+    lookup: &impl Fn(&str) -> Option<OsString>,
+    settings: &UserSettings,
+    config: &mut EngineConfig,
+) -> Result<(), EngineError> {
+    let policy = &mut config.doc_isolation;
+    if let Some(mode) = settings.documents.isolate {
+        policy.mode = mode;
+    }
+    if let Some(workers) = settings.documents.workers.filter(|workers| *workers > 0) {
+        policy.workers = workers;
+    }
+    if let Some(value) = text(lookup, DOCUMENTS_ISOLATE_ENV) {
+        policy.mode = DocIsolation::parse(&value).ok_or_else(|| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENTS_ISOLATE_ENV} must be `thread` or `process`, not {value:?}"
+            ))
+        })?;
+    }
+    if let Some(value) = text(lookup, DOCUMENT_WORKERS_ENV) {
+        policy.workers = value
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|workers| *workers > 0)
+            .ok_or_else(|| {
+                EngineError::invalid_argument(format!(
+                    "{DOCUMENT_WORKERS_ENV} must be a positive integer, not {value:?}"
+                ))
+            })?;
+    }
+    Ok(())
 }
 
 /// Refuse a non-boolean value of the booleans the comms layer reads when it acts rather than at
@@ -216,7 +273,18 @@ pub fn model_hub_offline(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&
         .then_some((HF_HUB_OFFLINE_ENV, "1"))
 }
 
-/// Apply [`model_hub_offline`] to this process's environment, which the processes it starts inherit.
+/// The variable and value to set so the tokenizer is cached under `BASEMIND_TOKENIZER_CACHE_DIR`.
+/// xberg 1.5.4 takes no cache directory for the tokenizer and resolves it through the Hugging Face
+/// client, which reads `HF_HUB_CACHE`; a model has its own directory when `BASEMIND_MODEL_CACHE_DIR`
+/// is set, so only a model without one follows the tokenizer's.
+pub fn tokenizer_hub_cache(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&'static str, PathBuf)> {
+    lookup(TOKENIZER_CACHE_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(|value| (HF_HUB_CACHE_ENV, absolute(value)))
+}
+
+/// Apply [`model_hub_offline`] and [`tokenizer_hub_cache`] to this process's environment, which the
+/// processes it starts inherit.
 ///
 /// # Safety
 ///
@@ -224,6 +292,10 @@ pub fn model_hub_offline(lookup: impl Fn(&str) -> Option<OsString>) -> Option<(&
 /// the environment on another thread.
 pub unsafe fn export_model_hub_offline() {
     if let Some((name, value)) = model_hub_offline(|name| std::env::var_os(name)) {
+        // SAFETY: the caller guarantees no other thread exists yet.
+        unsafe { std::env::set_var(name, value) };
+    }
+    if let Some((name, value)) = tokenizer_hub_cache(|name| std::env::var_os(name)) {
         // SAFETY: the caller guarantees no other thread exists yet.
         unsafe { std::env::set_var(name, value) };
     }
@@ -482,6 +554,41 @@ mod tests {
     }
 
     #[test]
+    fn the_model_cache_variable_moves_the_model_cache() {
+        assert_eq!(config_of(&[]).models.cache_dir, None, "the Hugging Face default");
+        assert_eq!(config_of(&[(MODEL_CACHE_DIR_ENV, " ")]).models.cache_dir, None);
+        let cwd = std::env::current_dir().expect("cwd");
+        assert_eq!(
+            config_of(&[(MODEL_CACHE_DIR_ENV, "models")]).models.cache_dir,
+            Some(cwd.join("models"))
+        );
+        let absolute = cwd.join("srv").join("models");
+        assert_eq!(
+            config_of(&[(MODEL_CACHE_DIR_ENV, absolute.to_str().expect("utf-8 path"))])
+                .models
+                .cache_dir,
+            Some(absolute)
+        );
+    }
+
+    #[test]
+    fn the_tokenizer_cache_variable_names_the_hub_cache() {
+        let lookup = |value: Option<&'static str>| {
+            move |name: &str| {
+                (name == TOKENIZER_CACHE_DIR_ENV)
+                    .then(|| value.map(OsString::from))
+                    .flatten()
+            }
+        };
+        assert_eq!(tokenizer_hub_cache(lookup(None)), None);
+        assert_eq!(tokenizer_hub_cache(lookup(Some(" "))), None);
+        assert_eq!(
+            tokenizer_hub_cache(lookup(Some("/srv/tokenizers"))),
+            Some((HF_HUB_CACHE_ENV, PathBuf::from("/srv/tokenizers")))
+        );
+    }
+
+    #[test]
     fn the_cache_and_disk_variables_reach_the_gc_policy() {
         let config = config_of(&[
             (CACHE_BUDGET_ENV, "512"),
@@ -549,6 +656,49 @@ mod tests {
     }
 
     #[test]
+    fn document_extraction_runs_on_a_thread_unless_the_operator_says_otherwise() {
+        let policy = config_of(&[]).doc_isolation;
+        assert_eq!(policy.mode, DocIsolation::Thread);
+        assert_eq!(policy.workers, crate::config::engine::DEFAULT_DOC_WORKERS);
+        assert_eq!(policy.program, None);
+    }
+
+    #[test]
+    fn the_isolation_variables_win_over_the_user_settings() {
+        let mut settings = UserSettings::default();
+        settings.documents.isolate = Some(DocIsolation::Process);
+        settings.documents.workers = Some(2);
+        let from_settings = config_with(&[], &settings).doc_isolation;
+        assert_eq!((from_settings.mode, from_settings.workers), (DocIsolation::Process, 2));
+
+        let overridden = config_with(
+            &[(DOCUMENTS_ISOLATE_ENV, " Thread "), (DOCUMENT_WORKERS_ENV, "6")],
+            &settings,
+        )
+        .doc_isolation;
+        assert_eq!((overridden.mode, overridden.workers), (DocIsolation::Thread, 6));
+
+        let blank = config_with(&[(DOCUMENTS_ISOLATE_ENV, " ")], &settings).doc_isolation;
+        assert_eq!(blank.mode, DocIsolation::Process, "a blank variable counts as unset");
+    }
+
+    #[test]
+    fn a_misspelt_isolation_setting_is_an_error_not_the_weaker_mode() {
+        for (name, value) in [
+            (DOCUMENTS_ISOLATE_ENV, "sandbox"),
+            (DOCUMENTS_ISOLATE_ENV, "1"),
+            (DOCUMENT_WORKERS_ENV, "0"),
+            (DOCUMENT_WORKERS_ENV, "many"),
+        ] {
+            let refused = try_config_of(&[(name, value)]);
+            assert!(
+                refused.is_err_and(|error| error.to_string().contains(name)),
+                "{name}={value} must be refused by name"
+            );
+        }
+    }
+
+    #[test]
     fn the_git_index_and_grep_variables_reach_the_config() {
         let config = config_of(&[
             (GIT_DELTA_CACHE_BYTES_ENV, " 0 "),
@@ -568,6 +718,9 @@ mod tests {
         assert!(!config.git.history_index);
         assert_eq!(config.index_cache_bytes, Some(1 << 20));
         assert!(!config.grep_bloom);
+        assert!(!config_of(&[(RESOLVE_WARM_ENV, "off")]).resolve_warm);
+        assert!(config_of(&[(RESOLVE_WARM_ENV, "on")]).resolve_warm);
+        assert!(config_of(&[]).resolve_warm);
 
         let defaults = config_of(&[
             (DISCOVER_PARENTS_ENV, "0"),

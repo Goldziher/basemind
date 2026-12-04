@@ -17,7 +17,7 @@ use crate::engine::freshness;
 use crate::engine::import_graph::{Tiers, import_graph};
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::UNINDEXED_SCAN;
-use crate::engine::types::git::{HotspotRow, HotspotThresholds, HotspotsParams, HotspotsResponse};
+use crate::engine::types::git::{HotspotRow, HotspotThresholds, HotspotsParams, HotspotsResponse, Ownership};
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
 use crate::git::CommitInfo;
@@ -30,6 +30,9 @@ const SLICE_PERCENT: u32 = 10;
 /// Rows returned when the caller names no `limit`, and the most returned.
 const LIMIT_DEFAULT: u32 = 20;
 const LIMIT_MAX: u32 = 200;
+/// The share of a file's commits, as a percentage, that the authors counted in its bus factor
+/// together make up.
+const BUS_FACTOR_PERCENT: u64 = 80;
 /// Signals a file must have in their top slice to be reported.
 const SIGNALS_MIN: usize = 2;
 /// Commits the indexed walk inspects before it stops with `truncated_reason: "commit_cap"`.
@@ -43,7 +46,7 @@ const CHUNK: usize = 500;
 /// before the window but made in it (a rebased or cherry-picked commit keeps its author date) is not
 /// counted, and does not end the walk either.
 const OUT_OF_WINDOW_RUN: usize = 50;
-const SECS_PER_DAY: i64 = 86_400;
+pub(super) const SECS_PER_DAY: i64 = 86_400;
 
 impl Workspace {
     /// `basemind git hotspots`: files where two or more change and size signals are in their top
@@ -65,7 +68,7 @@ impl Workspace {
 }
 
 /// `<N>d`, `<N>w` or `<N>y` as seconds.
-fn parse_since(since: &str) -> Result<i64, EngineError> {
+pub(super) fn parse_since(since: &str) -> Result<i64, EngineError> {
     let refuse = || {
         EngineError::invalid_argument(format!(
             "`git_hotspots`: `since` must be a count of days, weeks or years such as `90d`, `12w` or `1y`, not `{since}`"
@@ -87,13 +90,18 @@ fn parse_since(since: &str) -> Result<i64, EngineError> {
 
 /// What the commits of the window say about each path they touched.
 #[derive(Default)]
-struct Window {
-    start: i64,
-    end: i64,
-    commits: u32,
-    /// Commits and the set of authors per path.
-    per_path: AHashMap<RelPath, (u32, AHashSet<String>)>,
-    truncated_reason: Option<&'static str>,
+pub(super) struct Window {
+    pub(super) start: i64,
+    pub(super) end: i64,
+    pub(super) commits: u32,
+    /// Commits and the commits of each author per path.
+    per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)>,
+    /// Whether [`Window::add`] also records each commit's files in [`Window::commit_files`].
+    keep_files: bool,
+    /// Per commit in the window, its author time and the files it changed; kept only when asked
+    /// (`git cochange` pairs files within a commit).
+    pub(super) commit_files: Vec<(i64, Vec<RelPath>)>,
+    pub(super) truncated_reason: Option<&'static str>,
 }
 
 impl Window {
@@ -104,12 +112,14 @@ impl Window {
         } else {
             commit.author_email.to_lowercase()
         };
+        if self.keep_files {
+            let files = commit.files.iter().map(|(path, _)| path.clone()).collect();
+            self.commit_files.push((commit.author_time_unix, files));
+        }
         for (path, _) in commit.files {
             let (commits, authors) = self.per_path.entry(path).or_default();
             *commits += 1;
-            if !authors.contains(&author) {
-                authors.insert(author.clone());
-            }
+            *authors.entry(author.clone()).or_default() += 1;
         }
     }
 }
@@ -124,10 +134,12 @@ fn collect_window(
     end: i64,
     span: i64,
     cap: usize,
+    keep_files: bool,
 ) -> Window {
     let mut window = Window {
         start: end.saturating_sub(span),
         end,
+        keep_files,
         ..Window::default()
     };
     let mut inspected = 0usize;
@@ -169,7 +181,7 @@ fn collect_window(
 
 /// The window's commits from the git-history index when it holds HEAD as a tip, else a live walk of at
 /// most [`LIVE_COMMIT_CAP`] commits.
-fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
+pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<Window, EngineError> {
     let repo = require_git_repo(ws)?;
     let head = head_sha(repo)?;
     let end = repo
@@ -183,6 +195,7 @@ fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
             end,
             span,
             INDEXED_COMMIT_CAP,
+            keep_files,
         ));
     }
     let log = ws
@@ -195,11 +208,36 @@ fn window_of(ws: &Workspace, span: i64) -> Result<Window, EngineError> {
         end,
         span,
         LIVE_COMMIT_CAP,
+        keep_files,
     );
     if window.truncated_reason.is_some() {
         window.truncated_reason = Some(UNINDEXED_SCAN);
     }
     Ok(window)
+}
+
+/// The author shares of one file from each author's commit count.
+fn ownership(commits_by_author: &AHashMap<String, u32>) -> Ownership {
+    let mut ranked: Vec<(&String, u32)> = commits_by_author.iter().map(|(author, n)| (author, *n)).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    let total: u64 = ranked.iter().map(|(_, n)| u64::from(*n)).sum();
+    let Some((top_author, top)) = ranked.first().copied() else {
+        return Ownership::default();
+    };
+    let mut covered = 0u64;
+    let bus_factor = ranked
+        .iter()
+        .take_while(|(_, n)| {
+            let reached = covered * 100 >= total * BUS_FACTOR_PERCENT;
+            covered += u64::from(*n);
+            !reached
+        })
+        .count();
+    Ownership {
+        top_author: top_author.clone(),
+        top_share: ((u64::from(top) * 100 + total / 2) / total) as u32,
+        bus_factor: bus_factor as u32,
+    }
 }
 
 /// The per-file numbers a hotspot row reports.
@@ -212,6 +250,7 @@ struct Signals {
     longest_function: Option<u32>,
     longest_function_at: Option<String>,
     importers: Option<u32>,
+    ownership: Ownership,
 }
 
 /// The signal names, in the order rows list them.
@@ -281,6 +320,7 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec
                 longest_function: s.longest_function,
                 longest_function_at: s.longest_function_at,
                 importers: s.importers,
+                ownership: s.ownership,
             })
         })
         .collect();
@@ -364,7 +404,7 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
     });
     let scope = scope.as_deref().filter(|scope| !scope.is_empty() && *scope != b".");
 
-    let window = window_of(ws, span)?;
+    let window = window_of(ws, span, false)?;
     let mut notes = Vec::new();
     // Built before the store read below: building takes that lock itself.
     let graph = match import_graph(ws) {
@@ -419,6 +459,7 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
                     signals: Signals {
                         commits: *commits,
                         authors: authors.len() as u32,
+                        ownership: ownership(authors),
                         lines: entry.lines,
                         symbols: outline.as_ref().map_or(0, |(_, _, l1)| l1.symbols.len() as u32),
                         importers,

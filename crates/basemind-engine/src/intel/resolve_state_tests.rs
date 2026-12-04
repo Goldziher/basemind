@@ -91,6 +91,7 @@ struct Case {
     inputs: InputsVerdict,
     indexed_before: usize,
     delta: IndexDelta,
+    max_moved: usize,
     expected: ResolveMode,
 }
 
@@ -108,6 +109,7 @@ fn case(name: &'static str, expected: ResolveMode) -> Case {
         inputs: InputsVerdict::Unchanged,
         indexed_before: 100,
         delta: delta(1, 0),
+        max_moved: 0,
         expected,
     }
 }
@@ -141,6 +143,29 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
         Case {
             delta: delta(26, 0),
             ..case("past the threshold is wholesale", Wholesale(Why::TooManyChanges))
+        },
+        Case {
+            max_moved: 500,
+            delta: delta(300, 100),
+            ..case("a configured bound above the default keeps it scoped", Incremental)
+        },
+        Case {
+            max_moved: 500,
+            delta: delta(300, 201),
+            ..case("past a configured bound is wholesale", Wholesale(Why::TooManyChanges))
+        },
+        Case {
+            max_moved: 2,
+            delta: delta(2, 0),
+            ..case("a configured bound below the default is scoped at it", Incremental)
+        },
+        Case {
+            max_moved: 2,
+            delta: delta(2, 1),
+            ..case(
+                "a configured bound below the default is wholesale past it",
+                Wholesale(Why::TooManyChanges),
+            )
         },
         Case {
             indexed_before: 0,
@@ -225,6 +250,7 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
             inputs: &|| case.inputs,
             indexed_before: case.indexed_before,
             delta: &case.delta,
+            max_moved: case.max_moved,
         });
         assert_eq!(mode, case.expected, "{}", case.name);
     }
@@ -253,6 +279,7 @@ fn the_inputs_are_only_re_observed_when_nothing_cheaper_decides() {
             inputs: &never,
             indexed_before: 100,
             delta: &delta(0, 0),
+            max_moved: 0,
         });
         assert!(matches!(mode, ResolveMode::Wholesale(_)), "{name}");
     }
@@ -269,6 +296,7 @@ fn an_undecodable_record_is_wholesale() {
         inputs: &|| InputsVerdict::Unchanged,
         indexed_before: 100,
         delta: &delta(0, 0),
+        max_moved: 0,
     });
     assert_eq!(mode, ResolveMode::Wholesale(WholesaleReason::ResolverChanged));
 }

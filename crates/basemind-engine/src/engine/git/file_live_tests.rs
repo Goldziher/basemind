@@ -97,7 +97,6 @@ fn workspace_over(root: &Path, cache: &Path) -> Workspace {
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     )
@@ -350,4 +349,53 @@ fn a_span_that_runs_out_compares_the_oldest_change_with_its_parent() {
     assert_eq!(changes(&page), Vec::<(&str, &str)>::new());
     assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
     assert!(page.next_cursor.is_some(), "the history goes on");
+}
+
+const ONLY_B: &str = "impl B {\n    pub fn new() -> u32 {\n        1\n    }\n}\n";
+const A_ABOVE_B: &str = "impl A {\n    pub fn new(a: u32) -> u32 {\n        a\n    }\n}\n\nimpl B {\n    pub fn new() -> u32 {\n        1\n    }\n}\n";
+
+/// A same-named definition added above the one followed is not that definition's change, and does
+/// not move the introduction of the followed one to the commit that added its neighbour.
+#[test]
+fn a_same_named_definition_inserted_above_does_not_change_the_commits_listed() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    let write = |text: &str| {
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/steady.rs"), text).unwrap();
+    };
+    write(ONLY_B);
+    git(root, &["add", "-A"]);
+    git_at(root, &["commit", "-qm", "introduce"], 1_000);
+    write(A_ABOVE_B);
+    git_at(root, &["commit", "-qam", "add the other new"], 2_000);
+    write(&A_ABOVE_B.replace("        1\n", "        2\n"));
+    git_at(root, &["commit", "-qam", "change B"], 3_000);
+    let ws = workspace_over(root, cache_dir.path());
+
+    // Line 8 of the working tree is inside `B::new`, the second of the two `new`.
+    let response = run_symbol_history(
+        &ws,
+        SymbolHistoryParams {
+            path: RelPath::from("src/steady.rs"),
+            name: "new".to_string(),
+            kind: None,
+            line: Some(8),
+            limit: None,
+            hash_mode: None,
+            max_tokens: None,
+            cursor: None,
+        },
+    )
+    .expect("`B::new` has a history");
+
+    assert_eq!(
+        changes(&response),
+        [("modified", "change B"), ("introduced", "introduce")]
+    );
 }

@@ -173,10 +173,10 @@ pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, String>;
 /// The reranker to run, when it is on.
 #[derive(Debug, Clone)]
 pub struct RerankSettings {
-    pub preset: String,
+    /// What scores the fused hits.
+    pub reranker: std::sync::Arc<dyn crate::embeddings::Reranker>,
     /// How many fused hits it scores, at most [`RERANK_CANDIDATES`].
     pub candidates: usize,
-    pub acceleration: Option<xberg::AccelerationConfig>,
 }
 
 /// What [`rank`] works over.
@@ -530,10 +530,6 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
         candidates: None,
         reason: Some(reason),
     };
-    if xberg::get_reranker_preset(&settings.preset).is_none() {
-        ranking.rerank = fail(format!("unknown reranker preset {:?}", settings.preset));
-        return;
-    }
     let documents: Vec<String> = ranking.hits[..candidates]
         .iter()
         .map(|hit| match &hit.cite.section {
@@ -541,15 +537,8 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
             _ => hit.text.clone(),
         })
         .collect();
-    let config = xberg::core::config::RerankerConfig {
-        model: xberg::core::config::RerankerModelType::Preset {
-            name: settings.preset.clone(),
-        },
-        top_k: Some(candidates),
-        acceleration: settings.acceleration.clone(),
-        ..Default::default()
-    };
-    match crate::embeddings::rerank(query.to_string(), documents, &config, &settings.preset) {
+    let texts: Vec<&str> = documents.iter().map(String::as_str).collect();
+    match settings.reranker.rerank(query, &texts, candidates) {
         Ok(scored) => match reorder(&mut ranking.hits, candidates, &scored) {
             Ok(()) => {
                 ranking.rerank = RerankReport {
@@ -560,25 +549,22 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
             }
             Err(reason) => ranking.rerank = fail(reason),
         },
-        Err(error) => ranking.rerank = fail(format!("the reranker failed: {error}")),
+        Err(error) => ranking.rerank = fail(error.to_string()),
     }
 }
 
 /// Put the first `candidates` hits in the order of `scored`, each scored hit carrying its score. A
 /// hit the reranker left out keeps its place after the scored ones. An answer naming a hit out of
 /// range is refused before anything moves, so the hits keep their fused order and no rerank score.
-fn reorder(hits: &mut Vec<RankedChunk>, candidates: usize, scored: &[xberg::RerankedDocument]) -> Result<(), String> {
-    if let Some(bad) = scored.iter().find(|result| result.index >= candidates) {
-        return Err(format!(
-            "the reranker returned index {} of {candidates} candidates",
-            bad.index
-        ));
+fn reorder(hits: &mut Vec<RankedChunk>, candidates: usize, scored: &[(usize, f32)]) -> Result<(), String> {
+    if let Some(&(bad, _)) = scored.iter().find(|&&(index, _)| index >= candidates) {
+        return Err(format!("the reranker returned index {bad} of {candidates} candidates"));
     }
     let mut head: Vec<Option<RankedChunk>> = hits.drain(..candidates).map(Some).collect();
     let mut reordered = Vec::with_capacity(candidates);
-    for result in scored {
-        if let Some(mut hit) = head[result.index].take() {
-            hit.rerank_score = Some(result.score);
+    for &(index, score) in scored {
+        if let Some(mut hit) = head[index].take() {
+            hit.rerank_score = Some(score);
             reordered.push(hit);
         }
     }

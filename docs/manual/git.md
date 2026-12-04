@@ -46,6 +46,31 @@ repository.
   then inconclusive. Answers taken while the clone is shallow are not cached, so the call after a
   `git fetch --unshallow` answers from the full history.
 
+## Bare repositories
+
+A bare clone (`git clone --bare`, `--mirror`) or a bare repository handed to the library works for
+history, blame, tree listing and revision diffs: they need only the object database. The workspace
+root guard accepts a bare repository root. The operations that need a work tree (`git_diff` with no
+`to`, the dirty-file status, `changed` scopes built on it) answer unavailable, naming the bare
+repository as the reason, and never read outside the repository directory. Library users open one with
+`Repo::open_bare(path)`, or wrap a `gix::ThreadSafeRepository` they opened with `Repo::from_gix`.
+Scanning a bare repository's tree at a revision is a separate step.
+
+## How a symbol's history compares bodies
+
+`git_log` with `symbol` lists the commits where the symbol's body changed. The comparison is chosen
+by `hash_mode`, `basemind git log --symbol <name> --hash-mode <mode>` or
+`basemind git symbol-history <path> <name> --hash-mode <mode>`. The `git_log` tool accepts the same
+`hash_mode` argument but does not advertise it in its schema.
+
+| Mode | A commit counts as a change when |
+| --- | --- |
+| `normalized` (default) | the bytes differ after comments are removed and whitespace runs collapsed |
+| `structural` | the syntax tree differs: a name, an operator, a keyword or a literal's contents |
+| `structural-loose` (CLI) or `structural_loose` (`git_log` `hash_mode`) | as `structural`, except a literal's contents, so a number or string edit is not a change |
+
+Comments, whitespace, brackets, commas, semicolons and line ends never count in the structural modes.
+
 ## CLI shorthands and CLI-only commands
 
 `basemind git status`, `basemind git recent`, `basemind git touching <path>`,
@@ -58,5 +83,27 @@ window (`--since`, default `90d`), lines, symbols, the longest function and impo
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
 numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
 HEAD's commit time and counts the commits authored in it; a rebased or merged branch whose commits
-keep older author dates is passed over, not taken for the window's start. None of the three has an
-MCP tool.
+keep older author dates is passed over, not taken for the window's start. Each row also carries
+`ownership`: the `top_author` (lowercased email), their `top_share` of the file's commits in the window
+as a whole percentage, and the `bus_factor`, the fewest authors whose commits together make up 80% of
+them (1 for a file with one author, 3 for an even three-way split). Shares count commits, not changed
+lines.
+`basemind git cochange <path>` lists the files that changed in the same commits as one file, over
+the same window (`--since`, default `90d`): `support` is the commits touching both, `confidence`
+that over the commits touching `<path>`, `lift` how far above chance the two change together, and
+`last_seen` the newest shared commit. Commits touching more than `--max-files` files (default 50)
+are skipped, files with the `generated` or `vendored` role are left out unless named with
+`--include-role`, and `--min-support` (default 2) and `--limit` (default 20) bound the rows. The
+answer reports `commits_considered` and the window. It measures change together, not dependency:
+two files can change together with no import between them.
+`basemind git symbol-diff <base> [--to <rev>]` lists the symbols that differ between two revisions
+(`--to` defaults to `HEAD`; `--path` narrows it; `--max-tokens` bounds the list and sets `truncated`).
+Each change is `added`, `removed`, `renamed` (the same text under a new name, with `old_name`),
+`signature_changed`, `body_changed` or `format_only` (comments and whitespace only), with the symbol's
+line span on each side. A file git pairs with a rename pairs its symbols across it and the change
+names the `old_path`. The symbols are read from the blobs at the two revisions, so a dirty working
+tree or another checked-out branch does not change the answer. Symbols are paired within a file by
+name, kind and signature; a symbol moved to another file reads as removed and added, and a nested
+symbol is not told apart from a same-named one in another container. The Rust library exposes it as
+`Workspace::symbol_diff`, and `Workspace::outline_at(rev, path)` returns a file's outline at a
+revision. None of the five has an MCP tool.

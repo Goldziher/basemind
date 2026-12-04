@@ -24,10 +24,7 @@ impl Latch {
 
     fn wait(&self) -> bool {
         let guard = self.set.lock().unwrap();
-        let (guard, _) = self
-            .cond
-            .wait_timeout_while(guard, LATCH_WAIT, |set| !*set)
-            .unwrap();
+        let (guard, _) = self.cond.wait_timeout_while(guard, LATCH_WAIT, |set| !*set).unwrap();
         *guard
     }
 }
@@ -56,7 +53,11 @@ fn serial_trace(items: &[u32], mut next_cut: impl FnMut() -> Option<ChunkCut>, w
     Trace { chunks, absorbed }
 }
 
-fn pipelined_trace(items: &[u32], mut next_cut: impl FnMut() -> Option<ChunkCut>, weigh: impl Fn(&u32) -> u64) -> Trace {
+fn pipelined_trace(
+    items: &[u32],
+    mut next_cut: impl FnMut() -> Option<ChunkCut>,
+    weigh: impl Fn(&u32) -> u64,
+) -> Trace {
     let mut chunks = Vec::new();
     let absorbed = drive_chunks_pipelined(
         items,
@@ -152,7 +153,10 @@ fn absorbing_one_chunk_overlaps_processing_the_next() {
             processed += 1;
             if processed == 2 {
                 processing_next.open();
-                assert!(absorbing.wait(), "chunk 0 was never absorbed while chunk 1 was processed");
+                assert!(
+                    absorbing.wait(),
+                    "chunk 0 was never absorbed while chunk 1 was processed"
+                );
             }
             chunk.to_vec()
         },
@@ -165,7 +169,10 @@ fn absorbing_one_chunk_overlaps_processing_the_next() {
         },
         |overlapped| overlapped,
     );
-    assert!(overlapped, "chunk 0's absorb must still be running while chunk 1 is processed");
+    assert!(
+        overlapped,
+        "chunk 0's absorb must still be running while chunk 1 is processed"
+    );
 }
 
 #[test]

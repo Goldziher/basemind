@@ -512,7 +512,7 @@ fn render_workspace(workspace: &WorkspacePlan, out: &mut impl Write) -> std::io:
 
 /// `text` as one POSIX shell word: unchanged when it holds only characters the shell leaves alone,
 /// else single-quoted with each embedded quote closed, escaped and reopened.
-fn shell_quote(text: &str) -> String {
+pub(crate) fn shell_quote(text: &str) -> String {
     let plain = !text.is_empty()
         && text
             .chars()

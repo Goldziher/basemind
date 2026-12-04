@@ -509,15 +509,17 @@ fn python_modes() {
         &[("pkg/impl.py", IMPL), ("pkg/__init__.py", INIT), ("app.py", APP)],
         FILLER,
     );
-    // A project whose source root lists `pkg` and nothing the index holds beside it; `vendored/` is
-    // ignored, so it appears in the root's listing without ever being indexed.
+    // A project below the repo root, whose source root lists `pkg` and nothing the index holds
+    // beside it; `vendored/` is ignored, so it appears in the project's listing without ever being
+    // indexed. (A project at the repo root adds no listing: its roots are always searched, and the
+    // probes of the importers cover what appears in them.)
     let project = with(
         &[
             (".ignore", "vendored/\n"),
-            ("pyproject.toml", "[project]\nname = \"a\"\n"),
-            ("pkg/impl.py", IMPL),
-            ("pkg/__init__.py", INIT),
-            ("app.py", APP),
+            ("svc/pyproject.toml", "[project]\nname = \"a\"\n"),
+            ("svc/pkg/impl.py", IMPL),
+            ("svc/pkg/__init__.py", INIT),
+            ("svc/app.py", APP),
         ],
         FILLER,
     );
@@ -562,7 +564,7 @@ fn python_modes() {
         Case {
             name: "py-unindexed-package-dir-appears",
             files: &project,
-            edits: &[Edit::Write("vendored/m.py", "X = 1\n")],
+            edits: &[Edit::Write("svc/vendored/m.py", "X = 1\n")],
             hook: Hook::None,
             precise_after: false,
             expect: INPUTS_CHANGED,

@@ -48,3 +48,53 @@ The hidden `memory documents` command is the same search under its earlier name.
   large, instead of being chunked and indexed without vectors.
 - Archives (`.zip`, `.tar`, …) are never extracted. Which files become documents, the embedding
   model and the size and time limits are set in the `[documents]` table of `basemind.toml`.
+
+## Isolating document extraction
+
+By default extraction runs on a thread of the scanning process (`isolate = "thread"`). A thread that
+overruns `[documents] extraction_timeout_secs` is abandoned, not stopped, and nothing contains a
+native crash in a parser: a segfault takes the whole process down, and in the daemon that is every
+workspace it serves. For files you do not control, an operator can run extraction in worker
+processes instead:
+
+```toml
+# settings.toml, the user settings file (see basemind manual environment)
+[documents]
+isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE
+workers = 4           # as BASEMIND_DOCUMENT_WORKERS, the default
+```
+
+`index_status` reports the mode as `document_isolation`.
+
+- **Only the operator sets it.** A `[documents] isolate` or `workers` in a repository's
+  `basemind.toml` is ignored with a warning.
+- **What runs in a worker.** Parsing the document, chunking it and applying
+  `max_chunks_per_document`: the hidden `extract-worker` command of the same binary, a pool
+  of up to `workers` processes started on demand and replaced after 256 documents. Embedding stays in
+  the scanning process, so the stored document is the one `thread` mode stores.
+- **A worker that dies costs one document.** The file is reported failed (`worker_crashed`; the
+  scan summary counts it under `failed`) and the scan goes on with a fresh worker. A worker that
+  does not answer within twice the extraction timeout plus five seconds is killed and its file
+  reported failed (`worker_timeout`). A worker that reports its own timeout is killed as well, which
+  ends the thread it abandoned; that file is tombstoned as in `thread` mode.
+- **A library embedding the engine** names the `basemind` binary in `EngineConfig.doc_isolation`'s
+  `program`; by default the worker is the running executable.
+
+What this does not cover:
+
+- **It is not a sandbox.** A worker has the user's privileges, environment and filesystem and network
+  access. It contains faults, not an attacker: a parser bug that gives code execution does so as the
+  user.
+- **No resource limits.** A worker's memory and CPU are not capped, and the footprint gate reads the
+  scanning process only, so a worker that allocates without bound is not stopped by
+  `max_footprint_mb`. Limits and per-platform sandboxes are not implemented.
+- **Code files are parsed in the scanning process.** Tree-sitter grammars (loaded as shared
+  libraries) run in-process in both modes. For untrusted code, turn the document and OCR tiers off
+  or run the whole scan in a container.
+- **It costs time.** Each worker starts a process and loads the extractor's models on first use, and
+  every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
+  one.
+
+## Embedding tiers
+
+`[documents] embedding_preset` picks the embedding tier. The default is the ONNX `balanced` preset, which downloads its model on first use. `static-hash` is a built-in tier that embeds in process with a deterministic hashing backend: no model file, no network, and weaker semantic recall than an ONNX preset. Vectors carry the tier in their model key, so changing the preset (or a static backend's version) re-embeds the index on the next scan instead of mixing vector spaces.

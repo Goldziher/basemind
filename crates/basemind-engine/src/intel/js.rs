@@ -124,7 +124,8 @@ pub fn analyze(source: &str, source_type: SourceType) -> JsAnalysis {
         .filter_map(|entry| {
             let imported = match &entry.import_name {
                 ImportImportName::Name(ns) => Some(ns.name.as_str().to_string()),
-                ImportImportName::Default(_) => None,
+                // A source-phase import binds the module's source object, not a named export.
+                ImportImportName::Default(_) | ImportImportName::Source(_) => None,
                 ImportImportName::NamespaceObject => return None,
             };
             Some(JsImport {

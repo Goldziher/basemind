@@ -6,7 +6,7 @@ use super::calls_scan::{
     CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
 };
 use super::matching::Matching;
-use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page};
+use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};
 use super::routes::{Endpoint, handler_links, scan_route_calls};
 use crate::engine::MapCache;
 use crate::engine::cursor::{Cursor, stale_cursor};
@@ -121,6 +121,7 @@ pub(crate) fn run_find_references(
         limit_clamped,
         hits: finished.page.hits,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         next_cursor: stamp(finished.page.next_cursor, generation),
         notice: notice(),
     })
@@ -224,7 +225,12 @@ pub(crate) fn run_find_callers(
     // Resolution facts are a per-file blob the scan writes only for a file that produced some. No
     // blob is not `resolved_total: 0`: the language has no resolution engine, the resolve pass did
     // not finish, or this file bound nothing; `resolution` says which (`intel::resolution_gap`).
-    let resolution_ran = route.is_none() && store.read_resolved_by_hex(&entry.hash_hex).ok().flatten().is_some();
+    let resolution_ran = route.is_none()
+        && store
+            .read_resolved_by_hex(&entry.hash_hex)
+            .ok()
+            .flatten()
+            .is_some_and(|refs| !refs.is_empty());
     let resolved = if resolution_ran {
         let pinned = PinnedDefinition {
             path: &params.path,
@@ -258,6 +264,9 @@ pub(crate) fn run_find_callers(
         &mut page.hits,
         &page.hit_starts,
     );
+    if route.is_none() {
+        grade_name_unique(idx, &params.name, &mut page.hits);
+    }
     mark_shared_lines(idx, &mut page.hits, &page.hit_keys);
     let total = page.total;
     let total_is_partial = page.total_is_partial;
@@ -276,6 +285,7 @@ pub(crate) fn run_find_callers(
         limit_clamped,
         hits: finished.page.hits,
         scope_files: None,
+        scope_importers_unknown: Vec::new(),
         next_cursor: stamp(finished.page.next_cursor, generation),
         notice: notice(),
     })

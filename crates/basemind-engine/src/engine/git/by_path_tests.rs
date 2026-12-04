@@ -72,7 +72,6 @@ fn workspace_with_index(
             forwards_writes: false,
             lazy_cache: false,
             history_sync: None,
-            #[cfg(feature = "memory")]
             memory_owner: |_| "owner".to_string(),
         },
     )
@@ -217,6 +216,7 @@ fn log(path: Option<&str>, symbol: Option<&str>, cursor: Option<Cursor>) -> GitL
         cursor,
         max_tokens: None,
         files: true,
+        hash_mode: None,
     }
 }
 

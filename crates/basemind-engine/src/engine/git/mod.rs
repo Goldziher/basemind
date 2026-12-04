@@ -6,13 +6,17 @@
 //! `churn`, `search`); `file.rs` the operations scoped to one path (`diff`, `diff_outline`, `blame`,
 //! `blame_symbol`, `symbol_history`); `by_path.rs` the windowed pickaxe; `show.rs` one commit in
 //! full and the commit-list budget; `fingerprint.rs` the symbol-body hashes symbol history compares;
-//! `hotspots.rs` the CLI-only `git hotspots` ranking; `search.rs` the tolerant commit search.
+//! `hotspots.rs` the CLI-only `git hotspots` ranking; `cochange.rs` the CLI-only `git cochange`
+//! coupling; `symbol_diff.rs` the CLI-only `git symbol-diff` and `outline_at`; `search.rs` the
+//! tolerant commit search.
 
 mod by_path;
-mod common;
+mod cochange;
+pub(crate) mod common;
 mod file;
 mod fingerprint;
 mod hotspots;
 mod log;
 mod search;
 mod show;
+mod symbol_diff;

@@ -441,6 +441,10 @@ impl Filters {
         let _ = retrieval;
         #[cfg(feature = "documents")]
         retrieval.documents.warn_unavailable_settings(&config.documents);
+        #[cfg(feature = "code-search")]
+        let model_key = retrieval
+            .embedder
+            .model_id(&crate::scan_retrieval::EmbedderSpec::from_config(config));
         let doc_digest = crate::config::rules::doc_digest(&config.documents, &config.resources);
         let doc_guard_digest = crate::config::rules::doc_guard_digest(&config.documents, &doc_digest);
         Ok(Self {
@@ -460,7 +464,7 @@ impl Filters {
             #[cfg(feature = "documents")]
             doc_embedder_ready: std::sync::OnceLock::new(),
             #[cfg(feature = "code-search")]
-            model_key: (retrieval.model_key)(&config.documents.embedding_preset),
+            model_key,
             doc_phase_budget_secs: config.documents.effective_phase_budget_secs(),
             submodule_prefixes,
             eager_l2: config.scan.eager_l2,

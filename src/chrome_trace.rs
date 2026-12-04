@@ -6,8 +6,8 @@
 //! layer carries its own filter, so the spans are recorded whatever `RUST_LOG` and `-v` say and the
 //! stderr output is the same with or without it.
 //!
-//! The file records span names, timing and thread names only: span fields (workspace keys, view,
-//! phase and lane names) and source locations are left out, and events are not recorded. The
+//! The file records span names, timing, thread names and span fields (workspace keys, view, phase
+//! and lane names); source locations are left out and events are not recorded. The
 //! returned [`Guard`] finishes the file when it is dropped; hold it for the whole command. Without
 //! the feature, or without the variable, [`layer`] answers `None`.
 

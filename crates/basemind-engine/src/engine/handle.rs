@@ -1,11 +1,14 @@
 //! The process's engine handle: it installs the [`EngineConfig`] every layer below reads in place
 //! of the environment (ADR-0050).
 
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::data_root::DataRoot;
 use crate::engine::EngineError;
+use crate::engine::builder::{EngineBuilder, isolated_conflict, lock_live};
+use crate::memory_probe::MemoryProbe;
 
 /// The configuration the first engine of this process installed. The blob store, the parser pool,
 /// the daemon registry and the resource ceilings are process-wide, so every later engine shares it.
@@ -16,9 +19,19 @@ static BUILT: Mutex<Option<Arc<EngineConfig>>> = Mutex::new(None);
 /// A process has one configuration. The first `Engine::new` installs it; a later one with the same
 /// configuration is another handle on it, and one with any other configuration is refused, so the
 /// [`Engine::config`] of every handle is the configuration the library uses.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Engine {
     config: Arc<EngineConfig>,
+    memory_probe: Option<Arc<dyn MemoryProbe>>,
+}
+
+impl fmt::Debug for Engine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Engine")
+            .field("config", &self.config)
+            .field("memory_probe", &self.memory_probe.is_some())
+            .finish()
+    }
 }
 
 impl Engine {
@@ -29,8 +42,13 @@ impl Engine {
     /// # Errors
     ///
     /// [`EngineError::Unavailable`] when this process already built an engine with another
-    /// configuration, or when its data home differs from the one already installed.
+    /// configuration, when its data home differs from the one already installed, or when a live
+    /// [`Engine::builder`] engine uses the same data home with another configuration.
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
+        let live = lock_live();
+        if let Some(other) = isolated_conflict(&live, &config) {
+            return Err(EngineError::unavailable(refusal(&other, &config)));
+        }
         let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(first) = built.as_ref() {
             if !same_config(first, &config) {
@@ -38,6 +56,7 @@ impl Engine {
             }
             return Ok(Self {
                 config: Arc::clone(first),
+                memory_probe: None,
             });
         }
         let installed = engine_config::current();
@@ -46,7 +65,31 @@ impl Engine {
         }
         let config = engine_config::install(config);
         *built = Some(Arc::clone(&config));
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            memory_probe: None,
+        })
+    }
+
+    /// A builder for a self-contained engine that installs nothing process-wide.
+    pub fn builder() -> EngineBuilder {
+        EngineBuilder::default()
+    }
+
+    /// An engine over `config` that did not install it as the process default.
+    pub(super) fn isolated(config: Arc<EngineConfig>, memory_probe: Option<Arc<dyn MemoryProbe>>) -> Self {
+        Self { config, memory_probe }
+    }
+
+    /// The host's memory probe, when it supplied one through [`EngineBuilder::memory_probe`]; the
+    /// footprint gate reads [`crate::sysres`] otherwise.
+    pub fn memory_probe(&self) -> Option<&Arc<dyn MemoryProbe>> {
+        self.memory_probe.as_ref()
+    }
+
+    /// The installed process default, when `Engine::new` has run in this process.
+    pub(super) fn process_default() -> Option<Arc<EngineConfig>> {
+        BUILT.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub fn config(&self) -> &EngineConfig {
@@ -58,8 +101,20 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+impl Engine {
+    /// A handle on `config` without checking it against the installed configuration. A test uses it
+    /// to build an engine on another data home.
+    pub(crate) fn unchecked_for_test(config: EngineConfig) -> Self {
+        Self {
+            config: Arc::new(config),
+            memory_probe: None,
+        }
+    }
+}
+
 /// `a` and `b` are one configuration: every setting equal, the data homes one directory.
-fn same_config(a: &EngineConfig, b: &EngineConfig) -> bool {
+pub(super) fn same_config(a: &EngineConfig, b: &EngineConfig) -> bool {
     a.data_root.same_home(&b.data_root)
         && *a
             == EngineConfig {
@@ -68,7 +123,7 @@ fn same_config(a: &EngineConfig, b: &EngineConfig) -> bool {
             }
 }
 
-fn refusal(installed: &EngineConfig, wanted: &EngineConfig) -> String {
+pub(super) fn refusal(installed: &EngineConfig, wanted: &EngineConfig) -> String {
     if installed.data_root.same_home(&wanted.data_root) {
         "this process already runs an engine with another configuration; every engine of a process \
          shares the first one's"

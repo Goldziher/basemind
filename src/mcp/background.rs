@@ -479,6 +479,8 @@ fn spawn_serve_watcher_thread(
     drop(state);
     let root = writer.ws.root.clone();
     let config = Arc::clone(&writer.ws.config);
+    writer.ws.watch_health.begin();
+    spawn_drift_janitor(Arc::downgrade(&writer.ws), Arc::clone(&stopping));
     // ~keep A hosted batch drains on the runtime, and its scan warms the published map's term index there.
     let handle = tokio::runtime::Handle::current();
     std::thread::Builder::new()
@@ -515,6 +517,85 @@ fn spawn_serve_watcher_thread(
             drop(exit);
         })
         .ok();
+}
+
+/// How often the janitor samples the index against the tree.
+const DRIFT_JANITOR_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// How long a sampled difference must persist before it counts as drift: a file edited a moment ago
+/// is a batch the watcher has not scanned yet, not a missed event.
+const DRIFT_RECHECK_GRACE: Duration = Duration::from_secs(15);
+
+/// How often a sleeping janitor looks at whether it should stop.
+const DRIFT_STOP_POLL: Duration = Duration::from_secs(1);
+
+/// Indexed files one janitor pass stats; successive passes walk the whole index.
+const DRIFT_SAMPLE: usize = 2048;
+
+/// Sleep for `total`, waking early when `stopping` is set. `false` when the janitor should stop.
+fn sleep_unless_stopping(stopping: &std::sync::atomic::AtomicBool, total: Duration) -> bool {
+    let mut slept = Duration::ZERO;
+    while slept < total {
+        if stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return false;
+        }
+        std::thread::sleep(DRIFT_STOP_POLL);
+        slept += DRIFT_STOP_POLL;
+    }
+    !stopping.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Spawn the janitor: a low-frequency walk that samples indexed files' size and mtime against the
+/// tree and marks the workspace's watch health stale when they differ, which a dead or lossy
+/// watcher would never report. It holds the workspace only while it samples, and exits with the
+/// watcher's guard or once the workspace is gone.
+fn spawn_drift_janitor(ws: std::sync::Weak<Workspace>, stopping: Arc<std::sync::atomic::AtomicBool>) {
+    let spawned = std::thread::Builder::new()
+        .name("basemind-mcp-drift-janitor".to_string())
+        .spawn(move || {
+            let mut cursor = 0;
+            while sleep_unless_stopping(&stopping, DRIFT_JANITOR_INTERVAL) {
+                if ws.strong_count() == 0 {
+                    return;
+                }
+                cursor = janitor_pass(&ws, &stopping, cursor);
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "drift janitor did not start");
+    }
+}
+
+/// One janitor pass from index position `cursor`; the position of the next. A difference is
+/// confirmed after [`DRIFT_RECHECK_GRACE`] against the index as it is then.
+fn janitor_pass(ws: &std::sync::Weak<Workspace>, stopping: &std::sync::atomic::AtomicBool, cursor: usize) -> usize {
+    let sampled = ws.upgrade().filter(|ws| !ws.watch_health.is_stale()).and_then(|ws| {
+        let store = ws.try_store_read().ok()?;
+        Some(crate::drift::sample_drifted(
+            &ws.root,
+            &store.index.files,
+            cursor,
+            DRIFT_SAMPLE,
+        ))
+    });
+    let Some((candidates, next)) = sampled else {
+        return cursor;
+    };
+    if candidates.is_empty() || !sleep_unless_stopping(stopping, DRIFT_RECHECK_GRACE) {
+        return next;
+    }
+    if let Some(ws) = ws.upgrade()
+        && let Ok(store) = ws.try_store_read()
+        && crate::drift::still_drifted(&ws.root, &store.index.files, &candidates)
+    {
+        ws.watch_health.note_drift();
+        tracing::warn!(
+            root = %ws.root.display(),
+            files = candidates.len(),
+            "indexed files differ from the tree without a watcher event; reads carry a notice until a rescan"
+        );
+    }
+    next
 }
 
 /// One serve-watcher pass over a batch's `paths`, or over the whole tree for `None`, counted in the

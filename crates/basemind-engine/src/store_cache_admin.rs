@@ -206,6 +206,26 @@ pub struct CacheStats {
     /// Recursive byte size of those databases. Not part of [`Self::total_bytes`]: the share of this
     /// workspace is in [`Self::views_bytes`].
     pub legacy_index_bytes: u64,
+    /// This workspace's index and vector bytes beside the per-workspace caps. Absent when no cap
+    /// is set, so the report is unchanged without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_caps: Option<WorkspaceCapStats>,
+}
+
+/// A workspace's index and vector bytes against the caps of
+/// [`WorkspaceCaps`](crate::store_gc_workspace_cap::WorkspaceCaps).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WorkspaceCapStats {
+    /// Bytes of the workspace's views and its group's code index.
+    pub index_bytes: u64,
+    /// The index cap, when one is set.
+    pub index_cap_bytes: Option<u64>,
+    /// Bytes of the workspace's vector stores and its group's retrieval stores.
+    pub vector_bytes: u64,
+    /// The vector cap, when one is set.
+    pub vector_cap_bytes: Option<u64>,
+    /// Whether a cap that is set is exceeded: the budget pass evicts this workspace first.
+    pub over_cap: bool,
 }
 
 /// What a component clear left in place on purpose.
@@ -458,6 +478,22 @@ pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Res
         repo_groups_unnamed: groups.unnamed,
         legacy_indexes: legacy.count,
         legacy_index_bytes: legacy.bytes,
+        workspace_caps: workspace_cap_stats(views_bytes + group_index_bytes, lance_bytes),
+    })
+}
+
+/// The workspace's bytes against the configured caps; `None` when no cap is set.
+fn workspace_cap_stats(index_bytes: u64, vector_bytes: u64) -> Option<WorkspaceCapStats> {
+    let caps = crate::store_gc_workspace_cap::WorkspaceCaps::current();
+    caps.is_set().then(|| WorkspaceCapStats {
+        index_bytes,
+        index_cap_bytes: caps.index_bytes,
+        vector_bytes,
+        vector_cap_bytes: caps.vector_bytes,
+        over_cap: caps.exceeded_by(crate::store_gc_workspace_cap::WorkspaceUsage {
+            index_bytes,
+            vector_bytes,
+        }),
     })
 }
 

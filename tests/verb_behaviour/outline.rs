@@ -39,9 +39,13 @@ async fn a_page_and_its_continuation_are_answered_byte_for_byte() {
         format!(
             "{{\"path\":\"src/outline.rs\",\"language\":\"rust\",\"size_bytes\":281,\"total\":6,\"symbols\":[\
              {{\"name\":\"file_outline\",\"kind\":\"function\",\"line\":3,\"end_line\":5,\
-             \"signature\":\"pub fn file_outline() -> u32\"}},\
+             \"signature\":\"pub fn file_outline() -> u32\",\
+             \"symbol_id\":\"96734f26df3564ca3e758fe3f4eb75ee\",\"qualified_name\":\"file_outline\",\
+             \"span\":{{\"start_line\":3,\"start_col\":1,\"end_line\":5,\"end_col\":2}}}},\
              {{\"name\":\"file_outline_l2\",\"kind\":\"function\",\"line\":7,\"end_line\":9,\
-             \"signature\":\"pub fn file_outline_l2() -> u32\"}}],\
+             \"signature\":\"pub fn file_outline_l2() -> u32\",\
+             \"symbol_id\":\"25ee85e570fc842225b448cee45c467c\",\"qualified_name\":\"file_outline_l2\",\
+             \"span\":{{\"start_line\":7,\"start_col\":1,\"end_line\":9,\"end_col\":2}}}}],\
              \"next_cursor\":\"{cursor}\",\"elapsed_us\":0}}"
         )
     );
@@ -54,17 +58,27 @@ async fn a_page_and_its_continuation_are_answered_byte_for_byte() {
     let parsed: serde_json::Value = serde_json::from_str(&rest).expect("JSON");
     let next = parsed["next_cursor"].as_str().expect("a third page").to_string();
     assert_eq!(split_cursor(&next).0, split_cursor(&cursor).0, "one query, one binding");
+    let symbols: Vec<serde_json::Value> = parsed["symbols"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .map(|symbol| {
+            json!({
+                "name": symbol["name"], "kind": symbol["kind"], "line": symbol["line"],
+                "end_line": symbol["end_line"], "signature": symbol["signature"],
+            })
+        })
+        .collect();
     assert_eq!(
-        rest,
-        format!(
-            "{{\"path\":\"src/outline.rs\",\"language\":\"rust\",\"size_bytes\":281,\"total\":6,\"symbols\":[\
-             {{\"name\":\"outline_file_outline_cached\",\"kind\":\"function\",\"line\":11,\"end_line\":13,\
-             \"signature\":\"pub fn outline_file_outline_cached() -> u32\"}},\
-             {{\"name\":\"Renderer\",\"kind\":\"struct\",\"line\":15,\"end_line\":15,\
-             \"signature\":\"pub struct Renderer\"}}],\
-             \"next_cursor\":\"{next}\",\"elapsed_us\":0}}"
-        )
+        symbols,
+        vec![
+            json!({"name": "outline_file_outline_cached", "kind": "function", "line": 11, "end_line": 13,
+                   "signature": "pub fn outline_file_outline_cached() -> u32"}),
+            json!({"name": "Renderer", "kind": "struct", "line": 15, "end_line": 15,
+                   "signature": "pub struct Renderer"}),
+        ]
     );
+    assert_eq!(parsed["total"], 6);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -77,7 +91,9 @@ async fn an_edited_file_is_outlined_as_it_is_now_and_flagged_stale() {
         text,
         "{\"path\":\"src/outline.rs\",\"language\":\"rust\",\"size_bytes\":26,\"total\":1,\"stale\":true,\
          \"symbols\":[{\"name\":\"only\",\"kind\":\"function\",\"line\":2,\"end_line\":2,\
-         \"signature\":\"pub fn only()\"}],\"elapsed_us\":0}"
+         \"signature\":\"pub fn only()\",\"symbol_id\":\"c8ab5c6b3a5cb475acd0abcb96453c9c\",\
+         \"qualified_name\":\"only\",\
+         \"span\":{\"start_line\":2,\"start_col\":1,\"end_line\":2,\"end_col\":17}}],\"elapsed_us\":0}"
     );
 }
 

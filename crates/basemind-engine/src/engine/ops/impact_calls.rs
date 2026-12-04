@@ -4,12 +4,12 @@
 
 use ahash::AHashSet;
 
-use crate::engine::types::graph::{ImpactCallee, ImpactCaller, ImpactDefinition};
+use crate::engine::types::graph::{ImpactCallee, ImpactCaller, ImpactDefinition, ImpactHolder};
 use crate::engine::types::refs::Resolution;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
 
-use super::explain::{callees_of, callers_page, holding_callable};
+use super::explain::{callees_of, callers_page, holding_definition};
 
 /// Definitions whose callers the walk looks up at most; past it the callers are partial.
 const EXAMINED_MAX: usize = 256;
@@ -44,18 +44,35 @@ fn proven(resolution: Resolution) -> bool {
     matches!(resolution, Resolution::SameFile | Resolution::Imported)
 }
 
+/// Whether the walk continues from the definition holding the site: a proven site always, and a
+/// `name_unique` one when the caller asked to follow them.
+fn followed(resolution: Resolution, follow_name_unique: bool) -> bool {
+    proven(resolution) || (follow_name_unique && resolution == Resolution::NameUnique)
+}
+
 /// Whether the site is a caller at all: a site binding to another definition, or to a local that
 /// is no definition, is not.
 fn is_caller(resolution: Resolution) -> bool {
     matches!(
         resolution,
-        Resolution::SameFile | Resolution::Imported | Resolution::NameOnly | Resolution::PathMatch
+        Resolution::SameFile
+            | Resolution::Imported
+            | Resolution::NameOnly
+            | Resolution::NameUnique
+            | Resolution::PathMatch
     )
 }
 
 /// The call sites of `definitions`, all named `name`, then of the definitions holding a proven site, to `depth` hops.
-/// A `name_only` or `path_match` site is listed with its grade and not followed.
-pub(super) fn upstream(ws: &Workspace, definitions: &[ImpactDefinition], name: &str, depth: u8) -> Callers {
+/// A `name_only` or `path_match` site is listed with its grade and not followed; a `name_unique`
+/// one is followed only with `follow_name_unique`.
+pub(super) fn upstream(
+    ws: &Workspace,
+    definitions: &[ImpactDefinition],
+    name: &str,
+    depth: u8,
+    follow_name_unique: bool,
+) -> Callers {
     let mut walk = Callers::default();
     let mut visited: AHashSet<(RelPath, u32)> = AHashSet::new();
     let mut frontier: Vec<Node> = Vec::new();
@@ -95,19 +112,25 @@ pub(super) fn upstream(ws: &Workspace, definitions: &[ImpactDefinition], name: &
                     walk.truncated = Some("limit");
                     return finish(walk);
                 }
-                let holder = holding_callable(ws, &hit.path, hit.line);
+                let holder = holding_definition(ws, &hit.path, hit.line);
                 let proof = proven(hit.resolution);
-                if let Some((holder_name, holder_line)) = &holder
-                    && proof
+                if let Some((holder_name, holder_line, _)) = &holder
+                    && followed(hit.resolution, follow_name_unique)
                     && visited.insert((hit.path.clone(), *holder_line))
                 {
                     next.push((hit.path.clone(), holder_name.clone(), *holder_line));
                 }
                 walk.rows.push(ImpactCaller {
-                    path: hit.path,
+                    path: hit.path.clone(),
                     line: hit.line,
                     depth: level,
-                    symbol: holder.map(|(holder_name, _)| holder_name),
+                    symbol: holder.as_ref().map(|(holder_name, _, _)| holder_name.clone()),
+                    holder: holder.map(|(name, line, kind)| ImpactHolder {
+                        path: hit.path.clone(),
+                        name,
+                        line,
+                        kind,
+                    }),
                     calls: name.clone(),
                     resolution: hit.resolution.as_str(),
                     proven: proof,

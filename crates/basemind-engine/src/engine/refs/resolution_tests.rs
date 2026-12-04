@@ -1,6 +1,6 @@
 //! How call sites are graded, and how a page elides, counts and filters the grades.
 
-use super::{UseSources, classify_references, finish_page, most_common};
+use super::{UseSources, classify_references, finish_page, grade_name_unique, most_common};
 use crate::config::ConfigV1;
 use crate::engine::refs::calls_scan::CallScanPage;
 use crate::engine::types::refs::{ReferenceHit, Resolution, ResolutionFilter};
@@ -224,4 +224,53 @@ fn a_name_scan_grades_each_site_by_what_the_index_knows() {
         ]
     );
     assert_eq!(graded("make"), [("mod.py".to_string(), 7, Resolution::ScopeResolved)]);
+}
+
+/// A substring scan returns callees that merely contain the name; only a callee that names the
+/// pinned definition may be graded `name_unique`.
+#[test]
+fn name_unique_skips_callees_that_only_contain_the_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("mod.py"),
+        b"def target():\n    pass\n\n\nobj = None\nobj.target()\nobj.target_extra()\n",
+    )
+    .expect("mod.py");
+    let mut store = Store::open(root, VIEW_WORKING).expect("open");
+    scan(
+        root,
+        &mut store,
+        &ConfigV1::with_defaults(),
+        ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::retrieval_wiring::backend(),
+    )
+    .expect("scan");
+    let idx = crate::index::view::StandaloneView(store.index_db.clone().expect("a writer store opens the index"));
+    let mut scanned = crate::engine::refs::calls_scan::scan_calls_by_name(
+        &idx,
+        "target",
+        crate::engine::refs::matching::Matching::Substring,
+        100,
+        None,
+    )
+    .expect("scan");
+    for hit in &mut scanned.hits {
+        hit.resolution = Resolution::NameOnly;
+    }
+
+    grade_name_unique(&idx, "target", &mut scanned.hits);
+
+    let mut graded: Vec<(bool, Resolution)> = scanned
+        .hits
+        .iter()
+        .map(|hit| (hit.callee.ends_with("target_extra"), hit.resolution))
+        .collect();
+    graded.sort_by_key(|(extra, _)| *extra);
+    assert_eq!(
+        graded,
+        [(false, Resolution::NameUnique), (true, Resolution::NameOnly)],
+        "`target_extra` is not a call to `target`"
+    );
 }

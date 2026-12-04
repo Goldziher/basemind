@@ -36,6 +36,18 @@ pub struct HotspotThresholds {
     pub importers: Option<u32>,
 }
 
+/// Who has changed a file in the window, by share of its commits.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Ownership {
+    /// The author with the most commits to the file (the lowercased email, or the name when a
+    /// commit has none); the alphabetically first on a tie.
+    pub top_author: String,
+    /// The top author's share of the file's commits in the window, a whole percentage.
+    pub top_share: u32,
+    /// The fewest authors whose commits together make up at least 80% of the file's commits.
+    pub bus_factor: u32,
+}
+
 /// One file where two or more signals are in their top slice. Every number is raw; there is no score.
 #[derive(Debug, Serialize)]
 pub struct HotspotRow {
@@ -55,6 +67,8 @@ pub struct HotspotRow {
     pub longest_function_at: Option<String>,
     /// Files importing this one (runtime imports); `null` when no resolver reads its language.
     pub importers: Option<u32>,
+    /// Author shares of the commits counted in `commits`.
+    pub ownership: Ownership,
 }
 
 /// The answer of `basemind git hotspots`.

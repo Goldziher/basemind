@@ -49,6 +49,87 @@ fn the_history_pool_closes_the_least_recently_used_handle_past_its_cap() {
     drop(held);
 }
 
+/// Open `count` histories under fresh directories, one at a time, returning their directories.
+fn open_histories(broker: &Broker, repos: &std::path::Path, count: usize) -> Vec<std::path::PathBuf> {
+    (0..count)
+        .map(|i| {
+            let dir = repos.join(format!("repo-{i}"));
+            let index = GitHistoryIndex::open(&dir).expect("open history");
+            drop(broker.insert_history(&dir, index));
+            // `idle_for` orders the entries; keep their instants distinct.
+            std::thread::sleep(Duration::from_millis(2));
+            dir
+        })
+        .collect()
+}
+
+/// The idle sweep closes a history nobody holds and hands the freed block cache and memtables back
+/// to the OS even when no workspace was evicted with it, while one a holder still uses stays.
+#[test]
+fn the_idle_sweep_releases_memory_when_it_closes_only_a_history() {
+    crate::store::init_isolated_cache();
+    let (_d, broker) = temp_broker();
+    let repos = tempfile::tempdir().expect("repos");
+    let dirs = open_histories(&broker, repos.path(), 2);
+    let held = broker.history_lookup(&dirs[0]).expect("first history is open");
+
+    let before = crate::allocator::releases();
+    let evicted = broker.evict_idle_workspaces(Duration::ZERO);
+
+    assert_eq!(evicted, 0, "no hot workspace was open");
+    assert!(
+        crate::allocator::releases() > before,
+        "closing a history returns its pages to the OS"
+    );
+    assert!(broker.history_lookup(&dirs[0]).is_some(), "a held history is kept");
+    assert!(broker.history_lookup(&dirs[1]).is_none(), "an idle history is closed");
+    drop(held);
+}
+
+/// A history inside its TTL, or one a holder uses past it, is not shed.
+#[test]
+fn the_idle_shed_keeps_a_fresh_history_and_a_held_one() {
+    crate::store::init_isolated_cache();
+    let (_d, broker) = temp_broker();
+    let repos = tempfile::tempdir().expect("repos");
+    let dirs = open_histories(&broker, repos.path(), 2);
+    let held = broker.history_lookup(&dirs[0]).expect("first history is open");
+    let mut map = broker.git_history.lock().expect("map");
+
+    assert!(
+        shed_idle(&mut map, Duration::from_secs(3600)).is_empty(),
+        "inside the TTL"
+    );
+    let shed = shed_idle(&mut map, Duration::ZERO);
+
+    assert_eq!(shed.len(), 1, "only the unheld history is shed");
+    assert!(map.contains_key(&dirs[0]) && !map.contains_key(&dirs[1]));
+    drop(map);
+    drop((shed, held));
+}
+
+/// Opening a history past the cap closes the least recently used one and returns its pages to the OS.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_a_history_over_the_cap_releases_memory() {
+    crate::store::init_isolated_cache();
+    let (_d, broker) = temp_broker();
+    let repos = tempfile::tempdir().expect("repos");
+    let dirs = open_histories(&broker, repos.path(), MAX_OPEN_HISTORIES);
+
+    let before = crate::allocator::releases();
+    let extra = repos.path().join("repo-extra");
+    broker
+        .history_entry(&extra)
+        .await
+        .expect("open the history past the cap");
+
+    assert!(crate::allocator::releases() > before);
+    assert!(
+        broker.history_lookup(&dirs[0]).is_none(),
+        "the oldest history was closed"
+    );
+}
+
 /// Every commit read, at `head`.
 fn reads_at(head: Option<&str>) -> Vec<GitHistoryOp> {
     let head = head.map(str::to_owned);

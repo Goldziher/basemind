@@ -83,6 +83,77 @@ same `PROFILE_OUT` both times.
 `xctrace` output is an Instruments `.trace`; open it with `open <profile>.trace` and use the Time
 Profiler's call tree the same way.
 
+## Recipe: samply with a Chrome trace
+
+The two profiles answer different questions, so record them together. The Chrome trace
+(`basemind manual trace-file`) says which phase and which span is wide; the samply profile says
+which function inside that span burns the CPU. Use the trace to choose the time range, then read
+the samply profile inside it.
+
+1. Build with both the profiling profile and the `profiling` feature, with frame pointers for clean
+   stacks:
+
+   ```sh
+   RUSTFLAGS="-C force-frame-pointers=yes" cargo build --profile profiling --features full,profiling --bin basemind
+   ```
+
+2. Record the scan with the trace file on, under samply, in a fresh isolated data home so the scan
+   is cold. `BASEMIND_TRACE` names a file whose directory must exist, and a data home left by an
+   earlier run makes the first scan warm, so start from a new empty directory each time and use it
+   for both commands:
+
+   ```sh
+   prof=$(mktemp -d)
+   export BASEMIND_DATA_HOME="$prof/data" BASEMIND_COMMS_DIR="$prof/comms"
+   BASEMIND_TRACE=$prof/cold.trace.json \
+     samply record --save-only -o $prof/cold.json.gz -- target/profiling/basemind scan --root <repo>
+   BASEMIND_TRACE=$prof/warm.trace.json \
+     samply record --save-only -o $prof/warm.json.gz -- target/profiling/basemind scan --root <repo>
+   ```
+
+   The second run, in the same data home, is the warm no-change rescan.
+
+3. Load `cold.trace.json` in `https://ui.perfetto.dev`. The `scan_phase` spans give each phase's
+   start and duration; note the widest. The trace holds span names, times and span fields (the
+   workspace key, the view, the phase and lane names), but no file paths.
+
+4. Run `samply load $prof/cold.json.gz`, select the phase's time range on the timeline and open
+   the inverted Call Tree. Phases that run on the worker pool show as many threads; select them
+   all.
+
+A phase that is wide in the trace but thin in the profile was waiting (a lock, I/O, a join), not
+computing. The Chrome trace holds application spans only, not scheduler state, so it cannot say
+which; record a System Trace (see System time below) and read its Thread State. A phase thin in the trace but heavy in `user` CPU is parallel work; compare its wall time to
+its CPU seconds to see how many cores it kept busy.
+
+### Symbolicating with atos
+
+samply symbolicates on load, which needs the binary and its `.dSYM` at the recorded path. A profile
+moved to another machine, or recorded after the binary was rebuilt, shows hex addresses. Resolve
+those by hand with `atos`, the macOS symbolicator:
+
+```sh
+dwarf=target/profiling/basemind.dSYM/Contents/Resources/DWARF/basemind
+atos -o "$dwarf" -arch arm64 -l <load-address> <address> [<address> ...]
+```
+
+- `<address>` is the frame's address as the profile shows it. `<load-address>` is where the
+  `basemind` binary was mapped in the recorded process. In the Firefox Profiler, the library's
+  start address is in the frame's tooltip; in the profile file, it is the `basemind` entry under
+  `libs`. Pass the address as `0x...`.
+- The `.dSYM` must come from the same build as the recorded binary. Run
+  `dwarfdump --uuid target/profiling/basemind` before recording and keep the UUID, then compare it
+  with `dwarfdump --uuid "$dwarf"`; the two must match. Comparing the current binary with the
+  current `.dSYM` proves nothing after a rebuild, which changes both. Copy the binary and its
+  `.dSYM` aside when profiles must stay symbolicatable.
+- `atos` prints `function (in basemind) (file.rs:line)`. A line attributed to a large function may
+  belong to an inlined helper; the file and line name the actual source.
+- Use `-arch x86_64` on an Intel Mac. Many addresses at once are one call: pass them all, or read
+  them from a file with `-f addresses.txt`.
+
+On Linux the equivalent is `addr2line -e target/profiling/basemind -f -C -i <offset>` with the
+offset from the load address.
+
 ## System time
 
 A scan that spends most of its CPU in the kernel (`sys` in the hundreds of seconds) is doing

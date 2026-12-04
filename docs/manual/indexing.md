@@ -115,6 +115,16 @@ server runs at once, how many run now and how many wait; a call that waits too l
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
 
+## A watcher that stopped or missed events
+
+A watcher that died or lost events leaves an index that no longer matches the tree. `index_status`
+answers `watch_degraded: true` when the watcher has exited, when directories are unwatched, or when
+the daemon's janitor walk found drift: every few minutes it compares the size and mtime of a window
+of indexed files with the tree, and a difference that persists 15 seconds is drift. While the watcher
+has exited or drift was found, every read carries a `notice` with `state: "watch_degraded"`. A
+whole-tree `index_rescan` makes the index current again and clears both; the janitor then keeps
+watching for new drift.
+
 ## Large repositories: the inotify watch limit
 
 On Linux the daemon watches each directory of each workspace with its own inotify watch, and the
@@ -138,6 +148,17 @@ echo 'fs.inotify.max_user_watches=1048576' | sudo tee /etc/sysctl.d/90-basemind.
 Then run `basemind comms stop` so the next call starts a daemon that watches every directory. Each
 watch costs the kernel about 1 KiB, so a million watches is about 1 GiB at most. macOS and Windows
 watch a tree with one recursive watch and have no such limit; `watches` is absent there.
+
+## Indexing a tree that is not on disk
+
+A library host can scan files that are not in a directory. `scanner::ScanSource::Custom` takes an
+`Arc<dyn source_tree::SourceTree>`: `list` returns each file's path and size, `read` returns one
+file's bytes (or `None`). `MemTreeSource` holds the files in memory and `GitTreeSource` reads one
+commit of a git repository, bare or not, from the object database with no checkout. The scan hashes
+the bytes it reads, so a custom source produces the same file map as a working-tree scan of the same
+files. The scan's `root` still names the workspace the index is stored under; the files are never
+read from it. A custom scan does not resolve imports (the resolver reads the file system), exactly
+like a `--rev` scan. `ScanSource` is `#[non_exhaustive]`, so a `match` over it needs a wildcard arm.
 
 ## Notices
 

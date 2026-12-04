@@ -62,15 +62,17 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use crate::backpressure::FootprintGate;
-use crate::chunk_drive::{ChunkCut, drive_chunks_governed};
+use crate::chunk_drive::{ChunkCut, drive_chunks_staged};
 use crate::config::MaxFootprint;
 use crate::index::IndexDb;
 use crate::index::view::IndexView;
 use crate::intel::model::FileResolvedRefs;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::module_resolver;
-use crate::intel::resolve_cache::{CacheKey, Tally, resolve_cached};
+use crate::intel::resolve_cache::{CacheKey, Outcome, Tally, resolve_cached};
+use crate::intel::resolve_schedule;
 use crate::intel::stage_budget::BudgetedWriter;
+use crate::intel::stage_memory;
 use crate::lang;
 use crate::path::RelPath;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -98,10 +100,16 @@ const RESOLVE_CHUNK_FILES: usize = 1024;
 /// ones, and a pure file count would wave them through.
 const RESOLVE_CHUNK_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The bound on one compute chunk. A named function so a test can pin the constants against the
-/// cut they are supposed to produce.
-fn resolve_chunk_cut() -> ChunkCut {
+/// A chunk keeps at least this many files per pool worker however heavy they are, so every worker
+/// has several files left until the chunk's last one and the straggler tail the chunk barrier
+/// leaves idle stays short.
+const RESOLVE_MIN_FILES_PER_WORKER: usize = 4;
+
+/// The bound on one compute chunk for a pool of `workers` threads. A named function so a test can
+/// pin the constants against the cut they are supposed to produce.
+fn resolve_chunk_cut(workers: usize) -> ChunkCut {
     ChunkCut::new(RESOLVE_CHUNK_FILES, RESOLVE_CHUNK_SOURCE_BYTES)
+        .with_min_items(RESOLVE_MIN_FILES_PER_WORKER * workers.max(1))
 }
 
 /// A minimal per-file snapshot taken from the primary index so the compute phase holds no borrow
@@ -150,7 +158,20 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut cross_file);
         });
-        let stitched = stitch_in_span(root, store, index_db, &cross_file, &modules);
+        stage_memory::record(
+            "chunks_done",
+            Some(crate::intel::xfile::resident_heap_bytes(&cross_file)),
+        );
+        // The chunk phase's freed arenas and the per-file snapshots are dead weight under the
+        // stitch's catalogue, which holds every importer's facts at once: hand the pages back first.
+        drop(files);
+        crate::allocator::release_unused_memory();
+        stage_memory::record("chunks_released", None);
+        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
+        #[cfg(feature = "code-intel-stack")]
+        crate::intel::stackgraph::release_worker_scratch();
+        crate::allocator::release_unused_memory();
+        stage_memory::record("pass_done", None);
         if staged
             && stitched
             && let Err(error) = index_db.set_import_probes_complete(true)
@@ -241,7 +262,7 @@ pub(crate) fn resolve_with_probe_view(
         module_resolver::harvest_module_importers(&facts, &mut modules);
         harvest_cross_file_facts(facts, &mut importers);
     });
-    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, &importers, &modules);
+    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules);
     (complete, affected)
 }
 
@@ -252,12 +273,23 @@ fn stitch_in_span(
     root: &Path,
     store: &Store,
     index_db: &IndexDb,
-    importers: &ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
+    importers: ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
     modules: &[String],
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
-    crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, importers)
-        & module_resolver::stitch_module_edges(root, store, index_db, modules)
+    let resident = crate::intel::xfile::resident_heap_bytes(&importers);
+    let cross_file = crate::intel::xfile::stitch_cross_file_edges(root, store, index_db, &importers);
+    stage_memory::record("xfile_stitch_done", Some(resident));
+    // The module-edge stitch needs only `modules`; the importers' facts (every import use site of
+    // the repo) are freed before it runs instead of at the end of the pass.
+    drop(importers);
+    // The join's catalogue, probe memos and per-worker resolvers died with it; hand their pages back
+    // before the module stitch builds its own caches on top of them.
+    crate::allocator::release_unused_memory();
+    stage_memory::record("xfile_released", None);
+    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules);
+    stage_memory::record("module_stitch_done", None);
+    cross_file & module_edges
 }
 
 /// Snapshots of the indexed files among `rels`.
@@ -276,10 +308,12 @@ fn snapshot_of<'a>(store: &Store, rels: impl Iterator<Item = &'a String>) -> Vec
 
 /// Compute → stage → project, one bounded chunk at a time.
 ///
-/// This is the pass's whole memory story: [`drive_chunks_governed`] owns each chunk's `FileResolvedRefs`,
+/// This is the pass's whole memory story: [`drive_chunks_staged`] owns each chunk's `FileResolvedRefs`,
 /// hands them to the serial staging step, offers them to `harvest` for projection, and drops them
-/// before the next chunk is computed. `harvest` receives them by value precisely so it cannot keep
-/// them — anything it wants to retain has to be copied into a structure of its own choosing, and
+/// before the chunk after next is computed. Staging runs on its own thread while the next chunk
+/// computes, so the worker pool does not idle through Fjall commits; `harvest` stays on the
+/// calling thread because it is not `Send`. `harvest` receives the results by value precisely so
+/// it cannot keep them — anything it wants to retain has to be copied into a structure of its own choosing, and
 /// the one caller that retains anything chooses a type with no `intra` field.
 fn resolve_in_chunks(
     root: &Path,
@@ -288,7 +322,7 @@ fn resolve_in_chunks(
     files: &[FileSnapshot],
     precise: bool,
     footprint: MaxFootprint,
-    mut harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
+    harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
 ) -> bool {
     // The admission point the primary scan's drive loop has and this pass lacked: before each chunk
     // is computed, park (bounded) while the process is over its footprint ceiling, so the previous
@@ -297,9 +331,8 @@ fn resolve_in_chunks(
     // remains the per-file budgets in `intel::stackgraph`.
     let gate = FootprintGate::new(footprint);
     let tally = Tally::default();
-    let mut all_committed = true;
-    drive_chunks_governed(
-        &mut (),
+    let workers = rayon::current_num_threads();
+    let all_committed = drive_chunks_staged(
         files,
         || {
             // A fatal commit failure (disk full, poisoned handle) dooms every later chunk's commit;
@@ -308,31 +341,65 @@ fn resolve_in_chunks(
                 return None;
             }
             gate.admit();
-            Some(resolve_chunk_cut())
+            release_worker_heaps();
+            Some(resolve_chunk_cut(workers))
         },
-        |(), snapshot| snapshot.size_bytes,
-        |(), chunk| {
+        |snapshot| snapshot.size_bytes,
+        |chunk| {
             let _chunk = spans::scan_lane(LANE_RESOLVE_CHUNK).entered();
             compute_facts(root, store, chunk, precise, &tally)
         },
-        |(), facts| {
+        || true,
+        |all_committed: &mut bool, facts: &[(String, FileResolvedRefs)]| {
             let _write = spans::scan_lane(LANE_RESOLVE_WRITE).entered();
-            all_committed &= stage_facts(index_db, &facts);
-            harvest(facts);
+            *all_committed &= stage_facts(index_db, facts);
         },
+        harvest,
+        |all_committed| all_committed,
     );
+    stage_memory::record("chunks_driven", None);
+    #[cfg(feature = "code-intel-stack")]
+    crate::intel::stackgraph::release_worker_scratch();
     let (hits, misses) = tally.counts();
     tracing::debug!(files = files.len(), hits, misses, "resolve pass: per-file cache");
     all_committed && index_db.fatal_fault().is_none()
 }
 
+/// Hand the pages every pool worker's heap holds free back to the OS. A worker's freed stack-graph
+/// arenas stay in its own mimalloc heap until that thread collects, and a chunk's compute leaves
+/// them there; collecting between chunks keeps the process from carrying every worker's high-water
+/// mark through the rest of the pass.
+fn release_worker_heaps() {
+    rayon::broadcast(|_| crate::allocator::release_unused_memory());
+}
+
+/// One chunk file that has a resolvable language, ready to be scheduled.
+struct Prepared<'a> {
+    index: usize,
+    snapshot: &'a FileSnapshot,
+    lang: crate::lang::LangId,
+    abs: std::path::PathBuf,
+}
+
+impl Prepared<'_> {
+    fn key(&self, precise: bool) -> CacheKey<'_> {
+        let ext = self.abs.extension().and_then(|ext| ext.to_str());
+        CacheKey::new(&self.snapshot.hash_hex, self.lang, precise, ext)
+    }
+}
+
 /// Parallel-compute the resolution facts for `files` through the per-file cache
-/// ([`crate::intel::resolve_cache`]). Returns the `(rel, facts)` pairs to stage; files whose
-/// language can't be interned or whose bytes can't be read are dropped (mirrors the original serial
-/// pass's `continue`). Blob WRITES for cache-miss recomputes happen inside this parallel phase — the
-/// store is content-addressed, so distinct files write distinct paths and `write_bytes_atomic`
-/// makes duplicate-content writes idempotent. Only the small [`FileResolvedRefs`] is retained per
-/// file; source bytes are dropped immediately, and an unchanged file's source is never read.
+/// ([`crate::intel::resolve_cache`]). Returns the `(rel, facts)` pairs to stage, in `files` order;
+/// files whose language can't be interned or whose bytes can't be read are dropped (mirrors the
+/// original serial pass's `continue`). Blob WRITES for cache-miss recomputes happen inside this
+/// parallel phase — the store is content-addressed, so distinct files write distinct paths and
+/// `write_bytes_atomic` makes duplicate-content writes idempotent. Only the small
+/// [`FileResolvedRefs`] is retained per file; source bytes are dropped immediately, and an
+/// unchanged file's source is never read.
+///
+/// Files that share a cache key resolve once and the twins clone the result, and the distinct
+/// resolutions are scheduled heaviest-first ([`crate::intel::resolve_schedule`]); neither changes
+/// what any file resolves to or the order of the returned pairs.
 fn compute_facts(
     root: &Path,
     store: &Store,
@@ -340,38 +407,99 @@ fn compute_facts(
     precise: bool,
     tally: &Tally,
 ) -> Vec<(String, FileResolvedRefs)> {
+    let prepared: Vec<Prepared<'_>> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, snapshot)| {
+            Some(Prepared {
+                index,
+                snapshot,
+                lang: lang::intern(&snapshot.language)?,
+                abs: root.join(&snapshot.rel),
+            })
+        })
+        .collect();
+    let groups = resolve_schedule::plan(prepared.iter().enumerate().map(|(slot, file)| {
+        let key = file.key(precise);
+        resolve_schedule::Item {
+            index: slot,
+            key: (key.hash_hex, key.lang, key.dialect),
+            weight: file.snapshot.size_bytes,
+        }
+    }));
+
     let parent = tracing::Span::current();
-    files
+    let leaders: Vec<Option<FileResolvedRefs>> = groups
         .par_iter()
+        .with_max_len(1)
         .map_init(
             || parent.clone().entered(),
-            |_in_scan, snapshot| {
-                let rel_str = snapshot.rel.as_str();
-                let lang = lang::intern(&snapshot.language)?;
-                let abs = root.join(rel_str);
-                let ext = abs.extension().and_then(|ext| ext.to_str());
-                let key = CacheKey::new(&snapshot.hash_hex, lang, precise, ext);
-                let (refs, outcome) = resolve_cached(store, &key, || {
-                    let bytes = std::fs::read(&abs).ok()?;
-                    match contain_panic(|| crate::intel::resolve::resolve_file(lang, &abs, &bytes, precise)) {
-                        Ok(computed) => Some(computed),
-                        Err(reason) => {
-                            tracing::warn!(
-                                path = rel_str,
-                                lang,
-                                reason,
-                                "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
-                            );
-                            None
-                        }
-                    }
-                });
-                tally.record(outcome);
-                Some((rel_str.to_string(), refs?))
-            },
+            |_in_scan, group| resolve_one(store, &prepared[group[0]], precise, tally),
         )
-        .flatten()
+        .collect();
+
+    let mut resolved: Vec<Option<FileResolvedRefs>> = vec![None; files.len()];
+    for (group, leader) in groups.iter().zip(leaders) {
+        for &slot in &group[1..] {
+            let twin = &prepared[slot];
+            resolved[twin.index] = match &leader {
+                Some(refs) => {
+                    tally.record(Outcome::Hit);
+                    Some(refs.clone())
+                }
+                // The leader's bytes were unreadable or its resolver panicked; a twin sits at its
+                // own path and may fare differently, so it gets its own attempt.
+                None => resolve_one(store, twin, precise, tally),
+            };
+        }
+        resolved[prepared[group[0]].index] = leader;
+    }
+    files
+        .iter()
+        .zip(resolved)
+        .filter_map(|(snapshot, refs)| Some((snapshot.rel.clone(), refs?)))
         .collect()
+}
+
+/// One file's facts through the cache, running the engines only on a miss.
+fn resolve_one(store: &Store, file: &Prepared<'_>, precise: bool, tally: &Tally) -> Option<FileResolvedRefs> {
+    let key = file.key(precise);
+    let (refs, outcome) = resolve_cached(store, &key, || {
+        resolve_source(&file.abs, file.snapshot.rel.as_str(), file.lang, precise, None)
+    });
+    tally.record(outcome);
+    refs
+}
+
+/// Read `abs` and run the resolvers over it: the engine boundary every cache miss goes through, in
+/// this pass and in the scan's resolve warm-up ([`crate::intel::resolve_stream`]).
+///
+/// `None` when the file cannot be read, when a resolver panics (logged; the file's navigation stays
+/// name-only), or when `expected_hash` is given and the bytes no longer hash to it: facts computed
+/// from other bytes must never be stored under that hash.
+pub(crate) fn resolve_source(
+    abs: &Path,
+    rel: &str,
+    lang: lang::LangId,
+    precise: bool,
+    expected_hash: Option<&str>,
+) -> Option<FileResolvedRefs> {
+    let bytes = std::fs::read(abs).ok()?;
+    if expected_hash.is_some_and(|expected| crate::hashing::hex(&crate::hashing::hash_bytes(&bytes)) != expected) {
+        return None;
+    }
+    match contain_panic(|| crate::intel::resolve::resolve_file(lang, abs, &bytes, precise)) {
+        Ok(computed) => Some(computed),
+        Err(reason) => {
+            tracing::warn!(
+                path = rel,
+                lang,
+                reason,
+                "resolve pass: resolver panicked on this file — skipping it; its navigation stays name-only"
+            );
+            None
+        }
+    }
 }
 
 /// Drain one chunk's computed facts into the `IndexWriter` SERIALLY, committing on
@@ -431,15 +559,14 @@ fn harvest_cross_file_facts(
             continue;
         }
         let import_uses = import_bound_edges(&refs);
-        out.insert(
-            rel,
-            crate::intel::xfile::FileFacts {
-                imports: refs.imports,
-                exports: refs.exports,
-                reexports: refs.reexports,
-                import_uses,
-            },
-        );
+        let mut file_facts = crate::intel::xfile::FileFacts {
+            imports: refs.imports,
+            exports: refs.exports,
+            reexports: refs.reexports,
+            import_uses,
+        };
+        file_facts.shrink_to_fit();
+        out.insert(rel, file_facts);
     }
 }
 
@@ -491,6 +618,20 @@ mod tests {
     use super::*;
     use crate::chunk_drive::drive_chunks;
 
+    /// The between-chunk release visits every worker of the pool and returns.
+    #[test]
+    fn releasing_worker_heaps_runs_on_every_worker_of_the_pool() {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().expect("a pool");
+        let visited = std::sync::atomic::AtomicUsize::new(0);
+
+        pool.install(|| {
+            release_worker_heaps();
+            rayon::broadcast(|_| visited.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        });
+
+        assert_eq!(visited.load(std::sync::atomic::Ordering::Relaxed), 3);
+    }
+
     fn snapshot(rel: &str, size_bytes: u64) -> FileSnapshot {
         FileSnapshot {
             rel: rel.to_string(),
@@ -512,7 +653,7 @@ mod tests {
         let mut chunk_sizes = Vec::new();
         drive_chunks(
             &heavy,
-            resolve_chunk_cut(),
+            resolve_chunk_cut(1),
             |s| s.size_bytes,
             |chunk| {
                 chunk_sizes.push(chunk.len());
@@ -532,6 +673,35 @@ mod tests {
         assert_eq!(chunk_sizes.iter().sum::<usize>(), heavy.len());
     }
 
+    /// Every wave of the pool has several files per worker: a chunk of heavy files is not cut short
+    /// of `RESOLVE_MIN_FILES_PER_WORKER` files per worker by the byte budget, so the chunk barrier's
+    /// straggler tail does not leave most of the pool idle.
+    #[test]
+    fn a_chunk_keeps_several_files_per_worker_whatever_they_weigh() {
+        const WORKERS: usize = 18;
+        let heavy: Vec<FileSnapshot> = (0..400)
+            .map(|i| snapshot(&format!("src/generated_{i}.ts"), 8 * 1024 * 1024))
+            .collect();
+
+        let mut chunk_sizes = Vec::new();
+        drive_chunks(
+            &heavy,
+            resolve_chunk_cut(WORKERS),
+            |s| s.size_bytes,
+            |chunk| {
+                chunk_sizes.push(chunk.len());
+                Vec::<()>::new()
+            },
+            |_| {},
+        );
+
+        let minimum = RESOLVE_MIN_FILES_PER_WORKER * WORKERS;
+        assert_eq!(chunk_sizes.iter().sum::<usize>(), heavy.len());
+        let (last, full) = chunk_sizes.split_last().expect("chunks");
+        assert!(full.iter().all(|len| *len == minimum), "full chunks: {full:?}");
+        assert!(*last <= minimum, "last chunk: {last}");
+    }
+
     /// A repo of ordinary files still rides the cheap count bound — the byte budget must not turn
     /// every scan into a chunk-per-file commit storm.
     #[test]
@@ -543,7 +713,7 @@ mod tests {
         let mut chunk_sizes = Vec::new();
         drive_chunks(
             &light,
-            resolve_chunk_cut(),
+            resolve_chunk_cut(1),
             |s| s.size_bytes,
             |chunk| {
                 chunk_sizes.push(chunk.len());
@@ -667,3 +837,7 @@ mod tests {
         assert_eq!(import_uses.len(), 1);
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_pass_compute_tests.rs"]
+mod compute_tests;

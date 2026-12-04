@@ -3583,21 +3583,31 @@ async fn changed_with_importers_adds_the_files_importing_the_change() {
     assert_ne!(result.is_error, Some(true), "{body}");
     assert_eq!(body["files"], json!(["app.ts", "lib.ts"]), "depth 1 only: {body}");
     assert_eq!(body["scope_files"], 2, "{body}");
+    assert!(
+        body.get("scope_importers_unknown").is_none(),
+        "a language with a resolver adds no note: {body}"
+    );
     service.cancel().await.expect("shut down");
 }
 
-/// #122: without an import resolver in the build, `+importers` is refused rather than answered as if
-/// nothing imported the change.
+/// #574: without an import resolver in the build, `+importers` adds no importers and names the
+/// languages whose importers are unknown instead of refusing or answering as if nothing imported
+/// the change.
 #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn changed_with_importers_is_refused_without_a_resolver() {
+async fn changed_with_importers_names_the_languages_without_a_resolver() {
     let dir = build_repo();
     let root = dir.path();
     std::fs::write(root.join("f.rs"), b"pub fn fresh() {}\n").unwrap();
     run_scan(root);
     let service = spawn_serve(root).await;
-    let message = refused(&service, "find_files", json!({ "changed": "HEAD+importers" })).await;
-    assert!(message.contains("`+importers` needs import resolution"), "{message}");
+    let result = service
+        .call_tool(call_params("find_files", json!({ "changed": "HEAD+importers" })))
+        .await
+        .expect("find_files");
+    let body = decode_text(&result);
+    assert_ne!(result.is_error, Some(true), "{body}");
+    assert_eq!(body["scope_importers_unknown"], json!(["rust"]), "{body}");
     service.cancel().await.expect("shut down");
 }
 

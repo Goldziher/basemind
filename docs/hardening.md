@@ -113,7 +113,7 @@ phase only (the first `--warmup` seconds of load are excluded), in units per min
 | R5 | max live processes of the run in the second half of load > max in the first half | 0 extra | sessions and one-shots are sequential, so the census is flat unless something accumulates |
 | R5b | a closed session's `serve` did not exit, or is still sampled more than 15 s after it was closed | `--exit-grace 15` | |
 | R6 | mean CPU of all the run's processes over the idle window (after a 30 s settle) | `--idle-cpu 0.01` (1 % of one core) | an event-driven daemon with connected but silent clients should be ~0; a busy-wait or a tight poll loop is several percent to 100 % |
-| R6c | per daemon, the largest rise from an earlier to a later memory sample (footprint on macOS, else RSS) over the idle window after the 30 s settle; a fall is not judged | `--idle-swing-mib 256` | an idle daemon settles at its live data; a rescan or read-stack rebuild whose freed buffers the allocator keeps, or a transient decode that runs on its own, makes memory jump by GBs within a minute with no call in flight. The daemon returns freed pages to the OS (`allocator::release_unused_memory`) after every rescan and every idle eviction, so a one-off drop as that trim lands in the idle window passes, and the band covers sampling noise and the small caches on the way back up, not a high-water mark |
+| R6c | per daemon, the largest rise from an earlier to a later memory sample (footprint on macOS, else RSS) over the idle window after the 30 s settle; a fall is not judged | `--idle-swing-mib 256` | an idle daemon settles at its live data; a rescan or read-stack rebuild whose freed buffers the allocator keeps, or a transient decode that runs on its own, makes memory jump by GBs within a minute with no call in flight. The daemon returns freed pages to the OS (`allocator::release_unused_memory`) after every rescan and every eviction (idle workspace, git-history handle, hosted read stack, over-cap or idle), so a one-off drop as that trim lands in the idle window passes, and the band covers sampling noise and the small caches on the way back up, not a high-water mark |
 | R6b (macOS) | idle wakeups/s summed over the run's processes | `--idle-wakeups 100` | 100/s is a 10 ms timer: catches a poll loop too cheap to show as CPU |
 | R7 | any shutdown step whose process did not exit within the grace; the daemon holding more than 2 fds above its pre-session count after its serve was SIGKILLed; any process of the run alive after the final step | 10 s grace, `--fd-slack 2` | |
 | R8 | data dir slope over load, same shape as R2, with the Fjall journals (`*.jnl`) and `telemetry.jsonl` / `.1` left out | `--dir-tol 1.0` MiB/min | contents repeat, so after one period everything is already stored; anything still climbing is unbounded growth (unreclaimed blobs, LSM tables, vector versions, untrimmed logs). The journals and the telemetry log grow with every write whatever the content and are capped by size, not content, so they are judged by R8b instead: soak run 44164201786 failed R8 at +1.6 MiB/min, and a default-feature macOS repro of it grew only those (index journal +1.9 MiB/min, telemetry +1.0 MiB/min, every other subtree flat) |
@@ -403,9 +403,33 @@ Each repository's record in `results.ndjson` carries the data a slow scan is att
 | `scan_cpu`, `rescan_cpu` | `{user, sys}` CPU seconds the process spent in each scan; absent off Unix |
 | `peak_rss_bytes` | the process's peak resident set after both scans |
 
-The baseline comparison reads `scan_ms`, `git_build_ms`, `rescan_ms` and one `phase.<name>.millis` per
-phase from these. A baseline compares only the keys its entry lists, with the same `threshold_pct` and
-`min_abs_ms`, so an entry without the newer keys keeps working and a candidate entry lists every key
+The baseline comparison reads `scan_ms`, `git_build_ms`, `rescan_ms`, one `phase.<name>.millis` per
+phase, the CPU keys (`scan_user_ms`, `scan_sys_ms`, `rescan_user_ms`, `rescan_sys_ms`) and `peak_rss_mb`
+from these. A baseline compares only the keys its entry lists, with the same `threshold_pct` and
+`min_abs_ms` (`min_abs_mb`, 256, for memory), so an entry without the newer keys keeps working and a candidate entry lists every key
 to paste. The nightly job summary tabulates each repository's phases (wall time, share of the scan,
 peak bytes) and the warm rescan, and uploads `results.ndjson` as `hardening-scan-timing-<os>`
 together with a Chrome trace when a build writes one to `BASEMIND_TRACE`.
+
+## Verb budgets and precision
+
+`scripts/harden.sh` also runs the verb pass (`tests/harden/verbs.rs`) when `BASEMIND_HARDEN_VERBS=1`,
+once per full run, on this checkout. A table of golden queries per tool runs against the repository's
+own index: exact paths and symbols, line numbers read from the files on disk, closed answers counted
+for false positives and false negatives, the resolution class of every `code_refs` call site, and the
+call sites an unpinned `code_refs` leaves at `name_only` where a pinned definition grades them. Each
+case then runs 15 timed calls for its p50 and p95. The record is `verbs.ndjson` beside `results.ndjson`
+in the harness root; the nightly job uploads both.
+
+```bash
+BASEMIND_HARDEN_VERBS=1 BASEMIND_HARDEN_SKIP_SUITE= ./scripts/harden.sh        # every repository, then the verbs
+BASEMIND_HARDEN_REPO="$PWD" BASEMIND_DATA_HOME=/tmp/bm-verbs BASEMIND_COMMS_DIR=/tmp/bm-verbs-comms \
+  BASEMIND_HARDEN_VERBS_RESULTS=/tmp/verbs.ndjson \
+  cargo test --release --features full --test harden -- --ignored --nocapture --exact verbs::harden_verbs
+python3 scripts/harden_baseline.py /tmp/basemind-harden/results.ndjson --verbs /tmp/verbs.ndjson
+```
+
+A wrong answer fails the run. `scripts/harden_baseline.py` compares the timings with the `verbs` object
+of the machine's entry in `benchmarks/harden-baselines.json`; on a machine without one it prints the
+measured cases as a candidate to paste in. The budgets the timings are held to are in
+`basemind manual tool-call-budgets`.

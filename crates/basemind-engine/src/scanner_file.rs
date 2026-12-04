@@ -21,13 +21,13 @@ use rayon::prelude::*;
 
 use crate::config::Config;
 use crate::extract::{self, ExtractError, FileMapL1, FileMapL2};
-use crate::git::GitError;
 use crate::hashing;
 use crate::index::IndexDb;
 use crate::path::RelPath;
 use crate::scanner::{EmbedMode, FileResult, FileStatus, ScanCancel, ScanError, ScanSource};
 use crate::scanner_filter::Filters;
 use crate::scanner_index_batch::WorkerIndexBatch;
+use crate::scanner_read;
 use crate::store::{FileEntry, Store};
 
 /// Per-worker stack size for the scanner's rayon pool. Tree-sitter parse trees and the recursive
@@ -37,7 +37,7 @@ use crate::store::{FileEntry, Store};
 /// full scan of that repo was measured to complete under a 128 MiB stack, so 256 MiB carries a 2×
 /// margin. The stack is reserved lazily (VA only, not committed until touched), so this large ceiling
 /// costs nothing on the common shallow path.
-const SCANNER_STACK_SIZE: usize = 256 * 1024 * 1024;
+pub(crate) const SCANNER_STACK_SIZE: usize = 256 * 1024 * 1024;
 
 /// Source size at or above which a fresh extraction goes through the memory gate. Below it the
 /// transient is small enough that sampling the gate would cost more than it saves; above it a
@@ -209,23 +209,17 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     {
         return;
     }
-    let paths = [
-        Some(store.blob_path_fm_hex(hash_hex)),
-        Some(store.blob_path_rref_hex(hash_hex)),
-        #[cfg(feature = "code-search")]
-        Some(store.blob_path_chunk_hex(hash_hex)),
-        #[cfg(not(feature = "code-search"))]
-        None,
-    ];
-    for path in paths.into_iter().flatten() {
-        let touched = std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(SystemTime::now()));
+    for suffix in crate::store_blob::REUSED_BLOB_SUFFIXES {
+        let touched = store.with_blob(hash_hex, suffix, |path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(SystemTime::now()))
+        });
         if let Err(error) = touched
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::debug!(%error, path = %path.display(), "could not refresh a reused blob's mtime");
+            tracing::debug!(%error, hash = hash_hex, suffix, "could not refresh a reused blob's mtime");
         }
     }
 }
@@ -414,6 +408,20 @@ fn process_file(
                 return FileResult::bare(rel.to_string(), status);
             }
         },
+        ScanSource::Custom(tree) => {
+            let blob = match tree.read(&RelPath::from(rel), filters.max_file_bytes) {
+                Err(crate::source_tree::SourceError::TooLarge { size }) => {
+                    return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size });
+                }
+                other => other,
+            };
+            match read_via_git(filters.max_file_bytes, blob) {
+                Ok(triple) => triple,
+                Err(status) => {
+                    return FileResult::bare(rel.to_string(), status);
+                }
+            }
+        }
     };
 
     if looks_binary(&bytes) {
@@ -624,7 +632,7 @@ pub fn mtime_nanos(metadata: &std::fs::Metadata) -> i64 {
 
 /// How close to the clock a file's mtime may be before the filesystem's timestamp granularity can
 /// no longer tell a later edit from the content just read.
-const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
+pub(crate) const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
 
 /// The wall clock as nanoseconds since the Unix epoch, saturating like [`mtime_nanos`].
 pub(crate) fn now_nanos() -> i64 {
@@ -677,27 +685,30 @@ pub(crate) fn read_working_tree(
     // A full scan never yields a symlink unless `follow_symlinks` is on, but the incremental path
     // (watcher, `rescan paths=[..]`) hands over arbitrary paths: refuse links that could pull a file
     // from outside the repo (`notes.md -> ~/.ssh/id_rsa`) or an endless device (`x.rs -> /dev/zero`).
-    if !follow_symlinks {
-        let link = std::fs::symlink_metadata(&abs).map_err(read_failed)?;
-        if !link.is_file() {
-            return Err(not_regular("not a regular file (symlinks are not followed)"));
+    // The open itself refuses a final-component link, so no separate `lstat` is spent per file.
+    let not_followed = "not a regular file (symlinks are not followed)";
+    let file = scanner_read::open_for_read(&abs, follow_symlinks).map_err(|e| {
+        if !follow_symlinks && scanner_read::is_symlink_refusal(&e) {
+            not_regular(not_followed)
+        } else {
+            read_failed(e)
         }
-        if !rel.starts_with('/') {
-            let inside = match (abs.canonicalize(), root.canonicalize()) {
-                (Ok(abs), Ok(root)) => abs.starts_with(root),
-                _ => false,
-            };
-            if !inside {
-                return Err(not_regular("resolves outside the workspace root"));
-            }
-        }
-    }
-    let file = std::fs::File::open(&abs).map_err(read_failed)?;
+    })?;
     // `fstat` on the open handle, so the size checked is the file actually read (no metadata-then-read
     // race) and a device like `/dev/zero` (reported length 0) is refused rather than slurped.
     let metadata = file.metadata().map_err(read_failed)?;
     if !metadata.is_file() {
-        return Err(not_regular("not a regular file"));
+        return Err(not_regular(if follow_symlinks {
+            "not a regular file"
+        } else {
+            not_followed
+        }));
+    }
+    if !follow_symlinks
+        && !rel.starts_with('/')
+        && !(scanner_read::is_inside_root(root, &abs) && scanner_read::handle_is_inside_root(root, &file))
+    {
+        return Err(not_regular("resolves outside the workspace root"));
     }
     if metadata.len() > max_file_bytes {
         return Err(FileStatus::SkippedTooLarge { size: metadata.len() });
@@ -719,7 +730,7 @@ pub(crate) fn read_working_tree(
 
 fn read_via_git(
     max_file_bytes: u64,
-    blob: Result<Option<Vec<u8>>, GitError>,
+    blob: Result<Option<Vec<u8>>, impl std::fmt::Display>,
 ) -> Result<(Vec<u8>, u64, i64), FileStatus> {
     let blob = blob.map_err(|e| FileStatus::ReadFailed {
         kind: std::io::ErrorKind::Other,

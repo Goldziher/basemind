@@ -176,6 +176,33 @@ Example:
 
 Next: `basemind admin telemetry` for the tool calls basemind recorded.";
 
+/// `basemind models list`.
+pub const MODELS_LIST: &str = "\
+When to use: you want to know which models this build downloads, before fetching them or copying a
+model cache to an offline machine.
+
+Returns: one row per embedding preset, reranker preset and the tokenizer, with the Hugging Face
+repository each comes from. What is listed follows the build's features.
+
+Example:
+  basemind models list --json
+
+Next: `basemind models prefetch` to download them.";
+
+/// `basemind models prefetch`.
+pub const MODELS_PREFETCH: &str = "\
+When to use: before going offline, or when baking a CI image, so the first scan or search does not
+download.
+
+Returns: the models fetched. With no flag, the embedding and reranker preset and the tokenizer a
+default configuration uses. Models are cached under `BASEMIND_MODEL_CACHE_DIR` (else the Hugging
+Face cache); the tokenizer under `BASEMIND_TOKENIZER_CACHE_DIR` when set.
+
+Example:
+  basemind models prefetch --embedding balanced --tokenizer
+
+Next: copy the cache directory to the offline machine and set `BASEMIND_OFFLINE=1` there.";
+
 /// `basemind memory put`.
 pub const MEMORY_PUT: &str = "\
 When to use: recording a decision, a convention or a finding that a later session or another
@@ -302,6 +329,35 @@ Example:
   basemind upgrade --plan
 
 Next: `basemind scan` in each workspace once the new binary is installed.";
+
+/// `basemind index export`.
+pub const INDEX_EXPORT: &str = "\
+When to use: you seed a CI job, a container image or an air-gapped install with the blobs an
+expensive first scan produced.
+
+Returns: how many blobs the archive holds and their bytes. The archive is a tar with a manifest
+that stamps the format versions and lists each blob with its size and digest. It carries the blobs
+of this release's namespace only; the index and vectors are not part of it yet. An existing file at
+the destination is replaced whole.
+
+Example:
+  basemind index export seed.tar
+
+Next: `basemind index import seed.tar` in the data home to seed.";
+
+/// `basemind index import`.
+pub const INDEX_IMPORT: &str = "\
+When to use: you seed an empty data home with the archive of `basemind index export`.
+
+Returns: how many blobs were placed and how many the data home already held. The archive is
+untrusted input: a format mismatch is refused naming both versions, an entry path outside the
+archive, a blob whose content differs from the manifest or that is no blob of this release, and an
+archive over `--max-bytes` are refused. Nothing is placed until every blob has passed.
+
+Example:
+  basemind index import seed.tar
+
+Next: `basemind scan` to index the repository; its blobs are already in place.";
 
 /// `basemind admin repo`.
 pub const ADMIN_REPO: &str = "\

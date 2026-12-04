@@ -9,7 +9,11 @@
 
 use std::path::{Path, PathBuf};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use ahash::AHashMap;
+use ignore::WalkState;
+use parking_lot::Mutex;
 
 use crate::config::Config;
 use crate::config::list_only::{ListKind, ListedEntry};
@@ -190,9 +194,12 @@ impl Budget {
     /// Record a list-only file from the walk entry's own stat. The file is not opened, and a stat
     /// that fails still lists it, with size and time unknown.
     fn list(&mut self, rel: &str, kind: ListKind, dent: &ignore::DirEntry) {
-        let (size_bytes, mtime) = dent
-            .metadata()
-            .map_or((0, 0), |meta| (meta.len(), crate::scanner_file::mtime_nanos(&meta)));
+        let (size_bytes, mtime) = stat_of(dent);
+        self.list_stat(rel, kind, size_bytes, mtime);
+    }
+
+    /// [`Self::list`] for a stat the caller already took.
+    fn list_stat(&mut self, rel: &str, kind: ListKind, size_bytes: u64, mtime: i64) {
         self.listed.push((
             rel.to_string(),
             ListedEntry {
@@ -320,6 +327,120 @@ fn rel_str<'a>(base: &Path, path: &'a Path, buf: &'a mut String) -> Option<&'a s
     }
 }
 
+/// Size and mtime of a walk entry, `(0, 0)` when the stat fails.
+fn stat_of(dent: &ignore::DirEntry) -> (u64, i64) {
+    dent.metadata()
+        .map_or((0, 0), |meta| (meta.len(), crate::scanner_file::mtime_nanos(&meta)))
+}
+
+/// Walk entries a lane gathers before taking the budget lock once for the whole batch.
+const WALK_FLUSH_BATCH: usize = 512;
+
+/// Upper bound on the parallel walk's threads: the walk is syscall-bound, so more than this only
+/// adds directory-queue contention.
+const MAX_WALK_THREADS: usize = 16;
+
+fn walk_threads() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_WALK_THREADS)
+}
+
+/// What the walk decided about one entry, outside the budget lock.
+enum Seen {
+    /// A directory, or a file the filters reject: counted as a visit only.
+    Other,
+    Accepted,
+    Listed(ListKind, u64, i64),
+}
+
+/// State the parallel walk's lanes share: the one [`Budget`], and a stop flag raised on a breach.
+struct WalkShared {
+    budget: Mutex<Budget>,
+    stop: AtomicBool,
+}
+
+/// One walker thread. Filtering (glob matching, the list-only check, a list-only stat) runs here,
+/// in parallel; only the cheap counting runs under the budget lock, once per batch.
+struct WalkLane<'a> {
+    root: &'a Path,
+    filters: &'a Filters,
+    cancel: &'a ScanCancel,
+    shared: &'a WalkShared,
+    pending: Vec<(String, Seen)>,
+    buf: String,
+}
+
+impl WalkLane<'_> {
+    fn step(&mut self, dent: Result<ignore::DirEntry, ignore::Error>) -> WalkState {
+        let Ok(dent) = dent else {
+            return WalkState::Continue;
+        };
+        if self.cancel.is_cancelled() || self.shared.stop.load(Ordering::Relaxed) {
+            return WalkState::Quit;
+        }
+        let Some(rel) = rel_str(self.root, dent.path(), &mut self.buf) else {
+            return WalkState::Continue;
+        };
+        if rel.is_empty() {
+            return WalkState::Continue;
+        }
+        let is_file = dent.file_type().is_some_and(|t| t.is_file());
+        let seen = if !is_file {
+            Seen::Other
+        } else if let Some(kind) = self.filters.listed_kind(rel) {
+            let (size, mtime) = stat_of(&dent);
+            Seen::Listed(kind, size, mtime)
+        } else if self.filters.allows(rel) {
+            Seen::Accepted
+        } else {
+            Seen::Other
+        };
+        self.pending.push((rel.to_string(), seen));
+        if self.pending.len() >= WALK_FLUSH_BATCH && !self.flush() {
+            return WalkState::Quit;
+        }
+        WalkState::Continue
+    }
+
+    /// Account the pending batch under the lock; `false` once the budget says stop.
+    fn flush(&mut self) -> bool {
+        if self.shared.stop.load(Ordering::Relaxed) {
+            self.pending.clear();
+            return false;
+        }
+        let mut budget = self.shared.budget.lock();
+        for (rel, seen) in self.pending.drain(..) {
+            let label = label_for(&rel);
+            let flow = match seen {
+                Seen::Other => budget.visit(label),
+                Seen::Accepted => match budget.visit(label) {
+                    Flow::Stop => Flow::Stop,
+                    Flow::Continue => budget.accept(label, &rel),
+                },
+                Seen::Listed(kind, size, mtime) => {
+                    let flow = budget.visit(label);
+                    if flow == Flow::Continue {
+                        budget.list_stat(&rel, kind, size, mtime);
+                    }
+                    flow
+                }
+            };
+            if flow == Flow::Stop {
+                self.shared.stop.store(true, Ordering::Relaxed);
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Drop for WalkLane<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
 /// What a candidate enumeration yields: the files to extract, and the list-only files met on the way.
 pub struct Candidates {
     /// Sorted, deduplicated keys of the files the scan extracts.
@@ -342,49 +463,38 @@ pub(crate) fn walk_candidates(
     filters: &Filters,
     cancel: &ScanCancel,
 ) -> Result<Candidates, ScanError> {
-    let mut budget = Budget::new(config.scan.max_candidates);
+    let shared = WalkShared {
+        budget: Mutex::new(Budget::new(config.scan.max_candidates)),
+        stop: AtomicBool::new(false),
+    };
     let pruner = filters.dir_pruner(Some(root));
     let walker = ignore_walk_builder(root, config.scan.respect_gitignore, config.scan.follow_symlinks)
         .filter_entry(move |dent| pruner.keep(dent))
-        .build();
-    let mut buf = String::new();
-    for dent in walker.flatten() {
-        if cancel.is_cancelled() {
-            // A tripped token means "stop walking", and that has to include the extra roots —
-            // otherwise the check buys nothing whenever an extra root is the runaway tree. Returning
-            // the partial list is safe: `scan_with_cancel` returns before the stale purge whenever
-            // the token is tripped, so the candidates this walk never reached are not mistaken for
-            // deletions. It also outranks a pending breach: a drained scan is discarded, and
-            // reporting a ceiling error for a walk we deliberately cut short would be a lie. ~keep
-            return Ok(Candidates {
-                keys: budget.into_keys(),
-                listed: Vec::new(),
-            });
-        }
-        let path = dent.path();
-        let Some(rel) = rel_str(root, path, &mut buf) else {
-            continue;
+        .threads(walk_threads())
+        .build_parallel();
+    walker.run(|| {
+        let mut lane = WalkLane {
+            root,
+            filters,
+            cancel,
+            shared: &shared,
+            pending: Vec::with_capacity(WALK_FLUSH_BATCH),
+            buf: String::new(),
         };
-        if rel.is_empty() {
-            continue;
-        }
-        let label = label_for(rel);
-        if budget.visit(label) == Flow::Stop {
-            break;
-        }
-        if !dent.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-        if let Some(kind) = filters.listed_kind(rel) {
-            budget.list(rel, kind, &dent);
-            continue;
-        }
-        if !filters.allows(rel) {
-            continue;
-        }
-        if budget.accept(label, rel) == Flow::Stop {
-            break;
-        }
+        Box::new(move |dent| lane.step(dent))
+    });
+    // A tripped token means "stop walking", and that has to include the extra roots — otherwise the
+    // check buys nothing whenever an extra root is the runaway tree. Returning the partial list is
+    // safe: `scan_with_cancel` returns before the stale purge whenever the token is tripped, so the
+    // candidates this walk never reached are not mistaken for deletions. It also outranks a pending
+    // breach: a drained scan is discarded, and reporting a ceiling error for a walk we deliberately
+    // cut short would be a lie. ~keep
+    let mut budget = shared.budget.into_inner();
+    if cancel.is_cancelled() {
+        return Ok(Candidates {
+            keys: budget.into_keys(),
+            listed: Vec::new(),
+        });
     }
     if !budget.over_cap && !budget.over_walk && !cancel.is_cancelled() {
         walk_extra_roots(root, config, filters, cancel, &mut budget);
@@ -588,6 +698,14 @@ pub(crate) fn candidates_for_source(
         }
         ScanSource::Staged(repo) => (repo.list_paths_staged()?, Vec::new()),
         ScanSource::Rev { repo, sha } => (repo.list_paths_rev(sha)?, Vec::new()),
+        ScanSource::Custom(tree) => (
+            tree.list()
+                .map_err(|error| ScanError::Source(error.to_string()))?
+                .into_iter()
+                .filter_map(|entry| entry.path.as_str().map(str::to_string))
+                .collect(),
+            Vec::new(),
+        ),
     };
     let mut keys: Vec<String> = match source {
         ScanSource::WorkingTree => {
@@ -782,3 +900,7 @@ mod tests {
 #[cfg(test)]
 #[path = "scanner_list_only_tests.rs"]
 mod list_only_tests;
+
+#[cfg(test)]
+#[path = "scanner_candidates_walk_tests.rs"]
+mod walk_tests;

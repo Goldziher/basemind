@@ -2,8 +2,13 @@
 //! through, and its operations, each failing with an [`EngineError`]. Nothing here names rmcp, clap
 //! or tokio types (ADR-0039); the MCP adapter and the CLI reach it from the `basemind` crate.
 
+pub mod api;
 pub mod budget;
+mod builder;
+#[cfg(test)]
+mod builder_tests;
 pub mod by_path;
+pub mod call_control;
 pub mod changed;
 mod code_search;
 pub mod content_pools;
@@ -17,6 +22,7 @@ pub mod freshness;
 pub mod git;
 pub mod grep_text;
 mod handle;
+mod identity;
 #[cfg_attr(
     not(all(test, any(feature = "code-intel-js", feature = "code-intel-stack"))),
     allow(dead_code, reason = "the import graph's commands and arguments land in later waves")
@@ -59,9 +65,14 @@ pub mod tool_args;
 pub mod tool_names;
 pub mod types;
 pub mod workspace;
+mod workspace_open;
+#[cfg(test)]
+mod workspace_open_tests;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;
+pub use builder::EngineBuilder;
+pub use call_control::{CallControl, CancelToken};
 pub use error::{BUSY_DATA, EngineError};
 pub use handle::Engine;
 pub use map_cache::MapCache;

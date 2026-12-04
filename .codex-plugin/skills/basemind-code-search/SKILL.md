@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:fb3e63229e355e406da3046e971690bbdc08c40e25540e4dea5602a129226d6a
-Source-Hash: blake3:b8d77f21b3c7b754ed674b0afbd1114f2ce13485b074ebe3238c3ed600962dea
+Content-Hash: blake3:8e942f96f5f08eaf55475091051ffe9aaef971712970e6be01bd48e543ce0983
+Source-Hash: blake3:15d94d60d37376765b7df8cac6b4bc2133c8f170093eb0537f9288e7e287f048
 Schema-Version: v1
 -->
 
@@ -128,6 +128,12 @@ The tools are always loaded: call them directly. Drop to raw shell only when no 
 grade refines a result set; it never shrinks it. A call without `resolution` lists every call site
 whose callee is the name, graded, so `total` stays a sound count of candidates.
 
+A call site is a use of the name, not only a call expression: TypeScript and TSX `new Widget()`, `new ns.Widget()`
+and `super(..)`, TSX component elements (`<Tile />`, `<ui.Tile />`; a lowercase element such as `<div>` is not
+one), Java `new Foo()`, `new Outer.Inner()`, `Widget::build`, `this::m` and `Type::new`, Go generic calls
+(`Make[int](3)`), and TypeScript tagged templates (``tag`x${1}``, a call site for `tag`).
+Other languages and constructs are matched as plain calls only.
+
 Each call site carries `resolution`, one of:
 
 | Value | Meaning |
@@ -137,6 +143,7 @@ Each call site carries `resolution`, one of:
 | `scope_resolved` | Binds to a local binding that is not an indexed definition: a variable, a parameter, or an import whose target is not indexed. |
 | `elsewhere` | Checked against the definition pinned with `path`, and binds to another one. |
 | `name_only` | No resolution facts for the site: matched by name alone. |
+| `name_unique` | Matched by name alone on a pinned-definition (`path`) page, and the index holds exactly one definition of the name: the site can only call that one, though nothing proves it does. |
 | `external` | No resolution facts, and the index defines no symbol of the name. |
 | `path_match` | An HTTP call linked to a route by its method and normalized path. |
 
@@ -157,6 +164,11 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding.
+- **Java imports.** A Java outline carries one import row per declaration (single-type, static and
+  wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
+  for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,
+  `import static a.b.C.*;`) are edges to the file of the class. A package wildcard (`import a.b.*;`)
+  and a reference to a class in the importer's own package name no single file and are not edges.
 - **JS/TS workspaces.** A bare import of a workspace package (`@acme/ui`, `@acme/ui/button`)
   resolves to its source with no `node_modules`. Packages come from the root `pnpm-workspace.yaml`
   `packages:` globs and the root `package.json` `workspaces` field, each match with a named
@@ -164,6 +176,14 @@ the rows per grade, before any filter.
   `require('./x')` is a file edge.
 - **From a reference to its definition.** `relation: "definition"` returns the definition the
   reference at `path` / `line` binds to, or a `resolution_note` when there is none.
+- **Degraded files.** A precise engine can give up on a file: the stack-graph engine on its time
+  or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
+  UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
+  scope binding where the language has it, and records the engine that answered (`oxc`,
+  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
+  so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
+  file the preferred engine resolved carries no note.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
