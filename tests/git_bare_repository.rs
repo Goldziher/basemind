@@ -4,7 +4,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use basemind::config::root_guard::{RootRefusal, workspace_root_verdict};
 use basemind::git::{GitError, Repo};
+use basemind::git_history::GitHistoryIndex;
+use basemind::git_history::builder::{self, RebuildOutcome};
+use basemind::path::RelPath;
 
 fn run(cwd: &Path, args: &[&str]) {
     let status = basemind::testing::git_command()
@@ -118,4 +122,64 @@ fn open_bare_refuses_a_normal_checkout() {
     let tmp = tempfile::tempdir().unwrap();
     let (normal, _) = fixture(tmp.path());
     assert!(Repo::open_bare(&normal).is_err());
+}
+
+/// Build the history index of `repo` in a fresh `.basemind` under `scratch` and return it.
+fn build_index(scratch: &Path, name: &str, repo: &Repo) -> GitHistoryIndex {
+    let dir = scratch.join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let index = GitHistoryIndex::open(&dir).expect("open the history index");
+    let outcome = builder::sync(&index, repo, &dir).expect("sync the history index");
+    assert_eq!(
+        outcome,
+        RebuildOutcome::FullRebuild {
+            reason: "initial",
+            commits: 2
+        }
+    );
+    index
+}
+
+#[test]
+fn a_bare_history_index_answers_like_a_normal_clones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (normal, bare) = fixture(tmp.path());
+    let normal_repo = Repo::discover(&normal).unwrap();
+    let bare_repo = Repo::open_bare(&bare).unwrap();
+    let from_normal = build_index(tmp.path(), "index-normal", &normal_repo);
+    let from_bare = build_index(tmp.path(), "index-bare", &bare_repo);
+
+    assert_eq!(from_bare.commit_count(), from_normal.commit_count());
+    assert_eq!(from_bare.last_indexed_head_hex(), from_normal.last_indexed_head_hex());
+    assert_eq!(
+        from_bare.recent_commits(0, 10, true),
+        from_normal.recent_commits(0, 10, true)
+    );
+    assert_eq!(from_bare.window_commits(10), from_normal.window_commits(10));
+    let path = RelPath::from("a.rs");
+    let touching = from_bare.commits_touching(&path, 0, 10).unwrap();
+    assert_eq!(touching, from_normal.commits_touching(&path, 0, 10).unwrap());
+    assert_eq!(touching.len(), 2);
+
+    let churn = |commits: Vec<basemind::git::CommitInfo>| {
+        commits
+            .iter()
+            .flat_map(|commit| commit.files.iter().map(|(path, _)| path.clone()))
+            .filter(|file| *file == path)
+            .count()
+    };
+    assert_eq!(churn(from_bare.window_commits(10)), 2);
+}
+
+#[test]
+fn the_root_guard_accepts_a_bare_repository_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, bare) = fixture(tmp.path());
+    assert_eq!(workspace_root_verdict(&bare), Ok(bare.canonicalize().unwrap()));
+
+    let plain = tmp.path().join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    if std::env::var_os(basemind::config::root_guard::ALLOW_ANY_ROOT_ENV).is_none() {
+        assert_eq!(workspace_root_verdict(&plain), Err(RootRefusal::NotAProject));
+    }
 }
