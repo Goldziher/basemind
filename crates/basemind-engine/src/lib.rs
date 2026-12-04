@@ -124,9 +124,13 @@ pub mod scan_phase_peaks;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_retrieval;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod index_provenance;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_candidates;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_checkout;
 #[cfg(feature = "code-search")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_code;

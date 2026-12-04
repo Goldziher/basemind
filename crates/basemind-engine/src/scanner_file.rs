@@ -379,15 +379,26 @@ fn process_file(
             return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size: meta.len() });
         }
         let mtime = mtime_nanos(&meta);
+        let stamp_moved = mtime != existing.mtime;
+        // A fresh checkout stamps every file anew; the checkout's index vouching for the recorded
+        // blob id stands in for the stamp.
         if meta.len() == existing.size_bytes
-            && mtime == existing.mtime
+            && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
             && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
             && embed_state_satisfied(store, config, filters, rel, &existing.hash_hex, embed)
         {
             // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
             // here rather than leaving the file a permanent grep candidate.
             index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
-            return FileResult::bare(rel.to_string(), FileStatus::Unchanged);
+            let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
+            if stamp_moved {
+                // Record the new stamp so the next pass, and grep's live-file guard, trust it.
+                result.upsert = Some(FileEntry {
+                    mtime: settled_mtime(mtime, now_nanos()),
+                    ..existing.clone()
+                });
+            }
+            return result;
         }
     }
 
@@ -457,10 +468,12 @@ fn process_file(
         let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
         if matches!(source, ScanSource::WorkingTree) {
             index_batch.restamp_grep_bloom(hash_hex_str, &bytes);
-            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime) {
+            let git_oid = crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel);
+            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime) || existing.git_oid != git_oid {
                 result.upsert = Some(FileEntry {
                     size_bytes,
                     mtime,
+                    git_oid,
                     ..existing.clone()
                 });
             }
@@ -600,6 +613,7 @@ fn process_file(
         extract_epoch: crate::extract::EXTRACT_EPOCH,
         content_key: Some(content),
         lines: crate::scanner_lines::count_lines(&bytes),
+        git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
     };
     FileResult {
         path: rel.to_string(),

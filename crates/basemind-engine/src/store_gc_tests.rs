@@ -70,6 +70,7 @@ pub(super) fn build_fixture() -> Fixture {
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             content_key: None,
             lines: 0,
+            git_oid: None,
         },
     );
     let bytes = rmp_serde::to_vec_named(&index).expect("encode index");
@@ -346,6 +347,7 @@ fn build_two_view_fixture() -> (tempfile::TempDir, PathBuf) {
                 extract_epoch: crate::extract::EXTRACT_EPOCH,
                 content_key: None,
                 lines: 0,
+                git_oid: None,
             },
         );
         let bytes = rmp_serde::to_vec_named(&index).expect("encode");
@@ -451,6 +453,7 @@ pub(super) fn seed_workspace(workspaces_dir: &Path, key: &str, stems: &[&str]) {
                 extract_epoch: crate::extract::EXTRACT_EPOCH,
                 content_key: None,
                 lines: 0,
+                git_oid: None,
             },
         );
     }

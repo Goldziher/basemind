@@ -55,6 +55,7 @@ pub(super) fn seed_workspace_aged(workspaces_dir: &Path, key: &str, stem: &str, 
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             content_key: None,
             lines: 0,
+            git_oid: None,
         },
     );
     fs::write(

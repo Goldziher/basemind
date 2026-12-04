@@ -396,6 +396,7 @@ mod tests {
                     extract_epoch: 0,
                     content_key: None,
                     lines: 0,
+                    git_oid: None,
                 },
             );
         }

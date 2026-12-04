@@ -152,6 +152,7 @@ mod tests {
             extract_epoch: 0,
             content_key: None,
             lines: 0,
+            git_oid: None,
         };
         index.files.insert(crate::path::RelPath::from("src/gone.rs"), entry);
 
@@ -181,6 +182,7 @@ mod tests {
                     extract_epoch: 0,
                     content_key: None,
                     lines: 0,
+                    git_oid: None,
                 },
             );
         }

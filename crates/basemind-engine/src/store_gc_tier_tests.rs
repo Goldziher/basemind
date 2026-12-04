@@ -23,6 +23,7 @@ pub(super) fn write_index_with(fx: &Fixture, code_hash: Option<&str>, doc_hash: 
                 extract_epoch: crate::extract::EXTRACT_EPOCH,
                 content_key: None,
                 lines: 0,
+                git_oid: None,
             },
         );
     }

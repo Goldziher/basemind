@@ -272,6 +272,7 @@ fn world(salt: u64) -> World {
                 extract_epoch: 0,
                 content_key: None,
                 lines: 1,
+                git_oid: None,
             },
         );
         if spec.resident && !spec.imports.is_empty() {

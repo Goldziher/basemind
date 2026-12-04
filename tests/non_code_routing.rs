@@ -80,6 +80,7 @@ fn code_entry(language: &str) -> FileEntry {
         extract_epoch: basemind::extract::EXTRACT_EPOCH,
         content_key: None,
         lines: 0,
+        git_oid: None,
     }
 }
 

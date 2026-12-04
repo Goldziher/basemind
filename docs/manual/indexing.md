@@ -115,6 +115,25 @@ server runs at once, how many run now and how many wait; a call that waits too l
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
 
+## A fresh checkout of an indexed revision
+
+A fresh clone gives every file a new modification time, which would make a scan read and hash the
+whole tree. In a git checkout the scan instead trusts the staging index: a file whose recorded git
+blob id equals the checkout's, whose size and modification second match git's own record, and
+whose record is not racily clean (stamped no earlier than the index file itself), is unchanged and
+is not read. Untracked and modified files, and a record stamped in the same second as the index
+file, take the ordinary modification-time and content-hash gate, so answers equal a from-scratch
+scan.
+
+## What an index is an index of
+
+`index_status` (`basemind status`) reports `provenance` once a scan has finished: `revision` (the
+`commit` and `tree` the pass indexed, and `dirty` when the work tree differed from the commit),
+`builder` (basemind version, blob format, extract epoch, the code and document config digests and
+the embedding preset), `origin` (`scanned`, or `imported` for an index taken over from an archive)
+and `history`, the passes that changed the index, oldest first, at most 32. Passes over one revision
+(a watcher's batches) are one step. It holds no path and no host name.
+
 ## A watcher that stopped or missed events
 
 A watcher that died or lost events leaves an index that no longer matches the tree. `index_status`

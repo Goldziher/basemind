@@ -13,6 +13,7 @@ fn the_sorted_key_set_follows_every_store_mutation() {
         extract_epoch: 0,
         content_key: None,
         lines: 0,
+        git_oid: None,
     };
     let doc = || DocEntry {
         hash_hex: "bb".to_string(),

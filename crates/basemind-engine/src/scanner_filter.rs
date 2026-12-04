@@ -394,6 +394,8 @@ pub struct Filters {
     /// The dependency documentation a full working-tree pass indexes under `deps/...` (ADR-0049),
     /// resolved once by its candidate walk; unset on every other pass.
     dep_docs: std::sync::OnceLock<crate::deps_docs::DepDocs>,
+    /// The checkout's staging index, read by a working-tree pass: what vouches for a file without a read.
+    pub(crate) checkout: Option<crate::scanner_checkout::CheckoutIndex>,
 }
 
 impl Filters {
@@ -483,6 +485,7 @@ impl Filters {
             #[cfg(feature = "documents")]
             docs_embedded: std::sync::atomic::AtomicUsize::new(0),
             dep_docs: std::sync::OnceLock::new(),
+            checkout: None,
         })
     }
 

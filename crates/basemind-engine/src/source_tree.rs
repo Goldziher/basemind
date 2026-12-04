@@ -80,8 +80,15 @@ impl SourceTree for MemTreeSource {
             .collect())
     }
 
-    fn read(&self, rel: &RelPath, _max: u64) -> Result<Option<Vec<u8>>, SourceError> {
-        Ok(self.0.get(rel).cloned())
+    fn read(&self, rel: &RelPath, max: u64) -> Result<Option<Vec<u8>>, SourceError> {
+        let Some(bytes) = self.0.get(rel) else {
+            return Ok(None);
+        };
+        let size = bytes.len() as u64;
+        if size > max {
+            return Err(SourceError::TooLarge { size });
+        }
+        Ok(Some(bytes.clone()))
     }
 }
 
