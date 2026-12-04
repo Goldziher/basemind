@@ -57,6 +57,9 @@ pub enum EvalMode {
     /// `code explain` on a symbol (CLI-only): its definition, its call sites and `->name` per callee
     /// (#120).
     Explain,
+    /// `code context` (CLI-only, #681): `path:line` of each definition the pack holds, and the
+    /// tokens it spent at the task's `token_budget`.
+    Context,
 }
 
 impl EvalMode {
@@ -81,6 +84,7 @@ impl EvalMode {
             Self::FindLarge => "find_files",
             Self::ReadAround => "code_grep",
             Self::Explain => "code_explain",
+            Self::Context => "code_context",
         }
     }
 
@@ -109,6 +113,7 @@ impl EvalMode {
             Self::FindLarge => "find_large",
             Self::ReadAround => "read_around",
             Self::Explain => "explain",
+            Self::Context => "context",
         }
     }
 }
@@ -293,6 +298,7 @@ mod tests {
             ("find_large", EvalMode::FindLarge, "find_files"),
             ("read_around", EvalMode::ReadAround, "code_grep"),
             ("explain", EvalMode::Explain, "code_explain"),
+            ("context", EvalMode::Context, "code_context"),
         ];
         for (name, mode, tool) in kinds {
             let t = parse_tasks(&format!("{{\"id\":\"a\",\"mode\":\"{name}\"}}")).unwrap();

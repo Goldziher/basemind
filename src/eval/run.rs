@@ -83,6 +83,10 @@ async fn call(server: &LocalEngine, mode: EvalMode, args: Value) -> Result<Strin
             let p = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
             server.cli_op("code_explain", p, Workspace::code_explain).await
         }
+        EvalMode::Context => {
+            let p = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
+            server.cli_op("code_context", p, Workspace::task_context).await
+        }
     }
     .map_err(|e| anyhow!("{}: {e}", mode.tool_key()))?;
 

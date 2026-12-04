@@ -44,7 +44,7 @@ tool: `symbols` to `code_symbols`, `outline` to `code_outline`, `read` to `code_
 `git_path` / `git_symbol` to `git_log`, `blame` / `blame_symbol` to `git_blame`, `diff` / `diff_structural` to
 `git_diff`, `docs` to `docs_search`. The analysis kinds map to the tool whose argument they exercise: `impact` and
 `cycles` to `code_refs`, `grep_changed` to `code_grep`, `find_large` to `find_files`, `read_around` to `code_grep`
-(one call with `context: 5`), and `explain` to the CLI-only `code explain`.
+(one call with `context: 5`), `explain` to the CLI-only `code explain`, and `context` to the CLI-only `code context`.
 
 | generator | mode(s) | gold |
 |---|---|---|
@@ -64,6 +64,7 @@ tool: `symbols` to `code_symbols`, `outline` to `code_outline`, `read` to `code_
 | `gen_large.py` | `find_large` | files with at least N lines, counted as the scanner counts them (a final unterminated line counts) |
 | `gen_read_around.py` | `read_around` | every line within 5 of a literal's hits, merged into ranges; the baseline is what `rg -n -C5` prints |
 | `gen_explain.py` | `explain` | a Rust fn's definition, call sites and `->callee` names, from `rust_gold` |
+| `gen_context.py` | `context` | a Rust fn's definition, one task per token budget, seeded with `symbol`; baseline is search, outline and read through the shell |
 
 The last five cover the 0.34 analysis kinds (ADR-0047). Their engine ops have landed, so `basemind admin eval` runs,
 scores and gates their tasks like every other kind.
@@ -90,7 +91,7 @@ One JSON object per line (blank lines and `#` lines are skipped; ids are unique)
 
 - `mode`: `symbols`, `outline`, `read`, `references`, `callers`, `implementations`, `dependents`, `grep`, `find`,
   `git_search`, `git_path`, `git_symbol`, `blame`, `blame_symbol`, `diff`, `diff_structural`, `docs`, `impact`,
-  `cycles`, `grep_changed`, `find_large`, `read_around`, `explain`.
+  `cycles`, `grep_changed`, `find_large`, `read_around`, `explain`, `context`.
 - `args`: the arguments of the tool the mode maps to, exactly as the MCP tool takes them; an unknown argument fails
   the task. `symbols`: `{name, limit}`. `outline`: `{path}`. `references`: `{name, limit}`. `callers`:
   `{path, name, limit}`. `dependents`: `{name, relation: "importers"}`. `grep`: `{pattern, regex: true, language,
@@ -208,7 +209,7 @@ job picks the rule a kind must meet on each corpus, counted with o200k:
 | job | kinds | rule |
 |---|---|---|
 | locating: the answer is a list of places | `symbols`, `grep`, `references`, `callers`, `implementations`, `dependents`, `find`, `git_search`, `git_path`, `git_symbol`, `diff`; `impact`, `grep_changed`, `find_large` | credited >= 0.70, median ratio >= 2/3 (the answer costs at most 1.5x the shell's), and mean recall no more than 0.02 below the baseline's |
-| reducing: the answer replaces reading content | `outline`, `read`, `blame`, `blame_symbol`, `diff_structural`, `docs`, `semantic` (no task kind yet); `read_around`, `explain` | credited >= 0.70 and median ratio >= 1.5 (`read_around`: 1.4, ADR-0055) |
+| reducing: the answer replaces reading content | `outline`, `read`, `blame`, `blame_symbol`, `diff_structural`, `docs`, `semantic` (no task kind yet); `read_around`, `explain`, `context` | credited >= 0.70 and median ratio >= 1.5 (`read_around`: 1.4, ADR-0055) |
 | correctness: no shell command answers it | `cycles` | credited >= 0.70 |
 
 `grep` also needs the enclosing-symbol accuracy of `code_grep` at 0.95 or more (ADR-0031 rule 4). The kinds before the
@@ -330,6 +331,7 @@ exception, below.
 | `grep_changed` | `git diff --name-only REV \| xargs git grep -n -F PATTERN` |
 | `find_large` | `git ls-files \| xargs awk ...` printing `<lines> <path>` (the `wc -l` listing with an unterminated last line counted) `\| sort -rn \| awk '$1>=N'` |
 | `read_around` | `rg -n -C5 -F -e PATTERN -g '*.EXT'`, its literal output (`grep_context`) |
+| `context` | the search for the name (`git grep -n -w -F`), the file's definition lines (`git grep -n -E`) and the body (`sed -n`); scored with the `grep_lines` reader against the definition, so recall at the pack's `token_budget` and tokens are compared with the manual sequence |
 | `explain` | one command per section the tool answers: the file's definition lines, `git grep -n -w NAME` (callers), `sed -n` from the first attribute or doc comment to the body's end (doc, body, callees), the `impact` depth-1 `git grep -l -E` `use` lines for the definition's file (importers), `git log -n 5 -s --format='%h %an %aI %s' -L '/fn NAME[(<]/,/^INDENT}/:PATH'` (history); scored with the `explain` reader (recall reported, not gated: a reducing kind) |
 
 The `read_around` tool arm is one `code_grep {pattern, context: 5, language}` call, paged like any set-scored kind:

@@ -23,6 +23,7 @@
 //! | find_large | `path` of each file (`files`: `{"<path>": lines}`, or strings or `{path, lines}` rows) |
 //! | read_around | `path:line` of each match and context row (`"<line>: ..."`, `"<line>- ..."`) |
 //! | explain | `definition` `path:line`, each caller `path:line`, `->name` per callee |
+//! | context | `path:line` of each pack item (`items`; a callee, whose line is not known, is its `path`) |
 //!
 //! The analysis kinds' response shapes are the contract their engine ops (ADR-0047) answer in; an op
 //! that answers otherwise changes its reader here.
@@ -258,6 +259,15 @@ pub fn extract_items(mode: EvalMode, args: &Value, body: &Value) -> Vec<Item> {
                 .collect(),
         },
         EvalMode::ReadAround => grep_lines_shown(body),
+        EvalMode::Context => array(body, "items")
+            .iter()
+            .filter_map(|item| {
+                Some(Item {
+                    path: s(item, "path")?,
+                    line: u(item, "line").filter(|line| *line > 0),
+                })
+            })
+            .collect(),
         EvalMode::Explain => {
             let def = body.get("definition");
             let mut v: Vec<Item> = def
@@ -594,6 +604,18 @@ mod tests {
             &json!({"callers":[{"path":"b.rs","line":8}]}),
         );
         assert_eq!(strs(&rows), vec!["b.rs:8"]);
+    }
+
+    #[test]
+    fn context_reads_each_pack_item_and_leaves_a_callee_without_a_line() {
+        let got = extract_items(
+            EvalMode::Context,
+            &Value::Null,
+            &json!({"items":[{"path":"a.rs","symbol":"f","line":3,"role":"seed"},
+                             {"path":"b.rs","symbol":"g","role":"callee"}]}),
+        );
+        assert_eq!(strs(&got), vec!["a.rs:3", "b.rs"]);
+        assert!(extract_items(EvalMode::Context, &Value::Null, &json!({"items":[]})).is_empty());
     }
 
     #[test]

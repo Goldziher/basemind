@@ -197,7 +197,14 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   any source. The answer's `etag` hashes its items; pass it as `--if-none-match` and an unchanged
   pack comes back as `unchanged` with no items. While the index is not settled the answer carries
   the lifecycle `notice` and no `etag`. CLI only, and it needs a build with the `code-search`
-  feature. A symbol seed and a recall score under `admin eval` are not part of this first command.
+  feature. `--symbol <name>` seeds the pack with the definitions of that exact name instead of
+  the search (the task may then be left out), so a caller who already knows the entry point skips
+  the search step; the coverage line names `symbol` as the source of the seeds. `basemind admin eval`
+  scores the command with the `context` task kind: the task's `args` are the command's
+  (`symbol` or `task`, `token_budget`), the answer's items are read as `path:line` and scored for
+  recall of the gold definitions, and the response tokens are charged against the manual sequence
+  (search, outline, read) in the task's `baseline`; one task per budget gives recall and tokens per
+  budget.
 - `basemind code path <from> <to>` finds how one definition reaches another. Both are a symbol name
   (`name`, `Type::name`) or `path:line`. It searches the call graph from both ends, one hop at a
   time, following only edges the index proves (`same_file` or `imported`), and lists up to
