@@ -300,6 +300,11 @@ jobs:
           PATH="$PWD/target/debug:$PATH" BASEMIND_DATA_HOME="$sandbox/data" BASEMIND_COMMS_DIR="$sandbox/comms" \
             node tests/basemind_pi_cli_contract.mjs
 
+      - name: Deployment manual one-shot CI example
+        if: runner.os == 'Linux' && matrix.features == ''
+        shell: bash
+        run: bash tests/deploy_manual_smoke.sh target/debug/basemind
+
       - name: Disk usage after the tests
         if: always()
         shell: bash
