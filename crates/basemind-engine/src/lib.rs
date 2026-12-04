@@ -85,10 +85,10 @@ pub mod index_provenance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod intel;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod lance;
+pub mod lane_gate;
 #[cfg(feature = "intelligence")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod lane_gate;
+pub mod lance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
