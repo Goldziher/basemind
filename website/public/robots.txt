@@ -2,3 +2,6 @@ User-agent: *
 Allow: /
 
 Sitemap: https://basemind.ai/sitemap-index.xml
+
+# Agent-readable copies of the documentation:
+# https://basemind.ai/llms.txt (index), /llms-small.txt (condensed), /llms-full.txt (complete)

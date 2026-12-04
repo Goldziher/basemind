@@ -7,6 +7,10 @@ rust-version = "1.100.0"
 description = "tower adapters for basemind-engine: a remote embedding service as an Embedder"
 license = "MIT"
 repository = "https://github.com/Goldziher/basemind"
+homepage = "https://basemind.ai"
+documentation = "https://docs.rs/basemind-engine-tower"
+keywords = ["agent-context", "embeddings", "tower", "rag", "indexing"]
+categories = ["development-tools"]
 publish = false
 
 # ~keep A workspace of its own, as `crates/engine-embed` is: the adapters resolve the engine as a

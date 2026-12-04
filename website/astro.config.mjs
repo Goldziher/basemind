@@ -18,31 +18,99 @@ export default defineConfig({
         replacesTitle: true,
       },
       favicon: "/favicon.svg",
+      lastUpdated: true,
       customCss: ["./src/styles/custom.css"],
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/Goldziher/basemind" }],
       editLink: {
         baseUrl: "https://github.com/Goldziher/basemind/edit/main/website/",
       },
       head: [
+        { tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "48x48" } },
+        { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32.png" } },
+        { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "48x48", href: "/favicon-48.png" } },
+        { tag: "link", attrs: { rel: "apple-touch-icon", sizes: "180x180", href: "/apple-touch-icon.png" } },
+        { tag: "link", attrs: { rel: "manifest", href: "/site.webmanifest" } },
         {
           tag: "link",
-          attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+          attrs: { rel: "alternate", type: "text/plain", href: "/llms.txt", title: "basemind llms.txt" },
         },
-        {
-          tag: "link",
-          attrs: { rel: "icon", type: "image/png", sizes: "32x32", href: "/favicon-32.png" },
-        },
+        { tag: "meta", attrs: { name: "theme-color", content: "#080b13" } },
+        { tag: "meta", attrs: { name: "author", content: "Na'aman Hirschfeld" } },
         {
           tag: "meta",
-          attrs: { property: "og:image", content: "https://basemind.ai/og.png" },
+          attrs: {
+            name: "keywords",
+            content:
+              "basemind, MCP, Model Context Protocol, coding agents, code search, code index, tree-sitter, git history, semantic search, agent memory, Claude Code, Codex, Cursor, OpenCode",
+          },
         },
+        { tag: "meta", attrs: { property: "og:site_name", content: "basemind" } },
+        { tag: "meta", attrs: { property: "og:type", content: "website" } },
+        { tag: "meta", attrs: { property: "og:locale", content: "en_US" } },
+        { tag: "meta", attrs: { property: "og:image", content: "https://basemind.ai/og.png" } },
+        { tag: "meta", attrs: { property: "og:image:width", content: "1280" } },
+        { tag: "meta", attrs: { property: "og:image:height", content: "640" } },
         {
           tag: "meta",
-          attrs: { name: "twitter:card", content: "summary_large_image" },
+          attrs: {
+            property: "og:image:alt",
+            content: "basemind: the context and communication layer for coding agents",
+          },
         },
+        { tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
+        { tag: "meta", attrs: { name: "twitter:image", content: "https://basemind.ai/og.png" } },
         {
           tag: "meta",
-          attrs: { name: "twitter:image", content: "https://basemind.ai/og.png" },
+          attrs: {
+            name: "twitter:image:alt",
+            content: "basemind: the context and communication layer for coding agents",
+          },
+        },
+        {
+          // Structured data: names the site and gives search engines the square logo to show beside results.
+          tag: "script",
+          attrs: { type: "application/ld+json" },
+          content: JSON.stringify({
+            "@context": "https://schema.org",
+            "@graph": [
+              {
+                "@type": "WebSite",
+                "@id": "https://basemind.ai/#website",
+                url: "https://basemind.ai/",
+                name: "basemind",
+                alternateName: "basemind.ai",
+                description:
+                  "The context and communication layer for coding agents: a local index of code, git history, documents and memory served over MCP and a CLI.",
+                inLanguage: "en",
+                publisher: { "@id": "https://basemind.ai/#organization" },
+              },
+              {
+                "@type": "Organization",
+                "@id": "https://basemind.ai/#organization",
+                name: "basemind",
+                url: "https://basemind.ai/",
+                logo: {
+                  "@type": "ImageObject",
+                  url: "https://basemind.ai/icon-512.png",
+                  width: 512,
+                  height: 512,
+                },
+                sameAs: ["https://github.com/Goldziher/basemind"],
+              },
+              {
+                "@type": "SoftwareApplication",
+                "@id": "https://basemind.ai/#software",
+                name: "basemind",
+                url: "https://basemind.ai/",
+                applicationCategory: "DeveloperApplication",
+                operatingSystem: "macOS, Linux, Windows",
+                image: "https://basemind.ai/og.png",
+                license: "https://github.com/Goldziher/basemind/blob/main/LICENSE",
+                codeRepository: "https://github.com/Goldziher/basemind",
+                offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+              },
+            ],
+          }),
         },
       ],
       plugins: [

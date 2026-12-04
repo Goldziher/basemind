@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `find_files` with `indexed: true` or `false` no longer lists tracked files that are neither indexed nor list-only, and a list-only file under a `scan.extra_roots` entry is recorded like one in the repository (#495)
 - The daemon returns freed allocator pages to the OS after every rescan and every idle workspace or read-stack eviction, so an idle daemon settles at its live data instead of holding a scan's high-water mark; the hardening soak asserts a bounded idle memory swing (R6c) (#491); closing a git-history handle (idle sweep or over the cap) and shedding a warm read stack over the cap now return their pages too, which previously stayed resident until the next rescan (#491)
 - a batch naming a path that is gone from disk finds the index entries under it by key range instead of walking every key, so the cost no longer grows with the size of the index (#405)
+- The documentation site carries a `favicon.ico` and PNG icon sizes, a web app manifest, `theme-color`, full Open Graph and Twitter image metadata, and JSON-LD naming the site, the organisation logo and the application, so search results show the logo; `llms.txt`, `llms-small.txt` and `llms-full.txt` are listed in `robots.txt` and linked from every page
 
 ### Changed
 
