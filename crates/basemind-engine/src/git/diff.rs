@@ -158,9 +158,21 @@ impl Repo {
         path: impl AsRef<Path>,
     ) -> Result<Option<FileDiff>, GitError> {
         let path = path.as_ref();
+        self.diff_file_moved(rev_old, path, rev_new, path)
+    }
+
+    /// [`Repo::diff_file`] for a file that sits at `old_path` in `rev_old` and at `new_path` in
+    /// `rev_new`, as a rename leaves it.
+    pub fn diff_file_moved(
+        &self,
+        rev_old: &str,
+        old_path: impl AsRef<Path>,
+        rev_new: &str,
+        new_path: impl AsRef<Path>,
+    ) -> Result<Option<FileDiff>, GitError> {
         Ok(FileDiff::of(
-            self.diff_side_at_rev(rev_old, path)?,
-            self.diff_side_at_rev(rev_new, path)?,
+            self.diff_side_at_rev(rev_old, old_path.as_ref())?,
+            self.diff_side_at_rev(rev_new, new_path.as_ref())?,
         ))
     }
 

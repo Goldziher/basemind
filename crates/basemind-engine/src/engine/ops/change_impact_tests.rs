@@ -12,7 +12,7 @@ fn path() -> RelPath {
 
 fn changes(old: Option<&str>, new: Option<&str>, hunks: &[Hunk]) -> Vec<ChangedSymbol> {
     let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
-    symbol_changes(&path(), RUST, old.map(str::as_bytes), new.map(str::as_bytes), hunks).expect("outline")
+    symbol_changes(&path(), None, RUST, old.map(str::as_bytes), new.map(str::as_bytes), hunks).expect("outline")
 }
 
 fn kinds(found: &[ChangedSymbol]) -> Vec<(&str, SymbolChangeKind)> {
@@ -109,4 +109,38 @@ fn unresolved_languages_are_listed_once_and_sorted() {
         note_unresolved(&mut seen, file);
     }
     assert_eq!(seen, ["Makefile", "aaa", "zzz"]);
+}
+
+fn renamed(old: &str, new: &str) -> Vec<ChangedSymbol> {
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    let from = RelPath::from("src/old.rs");
+    symbol_changes(&path(), Some(&from), RUST, Some(old.as_bytes()), Some(new.as_bytes()), &[]).expect("outline")
+}
+
+#[test]
+fn a_renamed_file_pairs_its_symbols_and_marks_the_untouched_ones_moved() {
+    let head = BASE.replace("    2\n", "    3\n");
+    let found = renamed(BASE, &head);
+    assert_eq!(
+        kinds(&found),
+        [
+            ("kept", SymbolChangeKind::Moved),
+            ("edited", SymbolChangeKind::BodyChanged),
+            ("gone", SymbolChangeKind::Moved)
+        ]
+    );
+    assert!(found.iter().all(|s| s.old_path == Some(RelPath::from("src/old.rs"))));
+}
+
+#[test]
+fn a_changed_symbol_carries_a_stable_id_and_its_container() {
+    let source = "mod inner {\n    pub fn run(x: u32) {}\n}\nfn top() {}\n";
+    let head = source.replace("pub fn run(x: u32) {}", "pub fn run(x: u32) { let _ = 1; }");
+    let before = changes(Some(source), Some(&head), &[]);
+    let again = changes(Some(source), Some(&head.replace("let _ = 1", "let _ = 2")), &[]);
+    let run = before.iter().find(|s| s.name == "run").expect("run changed");
+    assert_eq!(run.symbol_id.len(), 32);
+    assert_eq!(run.symbol_id, again.iter().find(|s| s.name == "run").expect("run").symbol_id);
+    assert!(run.container.is_some(), "{run:?}");
+    assert!(changes(Some(source), Some(&format!("{source}fn top2() {{}}\n")), &[])[0].container.is_none());
 }

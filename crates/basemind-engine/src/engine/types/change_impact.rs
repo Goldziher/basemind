@@ -19,6 +19,8 @@ pub enum SymbolChangeKind {
     BodyChanged,
     /// Only comments and whitespace differ.
     FormatOnly,
+    /// The symbol's file was renamed and its text is the same.
+    Moved,
 }
 
 /// A run of lines of one side, 1-based and inclusive.
@@ -41,16 +43,28 @@ pub struct HunkRange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedFile {
     pub path: RelPath,
-    /// `added`, `deleted` or `modified`.
+    /// `added`, `deleted`, `modified` or `renamed`.
     pub status: &'static str,
+    /// The path at the base revision, for a renamed file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<RelPath>,
 }
 
 /// One symbol a change touches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedSymbol {
     pub path: RelPath,
+    /// The file's path at the base revision, when it was renamed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<RelPath>,
     pub name: String,
     pub kind: &'static str,
+    /// Stable across revisions while the container chain, name, kind and parameter types do not
+    /// change; read from the head side, or from the base side for a removed symbol.
+    pub symbol_id: String,
+    /// The qualified name of the symbol holding this one, absent at the top level of a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
     pub change: SymbolChangeKind,
     /// The symbol's lines at the base; absent for an added symbol.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -145,11 +145,13 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   that is not ready exits 1 instead of passing.
   `--diff A..B --symbols` (or `A...B`) adds `changes`: the symbols the two revisions differ in,
   read from the revisions' git objects, so the answer is the same whatever the working tree holds.
-  Each symbol is `added`, `removed`, `signature_changed`, `body_changed` or `format_only` (only
-  comments and whitespace differ), with its line span on each side and the diff hunks that overlap
-  it; `base` and `head` name the commits. Changed files in a language with no outline are listed
-  by extension in `unresolved_languages`. A renamed symbol is one removed and one added, and a
-  file moved to another path lists its symbols as removed and added; dependents of the changed
+  Each symbol is `added`, `removed`, `signature_changed`, `body_changed`, `format_only` (only
+  comments and whitespace differ) or `moved` (its file was renamed and its text is the same), with
+  its line span on each side, a stable `symbol_id`, its `container` (the qualified name of the symbol
+  holding it) and the diff hunks that overlap it; `base` and `head` name the commits. A file git
+  pairs with a rename is one `renamed` entry in `files` naming its `old_path`, and its symbols pair
+  across the rename. Changed files in a language with no outline are listed by extension in
+  `unresolved_languages`. A renamed symbol is one removed and one added; dependents of the changed
   symbols are not part of `changes` yet. A diff against the working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
