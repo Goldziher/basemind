@@ -66,12 +66,14 @@ export BASEMIND_MODEL_CACHE_DIR=/srv/basemind/models
 export BASEMIND_TOKENIZER_CACHE_DIR=/srv/basemind/tokenizers
 basemind lang install
 basemind models list
-basemind models prefetch --embedding balanced --reranker bge-reranker-base --tokenizer
+export BASEMIND_TESSDATA_DIR=/srv/basemind/tessdata
+basemind models prefetch --embedding balanced --reranker bge-reranker-base --tokenizer --ocr eng
 ```
 
-With no flag, `prefetch` fetches the embedding preset, reranker preset and tokenizer of a default
-configuration. Copy the two directories (and the grammar cache) to the offline machine, set the same
-variables there, and run with `BASEMIND_OFFLINE=1`.
+With no flag, `prefetch` fetches the embedding preset, reranker preset, tokenizer and OCR trained data
+of a default configuration. `--ocr eng` (`documents-ocr` builds) downloads `eng.traineddata`, checked
+against a pinned SHA-256, into `BASEMIND_TESSDATA_DIR` when set. Copy the directories (and the grammar
+cache) to the offline machine, set the same variables there, and run with `BASEMIND_OFFLINE=1`.
 
 `BASEMIND_TOKENIZER_CACHE_DIR` is exported to the Hugging Face client as `HF_HUB_CACHE`, because the
 tokenizer download takes no directory of its own. A model uses `BASEMIND_MODEL_CACHE_DIR` when it is

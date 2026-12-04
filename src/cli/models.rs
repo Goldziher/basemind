@@ -1,4 +1,4 @@
-//! `basemind models`: list the models this build downloads and fetch them ahead of use, so a machine
+//! `basemind models`: list the models and trained data this build downloads and fetch them ahead of use, so a machine
 //! that goes offline (or a CI image) starts with a warm model cache. Runs in this process and
 //! reaches no index.
 
@@ -30,6 +30,10 @@ pub enum ModelsCmd {
         /// Fetch the o200k tokenizer.
         #[arg(long)]
         tokenizer: bool,
+        /// Tesseract language whose trained data to fetch, such as `eng`; repeat for several. The
+        /// file goes to `BASEMIND_TESSDATA_DIR` when set.
+        #[arg(long = "ocr")]
+        ocr: Vec<String>,
     },
 }
 
@@ -41,11 +45,13 @@ pub fn run(cmd: ModelsCmd, json: bool, out: &mut impl Write) -> Result<()> {
             embeddings,
             rerankers,
             tokenizer,
+            ocr,
         } => {
             let requested = Selection {
                 embeddings,
                 rerankers,
                 tokenizer,
+                ocr,
             };
             let selection = if requested.is_empty() {
                 Selection::defaults()
@@ -76,6 +82,7 @@ fn kind_label(kind: ModelKind) -> &'static str {
         ModelKind::Embedding => "embedding",
         ModelKind::Reranker => "reranker",
         ModelKind::Tokenizer => "tokenizer",
+        ModelKind::Ocr => "ocr",
     }
 }
 
@@ -108,6 +115,20 @@ mod tests {
             embeddings: vec!["no-such-preset".to_string()],
             rerankers: Vec::new(),
             tokenizer: false,
+            ocr: Vec::new(),
+        };
+        let error = run(cmd, true, &mut Vec::new()).expect_err("refused");
+
+        assert_eq!(crate::cli::exit::exit_code_for(&error), crate::cli::exit::USAGE);
+    }
+
+    #[test]
+    fn an_unpinned_ocr_language_is_a_usage_error() {
+        let cmd = ModelsCmd::Prefetch {
+            embeddings: Vec::new(),
+            rerankers: Vec::new(),
+            tokenizer: false,
+            ocr: vec!["no-such-language".to_string()],
         };
         let error = run(cmd, true, &mut Vec::new()).expect_err("refused");
 

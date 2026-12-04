@@ -74,6 +74,16 @@ jobs:
       - uses: actions/checkout@v7
       - run: python3 scripts/check_pinned_actions.py
 
+  # ~keep A tree-sitter-language-pack bump without regenerated pins would ship a table that no longer
+  # ~keep matches the locked pack; the generator compares the table to the release manifest.
+  grammar-pins:
+    name: grammar pins match the locked pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/gen_grammar_pins.py --check
+
   toolchain:
     name: toolchain baseline
     runs-on: ubuntu-latest

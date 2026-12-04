@@ -1,10 +1,12 @@
 //! The models basemind downloads on first use, listed and fetched ahead of use: embedding presets,
-//! reranker presets and the o200k tokenizer. Each lives in the Hugging Face cache (the models under
-//! [`crate::config::engine::ModelPolicy`], the tokenizer under `BASEMIND_TOKENIZER_CACHE_DIR`), so
-//! a prefetch on a connected machine lets an air-gapped one run from a copied cache.
+//! reranker presets, the o200k tokenizer and the Tesseract trained data. Each lives in the Hugging
+//! Face cache (the models under [`crate::config::engine::ModelPolicy`], the tokenizer under
+//! `BASEMIND_TOKENIZER_CACHE_DIR`), except the trained data, which goes to the operator's tessdata
+//! directory when one is set and to xberg's tessdata cache otherwise. A prefetch on a connected
+//! machine lets an air-gapped one run from a copied cache.
 //!
 //! What is listed and fetched follows the build: an embedding needs `intelligence`, a reranker
-//! `code-search` or `documents`, the tokenizer `tokenizer`.
+//! `code-search` or `documents`, the tokenizer `tokenizer`, trained data `documents-ocr`.
 
 use serde::Serialize;
 
@@ -15,7 +17,14 @@ pub enum ModelKind {
     Embedding,
     Reranker,
     Tokenizer,
+    /// Tesseract trained data, one `<lang>.traineddata` file.
+    Ocr,
 }
+
+/// The OCR languages [`prefetch`] can fetch: those whose trained data xberg pins to a revision and
+/// a SHA-256.
+#[cfg(feature = "documents-ocr")]
+const OCR_LANGUAGES: &[&str] = &["eng"];
 
 /// A model this build can download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,12 +46,14 @@ pub struct Selection {
     pub rerankers: Vec<String>,
     /// Whether to fetch the o200k tokenizer.
     pub tokenizer: bool,
+    /// Tesseract language codes whose trained data to fetch.
+    pub ocr: Vec<String>,
 }
 
 impl Selection {
     /// Whether nothing is selected.
     pub fn is_empty(&self) -> bool {
-        self.embeddings.is_empty() && self.rerankers.is_empty() && !self.tokenizer
+        self.embeddings.is_empty() && self.rerankers.is_empty() && !self.tokenizer && self.ocr.is_empty()
     }
 
     /// The models a default configuration uses, each only when this build can fetch it.
@@ -59,6 +70,11 @@ impl Selection {
                 Vec::new()
             },
             tokenizer: cfg!(feature = "tokenizer"),
+            ocr: if cfg!(feature = "documents-ocr") {
+                vec!["eng".to_string()]
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -106,6 +122,16 @@ pub fn list() -> Vec<ModelEntry> {
         repo: xberg::chunking::DEFAULT_COUNT_TOKENS_MODEL.to_string(),
         description: "o200k tokenizer behind `basemind admin tokens` and document token counts".to_string(),
     });
+    #[cfg(feature = "documents-ocr")]
+    entries.extend(OCR_LANGUAGES.iter().map(|language| ModelEntry {
+        kind: ModelKind::Ocr,
+        name: (*language).to_string(),
+        repo: "tesseract-ocr/tessdata_fast".to_string(),
+        description: format!(
+            "Tesseract {language}.traineddata, pinned to a revision and SHA-256 by xberg; written to \
+             `BASEMIND_TESSDATA_DIR` when set"
+        ),
+    }));
     entries
 }
 
@@ -155,6 +181,9 @@ fn resolve(selection: &Selection) -> Result<Vec<ModelEntry>, ModelError> {
             })?;
         wanted.push(find(ModelKind::Tokenizer, "tokenizer", "tokenizer", &name)?);
     }
+    for name in &selection.ocr {
+        wanted.push(find(ModelKind::Ocr, "OCR language", "documents-ocr", name)?);
+    }
     Ok(wanted)
 }
 
@@ -163,6 +192,7 @@ fn fetch(entry: &ModelEntry) -> Result<(), ModelError> {
         ModelKind::Embedding => "embedding",
         ModelKind::Reranker => "reranker",
         ModelKind::Tokenizer => "tokenizer",
+        ModelKind::Ocr => "OCR language",
     };
     fetch_kind(entry).map_err(|reason| ModelError::Fetch {
         kind: label,
@@ -206,6 +236,14 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
             xberg::chunking::DEFAULT_COUNT_TOKENS_MODEL,
         ))
         .map_err(|error| error.to_string()),
+        #[cfg(feature = "documents-ocr")]
+        ModelKind::Ocr => {
+            let dir = crate::config::engine::with(|config| config.ocr.tessdata_dir.clone());
+            xberg::ocr::TessdataManager::for_model(dir, xberg::core::config::TessdataModel::Fast)
+                .ensure_languages(&[entry.name.as_str()])
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
         #[allow(unreachable_patterns, reason = "a kind whose feature is off has no listed entry")]
         _ => Err("not built into this binary".to_string()),
     }
@@ -264,10 +302,42 @@ mod tests {
                 "{name}"
             );
         }
+        for name in &defaults.ocr {
+            assert!(
+                listed.iter().any(|e| e.kind == ModelKind::Ocr && &e.name == name),
+                "{name}"
+            );
+        }
         assert_eq!(
             defaults.tokenizer,
             listed.iter().any(|e| e.kind == ModelKind::Tokenizer)
         );
+    }
+
+    #[test]
+    fn an_unpinned_ocr_language_is_refused_before_any_fetch() {
+        let selection = Selection {
+            ocr: vec!["no-such-language".to_string()],
+            ..Selection::default()
+        };
+        let mut seen = 0;
+        let error = prefetch(&selection, |_| seen += 1).expect_err("refused");
+        assert_eq!(seen, 0, "no download starts for a language that is not pinned");
+        assert!(
+            matches!(error, ModelError::Unknown { .. } | ModelError::NotBuilt { .. }),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "documents-ocr")]
+    #[test]
+    fn english_trained_data_is_listed_with_its_repository() {
+        let entry = list()
+            .into_iter()
+            .find(|e| e.kind == ModelKind::Ocr)
+            .expect("listed");
+        assert_eq!(entry.name, "eng");
+        assert_eq!(entry.repo, "tesseract-ocr/tessdata_fast");
     }
 
     #[cfg(feature = "tokenizer")]

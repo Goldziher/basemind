@@ -194,12 +194,14 @@ pub const MODELS_PREFETCH: &str = "\
 When to use: before going offline, or when baking a CI image, so the first scan or search does not
 download.
 
-Returns: the models fetched. With no flag, the embedding and reranker preset and the tokenizer a
-default configuration uses. Models are cached under `BASEMIND_MODEL_CACHE_DIR` (else the Hugging
-Face cache); the tokenizer under `BASEMIND_TOKENIZER_CACHE_DIR` when set.
+Returns: the models fetched. With no flag, the embedding and reranker preset, the tokenizer and the
+OCR trained data a default configuration uses. Models are cached under `BASEMIND_MODEL_CACHE_DIR`
+(else the Hugging Face cache); the tokenizer under `BASEMIND_TOKENIZER_CACHE_DIR` when set. OCR
+trained data (`--ocr eng`, `documents-ocr` builds) is checked against a pinned SHA-256 and written to
+`BASEMIND_TESSDATA_DIR` when set, else to the OCR cache.
 
 Example:
-  basemind models prefetch --embedding balanced --tokenizer
+  basemind models prefetch --embedding balanced --tokenizer --ocr eng
 
 Next: copy the cache directory to the offline machine and set `BASEMIND_OFFLINE=1` there.";
 
