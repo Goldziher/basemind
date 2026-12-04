@@ -589,6 +589,7 @@ mod tests {
                 extract_epoch: crate::extract::EXTRACT_EPOCH,
                 content_key: None,
                 lines: 0,
+                git_oid: None,
             },
         );
 

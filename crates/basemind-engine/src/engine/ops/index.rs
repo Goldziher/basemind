@@ -211,6 +211,7 @@ impl Workspace {
                 admission: None,
                 document_isolation: document_isolation(),
                 outline_cache: None,
+                provenance: None,
             });
         };
         let mut by_lang_ref: BTreeMap<&str, usize> = BTreeMap::new();
@@ -275,6 +276,7 @@ impl Workspace {
             admission: None,
             document_isolation: document_isolation(),
             outline_cache: Some(self.cache.load().outline_status()),
+            provenance: store.index.provenance.clone(),
         })
     }
 
@@ -580,7 +582,8 @@ mod tests {
             extract_epoch: 0,
             content_key: None,
             lines,
-        }
+        },
+        git_oid: None,
     }
 
     #[test]

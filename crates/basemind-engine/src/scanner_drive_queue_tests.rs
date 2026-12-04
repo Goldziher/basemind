@@ -37,6 +37,7 @@ fn entry(hash: &str) -> FileEntry {
         extract_epoch: 1,
         content_key: None,
         lines: 1,
+        git_oid: None,
     }
 }
 

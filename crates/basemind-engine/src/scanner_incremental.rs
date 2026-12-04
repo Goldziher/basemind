@@ -278,6 +278,9 @@ fn scan_paths_inner(
     if cancel.is_cancelled() || purge_failure.is_some() {
         store.flush_delta()?;
     } else {
+        if report.stats.updated + report.stats.removed > 0 {
+            crate::index_provenance::record_scan(store, root, config, &source);
+        }
         store.flush_ending_rows_pass_delta()?;
     }
     store.write_status_sidecar();

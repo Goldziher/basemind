@@ -527,6 +527,9 @@ pub fn scan_with_observer(
     filters.reflush_embeds = policy.as_ref().is_some_and(|p| p.reflush);
     filters.verify_blobs = crate::scan_evidence::blobs_need_verifying(&store.basemind_dir);
     filters.vector_rows_unsure = filters.verify_blobs;
+    filters.checkout = matches!(source, ScanSource::WorkingTree)
+        .then(|| crate::scanner_checkout::CheckoutIndex::load(root))
+        .flatten();
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
     let (candidates, listed) = (walked.keys, walked.listed);
@@ -704,6 +707,9 @@ pub fn scan_with_observer(
         Some(error) => ScanHealth::partial(format!("purge failed: {error}"), seen_count, total_candidates),
         None => ScanHealth::resolving(),
     };
+    if purge_failure.is_none() {
+        crate::index_provenance::record_scan(store, root, config, &source);
+    }
     flush_code_map(store, &health, purge_failure.is_none())?;
     if let Some(error) = purge_failure {
         return Err(error);

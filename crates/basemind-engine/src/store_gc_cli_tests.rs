@@ -62,6 +62,7 @@ fn workspace(data: &DataRoot, key: &str, root: &Path, group: &str, stem: char) -
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             content_key: None,
             lines: 0,
+            git_oid: None,
         },
     );
     fs::write(

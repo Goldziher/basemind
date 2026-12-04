@@ -92,6 +92,20 @@ fn a_memory_tree_lists_and_reads_its_files() {
 }
 
 #[test]
+fn a_memory_tree_refuses_a_file_over_the_allowed_size_without_copying_it() {
+    let tree = MemTreeSource::new(FILES);
+    let size = FILES[0].1.len() as u64;
+    assert!(matches!(
+        tree.read(&RelPath::from("src/a.rs"), size - 1),
+        Err(SourceError::TooLarge { size: found }) if found == size
+    ));
+    assert_eq!(
+        tree.read(&RelPath::from("src/a.rs"), size).expect("read"),
+        Some(FILES[0].1.as_bytes().to_vec())
+    );
+}
+
+#[test]
 fn a_memory_tree_scan_matches_the_working_tree_scan_and_ignores_the_disk() {
     let expected = checked_out();
     let root = marked_root();

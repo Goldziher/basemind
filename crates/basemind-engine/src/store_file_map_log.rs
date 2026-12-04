@@ -126,6 +126,7 @@ struct HeaderOut<'a> {
     blob_layout: u8,
     group_incarnation: u64,
     view_id: u32,
+    provenance: &'a Option<crate::index_provenance::Provenance>,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +140,8 @@ struct HeaderIn {
     blob_layout: u8,
     group_incarnation: u64,
     view_id: u32,
+    #[serde(default)]
+    provenance: Option<crate::index_provenance::Provenance>,
 }
 
 #[derive(Serialize)]
@@ -177,6 +180,7 @@ impl DeltaIn {
         index.blob_layout = header.blob_layout;
         index.group_incarnation = header.group_incarnation;
         index.view_id = header.view_id;
+        index.provenance = header.provenance;
         for rel in files_removed {
             index.files.remove(&rel);
         }
@@ -430,6 +434,7 @@ impl FileMapState {
                 blob_layout: index.blob_layout,
                 group_incarnation: index.group_incarnation,
                 view_id: index.view_id,
+                provenance: &index.provenance,
             },
             files,
             files_removed,

@@ -196,6 +196,11 @@ pub struct Index {
     /// The id the group index gave this view; `0` for a view with a database of its own.
     #[serde(default)]
     pub view_id: u32,
+    /// What this index is an index of ([`crate::index_provenance`]): the revision, the build, where
+    /// it came from and the passes that changed it. `None` for a map written before the field
+    /// existed. Additive, no schema bump.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<crate::index_provenance::Provenance>,
 }
 
 impl Index {
@@ -213,6 +218,7 @@ impl Index {
             blob_layout: crate::store_layout::BLOB_LAYOUT,
             group_incarnation: 0,
             view_id: 0,
+            provenance: None,
         }
     }
 }
@@ -248,6 +254,12 @@ pub struct FileEntry {
     /// extracted again; 0.34 rescans every workspace (ADR-0028), so no released map lacks it.
     #[serde(default)]
     pub lines: u32,
+    /// The git blob id (hex) of the file as the checkout's staging index vouched for it when this
+    /// entry was written ([`crate::scanner_checkout`]); `None` for an untracked or modified file, or
+    /// a scan that read no checkout. A fresh clone whose index holds the same id is unchanged with no
+    /// read. Additive within the minor: a map without the field decodes to `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_oid: Option<String>,
 }
 
 /// Per-document index entry — the doc-tier analogue of [`FileEntry`]. Records the content hash of

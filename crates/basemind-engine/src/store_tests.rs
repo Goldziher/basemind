@@ -336,6 +336,7 @@ fn a_pre_digest_index_decodes_with_neutral_defaults() {
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             content_key: None,
             lines: 0,
+            git_oid: None,
         },
     );
     let mut doc_files = AHashMap::new();

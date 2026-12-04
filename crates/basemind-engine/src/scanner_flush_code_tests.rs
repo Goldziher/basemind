@@ -60,6 +60,7 @@ fn owe_code(store: &mut Store, rel: &str, blob: Option<&CodeChunkBlob>) {
             extract_epoch: crate::extract::EXTRACT_EPOCH,
             content_key: None,
             lines: 0,
+            git_oid: None,
         },
     );
     store.pending_vectors.owe_code(rel);
