@@ -10,8 +10,8 @@ The task shapes are the Python generators' (`gen_symbols.py`, `gen_references.py
   dependents   an imported module -> every file whose import statement text contains it.
 
 A name is a candidate only where the scanner reads every occurrence exactly (`_langs.py`); a name that also
-occurs in another language's file is skipped, as there, because those files would add hits. Java has no
-dependents gold: basemind's Java query has no `imports` section.
+occurs in another language's file is skipped, as there, because those files would add hits. A Java module is the
+dotted name of an `import` declaration (static and wildcard forms included).
 """
 
 from __future__ import annotations

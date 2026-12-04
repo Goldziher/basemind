@@ -15,7 +15,7 @@
 #   typescript  symbols, references, dependents (`_langs.py`, from the text), impact/cycles over relative imports and
 #               barrels
 #   go          symbols, references, dependents (`_langs.py`)
-#   java        symbols, references (`_langs.py`; basemind indexes no Java imports, so no dependents)
+#   java        symbols, references, dependents (`_langs.py`)
 #   every one   grep, grep_changed, read_around, find_large, git_path, blame, diff (`git` and text only)
 #
 # `find` and `git_search` span the whole repository and are generated once. A corpus with several

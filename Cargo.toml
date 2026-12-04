@@ -493,6 +493,10 @@ name = "plugin_tool_skew"
 required-features = ["comms"]
 
 [[test]]
+name = "java_imports_cli_smoke"
+required-features = ["code-intel-stack"]
+
+[[test]]
 name = "precise_resolution_smoke"
 required-features = ["code-intel-stack"]
 
