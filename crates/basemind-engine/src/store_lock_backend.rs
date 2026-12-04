@@ -6,6 +6,7 @@
 //! does not make a second store open on one workspace succeed.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::store::StoreError;
@@ -15,7 +16,7 @@ use crate::store_lock::{LockGuard, LockHolder, acquire_lock_as, try_acquire_lock
 const RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
 /// A held workspace lock. Dropping the guard releases it.
-pub trait WorkspaceLockGuard: Send {}
+pub trait WorkspaceLockGuard: Send + Sync {}
 
 impl WorkspaceLockGuard for LockGuard {}
 
@@ -30,6 +31,44 @@ pub trait WorkspaceLock: Send + Sync {
         holder: LockHolder,
         wait: Option<Duration>,
     ) -> Result<Box<dyn WorkspaceLockGuard>, StoreError>;
+}
+
+/// The lock a [`Store`](crate::store::Store) takes and retakes, shared by the stores of one host: a
+/// [`FlockLock`] unless the host supplied its own ([`SharedLock::new`]).
+#[derive(Clone)]
+pub struct SharedLock(Arc<dyn WorkspaceLock>);
+
+impl SharedLock {
+    /// Take the workspace lock through `lock`.
+    pub fn new(lock: impl WorkspaceLock + 'static) -> Self {
+        Self(Arc::new(lock))
+    }
+
+    /// Take the workspace lock through the already shared `lock`.
+    pub fn from_arc(lock: Arc<dyn WorkspaceLock>) -> Self {
+        Self(lock)
+    }
+
+    /// Acquire the lock of the workspace at `basemind_dir`, waiting as the lock's default.
+    pub(crate) fn acquire(
+        &self,
+        basemind_dir: &Path,
+        holder: LockHolder,
+    ) -> Result<Box<dyn WorkspaceLockGuard>, StoreError> {
+        self.0.acquire(basemind_dir, holder, None)
+    }
+}
+
+impl Default for SharedLock {
+    fn default() -> Self {
+        Self::new(FlockLock)
+    }
+}
+
+impl std::fmt::Debug for SharedLock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SharedLock")
+    }
 }
 
 /// The default [`WorkspaceLock`]: an advisory `flock` on `<basemind_dir>/.lock`.

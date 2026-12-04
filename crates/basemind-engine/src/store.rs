@@ -48,6 +48,7 @@ pub use crate::store_layout::{
     status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir, workspace_key,
     write_status_sidecar,
 };
+pub use crate::store_lock_backend::SharedLock;
 pub use crate::workspace_id::StoreIdentity;
 
 #[derive(Debug, Error)]
@@ -370,7 +371,9 @@ pub struct Store {
     /// [`Store::upsert_doc`] and [`Store::remove_doc`]: an incremental pass checks only these.
     pub(crate) dropped_doc_keys: Vec<String>,
     /// Declared last: fields drop in order, and the lock must outlive the index handle above.
-    _lock: Option<crate::store_lock::LockGuard>,
+    _lock: Option<Box<dyn crate::store_lock_backend::WorkspaceLockGuard>>,
+    /// The lock this store takes at open and again when a read-only store is upgraded to write.
+    pub(crate) lock: crate::store_lock_backend::SharedLock,
 }
 
 /// How a read store borrows another store's index handle per call ([`Store::index_source`]).
@@ -420,6 +423,19 @@ impl Store {
         holder: LockHolder,
         identity: StoreIdentity,
     ) -> Result<Self, StoreError> {
+        Self::open_with_lock(root, view, holder, identity, SharedLock::default())
+    }
+
+    /// [`Store::open_with_identity`] taking the workspace lock through `lock`: acquired once at open,
+    /// again only when a read-only store is upgraded for a scan, and released when the store drops. A
+    /// lock that refuses fails the open with the store-busy error ([`StoreError::Locked`]).
+    pub fn open_with_lock(
+        root: &Path,
+        view: &str,
+        holder: LockHolder,
+        identity: StoreIdentity,
+        lock: SharedLock,
+    ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
         let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
         ensure_dir(&basemind_dir)?;
@@ -429,7 +445,7 @@ impl Store {
         // Locking first closes the window where it could see `views/`/`view_dir` freshly created
         // but still unlocked, delete them, and leave `flush()` writing into a directory that no
         // longer exists. ~keep
-        let lock = acquire_lock_as(&basemind_dir, holder)?;
+        let held = lock.acquire(&basemind_dir, holder)?;
         let blobs_dir = data_root.global_blobs_dir();
         ensure_dir(&blobs_dir)?;
         let blobs_shared = true;
@@ -490,7 +506,8 @@ impl Store {
             dropped_doc_keys: Vec::new(),
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
-            _lock: Some(lock),
+            _lock: Some(held),
+            lock,
         };
         store.persist_file_map_emptied_on_open()?;
         store.publish_live_keys();
@@ -638,6 +655,7 @@ impl Store {
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
             _lock: None,
+            lock: crate::store_lock_backend::SharedLock::default(),
         };
         store.publish_live_keys_if_unset();
         Ok(store)

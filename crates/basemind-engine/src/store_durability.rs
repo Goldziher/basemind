@@ -123,7 +123,7 @@ impl Store {
         if self._lock.is_some() {
             return Ok(false);
         }
-        self._lock = Some(super::acquire_lock_as(&self.basemind_dir, super::LockHolder::Rescan)?);
+        self._lock = Some(self.lock.acquire(&self.basemind_dir, super::LockHolder::Rescan)?);
         Ok(true)
     }
 

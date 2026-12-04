@@ -44,6 +44,15 @@ directory exists.
   that supply the same one share one group index and one memory store.
 - `index_status` reports `workspace_id`, `group_id` and `last_root`.
 
+## The write lock
+
+A workspace store holds an exclusive write lock, by default an advisory `flock` on its cache
+directory. A host where `flock` is unreliable passes its own `WorkspaceLock` with
+`WorkspaceSpec::lock(SharedLock::new(lock))`: it is acquired once when the workspace opens (and once
+more when a read-only store is upgraded for a scan), released when it drops, and a refusal fails the
+open with the store-busy error. The lock must still exclude a second process; the index database
+holds its own exclusive lock, so a lock that grants twice does not make a second open succeed.
+
 Every operation is synchronous. Run it on a blocking thread from an async runtime.
 
 `crates/engine-embed` is this recipe as a program that CI builds and runs on every platform the

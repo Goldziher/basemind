@@ -20,41 +20,46 @@ pub mod embed_yield;
 /// Which basemind command is taking the exclusive store lock. Threaded from the caller
 /// (`scan` / `rescan` / `watch` / `serve`) into `Store::open_with_holder` so a lock
 /// contention error can name the *actual* holder rather than a hardcoded guess.
+///
+/// An open label, so a host that embeds the engine names itself ([`LockHolder::custom`]) and a
+/// contention error names it. The commands of this binary are associated constants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LockHolder {
+pub struct LockHolder(&'static str);
+
+#[allow(
+    non_upper_case_globals,
+    reason = "these were the variants of an enum, and callers still name them as such"
+)]
+impl LockHolder {
     /// `basemind serve` — the long-running MCP server (the common holder; an editor plugin).
-    Serve,
+    pub const Serve: Self = Self("basemind serve");
     /// `basemind watch` — the filesystem watcher / incremental re-indexer.
-    Watch,
+    pub const Watch: Self = Self("basemind watch");
     /// `basemind scan` — a one-shot full index.
-    Scan,
+    pub const Scan: Self = Self("basemind scan");
     /// `basemind rescan` — an incremental re-index.
-    Rescan,
+    pub const Rescan: Self = Self("basemind rescan");
     /// The machine daemon (`basemind comms daemon`), the sole writer of every workspace it hosts.
-    Daemon,
+    pub const Daemon: Self = Self("basemind comms daemon");
     /// GC / cache maintenance or any caller that did not specify a more precise identity.
-    Maintenance,
+    pub const Maintenance: Self = Self("a basemind cache/maintenance task");
     /// A one-shot CLI query with no daemon, reading the group index for the length of one command.
-    Query,
+    pub const Query: Self = Self("a one-shot basemind query");
     /// The background embedding worker a one-shot `basemind scan` starts (`basemind embed-worker`).
     /// It gives the lock up to any other writer that asks (`embed_yield`).
-    EmbedWorker,
+    pub const EmbedWorker: Self = Self("basemind embed-worker");
 }
 
 impl LockHolder {
+    /// A holder a host names itself: `command` is what a contention error tells the user to stop.
+    pub const fn custom(command: &'static str) -> Self {
+        Self(command)
+    }
+
     /// The exact CLI command a user would run for this holder, used verbatim in the error
     /// message so the guidance is actionable ("stop `basemind serve`").
-    pub fn command(self) -> &'static str {
-        match self {
-            LockHolder::Serve => "basemind serve",
-            LockHolder::Watch => "basemind watch",
-            LockHolder::Scan => "basemind scan",
-            LockHolder::Rescan => "basemind rescan",
-            LockHolder::Daemon => "basemind comms daemon",
-            LockHolder::Maintenance => "a basemind cache/maintenance task",
-            LockHolder::Query => "a one-shot basemind query",
-            LockHolder::EmbedWorker => "basemind embed-worker",
-        }
+    pub const fn command(self) -> &'static str {
+        self.0
     }
 }
 

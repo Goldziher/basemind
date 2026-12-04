@@ -37,7 +37,7 @@ use crate::engine::{Engine, EngineError, Workspace};
 use crate::git::Repo;
 use crate::git_cache::GitCache;
 use crate::scanner::EmbedMode;
-use crate::store::{Store, VIEW_WORKING};
+use crate::store::{SharedLock, Store, VIEW_WORKING};
 use crate::store_lock::LockHolder;
 use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
 
@@ -133,6 +133,8 @@ pub struct WorkspaceSpec {
     pub workspace_id: Option<WorkspaceId>,
     /// The caller-supplied group identity; derived from the root when `None`.
     pub group_id: Option<GroupId>,
+    /// The lock the store takes; an advisory `flock` on the cache directory when `None`.
+    pub lock: Option<SharedLock>,
     /// Run the scan the index owes at open ([`BootScan`]) before returning, instead of leaving it to
     /// the caller ([`Workspace::open_with_plan`]).
     pub run_boot_scan: bool,
@@ -150,6 +152,7 @@ impl WorkspaceSpec {
             hooks: Hooks::default(),
             workspace_id: None,
             group_id: None,
+            lock: None,
             run_boot_scan: false,
         }
     }
@@ -158,6 +161,14 @@ impl WorkspaceSpec {
     #[must_use]
     pub fn workspace_id(mut self, id: WorkspaceId) -> Self {
         self.workspace_id = Some(id);
+        self
+    }
+
+    /// Take the workspace write lock through `lock`, for a host where `flock` is unreliable (some
+    /// network mounts). A lock that refuses fails the open with the store-busy error.
+    #[must_use]
+    pub fn lock(mut self, lock: SharedLock) -> Self {
+        self.lock = Some(lock);
         self
     }
 
@@ -287,12 +298,13 @@ impl Workspace {
             hooks,
             workspace_id,
             group_id,
+            lock,
             run_boot_scan,
         } = spec;
         require_process_home(engine)?;
         let config = resolve_config(&root, config)?;
         let identity = StoreIdentity::resolve(&root, workspace_id, group_id);
-        let store = open_store(&root, &view, &options, identity)?;
+        let store = open_store(&root, &view, &options, identity, lock.unwrap_or_default())?;
         let basemind_dir = store.basemind_dir.clone();
         let repo = Repo::discover(&root).ok().map(Arc::new);
         let git_cache = Arc::new(
@@ -341,11 +353,17 @@ fn resolve_config(root: &Path, source: ConfigSource) -> Result<Arc<Config>, Engi
     }
 }
 
-fn open_store(root: &Path, view: &str, options: &OpenOptions, identity: StoreIdentity) -> Result<Store, EngineError> {
+fn open_store(
+    root: &Path,
+    view: &str,
+    options: &OpenOptions,
+    identity: StoreIdentity,
+    lock: SharedLock,
+) -> Result<Store, EngineError> {
     let opened = if options.read_only {
         Store::open_read_only_with_identity(root, view, identity)
     } else {
-        Store::open_with_identity(root, view, LockHolder::Serve, identity)
+        Store::open_with_lock(root, view, LockHolder::Serve, identity, lock)
     };
     opened.map_err(|e| EngineError::unavailable(format!("open the store: {e}")))
 }

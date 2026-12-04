@@ -39,5 +39,6 @@ pub use crate::scan_retrieval::RetrievalError;
 #[cfg(feature = "code-search")]
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
-pub use crate::store::{Store, VIEW_WORKING};
+pub use crate::store::{SharedLock, Store, VIEW_WORKING};
+pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
 pub use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
