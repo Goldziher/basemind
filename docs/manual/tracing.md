@@ -138,12 +138,16 @@ A library host that wants state changes as values rather than spans implements
 `events::set_events`; `events::clear_events` removes it. With no sink installed the engine builds no
 event and pays one atomic load. The sink is process-wide, is called on the thread that produced the
 event, and must be quick and must not block or panic. Nothing is exported: the events are handed to
-the host's own code, and no event carries a path, a symbol or query text.
+the host's own code, and no event carries a path, a symbol or query text. Every event that belongs to
+a workspace names it with its `WorkspaceId`: by default the key of the `workspace` span field.
 
 `EngineEvent` is `#[non_exhaustive]`, so a `match` needs a wildcard arm.
 
 | Event | Fields | When |
 |---|---|---|
-| `ScanPhase` | `workspace`, `phase`, `state` (`Started`, `Finished`) | a scan pass enters a phase, and leaves it (the next phase starts, or the pass ends, including by error or cancel); `workspace` is the key of the `workspace` span field and `phase` is a `scan_phase` span's `phase` |
-| `CallQueued` | `heavy`, `waited`, `admitted` | heavy work waited for a memory-footprint admission slot; `admitted` is false when the wait ran out and it was let through anyway |
+| `ScanPhase` | `workspace`, `phase`, `state` (`Started`, `Finished`) | a scan pass enters a phase, and leaves it (the next phase starts, or the pass ends, including by error or cancel); `phase` is a `scan_phase` span's `phase` |
+| `ScanProgress` | `workspace`, `scanned`, `total` | after each chunk of a scan's extract phase: `scanned` of the pass's `total` candidate files are done |
+| `DegradedFile` | `workspace`, `reason` (`ParseErrors`, `ParseTimedOut`, `ExtractFailed`, `DocumentFallback`) | a file was indexed in a lesser form than it should have been; the event names no file |
+| `Evicted` | `workspace` | the daemon released an idle workspace's in-RAM index; the index on disk is untouched |
+| `CallQueued` | `heavy`, `waited`, `admitted` | work waited for an admission slot: a memory-footprint slot (`heavy` is true; `admitted` is false when the wait ran out and it was let through anyway), or a lane slot of the MCP call admission (`admitted` is true; `heavy` tells the heavy lane from the medium one). A call admitted at once emits nothing |
 | `Gc` | `reclaimed_bytes`, `removed` | a cache sweep finished; `removed` counts orphaned blob files |

@@ -136,8 +136,9 @@ pub fn record_wait(waited: std::time::Duration) {
 #[derive(Default)]
 pub struct PhaseSpan {
     current: Option<tracing::span::EnteredSpan>,
-    /// The workspace key and name of the phase in progress, for the [`crate::events`] it reports.
-    workspace: String,
+    /// The workspace the phases belong to, for the [`crate::events`] they report; none for a holder
+    /// made by `default`, which reports nothing.
+    workspace: Option<crate::workspace_id::WorkspaceId>,
     phase: Option<String>,
 }
 
@@ -147,7 +148,7 @@ impl PhaseSpan {
     pub fn for_workspace(root: &Path) -> Self {
         Self {
             current: None,
-            workspace: crate::store_layout::workspace_key(root),
+            workspace: Some(crate::workspace_id::WorkspaceId::from_root(root)),
             phase: None,
         }
     }
@@ -168,8 +169,11 @@ impl PhaseSpan {
     }
 
     fn report(&self, phase: &str, state: crate::events::ScanPhaseState) {
+        let Some(workspace) = &self.workspace else {
+            return;
+        };
         crate::events::emit(|| crate::events::EngineEvent::ScanPhase {
-            workspace: self.workspace.clone(),
+            workspace: workspace.clone(),
             phase: phase.to_string(),
             state,
         });

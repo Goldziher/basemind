@@ -4,6 +4,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::*;
+use crate::workspace_id::WorkspaceId;
 use crate::backpressure::{AdmitOutcome, FootprintGate};
 use crate::config::Config;
 use crate::scan_evidence::PHASE_CANDIDATES;
@@ -43,7 +44,7 @@ fn config(root: &Path) -> Config {
     config
 }
 
-fn scan_workspace() -> String {
+fn scan_workspace() -> WorkspaceId {
     install_recorder();
     init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -58,11 +59,11 @@ fn scan_workspace() -> String {
         crate::scan_retrieval::Retrieval::none(),
     )
     .expect("scan");
-    crate::store_layout::workspace_key(dir.path())
+    WorkspaceId::from_root(dir.path())
 }
 
 /// The phase events of `workspace`, as `(phase, state)` in the order they were delivered.
-fn phase_events(workspace: &str) -> Vec<(String, ScanPhaseState)> {
+fn phase_events(workspace: &WorkspaceId) -> Vec<(String, ScanPhaseState)> {
     recorded()
         .into_iter()
         .filter_map(|event| match event {
@@ -70,7 +71,7 @@ fn phase_events(workspace: &str) -> Vec<(String, ScanPhaseState)> {
                 workspace: key,
                 phase,
                 state,
-            } if key == workspace => Some((phase, state)),
+            } if &key == workspace => Some((phase, state)),
             _ => None,
         })
         .collect()
@@ -92,6 +93,25 @@ fn a_scan_reports_each_phase_started_then_finished_in_order() {
             "a phase finishes before the next starts: {events:?}"
         );
     }
+}
+
+#[test]
+fn a_scan_reports_progress_ending_at_its_candidate_total() {
+    let workspace = scan_workspace();
+    let progress: Vec<(usize, usize)> = recorded()
+        .into_iter()
+        .filter_map(|event| match event {
+            EngineEvent::ScanProgress {
+                workspace: key,
+                scanned,
+                total,
+            } if key == workspace => Some((scanned, total)),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(progress.last(), Some(&(1, 1)), "one file, scanned: {progress:?}");
+    assert!(progress.iter().all(|(scanned, total)| scanned <= total), "{progress:?}");
 }
 
 #[test]

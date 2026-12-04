@@ -121,6 +121,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_docs", Retrieval),
     ("scanner_docs_lane", Retrieval),
     ("scanner_drive", Core),
+    ("scanner_events", Core),
     ("scanner_file", Core),
     ("scanner_filter", Core),
     ("scanner_flush", Core),
