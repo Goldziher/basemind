@@ -35,29 +35,34 @@ impl Workspace {
             .as_ref()
             .ok_or_else(|| EngineError::unavailable("`code impact --symbols` needs a git repository"))?;
         let (base, head) = revisions(repo, change)?;
-        let paths = repo.changed_paths_between(&base, &head)?;
+        let changed = repo.changed_files_between(&base, &head)?;
         let mut out = ChangeImpact {
             base: base.clone(),
             head: head.clone(),
             files: Vec::new(),
             symbols: Vec::new(),
             unresolved_languages: Vec::new(),
-            truncated: paths.len() > FILES_MAX,
+            truncated: changed.len() > FILES_MAX,
             notes: Vec::new(),
         };
-        for path in paths.into_iter().take(FILES_MAX) {
+        for change in changed.into_iter().take(FILES_MAX) {
+            let path = change.path;
             let Some(rel) = path.as_str().filter(|_| !path.is_external()) else {
                 continue;
             };
-            let old = repo.read_blob_at_rev(&base, rel)?;
+            let old_path = change.old_path;
+            let old_rel = old_path.as_ref().and_then(RelPath::as_str).unwrap_or(rel);
+            let old = repo.read_blob_at_rev(&base, old_rel)?;
             let new = repo.read_blob_at_rev(&head, rel)?;
             out.files.push(ChangedFile {
                 path: path.clone(),
                 status: match (&old, &new) {
                     (None, _) => "added",
                     (_, None) => "deleted",
+                    _ if old_path.is_some() => "renamed",
                     _ => "modified",
                 },
+                old_path: old_path.clone(),
             });
             let Some(lang) = self.detect_lang(rel) else {
                 note_unresolved(&mut out.unresolved_languages, rel);
@@ -74,10 +79,10 @@ impl Workspace {
                 continue;
             }
             let hunks = repo
-                .diff_file(&base, &head, rel)?
+                .diff_file_moved(&base, old_rel, &head, rel)?
                 .map(|diff| diff.hunks)
                 .unwrap_or_default();
-            match symbol_changes(&path, lang, old.as_deref(), new.as_deref(), &hunks) {
+            match symbol_changes(&path, old_path.as_ref(), lang, old.as_deref(), new.as_deref(), &hunks) {
                 Ok(found) => out.symbols.extend(found),
                 Err(reason) => out.notes.push(format!("{path}: {reason}")),
             }
@@ -134,6 +139,7 @@ fn note_unresolved(unresolved: &mut Vec<String>, rel: &str) {
 struct Side<'a> {
     source: &'a [u8],
     symbols: Vec<Symbol>,
+    ids: Vec<String>,
     newlines: Vec<usize>,
 }
 
@@ -146,11 +152,19 @@ impl<'a> Side<'a> {
             .map_err(|error| format!("outline failed: {error}"))?
             .symbols;
         let newlines = memchr::memchr_iter(b'\n', source).collect();
+        let ids = crate::extract::symbol_id::symbol_ids(lang, &symbols);
         Ok(Some(Self {
             source,
             symbols,
+            ids,
             newlines,
         }))
+    }
+
+    /// The qualified name of the symbol holding the `index`th, absent at the top level.
+    fn container(&self, index: usize) -> Option<String> {
+        let outer = &self.symbols[self.symbols[index].scope.container? as usize];
+        Some(outer.scope.qualified_name.clone().unwrap_or_else(|| outer.name.clone()))
     }
 
     fn text(&self, symbol: &Symbol) -> &[u8] {
@@ -172,9 +186,11 @@ impl<'a> Side<'a> {
 }
 
 /// The symbols of one file that differ between its two sides. Symbols pair by name and kind, in
-/// order, so a renamed symbol is one removed and one added.
+/// order, so a renamed symbol is one removed and one added. A file renamed from `old_path` pairs its
+/// symbols across the rename, and one whose text is the same is `moved`.
 fn symbol_changes(
     path: &RelPath,
+    old_path: Option<&RelPath>,
     lang: LangId,
     old: Option<&[u8]>,
     new: Option<&[u8]>,
@@ -190,10 +206,13 @@ fn symbol_changes(
                 .push_back(index);
         }
     }
-    let row = |symbol: &Symbol, change, old_span, new_span| ChangedSymbol {
+    let row = |side: &Side<'_>, index: usize, change, old_span, new_span| ChangedSymbol {
         path: path.clone(),
-        name: symbol.name.clone(),
-        kind: kind_to_str(symbol.kind),
+        old_path: old_path.cloned(),
+        name: side.symbols[index].name.clone(),
+        kind: kind_to_str(side.symbols[index].kind),
+        symbol_id: side.ids[index].clone(),
+        container: side.container(index),
         change,
         hunks: overlapping(hunks, old_span, new_span),
         old_span,
@@ -201,18 +220,20 @@ fn symbol_changes(
     };
     let mut out = Vec::new();
     if let Some(head) = &new {
-        for symbol in &head.symbols {
+        for (at, symbol) in head.symbols.iter().enumerate() {
             let paired = unmatched
                 .get_mut(&(symbol.name.as_str(), symbol.kind))
                 .and_then(VecDeque::pop_front)
                 .zip(old.as_ref());
             let new_span = head.span(symbol);
             match paired {
-                None => out.push(row(symbol, SymbolChangeKind::Added, None, Some(new_span))),
+                None => out.push(row(head, at, SymbolChangeKind::Added, None, Some(new_span))),
                 Some((index, base)) => {
                     let before = &base.symbols[index];
-                    if let Some(change) = classify(lang, before, base.text(before), symbol, head.text(symbol)) {
-                        out.push(row(symbol, change, Some(base.span(before)), Some(new_span)));
+                    let change = classify(lang, before, base.text(before), symbol, head.text(symbol))
+                        .or_else(|| old_path.map(|_| SymbolChangeKind::Moved));
+                    if let Some(change) = change {
+                        out.push(row(head, at, change, Some(base.span(before)), Some(new_span)));
                     }
                 }
             }
@@ -222,8 +243,8 @@ fn symbol_changes(
         let mut removed: Vec<usize> = unmatched.into_values().flatten().collect();
         removed.sort_unstable();
         out.extend(removed.into_iter().map(|index| {
-            let symbol = &base.symbols[index];
-            row(symbol, SymbolChangeKind::Removed, Some(base.span(symbol)), None)
+            let span = base.span(&base.symbols[index]);
+            row(base, index, SymbolChangeKind::Removed, Some(span), None)
         }));
     }
     Ok(out)

@@ -11,6 +11,8 @@ pub mod exact;
 #[cfg(feature = "code-search")]
 pub mod hydrate;
 #[cfg(feature = "code-search")]
+pub mod graph_signals;
+#[cfg(feature = "code-search")]
 pub(crate) mod lanes;
 #[cfg(any(feature = "code-search", feature = "documents"))]
 pub mod rrf;

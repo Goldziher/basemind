@@ -9,7 +9,7 @@ use crate::engine::types::refs::Resolution;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
 
-use super::explain::{callees_of, callers_page, holding_definition};
+use super::explain::{callees_of, callers_page, holding_definition_id};
 
 /// Definitions whose callers the walk looks up at most; past it the callers are partial.
 const EXAMINED_MAX: usize = 256;
@@ -112,9 +112,9 @@ pub(super) fn upstream(
                     walk.truncated = Some("limit");
                     return finish(walk);
                 }
-                let holder = holding_definition(ws, &hit.path, hit.line);
+                let holder = holding_definition_id(ws, &hit.path, hit.line);
                 let proof = proven(hit.resolution);
-                if let Some((holder_name, holder_line, _)) = &holder
+                if let Some((holder_name, holder_line, _, _)) = &holder
                     && followed(hit.resolution, follow_name_unique)
                     && visited.insert((hit.path.clone(), *holder_line))
                 {
@@ -124,12 +124,13 @@ pub(super) fn upstream(
                     path: hit.path.clone(),
                     line: hit.line,
                     depth: level,
-                    symbol: holder.as_ref().map(|(holder_name, _, _)| holder_name.clone()),
-                    holder: holder.map(|(name, line, kind)| ImpactHolder {
+                    symbol: holder.as_ref().map(|(holder_name, _, _, _)| holder_name.clone()),
+                    holder: holder.map(|(name, line, kind, symbol_id)| ImpactHolder {
                         path: hit.path.clone(),
                         name,
                         line,
                         kind,
+                        symbol_id,
                     }),
                     calls: name.clone(),
                     resolution: hit.resolution.as_str(),

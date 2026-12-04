@@ -347,6 +347,15 @@ pub(in crate::engine::ops) fn holding_definition(
     holder_of(ws, path, line).map(|holder| (holder.name, holder.first, holder.kind))
 }
 
+/// [`holding_definition`] with the definition's stable `symbol_id` as the fourth element.
+pub(in crate::engine::ops) fn holding_definition_id(
+    ws: &Workspace,
+    path: &RelPath,
+    line: u32,
+) -> Option<(String, u32, &'static str, String)> {
+    holder_of(ws, path, line).map(|holder| (holder.name, holder.first, holder.kind, holder.symbol_id))
+}
+
 /// [`holding_callable`], and whether the line settles the holder: `false` when another callable
 /// whose span holds the line does not enclose it (two siblings on one line), so a call on that line
 /// may belong to either.
@@ -364,6 +373,7 @@ struct Holder {
     first: u32,
     kind: &'static str,
     exact: bool,
+    symbol_id: String,
 }
 
 fn holder_of(ws: &Workspace, path: &RelPath, line: u32) -> Option<Holder> {
@@ -378,9 +388,15 @@ fn holder_of(ws: &Workspace, path: &RelPath, line: u32) -> Option<Holder> {
             (first..=last).contains(&line)
         })
         .collect();
-    let innermost = spanning
+    let innermost = *spanning
         .iter()
         .min_by_key(|symbol| symbol.end_byte.saturating_sub(symbol.start_byte))?;
+    let at = loaded
+        .l1
+        .symbols
+        .iter()
+        .position(|symbol| std::ptr::eq(symbol, innermost))?;
+    let symbol_id = crate::extract::symbol_id::symbol_ids(&loaded.l1.language, &loaded.l1.symbols).swap_remove(at);
     let exact = spanning
         .iter()
         .all(|symbol| symbol.start_byte <= innermost.start_byte && innermost.end_byte <= symbol.end_byte);
@@ -389,6 +405,7 @@ fn holder_of(ws: &Workspace, path: &RelPath, line: u32) -> Option<Holder> {
         first: innermost.start_row + 1,
         kind: kind_to_str(innermost.kind),
         exact,
+        symbol_id,
     })
 }
 

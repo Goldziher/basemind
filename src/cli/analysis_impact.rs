@@ -20,7 +20,8 @@ pub struct ImpactArgs {
     /// a `/`, is a file; anything else is a symbol.
     #[arg(conflicts_with_all = ["symbol", "diff", "changed"])]
     target: Option<String>,
-    /// The target is this symbol, whatever files exist.
+    /// The target is this symbol, whatever files exist: a name, or a `symbol_id` (as `code outline`
+    /// and a caller's `holder` list it) that pins the one definition it names.
     #[arg(long, conflicts_with_all = ["diff", "changed"])]
     symbol: Option<String>,
     /// With a symbol target: pin it to the definition in this file, and follow only callers bound

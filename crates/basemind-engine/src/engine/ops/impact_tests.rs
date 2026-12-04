@@ -628,6 +628,74 @@ mod scanned {
         assert_eq!(holders, [("run", 3), ("run", 6)], "{:?}", impact.callers);
     }
 
+    fn id_of(ws: &Workspace, path: &str, line: u32) -> String {
+        let store = ws.store_read();
+        let cache = ws.cache.load_full();
+        let (_, l1) = crate::engine::freshness::indexed_outline(&store, &cache, &RelPath::from(path)).expect("outline");
+        let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
+        l1.symbols
+            .iter()
+            .zip(ids)
+            .find(|(symbol, _)| symbol.start_row + 1 == line && symbol.name == "render")
+            .map(|(_, id)| id)
+            .expect("render id")
+    }
+
+    #[test]
+    fn a_symbol_id_pins_the_same_definition_as_its_path_and_line() {
+        let (_dir, ws) = two_renders();
+        let by_id = ws
+            .code_impact(ImpactParams {
+                symbol: Some(id_of(&ws, "src/f.rs", 1)),
+                ..ImpactParams::default()
+            })
+            .expect("impact by id");
+        let by_place = pinned(&ws, "src/f.rs", Some(1));
+        assert_eq!(by_id.definitions, by_place.definitions);
+        assert_eq!(by_id.callers, by_place.callers);
+    }
+
+    #[test]
+    fn an_unknown_symbol_id_or_one_beside_a_pin_is_refused() {
+        let (_dir, ws) = two_renders();
+        let refused = |p: ImpactParams| match ws.code_impact(p) {
+            Err(EngineError::InvalidArgument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        let unknown = refused(ImpactParams {
+            symbol: Some("0".repeat(32)),
+            ..ImpactParams::default()
+        });
+        assert!(unknown.contains("symbol_id"), "{unknown}");
+        let pinned_twice = refused(ImpactParams {
+            symbol: Some(id_of(&ws, "src/e.rs", 1)),
+            symbol_path: Some(RelPath::from("src/e.rs")),
+            ..ImpactParams::default()
+        });
+        assert!(pinned_twice.contains("symbol_path"), "{pinned_twice}");
+    }
+
+    #[test]
+    fn holders_of_two_same_named_definitions_carry_different_symbol_ids() {
+        let (_dir, ws) = workspace_with_files(&[
+            (
+                "src/g.rs",
+                "pub fn target() {}\nmod one {\n    pub fn run() { super::target(); }\n}\nmod two {\n    pub fn run() { super::target(); }\n}\n",
+            ),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod g;\n"),
+        ]);
+        let impact = symbol_impact(&ws, "target");
+        let ids: Vec<_> = impact
+            .callers
+            .iter()
+            .filter_map(|caller| caller.holder.as_ref())
+            .map(|holder| holder.symbol_id.clone())
+            .collect();
+        assert_eq!(ids.len(), 2, "{:?}", impact.callers);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.iter().all(|id| is_symbol_id(id)), "{ids:?}");
+    }
+
     #[test]
     fn a_name_within_the_definition_cap_is_not_flagged_truncated() {
         let (_dir, ws) = two_renders();

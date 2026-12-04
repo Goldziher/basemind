@@ -77,8 +77,13 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
   generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
   Nothing is dropped, and it runs after the cross-encoder when that is on. `debug = true` adds a
-  `signals` object to each hit with what each signal contributed. Call-graph signals are not part
-  of it.
+  `signals` object to each hit with what each signal contributed. The in-degree signal over resolved
+  call edges (`search::graph_signals`: a site counts 1 when `same_file` or `imported`, 0.5 when
+  `name_unique` or `path_match`, 0.1 when `name_only`; the bonus is the logarithm of the weighted
+  count, at most 3) exists as a tested function and contributes zero until caller counts are fed
+  to the stage.
+- A `code_search` query of eight or more terms with no function word reads as a bag of keywords:
+  the answer carries `query_advice` suggesting one search per concept.
 - `code_refs` matches the whole identifier: `bar` finds `Foo::bar()` and `bar()`, not `bar_baz()`.
   `match: "substring"` widens it. Each call site carries a `resolution` grade; see
   `basemind manual resolution`.
@@ -143,7 +148,9 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   `--symbol-path <file>` (with `--symbol-line <n>` for two definitions of one name in a file) pins
   a symbol target to that one definition, so only its callers are listed; a plain name targets every
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
-  row's `holder` gives the file, name, first line and kind of the definition holding the site.
+  row's `holder` gives the file, name, first line, kind and `symbol_id` of the definition holding the site;
+  `--symbol <symbol_id>` pins that one definition, so the next hop is the same query as the `--symbol-path`
+  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over them).
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the
@@ -152,11 +159,13 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   that is not ready exits 1 instead of passing.
   `--diff A..B --symbols` (or `A...B`) adds `changes`: the symbols the two revisions differ in,
   read from the revisions' git objects, so the answer is the same whatever the working tree holds.
-  Each symbol is `added`, `removed`, `signature_changed`, `body_changed` or `format_only` (only
-  comments and whitespace differ), with its line span on each side and the diff hunks that overlap
-  it; `base` and `head` name the commits. Changed files in a language with no outline are listed
-  by extension in `unresolved_languages`. A renamed symbol is one removed and one added, and a
-  file moved to another path lists its symbols as removed and added; dependents of the changed
+  Each symbol is `added`, `removed`, `signature_changed`, `body_changed`, `format_only` (only
+  comments and whitespace differ) or `moved` (its file was renamed and its text is the same), with
+  its line span on each side, a stable `symbol_id`, its `container` (the qualified name of the symbol
+  holding it) and the diff hunks that overlap it; `base` and `head` name the commits. A file git
+  pairs with a rename is one `renamed` entry in `files` naming its `old_path`, and its symbols pair
+  across the rename. Changed files in a language with no outline are listed by extension in
+  `unresolved_languages`. A renamed symbol is one removed and one added; dependents of the changed
   symbols are not part of `changes` yet. A diff against the working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
