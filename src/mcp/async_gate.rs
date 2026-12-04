@@ -53,6 +53,7 @@ impl AsyncGate {
     }
 
     /// Slots free now.
+    #[cfg(test)]
     pub(crate) fn available(&self) -> usize {
         self.gate.limit().saturating_sub(self.gate.in_use())
     }

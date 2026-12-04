@@ -199,7 +199,7 @@ pub struct StatusResponse {
     /// 32). Holds no path and no host name. Absent for an index no pass has finished since this
     /// field existed, and while a writer holds the store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<crate::index_provenance::Provenance>,
+    pub provenance: Option<Box<crate::index_provenance::Provenance>>,
 }
 
 /// The outline cache a read stack reads through. When `shared`, the bytes are one daemon-wide pool

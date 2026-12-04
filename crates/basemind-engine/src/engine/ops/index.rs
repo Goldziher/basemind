@@ -282,7 +282,7 @@ impl Workspace {
             admission: None,
             document_isolation: document_isolation(),
             outline_cache: Some(self.cache.load().outline_status()),
-            provenance: store.index.provenance.clone(),
+            provenance: store.index.provenance.clone().map(Box::new),
         })
     }
 
