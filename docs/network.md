@@ -28,6 +28,11 @@ Models are cached under `BASEMIND_MODEL_CACHE_DIR` (else `HF_HUB_CACHE`, else `$
 cache) and grammars under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` (else the data home). Each is
 downloaded once per cache.
 
+Grammar bundles are also checked against a hash pinned in the basemind release when it lists one for
+the platform: a manifest that names another hash is refused before the bundle is fetched.
+`TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` replaces the manifest and turns the pin off for it;
+`basemind lang list` names a non-default manifest.
+
 ## Offline mode
 
 `BASEMIND_OFFLINE=1` turns every download above off at runtime, for the basemind process that reads it
