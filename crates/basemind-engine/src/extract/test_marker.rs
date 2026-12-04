@@ -67,6 +67,9 @@ fn has_marker(node: Node<'_>, source: &[u8]) -> bool {
             }
         }
     }
+    if let Some(attributes) = node.child_by_field_name("attributes") {
+        push_attribute_nodes(attributes, source, &mut texts);
+    }
     let mut previous = node.prev_sibling();
     while let Some(sibling) = previous.filter(|sibling| sibling.kind() == "attribute_item" || sibling.is_extra()) {
         if sibling.kind() == "attribute_item" {
@@ -75,6 +78,19 @@ fn has_marker(node: Node<'_>, source: &[u8]) -> bool {
         previous = sibling.prev_sibling();
     }
     texts.iter().any(|text| marks_test(text))
+}
+
+/// Push every attribute below `node`, or `node` itself when it is one: a grammar that groups a
+/// definition's attributes under an `attributes` field wraps them in a container of its own.
+fn push_attribute_nodes<'a>(node: Node<'_>, source: &'a [u8], out: &mut Vec<&'a str>) {
+    if ATTRIBUTE_KINDS.contains(&node.kind()) {
+        push_text(node, source, out);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        push_attribute_nodes(child, source, out);
+    }
 }
 
 fn push_text<'a>(node: Node<'_>, source: &'a [u8], out: &mut Vec<&'a str>) {
