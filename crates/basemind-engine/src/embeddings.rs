@@ -210,14 +210,19 @@ pub fn resolve_embed_threads(max_threads: usize) -> usize {
 /// All `embed_texts` calls from [`SharedEmbedder`] run inside this pool via
 /// `pool.install(...)`, which constrains xberg's internal rayon tasks (including
 /// the per-chunk embedding fan-out) to at most `current_num_threads()` workers.
+///
+/// A later caller asking for another width logs once at `warn` which width applies.
 pub fn embed_pool(max_threads: usize) -> Result<&'static rayon::ThreadPool> {
-    crate::thread_pool::built_once(&EMBED_POOL, || {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let pool = crate::thread_pool::built_once(&EMBED_POOL, || {
         rayon::ThreadPoolBuilder::new()
             .num_threads(resolve_embed_threads(max_threads))
             .thread_name(|i| format!("bm-embed-{i}"))
             .build()
             .context("build the embedding thread pool")
-    })
+    })?;
+    crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "embedding", max_threads, pool);
+    Ok(pool)
 }
 
 /// What stands in for the model in a test: the vector for a text.

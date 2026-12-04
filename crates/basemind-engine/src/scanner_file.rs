@@ -54,13 +54,17 @@ pub(crate) const TEST_PANIC_FILE: &str = "basemind-test-panic.rs";
 /// `scan_threads` caps the pool from `[resources].scan_threads`: `0` (auto) keeps rayon's default
 /// (one worker per logical CPU); a non-zero value pins the worker count so the scan cannot saturate
 /// every core on a shared machine. The pool is built on first call and its size is then fixed for the
-/// process — the first caller's `scan_threads` wins, mirroring [`crate::embeddings::embed_pool`].
+/// process — the first caller's `scan_threads` wins, mirroring [`crate::embeddings::embed_pool`], and
+/// a later scan asking for another width logs once at `warn` which width applies.
 /// Concurrent first scans share one build; a build the OS refuses (no thread can be spawned) is
 /// returned and retried on the next call.
 pub(crate) fn scanner_pool(scan_threads: usize) -> Result<&'static rayon::ThreadPool, ScanError> {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
-    crate::thread_pool::built_once(&POOL, || build_scanner_pool(scan_threads, SCANNER_STACK_SIZE))
-        .map_err(ScanError::from)
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let pool = crate::thread_pool::built_once(&POOL, || build_scanner_pool(scan_threads, SCANNER_STACK_SIZE))
+        .map_err(ScanError::from)?;
+    crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "scanner", scan_threads, pool);
+    Ok(pool)
 }
 
 fn build_scanner_pool(
