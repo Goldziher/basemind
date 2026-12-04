@@ -610,7 +610,12 @@ fn a_recorded_index_format_decides_whether_the_group_index_is_replaced() {
     let cases = [
         ("older index, current maps", current - 1, Some(true), Some(true)),
         ("current index, current maps", current, Some(false), Some(false)),
-        ("newer index is refused, not replaced", current + 1, Some(false), Some(false)),
+        (
+            "newer index is refused, not replaced",
+            current + 1,
+            Some(false),
+            Some(false),
+        ),
     ];
     for (case, recorded, replaced, store_rebuild) in cases {
         let home = tempfile::tempdir().expect("tempdir");
@@ -620,17 +625,28 @@ fn a_recorded_index_format_decides_whether_the_group_index_is_replaced() {
         plant_workspace(&data, "a", &root, Some(GROUP), None, &[("working", current_map())]);
         write(
             &data.cache_dir().join(GROUPS_DIR).join(GROUP).join("group.json"),
-            serde_json::json!({ "main_root": "/x", "index_format": recorded }).to_string().as_bytes(),
+            serde_json::json!({ "main_root": "/x", "index_format": recorded })
+                .to_string()
+                .as_bytes(),
         );
         write(
-            &data.cache_dir().join(GROUPS_DIR).join(GROUP).join(crate::index::INDEX_DIR).join("00"),
+            &data
+                .cache_dir()
+                .join(GROUPS_DIR)
+                .join(GROUP)
+                .join(crate::index::INDEX_DIR)
+                .join("00"),
             &vec![0; MIB as usize],
         );
 
         let planned = plan(&data, HEADROOM).expect("plan");
 
         assert_eq!(planned.groups[0].index_replaced, replaced, "{case}");
-        let index = planned.stores.iter().find(|store| store.store == "group index").expect("a store");
+        let index = planned
+            .stores
+            .iter()
+            .find(|store| store.store == "group index")
+            .expect("a store");
         assert_eq!(index.rebuild, store_rebuild, "{case}");
         assert_eq!(index.format, current, "{case}");
         assert_eq!(planned.groups[0].bytes_needed > 0, replaced == Some(true), "{case}");
@@ -663,7 +679,14 @@ fn a_blob_format_bump_alone_keeps_a_group_index_of_the_current_format() {
     let planned = plan(&data, HEADROOM).expect("plan");
 
     assert_eq!(planned.groups[0].index_replaced, Some(false));
-    let by_store = |name: &str| planned.stores.iter().find(|store| store.store == name).expect("a store").rebuild;
+    let by_store = |name: &str| {
+        planned
+            .stores
+            .iter()
+            .find(|store| store.store == name)
+            .expect("a store")
+            .rebuild
+    };
     assert_eq!(by_store("blobs and file maps"), Some(true));
     assert_eq!(by_store("group index"), Some(false));
 }
@@ -674,6 +697,9 @@ fn a_marker_without_the_record_or_none_reads_no_format() {
     assert_eq!(crate::store::recorded_index_format(dir.path()), None);
     write(&dir.path().join("group.json"), br#"{"main_root":"/x"}"#);
     assert_eq!(crate::store::recorded_index_format(dir.path()), None);
-    write(&dir.path().join("group.json"), br#"{"main_root":"/x","index_format":7}"#);
+    write(
+        &dir.path().join("group.json"),
+        br#"{"main_root":"/x","index_format":7}"#,
+    );
     assert_eq!(crate::store::recorded_index_format(dir.path()), Some(7));
 }

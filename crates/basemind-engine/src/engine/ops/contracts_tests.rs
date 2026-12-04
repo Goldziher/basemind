@@ -280,3 +280,104 @@ fn a_repository_without_proto_files_has_no_providers() {
     assert!(report.orphan_providers.is_empty());
     assert_eq!(report.orphan_consumers.len(), 2);
 }
+
+const JAVA_CLIENT: &str = "package app;
+
+import io.grpc.ManagedChannel;
+
+class Client {
+    void run(ManagedChannel channel) {
+        var stub = OrdersGrpc.newBlockingStub(channel);
+        stub.place(order);
+    }
+}
+";
+
+const RUST_CLIENT: &str = "use tonic::transport::Channel;
+
+async fn run(channel: Channel) {
+    let mut client = BillingClient::new(channel);
+    client.void(request).await;
+}
+";
+
+#[test]
+fn java_and_rust_generated_stubs_link_their_calls() {
+    let (_dir, ws) = fixture(&[("svc/Client.java", JAVA_CLIENT), ("svc/client.rs", RUST_CLIENT)]);
+    let report = report(&ws, false);
+    let links = report.links.expect("links");
+    let consumers_of = |id: &str| {
+        links
+            .iter()
+            .find(|link| link.id == id)
+            .map(|link| {
+                link.consumers
+                    .iter()
+                    .map(|site| site.path.to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    assert!(consumers_of("grpc::acme.orders.v1.Orders/Place").contains(&"svc/Client.java".to_string()));
+    assert!(consumers_of("grpc::acme.billing.v1.Billing/Void").contains(&"svc/client.rs".to_string()));
+}
+
+const TOPIC_PRODUCER_GO: &str = "package main
+
+func run() {
+	nc.Publish(\"orders.created\", data)
+	nc.Publish(\"audit\", data)
+	nc.Publish(subject, data)
+}
+";
+
+const TOPIC_CONSUMER_GO: &str = "package main
+
+func run() {
+	nc.Subscribe(\"orders.created\", handle)
+	nc.Subscribe(\"ghost\", handle)
+}
+";
+
+#[test]
+fn topics_link_by_name_and_orphans_carry_their_evidence() {
+    let (_dir, ws) = fixture(&[("pub/main.go", TOPIC_PRODUCER_GO), ("sub/main.go", TOPIC_CONSUMER_GO)]);
+    let report = report(&ws, false);
+    let links = report.topic_links.as_deref().expect("topic links");
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].id, "topic::orders.created");
+    assert_eq!(links[0].producers[0].path, RelPath::from("pub/main.go"));
+    assert_eq!(links[0].producers[0].line, 4);
+    assert_eq!(links[0].consumers[0].path, RelPath::from("sub/main.go"));
+    assert_eq!(report.orphan_topic_producers.len(), 1);
+    assert_eq!(report.orphan_topic_producers[0].id, "topic::audit");
+    assert_eq!(report.orphan_topic_consumers.len(), 1);
+    assert_eq!(report.orphan_topic_consumers[0].id, "topic::ghost");
+    assert_eq!(report.counts.dynamic_topics, 1);
+    assert_eq!(report.counts.topic_links, 1);
+}
+
+#[test]
+fn check_leaves_the_topic_links_out_and_a_wildcard_subscription_is_ambiguous() {
+    let wildcard = "package main\n\nfunc run() {\n\tnc.Subscribe(\"orders.*\", handle)\n}\n";
+    let (_dir, ws) = fixture(&[("pub/main.go", TOPIC_PRODUCER_GO), ("wild/main.go", wildcard)]);
+    let checked = report(&ws, true);
+    assert!(checked.topic_links.is_none());
+    assert_eq!(checked.ambiguous_topics.len(), 1);
+    assert_eq!(checked.ambiguous_topics[0].candidates, ["topic::orders.created"]);
+    assert!(
+        checked
+            .orphan_topic_producers
+            .iter()
+            .all(|o| o.id != "topic::orders.created")
+    );
+}
+
+#[test]
+fn a_repository_without_topic_calls_reports_no_topics() {
+    let (_dir, ws) = fixture(&[]);
+    let report = report(&ws, false);
+    assert_eq!(report.counts.topics, 0);
+    assert_eq!(report.counts.dynamic_topics, 0);
+    assert!(report.orphan_topic_producers.is_empty() && report.orphan_topic_consumers.is_empty());
+}

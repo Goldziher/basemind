@@ -95,7 +95,10 @@ fn a_scan_records_the_blob_id_the_checkout_index_holds() {
         .expect("repo")
         .resolve_rev("HEAD:src/a.rs")
         .expect("blob");
-    assert_eq!(store.lookup("src/a.rs").expect("indexed").git_oid.as_deref(), Some(expected.as_str()));
+    assert_eq!(
+        store.lookup("src/a.rs").expect("indexed").git_oid.as_deref(),
+        Some(expected.as_str())
+    );
 }
 
 #[test]
@@ -114,7 +117,11 @@ fn a_restamped_checkout_reads_no_file_and_the_entries_take_the_new_stamp() {
 
     assert_eq!(report.stats.updated, 0, "no file is read again");
     for ((rel, _), stamp) in FILES.iter().zip(stamps) {
-        assert_eq!(store.lookup(rel).expect("indexed").mtime, stamp, "{rel} takes the stamp on disk");
+        assert_eq!(
+            store.lookup(rel).expect("indexed").mtime,
+            stamp,
+            "{rel} takes the stamp on disk"
+        );
     }
 }
 

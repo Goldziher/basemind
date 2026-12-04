@@ -24,8 +24,5 @@ fn an_identity_takes_each_supplied_part_and_derives_the_other() {
     let identity = StoreIdentity::resolve(root, Some(supplied.clone()), None);
     assert_eq!(identity.workspace, supplied);
     assert_eq!(identity.group, GroupId::from_root(root));
-    assert_eq!(
-        StoreIdentity::from_root(root),
-        StoreIdentity::resolve(root, None, None)
-    );
+    assert_eq!(StoreIdentity::from_root(root), StoreIdentity::resolve(root, None, None));
 }

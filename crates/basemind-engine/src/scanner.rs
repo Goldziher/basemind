@@ -835,13 +835,8 @@ fn begin_embed_reporter<'a>(
         return None;
     }
     let owed = crate::embed_progress::docs_owed(store, config, filters);
-    (owed > 0).then(|| {
-        crate::embed_progress::EmbedReporter::begin(
-            store.basemind_dir.clone(),
-            owed,
-            &filters.docs_embedded,
-        )
-    })
+    (owed > 0)
+        .then(|| crate::embed_progress::EmbedReporter::begin(store.basemind_dir.clone(), owed, &filters.docs_embedded))
 }
 
 #[cfg(not(feature = "documents"))]
@@ -882,12 +877,7 @@ fn settle_embed_progress(store: &Store, config: &Config, filters: &Filters, sour
 
 /// A cancelled pass skips [`settle_embed_progress`]: when it had already paid every document, the
 /// record it wrote is removed; while any is owed it stays as written.
-fn settle_cancelled_embed_progress(
-    store: &Store,
-    config: &Config,
-    filters: &Filters,
-    source: &ScanSource<'_>,
-) {
+fn settle_cancelled_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource<'_>) {
     if matches!(source, ScanSource::WorkingTree) && docs_owed(store, config, filters) == 0 {
         crate::embed_progress::clear(&store.basemind_dir);
     }

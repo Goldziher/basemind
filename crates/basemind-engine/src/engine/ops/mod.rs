@@ -58,6 +58,7 @@ mod code_search;
 mod code_symbols;
 mod contracts;
 mod contracts_match;
+mod contracts_topics;
 mod cycles;
 mod deadcode;
 mod deadcode_files;
@@ -78,6 +79,7 @@ mod migration;
 pub mod overview;
 #[cfg(test)]
 mod rev_view_read_tests;
+mod signature_check;
 mod task_context;
 #[cfg(feature = "code-search")]
 mod task_context_pack;

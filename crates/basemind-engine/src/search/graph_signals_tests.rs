@@ -33,7 +33,14 @@ fn the_bonus_grows_with_in_degree_and_stops_at_the_ceiling() {
 #[test]
 fn a_site_is_counted_by_its_grade_and_an_unknown_grade_is_not() {
     let mut found = CallerCounts::default();
-    for grade in ["same_file", "imported", "name_unique", "path_match", "name_only", "other"] {
+    for grade in [
+        "same_file",
+        "imported",
+        "name_unique",
+        "path_match",
+        "name_only",
+        "other",
+    ] {
         found.add(grade);
     }
     assert_eq!(found, counts(2, 2, 1));

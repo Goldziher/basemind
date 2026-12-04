@@ -12,7 +12,15 @@ fn path() -> RelPath {
 
 fn changes(old: Option<&str>, new: Option<&str>, hunks: &[Hunk]) -> Vec<ChangedSymbol> {
     let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
-    symbol_changes(&path(), None, RUST, old.map(str::as_bytes), new.map(str::as_bytes), hunks).expect("outline")
+    symbol_changes(
+        &path(),
+        None,
+        RUST,
+        old.map(str::as_bytes),
+        new.map(str::as_bytes),
+        hunks,
+    )
+    .expect("outline")
 }
 
 fn kinds(found: &[ChangedSymbol]) -> Vec<(&str, SymbolChangeKind)> {
@@ -114,7 +122,15 @@ fn unresolved_languages_are_listed_once_and_sorted() {
 fn renamed(old: &str, new: &str) -> Vec<ChangedSymbol> {
     let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
     let from = RelPath::from("src/old.rs");
-    symbol_changes(&path(), Some(&from), RUST, Some(old.as_bytes()), Some(new.as_bytes()), &[]).expect("outline")
+    symbol_changes(
+        &path(),
+        Some(&from),
+        RUST,
+        Some(old.as_bytes()),
+        Some(new.as_bytes()),
+        &[],
+    )
+    .expect("outline")
 }
 
 #[test]
@@ -140,7 +156,14 @@ fn a_changed_symbol_carries_a_stable_id_and_its_container() {
     let again = changes(Some(source), Some(&head.replace("let _ = 1", "let _ = 2")), &[]);
     let run = before.iter().find(|s| s.name == "run").expect("run changed");
     assert_eq!(run.symbol_id.len(), 32);
-    assert_eq!(run.symbol_id, again.iter().find(|s| s.name == "run").expect("run").symbol_id);
+    assert_eq!(
+        run.symbol_id,
+        again.iter().find(|s| s.name == "run").expect("run").symbol_id
+    );
     assert!(run.container.is_some(), "{run:?}");
-    assert!(changes(Some(source), Some(&format!("{source}fn top2() {{}}\n")), &[])[0].container.is_none());
+    assert!(
+        changes(Some(source), Some(&format!("{source}fn top2() {{}}\n")), &[])[0]
+            .container
+            .is_none()
+    );
 }

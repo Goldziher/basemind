@@ -197,7 +197,9 @@ impl Workspace {
     /// the old scope, are owed again.
     fn memory_index(&self, store: &crate::store::Store) -> Result<crate::index::IndexDb, EngineError> {
         use std::sync::atomic::Ordering;
-        let idx = store.index_handle().ok_or_else(|| index_unavailable(&self.identity.group))?;
+        let idx = store
+            .index_handle()
+            .ok_or_else(|| index_unavailable(&self.identity.group))?;
         if !self.read_only && !self.memory_rescoped.load(Ordering::Acquire) {
             match idx.rescope_notes(&self.scope) {
                 Ok(0) => {}

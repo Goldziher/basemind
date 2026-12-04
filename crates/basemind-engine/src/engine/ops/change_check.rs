@@ -28,15 +28,15 @@ const IMPORTS_NOT_LISTED: &str = "import declarations of the symbol are not in t
 
 /// The direct call sites of a symbol, sorted by what a change would do to each.
 #[derive(Debug, Default)]
-struct Sites {
-    production: Vec<ChangeSite>,
-    tests: Vec<ChangeSite>,
-    other_roots: Vec<ChangeSite>,
-    unverified: Vec<ChangeSite>,
+pub(super) struct Sites {
+    pub(super) production: Vec<ChangeSite>,
+    pub(super) tests: Vec<ChangeSite>,
+    pub(super) other_roots: Vec<ChangeSite>,
+    pub(super) unverified: Vec<ChangeSite>,
 }
 
 impl Sites {
-    fn proven_count(&self) -> usize {
+    pub(super) fn proven_count(&self) -> usize {
         self.production.len() + self.tests.len() + self.other_roots.len()
     }
 }
@@ -51,7 +51,7 @@ fn site(caller: &ImpactCaller) -> ChangeSite {
 }
 
 /// Sort the direct callers: proven ones by the bucket of their file, the rest as unverified.
-fn sort_sites(callers: &[ImpactCaller], roles: &PathRoles) -> Sites {
+pub(super) fn sort_sites(callers: &[ImpactCaller], roles: &PathRoles) -> Sites {
     let mut sites = Sites::default();
     for caller in callers.iter().filter(|caller| caller.depth == 1) {
         let row = site(caller);
@@ -70,13 +70,13 @@ fn sort_sites(callers: &[ImpactCaller], roles: &PathRoles) -> Sites {
 
 /// Why the call-site list stops short of every site, when it does. A cut past the depth read is
 /// no cut: only direct callers matter to a delete or a rename.
-fn cut_short(response: &ImpactResponse) -> Option<&'static str> {
+pub(super) fn cut_short(response: &ImpactResponse) -> Option<&'static str> {
     response.callers_truncated_reason.filter(|reason| *reason != "depth")
 }
 
 /// Whether the answer can be trusted as the whole truth: no cut, no lifecycle notice, no pending
 /// resolve pass.
-fn trustworthy(response: &ImpactResponse) -> bool {
+pub(super) fn trustworthy(response: &ImpactResponse) -> bool {
     cut_short(response).is_none()
         && response.notice.is_none()
         && !response.notes.iter().any(|note| note == PROBES_INCOMPLETE)
@@ -146,7 +146,7 @@ fn is_name(name: &str) -> bool {
 
 impl Workspace {
     /// The direct callers of `symbol`, graded, and its definitions: `code impact` at one hop.
-    fn direct_callers(&self, symbol: &str) -> Result<ImpactResponse, EngineError> {
+    pub(super) fn direct_callers(&self, symbol: &str) -> Result<ImpactResponse, EngineError> {
         self.code_impact(ImpactParams {
             symbol: Some(symbol.to_string()),
             depth: Some(1),
@@ -173,7 +173,12 @@ impl Workspace {
     pub fn code_safe_delete(&self, p: SafeDeleteParams) -> Result<SafeDeleteResponse, EngineError> {
         let started = std::time::Instant::now();
         let response = self.direct_callers(&p.symbol)?;
-        Ok(delete_answer(p.symbol, response, &PathRoles::from_scan(&self.config.scan), elapsed_us(started)))
+        Ok(delete_answer(
+            p.symbol,
+            response,
+            &PathRoles::from_scan(&self.config.scan),
+            elapsed_us(started),
+        ))
     }
 
     /// `basemind code rename-plan`: the edits renaming a symbol needs, from its definitions and

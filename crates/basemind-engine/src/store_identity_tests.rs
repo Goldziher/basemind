@@ -48,7 +48,10 @@ fn two_ids_at_one_path_use_disjoint_cache_directories() {
 #[test]
 fn one_id_at_two_paths_reuses_one_cache_directory_and_records_the_last_root() {
     init_isolated_cache();
-    let (first_repo, second_repo) = (tempfile::tempdir().expect("tempdir"), tempfile::tempdir().expect("tempdir"));
+    let (first_repo, second_repo) = (
+        tempfile::tempdir().expect("tempdir"),
+        tempfile::tempdir().expect("tempdir"),
+    );
     let ids = || identity("shared-id", "shared-group");
 
     let dir = {
@@ -154,9 +157,15 @@ mod lock {
             lock,
         )
         .expect("open");
-        assert_eq!((acquired.load(Ordering::SeqCst), released.load(Ordering::SeqCst)), (1, 0));
+        assert_eq!(
+            (acquired.load(Ordering::SeqCst), released.load(Ordering::SeqCst)),
+            (1, 0)
+        );
         drop(store);
-        assert_eq!((acquired.load(Ordering::SeqCst), released.load(Ordering::SeqCst)), (1, 1));
+        assert_eq!(
+            (acquired.load(Ordering::SeqCst), released.load(Ordering::SeqCst)),
+            (1, 1)
+        );
     }
 
     #[test]

@@ -157,7 +157,10 @@ fn the_store_is_per_repo_group_and_per_model() {
     );
     assert!(!dir.starts_with(crate::store::workspace_cache_dir(root.path())));
     assert_ne!(dir, memory_lance_dir(&GroupId::from_root(root.path()), "fast", 384));
-    assert_ne!(dir, memory_lance_dir(&GroupId::from_root(root.path()), "Balanced/v2", 768));
+    assert_ne!(
+        dir,
+        memory_lance_dir(&GroupId::from_root(root.path()), "Balanced/v2", 768)
+    );
 }
 
 #[test]
@@ -308,7 +311,10 @@ fn a_search_embeds_the_notes_it_finds_without_rows_and_answers_from_the_notes() 
     assert_eq!(hit_keys(&first), ["alpha", "beta"], "{first}");
     assert!(first.get("notice").is_none(), "two notes fit one call: {first}");
     let lance = memory_lance_store(&state).unwrap();
-    assert_eq!(lance.dir(), memory_lance_dir(&GroupId::from_root(root.path()), "fake", DIM));
+    assert_eq!(
+        lance.dir(),
+        memory_lance_dir(&GroupId::from_root(root.path()), "fake", DIM)
+    );
     assert_eq!(rows_of(&state).stamps["alpha"], saved_at);
 
     // A row for a note that does not exist, holding text of its own, and a stale row for `beta`.
@@ -739,7 +745,11 @@ fn a_stamp_is_renamed_into_place_and_leaves_nothing_aside() {
     owe_rows(&GroupId::from_root(root.path()));
     let first = rows_owed(&GroupId::from_root(root.path()), "table");
     owe_rows(&GroupId::from_root(root.path()));
-    assert_ne!(rows_owed(&GroupId::from_root(root.path()), "table"), first, "each save is a new stamp");
+    assert_ne!(
+        rows_owed(&GroupId::from_root(root.path()), "table"),
+        first,
+        "each save is a new stamp"
+    );
     let mut names: Vec<String> = std::fs::read_dir(crate::store_layout::repo_group_dir(root.path()))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

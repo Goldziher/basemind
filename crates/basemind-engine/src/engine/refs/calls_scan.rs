@@ -212,7 +212,8 @@ pub(crate) fn budget_call_page(page: CallScanPage, name: &str, max_tokens: Optio
             budgeted: false,
         }
     } else {
-        let budget = crate::engine::budget::apply_budget_by_path(hits, max_tokens, &crate::engine::tokens::BytesPerFour);
+        let budget =
+            crate::engine::budget::apply_budget_by_path(hits, max_tokens, &crate::engine::tokens::BytesPerFour);
         if budget.budgeted {
             let kept = budget.items.len();
             BudgetedCallPage {

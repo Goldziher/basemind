@@ -29,12 +29,7 @@ pub(crate) fn built_once<E>(
 /// Log once at `warn` when a caller asked for `requested` workers of the process-wide `pool` named
 /// `name` but the pool built for an earlier caller has another width. `0` asks for the automatic
 /// size and never mismatches. `warned` is the call site's own flag, so each pool warns once.
-pub(crate) fn warn_once_on_width_mismatch(
-    warned: &AtomicBool,
-    name: &str,
-    requested: usize,
-    pool: &rayon::ThreadPool,
-) {
+pub(crate) fn warn_once_on_width_mismatch(warned: &AtomicBool, name: &str, requested: usize, pool: &rayon::ThreadPool) {
     let applied = pool.current_num_threads();
     if requested == 0 || requested == applied || warned.swap(true, Ordering::Relaxed) {
         return;

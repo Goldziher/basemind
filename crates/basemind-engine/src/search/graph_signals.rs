@@ -60,8 +60,8 @@ pub const KEYWORD_SOUP_MIN_TERMS: usize = 8;
 
 /// Words a sentence has and a bag of keywords has not.
 const FUNCTION_WORDS: &[&str] = &[
-    "a", "an", "the", "is", "are", "of", "to", "in", "for", "how", "what", "where", "which", "does", "do", "that", "and",
-    "or", "with", "when", "why", "from", "by",
+    "a", "an", "the", "is", "are", "of", "to", "in", "for", "how", "what", "where", "which", "does", "do", "that",
+    "and", "or", "with", "when", "why", "from", "by",
 ];
 
 /// The advice attached to a query that is a bag of keywords: it has at least

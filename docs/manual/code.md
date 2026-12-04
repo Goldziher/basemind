@@ -201,6 +201,15 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   and every proven call site, by path and line. Name-only sites are `unverified` and left out of the
   edits, `collisions` lists definitions of the new name in a file the rename touches, and `complete`
   is true only when nothing is unverified, cut short or pending. The plan is never applied.
+- `basemind code signature-check <symbol> <new-signature>` compares the indexed signature of every
+  definition with the one you intend (whitespace aside) and, when it differs, lists the proven direct
+  call sites it would break (`callers`, `test_callers`, `other_root_callers`). Name-only sites are
+  `unverified` and never breakage. The `verdict` is `breaking` when a proven site exists, `no_callers`
+  when the signature differs and nothing calls it, `unchanged` when every definition already has that
+  signature, and `unverified` whenever it cannot be trusted: name-only sites, a cut call-site list, a
+  definition without an indexed signature, or an index that is stale, building or empty. The
+  comparison is textual, so a differing signature breaks every proven caller; implementors of an
+  interface method are not listed. Nothing is written.
 - `basemind code context "<task>"` returns the working set for a task in one call, packed under a
   token budget (`--token-budget`, default 6000). A hybrid search picks up to 10 seeds
   (`--path` narrows it to a path prefix); the top three seeds are expanded one hop to the
@@ -279,17 +288,29 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   list (default 100, at most 10000); `tested_files`, `untested_files` and `untested_symbols` cover all.
 - `basemind code contracts` links the gRPC services of the indexed `.proto` files to the generated-stub
   clients that call them, by canonical contract id: `grpc::pkg.Svc/Method` (`grpc::Svc/Method` for a
-  file with no `package`). A client is a Go `New<Svc>Client`, a Python `<Svc>Stub` or a TypeScript or
-  JavaScript `new <Svc>Client` in a file that then calls the method by its name (a JavaScript stub's
-  lower-cased first letter included); generated code (`*.pb.go`, `*_pb2_grpc.py`, `*_pb.ts`, ...) is
-  not a client. The call and the stub are paired by file, not by receiver, since the index holds no
-  receiver types: a method of another receiver with the same name in such a file is linked too. Java
-  and Rust stubs and message topics are not read, and neither are contracts across `extra_roots` or
-  other workspaces. The report lists the links with the evidence path and line of both sides,
-  `rpc`s no call reaches (with the files that build a stub of their service), stub clients whose
-  service no indexed `.proto` file declares (only in a file importing a `grpc` module), and calls
-  that match the methods of more than one contract, listed with every candidate and never resolved
-  to one. `--check` leaves the links out and exits 1 when anything else is listed; `--path` scopes the
+  file with no `package`). A client is a Go `New<Svc>Client`, a Python `<Svc>Stub`, a TypeScript or
+  JavaScript `new <Svc>Client`, a Java `<Svc>Grpc.new*Stub(..)` or a Rust `<Svc>Client::new(..)` in a
+  file that then calls the method by its name (a lower-cased first letter, as a JavaScript or Java
+  stub spells it, and snake case, as a Rust stub does, included); generated code (`*.pb.go`,
+  `*_pb2_grpc.py`, `*_pb.ts`, `*Grpc.java`, ...) is not a client. The call and the stub are paired by
+  file, not by receiver, since the index holds no receiver types: a method of another receiver with
+  the same name in such a file is linked too. The report lists the links with the evidence path and
+  line of both sides, `rpc`s no call reaches (with the files that build a stub of their service), stub
+  clients whose service no indexed `.proto` file declares (only in a file importing a `grpc` or
+  `tonic` module), and calls that match the methods of more than one contract, listed with every
+  candidate and never resolved to one.
+  Message topics are linked the same way under the id `topic::<name>`: a producer is a string literal
+  handed to `send`, `publish`, `Publish` or `produce` of a Kafka-style or NATS-style client (or the
+  first argument of `ProducerRecord`), a consumer one handed to `subscribe`, `Subscribe`,
+  `QueueSubscribe`, `KafkaConsumer(..)` or `@KafkaListener(topics = ..)` (only the first topic of a
+  listener list is read). `topic_links` lists the topics with both sides and their evidence,
+  `orphan_topic_producers` the topics produced to and never consumed, `orphan_topic_consumers` the
+  topics consumed and never produced, and `ambiguous_topics` the wildcard subscriptions (`orders.*`,
+  `orders.>`), each with the produced topics it matches and never linked to one. A name that is not a
+  plain literal (a variable, a format string) is skipped and counted in `counts.dynamic_topics`.
+  Only files that import a Kafka, NATS, AMQP or pub/sub module or call one of those methods are read.
+  Contracts across `extra_roots` or other workspaces are not matched. `--check` leaves the links out
+  and exits 1 when any orphan or ambiguous match, gRPC or topic, is listed; `--path` scopes the
   findings to a file or directory and `--limit` caps each list (default 100).
 - `basemind code migration check [name]` counts the remaining uses of the old forms each rule of
   `.basemind/migrations/<name>.toml` names (a `call`, `import`, `identifier` or `text` pattern),

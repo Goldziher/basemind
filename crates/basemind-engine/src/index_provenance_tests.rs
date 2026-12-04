@@ -74,7 +74,10 @@ fn the_history_keeps_the_newest_steps_up_to_the_bound() {
         provenance = scan_once(Some(&provenance), &format!("r{n}"), n);
     }
     assert_eq!(provenance.history.len(), HISTORY_MAX);
-    assert_eq!(provenance.history.last().map(|step| step.at), Some(HISTORY_MAX as u64 + 7));
+    assert_eq!(
+        provenance.history.last().map(|step| step.at),
+        Some(HISTORY_MAX as u64 + 7)
+    );
     assert_eq!(provenance.history.first().map(|step| step.at), Some(8));
 }
 
@@ -104,7 +107,11 @@ fn a_full_scan_records_the_provenance_and_it_survives_a_reopen() {
         Retrieval::none(),
     )
     .expect("scan");
-    let recorded = store.index.provenance.clone().expect("a finished scan records provenance");
+    let recorded = store
+        .index
+        .provenance
+        .clone()
+        .expect("a finished scan records provenance");
     assert_eq!(recorded.origin, OriginKind::Scanned);
     assert_eq!(recorded.builder, Builder::current(&config()));
     assert_eq!(recorded.history.len(), 1);

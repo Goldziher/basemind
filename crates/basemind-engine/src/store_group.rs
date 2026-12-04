@@ -10,9 +10,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::{Index, LockHolder, StoreError, acquire_lock_as};
+use crate::data_root::DataRoot;
 use crate::index::group::{GroupDb, GroupLock};
 use crate::index::{IndexDb, IndexError};
-use crate::data_root::DataRoot;
 use crate::store_layout::group_db_dir_in;
 use crate::workspace_id::StoreIdentity;
 

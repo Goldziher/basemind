@@ -151,7 +151,9 @@ mod tests {
 
     #[test]
     fn no_reranker_reports_the_stage_as_skipped() {
-        let error = NoReranker.rerank("query", &["a", "b"], 2, &RerankControl::none()).unwrap_err();
+        let error = NoReranker
+            .rerank("query", &["a", "b"], 2, &RerankControl::none())
+            .unwrap_err();
         assert!(error.to_string().contains("skipped"), "{error}");
     }
 

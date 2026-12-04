@@ -120,7 +120,11 @@ fn an_engine_reranker_applies_to_a_workspace_opened_under_it() {
 fn an_engine_token_estimate_applies_to_a_workspace_opened_under_it() {
     let (engine, _home) = engine_with_seams();
     let (workspace, _hits, _texts, _dir) = two_hits();
-    assert_eq!(workspace.token_estimate().estimate_bytes(100), 25, "bytes / 4 until equipped");
+    assert_eq!(
+        workspace.token_estimate().estimate_bytes(100),
+        25,
+        "bytes / 4 until equipped"
+    );
     engine.equip(&workspace);
     assert_eq!(workspace.token_estimate().estimate_bytes(100), 100);
 }

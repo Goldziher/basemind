@@ -34,6 +34,7 @@ fn file(path: &str, language: &str, grpc_import: bool, calls: &[(&str, u32)]) ->
         language: language.to_string(),
         grpc_import,
         calls: calls.iter().map(|(callee, line)| call(callee, *line)).collect(),
+        text_stubs: Vec::new(),
     }
 }
 
@@ -229,4 +230,25 @@ fn a_proto_with_no_package_has_an_unqualified_id() {
         &[("NewBillingClient", 1), ("Create", 2)],
     )];
     assert_eq!(link(&providers, &files).links[0].id, "grpc::Billing/Create");
+}
+
+#[test]
+fn a_rpc_is_called_by_its_name_its_lower_camel_name_or_its_snake_case_name() {
+    for callee in ["CreateInvoice", "createInvoice", "create_invoice"] {
+        assert!(calls_method("CreateInvoice", callee), "{callee}");
+    }
+    for callee in ["createinvoice", "create_Invoice", "VoidInvoice", "create_invoices"] {
+        assert!(!calls_method("CreateInvoice", callee), "{callee}");
+    }
+}
+
+#[test]
+fn java_and_rust_stubs_read_from_the_text_link_their_calls() {
+    let mut java = file("svc/Client.java", "java", true, &[("create", 12)]);
+    java.text_stubs = vec![("Billing".to_string(), 8)];
+    let mut rust = file("svc/client.rs", "rust", true, &[("watch", 20)]);
+    rust.text_stubs = vec![("Billing".to_string(), 15)];
+    let linked = link(&billing(), &[java, rust]);
+    assert_eq!(linked.links.len(), 2);
+    assert!(linked.orphan_consumers.is_empty());
 }

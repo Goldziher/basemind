@@ -1,4 +1,4 @@
-//! Request and answer of `basemind code contracts` (#685). CLI-only (ADR-0047 decision 1): these
+//! Request and answer of `basemind code contracts` (#685): gRPC and message-topic contracts. CLI-only (ADR-0047 decision 1): these
 //! types never reach `tools/list`, so their docs are for the reader of the code, not an agent's
 //! schema.
 
@@ -16,12 +16,13 @@ pub const LIMIT_DEFAULT: u32 = 100;
 pub const LIMIT_MAX: u32 = 10_000;
 
 /// `basemind code contracts`: the gRPC services a repository provides and the generated-stub clients
-/// that consume them, linked by canonical contract id (`grpc::pkg.Svc/Method`).
+/// that consume them, linked by canonical contract id (`grpc::pkg.Svc/Method`), and the message
+/// topics its code produces to and consumes from (`topic::<name>`).
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContractsParams {
     /// List only the findings: providers with no consumer, consumers with no provider and ambiguous
-    /// matches. The matched links are left out.
+    /// matches, for gRPC and for topics. The matched links are left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<bool>,
     /// Only contracts with a provider or a consumer in a file at this path or under this directory.
@@ -87,6 +88,35 @@ pub struct AmbiguousConsumer {
     pub candidates: Vec<ContractCandidate>,
 }
 
+/// A message topic with at least one producer and one consumer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TopicLink {
+    /// Canonical id: `topic::<name>`.
+    pub id: String,
+    /// The calls that produce to it.
+    pub producers: Vec<ContractSite>,
+    /// The calls that consume from it.
+    pub consumers: Vec<ContractSite>,
+}
+
+/// A topic only one side names: produced and never consumed, or consumed and never produced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrphanTopic {
+    pub id: String,
+    /// The calls that name it.
+    pub evidence: Vec<ContractSite>,
+}
+
+/// A wildcard subscription, which matches more than one topic and is never linked to one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AmbiguousTopic {
+    pub consumer: ContractSite,
+    /// The subscription pattern as written (`orders.*`).
+    pub pattern: String,
+    /// Ids of the produced topics the pattern matches.
+    pub candidates: Vec<String>,
+}
+
 /// What `code contracts` counted, before `limit`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct ContractCounts {
@@ -97,6 +127,16 @@ pub struct ContractCounts {
     pub orphan_providers: usize,
     pub orphan_consumers: usize,
     pub ambiguous: usize,
+    /// Distinct literal message topics named by a producer or a consumer.
+    pub topics: usize,
+    /// Topics with a producer and a consumer.
+    pub topic_links: usize,
+    pub orphan_topic_producers: usize,
+    pub orphan_topic_consumers: usize,
+    /// Wildcard subscriptions.
+    pub ambiguous_topics: usize,
+    /// Producing or consuming calls whose topic name is not a plain literal: skipped, not guessed.
+    pub dynamic_topics: usize,
 }
 
 /// The answer of `basemind code contracts`.
@@ -109,6 +149,18 @@ pub struct ContractsResponse {
     pub orphan_providers: Vec<OrphanProvider>,
     pub orphan_consumers: Vec<OrphanConsumer>,
     pub ambiguous: Vec<AmbiguousConsumer>,
+    /// Matched message topics; absent under `check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic_links: Option<Vec<TopicLink>>,
+    /// Topics produced to and never consumed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub orphan_topic_producers: Vec<OrphanTopic>,
+    /// Topics consumed from and never produced to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub orphan_topic_consumers: Vec<OrphanTopic>,
+    /// Wildcard subscriptions, each with the produced topics it matches.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_topics: Vec<AmbiguousTopic>,
     /// Findings per kind that `limit` left out.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted: BTreeMap<&'static str, usize>,

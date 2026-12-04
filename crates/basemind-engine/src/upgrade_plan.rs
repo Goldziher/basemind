@@ -415,7 +415,8 @@ fn store_plans(groups: &[GroupPlan]) -> Vec<StorePlan> {
         store: "git cache",
         format: u32::from(crate::version::GIT_CACHE_FORMAT),
         rebuild: Some(false),
-        reason: "a payload of another format is a cache miss, recomputed on use; nothing is rebuilt up front".to_string(),
+        reason: "a payload of another format is a cache miss, recomputed on use; nothing is rebuilt up front"
+            .to_string(),
     };
     let git_history = StorePlan {
         store: "git history",
@@ -622,7 +623,11 @@ fn render_stores(stores: &[StorePlan], out: &mut impl Write) -> std::io::Result<
             Some(false) => "kept",
             None => "unknown",
         };
-        writeln!(out, "  {} (format {}): {verdict}, {}", store.store, store.format, store.reason)?;
+        writeln!(
+            out,
+            "  {} (format {}): {verdict}, {}",
+            store.store, store.format, store.reason
+        )?;
     }
     Ok(())
 }

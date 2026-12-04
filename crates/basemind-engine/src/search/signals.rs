@@ -135,7 +135,11 @@ pub fn definition_bias(kind: &str) -> f32 {
 
 /// Minus [`TEST_PENALTY`] for a path carrying the `test` role, else zero.
 pub fn test_demotion(path: &str, roles: &PathRoles) -> f32 {
-    if roles.has(path, Role::Test) { -TEST_PENALTY } else { 0.0 }
+    if roles.has(path, Role::Test) {
+        -TEST_PENALTY
+    } else {
+        0.0
+    }
 }
 
 /// Minus [`GENERATED_PENALTY`] for a generated path, else zero.

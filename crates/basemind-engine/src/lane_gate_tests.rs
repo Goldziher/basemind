@@ -28,14 +28,20 @@ fn an_abandoned_claim_frees_its_slot_until_the_overflow_pool_is_full() {
     let second = lane.try_claim().expect("the abandoned claim no longer holds the lane");
     second.abandon();
 
-    assert!(lane.try_claim().is_none(), "the overflow pool is full, so the second claim kept its slot");
+    assert!(
+        lane.try_claim().is_none(),
+        "the overflow pool is full, so the second claim kept its slot"
+    );
     drop(first);
     assert!(
         lane.try_claim().is_none(),
         "a freed overflow slot does not release a slot already kept"
     );
     drop(second);
-    assert!(lane.try_claim().is_some(), "the lane is free once the kept slot is dropped");
+    assert!(
+        lane.try_claim().is_some(),
+        "the lane is free once the kept slot is dropped"
+    );
 }
 
 #[test]
@@ -51,5 +57,9 @@ fn the_release_hook_fires_when_an_abandoned_claim_gives_up_its_slot() {
     assert_eq!(released.load(Ordering::SeqCst), 1, "the lane slot was freed");
 
     drop(claim);
-    assert_eq!(released.load(Ordering::SeqCst), 1, "an overflow slot is not a lane slot");
+    assert_eq!(
+        released.load(Ordering::SeqCst),
+        1,
+        "an overflow slot is not a lane slot"
+    );
 }

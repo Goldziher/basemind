@@ -24,13 +24,13 @@ pub(crate) use file_map_log::LOG_FILE as FILE_MAP_LOG;
 pub(crate) use file_map_log::ViewStamp;
 #[path = "store_group.rs"]
 mod group;
-pub(crate) use group::recorded_index_format;
 use file_map::migrate_legacy_index_into_views;
 #[cfg(test)]
 pub(crate) use file_map::read_index_calls;
 pub(crate) use file_map::{
     ViewOnOpen, check_schema, read_index, sets_aside, view_on_open, wipe_view, written_by_newer,
 };
+pub(crate) use group::recorded_index_format;
 
 /// Cache layout: where the global cache root is, how a worktree root maps to a workspace cache
 /// dir, and the `workspace.json` marker recording that mapping. Lives in its own module (like
@@ -44,10 +44,9 @@ pub use crate::store_layout::{
     BLOBS_DIR, CACHE_DIR, DATA_HOME_ENV, INDEX_FILE, LOCK_FILE, LOCK_META_FILE, MEMORY_STORE_DIR, PartialScan,
     REPOS_DIR, STATUS_SIDECAR_FILE, STATUS_SIDECAR_SCHEMA_VER, ScanHealth, StatusSidecar, VIEW_STAGED, VIEW_WORKING,
     VIEWS_DIR, WORKSPACE_MARKER_FILE, WORKSPACES_DIR, WorkspaceMarker, count_fm_blobs, ensure_workspace_marker,
-    ensure_workspace_marker_for,
-    global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker, repo_group_dir, repo_group_key,
-    status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir, workspace_key,
-    write_status_sidecar,
+    ensure_workspace_marker_for, global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker,
+    repo_group_dir, repo_group_key, status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir,
+    workspace_key, write_status_sidecar,
 };
 pub use crate::store_lock_backend::SharedLock;
 pub use crate::workspace_id::StoreIdentity;
@@ -552,15 +551,16 @@ impl Store {
     /// Reads the group index only through a handle this process already holds (ADR-0036 rule 3);
     /// otherwise, or when the index is held or unreadable, serves from blobs.
     pub fn open_read_only(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), StoreIdentity::from_root(root))
+        Self::open_read_only_inner(
+            root,
+            view,
+            Some(group::ReadAccess::HeldHandle),
+            StoreIdentity::from_root(root),
+        )
     }
 
     /// [`Store::open_read_only`] under a host-supplied `identity` ([`Store::open_with_identity`]).
-    pub fn open_read_only_with_identity(
-        root: &Path,
-        view: &str,
-        identity: StoreIdentity,
-    ) -> Result<Self, StoreError> {
+    pub fn open_read_only_with_identity(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
         Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity)
     }
 
@@ -569,7 +569,12 @@ impl Store {
     /// for reading only, until the store is dropped. A held lock serves from blobs. Never use it for
     /// a long-lived reader: every writer of the group waits on the lock while the store lives.
     pub fn open_for_query(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::BriefLock), StoreIdentity::from_root(root))
+        Self::open_read_only_inner(
+            root,
+            view,
+            Some(group::ReadAccess::BriefLock),
+            StoreIdentity::from_root(root),
+        )
     }
 
     /// Open read-only WITHOUT ever touching the Fjall index (`index_db` is always `None`, so reads

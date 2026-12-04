@@ -8,8 +8,8 @@ use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, ErrorData};
 
 use super::async_gate::{Freed, timeout, wait_for, wake_on_release};
 use crate::config::daemon::AdmissionLimits;
-use crate::lane_gate::Lane as Slots;
 use crate::engine::types::index::{AdmissionStatus, LaneStatus};
+use crate::lane_gate::Lane as Slots;
 
 const DEFAULT_RETRY_AFTER_MS: u64 = 500;
 /// How long a cancel-aware heavy read may run before it is stopped and its lane permit given up.
@@ -27,6 +27,7 @@ const MEDIUM_CALLS: &[&str] = &[
     "code_deadcode",
     "code_safe_delete",
     "code_rename_plan",
+    "code_signature_check",
     "code_tests",
     "code_untested",
     "code_contracts",

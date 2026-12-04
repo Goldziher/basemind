@@ -151,7 +151,8 @@ mod tests {
             .map(|i| row(&format!("src/some/deeply/nested/module_{i}/file.rs"), 3, 1))
             .collect();
         let budget = 100;
-        let kept = crate::engine::budget::apply_budget_by_path(rows, Some(budget), &crate::engine::tokens::BytesPerFour);
+        let kept =
+            crate::engine::budget::apply_budget_by_path(rows, Some(budget), &crate::engine::tokens::BytesPerFour);
         assert!(kept.budgeted);
         assert!(kept.items.len() > 1, "more than the one row a page always keeps");
         let written = serde_json::to_string(&Page { hits: kept.items }).unwrap();

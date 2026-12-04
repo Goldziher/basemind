@@ -77,16 +77,18 @@ pub mod hashing;
 pub mod index;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod index_archive;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod index_provenance;
 /// Code-intelligence tier: scope/import-resolved navigation. Gated per-language on the
 /// engine that backs it (`code-intel-js` = oxc). See `src/extract/locals.rs` for the
 /// grammar-native intra-file layer that needs no feature flag.
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod intel;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod lance;
 #[cfg(feature = "intelligence")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lane_gate;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod lance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
@@ -123,8 +125,6 @@ pub mod scan_evidence_hosts;
 pub mod scan_phase_peaks;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scan_retrieval;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod index_provenance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

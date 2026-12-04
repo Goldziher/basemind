@@ -9,7 +9,9 @@ use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
 use crate::engine::timing::elapsed_us;
-use crate::engine::types::code::{CodeOutlineParams, OutlineMetrics, OutlineResponse, OutlineSymbol, SymbolSpan, kind_to_str};
+use crate::engine::types::code::{
+    CodeOutlineParams, OutlineMetrics, OutlineResponse, OutlineSymbol, SymbolSpan, kind_to_str,
+};
 use crate::engine::workspace::Workspace;
 
 /// Symbols returned by one `code_outline` page when the caller passes no `limit`.
@@ -105,7 +107,10 @@ impl Workspace {
                     qualified_name: symbol.scope.qualified_name.clone(),
                     span: symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope)),
                     is_test: symbol.scope.is_test,
-                    metrics: with_metrics.then_some(symbol.scope.metrics).flatten().map(OutlineMetrics::from),
+                    metrics: with_metrics
+                        .then_some(symbol.scope.metrics)
+                        .flatten()
+                        .map(OutlineMetrics::from),
                 }
             })
             .collect();

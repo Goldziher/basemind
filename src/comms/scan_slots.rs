@@ -17,10 +17,7 @@ pub(crate) static RESCAN_SLOTS: LazyLock<AsyncGate> =
 
 /// Run `f` on a blocking thread once one of `slots` is free. The permit moves into the closure, so
 /// it is held until the work itself ends, even when the caller stops waiting for it.
-pub(crate) async fn on_blocking_slot<T, F>(
-    slots: &'static AsyncGate,
-    f: F,
-) -> Result<T, tokio::task::JoinError>
+pub(crate) async fn on_blocking_slot<T, F>(slots: &'static AsyncGate, f: F) -> Result<T, tokio::task::JoinError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,

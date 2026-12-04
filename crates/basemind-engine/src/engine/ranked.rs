@@ -146,7 +146,15 @@ mod tests {
     }
 
     fn page(hits: Vec<u32>, offset: u32, limit: u32, max_tokens: Option<u32>) -> RankedPage<u32> {
-        page_ranked(hits, offset, limit, max_tokens, GENERATION, false, &crate::engine::tokens::BytesPerFour)
+        page_ranked(
+            hits,
+            offset,
+            limit,
+            max_tokens,
+            GENERATION,
+            false,
+            &crate::engine::tokens::BytesPerFour,
+        )
     }
 
     #[test]
@@ -258,7 +266,15 @@ mod tests {
     #[test]
     fn a_budget_cut_is_flagged_and_resumable() {
         let hits: Vec<String> = (0..10).map(|rank| format!("hit {rank} {}", "x".repeat(64))).collect();
-        let cut = page_ranked(hits, 0, 10, Some(1), GENERATION, false, &crate::engine::tokens::BytesPerFour);
+        let cut = page_ranked(
+            hits,
+            0,
+            10,
+            Some(1),
+            GENERATION,
+            false,
+            &crate::engine::tokens::BytesPerFour,
+        );
         assert_eq!(cut.hits.len(), 1);
         assert!(cut.budgeted);
         assert!(cut.next_cursor.is_some());

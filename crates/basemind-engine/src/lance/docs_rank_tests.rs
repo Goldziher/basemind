@@ -259,7 +259,12 @@ fn a_host_reranker_reorders_the_docs_hits() {
         candidates: 3,
     };
 
-    rerank("query", &settings, &mut ranking, &crate::embeddings::RerankControl::none());
+    rerank(
+        "query",
+        &settings,
+        &mut ranking,
+        &crate::embeddings::RerankControl::none(),
+    );
 
     let order: Vec<u32> = ranking.hits.iter().map(|h| h.ord).collect();
     assert_eq!(order, vec![2, 1, 0]);
@@ -275,7 +280,12 @@ fn no_reranker_keeps_the_fused_docs_order_and_reports_the_skip() {
         candidates: 3,
     };
 
-    rerank("query", &settings, &mut ranking, &crate::embeddings::RerankControl::none());
+    rerank(
+        "query",
+        &settings,
+        &mut ranking,
+        &crate::embeddings::RerankControl::none(),
+    );
 
     let order: Vec<u32> = ranking.hits.iter().map(|h| h.ord).collect();
     assert_eq!(order, vec![0, 1, 2]);

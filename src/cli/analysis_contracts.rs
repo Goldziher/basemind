@@ -1,5 +1,5 @@
-//! `basemind code contracts` (#685): gRPC providers linked to their consumers by contract id, and
-//! with `--check` the orphans. Engine op: `Workspace::code_contracts`, answered by the daemon by name
+//! `basemind code contracts` (#685): gRPC providers and message topics linked to their consumers by
+//! contract id, and with `--check` the orphans. Engine op: `Workspace::code_contracts`, answered by the daemon by name
 //! as `code_contracts`.
 
 use clap::Args;
@@ -43,19 +43,25 @@ pub(super) async fn call(tools: &CliContext, args: ContractsArgs) -> Result<Call
         .await
 }
 
-/// `--check`: exit 1 when the report counts an orphan or an ambiguous match.
+/// `--check`: exit 1 when the report counts an orphan or an ambiguous match, for gRPC or topics.
 pub(super) fn fail_on_finding(result: &CallToolResult) -> anyhow::Result<()> {
     let report = super::super::render::result_to_value(result)?;
     let count = |kind: &str| report["counts"][kind].as_u64().unwrap_or(0);
     let (providers, consumers, ambiguous) = (count("orphan_providers"), count("orphan_consumers"), count("ambiguous"));
-    if providers + consumers + ambiguous == 0 {
+    let (producers, readers, wildcards) = (
+        count("orphan_topic_producers"),
+        count("orphan_topic_consumers"),
+        count("ambiguous_topics"),
+    );
+    if providers + consumers + ambiguous + producers + readers + wildcards == 0 {
         return Ok(());
     }
     Err(CliExit::with_code(
         ERROR,
         format!(
             "contracts: {providers} provider(s) with no consumer, {consumers} consumer(s) with no provider, \
-             {ambiguous} ambiguous call(s)"
+             {ambiguous} ambiguous call(s), {producers} topic(s) with no consumer, {readers} topic(s) with no \
+             producer, {wildcards} wildcard subscription(s)"
         ),
     ))
 }

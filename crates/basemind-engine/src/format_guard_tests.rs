@@ -34,7 +34,11 @@ impl Row {
 fn parse_row(line: &str) -> Row {
     let fields: Vec<&str> = line.split_whitespace().collect();
     assert_eq!(fields.len(), 7, "a manifest row has 7 fields: {line:?}");
-    let number = |field: &str| field.parse::<u32>().unwrap_or_else(|_| panic!("{field:?} is not a number"));
+    let number = |field: &str| {
+        field
+            .parse::<u32>()
+            .unwrap_or_else(|_| panic!("{field:?} is not a number"))
+    };
     Row {
         queries_digest: fields[0].to_string(),
         pack_version: fields[1].to_string(),
@@ -153,7 +157,13 @@ fn a_changed_pack_without_a_bump_is_a_violation() {
 
 #[test]
 fn changed_queries_with_a_bump_are_accepted() {
-    for bumped in [[2, 2, 3, 4, 5], [1, 3, 3, 4, 5], [1, 2, 4, 4, 5], [1, 2, 3, 5, 5], [1, 2, 3, 4, 6]] {
+    for bumped in [
+        [2, 2, 3, 4, 5],
+        [1, 3, 3, 4, 5],
+        [1, 2, 4, 4, 5],
+        [1, 2, 3, 5, 5],
+        [1, 2, 3, 4, 6],
+    ] {
         let rows = [row("a", "1.0.0", [1, 2, 3, 4, 5]), row("b", "1.0.0", bumped)];
         assert_eq!(violation(&rows), None, "{bumped:?}");
     }
