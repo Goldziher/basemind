@@ -130,3 +130,20 @@ symbol or query text.
 A build with the `otel` feature can export these spans as OpenTelemetry data; the observability page
 of this manual covers the variables, the metrics and the file exporter. The export sees the spans at
 `debug` whatever `RUST_LOG` says, and carries no field beyond the ones in the table above.
+
+## Engine events
+
+A library host that wants state changes as values rather than spans implements
+`events::EngineEvents` (`fn on_event(&self, event: &EngineEvent)`) and installs it with
+`events::set_events`; `events::clear_events` removes it. With no sink installed the engine builds no
+event and pays one atomic load. The sink is process-wide, is called on the thread that produced the
+event, and must be quick and must not block or panic. Nothing is exported: the events are handed to
+the host's own code, and no event carries a path, a symbol or query text.
+
+`EngineEvent` is `#[non_exhaustive]`, so a `match` needs a wildcard arm.
+
+| Event | Fields | When |
+|---|---|---|
+| `ScanPhase` | `workspace`, `phase`, `state` (`Started`, `Finished`) | a scan pass enters a phase, and leaves it (the next phase starts, or the pass ends, including by error or cancel); `workspace` is the key of the `workspace` span field and `phase` is a `scan_phase` span's `phase` |
+| `CallQueued` | `heavy`, `waited`, `admitted` | heavy work waited for a memory-footprint admission slot; `admitted` is false when the wait ran out and it was let through anyway |
+| `Gc` | `reclaimed_bytes`, `removed` | a cache sweep finished; `removed` counts orphaned blob files |

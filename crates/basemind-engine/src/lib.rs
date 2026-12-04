@@ -56,6 +56,7 @@ pub mod embed_progress;
 pub mod embeddings;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod engine;
+pub mod events;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod extract;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
