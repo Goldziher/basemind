@@ -514,7 +514,7 @@ fn git_churn_and_by_path_print_byte_for_byte() {
         ),
         (
             &["churn", "--sort", "size"],
-            r#"Error: `git_churn`: `sort` must be `commits` or `lines`, not `size`"#,
+            r#"Error: `basemind git churn`: `--sort` must be `commits` or `lines`, not `size`"#,
         ),
         (
             &["by-path", "^src/"],

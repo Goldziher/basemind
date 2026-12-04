@@ -124,8 +124,10 @@ fn work_tree_verbs_on_a_bare_root_answer_unavailable_and_read_nothing_outside() 
             text.contains("unavailable for a bare repository"),
             "basemind git {args:?}: {text}"
         );
+        // The startup log may name the clone's origin (the workspace scope key); the error must not.
+        let error: String = text.lines().filter(|line| line.contains("Error")).collect();
         assert!(
-            !text.contains(scratch.join("normal").to_str().unwrap()),
+            !error.contains(scratch.join("normal").to_str().unwrap()),
             "the answer names a path outside the repository: {text}"
         );
     }
