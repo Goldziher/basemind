@@ -50,11 +50,10 @@ that names it:
 - an embedding or a rerank names the model file and its repository, and the document or code-search
   tier reports itself unavailable while the rest of the index works.
 
-To prepare a machine for offline use, use the same cache locations and exercise every feature you
-intend to use offline while online: one run does not fill every cache (`basemind lang install` fetches
-grammars only, and each embedding, reranker and tokenizer preset downloads on its own first use). Or
-copy the caches (`~/.cache/basemind/versions/`, the grammar cache that `basemind lang list` prints,
-and the Hugging Face cache) from a machine that has them.
+To prepare a machine for offline use, run `basemind lang install` for the grammars and
+`basemind models prefetch` for the models (see below), or copy the caches
+(`~/.cache/basemind/versions/`, the grammar cache that `basemind lang list` prints, and the model
+and tokenizer caches) from a machine that has them.
 
 ### Prefetch the models
 
