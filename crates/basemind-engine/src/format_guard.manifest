@@ -1,0 +1,11 @@
+# The inputs of the persisted formats and the versions that were current when each changed.
+#
+# One row per change of the extractor queries (`queries/*.scm`) or of the pinned language pack, the
+# newest last, appended by the change that alters either. A row that follows one with other queries
+# or another pack must also carry another `extract_epoch`, `blob`, `index`, `git_cache` or
+# `git_history` value, none lower than before: a changed query or grammar changes what an extractor
+# emits, and only a bump makes the scan extract the unchanged files again. `format_guard_tests.rs`
+# checks the rows and that the last one is what the tree holds (it prints the row to append).
+#
+# queries_digest pack_version extract_epoch blob index git_cache git_history
+e0fa4c23f7f979fc 1.29.0 20 34 41 39 48

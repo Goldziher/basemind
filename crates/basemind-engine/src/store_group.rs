@@ -23,6 +23,9 @@ fn memory_store_dir_of(identity: &StoreIdentity) -> std::path::PathBuf {
 /// File in the group directory naming the checkout that keyed it, for diagnostics.
 const GROUP_MARKER_FILE: &str = "group.json";
 
+/// The field of the group marker holding the index format.
+const INDEX_FORMAT_FIELD: &str = "index_format";
+
 /// Take the group lock for `holder`, as a guard the group database keeps.
 fn take_lock(dir: &Path, holder: LockHolder) -> Result<GroupLock, StoreError> {
     std::fs::create_dir_all(dir).map_err(|source| StoreError::Io {
@@ -64,16 +67,31 @@ fn open_with_retry(group_dir: &Path, holder: LockHolder) -> Result<Arc<GroupDb>,
     }
 }
 
-/// Record which checkout keyed the group, once. Best-effort: diagnostics only.
+/// The format of the group index a writer last opened in the group directory `dir`
+/// ([`crate::version::INDEX_FORMAT`]), as its marker records it; `None` for a marker written before
+/// the field, or none. `basemind upgrade --plan` reads it: the index itself cannot be read without
+/// opening it, which writes.
+pub(crate) fn recorded_index_format(dir: &Path) -> Option<u32> {
+    let bytes = std::fs::read(dir.join(GROUP_MARKER_FILE)).ok()?;
+    let marker: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    u32::try_from(marker.get(INDEX_FORMAT_FIELD)?.as_u64()?).ok()
+}
+
+/// Record which checkout keyed the group, and the index format opened in it. Written once, and again
+/// when a binary of another index format opens the group. Best-effort: diagnostics and the upgrade
+/// plan only.
 fn write_group_marker(dir: &Path, root: &Path) {
     let path = dir.join(GROUP_MARKER_FILE);
-    if path.exists() {
+    if path.exists() && recorded_index_format(dir) == Some(crate::version::INDEX_FORMAT) {
         return;
     }
     let main_root = crate::git::Repo::discover(root)
         .map(|repo| repo.main_worktree_root())
         .unwrap_or_else(|_| root.to_path_buf());
-    let marker = serde_json::json!({ "main_root": main_root.to_string_lossy() });
+    let marker = serde_json::json!({
+        "main_root": main_root.to_string_lossy(),
+        (INDEX_FORMAT_FIELD): crate::version::INDEX_FORMAT,
+    });
     let _ = std::fs::write(path, marker.to_string());
 }
 

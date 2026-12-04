@@ -130,3 +130,7 @@ mod tests {
         assert_eq!(first.len(), 12, "short hash, stable width for rendering");
     }
 }
+
+#[cfg(test)]
+#[path = "format_guard_tests.rs"]
+mod format_guard_tests;

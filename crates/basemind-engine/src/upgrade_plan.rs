@@ -1,5 +1,5 @@
-//! `basemind upgrade --plan`: what the first open of each view after a release-minor bump rebuilds,
-//! before anything is rebuilt.
+//! `basemind upgrade --plan`: what the first open of each view after a release that bumps a persisted
+//! format rebuilds, before anything is rebuilt.
 //!
 //! Every verdict comes from the code that acts on it, so the plan and the upgrade cannot disagree:
 //! a view's from `store::view_on_open`, the decision the writer open of [`crate::store::Store`]
@@ -8,9 +8,13 @@
 //! [`SpaceEstimate::required_bytes`], the estimate the scan's free-space check refuses on
 //! ([`SpaceEstimate::for_rebuild`]): over the existing index and, because the plan reads no source,
 //! the source the superseded blobs came from. The
-//! group index has no verdict of its own that can be read without opening it, and opening a Fjall
-//! database writes; its schema and the file maps' both follow [`crate::version::RELEASE_MINOR`],
-//! so it is replaced exactly when one of the group's file maps is of an older schema.
+//! group index has no verdict that can be read by opening it, and opening a Fjall database writes:
+//! the format a writer last opened is recorded in the group's `group.json`
+//! ([`crate::store::recorded_index_format`]) and compared with
+//! [`crate::version::INDEX_FORMAT`]. A group whose marker predates the record is judged as before,
+//! from its file maps: replaced when every one is of an older blob format. The git cache and the
+//! git-history store have formats of their own ([`crate::version`]); [`StorePlan`] names each store,
+//! its format, whether the upgrade rebuilds it and why.
 //!
 //! The plan reads and never writes: no lock is taken, no database opened, no marker refreshed.
 
@@ -157,6 +161,20 @@ pub struct BlobPlan {
     pub bytes_needed: u64,
 }
 
+/// One persisted store, the format this binary writes it in, and what the upgrade does to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StorePlan {
+    /// The store: `blobs and file maps`, `group index`, `git cache` or `git history`.
+    pub store: &'static str,
+    /// The format constant this binary writes it in ([`crate::version`]).
+    pub format: u32,
+    /// Whether the first open rebuilds it; `None` when the plan cannot read the store's format
+    /// without opening it.
+    pub rebuild: Option<bool>,
+    /// Why.
+    pub reason: String,
+}
+
 /// The whole plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UpgradePlan {
@@ -168,6 +186,8 @@ pub struct UpgradePlan {
     pub groups: Vec<GroupPlan>,
     /// The blob store.
     pub blobs: BlobPlan,
+    /// Every persisted store: its format, whether it is rebuilt and why.
+    pub stores: Vec<StorePlan>,
     /// Bytes freed in all.
     pub bytes_freed: u64,
     /// Bytes needed in all: every rebuilt group's free-space estimate, the headroom counted once.
@@ -217,6 +237,7 @@ pub fn plan(data: &DataRoot, headroom_bytes: u64) -> Result<UpgradePlan, GcError
         schema,
         bytes_freed: groups.iter().map(|group| group.bytes_freed).sum::<u64>() + blobs.bytes_freed,
         bytes_needed: index_needed,
+        stores: store_plans(&groups),
         groups,
         blobs,
         free_bytes: available_bytes(data.path()),
@@ -300,8 +321,13 @@ fn group_plan(
             &data.cache_dir().join(GROUPS_DIR).join(group),
         ))
     });
-    let index_replaced = group.as_ref().map_or(Some(false), |_| index_replacement(&workspaces));
-    let bytes_needed = if workspaces.iter().any(WorkspacePlan::rebuilds) {
+    let index_replaced = group.as_ref().map_or(Some(false), |key| {
+        match crate::store::recorded_index_format(&data.cache_dir().join(GROUPS_DIR).join(key)) {
+            Some(recorded) => Some(recorded < crate::version::INDEX_FORMAT),
+            None => index_replacement(&workspaces),
+        }
+    });
+    let bytes_needed = if index_replaced == Some(true) || workspaces.iter().any(WorkspacePlan::rebuilds) {
         SpaceEstimate::for_rebuild(index_bytes, prior_blob_bytes, headroom).required_bytes()
     } else {
         0
@@ -336,6 +362,69 @@ fn index_replacement(workspaces: &[WorkspacePlan]) -> Option<bool> {
         (false, _) => Some(false),
         (true, true) => None,
     }
+}
+
+/// The verdict of each persisted store, from the plans of the groups.
+fn store_plans(groups: &[GroupPlan]) -> Vec<StorePlan> {
+    let views = || {
+        groups
+            .iter()
+            .flat_map(|group| &group.workspaces)
+            .flat_map(|workspace| &workspace.views)
+    };
+    let older: Vec<u16> = views().filter_map(|view| view.older_schema).collect();
+    let blobs = match older.iter().min() {
+        Some(oldest) => StorePlan {
+            store: "blobs and file maps",
+            format: u32::from(crate::version::BLOB_FORMAT),
+            rebuild: Some(true),
+            reason: format!(
+                "{} view(s) hold a file map of an older blob format (oldest {oldest}); the next scan extracts their files again",
+                older.len()
+            ),
+        },
+        None => StorePlan {
+            store: "blobs and file maps",
+            format: u32::from(crate::version::BLOB_FORMAT),
+            rebuild: Some(false),
+            reason: "no file map is of an older blob format".to_string(),
+        },
+    };
+    let replaced = groups.iter().filter(|group| group.index_replaced == Some(true)).count();
+    let unsure = groups.iter().filter(|group| group.index_replaced.is_none()).count();
+    let (rebuild, reason) = match (replaced, unsure) {
+        (0, 0) => (Some(false), "no group index is of an older format".to_string()),
+        (0, unsure) => (
+            None,
+            format!(
+                "{unsure} group(s) cannot say: a worktree of each is already upgraded, or the index predates the format record"
+            ),
+        ),
+        (replaced, _) => (
+            Some(true),
+            format!("{replaced} group(s) hold an index of an older format; the first writer open replaces it"),
+        ),
+    };
+    let index = StorePlan {
+        store: "group index",
+        format: crate::version::INDEX_FORMAT,
+        rebuild,
+        reason,
+    };
+    let git_cache = StorePlan {
+        store: "git cache",
+        format: u32::from(crate::version::GIT_CACHE_FORMAT),
+        rebuild: Some(false),
+        reason: "a payload of another format is a cache miss, recomputed on use; nothing is rebuilt up front".to_string(),
+    };
+    let git_history = StorePlan {
+        store: "git history",
+        format: crate::version::GIT_HISTORY_FORMAT,
+        rebuild: None,
+        reason: "an index of an older format is wiped on open and rebuilt by the next scan; the plan cannot read it without opening it"
+            .to_string(),
+    };
+    vec![blobs, index, git_cache, git_history]
 }
 
 fn blob_plan(blobs_root: &Path, current: u16, rebuilds_older: bool) -> Result<BlobPlan, GcError> {
@@ -432,6 +521,7 @@ pub fn render_human(plan: &UpgradePlan, out: &mut impl Write) -> std::io::Result
         render_group(group, out)?;
     }
     render_blobs(&plan.blobs, plan.schema, out)?;
+    render_stores(&plan.stores, out)?;
     let free = plan.free_bytes.map_or_else(|| "unknown".to_string(), human_bytes);
     writeln!(
         out,
@@ -522,6 +612,19 @@ pub(crate) fn shell_quote(text: &str) -> String {
     } else {
         format!("'{}'", text.replace('\'', "'\\''"))
     }
+}
+
+fn render_stores(stores: &[StorePlan], out: &mut impl Write) -> std::io::Result<()> {
+    writeln!(out, "stores:")?;
+    for store in stores {
+        let verdict = match store.rebuild {
+            Some(true) => "rebuilt",
+            Some(false) => "kept",
+            None => "unknown",
+        };
+        writeln!(out, "  {} (format {}): {verdict}, {}", store.store, store.format, store.reason)?;
+    }
+    Ok(())
 }
 
 fn render_blobs(blobs: &BlobPlan, schema: u16, out: &mut impl Write) -> std::io::Result<()> {

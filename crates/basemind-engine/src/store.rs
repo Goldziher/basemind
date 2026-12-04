@@ -24,6 +24,7 @@ pub(crate) use file_map_log::LOG_FILE as FILE_MAP_LOG;
 pub(crate) use file_map_log::ViewStamp;
 #[path = "store_group.rs"]
 mod group;
+pub(crate) use group::recorded_index_format;
 use file_map::migrate_legacy_index_into_views;
 #[cfg(test)]
 pub(crate) use file_map::read_index_calls;

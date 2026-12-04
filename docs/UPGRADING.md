@@ -673,10 +673,12 @@ Also check scripts for these behaviour changes:
 - `agents` and `workspace` `--json` now use the MCP response shapes
 - MCP logging is gone, and the `memory` tool no longer accepts the `documents.*` / `llm.*` override fields.
 
-## Planning a release-minor rebuild
+## Planning a rebuild
 
-A release-minor bump rebuilds each view at its first open by the new binary, and on a large
-repository with many worktrees that is gigabytes and minutes. `basemind upgrade --plan` (add
+A release that bumps a persisted format (`BLOB_FORMAT` or `INDEX_FORMAT`) rebuilds each view at its
+first open by the new binary, and on a large repository with many worktrees that is gigabytes and
+minutes. The release minor feeds no format: a release that bumps none opens the previous release's
+index without wiping anything. `basemind upgrade --plan` (add
 `--json` for a script) shows the cost first and writes nothing. Run it with the new binary. Per
 repository group it prints:
 
@@ -693,6 +695,12 @@ repository group it prints:
 - for a rebuilt working view, the files its last scan indexed and a code-map scan estimate at 4,000
   files a second (document extraction and embedding come on top), and the command that rebuilds that
   workspace on its own.
+
+Then, under `stores:`, one line per persisted store (the blobs and file maps, the group index, the
+git cache and the git history): its format constant, whether the upgrade rebuilds it, and why. The
+group index's verdict reads the format its last writer recorded in the group's `group.json`; a group
+that predates the record is judged from its file maps, and is reported as unknown when the two
+disagree. The git history's format cannot be read without opening it, so it is reported as unknown.
 
 Then the blob store: the namespaces of older schemas and the un-namespaced blobs the sweep reaps once
 they are past the blob grace period, and the space the rebuild writes into the new namespace (the
@@ -875,5 +883,13 @@ older row reads as "no information" and is backfilled by the next scan):
    `cache_stats` so `cache clear` and `cache stats` account for it.
 4. Count anything the pass displaced in `ScanStats` and fold it into `displaced_artifacts()`; the CLI
    scan and the daemon then sweep promptly.
-5. Add a case to `tests/upgrade_from_release.rs` (it skips when no released binary is cached) and a unit
+5. A release that adds a blob tier (a new suffix) bumps no format: an older binary lists only the
+   suffixes it knows and never reads or sweeps the rest, and this one treats a missing tier as "no
+   information" and writes it as files are next scanned. Bump `BLOB_FORMAT` only when the bytes of a
+   tier that already exists change shape.
+6. A change to what an extractor emits (a `.scm` query under `src/queries/`, or the pinned
+   `tree-sitter-language-pack` version) bumps `EXTRACT_EPOCH`, or a format constant when what is
+   written changes shape, and appends a row to `src/format_guard.manifest`; a unit test fails
+   when the queries or the pack changed without a bump.
+7. Add a case to `tests/upgrade_from_release.rs` (it skips when no released binary is cached) and a unit
    test next to the new component.

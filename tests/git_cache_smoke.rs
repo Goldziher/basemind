@@ -1,18 +1,18 @@
 //! Integration tests for the sha-keyed git cache.
 
-/// The git-cache schema is unified with `RELEASE_MINOR` so every on-disk cache invalidates
-/// in lock-step on a minor-release bump. Mirror the exact derivation here so a future change
-/// to the formula (or an accidental revert to the old hardcoded `1`) fails loudly.
+/// The git-cache schema is the format constant of its own (`GIT_CACHE_FORMAT`), bumped in the change
+/// that alters a cached payload: the release minor feeds no format, so a release that changes none
+/// leaves every payload readable.
 #[test]
-fn git_cache_schema_tracks_release_minor() {
+fn git_cache_schema_is_its_own_format_constant() {
     assert_eq!(
-        GIT_CACHE_SCHEMA,
-        RELEASE_MINOR + 5,
-        "GIT_CACHE_SCHEMA must derive from RELEASE_MINOR (the +5 offset), not a hardcoded value"
+        u32::from(GIT_CACHE_SCHEMA),
+        u32::from(GIT_CACHE_FORMAT),
+        "GIT_CACHE_SCHEMA must be GIT_CACHE_FORMAT, not derived from the release minor"
     );
     assert_ne!(
         GIT_CACHE_SCHEMA, 1,
-        "must differ from the historical hardcoded 1 so the next release invalidates stale payloads"
+        "must differ from the historical hardcoded 1 so stale payloads are never read as current"
     );
 }
 
@@ -21,7 +21,7 @@ use std::path::Path;
 
 use basemind::git::Repo;
 use basemind::git_cache::{GIT_CACHE_DIR, GIT_CACHE_SCHEMA, GitCache};
-use basemind::version::RELEASE_MINOR;
+use basemind::version::GIT_CACHE_FORMAT;
 use tempfile::TempDir;
 
 fn run(repo: &Path, args: &[&str]) {

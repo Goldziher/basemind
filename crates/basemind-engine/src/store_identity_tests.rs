@@ -82,6 +82,11 @@ fn a_supplied_group_keys_the_marker_and_the_memory_directory() {
         store.data_root.memory_store_dir_of(&store.identity.group),
         store.data_root.group_memory_store_dir("grp")
     );
+    assert_eq!(
+        recorded_index_format(&store.data_root.group_index_dir_of(&store.identity.group)),
+        Some(crate::version::INDEX_FORMAT),
+        "a writer open records the index format in the group marker"
+    );
 }
 
 mod lock {

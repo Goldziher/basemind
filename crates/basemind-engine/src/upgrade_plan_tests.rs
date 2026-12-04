@@ -176,8 +176,16 @@ no known group: frees {map}B, needs 514.4MB
 blobs: frees 2.0MB once past the blob grace period, needs 2.0MB in v{SCHEMA_VER}
   v{older}: 2.0MB
   un-namespaced: 1.0KB
+stores:
+  blobs and file maps (format {SCHEMA_VER}): rebuilt, 3 view(s) hold a file map of an older blob format (oldest {older}); the next scan extracts their files again
+  group index (format {INDEX_FORMAT}): unknown, 1 group(s) cannot say: a worktree of each is already upgraded, or the index predates the format record
+  git cache (format {GIT_CACHE_FORMAT}): kept, a payload of another format is a cache miss, recomputed on use; nothing is rebuilt up front
+  git history (format {GIT_HISTORY_FORMAT}): unknown, an index of an older format is wiped on open and rebuilt by the next scan; the plan cannot read it without opening it
 total: frees 2.0MB, needs 521.3MB, 40.0GB free
 ",
+        INDEX_FORMAT = crate::version::INDEX_FORMAT,
+        GIT_CACHE_FORMAT = crate::version::GIT_CACHE_FORMAT,
+        GIT_HISTORY_FORMAT = crate::version::GIT_HISTORY_FORMAT,
         home = fixture.data.path().display(),
         app = fixture.app.display(),
         app_arg = shell_quote(&fixture.app.display().to_string()),
@@ -266,6 +274,35 @@ fn the_json_plan_carries_every_verdict_and_byte_count() {
                 "bytes_freed": 2 * MIB + KIB,
                 "bytes_needed": 2 * MIB,
             },
+            "stores": [
+                {
+                    "store": "blobs and file maps",
+                    "format": SCHEMA_VER,
+                    "rebuild": true,
+                    "reason": format!(
+                        "3 view(s) hold a file map of an older blob format (oldest {}); the next scan extracts their files again",
+                        SCHEMA_VER - 1
+                    ),
+                },
+                {
+                    "store": "group index",
+                    "format": crate::version::INDEX_FORMAT,
+                    "rebuild": null,
+                    "reason": "1 group(s) cannot say: a worktree of each is already upgraded, or the index predates the format record",
+                },
+                {
+                    "store": "git cache",
+                    "format": crate::version::GIT_CACHE_FORMAT,
+                    "rebuild": false,
+                    "reason": "a payload of another format is a cache miss, recomputed on use; nothing is rebuilt up front",
+                },
+                {
+                    "store": "git history",
+                    "format": crate::version::GIT_HISTORY_FORMAT,
+                    "rebuild": null,
+                    "reason": "an index of an older format is wiped on open and rebuilt by the next scan; the plan cannot read it without opening it",
+                },
+            ],
             "bytes_freed": 3 * map + 2 * MIB + KIB,
             "bytes_needed": 3 * MIB / 2 * 3 + 2 * SHARED_SOURCE_GROWTH + HEADROOM,
             "free_bytes": FREE,
@@ -563,4 +600,80 @@ fn the_plan_needs_what_the_scan_check_asks_for_the_same_group() {
     assert!(scan_asks > HEADROOM, "the source is charged: {scan_asks}");
     assert_eq!(planned.groups[0].bytes_needed, scan_asks);
     assert_eq!(planned.bytes_needed, scan_asks);
+}
+
+/// A group whose marker records the index format its last writer opened decides the verdict on its
+/// own: the file maps' blob format no longer says whether the index is replaced.
+#[test]
+fn a_recorded_index_format_decides_whether_the_group_index_is_replaced() {
+    let current = crate::version::INDEX_FORMAT;
+    let cases = [
+        ("older index, current maps", current - 1, Some(true), Some(true)),
+        ("current index, current maps", current, Some(false), Some(false)),
+        ("newer index is refused, not replaced", current + 1, Some(false), Some(false)),
+    ];
+    for (case, recorded, replaced, store_rebuild) in cases {
+        let home = tempfile::tempdir().expect("tempdir");
+        let data = DataRoot::new(home.path());
+        let root = home.path().join("repo");
+        std::fs::create_dir_all(&root).expect("mkdir");
+        plant_workspace(&data, "a", &root, Some(GROUP), None, &[("working", current_map())]);
+        write(
+            &data.cache_dir().join(GROUPS_DIR).join(GROUP).join("group.json"),
+            serde_json::json!({ "main_root": "/x", "index_format": recorded }).to_string().as_bytes(),
+        );
+        write(
+            &data.cache_dir().join(GROUPS_DIR).join(GROUP).join(crate::index::INDEX_DIR).join("00"),
+            &vec![0; MIB as usize],
+        );
+
+        let planned = plan(&data, HEADROOM).expect("plan");
+
+        assert_eq!(planned.groups[0].index_replaced, replaced, "{case}");
+        let index = planned.stores.iter().find(|store| store.store == "group index").expect("a store");
+        assert_eq!(index.rebuild, store_rebuild, "{case}");
+        assert_eq!(index.format, current, "{case}");
+        assert_eq!(planned.groups[0].bytes_needed > 0, replaced == Some(true), "{case}");
+    }
+}
+
+/// A bump of the blob format alone leaves a group index of the current format in place, which the
+/// maps' schema could not have said before the index had a format of its own.
+#[test]
+fn a_blob_format_bump_alone_keeps_a_group_index_of_the_current_format() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let data = DataRoot::new(home.path());
+    let root = home.path().join("repo");
+    std::fs::create_dir_all(&root).expect("mkdir");
+    plant_workspace(
+        &data,
+        "a",
+        &root,
+        Some(GROUP),
+        None,
+        &[("working", map_of_schema(SCHEMA_VER - 1))],
+    );
+    write(
+        &data.cache_dir().join(GROUPS_DIR).join(GROUP).join("group.json"),
+        serde_json::json!({ "index_format": crate::version::INDEX_FORMAT })
+            .to_string()
+            .as_bytes(),
+    );
+
+    let planned = plan(&data, HEADROOM).expect("plan");
+
+    assert_eq!(planned.groups[0].index_replaced, Some(false));
+    let by_store = |name: &str| planned.stores.iter().find(|store| store.store == name).expect("a store").rebuild;
+    assert_eq!(by_store("blobs and file maps"), Some(true));
+    assert_eq!(by_store("group index"), Some(false));
+}
+
+#[test]
+fn a_marker_without_the_record_or_none_reads_no_format() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    assert_eq!(crate::store::recorded_index_format(dir.path()), None);
+    write(&dir.path().join("group.json"), br#"{"main_root":"/x"}"#);
+    assert_eq!(crate::store::recorded_index_format(dir.path()), None);
+    write(&dir.path().join("group.json"), br#"{"main_root":"/x","index_format":7}"#);
+    assert_eq!(crate::store::recorded_index_format(dir.path()), Some(7));
 }
