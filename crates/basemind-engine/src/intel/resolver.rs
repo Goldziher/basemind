@@ -921,7 +921,7 @@ mod js_tests {
 
         let shared = SpecifierResolver::for_language("typescript").unwrap();
         shared.begin_importer();
-        resolve(&shared, tmp.path(), "a.ts", "./util");
+        let _ = resolve(&shared, tmp.path(), "a.ts", "./util");
         shared.begin_importer();
         let (_, after_a) = resolve(&shared, tmp.path(), "b.ts", "./util");
 
