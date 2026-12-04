@@ -115,6 +115,7 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_GRAMMAR_OFFLINE` | off | CLI, daemon | Never download a grammar; a missing one is reported instead. Takes the values `BASEMIND_OFFLINE` takes. |
 | `BASEMIND_MODEL_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the embedding and reranker model cache; a relative path is resolved against the current directory. The engine's `EngineConfig::models.cache_dir` is the same setting for a library user. |
 | `BASEMIND_TOKENIZER_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the tokenizer cache, exported to the Hugging Face client as `HF_HUB_CACHE` because the tokenizer download takes no directory of its own. A model without `BASEMIND_MODEL_CACHE_DIR` follows it. A relative path is resolved against the current directory. |
+| `BASEMIND_RESOLVE_WARM` | on | CLI, daemon | `off` skips the reference-resolution warm-up during a scan, for measuring a scan without it. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |
@@ -168,6 +169,7 @@ like the matching `--documents-…` flag. Unset, the file's value applies.
 | `BASEMIND_PRUNE_AFTER_DAYS` | `14` | launcher | Days the plugin launcher keeps an unused version, and the blob sweep an older version's blobs after their last write. |
 | `BASEMIND_GUARD` | `nudge` | hook | What the pre-tool hook does with a search the indexed tools answer: `nudge` advises once, `redirect` refuses `Grep` and `Glob`, `off` does nothing. |
 | `BASEMIND_HOOK_STATUS_TIMEOUT` | `20` | hook | Seconds the session-start hook waits for the index status before it gives up. |
+| `BASEMIND_GUARD_READ_MIN_LINES` | `80` | hook | With the `redirect-read` guard mode, the line count from which a whole-file read of an indexed code file is denied. |
 | `BASEMIND_STATUSLINE` | `auto` | hook | Status-line layout: `full`, `compact`, `minimal`, or `auto` to pick by terminal width. |
 | `BASEMIND_STATUSLINE_CONTEXT` | on | hook | False hides the status line's top line. |
 | `BASEMIND_STATUSLINE_VERSION` | on | hook | False hides the plugin version on the status line. |

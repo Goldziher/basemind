@@ -69,7 +69,7 @@ workers = 4           # as BASEMIND_DOCUMENT_WORKERS, the default
 - **Only the operator sets it.** A `[documents] isolate` or `workers` in a repository's
   `basemind.toml` is ignored with a warning.
 - **What runs in a worker.** Parsing the document, chunking it and applying
-  `max_chunks_per_document`: the hidden `basemind extract-worker` command of the same binary, a pool
+  `max_chunks_per_document`: the hidden `extract-worker` command of the same binary, a pool
   of up to `workers` processes started on demand and replaced after 256 documents. Embedding stays in
   the scanning process, so the stored document is the one `thread` mode stores.
 - **A worker that dies costs one document.** The file is reported failed (`worker_crashed`; the

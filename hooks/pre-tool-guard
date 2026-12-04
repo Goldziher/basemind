@@ -189,8 +189,8 @@ Read)
   [ -z "$(json_get "${fields}" tool_input.limit number)" ] || exit 0
   read_cwd="$(json_get "${fields}" cwd string)"
   [ -n "${read_cwd}" ] || read_cwd="$(pwd)"
-  read_rel="$(repo_relative "${read_file}" "${read_cwd}")"
-  [ -n "${read_rel}" ] || exit 0
+  relpath="$(repo_relative "${read_file}" "${read_cwd}")"
+  [ -n "${relpath}" ] || exit 0
   [ -f "${read_file}" ] || [ -f "${read_cwd%/}/${read_file}" ] || exit 0
   ;;
 *)
@@ -203,7 +203,7 @@ esac
 emit_advice() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$(json_escape "$1")"
 }
-emit_deny() {
+denyread() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' \
     "$(json_escape "$1")"
 }
@@ -255,11 +255,11 @@ count_read() {
 if [ "${tool}" = "Read" ]; then
   read_abs="${read_file}"
   [ -f "${read_abs}" ] || read_abs="${read_cwd%/}/${read_file}"
-  read_lines="$(awk 'END { print NR }' "${read_abs}" 2>/dev/null || true)"
-  if is_code_file "${read_rel}" && [ -n "${read_lines}" ] && [ "${read_lines}" -ge "${READ_MIN_LINES}" ]; then
+  nlines="$(awk 'END { print NR }' "${read_abs}" 2>/dev/null || true)"
+  if is_code_file "${relpath}" && [ -n "${nlines}" ] && [ "${nlines}" -ge "${READ_MIN_LINES}" ]; then
     count_read redirected
-    emit_deny "This is an indexed code file of ${read_lines} lines: use basemind code_outline {\"path\":\"${read_rel}\"} \
-for its symbols, then code_read {\"path\":\"${read_rel}\",\"symbol\":\"…\"} (or \"line\" and \"end_line\" for a span) \
+    denyread "This is an indexed code file of ${nlines} lines: use basemind code_outline {\"path\":\"${relpath}\"} \
+for its symbols, then code_read {\"path\":\"${relpath}\",\"symbol\":\"…\"} (or \"line\" and \"end_line\" for a span) \
 for only the body you need. To read the file anyway, call Read with offset and limit. Set \
 BASEMIND_GUARD=nudge to disable this redirect."
   else
@@ -269,7 +269,7 @@ BASEMIND_GUARD=nudge to disable this redirect."
 fi
 
 if [ "${MODE}" = "redirect" ]; then
-  emit_deny "Use ${alt} instead of ${tool} for codebase navigation — it answers from the index \
+  denyread "Use ${alt} instead of ${tool} for codebase navigation — it answers from the index \
 (paths + line numbers, a fraction of the tokens) and is already loaded, so call it directly. Set \
 BASEMIND_GUARD=nudge to make this advisory, or BASEMIND_GUARD=off to disable."
   exit 0

@@ -8,7 +8,7 @@ for the service unit, and does not repeat them.
 
 Three facts decide most of it:
 
-- The one-shot CLI (`basemind scan`, `basemind code ...`, `basemind git ...`) opens the index
+- The one-shot CLI (`basemind scan`, `basemind code find`, `basemind git log`) opens the index
   itself. A scan never starts a daemon. Only `basemind serve`, the agent-messaging commands and
   `basemind comms start` do.
 - Everything lives under two directories, the data home (`BASEMIND_DATA_HOME`) and the comms
@@ -56,12 +56,12 @@ archive, which holds the binary with a `lib/` directory beside it (`scripts/pack
 ```dockerfile
 FROM debian:bookworm-slim
 
-ARG BASEMIND_VERSION
+ARG VERSION
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /opt/basemind \
- && curl -fsSL "https://github.com/Goldziher/basemind/releases/download/v${BASEMIND_VERSION}/basemind-x86_64-unknown-linux-gnu.tar.gz" \
+ && curl -fsSL "https://github.com/Goldziher/basemind/releases/download/v${VERSION}/basemind-x86_64-unknown-linux-gnu.tar.gz" \
   | tar -xz -C /opt/basemind \
  && ln -s /opt/basemind/basemind /usr/local/bin/basemind
 

@@ -130,6 +130,16 @@ pub fn all() -> Vec<Exception> {
         alias("rescan", "path", "paths", "variadic positional for the MCP list"),
         // ---- CLI-only arguments ----
         cli_only(
+            "git log",
+            "hash_mode",
+            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+        ),
+        cli_only(
+            "git symbol-history",
+            "hash_mode",
+            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+        ),
+        cli_only(
             "agent inbox",
             "announce",
             "the hooks' announcing read; not a field of `agent_inbox` (ADR-0021)",
