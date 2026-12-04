@@ -37,3 +37,7 @@ macro_rules! validated_constructor {
 
 validated_constructor!(WorkspaceId, "workspace id");
 validated_constructor!(GroupId, "group id");
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod tests;

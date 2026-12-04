@@ -1,5 +1,6 @@
 use super::*;
 use crate::data_root::DataRoot;
+use crate::sysres::{MemoryReading, MemorySource};
 
 fn config_at(dir: &tempfile::TempDir) -> EngineConfig {
     EngineConfig::new(DataRoot::new(dir.path()))
@@ -79,4 +80,39 @@ fn two_spellings_of_a_home_not_created_yet_must_agree() {
     let refused = Engine::builder().config(dotted).build();
     assert!(matches!(refused, Err(EngineError::Unavailable(_))), "{refused:?}");
     drop(first);
+}
+
+struct FixedProbe(Option<MemoryReading>);
+
+impl MemoryProbe for FixedProbe {
+    fn reading(&self) -> Option<MemoryReading> {
+        self.0
+    }
+}
+
+fn probe_reading() -> MemoryReading {
+    MemoryReading {
+        used_bytes: 1024 * 1024,
+        limit_bytes: Some(2 * 1024 * 1024),
+        limit_is_enforced: true,
+        source: MemorySource::CgroupV2,
+    }
+}
+
+#[test]
+fn a_built_engine_hands_back_the_probe_it_was_given() {
+    let tmp = tempfile::tempdir().expect("data home");
+    let config = config_at(&tmp);
+    let plain = Engine::builder()
+        .config(config.clone())
+        .build()
+        .expect("engine");
+    assert!(plain.memory_probe().is_none());
+    let probe: Arc<dyn MemoryProbe> = Arc::new(FixedProbe(Some(probe_reading())));
+    let engine = Engine::builder()
+        .config(config)
+        .memory_probe(Arc::clone(&probe))
+        .build()
+        .expect("engine with a probe");
+    assert_eq!(engine.memory_probe().and_then(|p| p.reading()), probe.reading());
 }

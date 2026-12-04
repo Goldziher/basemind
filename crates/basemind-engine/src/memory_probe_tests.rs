@@ -60,21 +60,3 @@ fn a_probe_with_no_reading_admits_without_throttling() {
     );
     assert_eq!(outcome(MaxFootprint::default(), Fixed(None)), AdmitOutcome::Disabled);
 }
-
-#[test]
-fn a_built_engine_hands_back_the_probe_it_was_given() {
-    let tmp = tempfile::tempdir().expect("data home");
-    let config = crate::config::engine::EngineConfig::new(crate::data_root::DataRoot::new(tmp.path()));
-    let plain = crate::engine::Engine::builder()
-        .config(config.clone())
-        .build()
-        .expect("engine");
-    assert!(plain.memory_probe().is_none());
-    let probe: Arc<dyn MemoryProbe> = Arc::new(Fixed(Some(reading(1, 2))));
-    let engine = crate::engine::Engine::builder()
-        .config(config)
-        .memory_probe(Arc::clone(&probe))
-        .build()
-        .expect("engine with a probe");
-    assert_eq!(engine.memory_probe().and_then(|p| p.reading()), probe.reading());
-}

@@ -103,7 +103,9 @@ fn contracts_lists_links_and_check_gates_on_an_orphan() {
         "{report}"
     );
 
-    let checked = json(&fixture, &["code", "contracts", "--check"]);
+    let checked_output = basemind(&fixture, &["--json", "code", "contracts", "--check"]);
+    assert_eq!(checked_output.status.code(), Some(1));
+    let checked: Value = serde_json::from_slice(&checked_output.stdout).expect("--check prints the findings as JSON");
     assert!(checked["links"].is_null(), "{checked}");
 
     let gate = basemind(&fixture, &["code", "contracts", "--check"]);
