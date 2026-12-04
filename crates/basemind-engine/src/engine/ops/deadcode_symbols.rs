@@ -654,8 +654,11 @@ pub(super) struct Judge<'a> {
     /// The resolved references to a candidate (JavaScript, TypeScript, Python, Java): `None` when
     /// resolution holds no facts for it, `Some(0)` when it holds facts and none bind to the
     /// definition. A name spelled in code then no longer proves a use.
-    pub resolved: Option<&'a dyn Fn(&Candidate, &RelPath, &str) -> Option<usize>>,
+    pub resolved: Option<&'a ResolvedCount<'a>>,
 }
+
+/// Counts the resolved references that bind to a candidate defined at a path, with a name.
+pub type ResolvedCount<'a> = dyn Fn(&Candidate, &RelPath, &str) -> Option<usize> + 'a;
 
 /// The tier and reason of one candidate, or `None` when it is used, exported or an entry point.
 pub(super) fn judge(

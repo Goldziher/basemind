@@ -568,7 +568,7 @@ fn spawn_drift_janitor(ws: std::sync::Weak<Workspace>, stopping: Arc<std::sync::
 
 /// One janitor pass from index position `cursor`; the position of the next. A difference is
 /// confirmed after [`DRIFT_RECHECK_GRACE`] against the index as it is then.
-pub(super) pub(super) fn janitor_pass(
+pub(super) fn janitor_pass(
     ws: &std::sync::Weak<Workspace>,
     stopping: &std::sync::atomic::AtomicBool,
     cursor: usize,

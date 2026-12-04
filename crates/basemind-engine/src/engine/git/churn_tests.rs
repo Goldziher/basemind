@@ -59,7 +59,10 @@ fn a_file_renamed_once_is_one_row_counting_both_paths() {
             vec![stat("new.rs", 2, 0, None)],
         ),
         (
-            commit("a@x", &[("new.rs", ChangeKind::Renamed), ("old.rs", ChangeKind::Deleted)]),
+            commit(
+                "a@x",
+                &[("new.rs", ChangeKind::Renamed), ("old.rs", ChangeKind::Deleted)],
+            ),
             vec![stat("new.rs", 0, 0, Some("old.rs"))],
         ),
         (
@@ -68,7 +71,12 @@ fn a_file_renamed_once_is_one_row_counting_both_paths() {
         ),
     ];
     let rows = aggregate(&commits);
-    assert_eq!(rows.len(), 1, "no row for the old path: {:?}", rows.iter().map(|r| &r.path).collect::<Vec<_>>());
+    assert_eq!(
+        rows.len(),
+        1,
+        "no row for the old path: {:?}",
+        rows.iter().map(|r| &r.path).collect::<Vec<_>>()
+    );
     let file = row(&rows, "new.rs");
     assert_eq!(file.commits_touching, 3);
     assert_eq!(file.modified, 3, "the move counts as a modification, as before");
@@ -101,9 +109,15 @@ fn a_file_moved_twice_reports_the_oldest_path() {
 fn a_path_recreated_after_a_move_is_not_the_moved_file() {
     // Newest first: a new file at the old path, then the move away from it.
     let commits = vec![
-        (commit("a@x", &[("old.rs", ChangeKind::Added)]), vec![stat("old.rs", 3, 0, None)]),
         (
-            commit("a@x", &[("new.rs", ChangeKind::Renamed), ("old.rs", ChangeKind::Deleted)]),
+            commit("a@x", &[("old.rs", ChangeKind::Added)]),
+            vec![stat("old.rs", 3, 0, None)],
+        ),
+        (
+            commit(
+                "a@x",
+                &[("new.rs", ChangeKind::Renamed), ("old.rs", ChangeKind::Deleted)],
+            ),
             vec![stat("new.rs", 0, 0, Some("old.rs"))],
         ),
     ];
@@ -146,7 +160,10 @@ fn a_commit_with_no_line_counts_still_counts_once_toward_ownership() {
 fn rows_rank_by_commits_by_default_and_by_lines_on_request() {
     let commits = vec![
         (
-            commit("a@x", &[("busy.rs", ChangeKind::Modified), ("big.rs", ChangeKind::Modified)]),
+            commit(
+                "a@x",
+                &[("busy.rs", ChangeKind::Modified), ("big.rs", ChangeKind::Modified)],
+            ),
             vec![stat("busy.rs", 1, 0, None), stat("big.rs", 500, 0, None)],
         ),
         (
@@ -169,5 +186,8 @@ fn sort_takes_commits_or_lines_only() {
     assert_eq!(parse_sort(Some("commits")).unwrap(), Sort::Commits);
     assert_eq!(parse_sort(Some("lines")).unwrap(), Sort::Lines);
     let error = parse_sort(Some("size")).expect_err("unknown sort").to_string();
-    assert!(error.contains("`commits` or `lines`") && error.contains("`size`"), "{error}");
+    assert!(
+        error.contains("`commits` or `lines`") && error.contains("`size`"),
+        "{error}"
+    );
 }

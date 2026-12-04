@@ -99,7 +99,11 @@ async fn a_stopped_serve_watcher_marks_reads_until_a_whole_tree_rescan() {
 
     drop(server);
     wait_for_notice(&ws, Some("watch_degraded")).await;
-    std::fs::write(dir.path().join("a.rs"), b"pub fn alpha_marker() {}\npub fn edited_after() {}\n").expect("edit");
+    std::fs::write(
+        dir.path().join("a.rs"),
+        b"pub fn alpha_marker() {}\npub fn edited_after() {}\n",
+    )
+    .expect("edit");
     assert_eq!(read_notice(&ws), Some("watch_degraded"), "the edit stays unseen");
     assert!(
         ws.index_status(super::params::IndexStatusParams {})
@@ -121,7 +125,11 @@ async fn a_janitor_walk_finds_an_edit_no_watcher_reported() {
     let ws = Arc::clone(&server.state.shared);
     wait_for_notice(&ws, None).await;
 
-    std::fs::write(dir.path().join("a.rs"), b"pub fn alpha_marker() {}\npub fn edited_unseen() {}\n").expect("edit");
+    std::fs::write(
+        dir.path().join("a.rs"),
+        b"pub fn alpha_marker() {}\npub fn edited_unseen() {}\n",
+    )
+    .expect("edit");
     let weak = Arc::downgrade(&ws);
     let stopping = Arc::new(AtomicBool::new(false));
     tokio::task::spawn_blocking(move || janitor_pass(&weak, &stopping, 0))

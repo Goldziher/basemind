@@ -13,7 +13,10 @@ struct Recorder;
 
 impl EngineEvents for Recorder {
     fn on_event(&self, event: &EngineEvent) {
-        EVENTS.lock().unwrap_or_else(PoisonError::into_inner).push(event.clone());
+        EVENTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event.clone());
     }
 }
 

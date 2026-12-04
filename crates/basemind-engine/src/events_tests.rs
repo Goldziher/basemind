@@ -4,12 +4,12 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::*;
-use crate::workspace_id::WorkspaceId;
 use crate::backpressure::{AdmitOutcome, FootprintGate};
 use crate::config::Config;
 use crate::scan_evidence::PHASE_CANDIDATES;
 use crate::scanner::{EmbedMode, ScanSource, scan};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
+use crate::workspace_id::WorkspaceId;
 
 const MB: u64 = 1024 * 1024;
 

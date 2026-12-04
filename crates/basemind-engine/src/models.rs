@@ -332,10 +332,7 @@ mod tests {
     #[cfg(feature = "documents-ocr")]
     #[test]
     fn english_trained_data_is_listed_with_its_repository() {
-        let entry = list()
-            .into_iter()
-            .find(|e| e.kind == ModelKind::Ocr)
-            .expect("listed");
+        let entry = list().into_iter().find(|e| e.kind == ModelKind::Ocr).expect("listed");
         assert_eq!(entry.name, "eng");
         assert_eq!(entry.repo, "tesseract-ocr/tessdata_fast");
     }

@@ -103,8 +103,15 @@ fn a_plain_and_a_static_importer_are_both_importers_of_the_class_file() {
     let dir = java_repo();
     let root = dir.path();
 
-    let by_file = json(root, &["code", "refs", "--relation", "importers", "--path", "com/x/Foo.java"]);
-    assert_eq!(by_file["by_depth"], serde_json::json!({ "1": [PLAIN, STATIC] }), "{by_file}");
+    let by_file = json(
+        root,
+        &["code", "refs", "--relation", "importers", "--path", "com/x/Foo.java"],
+    );
+    assert_eq!(
+        by_file["by_depth"],
+        serde_json::json!({ "1": [PLAIN, STATIC] }),
+        "{by_file}"
+    );
 
     let by_name = json(root, &["code", "refs", "Foo", "--relation", "importers"]);
     assert_eq!(strings(&by_name["paths"]), [PLAIN, STATIC], "{by_name}");

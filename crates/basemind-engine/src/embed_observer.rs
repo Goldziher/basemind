@@ -23,7 +23,7 @@ pub(crate) fn observe_batch(elapsed: Duration) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "intelligence"))]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,7 +35,6 @@ mod tests {
         SEEN_MILLIS.store(elapsed.as_millis() as u64, Ordering::SeqCst);
     }
 
-    #[cfg(feature = "intelligence")]
     #[test]
     fn an_installed_observer_receives_the_batch_duration_and_a_second_install_is_ignored() {
         set_batch_observer(remember);

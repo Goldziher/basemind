@@ -1,5 +1,8 @@
 use super::*;
 
+/// A path, its added and removed lines, and the path it was renamed from.
+type StatRow = (String, u32, u32, Option<String>);
+
 #[test]
 fn a_walk_is_ordered_only_when_its_ordinals_strictly_descend() {
     // `Ok` is a stored ordinal, `Err(n)` the n-th unstored commit in walk order, which takes the
@@ -518,7 +521,7 @@ fn the_index_stores_line_counts_and_the_source_of_a_move() {
     sync(&index, &repo, cache.path()).expect("build");
 
     let window = index.latest().expect("an ordered tip").window_commits_with_stats(10);
-    let stats: Vec<(&str, Vec<(String, u32, u32, Option<String>)>)> = window
+    let stats: Vec<(&str, Vec<StatRow>)> = window
         .iter()
         .map(|(commit, stats)| {
             let rows = stats

@@ -31,9 +31,9 @@ mod enabled {
     use crate::engine::budget::budget;
     use crate::engine::error::EngineError;
     use crate::engine::timing::elapsed_us;
+    use crate::engine::types::LifecycleNotice;
     use crate::engine::types::code::{CodeReadParams, CodeReadResult, CodeSymbolsParams, SearchHitView};
     use crate::engine::types::search::{CodeSearchHit, CodeSearchParams};
-    use crate::engine::types::LifecycleNotice;
     use crate::engine::types::task_context::{ContextItem, Fidelity, Role, TaskContextParams, TaskContextResponse};
     use crate::engine::workspace::Workspace;
     use crate::path::RelPath;
@@ -375,7 +375,9 @@ mod enabled {
             ));
         }
         if p.symbol.as_deref().is_some_and(|name| name.trim().is_empty()) {
-            return Err(refuse("`symbol` is empty; pass the name of the definition to start from"));
+            return Err(refuse(
+                "`symbol` is empty; pass the name of the definition to start from",
+            ));
         }
         if p.token_budget == Some(0) {
             return Err(refuse("`token_budget` is 0; pass a positive number of tokens"));
@@ -556,7 +558,12 @@ mod enabled {
             };
             let first = symbol_seed(0, view("open", 12), 40);
             assert_eq!(
-                (first.item.symbol.as_str(), first.item.line, first.end_line, first.wanted),
+                (
+                    first.item.symbol.as_str(),
+                    first.item.line,
+                    first.end_line,
+                    first.wanted
+                ),
                 ("open", 12, Some(40), Fidelity::Body)
             );
             assert_eq!(first.item.role, Role::Seed);

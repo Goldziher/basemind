@@ -19,8 +19,8 @@ use crate::engine::types::SPAN_LIMIT;
 use crate::engine::types::git::{
     BlameFileParams, BlameSymbolParams, CommitView, CommitsTouchingParams, CommitsTouchingResponse, DiffFileParams,
     DiffOutlineParams, FindCommitsByPathParams, GitBlameParams, GitBlameResult, GitDiffParams, GitDiffResult,
-    GitLogParams, GitLogResult, HotFilesParams, HotFilesResponse, RecentChangesParams,
-    RecentChangesResponse, SearchGitHistoryParams, SymbolHistoryParams, WorkingTreeStatusView,
+    GitLogParams, GitLogResult, HotFilesParams, HotFilesResponse, RecentChangesParams, RecentChangesResponse,
+    SearchGitHistoryParams, SymbolHistoryParams, WorkingTreeStatusView,
 };
 use crate::engine::workspace::Workspace;
 use crate::git::TouchingSpan;

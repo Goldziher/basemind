@@ -37,7 +37,13 @@ fn fixture(scratch: &Path) -> (PathBuf, PathBuf) {
     let bare = normal.parent().unwrap().join("mirror.git");
     run(
         scratch,
-        &["clone", "-q", "--bare", normal.to_str().unwrap(), bare.to_str().unwrap()],
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            normal.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
     );
     (normal, bare)
 }
@@ -110,7 +116,10 @@ fn work_tree_verbs_on_a_bare_root_answer_unavailable_and_read_nothing_outside() 
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(!output.status.success(), "basemind git {args:?} must not succeed: {text}");
+        assert!(
+            !output.status.success(),
+            "basemind git {args:?} must not succeed: {text}"
+        );
         assert!(
             text.contains("unavailable for a bare repository"),
             "basemind git {args:?}: {text}"
@@ -120,5 +129,9 @@ fn work_tree_verbs_on_a_bare_root_answer_unavailable_and_read_nothing_outside() 
             "the answer names a path outside the repository: {text}"
         );
     }
-    assert_eq!(listing(&scratch), before, "nothing is created beside the bare repository");
+    assert_eq!(
+        listing(&scratch),
+        before,
+        "nothing is created beside the bare repository"
+    );
 }

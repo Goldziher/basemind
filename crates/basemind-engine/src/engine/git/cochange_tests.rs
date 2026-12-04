@@ -127,15 +127,14 @@ fn moved(path: &str, from: &str) -> FileStat {
 /// Three commits, newest first: `new.rs` with `b.rs`, the move `old.rs` -> `new.rs`, and `old.rs`
 /// with `b.rs`.
 fn a_window_with_one_move() -> Window {
-    Window {
-        commit_files: vec![
-            (3, paths(&["new.rs", "b.rs"])),
-            (2, paths(&["new.rs", "old.rs"])),
-            (1, paths(&["old.rs", "b.rs"])),
-        ],
-        commit_shas: vec!["c3".to_string(), "c2".to_string(), "c1".to_string()],
-        ..Window::default()
-    }
+    let mut window = Window::default();
+    window.commit_files = vec![
+        (3, paths(&["new.rs", "b.rs"])),
+        (2, paths(&["new.rs", "old.rs"])),
+        (1, paths(&["old.rs", "b.rs"])),
+    ];
+    window.commit_shas = vec!["c3".to_string(), "c2".to_string(), "c1".to_string()];
+    window
 }
 
 fn stats_of(sha: &str) -> Vec<FileStat> {
@@ -151,13 +150,28 @@ fn a_file_renamed_once_couples_across_both_paths() {
     window.follow_renames(stats_of);
     assert!(window.renames_followed);
     assert_eq!(window.commit_files[0].1, paths(&["b.rs", "new.rs"]));
-    assert_eq!(window.commit_files[1].1, paths(&["new.rs"]), "the move's source is not listed");
-    assert_eq!(window.commit_files[2].1, paths(&["b.rs", "new.rs"]), "the old path is the new one");
-    let target = window.renamed_to.get(&RelPath::from("old.rs")).expect("old.rs was moved");
+    assert_eq!(
+        window.commit_files[1].1,
+        paths(&["new.rs"]),
+        "the move's source is not listed"
+    );
+    assert_eq!(
+        window.commit_files[2].1,
+        paths(&["b.rs", "new.rs"]),
+        "the old path is the new one"
+    );
+    let target = window
+        .renamed_to
+        .get(&RelPath::from("old.rs"))
+        .expect("old.rs was moved");
     assert_eq!(target, &RelPath::from("new.rs"));
     let rows = tally(&window.commit_files, target, 50).rows(1, |_| true);
     let listed: Vec<_> = rows.iter().map(|row| (row.path.to_string(), row.support)).collect();
-    assert_eq!(listed, [("b.rs".to_string(), 2)], "b.rs changed with the file under both names");
+    assert_eq!(
+        listed,
+        [("b.rs".to_string(), 2)],
+        "b.rs changed with the file under both names"
+    );
 }
 
 #[test]
