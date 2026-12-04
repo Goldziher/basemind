@@ -142,6 +142,7 @@ fn repeated_resolves_of_different_files_are_identical() {
 
 #[test]
 fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
+    // A count-cancelled poll leaves `MAX + 2` in its counter; `MAX + 1` is a poll the clock cancelled.
     use std::sync::atomic::Ordering::Relaxed;
     let reason = |prepare: fn(&Deadline)| {
         let deadline = Deadline::start(std::time::Duration::from_secs(3600));
@@ -150,11 +151,11 @@ fn a_spent_budget_is_classified_by_the_cap_that_tripped() {
     };
     assert_eq!(reason(|_| {}), DegradedReason::Error);
     assert_eq!(
-        reason(|d| d.steps.store(MAX_STEPS + 1, Relaxed)),
+        reason(|d| d.steps.store(MAX_STEPS + 2, Relaxed)),
         DegradedReason::NodeCap
     );
     assert_eq!(
-        reason(|d| d.phases.store(MAX_STITCH_PHASES + 1, Relaxed)),
+        reason(|d| d.phases.store(MAX_STITCH_PHASES + 2, Relaxed)),
         DegradedReason::NodeCap
     );
     assert_eq!(
