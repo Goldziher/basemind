@@ -1,4 +1,9 @@
 use super::*;
+use crate::config::ConfigV1;
+
+fn roles() -> PathRoles {
+    PathRoles::from_scan(&ConfigV1::with_defaults().scan)
+}
 
 #[test]
 fn definition_kinds_are_boosted_and_context_chunks_are_not() {
@@ -21,7 +26,7 @@ fn test_paths_are_demoted_by_directory_and_by_file_name() {
         "svc/conftest.py",
         "src/search_tests.rs",
     ] {
-        assert_eq!(test_demotion(path), -TEST_PENALTY, "{path}");
+        assert_eq!(test_demotion(path, &roles()), -TEST_PENALTY, "{path}");
     }
 }
 
@@ -34,7 +39,7 @@ fn source_paths_are_not_taken_for_tests() {
         "src/attest.py",
         "testing.rs",
     ] {
-        assert_eq!(test_demotion(path), 0.0, "{path}");
+        assert_eq!(test_demotion(path, &roles()), 0.0, "{path}");
     }
 }
 
@@ -78,7 +83,7 @@ fn depth_penalty_is_free_then_linear_then_capped() {
 
 #[test]
 fn contribution_totals_the_signals_that_apply() {
-    let contribution = SignalContribution::of("vendor/tests/a/b/c/d/e/x.go", "function");
+    let contribution = SignalContribution::of("vendor/tests/a/b/c/d/e/x.go", "function", &roles());
     assert_eq!(contribution.definition, DEFINITION_BONUS);
     assert_eq!(contribution.test, -TEST_PENALTY);
     assert_eq!(contribution.vendored, -VENDORED_PENALTY);

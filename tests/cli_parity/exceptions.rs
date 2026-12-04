@@ -140,6 +140,11 @@ pub fn all() -> Vec<Exception> {
             "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
+            "code outline",
+            "metrics",
+            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+        ),
+        cli_only(
             "agent inbox",
             "announce",
             "the hooks' announcing read; not a field of `agent_inbox` (ADR-0021)",

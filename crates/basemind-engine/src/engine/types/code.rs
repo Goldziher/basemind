@@ -23,6 +23,11 @@ pub struct CodeOutlineParams {
     /// Default 6000.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Add `{lines, params, max_nesting, cyclomatic}` to each function-like symbol. Accepted on the
+    /// wire, kept out of the advertised schema; the CLI sets it with `--metrics`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub metrics: Option<bool>,
 }
 
 /// Response of `code_outline`.
@@ -88,6 +93,33 @@ pub struct OutlineSymbol {
     /// A test: marked by an attribute or annotation, or named as its runner expects.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_test: bool,
+    /// The symbol's complexity, on a function-like symbol when the outline was asked for `metrics`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<OutlineMetrics>,
+}
+
+/// Complexity of one function-like symbol, as the outline shows it.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub struct OutlineMetrics {
+    /// Rows the definition spans.
+    pub lines: u32,
+    /// Entries in its parameter list.
+    pub params: u32,
+    /// Deepest nesting of branches, loops, `match` and `try` in its body.
+    pub max_nesting: u32,
+    /// One plus the branches, loops, cases, handlers and short-circuit operators in its body.
+    pub cyclomatic: u32,
+}
+
+impl From<crate::extract::SymbolMetrics> for OutlineMetrics {
+    fn from(metrics: crate::extract::SymbolMetrics) -> Self {
+        Self {
+            lines: metrics.lines,
+            params: metrics.params,
+            max_nesting: metrics.max_nesting,
+            cyclomatic: metrics.cyclomatic,
+        }
+    }
 }
 
 /// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes and `end_col` is

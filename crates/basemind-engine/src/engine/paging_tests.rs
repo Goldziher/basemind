@@ -9,6 +9,7 @@ fn outline(path: &str, limit: Option<u32>, cursor: Option<Cursor>) -> CodeOutlin
         limit,
         cursor,
         max_tokens: None,
+        metrics: None,
     }
 }
 

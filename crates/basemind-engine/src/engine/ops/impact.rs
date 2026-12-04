@@ -81,7 +81,7 @@ impl Workspace {
             add_calls(self, &mut response, &name, limits.depth, follow_name_unique);
         }
         response.changes = changed_symbols;
-        impact_order::finish(&mut response);
+        impact_order::finish(&mut response, &crate::config::PathRoles::from_scan(&self.config.scan));
         response.notice = self.lifecycle_notice();
         response.elapsed_us = elapsed_us(started);
         Ok(response)

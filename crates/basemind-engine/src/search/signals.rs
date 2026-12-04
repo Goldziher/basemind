@@ -12,6 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::{PathRoles, Role};
+
 /// Rank positions a definition (a named function, type or other symbol chunk) moves up.
 pub const DEFINITION_BONUS: f32 = 2.0;
 /// Rank positions a test path moves down.
@@ -40,22 +42,6 @@ const DEFINITION_KINDS: &[&str] = &[
     "const",
     "macro",
     "route",
-];
-
-/// Directory names that hold tests, fixtures or mocks.
-const TEST_DIRS: &[&str] = &[
-    "tests",
-    "test",
-    "__tests__",
-    "e2e",
-    "mocks",
-    "__mocks__",
-    "fixtures",
-    "__fixtures__",
-    "testdata",
-    "test_data",
-    "testing",
-    "__snapshots__",
 ];
 
 /// Directory names that hold generated code.
@@ -98,10 +84,10 @@ pub struct SignalContribution {
 
 impl SignalContribution {
     /// The signals of a hit at `path` whose chunk is of `kind`.
-    pub fn of(path: &str, kind: &str) -> Self {
+    pub fn of(path: &str, kind: &str, roles: &PathRoles) -> Self {
         Self {
             definition: definition_bias(kind),
-            test: test_demotion(path),
+            test: test_demotion(path, roles),
             generated: generated_demotion(path),
             vendored: vendored_demotion(path),
             depth: depth_penalty(path),
@@ -135,9 +121,9 @@ pub fn definition_bias(kind: &str) -> f32 {
     }
 }
 
-/// Minus [`TEST_PENALTY`] for a path under a test directory or named like a test file, else zero.
-pub fn test_demotion(path: &str) -> f32 {
-    if is_test_path(path) { -TEST_PENALTY } else { 0.0 }
+/// Minus [`TEST_PENALTY`] for a path carrying the `test` role, else zero.
+pub fn test_demotion(path: &str, roles: &PathRoles) -> f32 {
+    if roles.has(path, Role::Test) { -TEST_PENALTY } else { 0.0 }
 }
 
 /// Minus [`GENERATED_PENALTY`] for a generated path, else zero.
@@ -159,20 +145,6 @@ pub fn vendored_demotion(path: &str) -> f32 {
 pub fn depth_penalty(path: &str) -> f32 {
     let levels = directories(path).count().saturating_sub(FREE_DEPTH);
     -(levels as f32 * DEPTH_PENALTY_PER_LEVEL).min(MAX_DEPTH_PENALTY)
-}
-
-fn is_test_path(path: &str) -> bool {
-    if directories(path).any(|dir| TEST_DIRS.contains(&dir.to_ascii_lowercase().as_str())) {
-        return true;
-    }
-    let name = file_name(path);
-    let stem = name.split('.').next().unwrap_or(&name);
-    stem.starts_with("test_")
-        || stem.ends_with("_test")
-        || stem.ends_with("_tests")
-        || name == "conftest.py"
-        || name.contains(".test.")
-        || name.contains(".spec.")
 }
 
 fn is_generated_path(path: &str) -> bool {

@@ -5,6 +5,10 @@ use super::*;
 use crate::engine::ops::graph_report::tests::{I, graph_of};
 use crate::engine::types::graph::{ImpactBuckets, ImpactCaller, ImpactHit, ImpactStep};
 
+fn roles() -> crate::config::PathRoles {
+    crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan)
+}
+
 fn hit(path: &str, depth: u8, via: &str) -> ImpactHit {
     ImpactHit {
         path: RelPath::from(path),
@@ -31,7 +35,7 @@ fn step(path: &str, depth: u8) -> ImpactStep {
     ImpactStep {
         path: RelPath::from(path),
         depth,
-        bucket: bucket_of(&RelPath::from(path)),
+        bucket: bucket_of(&RelPath::from(path), &roles()),
     }
 }
 
@@ -231,7 +235,7 @@ fn test_reach_follows_imports_from_every_test_file() {
         "rust",
         true,
     );
-    let reach = TestReach::of(&graph);
+    let reach = TestReach::of(&graph, &roles());
     assert_eq!(reach.test_files, 1);
     let file = |path: &str| reach.of_file(&RelPath::from(path));
     assert_eq!(file("src/a.rs"), (true, 1));
@@ -244,14 +248,14 @@ fn test_reach_follows_imports_from_every_test_file() {
 #[test]
 fn a_graph_without_tests_reaches_nothing() {
     let graph = graph_of(&[("src/a.rs", "src/b.rs", I)], "rust", true);
-    let reach = TestReach::of(&graph);
+    let reach = TestReach::of(&graph, &roles());
     assert_eq!(reach.test_files, 0);
     assert_eq!(reach.of_file(&RelPath::from("src/b.rs")), (false, 1));
 }
 
 #[test]
 fn only_the_repositorys_production_code_is_judged() {
-    let judged = |path: &str, language: &str| is_production_code(&RelPath::from(path), language);
+    let judged = |path: &str, language: &str| is_production_code(&RelPath::from(path), language, &roles());
     assert!(judged("src/a.rs", "rust"));
     assert!(!judged("tests/a.rs", "rust"));
     assert!(!judged("src/a_test.go", "go"));
