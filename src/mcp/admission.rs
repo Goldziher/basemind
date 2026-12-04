@@ -136,6 +136,9 @@ struct Lane {
     overflow: Arc<Semaphore>,
     limit: usize,
     queued: AtomicUsize,
+    /// Whether this is the heavy lane, for the [`CallQueued`](crate::events::EngineEvent::CallQueued)
+    /// event a wait reports.
+    heavy: bool,
 }
 
 /// One caller counted in [`Lane::queued`] while it waits, however the wait ends.
@@ -155,7 +158,7 @@ impl Drop for Waiting<'_> {
 }
 
 impl Lane {
-    fn new(limit: usize) -> Self {
+    fn new(limit: usize, heavy: bool) -> Self {
         assert!(limit > 0, "admission concurrency must be non-zero");
         let limit = limit.min(Semaphore::MAX_PERMITS);
         Self {
@@ -163,11 +166,13 @@ impl Lane {
             overflow: Arc::new(Semaphore::new(limit)),
             limit,
             queued: AtomicUsize::new(0),
+            heavy,
         }
     }
 
     /// A slot, waiting at most `wait` for one when all are taken. A call that waited records the wait
-    /// on the current `op` span, if any, and as a `debug` event.
+    /// on the current `op` span, if any, as a `debug` event, and as a
+    /// [`CallQueued`](crate::events::EngineEvent::CallQueued) event.
     async fn acquire(&self, wait: Duration) -> Result<Claim, ServerBusy> {
         let permit = match Arc::clone(&self.permits).try_acquire_owned() {
             Ok(permit) => permit,
@@ -184,6 +189,11 @@ impl Lane {
                     "admission waited for a lane slot"
                 );
                 crate::spans::record_wait(waited);
+                crate::events::emit(|| crate::events::EngineEvent::CallQueued {
+                    heavy: self.heavy,
+                    waited,
+                    admitted: true,
+                });
                 permit
             }
         };
@@ -223,8 +233,8 @@ impl Default for HeavyAdmission {
 impl HeavyAdmission {
     pub(crate) fn new(heavy: usize, medium: usize, queue_wait: Duration) -> Self {
         Self {
-            heavy: Lane::new(heavy),
-            medium: Lane::new(medium),
+            heavy: Lane::new(heavy, true),
+            medium: Lane::new(medium, false),
             queue_wait,
             deadline: DEFAULT_HEAVY_DEADLINE,
         }
@@ -308,6 +318,10 @@ impl ServerBusy {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "admission_events_tests.rs"]
+pub(crate) mod events_tests;
 
 #[cfg(test)]
 mod tests {

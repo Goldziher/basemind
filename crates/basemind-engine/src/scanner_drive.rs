@@ -604,6 +604,7 @@ where
                 )
             },
             |produced| {
+                crate::scanner_events::report_chunk(drive.root, &produced, ctx.stats.scanned, candidates.len());
                 apply_outcomes(&mut ctx, produced);
                 if ctx.queue_is_full(max_queued_op_bytes) {
                     Flow::Quiesce

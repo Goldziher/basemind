@@ -10,13 +10,15 @@
 //! or query text.
 //!
 //! The sink is process-wide ([`set_events`]): the engine emits from threads that hold no handle to
-//! a workspace. Each event that belongs to a workspace names it by its
-//! [`crate::store_layout::workspace_key`], which is also the `workspace` field of the spans, so a
-//! host with several repositories scanning at once tells them apart.
+//! a workspace. Each event that belongs to a workspace names it by its [`WorkspaceId`] (by default
+//! the [`crate::store_layout::workspace_key`] of its root, which is also the `workspace` field of
+//! the spans), so a host with several repositories scanning at once tells them apart.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
+
+use crate::workspace_id::WorkspaceId;
 
 /// Receives the engine's events. Called on the thread that produced the event, possibly from
 /// several threads at once, so an implementation must be quick and must not block or panic.
@@ -36,6 +38,20 @@ pub enum ScanPhaseState {
     Finished,
 }
 
+/// Why a file is degraded ([`EngineEvent::DegradedFile`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DegradedFileReason {
+    /// The file parsed with syntax errors; the symbols around them are indexed.
+    ParseErrors,
+    /// The parse ran past its timeout and the file has no symbols until a later scan retries it.
+    ParseTimedOut,
+    /// Extraction failed and the file keeps its previous entry, if it had one.
+    ExtractFailed,
+    /// A document was chunked by the linear fallback rather than its structure.
+    DocumentFallback,
+}
+
 /// Something the engine did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -43,10 +59,27 @@ pub enum EngineEvent {
     /// A scan pass of the workspace entered or left one of its phases (the `PHASE_*` constants of
     /// [`crate::scan_evidence`]). Each phase that starts finishes, in order, with no overlap.
     ScanPhase {
-        workspace: String,
+        workspace: WorkspaceId,
         phase: String,
         state: ScanPhaseState,
     },
+    /// A scan pass of the workspace has gone through `scanned` of its `total` candidate files, after
+    /// each chunk of the extract phase. `scanned` never exceeds `total`; the last event of a pass
+    /// that was not cancelled has them equal.
+    ScanProgress {
+        workspace: WorkspaceId,
+        scanned: usize,
+        total: usize,
+    },
+    /// A file was indexed in a lesser form than it should have been: the scan carries on and the
+    /// file is searchable, but `reason` says what it lacks. The event names no file.
+    DegradedFile {
+        workspace: WorkspaceId,
+        reason: DegradedFileReason,
+    },
+    /// The daemon released the workspace's in-RAM index because it sat idle. The index on disk is
+    /// untouched and the next call reopens it.
+    Evicted { workspace: WorkspaceId },
     /// A piece of heavy work waited `waited` for a memory-footprint admission slot and was then
     /// admitted; `admitted` is false when it was let through only because the wait ran out, and true when the
     /// footprint fell under the ceiling first.
@@ -78,8 +111,14 @@ pub fn clear_events() {
     drop(previous);
 }
 
-/// Deliver the event `make` builds to the sink, building nothing when there is none.
-pub(crate) fn emit(make: impl FnOnce() -> EngineEvent) {
+/// Whether a sink is installed, for a caller that would do work only to build an event.
+pub fn is_listening() -> bool {
+    ACTIVE.load(Ordering::Acquire)
+}
+
+/// Deliver the event `make` builds to the sink, building nothing when there is none. A host layer
+/// above the engine (the MCP call-admission path) reports its own events through it.
+pub fn emit(make: impl FnOnce() -> EngineEvent) {
     if !ACTIVE.load(Ordering::Acquire) {
         return;
     }

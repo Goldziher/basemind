@@ -137,6 +137,8 @@ pub mod scanner_docs_lane;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_events;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_file;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_filter;

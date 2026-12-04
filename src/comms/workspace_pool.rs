@@ -162,6 +162,15 @@ impl WorkspaceEntry {
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
+    /// [`revoke_index`](Self::revoke_index) for an entry the pool dropped from RAM, which the
+    /// [`events`](crate::events) sink hears of as [`Evicted`](crate::events::EngineEvent::Evicted).
+    fn revoke_evicted(&self) {
+        self.revoke_index();
+        crate::events::emit(|| crate::events::EngineEvent::Evicted {
+            workspace: crate::workspace_id::WorkspaceId::from_root(&self.root),
+        });
+    }
+
     /// Snapshot of the current config.
     fn config(&self) -> std::sync::Arc<Config> {
         self.config.read().unwrap_or_else(PoisonError::into_inner).clone()
@@ -636,7 +645,7 @@ impl WorkspacePool {
         }
         map.insert(key, entry.clone());
         drop(map);
-        evicted.iter().for_each(|victim| victim.revoke_index());
+        evicted.iter().for_each(|victim| victim.revoke_evicted());
         drop(evicted);
         Ok(entry)
     }
@@ -667,7 +676,7 @@ impl WorkspacePool {
             .collect();
         let removed: Vec<_> = stale.iter().filter_map(|key| map.remove(key)).collect();
         drop(map);
-        removed.iter().for_each(|entry| entry.revoke_index());
+        removed.iter().for_each(|entry| entry.revoke_evicted());
         let count = removed.len();
         drop(removed);
         count

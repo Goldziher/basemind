@@ -922,3 +922,6 @@ mod stack_tests;
 #[cfg(feature = "comms")]
 #[path = "workspace_pool_outline_tests.rs"]
 mod outline_tests;
+
+#[path = "workspace_pool_events_tests.rs"]
+mod events_tests;
