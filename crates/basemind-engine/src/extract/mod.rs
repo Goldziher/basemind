@@ -26,6 +26,8 @@ pub mod doc_tiers;
 pub mod doc_worker;
 pub(crate) mod http;
 #[cfg(test)]
+mod infra_relations_tests;
+#[cfg(test)]
 mod java_modifier_tests;
 #[cfg(test)]
 mod java_parity_tests;
@@ -174,7 +176,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   imports, and struct, record, enum, enum member, delegate, constructor, property and field symbols.
 /// - 20: C and C++ files gain `#define` macros, `#include` imports, call sites and (C++) base-class
 ///   implementations, and C++ namespaces, aliases, destructors and operators are symbols.
-pub const EXTRACT_EPOCH: u16 = 20;
+/// - 21: shell `source` and `.` with a literal path are imports and every simple command is a call
+///   site; a Terraform or HCL `var.`, `local.`, `module.`, `data.` or resource-address reference is a
+///   call site on the declaring block, and a module `source` with a relative path is an import.
+pub const EXTRACT_EPOCH: u16 = 21;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
