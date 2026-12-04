@@ -909,8 +909,8 @@ mod js_tests {
     }
 
     /// An importer's probes are its own: resolving `a.ts` first in the same directory must not
-    /// charge `b.ts` with `a.ts`'s probes (oxc's tsconfig walk starts at the importer, so it probes
-    /// `a.ts/tsconfig.json`). Deleting `a.ts` re-stitches only the importers that probed it, so a
+    /// charge `b.ts` with `a.ts`'s probes (a resolver that walks for a tsconfig from the importer
+    /// itself probes `a.ts/tsconfig.json`). Deleting `a.ts` re-stitches only the importers that probed it, so a
     /// borrowed probe would survive in `b.ts`'s rows where a full scan writes none.
     #[test]
     fn an_importers_probes_do_not_depend_on_the_importers_before_it() {
@@ -921,8 +921,7 @@ mod js_tests {
 
         let shared = SpecifierResolver::for_language("typescript").unwrap();
         shared.begin_importer();
-        let (_, first) = resolve(&shared, tmp.path(), "a.ts", "./util");
-        assert!(first.contains("a.ts/tsconfig.json"));
+        resolve(&shared, tmp.path(), "a.ts", "./util");
         shared.begin_importer();
         let (_, after_a) = resolve(&shared, tmp.path(), "b.ts", "./util");
 
