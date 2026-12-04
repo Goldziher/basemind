@@ -1,13 +1,14 @@
 //! Bounded admission for expensive MCP calls: a lane of slots per bounded work class.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rmcp::model::{CallToolResult, ContentBlock, ErrorCode, ErrorData};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::async_gate::{Freed, timeout, wait_for, wake_on_release};
 use crate::config::daemon::AdmissionLimits;
+use crate::lane_gate::Lane as Slots;
 use crate::engine::types::index::{AdmissionStatus, LaneStatus};
 
 const DEFAULT_RETRY_AFTER_MS: u64 = 500;
@@ -85,29 +86,8 @@ impl Admission {
     }
 }
 
-/// An admitted call's permit: a lane permit until [`Admission::abandon`], then an overflow slot.
-pub(crate) struct Claim {
-    state: Mutex<ClaimState>,
-}
-
-struct ClaimState {
-    permit: OwnedSemaphorePermit,
-    /// The pool to move to on abandonment; `None` once the claim holds an overflow slot.
-    overflow: Option<Arc<Semaphore>>,
-}
-
-impl Claim {
-    fn abandon(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(overflow) = state.overflow.take() else {
-            return;
-        };
-        match Arc::clone(&overflow).try_acquire_owned() {
-            Ok(slot) => drop(std::mem::replace(&mut state.permit, slot)),
-            Err(_) => state.overflow = Some(overflow),
-        }
-    }
-}
+/// A held lane slot; the engine owns the permit logic ([`crate::lane_gate`]).
+pub(crate) type Claim = crate::lane_gate::Claim;
 
 tokio::task_local! {
     /// The admission of the tool call running in this task, set by [`holding`]. A call's body runs
@@ -129,19 +109,13 @@ pub(crate) fn held() -> Option<Arc<Admission>> {
     HELD.try_with(Arc::clone).ok()
 }
 
-/// The slots of one work class, and how many callers are waiting for one.
 struct Lane {
-    permits: Arc<Semaphore>,
-    /// Slots for abandoned work still running ([`Admission::abandon`]), as many as the lane.
-    overflow: Arc<Semaphore>,
-    limit: usize,
+    slots: Slots,
+    freed: Freed,
     queued: AtomicUsize,
-    /// Whether this is the heavy lane, for the [`CallQueued`](crate::events::EngineEvent::CallQueued)
-    /// event a wait reports.
     heavy: bool,
 }
 
-/// One caller counted in [`Lane::queued`] while it waits, however the wait ends.
 struct Waiting<'a>(&'a AtomicUsize);
 
 impl<'a> Waiting<'a> {
@@ -160,55 +134,43 @@ impl Drop for Waiting<'_> {
 impl Lane {
     fn new(limit: usize, heavy: bool) -> Self {
         assert!(limit > 0, "admission concurrency must be non-zero");
-        let limit = limit.min(Semaphore::MAX_PERMITS);
+        let (freed, wake) = wake_on_release();
         Self {
-            permits: Arc::new(Semaphore::new(limit)),
-            overflow: Arc::new(Semaphore::new(limit)),
-            limit,
+            slots: Slots::with_release_hook(limit, wake),
+            freed,
             queued: AtomicUsize::new(0),
             heavy,
         }
     }
 
-    /// A slot, waiting at most `wait` for one when all are taken. A call that waited records the wait
-    /// on the current `op` span, if any, as a `debug` event, and as a
-    /// [`CallQueued`](crate::events::EngineEvent::CallQueued) event.
     async fn acquire(&self, wait: Duration) -> Result<Claim, ServerBusy> {
-        let permit = match Arc::clone(&self.permits).try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                let _waiting = Waiting::enter(&self.queued);
-                let started = std::time::Instant::now();
-                let permit = tokio::time::timeout(wait, Arc::clone(&self.permits).acquire_owned())
-                    .await
-                    .map_err(|_| ServerBusy)?
-                    .map_err(|_| ServerBusy)?;
-                let waited = started.elapsed();
-                tracing::debug!(
-                    waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
-                    "admission waited for a lane slot"
-                );
-                crate::spans::record_wait(waited);
-                crate::events::emit(|| crate::events::EngineEvent::CallQueued {
-                    heavy: self.heavy,
-                    waited,
-                    admitted: true,
-                });
-                permit
-            }
-        };
-        Ok(Claim {
-            state: Mutex::new(ClaimState {
-                permit,
-                overflow: Some(Arc::clone(&self.overflow)),
-            }),
-        })
+        if let Some(claim) = self.slots.try_claim() {
+            return Ok(claim);
+        }
+        let _waiting = Waiting::enter(&self.queued);
+        let started = std::time::Instant::now();
+        let claim = timeout(wait, wait_for(&self.freed, || self.slots.try_claim()))
+            .await
+            .ok_or(ServerBusy)?;
+        let waited = started.elapsed();
+        tracing::debug!(
+            waited_ms = u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+            "admission waited for a lane slot"
+        );
+        crate::spans::record_wait(waited);
+        crate::events::emit(|| crate::events::EngineEvent::CallQueued {
+            heavy: self.heavy,
+            waited,
+            admitted: true,
+        });
+        Ok(claim)
     }
 
     fn status(&self) -> LaneStatus {
+        let usage = self.slots.usage();
         LaneStatus {
-            limit: self.limit,
-            in_use: self.limit.saturating_sub(self.permits.available_permits()),
+            limit: usage.limit,
+            in_use: usage.in_use,
             queued: self.queued.load(Ordering::Relaxed),
         }
     }
@@ -551,5 +513,33 @@ mod tests {
             .admit(WorkClass::Heavy)
             .await
             .expect("the lane is free once the kept permit is dropped");
+    }
+
+    /// A call past the heavy lane waits in this layer, not in the engine's lane: the lane reports no
+    /// free slot and one queued call, and the queue empties when the call is admitted or gives up.
+    #[tokio::test]
+    async fn a_call_past_the_heavy_lane_waits_here_and_leaves_the_queue_when_done() {
+        let admission = Arc::new(HeavyAdmission::new(1, 1, Duration::from_secs(5)));
+        let held = admission.admit(WorkClass::Heavy).await.expect("the one slot");
+
+        let waiter = {
+            let admission = Arc::clone(&admission);
+            tokio::spawn(async move { admission.admit(WorkClass::Heavy).await.map(drop) })
+        };
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let status = admission.status().heavy;
+        assert_eq!((status.limit, status.in_use, status.queued), (1, 1, 1));
+        assert!(!waiter.is_finished(), "the call waits for the slot");
+
+        drop(held);
+        waiter.await.expect("join").expect("admitted once the slot frees");
+        let status = admission.status().heavy;
+        assert_eq!((status.in_use, status.queued), (0, 0));
+
+        let _held = admission.admit(WorkClass::Heavy).await.expect("the slot again");
+        let short = HeavyAdmission::new(1, 1, Duration::from_millis(20));
+        let _taken = short.admit(WorkClass::Heavy).await.expect("the one slot");
+        assert!(short.admit(WorkClass::Heavy).await.is_err(), "the wait ran out");
+        assert_eq!(short.status().heavy.queued, 0, "a call that gave up leaves the queue");
     }
 }

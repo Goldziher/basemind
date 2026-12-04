@@ -84,6 +84,8 @@ pub mod index_archive;
 pub mod intel;
 #[cfg(feature = "intelligence")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod lane_gate;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;

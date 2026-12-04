@@ -2,13 +2,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use crate::mcp::async_gate::AsyncGate;
 
 use super::{new_build_gate, run_gated_build};
 
 #[tokio::test]
 async fn gated_build_keeps_its_permit_until_the_build_ends_even_if_the_caller_is_dropped() {
-    let gate = Arc::new(Semaphore::new(1));
+    let gate = AsyncGate::new(1);
     let running = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
@@ -51,8 +51,8 @@ async fn gated_build_keeps_its_permit_until_the_build_ends_even_if_the_caller_is
 
 #[tokio::test]
 async fn gated_build_times_out_instead_of_waiting_forever() {
-    let gate = Arc::new(Semaphore::new(1));
-    let _held = gate.clone().acquire_owned().await.unwrap();
+    let gate = AsyncGate::new(1);
+    let _held = gate.acquire().await;
     let error = run_gated_build(gate, Duration::from_millis(50), || ())
         .await
         .unwrap_err();
@@ -65,7 +65,7 @@ async fn gated_build_times_out_instead_of_waiting_forever() {
 async fn the_build_gate_runs_its_build_slots_at_once_and_queues_the_rest() {
     let slots = crate::mcp::background_pool::build_slots();
     let gate = new_build_gate();
-    assert_eq!(gate.available_permits(), slots);
+    assert_eq!(gate.available(), slots);
     let running = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
@@ -93,7 +93,7 @@ async fn the_build_gate_runs_its_build_slots_at_once_and_queues_the_rest() {
     assert_eq!(running.load(Ordering::SeqCst), slots, "every build slot holds a build");
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
-        (running.load(Ordering::SeqCst), gate.available_permits()),
+        (running.load(Ordering::SeqCst), gate.available()),
         (slots, 0),
         "the build past the slots waits at the gate"
     );
