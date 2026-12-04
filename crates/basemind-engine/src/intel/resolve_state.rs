@@ -271,7 +271,13 @@ pub(crate) fn origin(view: &str, root: &Path) -> Hash {
 
 /// The indexed files as a scan found them before it ran: the path and a digest of what resolution
 /// reads of the entry (content hash and language).
-pub(crate) struct IndexedSnapshot(AHashMap<RelPath, [u8; 16]>);
+pub(crate) struct IndexedSnapshot {
+    files: AHashMap<RelPath, [u8; 16]>,
+    /// Whether a pass was already owed when the snapshot was taken. The scan marks its own change
+    /// owed before it decides the mode, so only the mark as it stood before the scan moved anything
+    /// says an earlier scan was interrupted.
+    owed: bool,
+}
 
 /// What a scan did to the indexed set, repo-relative.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -295,19 +301,20 @@ fn entry_digest(entry: &crate::store::FileEntry) -> [u8; 16] {
 impl IndexedSnapshot {
     /// The file map as it stands.
     pub(crate) fn capture(store: &Store) -> Self {
-        Self(
-            store
+        Self {
+            files: store
                 .index
                 .files
                 .iter()
                 .map(|(rel, entry)| (rel.clone(), entry_digest(entry)))
                 .collect(),
-        )
+            owed: store.index_db.as_ref().is_some_and(|db| db.resolve_dirty()),
+        }
     }
 
     /// Number of files indexed when the snapshot was taken.
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.files.len()
     }
 
     /// How the file map now differs from the snapshot. Sorted.
@@ -316,11 +323,11 @@ impl IndexedSnapshot {
             .index
             .files
             .iter()
-            .filter(|(rel, entry)| self.0.get(*rel) != Some(&entry_digest(entry)))
+            .filter(|(rel, entry)| self.files.get(*rel) != Some(&entry_digest(entry)))
             .map(|(rel, _)| rel.to_str_lossy().into_owned())
             .collect();
         let mut removed: Vec<String> = self
-            .0
+            .files
             .keys()
             .filter(|rel| !store.index.files.contains_key(*rel))
             .map(|rel| rel.to_str_lossy().into_owned())
@@ -544,7 +551,7 @@ pub(crate) fn resolve_for_scan(
     let probes_complete = true;
     let mode = decide(&ModeInputs {
         probes_complete,
-        dirty: index_db.resolve_dirty(),
+        dirty: before.owed,
         stored: stored.as_deref(),
         current: &current,
         inputs: &|| verdict(root, recorded.as_ref().map(|(_, inputs)| inputs), &named),
