@@ -31,8 +31,9 @@ mod enabled {
     use crate::engine::budget::budget;
     use crate::engine::error::EngineError;
     use crate::engine::timing::elapsed_us;
-    use crate::engine::types::code::{CodeReadParams, CodeReadResult};
+    use crate::engine::types::code::{CodeReadParams, CodeReadResult, CodeSymbolsParams, SearchHitView};
     use crate::engine::types::search::{CodeSearchHit, CodeSearchParams};
+    use crate::engine::types::LifecycleNotice;
     use crate::engine::types::task_context::{ContextItem, Fidelity, Role, TaskContextParams, TaskContextResponse};
     use crate::engine::workspace::Workspace;
     use crate::path::RelPath;
@@ -69,6 +70,14 @@ mod enabled {
         wanted: Fidelity,
     }
 
+    /// The seeds of a pack, whichever way they were found.
+    struct Seeded {
+        seeds: Vec<Candidate>,
+        notice: Option<LifecycleNotice>,
+        /// What the seeds came from, for the coverage line.
+        lanes: Vec<String>,
+    }
+
     /// The texts read for a candidate.
     #[derive(Default)]
     struct Texts {
@@ -84,22 +93,14 @@ mod enabled {
             check(&task, &p)?;
             let token_budget = budget(p.token_budget).unwrap_or(u32::MAX);
             let mut notes = Vec::new();
-            let search = search_params(&task, p.path.as_deref())?;
-            let page = self.code_search(search, &|| false)?;
-            let search_notice = page.notice;
-            let ranking = page.ranking;
-            notes.extend(
-                ranking
-                    .lanes_unavailable
-                    .iter()
-                    .map(|lane| format!("search lane `{}` did not run: {}", lane.lane, lane.reason)),
-            );
-            let seeds: Vec<Candidate> = ranking
-                .hits
-                .iter()
-                .enumerate()
-                .map(|(rank, hit)| seed(rank, hit))
-                .collect();
+            let Seeded {
+                seeds,
+                notice: search_notice,
+                lanes,
+            } = match p.symbol.as_deref() {
+                Some(name) => self.symbol_seeds(name, p.path.as_deref())?,
+                None => self.search_seeds(&task, p.path.as_deref(), &mut notes)?,
+            };
             let seed_count = seeds.len();
             let related = if p.estimate {
                 notes.push(ESTIMATE_UNEXPANDED.to_string());
@@ -132,7 +133,7 @@ mod enabled {
             let notice = self.lifecycle_notice().or(search_notice);
             let tag = (!p.estimate && notice.is_none()).then(|| etag(&items, token_budget));
             let unchanged = tag.is_some() && tag == p.if_none_match;
-            let coverage = coverage(&items, seed_count, &ranking.lanes_ran, omitted);
+            let coverage = coverage(&items, seed_count, &lanes, omitted);
             Ok(TaskContextResponse {
                 task,
                 etag: tag,
@@ -150,6 +151,74 @@ mod enabled {
                 notice,
                 elapsed_us: elapsed_us(started),
             })
+        }
+
+        /// The seeds a hybrid search of `task` picks, best first.
+        fn search_seeds(&self, task: &str, path: Option<&str>, notes: &mut Vec<String>) -> Result<Seeded, EngineError> {
+            let page = self.code_search(search_params(task, path)?, &|| false)?;
+            let ranking = page.ranking;
+            notes.extend(
+                ranking
+                    .lanes_unavailable
+                    .iter()
+                    .map(|lane| format!("search lane `{}` did not run: {}", lane.lane, lane.reason)),
+            );
+            let seeds = ranking
+                .hits
+                .iter()
+                .enumerate()
+                .map(|(rank, hit)| seed(rank, hit))
+                .collect();
+            Ok(Seeded {
+                seeds,
+                notice: page.notice,
+                lanes: ranking.lanes_ran,
+            })
+        }
+
+        /// The definitions named exactly `name`, best first, as seeds: no search runs.
+        fn symbol_seeds(&self, name: &str, path: Option<&str>) -> Result<Seeded, EngineError> {
+            let found = self.code_symbols(CodeSymbolsParams {
+                name: name.to_string(),
+                kind: None,
+                path: path.map(str::to_string),
+                language: None,
+                fuzzy: None,
+                limit: Some(SEEDS_MAX),
+                cursor: None,
+                max_tokens: Some(SEARCH_TOKENS),
+                changed: None,
+            })?;
+            let seeds = found
+                .results
+                .into_iter()
+                .filter(|hit| hit.name == name)
+                .enumerate()
+                .map(|(rank, hit)| {
+                    let end_line = self.definition_end(&hit);
+                    symbol_seed(rank, hit, end_line)
+                })
+                .collect();
+            Ok(Seeded {
+                seeds,
+                notice: found.notice,
+                lanes: vec!["symbol".to_string()],
+            })
+        }
+
+        /// The last line of the definition `hit` names, or its first line when that cannot be read.
+        fn definition_end(&self, hit: &SearchHitView) -> u32 {
+            let read = self.code_read(CodeReadParams {
+                path: hit.path.clone(),
+                symbol: Some(hit.name.clone()),
+                kind: None,
+                line: Some(hit.line),
+                end_line: None,
+            });
+            match read {
+                Ok(CodeReadResult::Symbol(symbol)) => symbol.end_line,
+                _ => hit.line,
+            }
         }
 
         /// The callers and callees of the leading expandable seeds, best graded first, without a
@@ -300,8 +369,13 @@ mod enabled {
     /// Refuse arguments the command cannot serve, naming the fix.
     fn check(task: &str, p: &TaskContextParams) -> Result<(), EngineError> {
         let refuse = |problem: &str| EngineError::invalid_argument(format!("`code context`: {problem}"));
-        if task.is_empty() {
-            return Err(refuse("`task` is empty; describe the work in plain words"));
+        if task.is_empty() && p.symbol.is_none() {
+            return Err(refuse(
+                "`task` is empty; describe the work in plain words or name a `symbol` to seed from",
+            ));
+        }
+        if p.symbol.as_deref().is_some_and(|name| name.trim().is_empty()) {
+            return Err(refuse("`symbol` is empty; pass the name of the definition to start from"));
         }
         if p.token_budget == Some(0) {
             return Err(refuse("`token_budget` is 0; pass a positive number of tokens"));
@@ -324,26 +398,45 @@ mod enabled {
         .map_err(|error| EngineError::internal(format!("`code context`: search arguments: {error}")))
     }
 
-    /// The seed the search hit at `rank` (0-based) makes.
-    fn seed(rank: usize, hit: &CodeSearchHit) -> Candidate {
-        let wanted = match rank {
+    /// What the seed at `rank` (0-based) ranks for.
+    fn wanted_at(rank: usize) -> Fidelity {
+        match rank {
             r if r < BODY_SEEDS => Fidelity::Body,
             r if r < BODY_SEEDS + SIGNATURE_SEEDS => Fidelity::Signature,
             _ => Fidelity::Pointer,
-        };
+        }
+    }
+
+    fn seed_candidate(rank: usize, path: RelPath, symbol: String, line: u32, end_line: u32) -> Candidate {
         Candidate {
             item: ContextItem {
-                path: RelPath::from(hit.path.as_str()),
-                symbol: hit.symbol.clone(),
-                line: hit.line_start,
+                path,
+                symbol,
+                line,
                 role: Role::Seed,
                 fidelity: Fidelity::Pointer,
                 resolution: None,
                 text: None,
             },
-            end_line: Some(hit.line_end),
-            wanted,
+            end_line: Some(end_line),
+            wanted: wanted_at(rank),
         }
+    }
+
+    /// The seed the search hit at `rank` (0-based) makes.
+    fn seed(rank: usize, hit: &CodeSearchHit) -> Candidate {
+        seed_candidate(
+            rank,
+            RelPath::from(hit.path.as_str()),
+            hit.symbol.clone(),
+            hit.line_start,
+            hit.line_end,
+        )
+    }
+
+    /// The seed the definition at `rank` (0-based) of a `symbol` seed makes.
+    fn symbol_seed(rank: usize, hit: SearchHitView, end_line: u32) -> Candidate {
+        seed_candidate(rank, hit.path, hit.name, hit.line, end_line)
     }
 
     fn related(item: ContextItem, wanted: Fidelity) -> Candidate {
@@ -434,6 +527,40 @@ mod enabled {
             };
             assert!(check("a", &both).unwrap_err().to_string().contains("`estimate`"));
             assert!(check("a", &params("a")).is_ok());
+        }
+
+        #[test]
+        fn a_symbol_stands_in_for_the_task_and_an_empty_symbol_is_refused() {
+            let symbol = |name: &str| TaskContextParams {
+                symbol: Some(name.to_string()),
+                ..params("")
+            };
+            assert!(check("", &symbol("open")).is_ok());
+            assert!(
+                check("", &symbol("  "))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("`symbol` is empty")
+            );
+        }
+
+        #[test]
+        fn a_symbol_seed_ranks_by_position_and_reads_to_the_definitions_end() {
+            let view = |name: &str, line: u32| SearchHitView {
+                path: RelPath::from("src/a.rs"),
+                line,
+                kind: "function",
+                name: name.to_string(),
+                signature: None,
+                stale: false,
+            };
+            let first = symbol_seed(0, view("open", 12), 40);
+            assert_eq!(
+                (first.item.symbol.as_str(), first.item.line, first.end_line, first.wanted),
+                ("open", 12, Some(40), Fidelity::Body)
+            );
+            assert_eq!(first.item.role, Role::Seed);
+            assert_eq!(symbol_seed(9, view("open", 12), 40).wanted, Fidelity::Pointer);
         }
 
         #[test]

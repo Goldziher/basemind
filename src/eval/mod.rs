@@ -77,7 +77,7 @@ fn parse_mode(s: &str) -> std::result::Result<EvalMode, String> {
         format!(
             "unknown mode `{s}` (symbols, outline, references, callers, implementations, dependents, grep, \
              find, read, git_search, git_path, git_symbol, blame, blame_symbol, diff, diff_structural, docs, \
-             impact, cycles, grep_changed, find_large, read_around, explain)"
+             impact, cycles, grep_changed, find_large, read_around, explain, context)"
         )
     })
 }

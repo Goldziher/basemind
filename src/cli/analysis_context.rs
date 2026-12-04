@@ -13,7 +13,12 @@ use super::super::context::CliContext;
 #[derive(Args, Debug)]
 pub struct ContextArgs {
     /// The task, in plain words: what the code to find does or what is to be changed.
-    task: String,
+    #[arg(required_unless_present = "symbol")]
+    task: Option<String>,
+    /// Seed the pack with the definitions of this exact name instead of searching, so a caller who
+    /// knows the entry point skips the search step.
+    #[arg(long)]
+    symbol: Option<String>,
     /// Narrow the search for seeds to a path prefix, or a glob when it has `*`, e.g. `src/`.
     #[arg(long)]
     path: Option<String>,
@@ -30,7 +35,8 @@ pub struct ContextArgs {
 
 pub(super) async fn call(tools: &CliContext, args: ContextArgs) -> Result<CallToolResult, McpError> {
     let p = TaskContextParams {
-        task: args.task,
+        task: args.task.unwrap_or_default(),
+        symbol: args.symbol,
         path: args.path,
         token_budget: args.token_budget,
         estimate: args.estimate,

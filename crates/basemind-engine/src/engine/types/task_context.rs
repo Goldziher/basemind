@@ -10,8 +10,14 @@ use crate::path::RelPath;
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskContextParams {
-    /// The task, in plain words: what the code to find does or what is to be changed.
+    /// The task, in plain words: what the code to find does or what is to be changed. May be empty
+    /// when `symbol` names the entry point.
+    #[serde(default)]
     pub task: String,
+    /// The name of a definition to seed the pack with, in place of the search: the definitions of
+    /// that exact name become the seeds, so a caller who knows the entry point skips the search step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
     /// Prefix, or a glob when it has `*`, that narrows the search for seeds, e.g. `src/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,

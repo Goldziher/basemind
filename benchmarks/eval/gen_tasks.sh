@@ -10,7 +10,7 @@
 # whose gold this harness can derive for it (README, "Generators"):
 #
 #   rust        symbols, outline, references, callers, implementations, dependents, read (`rust_gold`),
-#               every git kind, impact/cycles over `use`, explain
+#               every git kind, impact/cycles over `use`, explain, context
 #   python      symbols, outline, references, callers, dependents (`ast`), impact/cycles over `import`
 #   typescript  symbols, references, dependents (`_langs.py`, from the text), impact/cycles over relative imports and
 #               barrels
@@ -122,6 +122,8 @@ analysis() {
   if [ "${language}" = rust ]; then
     gen gen_explain.py "${repo}" "${tmp}/explain-${ext}.jsonl" --ext rs
     files+=("${tmp}/explain-${ext}.jsonl")
+    gen gen_context.py "${repo}" "${tmp}/context-${ext}.jsonl" --ext rs
+    files+=("${tmp}/context-${ext}.jsonl")
   fi
   local f
   for f in "${files[@]}"; do tag "${f}" "${ext}" "${multi}"; done

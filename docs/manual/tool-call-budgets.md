@@ -27,6 +27,7 @@ first call after a restart, or while a scan runs, is outside them: it answers wi
 | `find_files` listing | `basemind code files` | 5 ms | 30 ms | 200 files | 5000 files |
 | `find_files` with `query` | `basemind code find` | 25 ms | 90 ms | 200 files | 5000 files |
 | `code_search` | `basemind code search` | 120 ms | 600 ms | 10 hits | 100 hits |
+| `code_context` | `basemind code context` | 250 ms | 1.2 s | one pack of 6000 tokens | 10 seeds, 3 expanded, 200 lines a body |
 | `docs_search` | `basemind docs search` | 150 ms | 800 ms | 10 hits | 100 hits |
 | `git_log` recent | `basemind git log` | 5 ms | 30 ms | 20 commits | 100 commits |
 | `git_log` with `path` | same | 10 ms | 60 ms | 20 commits | 100 commits, 10,000 walked |

@@ -35,6 +35,7 @@ TOOLS = {
     "git_blame": ["blame", "blame_symbol"],
     "git_diff": ["diff", "diff_structural"],
     "code_explain": ["explain"],
+    "code_context": ["context"],
 }
 TOOL_OF = {kind: tool for tool, kinds in TOOLS.items() for kind in kinds}
 EXEMPT = ["memory_save", "memory_search", "index_status", "index_rescan"]

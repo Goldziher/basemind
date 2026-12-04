@@ -66,6 +66,7 @@ class GateSummary(unittest.TestCase):
             "find_large": "find_files",
             "read_around": "code_grep",
             "explain": "code_explain",
+            "context": "code_context",
         }
         for kind, tool in owners.items():
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:

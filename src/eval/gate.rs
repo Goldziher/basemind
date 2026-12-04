@@ -109,7 +109,8 @@ pub fn job(mode: EvalMode) -> Job {
         | EvalMode::DiffStructural
         | EvalMode::Docs
         | EvalMode::ReadAround
-        | EvalMode::Explain => Job::Reducing,
+        | EvalMode::Explain
+        | EvalMode::Context => Job::Reducing,
         EvalMode::Cycles => Job::Correctness,
     }
 }
