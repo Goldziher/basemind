@@ -470,6 +470,9 @@ mod lazy_cache_tests;
 mod tool_contract_tests;
 
 #[cfg(test)]
+mod watcher_liveness_tests;
+
+#[cfg(test)]
 mod map_cache_tests {
     use super::*;
     use crate::engine::Lifecycle;

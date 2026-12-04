@@ -568,7 +568,11 @@ fn spawn_drift_janitor(ws: std::sync::Weak<Workspace>, stopping: Arc<std::sync::
 
 /// One janitor pass from index position `cursor`; the position of the next. A difference is
 /// confirmed after [`DRIFT_RECHECK_GRACE`] against the index as it is then.
-fn janitor_pass(ws: &std::sync::Weak<Workspace>, stopping: &std::sync::atomic::AtomicBool, cursor: usize) -> usize {
+pub(super) pub(super) fn janitor_pass(
+    ws: &std::sync::Weak<Workspace>,
+    stopping: &std::sync::atomic::AtomicBool,
+    cursor: usize,
+) -> usize {
     let sampled = ws.upgrade().filter(|ws| !ws.watch_health.is_stale()).and_then(|ws| {
         let store = ws.try_store_read().ok()?;
         Some(crate::drift::sample_drifted(
