@@ -73,7 +73,7 @@ impl WorkspacePool {
                         root.to_path_buf(),
                     );
                     let hosted = crate::comms::read_stack_gate::run_gated_build(
-                        std::sync::Arc::clone(&crate::comms::read_stack_gate::READ_STACK_BUILD_GATE),
+                        crate::comms::read_stack_gate::READ_STACK_BUILD_GATE.clone(),
                         crate::comms::read_stack_gate::READ_STACK_BUILD_GATE_WAIT,
                         move || pool.host_read_stack(&building, &root_buf, git_history),
                     )

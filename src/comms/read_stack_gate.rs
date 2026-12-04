@@ -7,22 +7,22 @@
 //! admits [`crate::mcp::background_pool::build_slots`] of them, which the background pool keeps a
 //! thread spare beside for term warms.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use crate::mcp::async_gate::AsyncGate;
 
-/// The gate every hosted read-stack build takes a permit of. An `Arc` so the permit can be owned by
-/// the build itself ([`run_gated_build`]).
-pub(crate) static READ_STACK_BUILD_GATE: LazyLock<Arc<Semaphore>> = LazyLock::new(new_build_gate);
+/// The gate every hosted read-stack build takes a permit of. The permit is owned by the build itself
+/// ([`run_gated_build`]).
+pub(crate) static READ_STACK_BUILD_GATE: LazyLock<AsyncGate> = LazyLock::new(new_build_gate);
 
 /// How long a read-stack build may queue for the gate before giving up, so wedged builds (network
 /// FS, a giant repo) cannot park every other workspace's first use forever.
 pub(crate) const READ_STACK_BUILD_GATE_WAIT: Duration = Duration::from_secs(15 * 60);
 
 /// A gate of [`crate::mcp::background_pool::build_slots`] permits.
-fn new_build_gate() -> Arc<Semaphore> {
-    Arc::new(Semaphore::new(crate::mcp::background_pool::build_slots()))
+fn new_build_gate() -> AsyncGate {
+    AsyncGate::new(crate::mcp::background_pool::build_slots())
 }
 
 /// Run `build` on the background pool ([`crate::mcp::background_pool`]) while holding one permit of
@@ -30,14 +30,14 @@ fn new_build_gate() -> Arc<Semaphore> {
 /// when the awaiting future is dropped: a cancelled caller (client disconnect, timeout, drain) cannot
 /// free its permit while its build is still running and let one more O(corpus) build start beside it.
 pub(crate) async fn run_gated_build<T: Send + 'static>(
-    gate: Arc<Semaphore>,
+    gate: AsyncGate,
     wait: Duration,
     build: impl FnOnce() -> T + Send + 'static,
 ) -> anyhow::Result<T> {
-    let permit = tokio::time::timeout(wait, gate.acquire_owned())
+    let permit = gate
+        .acquire_timeout(wait)
         .await
-        .map_err(|_| anyhow::anyhow!("timed out after {wait:?} waiting for the read stack build gate"))?
-        .map_err(|closed| anyhow::anyhow!("read stack build gate closed: {closed}"))?;
+        .ok_or_else(|| anyhow::anyhow!("timed out after {wait:?} waiting for the read stack build gate"))?;
     crate::mcp::background_pool::background()
         .run(move || {
             let _permit = permit;

@@ -5,24 +5,27 @@
 //! agent request and forwarded read. Waiting for a slot holds no thread, so the reads behind a
 //! burst of scans are answered while the scans queue.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-/// The slots every daemon scan takes one of: [`DEFAULT_SCAN_SLOTS`](crate::pool_config::DEFAULT_SCAN_SLOTS)
-/// of them, the number the engine's [`PoolConfig`](crate::pool_config::PoolConfig) defaults to.
-pub(crate) static RESCAN_SLOTS: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(crate::pool_config::DEFAULT_SCAN_SLOTS);
+use crate::mcp::async_gate::AsyncGate;
+use crate::pool_config::PoolConfig;
+
+/// The slots every daemon scan takes one of: [`PoolConfig::scan_slots`] of them, held by the
+/// engine's permit gate ([`crate::permit_gate`]).
+pub(crate) static RESCAN_SLOTS: LazyLock<AsyncGate> =
+    LazyLock::new(|| AsyncGate::new(PoolConfig::default().scan_slots));
 
 /// Run `f` on a blocking thread once one of `slots` is free. The permit moves into the closure, so
 /// it is held until the work itself ends, even when the caller stops waiting for it.
 pub(crate) async fn on_blocking_slot<T, F>(
-    slots: &'static tokio::sync::Semaphore,
+    slots: &'static AsyncGate,
     f: F,
 ) -> Result<T, tokio::task::JoinError>
 where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    let permit = acquire(slots).await;
+    let permit = slots.acquire().await;
     tokio::task::spawn_blocking(crate::spans::carry(move || {
         let _permit = permit;
         f()
@@ -36,7 +39,7 @@ where
 /// `next` is asked only once a slot is held, so the batches that arrive while the drain waits are
 /// merged into the pass it takes ([`crate::engine::scan_queue::ScanQueue::take`]). A pass that
 /// panics is logged and the drain goes on with the next one.
-pub(crate) async fn drain<P, N, R>(slots: &'static tokio::sync::Semaphore, next: N, run: R)
+pub(crate) async fn drain<P, N, R>(slots: &'static AsyncGate, next: N, run: R)
 where
     P: Send + 'static,
     N: Fn() -> Option<P> + Send,
@@ -44,7 +47,7 @@ where
 {
     let run = Arc::new(run);
     loop {
-        let permit = acquire(slots).await;
+        let permit = slots.acquire().await;
         let Some(pass) = next() else {
             return;
         };
@@ -58,21 +61,6 @@ where
             tracing::error!(%error, "queued watcher scan panicked");
         }
     }
-}
-
-/// Take a slot, recording on the current `op` span how long the call waited for one when none was free.
-async fn acquire(slots: &'static tokio::sync::Semaphore) -> tokio::sync::SemaphorePermit<'static> {
-    if let Ok(permit) = slots.try_acquire() {
-        return permit;
-    }
-    let started = std::time::Instant::now();
-    // The semaphores are statics that are never closed. ~keep
-    let permit = slots
-        .acquire()
-        .await
-        .unwrap_or_else(|_| unreachable!("scan slots are never closed"));
-    crate::spans::record_wait(started.elapsed());
-    permit
 }
 
 #[cfg(test)]

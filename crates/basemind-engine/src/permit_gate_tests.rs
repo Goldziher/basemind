@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -100,4 +101,22 @@ fn no_more_than_the_limit_run_at_once() {
         "the gate filled and never overflowed"
     );
     assert_eq!(gate.in_use(), 0);
+}
+
+#[test]
+fn a_release_hook_runs_once_per_freed_slot() {
+    let released = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&released);
+    let gate = PermitGate::with_release_hook(2, move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    });
+
+    let first = gate.try_acquire().expect("first slot");
+    let second = gate.try_acquire().expect("second slot");
+    assert_eq!(released.load(Ordering::SeqCst), 0, "taking a slot runs no hook");
+
+    drop(first);
+    assert_eq!(released.load(Ordering::SeqCst), 1);
+    drop(second);
+    assert_eq!(released.load(Ordering::SeqCst), 2);
 }

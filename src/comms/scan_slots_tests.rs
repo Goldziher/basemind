@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
 
-use tokio::sync::Semaphore;
+use crate::mcp::async_gate::AsyncGate;
 
 use super::{drain, on_blocking_slot};
 use crate::engine::scan_queue::{QueuedPass, ScanQueue};
@@ -15,7 +15,7 @@ use crate::engine::types::index::QueuedScan;
 /// Rescans past the bound wait for a slot instead of taking more blocking threads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rescans_past_the_bound_wait_for_a_slot() {
-    static SLOTS: Semaphore = Semaphore::const_new(2);
+    static SLOTS: LazyLock<AsyncGate> = LazyLock::new(|| AsyncGate::new(2));
     static RUNNING: AtomicUsize = AtomicUsize::new(0);
     static PEAK: AtomicUsize = AtomicUsize::new(0);
     let tasks: Vec<_> = (0..6)
@@ -89,7 +89,7 @@ fn batch(workspace: usize, names: &[&str]) -> Vec<PathBuf> {
 
 /// Start the drain of workspace `id`'s queue, as the serve watcher does for its first batch.
 fn start_drain(
-    slots: &'static Semaphore,
+    slots: &'static AsyncGate,
     id: usize,
     queue: &Arc<ScanQueue>,
     passes: &Arc<Passes>,
@@ -115,7 +115,7 @@ fn start_drain(
 /// two later ones in one more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_storm_over_ten_workspaces_runs_at_most_the_slot_count_and_merges_later_batches() {
-    static SLOTS: Semaphore = Semaphore::const_new(4);
+    static SLOTS: LazyLock<AsyncGate> = LazyLock::new(|| AsyncGate::new(4));
     let (passes, gate) = (Arc::new(Passes::default()), Arc::new(Gate::default()));
     let _release = OpenOnDrop(Arc::clone(&gate));
     let queues: Vec<Arc<ScanQueue>> = (0..10).map(|_| Arc::default()).collect();
@@ -186,14 +186,14 @@ async fn a_storm_over_ten_workspaces_runs_at_most_the_slot_count_and_merges_late
 /// answered: a drain waits for its slot without holding a thread, and runs no pass until it has one.
 #[test]
 fn a_read_during_a_storm_is_answered_while_every_slot_is_taken() {
-    static SLOTS: Semaphore = Semaphore::const_new(2);
+    static SLOTS: LazyLock<AsyncGate> = LazyLock::new(|| AsyncGate::new(2));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(1)
         .enable_time()
         .build()
         .expect("runtime");
     runtime.block_on(async {
-        let held = SLOTS.acquire_many(2).await.expect("slots");
+        let held = (SLOTS.acquire().await, SLOTS.acquire().await);
         let (passes, gate) = (Arc::new(Passes::default()), Arc::new(Gate::default()));
         gate.open();
         let queues: Vec<Arc<ScanQueue>> = (0..10).map(|_| Arc::default()).collect();
@@ -230,5 +230,5 @@ fn the_daemons_scan_slots_equal_the_pool_configs_default() {
     let config = crate::pool_config::PoolConfig::default();
 
     assert_eq!(config.scan_slots, 4);
-    assert_eq!(super::RESCAN_SLOTS.available_permits(), config.scan_slots);
+    assert_eq!(super::RESCAN_SLOTS.available(), config.scan_slots);
 }

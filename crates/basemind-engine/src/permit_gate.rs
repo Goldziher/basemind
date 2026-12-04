@@ -10,11 +10,24 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-#[derive(Debug)]
+/// Called after a slot is freed, so a host that waits on a runtime can wake its waiters.
+type ReleaseHook = Arc<dyn Fn() + Send + Sync>;
+
 struct Slots {
     limit: usize,
     in_use: Mutex<usize>,
     freed: Condvar,
+    on_release: Option<ReleaseHook>,
+}
+
+impl std::fmt::Debug for Slots {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Slots")
+            .field("limit", &self.limit)
+            .field("in_use", &*self.lock())
+            .field("on_release", &self.on_release.is_some())
+            .finish()
+    }
 }
 
 impl Slots {
@@ -39,17 +52,32 @@ impl Drop for Permit {
     fn drop(&mut self) {
         *self.slots.lock() -= 1;
         self.slots.freed.notify_all();
+        if let Some(on_release) = &self.slots.on_release {
+            on_release();
+        }
     }
 }
 
 impl PermitGate {
     /// A gate of `limit` slots, with zero raised to one: a gate nothing can pass would wedge its host.
     pub fn new(limit: usize) -> Self {
+        Self::build(limit, None)
+    }
+
+    /// A gate of `limit` slots that calls `on_release` after each slot is freed. A host that waits on
+    /// an async runtime passes a wake-up here, so its waiters retry [`Self::try_acquire`] without the
+    /// engine knowing the runtime.
+    pub fn with_release_hook(limit: usize, on_release: impl Fn() + Send + Sync + 'static) -> Self {
+        Self::build(limit, Some(Arc::new(on_release)))
+    }
+
+    fn build(limit: usize, on_release: Option<ReleaseHook>) -> Self {
         Self {
             slots: Arc::new(Slots {
                 limit: limit.max(1),
                 in_use: Mutex::new(0),
                 freed: Condvar::new(),
+                on_release,
             }),
         }
     }

@@ -10,6 +10,7 @@
 
 mod adapter;
 pub(crate) mod admission;
+pub(crate) mod async_gate;
 /// Who a daemon-hosted session is to the agent tools.
 #[cfg(all(feature = "comms", any(unix, windows)))]
 mod agent_context;

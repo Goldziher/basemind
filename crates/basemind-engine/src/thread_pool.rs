@@ -5,6 +5,7 @@
 //! build can fail while the winner's pool is there to use. Here one lock covers the build and its
 //! publication, and a failed build publishes nothing, so the next call builds again.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The pool in `cell`, built by `build` when `cell` is still empty. Concurrent first callers wait
@@ -23,6 +24,27 @@ pub(crate) fn built_once<E>(
     }
     let pool = build()?;
     Ok(cell.get_or_init(|| pool))
+}
+
+/// Log once at `warn` when a caller asked for `requested` workers of the process-wide `pool` named
+/// `name` but the pool built for an earlier caller has another width. `0` asks for the automatic
+/// size and never mismatches. `warned` is the call site's own flag, so each pool warns once.
+pub(crate) fn warn_once_on_width_mismatch(
+    warned: &AtomicBool,
+    name: &str,
+    requested: usize,
+    pool: &rayon::ThreadPool,
+) {
+    let applied = pool.current_num_threads();
+    if requested == 0 || requested == applied || warned.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tracing::warn!(
+        pool = name,
+        requested,
+        applied,
+        "the {name} pool is process-wide and was sized by an earlier caller: {applied} workers apply, not the {requested} requested"
+    );
 }
 
 #[cfg(test)]
@@ -64,6 +86,19 @@ mod tests {
             .collect();
         assert_eq!(BUILDS.load(Ordering::SeqCst), 1);
         assert!(pools.iter().all(|pool| std::ptr::eq(*pool, pools[0])));
+    }
+
+    #[test]
+    fn a_width_mismatch_sets_the_warned_flag_once_and_a_match_or_auto_does_not() {
+        let pool = one_worker().expect("pool");
+        let warned = AtomicBool::new(false);
+
+        warn_once_on_width_mismatch(&warned, "test", 0, &pool);
+        warn_once_on_width_mismatch(&warned, "test", 1, &pool);
+        assert!(!warned.load(Ordering::SeqCst), "auto and a matching width stay silent");
+
+        warn_once_on_width_mismatch(&warned, "test", 3, &pool);
+        assert!(warned.load(Ordering::SeqCst), "a differing width warns");
     }
 
     #[test]
