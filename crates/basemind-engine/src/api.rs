@@ -40,3 +40,4 @@ pub use crate::scan_retrieval::RetrievalError;
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
 pub use crate::store::{Store, VIEW_WORKING};
+pub use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};

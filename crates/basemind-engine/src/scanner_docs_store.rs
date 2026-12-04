@@ -12,7 +12,7 @@ use ahash::{AHashMap, AHashSet};
 
 use crate::config::Config;
 use crate::extract::doc::{DocBlobs, FileMapDoc};
-use crate::lance::docs::{DocStore, doc_key, group_store_dir, mime_group};
+use crate::lance::docs::{DocStore, doc_key, group_store_dir_of, mime_group};
 use crate::lance::docs_schema::{DocChunkRow, DocRows, SECTION_SEPARATOR};
 use crate::scanner_filter::Filters;
 use crate::store::Store;
@@ -37,7 +37,7 @@ pub(crate) fn open_doc_store(store: &Store, config: &Config, create: bool) -> Re
     }
     let preset = &config.documents.embedding_preset;
     let dim = super::preset_dim(preset).map_err(|error| error.to_string())?;
-    let dir = group_store_dir(&store.root, preset, dim);
+    let dir = group_store_dir_of(&store.identity.group, preset, dim);
     let opened = if create {
         DocStore::shared(&dir, dim, preset).map(Some)
     } else {
@@ -54,7 +54,9 @@ pub(crate) fn open_doc_store(store: &Store, config: &Config, create: bool) -> Re
 /// preset) counts as present: the open reports it.
 fn doc_store_exists(store: &Store, config: &Config) -> bool {
     let preset = &config.documents.embedding_preset;
-    super::preset_dim(preset).map_or(true, |dim| DocStore::exists(&group_store_dir(&store.root, preset, dim)))
+    super::preset_dim(preset).map_or(true, |dim| {
+        DocStore::exists(&group_store_dir_of(&store.identity.group, preset, dim))
+    })
 }
 
 /// How long a group retrieval store of another embedding model may go unused by any scan before a

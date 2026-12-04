@@ -276,7 +276,15 @@ pub struct WorkspaceMarker {
 /// deliberately, mirroring the `.lock.meta` writer.
 pub fn ensure_workspace_marker(basemind_dir: &Path, root: &Path) {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let group = repo_group_key(&canonical);
+    ensure_workspace_marker_for(basemind_dir, root, &crate::workspace_id::GroupId::from_root(&canonical));
+}
+
+/// [`ensure_workspace_marker`] for a workspace whose group is `group`, which a host may have
+/// supplied instead of the one `root` derives. The marker's `root` is the last root the workspace's
+/// identity was opened at.
+pub fn ensure_workspace_marker_for(basemind_dir: &Path, root: &Path, group: &crate::workspace_id::GroupId) {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let group = group.as_str().to_string();
     if let Some(existing) = read_workspace_marker(basemind_dir)
         && existing.root == canonical
         && existing.group.as_deref() == Some(group.as_str())

@@ -137,8 +137,8 @@ mod enabled {
             let preset = &self.config.documents.embedding_preset;
             let dim = crate::scanner_docs::preset_dim(preset)
                 .map_err(|error| EngineError::unavailable(format!("`docs_search`: {error}")))?;
-            let root = self.store_read().root.clone();
-            DocStore::shared_existing(&crate::lance::docs::group_store_dir(&root, preset, dim), dim, preset).map_err(
+            let group = self.store_read().identity.group.clone();
+            DocStore::shared_existing(&crate::lance::docs::group_store_dir_of(&group, preset, dim), dim, preset).map_err(
                 |error| EngineError::unavailable(format!("`docs_search`: the document store did not open: {error:#}")),
             )
         }

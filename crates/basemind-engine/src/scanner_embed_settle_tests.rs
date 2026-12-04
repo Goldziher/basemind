@@ -34,11 +34,11 @@ fn workspace_with(entry: DocEntry) -> (tempfile::TempDir, Store, ConfigV1) {
 /// The record's `total` once the pass settled, `None` when it was removed.
 fn settled_total(
     entry: DocEntry,
-    settle: fn(&std::path::Path, &Store, &ConfigV1, &Filters, &ScanSource<'_>),
+    settle: fn(&Store, &ConfigV1, &Filters, &ScanSource<'_>),
 ) -> Option<usize> {
     let (tmp, store, config) = workspace_with(entry);
     let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("filters");
-    settle(tmp.path(), &store, &config, &filters, &ScanSource::WorkingTree);
+    settle(&store, &config, &filters, &ScanSource::WorkingTree);
     embed_progress::read(&crate::store_layout::workspace_cache_dir(tmp.path())).map(|record| record.total)
 }
 

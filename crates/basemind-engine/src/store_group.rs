@@ -9,10 +9,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Index, LockHolder, StoreError, acquire_lock_as, memory_store_dir};
+use super::{Index, LockHolder, StoreError, acquire_lock_as};
 use crate::index::group::{GroupDb, GroupLock};
 use crate::index::{IndexDb, IndexError};
-use crate::store_layout::{group_db_dir_in, group_index_dir, workspace_key};
+use crate::data_root::DataRoot;
+use crate::store_layout::group_db_dir_in;
+use crate::workspace_id::StoreIdentity;
+
+fn memory_store_dir_of(identity: &StoreIdentity) -> std::path::PathBuf {
+    DataRoot::current().memory_store_dir_of(&identity.group)
+}
 
 /// File in the group directory naming the checkout that keyed it, for diagnostics.
 const GROUP_MARKER_FILE: &str = "group.json";
@@ -73,8 +79,12 @@ fn write_group_marker(dir: &Path, root: &Path) {
 
 /// The group database of `root`, opened for a writer: this process's handle, or a new one under the
 /// group lock. A database found damaged is rebuildable cache and is replaced.
-fn open_group_for_writer(root: &Path, holder: LockHolder) -> Result<Arc<GroupDb>, StoreError> {
-    let dir = group_index_dir(root);
+fn open_group_for_writer(
+    root: &Path,
+    identity: &StoreIdentity,
+    holder: LockHolder,
+) -> Result<Arc<GroupDb>, StoreError> {
+    let dir = DataRoot::current().group_index_dir_of(&identity.group);
     let group = match open_with_retry(&dir, holder) {
         Err(StoreError::Index(IndexError::Corrupt(error))) => {
             tracing::warn!(%error, dir = %dir.display(), "group index is damaged; discarding it for a rebuild");
@@ -126,15 +136,16 @@ fn reconcile(index: &mut Index, group: &GroupDb, db: &IndexDb, view_id: u32, vie
 /// scan does once its free-space check has passed, so a refusal leaves the old release's index.
 pub(super) fn open_index_for_writer(
     root: &Path,
+    identity: &StoreIdentity,
     view: &str,
     view_dir: &Path,
     index: &mut Index,
     holder: LockHolder,
 ) -> Result<(IndexDb, bool, bool), StoreError> {
-    let group = open_group_for_writer(root, holder)?;
-    let claim = group.claim_view(&workspace_key(root), view)?;
+    let group = open_group_for_writer(root, identity, holder)?;
+    let claim = group.claim_view(identity.workspace.as_str(), view)?;
     let view_id = claim.id();
-    let db = group.open_claimed(claim, &memory_store_dir(root), false)?;
+    let db = group.open_claimed(claim, &memory_store_dir_of(identity), false)?;
     let mut legacy_adopted = false;
     if view_dir.join(crate::index::INDEX_DIR).exists() {
         if db.adopt_legacy_view_notes(view_dir)? {
@@ -201,12 +212,12 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
 /// the view was never scanned into the group, or its file map does not match the group. The second
 /// value says whether a scan owes the view a rebuild.
 pub(super) fn open_index_read_only(
-    root: &Path,
+    identity: &StoreIdentity,
     view: &str,
     index: &Index,
     access: ReadAccess,
 ) -> Result<(Option<IndexDb>, bool), StoreError> {
-    let dir = group_index_dir(root);
+    let dir = DataRoot::current().group_index_dir_of(&identity.group);
     let held = GroupDb::shared(&group_db_dir_in(&dir));
     let group = match (held, access) {
         (Some(group), _) => group,
@@ -218,11 +229,11 @@ pub(super) fn open_index_read_only(
             Err(error) => return Err(error),
         },
     };
-    let Some(claim) = group.claim_existing_view(&workspace_key(root), view)? else {
+    let Some(claim) = group.claim_existing_view(identity.workspace.as_str(), view)? else {
         return Ok((None, !index.files.is_empty()));
     };
     let view_id = claim.id();
-    let db = group.open_claimed(claim, &memory_store_dir(root), true)?;
+    let db = group.open_claimed(claim, &memory_store_dir_of(identity), true)?;
     // A view with no file map yet claims nothing, so it is read as it stands, as a view with a
     // database of its own is. ~keep
     let claims_nothing = index.group_incarnation == 0 && index.files.is_empty() && index.generation == 0;
@@ -239,8 +250,8 @@ const REOPEN_RELEASE_POLL: std::time::Duration = std::time::Duration::from_milli
 /// A fresh handle on `view` of `root`'s group, for a store whose handle was poisoned and dropped. A
 /// handle still open elsewhere in this process would be handed back by the registry, so the reopen
 /// waits for every one to drop and fails with [`IndexError::StillOpen`] when one outlives the wait.
-pub(super) fn reopen_view(root: &Path, view: &str) -> Result<IndexDb, IndexError> {
-    let dir = group_index_dir(root);
+pub(super) fn reopen_view(identity: &StoreIdentity, view: &str) -> Result<IndexDb, IndexError> {
+    let dir = DataRoot::current().group_index_dir_of(&identity.group);
     let deadline = std::time::Instant::now() + REOPEN_RELEASE_WAIT;
     let db_dir = group_db_dir_in(&dir);
     while GroupDb::shared(&db_dir).is_some() {
@@ -257,6 +268,6 @@ pub(super) fn reopen_view(root: &Path, view: &str) -> Result<IndexDb, IndexError
             source: std::io::Error::other(other.to_string()),
         },
     })?;
-    let claim = group.claim_view(&workspace_key(root), view)?;
-    group.open_claimed(claim, &memory_store_dir(root), false)
+    let claim = group.claim_view(identity.workspace.as_str(), view)?;
+    group.open_claimed(claim, &memory_store_dir_of(identity), false)
 }

@@ -43,10 +43,12 @@ pub use crate::store_layout::{
     BLOBS_DIR, CACHE_DIR, DATA_HOME_ENV, INDEX_FILE, LOCK_FILE, LOCK_META_FILE, MEMORY_STORE_DIR, PartialScan,
     REPOS_DIR, STATUS_SIDECAR_FILE, STATUS_SIDECAR_SCHEMA_VER, ScanHealth, StatusSidecar, VIEW_STAGED, VIEW_WORKING,
     VIEWS_DIR, WORKSPACE_MARKER_FILE, WORKSPACES_DIR, WorkspaceMarker, count_fm_blobs, ensure_workspace_marker,
+    ensure_workspace_marker_for,
     global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker, repo_group_dir, repo_group_key,
     status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir, workspace_key,
     write_status_sidecar,
 };
+pub use crate::workspace_id::StoreIdentity;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -294,6 +296,9 @@ pub struct DocEntry {
 
 pub struct Store {
     pub root: PathBuf,
+    /// The workspace and group identities the store's directories are named by: derived from
+    /// [`Store::root`] unless the host supplied them ([`Store::open_with_identity`]).
+    pub identity: crate::workspace_id::StoreIdentity,
     pub basemind_dir: PathBuf,
     /// Directory holding the content-addressed blob cache (`<hash>.{fm,doc,rref,chunk}.msgpack`, flat
     /// or in the bucket named for the first two digits of its hash, by the namespace's layout:
@@ -403,8 +408,20 @@ impl Store {
     /// Like [`Store::open`] but records which command (`serve` / `watch` / `scan` / `rescan`)
     /// is taking the lock, so a concurrent acquirer's contention error names the live holder.
     pub fn open_with_holder(root: &Path, view: &str, holder: LockHolder) -> Result<Self, StoreError> {
+        Self::open_with_identity(root, view, holder, StoreIdentity::from_root(root))
+    }
+
+    /// [`Store::open_with_holder`] under a host-supplied `identity`: the cache directory, the lock,
+    /// `status.json`, the group index and the memory store are named by it, not by `root`. The same
+    /// identity opened at two paths reuses one index; two identities at one path never share rows.
+    pub fn open_with_identity(
+        root: &Path,
+        view: &str,
+        holder: LockHolder,
+        identity: StoreIdentity,
+    ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
-        let basemind_dir = data_root.workspace_cache_dir(root);
+        let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
         ensure_dir(&basemind_dir)?;
         // Lock before creating any of the rebuildable subdirectories below: the cache-budget
         // eviction sweep (`store_gc_budget::evict_workspace`) takes this same lock before it
@@ -421,7 +438,7 @@ impl Store {
 
         let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
         ensure_dir(&view_dir)?;
-        ensure_workspace_marker(&basemind_dir, root);
+        ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         let mut reset_stale_schema = false;
         let mut index = match file_map::view_on_open(&view_dir) {
             ViewOnOpen::Keep(idx) => *idx,
@@ -446,10 +463,11 @@ impl Store {
             ViewOnOpen::Refuse(e) => return Err(e),
         };
         let (index_db, index_rebuild_needed, legacy_index_adopted) =
-            open_index_for_writer(root, view, &view_dir, &mut index, holder)?;
+            open_index_for_writer(root, &identity, view, &view_dir, &mut index, holder)?;
         let pending_vectors = crate::store_pending::PendingVectors::load(&view_dir);
         let mut store = Self {
             root: root.to_path_buf(),
+            identity,
             basemind_dir,
             blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
             blobs_dir,
@@ -504,7 +522,16 @@ impl Store {
     /// Reads the group index only through a handle this process already holds (ADR-0036 rule 3);
     /// otherwise, or when the index is held or unreadable, serves from blobs.
     pub fn open_read_only(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle))
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), StoreIdentity::from_root(root))
+    }
+
+    /// [`Store::open_read_only`] under a host-supplied `identity` ([`Store::open_with_identity`]).
+    pub fn open_read_only_with_identity(
+        root: &Path,
+        view: &str,
+        identity: StoreIdentity,
+    ) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity)
     }
 
     /// [`Store::open_read_only`] for one CLI command run with no daemon: when this process holds no
@@ -512,7 +539,7 @@ impl Store {
     /// for reading only, until the store is dropped. A held lock serves from blobs. Never use it for
     /// a long-lived reader: every writer of the group waits on the lock while the store lives.
     pub fn open_for_query(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::BriefLock))
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::BriefLock), StoreIdentity::from_root(root))
     }
 
     /// Open read-only WITHOUT ever touching the Fjall index (`index_db` is always `None`, so reads
@@ -523,7 +550,7 @@ impl Store {
     /// entirely leaves the daemon free to hold it; the daemon's own hosted read store attaches the
     /// writer's handle to a store opened this way.
     pub fn open_read_only_no_index(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, None)
+        Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root))
     }
 
     /// Shared body for the read-only opens. `index_access` says how the group index may be reached,
@@ -532,12 +559,13 @@ impl Store {
         root: &Path,
         view: &str,
         index_access: Option<group::ReadAccess>,
+        identity: StoreIdentity,
     ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
-        let basemind_dir = data_root.workspace_cache_dir(root);
+        let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
         if basemind_dir.exists() {
             let _ = migrate_legacy_index_into_views(&basemind_dir);
-            ensure_workspace_marker(&basemind_dir, root);
+            ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         }
         let blobs_dir = data_root.global_blobs_dir();
         let blobs_shared = true;
@@ -571,7 +599,7 @@ impl Store {
             wait_for_embed_worker(&basemind_dir);
         }
         let index_db = if let Some(access) = index_access.filter(|_| schema_ok && !writer_lock_is_held(&basemind_dir)) {
-            let (db, rebuild) = group::open_index_read_only(root, view, &index, access)?;
+            let (db, rebuild) = group::open_index_read_only(&identity, view, &index, access)?;
             index_rebuild_needed |= rebuild;
             db
         } else {
@@ -586,6 +614,7 @@ impl Store {
         let pending_vectors = crate::store_pending::PendingVectors::load(&view_dir);
         let store = Self {
             root: root.to_path_buf(),
+            identity,
             basemind_dir,
             blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
             blobs_dir,
@@ -633,7 +662,7 @@ impl Store {
             if let Some(reason) = &self.lance_unavailable {
                 return Err(anyhow::anyhow!("{reason} (in an earlier open of this scan pass)"));
             }
-            let dir = crate::lance::code_store_dir(&self.root, embedding_model, dim);
+            let dir = crate::lance::code_store_dir_of(&self.identity.group, embedding_model, dim);
             let store = LanceStore::open(&dir, dim, embedding_model)
                 .inspect_err(|error| self.lance_unavailable = Some(format!("{error:#}")))?;
             self.lance = Some(store);
@@ -662,7 +691,7 @@ impl Store {
     /// code-search embeddings).
     #[cfg(feature = "intelligence")]
     pub fn code_stores_exist(&self) -> bool {
-        crate::lance::code_stores_dir(&self.root).exists()
+        crate::lance::code_stores_dir_of(&self.identity.group).exists()
     }
 
     pub fn upsert(&mut self, rel: impl Into<RelPath>, entry: FileEntry) {
@@ -822,7 +851,7 @@ impl Store {
     /// failure `index_db` stays `None`, which the caller must treat as a dead store.
     pub fn reopen_index_db(&mut self) -> Result<(), IndexError> {
         if self.index_db.take().is_some() {
-            self.index_db = Some(group::reopen_view(&self.root, &self.view)?);
+            self.index_db = Some(group::reopen_view(&self.identity, &self.view)?);
             self.publish_written_live_keys_if_unset();
         }
         Ok(())
@@ -878,6 +907,10 @@ const INDEX_OPEN_BACKOFF: std::time::Duration = std::time::Duration::from_millis
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store_identity_tests.rs"]
+mod identity_tests;
 
 #[cfg(test)]
 #[path = "store_key_set_tests.rs"]

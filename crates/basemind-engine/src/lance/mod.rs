@@ -172,14 +172,26 @@ pub fn store_dir(parent: &Path, model: &str, dim: u16) -> PathBuf {
 /// The directory holding the code-chunk vector stores of `root`'s repository group, one per
 /// embedding model: `cache/groups/<group>/code-lance/`.
 pub fn code_stores_dir(root: &Path) -> PathBuf {
-    crate::store_layout::group_index_dir(root).join(crate::store_layout::GROUP_CODE_LANCE_DIR)
+    code_stores_dir_of(&crate::workspace_id::GroupId::from_root(root))
+}
+
+/// [`code_stores_dir`] of the repository group `group`.
+pub fn code_stores_dir_of(group: &crate::workspace_id::GroupId) -> PathBuf {
+    crate::data_root::DataRoot::current()
+        .group_index_dir_of(group)
+        .join(crate::store_layout::GROUP_CODE_LANCE_DIR)
 }
 
 /// The code-chunk vector store of `root`'s repository group for `model` at `dim`. Shared by every
 /// worktree of the group: rows are keyed by content ([`CodeRow::content_hash`]), so worktrees
 /// holding the same bytes write one set of rows.
 pub fn code_store_dir(root: &Path, model: &str, dim: u16) -> PathBuf {
-    store_dir(&code_stores_dir(root), model, dim)
+    code_store_dir_of(&crate::workspace_id::GroupId::from_root(root), model, dim)
+}
+
+/// [`code_store_dir`] of the repository group `group`.
+pub fn code_store_dir_of(group: &crate::workspace_id::GroupId, model: &str, dim: u16) -> PathBuf {
+    store_dir(&code_stores_dir_of(group), model, dim)
 }
 
 /// Orders the dead-row sweep against row writes of one store directory, across every view of the

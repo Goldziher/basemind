@@ -26,6 +26,24 @@ retrieval_wiring::backend())`.
    operation's name and parameters (`{"op": "code_outline", "params": {"path": "src/lib.rs"}}` as
    JSON), or call the matching `Workspace` method with the parameter type directly.
 
+## Identity
+
+A workspace is kept under a name in the data home: its cache directory, lock and `status.json` by
+a `WorkspaceId`, its group index and memory notes by a `GroupId`. Both default to a hash of the
+root, which is wrong for a host whose paths are not stable (containers and CI runners that mount
+different repositories at one path, an index built where the checkout lives elsewhere). Such a host
+passes its own ids with `WorkspaceSpec::workspace_id` and `WorkspaceSpec::group_id`; an id is 1 to
+128 characters of `[a-z0-9._-]`, and an invalid one fails with `InvalidArgument` before any
+directory exists.
+
+- Two repositories opened at one path under different ids use disjoint directories and never purge
+  each other's rows.
+- The same id opened at two paths reuses one index and does not rebuild it; the cache directory's
+  marker records the last root it was opened at.
+- A caller-supplied `GroupId` must be unique among the engines that share a data home: two engines
+  that supply the same one share one group index and one memory store.
+- `index_status` reports `workspace_id`, `group_id` and `last_root`.
+
 Every operation is synchronous. Run it on a blocking thread from an async runtime.
 
 `crates/engine-embed` is this recipe as a program that CI builds and runs on every platform the

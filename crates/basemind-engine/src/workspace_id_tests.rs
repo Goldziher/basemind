@@ -16,3 +16,16 @@ fn default_identities_are_the_keys_the_data_home_already_uses() {
         data.group_index_dir(root)
     );
 }
+
+#[test]
+fn an_identity_takes_each_supplied_part_and_derives_the_other() {
+    let root = Path::new("/no/such/repo");
+    let supplied = WorkspaceId::new("ws-a").unwrap();
+    let identity = StoreIdentity::resolve(root, Some(supplied.clone()), None);
+    assert_eq!(identity.workspace, supplied);
+    assert_eq!(identity.group, GroupId::from_root(root));
+    assert_eq!(
+        StoreIdentity::from_root(root),
+        StoreIdentity::resolve(root, None, None)
+    );
+}

@@ -511,7 +511,7 @@ pub fn scan_with_observer(
     // a walk that hit the candidate ceiling, an unwinding panic. That is what makes a surviving ~keep
     // record mean "this process never ran a destructor", i.e. a hard kill (issue #62). Only the ~keep
     // full-tree pass gets one: `scan_paths` runs per watcher batch and would churn the file. ~keep
-    let mut breadcrumb = ScanBreadcrumb::begin(root);
+    let mut breadcrumb = ScanBreadcrumb::begin_in(&store.basemind_dir, root);
     // Paired with the breadcrumb, and for the same reason: when the kernel kills the process there
     // is no exit path left to log from, so the growth curve has to have been written down as it
     // happened. The breadcrumb says a scan died here; this says how its memory got there. ~keep
@@ -576,7 +576,7 @@ pub fn scan_with_observer(
         warmer: warmer.as_ref(),
     };
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, true);
-    let embed_reporter = begin_embed_reporter(root, store, config, &filters, &source, embed);
+    let embed_reporter = begin_embed_reporter(store, config, &filters, &source, embed);
     let mut progress = ProgressObserver::new(observer, breadcrumb.as_mut()).with_embed(embed_reporter);
     let driven = drive_scan(&drive, &candidates, store, &mut report.stats, &mut progress)?;
     let (seen_count, total_candidates) = (driven.seen.len(), candidates.len());
@@ -724,7 +724,7 @@ pub fn scan_with_observer(
             code_batches,
             REQUEUE_PER_INCREMENTAL,
         )?;
-        settle_cancelled_embed_progress(root, store, config, &filters, &source);
+        settle_cancelled_embed_progress(store, config, &filters, &source);
         phase_peaks.sample_now();
         report.phase_peaks = phase_peaks.snapshot();
         report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
@@ -795,7 +795,7 @@ pub fn scan_with_observer(
     if filters.verify_blobs && matches!(source, ScanSource::WorkingTree) {
         crate::scan_evidence::blobs_verified(&store.basemind_dir);
     }
-    settle_embed_progress(root, store, config, &filters, &source);
+    settle_embed_progress(store, config, &filters, &source);
     phase_peaks.sample_now();
     report.phase_peaks = phase_peaks.snapshot();
     report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
@@ -819,7 +819,6 @@ fn mark_resolve_owed(
 /// owed their vectors (see [`crate::embed_progress`]); `None` for every other pass.
 #[cfg(feature = "documents")]
 fn begin_embed_reporter<'a>(
-    root: &Path,
     store: &Store,
     config: &Config,
     filters: &'a Filters,
@@ -832,7 +831,7 @@ fn begin_embed_reporter<'a>(
     let owed = crate::embed_progress::docs_owed(store, config, filters);
     (owed > 0).then(|| {
         crate::embed_progress::EmbedReporter::begin(
-            crate::store_layout::workspace_cache_dir(root),
+            store.basemind_dir.clone(),
             owed,
             &filters.docs_embedded,
         )
@@ -841,7 +840,6 @@ fn begin_embed_reporter<'a>(
 
 #[cfg(not(feature = "documents"))]
 fn begin_embed_reporter<'a>(
-    _root: &Path,
     _store: &Store,
     _config: &Config,
     _filters: &'a Filters,
@@ -865,28 +863,27 @@ fn docs_owed(store: &Store, config: &Config, filters: &Filters) -> usize {
 /// The end of a whole working-tree pass settles the embedding record: it names the documents still
 /// owed their vectors (the mark a restarted process resumes from) and is removed once none are. An
 /// `Inline` pass that could not pay a document (no embedder, a budget) leaves it owed too.
-fn settle_embed_progress(root: &Path, store: &Store, config: &Config, filters: &Filters, source: &ScanSource<'_>) {
+fn settle_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource<'_>) {
     if !matches!(source, ScanSource::WorkingTree) {
         return;
     }
-    let cache_dir = crate::store_layout::workspace_cache_dir(root);
+    let cache_dir = &store.basemind_dir;
     match docs_owed(store, config, filters) {
-        0 => crate::embed_progress::clear(&cache_dir),
-        owed => crate::embed_progress::record_owed(&cache_dir, owed),
+        0 => crate::embed_progress::clear(cache_dir),
+        owed => crate::embed_progress::record_owed(cache_dir, owed),
     }
 }
 
 /// A cancelled pass skips [`settle_embed_progress`]: when it had already paid every document, the
 /// record it wrote is removed; while any is owed it stays as written.
 fn settle_cancelled_embed_progress(
-    root: &Path,
     store: &Store,
     config: &Config,
     filters: &Filters,
     source: &ScanSource<'_>,
 ) {
     if matches!(source, ScanSource::WorkingTree) && docs_owed(store, config, filters) == 0 {
-        crate::embed_progress::clear(&crate::store_layout::workspace_cache_dir(root));
+        crate::embed_progress::clear(&store.basemind_dir);
     }
 }
 

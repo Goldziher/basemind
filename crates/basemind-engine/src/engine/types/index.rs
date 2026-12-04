@@ -138,6 +138,14 @@ pub struct StatusResponse {
     pub most_imported: Vec<crate::engine::types::overview::ImportedFile>,
     /// basemind's cache directory for this workspace: its index views, git cache and telemetry.
     pub cache_dir: String,
+    /// The name of the workspace's cache directory: derived from the root unless the host supplied it.
+    pub workspace_id: String,
+    /// The name of the workspace's repository group: derived from the root unless the host supplied it.
+    pub group_id: String,
+    /// The root this workspace identity was last opened at, from the cache directory's marker. Equals
+    /// `root` unless the same identity was opened at another path since. Absent before a marker exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_root: Option<String>,
     /// The tree-sitter grammar cache, which the language pack owns and other tools share.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grammar_dir: Option<String>,

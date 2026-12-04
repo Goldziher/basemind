@@ -35,6 +35,8 @@ pub struct Workspace {
     /// workspace, behind an `ArcSwap` a publish replaces without waiting on any reader.
     store: StoreSlot,
     pub root: PathBuf,
+    /// The workspace and group identities the store opened under ([`Store::identity`]).
+    pub identity: crate::workspace_id::StoreIdentity,
     /// In-RAM mirror of every indexed file's L1 blob.
     ///
     /// Cross-file queries (`search_symbols`, `dependents`) otherwise re-read 1 blob per file
@@ -360,11 +362,13 @@ impl Workspace {
         #[cfg(feature = "memory")]
         let memory_owner = (options.memory_owner)(&store.root);
         let outline_cache: Arc<OutlineCache> = Arc::new(OutlineCache::default());
+        let identity = store.identity.clone();
         Self {
             #[cfg(feature = "memory")]
             memory_owner,
             store: StoreSlot::new(store),
             root,
+            identity,
             cache: ArcSwap::from(cache),
             repo,
             git_cache,

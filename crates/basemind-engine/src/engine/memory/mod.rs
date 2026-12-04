@@ -12,7 +12,6 @@ pub mod test_support;
 pub mod transfer;
 pub mod vectors;
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use self::ops::WireMemoryEntry;
@@ -87,9 +86,10 @@ fn embed_report(outcome: Option<Result<(), String>>) -> (bool, Option<String>) {
 /// The refusal for a memory call on a session that holds no index. A workspace nothing has scanned
 /// has no index to hold, so it is told to scan; otherwise another process holds the workspace's
 /// index lock and no daemon serves it, which names the fix and is busy so the CLI exits `3`.
-pub(crate) fn index_unavailable(root: &Path) -> EngineError {
+pub(crate) fn index_unavailable(group: &crate::workspace_id::GroupId) -> EngineError {
     index_refusal(
-        crate::store_layout::group_index_dir(root)
+        crate::data_root::DataRoot::current()
+            .group_index_dir_of(group)
             .join(crate::index::INDEX_DIR)
             .is_dir(),
     )
@@ -160,7 +160,7 @@ impl Workspace {
             // search. The namespace is no longer level: the next search by meaning embeds the note.
             vectors::delete_vector_row(self, params.visibility, owner, &params.key);
             vectors::not_level(self, vis_byte, owner);
-            vectors::owe_rows(&self.root);
+            vectors::owe_rows(&self.identity.group);
         }
         let (embedded, notice) = embed_report(embedded);
         Ok(MemoryPutResponse {
@@ -197,13 +197,13 @@ impl Workspace {
     /// the old scope, are owed again.
     fn memory_index(&self, store: &crate::store::Store) -> Result<crate::index::IndexDb, EngineError> {
         use std::sync::atomic::Ordering;
-        let idx = store.index_handle().ok_or_else(|| index_unavailable(&self.root))?;
+        let idx = store.index_handle().ok_or_else(|| index_unavailable(&self.identity.group))?;
         if !self.read_only && !self.memory_rescoped.load(Ordering::Acquire) {
             match idx.rescope_notes(&self.scope) {
                 Ok(0) => {}
                 Ok(moved) => {
                     tracing::info!(moved, scope = %self.scope, "memory notes filed under the current scope");
-                    vectors::owe_rows(&self.root);
+                    vectors::owe_rows(&self.identity.group);
                 }
                 Err(error) => {
                     tracing::warn!(scope = %self.scope, %error, "could not file memory notes under the current scope")

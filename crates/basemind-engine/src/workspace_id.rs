@@ -55,6 +55,32 @@ macro_rules! identity {
 identity!(WorkspaceId, "workspace id", workspace_key);
 identity!(GroupId, "group id", repo_group_key);
 
+/// The two identities a store opens under. Each defaults to the derivation from the root, so a
+/// host that supplies neither names the directories it always has.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StoreIdentity {
+    /// Names the workspace cache directory, its lock, `status.json` and the view claim.
+    pub workspace: WorkspaceId,
+    /// Names the group index and the memory directories.
+    pub group: GroupId,
+}
+
+impl StoreIdentity {
+    /// The identity of the workspace at `root`, each part the caller's when given and otherwise
+    /// derived from the path.
+    pub fn resolve(root: &Path, workspace: Option<WorkspaceId>, group: Option<GroupId>) -> Self {
+        Self {
+            workspace: workspace.unwrap_or_else(|| WorkspaceId::from_root(root)),
+            group: group.unwrap_or_else(|| GroupId::from_root(root)),
+        }
+    }
+
+    /// The identity derived from `root` alone.
+    pub fn from_root(root: &Path) -> Self {
+        Self::resolve(root, None, None)
+    }
+}
+
 #[cfg(test)]
 #[path = "workspace_id_tests.rs"]
 mod tests;

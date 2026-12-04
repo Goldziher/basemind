@@ -127,3 +127,32 @@ fn a_default_open_keeps_the_history_index_its_own_writer_lock_guards() {
 
     assert!(workspace.git_history.is_some(), "the index is served, not live-walked");
 }
+
+#[test]
+fn a_supplied_identity_names_the_cache_directory_and_index_status_reports_it() {
+    use crate::engine::types::index::IndexStatusParams;
+    use crate::workspace_id::{GroupId, WorkspaceId};
+
+    let (repo, engine) = (fixture_repo(), process_engine());
+    let spec = spec(repo.path())
+        .workspace_id(WorkspaceId::new("host-ws").expect("workspace id"))
+        .group_id(GroupId::new("host-group").expect("group id"));
+    let workspace = Workspace::open(&engine, spec).expect("open");
+
+    let status = workspace.index_status(IndexStatusParams {}).expect("status");
+    assert_eq!(status.workspace_id, "host-ws");
+    assert_eq!(status.group_id, "host-group");
+    assert!(status.cache_dir.ends_with("host-ws"), "{}", status.cache_dir);
+    let marker_root = std::path::PathBuf::from(status.last_root.expect("a marker names the last root"));
+    assert_eq!(marker_root, repo.path().canonicalize().expect("canonical root"));
+}
+
+#[test]
+fn an_unsupplied_identity_is_derived_from_the_root() {
+    let (repo, engine) = (fixture_repo(), process_engine());
+    let workspace = Workspace::open(&engine, spec(repo.path())).expect("open");
+    assert_eq!(
+        workspace.identity,
+        crate::workspace_id::StoreIdentity::from_root(repo.path())
+    );
+}

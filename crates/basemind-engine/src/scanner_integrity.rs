@@ -186,7 +186,7 @@ pub(crate) fn ensure_scan_space(
         }
     };
     let vectors = cfg!(feature = "code-search") && config.code_search.enabled && config.code_search.embed;
-    let group_dir = crate::store_layout::group_index_dir(&store.root);
+    let group_dir = crate::data_root::DataRoot::current().group_index_dir_of(&store.identity.group);
     let estimate = disk_space::current_estimate(&group_dir, source_bytes, vectors);
     disk_space::ensure_scan_space(&group_dir, estimate)?;
     Ok(())
@@ -195,7 +195,8 @@ pub(crate) fn ensure_scan_space(
 /// The free-space check alone, for the resolve pass: the file map is already durable by then, so a
 /// refusal costs only the resolve tier.
 pub(crate) fn ensure_space(store: &Store) -> Result<(), ScanError> {
-    disk_space::ensure_free_space(&crate::store_layout::group_index_dir(&store.root))?;
+    let group_dir = crate::data_root::DataRoot::current().group_index_dir_of(&store.identity.group);
+    disk_space::ensure_free_space(&group_dir)?;
     Ok(())
 }
 

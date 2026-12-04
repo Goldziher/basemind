@@ -141,6 +141,21 @@ impl DataRoot {
         self.repo_group_dir(root).join(MEMORY_STORE_DIR)
     }
 
+    /// The user-authored state directory of the repository group `id`.
+    pub fn repo_group_dir_of(&self, id: &GroupId) -> PathBuf {
+        self.group_repo_dir(id.as_str())
+    }
+
+    /// The user-memory Fjall database of the repository group `id`.
+    pub fn memory_store_dir_of(&self, id: &GroupId) -> PathBuf {
+        self.group_memory_store_dir(id.as_str())
+    }
+
+    /// The memory notes' vector stores of the repository group `id`.
+    pub fn memory_vectors_dir_of(&self, id: &GroupId) -> PathBuf {
+        self.repo_group_dir_of(id).join(MEMORY_VECTORS_DIR)
+    }
+
     /// The user-memory Fjall database of the group keyed `group`, for a root that is gone.
     pub fn group_memory_store_dir(&self, group: &str) -> PathBuf {
         self.group_repo_dir(group).join(MEMORY_STORE_DIR)

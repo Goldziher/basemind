@@ -5,6 +5,7 @@ use crate::engine::memory::test_support::{DIM, workspace};
 use crate::engine::memory::vectors::memory_lance_dir;
 use crate::engine::types::memory::{MemoryListParams, MemoryPutParams, Visibility};
 use crate::lance::LanceStore;
+use crate::workspace_id::GroupId;
 
 /// A vector that depends on the text's length alone.
 fn by_length(text: &str) -> anyhow::Result<Vec<f32>> {
@@ -37,7 +38,7 @@ fn listed(ws: &Workspace, visibility: Visibility) -> usize {
 
 /// The rows, rows marked deleted and versions of the memory table a model's store holds.
 fn store_state(root: &Path, model: &str) -> (usize, Option<usize>, Vec<usize>) {
-    let store = LanceStore::open(&memory_lance_dir(root, model, DIM), DIM, model).unwrap();
+    let store = LanceStore::open(&memory_lance_dir(&GroupId::from_root(root), model, DIM), DIM, model).unwrap();
     let scope = format!("path:{}", root.display());
     let rows = ["group", "individual"]
         .iter()

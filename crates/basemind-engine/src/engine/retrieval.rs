@@ -99,7 +99,7 @@ impl Workspace {
             let (dir, writer) = {
                 let store = self.store_read();
                 (
-                    crate::lance::code_store_dir(&store.root, model, dim),
+                    crate::lance::code_store_dir_of(&store.identity.group, model, dim),
                     store.holds_writer_lock(),
                 )
             };

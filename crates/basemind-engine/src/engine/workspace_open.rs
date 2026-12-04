@@ -39,6 +39,7 @@ use crate::git_cache::GitCache;
 use crate::scanner::EmbedMode;
 use crate::store::{Store, VIEW_WORKING};
 use crate::store_lock::LockHolder;
+use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
 
 /// LRU capacity per git-cache category for a workspace opened through [`Workspace::open`].
 const GIT_CACHE_MEM: usize = 256;
@@ -128,6 +129,10 @@ pub struct WorkspaceSpec {
     pub options: OpenOptions,
     /// The host's callbacks.
     pub hooks: Hooks,
+    /// The caller-supplied workspace identity; derived from the root when `None`.
+    pub workspace_id: Option<WorkspaceId>,
+    /// The caller-supplied group identity; derived from the root when `None`.
+    pub group_id: Option<GroupId>,
     /// Run the scan the index owes at open ([`BootScan`]) before returning, instead of leaving it to
     /// the caller ([`Workspace::open_with_plan`]).
     pub run_boot_scan: bool,
@@ -143,8 +148,26 @@ impl WorkspaceSpec {
             config: ConfigSource::default(),
             options: OpenOptions::default(),
             hooks: Hooks::default(),
+            workspace_id: None,
+            group_id: None,
             run_boot_scan: false,
         }
+    }
+
+    /// Name the workspace's cache directory by `id` instead of by its path.
+    #[must_use]
+    pub fn workspace_id(mut self, id: WorkspaceId) -> Self {
+        self.workspace_id = Some(id);
+        self
+    }
+
+    /// Name the workspace's repository group by `id` instead of by its path. An id must be unique
+    /// among the engines that share a data home: two that supply the same one share a group index
+    /// and the memory notes.
+    #[must_use]
+    pub fn group_id(mut self, id: GroupId) -> Self {
+        self.group_id = Some(id);
+        self
     }
 
     /// Open the named index view.
@@ -262,11 +285,14 @@ impl Workspace {
             config,
             options,
             hooks,
+            workspace_id,
+            group_id,
             run_boot_scan,
         } = spec;
         require_process_home(engine)?;
         let config = resolve_config(&root, config)?;
-        let store = open_store(&root, &view, &options)?;
+        let identity = StoreIdentity::resolve(&root, workspace_id, group_id);
+        let store = open_store(&root, &view, &options, identity)?;
         let basemind_dir = store.basemind_dir.clone();
         let repo = Repo::discover(&root).ok().map(Arc::new);
         let git_cache = Arc::new(
@@ -315,11 +341,11 @@ fn resolve_config(root: &Path, source: ConfigSource) -> Result<Arc<Config>, Engi
     }
 }
 
-fn open_store(root: &Path, view: &str, options: &OpenOptions) -> Result<Store, EngineError> {
+fn open_store(root: &Path, view: &str, options: &OpenOptions, identity: StoreIdentity) -> Result<Store, EngineError> {
     let opened = if options.read_only {
-        Store::open_read_only(root, view)
+        Store::open_read_only_with_identity(root, view, identity)
     } else {
-        Store::open_with_holder(root, view, LockHolder::Serve)
+        Store::open_with_identity(root, view, LockHolder::Serve, identity)
     };
     opened.map_err(|e| EngineError::unavailable(format!("open the store: {e}")))
 }

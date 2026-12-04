@@ -41,7 +41,7 @@ impl VectorStore for LanceVectors {
     }
 
     fn holds_store(&self, store: &Store, id: &str) -> bool {
-        std::fs::read_dir(crate::lance::code_stores_dir(&store.root))
+        std::fs::read_dir(crate::lance::code_stores_dir_of(&store.identity.group))
             .into_iter()
             .flatten()
             .flatten()

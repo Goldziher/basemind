@@ -141,13 +141,13 @@ fn notes_without_a_current_row_are_the_ones_to_embed() {
 fn the_store_is_per_repo_group_and_per_model() {
     crate::store::init_isolated_cache();
     let root = tempfile::tempdir().unwrap();
-    let dir = memory_lance_dir(root.path(), "Balanced/v2", 384);
+    let dir = memory_lance_dir(&GroupId::from_root(root.path()), "Balanced/v2", 384);
 
     let name = dir.file_name().unwrap().to_str().unwrap();
     assert!(name.starts_with("balanced-v2-384-"), "{name}");
     assert_ne!(
         dir,
-        memory_lance_dir(root.path(), "balanced-v2", 384),
+        memory_lance_dir(&GroupId::from_root(root.path()), "balanced-v2", 384),
         "two model names that read alike do not share a store"
     );
     assert_eq!(
@@ -156,8 +156,8 @@ fn the_store_is_per_repo_group_and_per_model() {
         "beside the notes, in the repo group directory"
     );
     assert!(!dir.starts_with(crate::store::workspace_cache_dir(root.path())));
-    assert_ne!(dir, memory_lance_dir(root.path(), "fast", 384));
-    assert_ne!(dir, memory_lance_dir(root.path(), "Balanced/v2", 768));
+    assert_ne!(dir, memory_lance_dir(&GroupId::from_root(root.path()), "fast", 384));
+    assert_ne!(dir, memory_lance_dir(&GroupId::from_root(root.path()), "Balanced/v2", 768));
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_search_embeds_the_notes_it_finds_without_rows_and_answers_from_the_notes() 
     assert_eq!(hit_keys(&first), ["alpha", "beta"], "{first}");
     assert!(first.get("notice").is_none(), "two notes fit one call: {first}");
     let lance = memory_lance_store(&state).unwrap();
-    assert_eq!(lance.dir(), memory_lance_dir(root.path(), "fake", DIM));
+    assert_eq!(lance.dir(), memory_lance_dir(&GroupId::from_root(root.path()), "fake", DIM));
     assert_eq!(rows_of(&state).stamps["alpha"], saved_at);
 
     // A row for a note that does not exist, holding text of its own, and a stale row for `beta`.
@@ -514,7 +514,7 @@ fn a_delete_does_not_create_a_store() {
 
     delete_vector_row(&state, Visibility::Group, "", "plain");
 
-    assert!(!memory_lance_dir(root.path(), "fake", DIM).exists());
+    assert!(!memory_lance_dir(&GroupId::from_root(root.path()), "fake", DIM).exists());
 }
 
 /// A note saved under one preset, then again under another, has a row in both stores. The delete
@@ -540,7 +540,7 @@ fn a_delete_purges_the_note_from_every_models_store() {
 
     let scope = format!("path:{}", root.path().display());
     for model in ["model-a", "model-b"] {
-        let dir = memory_lance_dir(root.path(), model, DIM);
+        let dir = memory_lance_dir(&GroupId::from_root(root.path()), model, DIM);
         let scope = scope.clone();
         let (keys, marked, versions) = off(move || {
             let store = LanceStore::open(&dir, DIM, model).unwrap();
@@ -705,7 +705,7 @@ fn a_rowless_save_in_another_process_ends_level_here() {
 
     // What another process's save does when it writes no row: the note, then the stamp.
     save(&state, "second", "a note too");
-    owe_rows(root.path());
+    owe_rows(&GroupId::from_root(root.path()));
 
     assert_eq!(hit_keys(&search_json(&state, "a note", 10)), ["first", "second"]);
     let stamp = rows_owed_here(&state);
@@ -736,10 +736,10 @@ fn a_save_without_a_row_rewrites_the_group_stamp() {
 #[test]
 fn a_stamp_is_renamed_into_place_and_leaves_nothing_aside() {
     let root = tempfile::tempdir().unwrap();
-    owe_rows(root.path());
-    let first = rows_owed(root.path(), "table");
-    owe_rows(root.path());
-    assert_ne!(rows_owed(root.path(), "table"), first, "each save is a new stamp");
+    owe_rows(&GroupId::from_root(root.path()));
+    let first = rows_owed(&GroupId::from_root(root.path()), "table");
+    owe_rows(&GroupId::from_root(root.path()));
+    assert_ne!(rows_owed(&GroupId::from_root(root.path()), "table"), first, "each save is a new stamp");
     let mut names: Vec<String> = std::fs::read_dir(crate::store_layout::repo_group_dir(root.path()))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -964,7 +964,7 @@ fn a_store_that_would_not_open_is_unavailable_at_once_to_the_next_call() {
     let root = tempfile::tempdir().unwrap();
     let state = server(root.path(), "fake");
     save(&state, "k", "a note");
-    let dir = memory_lance_dir(root.path(), "fake", DIM);
+    let dir = memory_lance_dir(&GroupId::from_root(root.path()), "fake", DIM);
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
     std::fs::write(&dir, b"not a directory").unwrap();
     let params = || MemorySearchParams {

@@ -25,6 +25,9 @@
 //! and two worktrees configured with different presets each keep their own table.
 
 use std::path::{Path, PathBuf};
+
+use crate::data_root::DataRoot;
+use crate::workspace_id::GroupId;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -94,21 +97,23 @@ impl Backfill {
 /// search until the belief lapses.
 const ROWS_OWED_FILE: &str = "memory-rows-owed";
 
-fn rows_owed_path(root: &Path) -> PathBuf {
-    crate::store_layout::repo_group_dir(root).join(ROWS_OWED_FILE)
+fn rows_owed_path(group: &GroupId) -> PathBuf {
+    DataRoot::current().repo_group_dir_of(group).join(ROWS_OWED_FILE)
 }
 
 /// The stamp a save rewrites for the table `table` (a directory name under
 /// [`crate::store_layout::memory_vectors_dir`]) when it wrote its row in another preset's table.
-fn table_owed_path(root: &Path, table: &str) -> PathBuf {
-    crate::store_layout::repo_group_dir(root).join(format!("{ROWS_OWED_FILE}.{table}"))
+fn table_owed_path(group: &GroupId, table: &str) -> PathBuf {
+    DataRoot::current()
+        .repo_group_dir_of(group)
+        .join(format!("{ROWS_OWED_FILE}.{table}"))
 }
 
 /// The rows-owed stamp of the table `table`: `0` while no save has owed it a row, and another
 /// value after each.
-pub(crate) fn rows_owed(root: &Path, table: &str) -> u64 {
-    let group = std::fs::read(rows_owed_path(root)).unwrap_or_default();
-    let own = std::fs::read(table_owed_path(root, table)).unwrap_or_default();
+pub(crate) fn rows_owed(group_id: &GroupId, table: &str) -> u64 {
+    let group = std::fs::read(rows_owed_path(group_id)).unwrap_or_default();
+    let own = std::fs::read(table_owed_path(group_id, table)).unwrap_or_default();
     if group.is_empty() && own.is_empty() {
         return 0;
     }
@@ -118,21 +123,21 @@ pub(crate) fn rows_owed(root: &Path, table: &str) -> u64 {
 
 /// [`rows_owed`] of the table this process searches.
 pub(crate) fn rows_owed_here(ws: &Workspace) -> u64 {
-    rows_owed(&ws.root, &table_name(ws).unwrap_or_default())
+    rows_owed(&ws.identity.group, &table_name(ws).unwrap_or_default())
 }
 
 /// The directory name of the table this process's embedder writes, or `None` without an embedder.
 fn table_name(ws: &Workspace) -> Option<String> {
     let embedder = ws.shared_embedder().ok()?;
-    let dir = memory_lance_dir(&ws.root, embedder.model(), embedder.dim());
+    let dir = memory_lance_dir(&ws.identity.group, embedder.model(), embedder.dim());
     dir.file_name().and_then(|name| name.to_str()).map(str::to_string)
 }
 
 /// Tell every process with the group's notes open that a note has no row of its latest write.
 /// Best effort: a stamp that cannot be written leaves other processes to find the note when their
 /// belief lapses.
-pub(crate) fn owe_rows(root: &Path) {
-    write_owed_stamp(&rows_owed_path(root));
+pub(crate) fn owe_rows(group: &GroupId) {
+    write_owed_stamp(&rows_owed_path(group));
 }
 
 /// A save wrote its note's row in this process's table: tell the processes searching every other
@@ -147,7 +152,7 @@ pub(crate) fn owe_rows_elsewhere(ws: &Workspace) {
     let Some(own) = table_name(ws) else {
         return;
     };
-    let Ok(tables) = std::fs::read_dir(crate::store_layout::memory_vectors_dir(&ws.root)) else {
+    let Ok(tables) = std::fs::read_dir(DataRoot::current().memory_vectors_dir_of(&ws.identity.group)) else {
         return;
     };
     for table in tables.flatten() {
@@ -156,7 +161,7 @@ pub(crate) fn owe_rows_elsewhere(ws: &Workspace) {
             continue;
         };
         if name != own && table.file_type().is_ok_and(|kind| kind.is_dir()) {
-            write_owed_stamp(&table_owed_path(&ws.root, name));
+            write_owed_stamp(&table_owed_path(&ws.identity.group, name));
         }
     }
 }
@@ -210,8 +215,8 @@ pub(crate) fn not_level(ws: &Workspace, vis_byte: u8, owner: &str) {
 /// model names to one string (`a/b` and `a-b`), so the name ends in a hash of the model's own
 /// name: two models never share a directory and wipe each other's rows in turn. No garbage
 /// collector lists the group directory.
-pub(crate) fn memory_lance_dir(root: &Path, model: &str, dim: u16) -> PathBuf {
-    crate::lance::store_dir(&crate::store_layout::memory_vectors_dir(root), model, dim)
+pub(crate) fn memory_lance_dir(group: &GroupId, model: &str, dim: u16) -> PathBuf {
+    crate::lance::store_dir(&DataRoot::current().memory_vectors_dir_of(group), model, dim)
 }
 
 /// Open the repo group's memory vector store for the configured embedder.
@@ -219,7 +224,7 @@ pub(crate) fn memory_lance_store(ws: &Workspace) -> Result<Arc<LanceStore>, crat
     ws.memory_lance.get_or_open(|| {
         let embedder = ws.shared_embedder().map_err(|e| format!("embedder init: {e}"))?;
         let (model, dim) = (embedder.model(), embedder.dim());
-        let dir = memory_lance_dir(&ws.root, model, dim);
+        let dir = memory_lance_dir(&ws.identity.group, model, dim);
         LanceStore::open(&dir, dim, model)
             .map(Arc::new)
             .map_err(|e| format!("open LanceStore: {e}"))
@@ -233,7 +238,7 @@ fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
         return Some(Arc::clone(lance));
     }
     let embedder = ws.shared_embedder().ok()?;
-    if !memory_lance_dir(&ws.root, embedder.model(), embedder.dim()).is_dir() {
+    if !memory_lance_dir(&ws.identity.group, embedder.model(), embedder.dim()).is_dir() {
         return None;
     }
     match memory_lance_store(ws) {
@@ -328,7 +333,7 @@ fn on_every_store(
     what: &'static str,
     work: impl Fn(&LanceStore) -> anyhow::Result<u64>,
 ) -> PurgeOutcome {
-    let Ok(tables) = std::fs::read_dir(crate::store_layout::memory_vectors_dir(&ws.root)) else {
+    let Ok(tables) = std::fs::read_dir(DataRoot::current().memory_vectors_dir_of(&ws.identity.group)) else {
         return PurgeOutcome::default();
     };
     let mut outcome = PurgeOutcome::default();

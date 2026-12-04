@@ -17,12 +17,13 @@ use crate::index::IndexDb;
 /// is ready to be reaped.
 pub(crate) fn open_index_for_writer(
     root: &Path,
+    identity: &crate::workspace_id::StoreIdentity,
     view: &str,
     view_dir: &Path,
     index: &mut Index,
     holder: LockHolder,
 ) -> Result<(IndexDb, bool, bool), StoreError> {
-    super::group::open_index_for_writer(root, view, view_dir, index, holder)
+    super::group::open_index_for_writer(root, identity, view, view_dir, index, holder)
 }
 
 /// Remove the file map of a view written for an earlier blob store layout, or one of this version
@@ -162,6 +163,7 @@ impl Store {
         };
         let (index_db, rebuild_needed, legacy_adopted) = open_index_for_writer(
             &self.root,
+            &self.identity,
             &self.view,
             &self.view_dir,
             &mut index,

@@ -157,7 +157,7 @@ impl Workspace {
         let notice = self.lifecycle_notice();
         let watches = watch_status(&self.watch_health, crate::watch_health::max_user_watches);
         let watch_degraded = self.watch_health.is_degraded();
-        let cache_dir = crate::store::workspace_cache_dir(&self.root);
+        let cache_dir = self.workspace_cache_dir();
         let scan_progress = crate::scan_evidence::live_progress(&cache_dir);
         let embeddings = crate::embed_progress::status(&cache_dir, crate::embed_progress::now_unix_ms());
         let git_history_build = crate::git_history::progress::status(
@@ -198,6 +198,9 @@ impl Workspace {
                 large_files: None,
                 most_imported: Vec::new(),
                 cache_dir: self.cache_dir(),
+                workspace_id: self.identity.workspace.to_string(),
+                group_id: self.identity.group.to_string(),
+                last_root: self.last_root(),
                 grammar_dir: grammar_dir(),
                 schema_version: crate::extract::SCHEMA_VER,
                 root: self.root.display().to_string(),
@@ -262,6 +265,9 @@ impl Workspace {
             large_files: Some(large_files),
             most_imported,
             cache_dir: self.cache_dir(),
+            workspace_id: self.identity.workspace.to_string(),
+            group_id: self.identity.group.to_string(),
+            last_root: self.last_root(),
             grammar_dir: grammar_dir(),
             schema_version: crate::extract::SCHEMA_VER,
             root: self.root.display().to_string(),
@@ -319,7 +325,16 @@ impl Workspace {
 
     /// Where basemind keeps this workspace's index, views and caches.
     fn cache_dir(&self) -> String {
-        crate::store::workspace_cache_dir(&self.root).display().to_string()
+        self.workspace_cache_dir().display().to_string()
+    }
+
+    fn workspace_cache_dir(&self) -> PathBuf {
+        crate::data_root::DataRoot::current().workspace_cache_dir_of(&self.identity.workspace)
+    }
+
+    /// The root the workspace's identity was last opened at, from its marker.
+    fn last_root(&self) -> Option<String> {
+        crate::store::read_workspace_marker(&self.workspace_cache_dir()).map(|marker| marker.root.display().to_string())
     }
 
     fn config_stamp(&self) -> String {

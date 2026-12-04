@@ -36,8 +36,15 @@ pub const GROUP_STORE_DIR: &str = crate::store_layout::GROUP_LANCE_DIR;
 /// The retrieval store of `root`'s repository group for `model` at `dim`:
 /// `cache/groups/<group>/lance/<model>-<dim>-<hash>/`. Shared by every worktree of the group.
 pub fn group_store_dir(root: &Path, model: &str, dim: u16) -> PathBuf {
+    group_store_dir_of(&crate::workspace_id::GroupId::from_root(root), model, dim)
+}
+
+/// [`group_store_dir`] of the repository group `group`.
+pub fn group_store_dir_of(group: &crate::workspace_id::GroupId, model: &str, dim: u16) -> PathBuf {
     store_dir(
-        &crate::store_layout::group_index_dir(root).join(GROUP_STORE_DIR),
+        &crate::data_root::DataRoot::current()
+            .group_index_dir_of(group)
+            .join(GROUP_STORE_DIR),
         model,
         dim,
     )

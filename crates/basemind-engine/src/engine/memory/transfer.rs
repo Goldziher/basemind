@@ -300,7 +300,7 @@ impl Workspace {
                 vectors::purge_vector_rows(self, params.visibility, owner, key);
             }
             vectors::not_level(self, vis_byte, owner);
-            vectors::owe_rows(&self.root);
+            vectors::owe_rows(&self.identity.group);
         }
         failure.map_or(Ok(report), Err)
     }
