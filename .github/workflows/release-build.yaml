@@ -21,6 +21,21 @@ permissions:
   contents: read
 
 jobs:
+  # A pack bump without regenerated pins fails the release instead of shipping a stale table.
+  grammar-pins:
+    name: Grammar pins match the locked pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check the pins
+        run: python3 scripts/gen_grammar_pins.py --check
+
   # One notice file for all four archives: cargo-about reads the locked dependency graph, which does
   # not depend on the build host, so it runs once on a stock runner rather than in each build.
   third-party-licenses:
@@ -59,7 +74,7 @@ jobs:
 
   build-native:
     name: Build / ${{ matrix.triple }}
-    needs: third-party-licenses
+    needs: [third-party-licenses, grammar-pins]
     strategy:
       fail-fast: false
       matrix:
@@ -143,7 +158,7 @@ jobs:
 
   build-linux:
     name: Build / ${{ matrix.triple }}
-    needs: third-party-licenses
+    needs: [third-party-licenses, grammar-pins]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     container: ${{ matrix.image }}

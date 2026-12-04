@@ -144,7 +144,14 @@ pub(crate) fn enforce_bundle_pin() -> Result<(), LangError> {
 fn check_manifest_against_pin() -> Result<(), String> {
     let table = table().as_ref().map_err(String::clone)?;
     let platform = platform_key();
-    if pin_status_with(table, &platform) != PinStatus::Pinned {
+    let status = pin_status_with(table, &platform);
+    if let PinStatus::CustomManifest(url) = &status {
+        tracing::warn!(
+            manifest = %url,
+            "grammar bundles come from a non-default manifest ({MANIFEST_URL_ENV}); release pins do not apply"
+        );
+    }
+    if status != PinStatus::Pinned {
         return Ok(());
     }
     let pin = &table.bundles[&platform];

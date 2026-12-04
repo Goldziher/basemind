@@ -399,7 +399,7 @@ cached file against the expected hash before reusing it. `HF_HUB_OFFLINE` stops 
 | Reranker presets, `xberg-io/reranker-models` | `3d655b40f2e1e087460434a143b11afac4947318` | The same, against `src/reranking/presets.sha256sum` | `src/reranking/mod.rs:223`, `:472`; `src/onnx/mod.rs:283` |
 | GLiNER NER models, `xberg-io/gliner-models` | `afb0faaa3c8e7d0de7796bd37e625026ff635fe0` | SHA-256 of the model and its tokenizer against `src/text/ner/gliner-models.sha256` | `src/text/ner/gline.rs:28`, `:145`, `:153` |
 | o200k tokenizer, `Xenova/gpt-4o` (`tokenizer` builds) | `7956d98f2a83b2751a98ea7136fdf7fe6cf54e69` | None beyond the pinned revision | `src/chunking/tokenizer_cache.rs:34`, `:104` |
-| Tesseract `eng.traineddata`, `tesseract-ocr/tessdata_fast` on GitHub (`documents-ocr` builds) | `main`, not pinned | None; the download is capped at 64 MiB | `src/ocr/tessdata_download.rs:28`, `:93`; `src/ocr/processor/validation.rs:266` |
+| Tesseract `eng.traineddata`, `tesseract-ocr/tessdata_fast` on GitHub (`documents-ocr` builds) | `87416418657359cb625c412a48b6e1d6d41c29bd` | SHA-256 `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2` (4,113,088 bytes) after download and before the file is published; the download is capped at 64 MiB | `src/ocr/tessdata_download.rs`, `src/ocr/tessdata_download/pins.rs` |
 
 ---
 
@@ -572,11 +572,12 @@ zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 ## Tesseract trained models (downloaded on first use)
 
 The release binary ships no Tesseract model. On the first OCR in a language whose model its
-tessdata directory lacks, xberg downloads `<lang>.traineddata` from the `main` branch of
-`tesseract-ocr/tessdata_fast` into that directory. An operator who sets `BASEMIND_TESSDATA_DIR` (or
+tessdata directory lacks, xberg downloads `<lang>.traineddata` from `tesseract-ocr/tessdata_fast` at
+commit `87416418657359cb625c412a48b6e1d6d41c29bd` and refuses a file whose SHA-256 differs from its pin (`eng`: `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`).
+`basemind models prefetch --ocr eng` fetches the file ahead of use into the configured directory. An operator who sets `BASEMIND_TESSDATA_DIR` (or
 `[ocr] tessdata_dir` in the user settings file) supplies the files instead: OCR reads that directory
-only, nothing is downloaded, and a missing file makes OCR unavailable. A repository's own
-`basemind.toml` cannot set it. The download of an unset directory is still unpinned and unchecked.
+only, nothing is downloaded, and a missing file makes OCR unavailable; basemind does not hash a
+file the operator placed there. A repository's own `basemind.toml` cannot set it.
 
 - **Source**: <https://github.com/tesseract-ocr/tessdata_fast>
 - **License**: Apache-2.0; the repository's `LICENSE` is the same text as `licenses/tesseract.txt`
@@ -590,10 +591,10 @@ only, nothing is downloaded, and a missing file makes OCR unavailable. A reposit
 basemind ships no model weights. A build with the `documents`, `documents-ner`, `documents-ocr` or
 `tokenizer` feature downloads them on first use through xberg 1.4.0. The embedding, reranker and NER
 models come from the Hugging Face mirrors at the pinned revisions below, and xberg checks each file
-against a SHA-256 manifest in its source. Two files have no such check: the o200k tokenizer's
-`tokenizer.json` comes from `Xenova/gpt-4o` at a pinned revision but with no expected hash, and
-Tesseract's `eng.traineddata` comes from the unpinned `main` branch of `tesseract-ocr/tessdata_fast`
-on GitHub, with no hash either. Every model below, default or opt-in, is licensed MIT or Apache-2.0, so commercial use
+against a SHA-256 manifest in its source. Tesseract's `eng.traineddata` comes from
+`tesseract-ocr/tessdata_fast` at the pinned commit below and is checked against its SHA-256. One file
+has no such check: the o200k tokenizer's `tokenizer.json` comes from `Xenova/gpt-4o` at a pinned
+revision but with no expected hash. Every model below, default or opt-in, is licensed MIT or Apache-2.0, so commercial use
 is permitted. The licence of each is the one in its upstream model card.
 
 ### Defaults
@@ -603,7 +604,7 @@ is permitted. The licence of each is the one in its upstream model card.
 | `[documents] embedding_preset` (on whenever documents are embedded) | `balanced` | `bge-base-en-v1.5` | [BAAI/bge-base-en-v1.5](https://huggingface.co/BAAI/bge-base-en-v1.5) | MIT |
 | `[documents.reranker] preset`, `[code_search.reranker] preset` (off by default) | `bge-reranker-base` | `bge-reranker-base` | [BAAI/bge-reranker-base](https://huggingface.co/BAAI/bge-reranker-base) | MIT |
 | `[documents.ner] model` (off by default; unset means xberg's `balanced`) | `balanced` | `gliner_medium-v2.5` | [gliner-community/gliner_medium-v2.5](https://huggingface.co/gliner-community/gliner_medium-v2.5) | Apache-2.0 |
-| `[documents.ocr]` (`documents-ocr` builds) | Tesseract, `eng` | `eng.traineddata` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) (`main`) | Apache-2.0 |
+| `[documents.ocr]` (`documents-ocr` builds) | Tesseract, `eng` | `eng.traineddata` | [tesseract-ocr/tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) at `87416418657359cb625c412a48b6e1d6d41c29bd` | Apache-2.0 |
 | `basemind admin tokens`, token savings (`tokenizer` builds) | o200k tokenizer | `tokenizer.json` | [Xenova/gpt-4o](https://huggingface.co/Xenova/gpt-4o) at `7956d98f2a83b2751a98ea7136fdf7fe6cf54e69` | MIT |
 
 ### Mirrors and pinned revisions

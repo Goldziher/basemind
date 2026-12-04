@@ -118,6 +118,11 @@ lists what is verified before each is used and where. For grammars:
   non-default manifest, keep only the manifest check; `basemind lang list` shows pinned or
   unpinned and names a non-default manifest. A library is not hashed again when it is loaded from
   the cache.
+- The Tesseract trained data OCR loads (`eng.traineddata`, `documents-ocr` builds) is downloaded from
+  `tesseract-ocr/tessdata_fast` at a pinned commit and refused when its SHA-256 differs from the pin
+  ([`ATTRIBUTIONS.md`](ATTRIBUTIONS.md#tesseract-trained-models-downloaded-on-first-use) lists both).
+  `basemind models prefetch --ocr eng` fetches it ahead of use. A directory the operator supplies
+  (`BASEMIND_TESSDATA_DIR`) is trusted as placed: basemind does not hash its files.
 - The cache is `<data home>/grammars/tree-sitter-language-pack/v<version>/libs` (`BASEMIND_DATA_HOME`),
   or the same suffix under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`. On Unix it must be owned by the
   current user or root and not be group- or other-writable, or it is not used.
