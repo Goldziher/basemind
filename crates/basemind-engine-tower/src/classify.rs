@@ -29,6 +29,9 @@ mod tests {
         let error = classify("rerank", "model gone".into());
         assert!(matches!(error, RetrievalError::Embed(_)), "{error}");
         assert!(error.retryable());
-        assert!(error.to_string().contains("the rerank service failed: model gone"), "{error}");
+        assert!(
+            error.to_string().contains("the rerank service failed: model gone"),
+            "{error}"
+        );
     }
 }

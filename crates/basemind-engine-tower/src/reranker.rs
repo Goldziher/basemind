@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use basemind_engine::embeddings::Reranker;
+use basemind_engine::embeddings::{RerankControl, Reranker};
 use basemind_engine::scan_retrieval::RetrievalError;
 use tokio::runtime::Handle;
 use tower::Service;
@@ -62,7 +62,14 @@ where
     S: Service<RerankRequest, Response = RerankResponse> + Clone + Send,
     S::Error: Into<BoxError>,
 {
-    fn rerank(&self, query: &str, docs: &[&str], top: usize) -> Result<Vec<(usize, f32)>, RetrievalError> {
+    fn rerank(
+        &self,
+        query: &str,
+        docs: &[&str],
+        top: usize,
+        control: &RerankControl<'_>,
+    ) -> Result<Vec<(usize, f32)>, RetrievalError> {
+        control.check()?;
         let request = RerankRequest {
             query: query.to_owned(),
             docs: docs.iter().map(|doc| (*doc).to_owned()).collect(),
@@ -71,16 +78,16 @@ where
         let RerankResponse(ranked) = self.caller.call(WHAT, request)?;
         if ranked.len() > top {
             return Err(RetrievalError::Embed(
-                format!("the rerank service answered {} documents for a top of {top}", ranked.len()).into(),
+                format!(
+                    "the rerank service answered {} documents for a top of {top}",
+                    ranked.len()
+                )
+                .into(),
             ));
         }
         if let Some((index, _)) = ranked.iter().find(|(index, _)| *index >= docs.len()) {
             return Err(RetrievalError::Embed(
-                format!(
-                    "the rerank service named document {index} of {}",
-                    docs.len()
-                )
-                .into(),
+                format!("the rerank service named document {index} of {}", docs.len()).into(),
             ));
         }
         Ok(ranked)

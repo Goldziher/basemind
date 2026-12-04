@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use basemind_engine::api::{CallControl, EngineError, ErrorKind, Request, Response, Workspace};
 use basemind_engine::workspace_id::WorkspaceId;
-use tower::layer::Layer;
 use tower::Service;
+use tower::layer::Layer;
 
 /// One operation for one workspace.
 #[derive(Debug)]
