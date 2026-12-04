@@ -74,7 +74,7 @@ jobs:
 
   build-native:
     name: Build / ${{ matrix.triple }}
-    needs: third-party-licenses
+    needs: [third-party-licenses, grammar-pins]
     strategy:
       fail-fast: false
       matrix:
@@ -158,7 +158,7 @@ jobs:
 
   build-linux:
     name: Build / ${{ matrix.triple }}
-    needs: third-party-licenses
+    needs: [third-party-licenses, grammar-pins]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     container: ${{ matrix.image }}
