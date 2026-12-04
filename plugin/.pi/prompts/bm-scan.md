@@ -1,13 +1,13 @@
 ---
 argument-hint:
     - path
-description: Build or refresh the basemind index by running `basemind scan` via the CLI — works without the MCP server (use it when basemind reports "no index" / "no indexed files").
+description: Build or refresh the basemind index with `basemind scan` on the CLI — works without the MCP server (use it when basemind reports "no index" / "no indexed files").
 ---
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:6801198cb045bb89d01af03f6623c5f81788efd3a15123a0bc6893229f7ff9e9
-Source-Hash: blake3:67508d7ad2dd3afbf9b0532f983958137dd3ce1f23b594387e468b053b8094e8
+Content-Hash: blake3:2098bd760155e7d28a071f3a6c66546e5460e77bb9c464f5a3bf8a3da8cfd88d
+Source-Hash: blake3:15d94d60d37376765b7df8cac6b4bc2133c8f170093eb0537f9288e7e287f048
 Schema-Version: v1
 -->
 
