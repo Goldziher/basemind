@@ -8,6 +8,11 @@ use crate::engine::{Engine, EngineError};
 
 fn fixture_repo() -> tempfile::TempDir {
     let repo = tempfile::tempdir().expect("fixture repository");
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(repo.path())
+        .status();
+    assert!(init.expect("run git").success());
     std::fs::write(repo.path().join("lib.rs"), "pub fn helper() {}\n").expect("write the fixture");
     repo
 }
@@ -114,11 +119,6 @@ fn a_background_open_over_an_index_leaves_the_warm_to_the_caller() {
 #[test]
 fn a_default_open_keeps_the_history_index_its_own_writer_lock_guards() {
     let (repo, engine) = (fixture_repo(), process_engine());
-    let init = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(repo.path())
-        .status();
-    assert!(init.expect("run git").success());
     let dir = crate::git_history::shared_history_basemind_dir(repo.path());
     std::fs::create_dir_all(&dir).expect("cache directory");
     drop(crate::git_history::GitHistoryIndex::open(&dir).expect("create the history index"));
