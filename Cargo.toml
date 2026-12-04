@@ -332,6 +332,10 @@ name = "doc_measure"
 required-features = ["documents"]
 
 [[example]]
+name = "doc_isolation_bench"
+required-features = ["documents"]
+
+[[example]]
 name = "retrieval_bench"
 path = "examples/retrieval_bench/main.rs"
 required-features = ["documents"]

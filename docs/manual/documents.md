@@ -95,6 +95,25 @@ What this does not cover:
   every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
   one.
 
+### Measuring the cost
+
+`examples/doc_isolation_bench.rs` extracts every supported document under a directory with `workers`
+concurrent callers, in thread mode and then in process mode, and prints documents per second for each
+with the pool size. Embedding is off in both, so it compares what a worker does: parsing and
+chunking.
+
+```sh
+cargo build --release --features documents
+cargo run --release --features documents --example doc_isolation_bench -- \
+  benchmarks/eval/docs/corpus target/release/basemind 4 5
+```
+
+The arguments are the corpus directory, the release `basemind` the workers run as, the pool size
+(default 4) and the measured rounds (default 5, after one warm-up round). The evaluation corpus holds
+Markdown, HTML, PDF and Office documents, so the process-mode figure includes the parsers the
+isolation exists for. The cost depends on the mix: a corpus of small text files pays the pipe and
+process start for little parsing work, a corpus of large PDFs pays it once per many seconds of parsing.
+
 ## Embedding tiers
 
 `[documents] embedding_preset` picks the embedding tier. The default is the ONNX `balanced` preset, which downloads its model on first use. `static-hash` is a built-in tier that embeds in process with a deterministic hashing backend: no model file, no network, and weaker semantic recall than an ONNX preset. Vectors carry the tier in their model key, so changing the preset (or a static backend's version) re-embeds the index on the next scan instead of mixing vector spaces.
