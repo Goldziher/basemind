@@ -241,6 +241,24 @@ Example:
 
 Next: apply the edits, then `basemind code refs <old-name>` to confirm nothing is left.";
 
+/// `basemind code signature-check`.
+pub const CODE_SIGNATURE_CHECK: &str = "\
+When to use: before changing a function's parameters or return type, to learn which callers break.
+
+Returns: a verdict (`unchanged`, `breaking`, `no_callers`, `unverified`), each definition with its
+indexed signature and whether it differs from the new one (whitespace aside), and the proven call
+sites in production code, in tests and in code from other roots. A site that only shares the name is
+listed as `unverified` and is not counted as breakage. The verdict is never `unchanged` or
+`no_callers` while the index is stale or still building, the resolve pass is unfinished, the
+call-site list was cut short or a definition has no indexed signature. The comparison is textual: a
+differing signature is treated as breaking for every proven caller, and implementors of a trait or
+interface method are not listed. Writes nothing.
+
+Example:
+  basemind code signature-check parse_config \"fn parse_config(path: &Path, strict: bool)\"
+
+Next: `basemind code refs <name>` to read the call sites.";
+
 /// `basemind code context`.
 pub const CODE_CONTEXT: &str = "\
 When to use: starting a task and you want the code to read in one call instead of a search, an
@@ -324,13 +342,17 @@ Next: `basemind code tests <path>` on a file to see what already reaches it.";
 /// `basemind code contracts`.
 pub const CODE_CONTRACTS: &str = "\
 When to use: finding which client calls reach a gRPC service, which `rpc` has no caller, and which
-generated-stub client has no service in the repository.
+generated-stub client has no service in the repository, and which message topic has a producer but
+no consumer or the reverse.
 
 Returns: each `rpc` of the indexed `.proto` files as `grpc::pkg.Svc/Method` with the client calls
 that reach it, the `rpc`s no call reaches (with the files that build a stub of the service), the
 stub clients whose service no `.proto` file declares, and calls that match more than one contract
-(listed with every candidate, none picked). `--check` leaves the matched links out and exits 1 when
-anything else is listed, for CI.
+(listed with every candidate, none picked). Message topics are linked as `topic::<name>` from literal
+names handed to Kafka-style and NATS-style send, publish and subscribe calls: `topic_links`,
+`orphan_topic_producers`, `orphan_topic_consumers` and `ambiguous_topics` (wildcard subscriptions);
+names that are not plain literals are skipped and counted in `counts.dynamic_topics`. `--check`
+leaves the matched links out and exits 1 when anything else is listed, for CI.
 
 Example:
   basemind code contracts --check

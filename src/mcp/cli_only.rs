@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
 use crate::engine::Workspace;
-use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams};
+use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams, SignatureCheckParams};
 use crate::engine::types::contracts::ContractsParams;
 use crate::engine::types::deadcode::DeadcodeParams;
 use crate::engine::types::explain::ExplainParams;
@@ -46,6 +46,7 @@ pub(super) const CLI_ONLY: &[&str] = &[
     "code_deadcode",
     "code_safe_delete",
     "code_rename_plan",
+    "code_signature_check",
     "code_context",
     "code_tests",
     "code_untested",
@@ -154,6 +155,10 @@ impl BasemindServer {
             },
             "code_rename_plan" => match params::<RenamePlanParams>(name, arguments) {
                 Ok(p) => self.cli_op("code_rename_plan", p, Workspace::code_rename_plan).await,
+                Err(error) => Err(error),
+            },
+            "code_signature_check" => match params::<SignatureCheckParams>(name, arguments) {
+                Ok(p) => self.cli_op("code_signature_check", p, Workspace::code_signature_check).await,
                 Err(error) => Err(error),
             },
             "code_context" => match params::<TaskContextParams>(name, arguments) {

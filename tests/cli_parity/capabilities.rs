@@ -213,6 +213,11 @@ pub fn table() -> Vec<Row> {
              earns one (ADR-0047)",
         ),
         cli_only(
+            "code signature-check",
+            "a read-only check composed from the call sites `code impact` grades; no tool until an eval kind \
+             earns one (ADR-0047)",
+        ),
+        cli_only(
             "code tests",
             "an analysis answered by the daemon over `code impact`'s test bucket, no verb tool until an eval kind \
              earns one (ADR-0047)",

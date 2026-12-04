@@ -1,5 +1,5 @@
-//! Requests and answers of the read-only change checks `basemind code safe-delete` and
-//! `basemind code rename-plan`. Both are CLI-only (ADR-0047 decision 1) and write nothing: they
+//! Requests and answers of the read-only change checks `basemind code safe-delete`,
+//! `basemind code rename-plan` and `basemind code signature-check`. Both are CLI-only (ADR-0047 decision 1) and write nothing: they
 //! read the call sites `code impact` finds and sort them by what a change would do to each.
 
 use serde::{Deserialize, Serialize};
@@ -110,6 +110,70 @@ pub struct RenamePlanResponse {
     pub collisions: Vec<ImpactDefinition>,
     /// No unverified site, no cut list, no notice: the edit list is the whole rename.
     pub complete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<LifecycleNotice>,
+    pub elapsed_us: u64,
+}
+
+/// `basemind code signature-check`: what a new signature would break.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignatureCheckParams {
+    /// The symbol name: every indexed definition of it is compared with the new signature.
+    pub symbol: String,
+    /// The signature the symbol would take, as written at its definition (`fn f(a: u32) -> bool`).
+    pub new_signature: String,
+}
+
+/// How a signature change fares against the indexed call sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureVerdict {
+    /// Every definition already has this signature: nothing changes.
+    Unchanged,
+    /// The signature differs and a proven call site would have to change.
+    Breaking,
+    /// The signature differs and no call site is proven or suspected.
+    NoCallers,
+    /// Nothing proven breaks, yet the answer cannot be trusted: name-only sites, a cut list, a
+    /// definition whose signature is not indexed, or an index that is stale or not ready.
+    Unverified,
+}
+
+/// One definition compared with the new signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignatureDefinition {
+    pub path: RelPath,
+    /// 1-based line the definition starts on.
+    pub line: u32,
+    pub kind: &'static str,
+    /// The indexed signature; absent when the outline records none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+    /// The indexed signature differs from the new one (whitespace aside).
+    pub changed: bool,
+}
+
+/// The answer of `basemind code signature-check`.
+#[derive(Debug, Serialize)]
+pub struct SignatureCheckResponse {
+    pub symbol: String,
+    pub new_signature: String,
+    pub verdict: SignatureVerdict,
+    pub definitions: Vec<SignatureDefinition>,
+    /// Proven call sites in production and configuration code that a changed signature breaks.
+    pub callers: Vec<ChangeSite>,
+    /// Proven call sites in tests and their fixtures.
+    pub test_callers: Vec<ChangeSite>,
+    /// Proven call sites in code from another root.
+    pub other_root_callers: Vec<ChangeSite>,
+    /// Sites that only share the name: reported, never counted as breakage.
+    pub unverified: Vec<ChangeSite>,
+    /// `limit` or `scan_cap` when more call sites exist than were read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

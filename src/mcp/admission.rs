@@ -26,6 +26,7 @@ const MEDIUM_CALLS: &[&str] = &[
     "code_deadcode",
     "code_safe_delete",
     "code_rename_plan",
+    "code_signature_check",
     "code_tests",
     "code_untested",
     "code_contracts",

@@ -3,7 +3,7 @@
 //! A provider is an `rpc` of a `.proto` service, named `grpc::pkg.Svc/Method`. A consumer is a call
 //! of that method name in a file that constructs a generated stub of the service
 //! (`NewBillingClient` in Go, `BillingStub` in Python, `new BillingClient` in TypeScript and
-//! JavaScript). The stub and the call are paired by file, not by data flow: the index holds no
+//! JavaScript, `BillingGrpc.newBlockingStub` in Java, `BillingClient::new` in Rust). The stub and the call are paired by file, not by data flow: the index holds no
 //! receiver types, so a method of another receiver with the same name in such a file is linked too.
 //!
 //! A call that reaches the methods of more than one distinct contract is ambiguous and is listed with
@@ -35,6 +35,7 @@ const GENERATED_SUFFIXES: &[&str] = &[
     "_grpc_pb.d.ts",
     ".pb.ts",
     "_connect.ts",
+    "Grpc.java",
 ];
 
 /// One `rpc` of an indexed `.proto` file.
@@ -56,6 +57,9 @@ pub(super) struct ConsumerFile {
     /// The file imports a module whose name holds `grpc`.
     pub grpc_import: bool,
     pub calls: Vec<CallRef>,
+    /// Stub constructors read from the text, for a language whose call rows do not name the service
+    /// (Java, Rust), as `(service, line)`.
+    pub text_stubs: Vec<(String, u32)>,
 }
 
 /// What [`link`] found, each list in a stable order.
@@ -140,18 +144,36 @@ fn same_method(rpc: &str, callee: &str) -> bool {
     }
 }
 
+/// `rpc` in snake case (`CreateInvoice` is `create_invoice`), as a Rust stub spells its methods.
+fn snake_case(rpc: &str) -> String {
+    let mut out = String::with_capacity(rpc.len() + 4);
+    let mut prev_lower = false;
+    for c in rpc.chars() {
+        if c.is_uppercase() && prev_lower {
+            out.push('_');
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+/// Whether a call named `callee` calls the `rpc` named `rpc`, spelled as any language's stub does.
+fn calls_method(rpc: &str, callee: &str) -> bool {
+    same_method(rpc, callee) || snake_case(rpc) == callee
+}
+
 /// The stubs `file` constructs, one per service, at the line of the first constructor.
 fn stubs_in(file: &ConsumerFile) -> Vec<Stub<'_>> {
     let mut stubs: Vec<Stub<'_>> = Vec::new();
-    for call in &file.calls {
-        let Some(service) = stub_service(&file.language, &call.callee) else {
-            continue;
-        };
+    let from_calls = file
+        .calls
+        .iter()
+        .filter_map(|call| Some((stub_service(&file.language, &call.callee)?, call.line)));
+    let from_text = file.text_stubs.iter().map(|(service, line)| (service.as_str(), *line));
+    for (service, line) in from_calls.chain(from_text) {
         if !stubs.iter().any(|stub| stub.service == service) {
-            stubs.push(Stub {
-                service,
-                line: call.line,
-            });
+            stubs.push(Stub { service, line });
         }
     }
     stubs
@@ -198,7 +220,7 @@ pub(super) fn link(providers: &[Provider], files: &[ConsumerFile]) -> Linked {
                 .filter_map(|stub| by_service.get(stub.service))
                 .flatten()
                 .copied()
-                .filter(|&at| same_method(&providers[at].method, &call.callee))
+                .filter(|&at| calls_method(&providers[at].method, &call.callee))
                 .collect();
             reachable.sort_unstable();
             reachable.dedup();

@@ -59,6 +59,10 @@ pub enum AnalysisCmd {
     /// only).
     #[command(after_long_help = crate::cli::help_code::CODE_RENAME_PLAN)]
     RenamePlan(change::RenamePlanArgs),
+    /// What giving a symbol a new signature would break: proven callers, and name-only sites as
+    /// unverified (CLI only, writes nothing).
+    #[command(after_long_help = crate::cli::help_code::CODE_SIGNATURE_CHECK)]
+    SignatureCheck(change::SignatureCheckArgs),
     /// Test files that reach a file, a symbol or a change through imports and call sites, each with
     /// the grade of its weakest edge and a command that runs it (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_TESTS)]
@@ -66,8 +70,9 @@ pub enum AnalysisCmd {
     /// Symbols no test file reaches through the import graph, most imported first (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_UNTESTED)]
     Untested(reach::UntestedArgs),
-    /// The gRPC services the `.proto` files declare and the generated-stub clients that call them,
-    /// linked by contract id; `--check` lists the orphans (CLI only).
+    /// The gRPC services the `.proto` files declare and the generated-stub clients that call them, and
+    /// the message topics code produces to and consumes from, linked by contract id; `--check` lists
+    /// the orphans (CLI only).
     #[command(after_long_help = crate::cli::help_code::CODE_CONTRACTS)]
     Contracts(contracts::ContractsArgs),
     /// The shortest call routes from one definition to another over proven edges, each edge graded;
@@ -93,6 +98,7 @@ pub(super) async fn call(tools: &CliContext, cmd: AnalysisCmd) -> (&'static str,
         AnalysisCmd::Deadcode(args) => (deadcode::TOOL, deadcode::call(tools, args).await),
         AnalysisCmd::SafeDelete(args) => (change::SAFE_DELETE, change::safe_delete(tools, args).await),
         AnalysisCmd::RenamePlan(args) => (change::RENAME_PLAN, change::rename_plan(tools, args).await),
+        AnalysisCmd::SignatureCheck(args) => (change::SIGNATURE_CHECK, change::signature_check(tools, args).await),
         AnalysisCmd::Tests(args) => ("code_tests", reach::call_tests(tools, args).await),
         AnalysisCmd::Untested(args) => ("code_untested", reach::call_untested(tools, args).await),
         AnalysisCmd::Contracts(args) => (contracts::TOOL, contracts::call(tools, args).await),
@@ -122,6 +128,7 @@ pub(super) fn gate(cmd: &AnalysisCmd) -> Option<Gate> {
         | AnalysisCmd::Context(_)
         | AnalysisCmd::SafeDelete(_)
         | AnalysisCmd::RenamePlan(_)
+        | AnalysisCmd::SignatureCheck(_)
         | AnalysisCmd::Tests(_)
         | AnalysisCmd::Untested(_)
         | AnalysisCmd::Contracts(_)
