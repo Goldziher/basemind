@@ -53,7 +53,7 @@ output "ignored" {
 }
 "#;
 
-fn callees(lang: &str, source: &str) -> Vec<String> {
+fn callees(lang: &'static str, source: &str) -> Vec<String> {
     let mut names: Vec<String> = extract_l2(lang, source.as_bytes())
         .expect("l2")
         .calls
@@ -64,7 +64,7 @@ fn callees(lang: &str, source: &str) -> Vec<String> {
     names
 }
 
-fn modules(lang: &str, source: &str) -> Vec<Option<String>> {
+fn modules(lang: &'static str, source: &str) -> Vec<Option<String>> {
     extract_l1(lang, source.as_bytes())
         .expect("l1")
         .imports

@@ -597,8 +597,8 @@ mod tests {
             extract_epoch: 0,
             content_key: None,
             lines,
-        },
-        git_oid: None,
+            git_oid: None,
+        }
     }
 
     #[test]
