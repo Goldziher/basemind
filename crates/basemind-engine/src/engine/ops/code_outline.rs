@@ -107,7 +107,7 @@ impl Workspace {
                 }
             })
             .collect();
-        let budgeted = apply_budget_toon(page, budget(p.max_tokens));
+        let budgeted = apply_budget_toon(page, budget(p.max_tokens), self.token_estimate());
         let symbols = budgeted.items;
         let next = skip + symbols.len();
         let imports: Vec<String> = if skip == 0 {

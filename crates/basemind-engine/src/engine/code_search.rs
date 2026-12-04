@@ -15,6 +15,7 @@ use super::filters::Filters;
 use super::scope::ChangeScope;
 use super::types::search::{CodeSearchHit, CodeSearchRanking, LaneUnavailable};
 use super::{EngineError, Workspace};
+use crate::embeddings::RerankControl;
 use crate::path::RelPath;
 use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
@@ -146,7 +147,14 @@ pub(super) fn retrieve(
     let mut report = report;
     let hits = if rerank_enabled {
         stop_if(cancelled)?;
-        let (hits, failure) = rerank_hits(ws, &query, hydrated.hits, hydrated.texts, &rr.preset);
+        let (hits, failure) = rerank_hits(
+            ws,
+            &query,
+            hydrated.hits,
+            hydrated.texts,
+            &rr.preset,
+            &RerankControl::new(cancelled),
+        );
         if let Some(reason) = failure {
             report.unavailable.push(LaneUnavailable {
                 lane: "rerank".to_string(),
@@ -640,13 +648,15 @@ fn rerank_hits(
     mut hits: Vec<CodeSearchHit>,
     texts: Vec<String>,
     preset: &str,
+    control: &RerankControl<'_>,
 ) -> (Vec<CodeSearchHit>, Option<String>) {
     if hits.is_empty() || texts.is_empty() {
         return (hits, None);
     }
     let candidates = texts.len().min(hits.len());
     let bodies: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let scored = match ws.reranker_for(preset).rerank(query, &bodies[..candidates], candidates) {
+    let reranker = ws.reranker_for(preset);
+    let scored = match reranker.rerank(query, &bodies[..candidates], candidates, control) {
         Ok(scored) => scored,
         Err(error) => return (hits, Some(error.to_string())),
     };

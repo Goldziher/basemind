@@ -233,7 +233,7 @@ fn search_symbols(
     }
     let mut page = page;
     crate::engine::stale::follow_symbols(ws, &cache, &mut page);
-    let budget = apply_budget(page, params.max_tokens);
+    let budget = apply_budget(page, params.max_tokens, ws.token_estimate());
     let results = budget.items;
     let returned_through = resume_at(window_end, &offsets, results.len());
     let next_cursor = (total > returned_through && returned_through > skip)

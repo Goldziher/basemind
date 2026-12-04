@@ -303,9 +303,9 @@ fn respond(
     let sized = files.sized;
     // A list is written as TOON, a `min_lines` map as JSON (ADR-0053).
     let budget = if sized {
-        apply_budget(files.rows, max_tokens)
+        apply_budget(files.rows, max_tokens, ws.token_estimate())
     } else {
-        apply_budget_toon(files.rows, max_tokens)
+        apply_budget_toon(files.rows, max_tokens, ws.token_estimate())
     };
     let files = budget.items;
     let next_cursor = (total > files.len()).then(|| Cursor::encode_in_memory((skip + files.len()) as u64, generation));

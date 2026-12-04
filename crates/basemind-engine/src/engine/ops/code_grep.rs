@@ -292,7 +292,7 @@ fn workspace_grep(
     let truncated_reason = truncation_of(byte_budget_hit, timed_out);
 
     // Rows are the text answer's plain block (ADR-0053).
-    let budget = apply_budget_grep_rows(hits, params.max_tokens);
+    let budget = apply_budget_grep_rows(hits, params.max_tokens, ws.token_estimate());
     let (hits, budgeted, next_cursor) = if budget.budgeted {
         let kept = budget.items.len();
         let resume = hit_cursors

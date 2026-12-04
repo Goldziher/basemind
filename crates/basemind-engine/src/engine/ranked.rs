@@ -117,12 +117,13 @@ pub(crate) fn page_ranked<T: Serialize>(
     max_tokens: Option<u32>,
     generation: u32,
     past_depth: bool,
+    estimate: &dyn super::tokens::TokenEstimate,
 ) -> RankedPage<T> {
     let goes_on = past_depth || hits.len() > RANKED_DEPTH as usize;
     hits.truncate(RANKED_DEPTH as usize);
     let fetched = hits.len() as u32;
     let page: Vec<T> = hits.into_iter().skip(offset as usize).take(limit as usize).collect();
-    let budgeted = super::budget::apply_budget(page, max_tokens);
+    let budgeted = super::budget::apply_budget(page, max_tokens, estimate);
     let next = offset + budgeted.items.len() as u32;
     let more = !budgeted.items.is_empty() && next < fetched;
     RankedPage {
@@ -145,12 +146,20 @@ mod tests {
     }
 
     fn page(hits: Vec<u32>, offset: u32, limit: u32, max_tokens: Option<u32>) -> RankedPage<u32> {
-        page_ranked(hits, offset, limit, max_tokens, GENERATION, false)
+        page_ranked(hits, offset, limit, max_tokens, GENERATION, false, &super::tokens::BytesPerFour)
     }
 
     #[test]
     fn a_retrieval_merged_down_to_the_depth_still_says_it_goes_on() {
-        let merged = page_ranked(ranked(RANKED_DEPTH), RANKED_DEPTH - 10, 10, None, GENERATION, true);
+        let merged = page_ranked(
+            ranked(RANKED_DEPTH),
+            RANKED_DEPTH - 10,
+            10,
+            None,
+            GENERATION,
+            true,
+            &super::tokens::BytesPerFour,
+        );
         assert_eq!(merged.hits.len(), 10);
         assert!(merged.depth_cut, "the retrieval had {RANKED_FETCH} hits before merging");
         assert!(merged.next_cursor.is_none());
@@ -249,7 +258,7 @@ mod tests {
     #[test]
     fn a_budget_cut_is_flagged_and_resumable() {
         let hits: Vec<String> = (0..10).map(|rank| format!("hit {rank} {}", "x".repeat(64))).collect();
-        let cut = page_ranked(hits, 0, 10, Some(1), GENERATION, false);
+        let cut = page_ranked(hits, 0, 10, Some(1), GENERATION, false, &super::tokens::BytesPerFour);
         assert_eq!(cut.hits.len(), 1);
         assert!(cut.budgeted);
         assert!(cut.next_cursor.is_some());

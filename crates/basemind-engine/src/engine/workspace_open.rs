@@ -314,6 +314,7 @@ impl Workspace {
         let git_history = open_history(&root, repo.is_some(), &options, &basemind_dir);
         let plan = boot_plan(&store, &options);
         let mut workspace = Workspace::new(store, root, config, repo, git_cache, git_history, options);
+        engine.equip(&workspace);
         apply_hooks(&mut workspace, hooks);
         let owed = match plan.scan {
             BootScan::None => BootScan::None,

@@ -24,6 +24,7 @@ use ahash::{AHashMap, AHashSet};
 use super::docs::{DocPredicate, DocStore, MIME_GROUPS, StoreCapabilities};
 use super::docs_schema::{DocChunkHit, SECTION_SEPARATOR};
 use super::docs_types::{DocCite, DocLaneUnavailable, DocsRanking, LaneRanks, RankedChunk, RerankReport};
+use crate::embeddings::RerankControl;
 
 /// Candidates each lane returns (ADR-0029 rule 4).
 pub const LANE_CANDIDATES: usize = 200;
@@ -299,7 +300,7 @@ pub fn rank_until(
     ranking.hits = fuse(&lanes, &live);
     if let Some(settings) = &inputs.rerank {
         stop()?;
-        rerank(query, settings, &mut ranking);
+        rerank(query, settings, &mut ranking, &RerankControl::new(cancelled));
     }
     Ok(ranking)
 }
@@ -516,7 +517,7 @@ pub fn cite_of(hit: &DocChunkHit) -> DocCite {
 
 /// Reorder the first hits by the cross-encoder. Nothing is dropped, and a failure leaves the fused
 /// order with the reason on the report.
-fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
+fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking, control: &RerankControl<'_>) {
     if ranking.hits.is_empty() {
         return;
     }
@@ -538,7 +539,7 @@ fn rerank(query: &str, settings: &RerankSettings, ranking: &mut DocsRanking) {
         })
         .collect();
     let texts: Vec<&str> = documents.iter().map(String::as_str).collect();
-    match settings.reranker.rerank(query, &texts, candidates) {
+    match settings.reranker.rerank(query, &texts, candidates, control) {
         Ok(scored) => match reorder(&mut ranking.hits, candidates, &scored) {
             Ok(()) => {
                 ranking.rerank = RerankReport {

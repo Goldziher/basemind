@@ -104,6 +104,7 @@ mod enabled {
                 budget(p.max_tokens),
                 generation,
                 past_depth,
+                self.token_estimate(),
             );
             ranking.hits = page.hits;
             Ok(CodeSearchPage {

@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::engine::EngineError;
-use crate::engine::handle::{Engine, refusal, same_config};
+use crate::engine::handle::{Engine, Seams, refusal, same_config};
+use crate::engine::tokens::TokenEstimate;
 use crate::memory_probe::MemoryProbe;
 
 /// The configurations of the live isolated engines. A weak reference, so a dropped engine releases
@@ -38,14 +39,15 @@ pub(super) fn isolated_conflict(live: &Live, config: &EngineConfig) -> Option<Ar
 #[derive(Default, Clone)]
 pub struct EngineBuilder {
     config: Option<EngineConfig>,
-    memory_probe: Option<Arc<dyn MemoryProbe>>,
+    seams: Seams,
 }
 
 impl fmt::Debug for EngineBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EngineBuilder")
             .field("config", &self.config)
-            .field("memory_probe", &self.memory_probe.is_some())
+            .field("memory_probe", &self.seams.memory_probe.is_some())
+            .field("token_estimate", &self.seams.token_estimate.is_some())
             .finish()
     }
 }
@@ -63,7 +65,25 @@ impl EngineBuilder {
     /// its own usage and limit here.
     #[must_use]
     pub fn memory_probe(mut self, probe: Arc<dyn MemoryProbe>) -> Self {
-        self.memory_probe = Some(probe);
+        self.seams.memory_probe = Some(probe);
+        self
+    }
+
+    /// Budget `max_tokens` by `estimate` instead of bytes / 4, in every workspace opened under the
+    /// engine, so a client that budgets in another unit gets `budgeted` and `next_cursor` that match it.
+    #[must_use]
+    pub fn token_estimate(mut self, estimate: Arc<dyn TokenEstimate>) -> Self {
+        self.seams.token_estimate = Some(estimate);
+        self
+    }
+
+    /// Run `reranker` in the rerank stage of `code_search` and `docs_search` of every workspace opened
+    /// under the engine, in place of xberg's cross-encoder; [`crate::embeddings::NoReranker`] skips
+    /// the stage.
+    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub fn reranker(mut self, reranker: Arc<dyn crate::embeddings::Reranker>) -> Self {
+        self.seams.reranker = Some(reranker);
         self
     }
 
@@ -91,6 +111,6 @@ impl EngineBuilder {
         }
         let config = Arc::new(config);
         live.push(Arc::downgrade(&config));
-        Ok(Engine::isolated(config, self.memory_probe))
+        Ok(Engine::isolated(config, self.seams))
     }
 }

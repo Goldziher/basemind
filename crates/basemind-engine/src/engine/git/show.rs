@@ -22,7 +22,11 @@ pub(super) const GIT_BUDGET_DEFAULT_TOKENS: u32 = 20_000;
 /// Returns the kept commits and whether any were dropped; the caller then points `next_cursor` at
 /// `skip + kept.len()` so the dropped tail is one more call away.
 pub(super) fn budget_commits<T: Serialize>(commits: Vec<T>, max_tokens: Option<u32>) -> (Vec<T>, bool) {
-    let budget = apply_budget(commits, Some(max_tokens.unwrap_or(GIT_BUDGET_DEFAULT_TOKENS)));
+    let budget = apply_budget(
+        commits,
+        Some(max_tokens.unwrap_or(GIT_BUDGET_DEFAULT_TOKENS)),
+        &crate::engine::tokens::BytesPerFour,
+    );
     (budget.items, budget.budgeted)
 }
 
@@ -142,7 +146,7 @@ pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Re
         })
         .collect();
     let total = files.len();
-    let files = apply_budget(files, max_tokens).items;
+    let files = apply_budget(files, max_tokens, ws.token_estimate()).items;
     Ok(GitShowResponse {
         commit: GitCommitHit {
             sha: info.sha,

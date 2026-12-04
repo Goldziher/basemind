@@ -14,6 +14,38 @@ pub(crate) fn bytes_to_tokens(bytes: u64) -> u64 {
     bytes / 4
 }
 
+/// How a `max_tokens` budget turns the bytes a list item is written as into tokens.
+///
+/// The default ([`BytesPerFour`]) is the factor the telemetry estimator uses. A host whose client
+/// budgets in another unit (a model's own tokenizer, characters) holds its own on the engine
+/// ([`crate::engine::EngineBuilder::token_estimate`]), so `budgeted` and `next_cursor` match the
+/// budget the client set.
+pub trait TokenEstimate: Send + Sync + std::fmt::Debug {
+    /// The tokens `bytes` written bytes cost.
+    fn estimate_bytes(&self, bytes: u64) -> u64;
+
+    /// [`TokenEstimate::estimate_bytes`] for the bytes of a row in a list written as a table, where
+    /// the cost of many small rows must not sum below what they write: an estimate that rounds down
+    /// answers the same, one that can round up overrides this.
+    fn estimate_bytes_rounded_up(&self, bytes: u64) -> u64 {
+        self.estimate_bytes(bytes)
+    }
+}
+
+/// The default estimate: one token per four bytes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BytesPerFour;
+
+impl TokenEstimate for BytesPerFour {
+    fn estimate_bytes(&self, bytes: u64) -> u64 {
+        bytes_to_tokens(bytes)
+    }
+
+    fn estimate_bytes_rounded_up(&self, bytes: u64) -> u64 {
+        bytes.div_ceil(4)
+    }
+}
+
 /// Count the tokens in `text`.
 #[cfg(feature = "tokenizer")]
 pub fn count_tokens(text: &str) -> u64 {

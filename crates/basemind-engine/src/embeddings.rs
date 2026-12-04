@@ -16,7 +16,7 @@ pub use model_key::model_key;
 pub use windows::DEFAULT_BATCH_TOKENS;
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
-pub use reranker::{NoReranker, Reranker, XbergReranker};
+pub use reranker::{NoReranker, RerankControl, Reranker, XbergReranker};
 
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use failure::{embed_failure, known_preset_dimension};

@@ -105,6 +105,7 @@ pub(crate) fn run_graph_importers(
     let budgeted = apply_budget(
         listed.iter().map(|&(depth, node)| (depth, graph.path(node))).collect(),
         page.max_tokens,
+        ws.token_estimate(),
     );
     let kept = budgeted.items.len();
     // The target reaches an importer exactly when the importer is in the target's component.
@@ -168,7 +169,7 @@ pub(crate) fn run_cycles(
         .take(limit)
         .map(|members| cycle(&graph, members))
         .collect();
-    let budgeted = apply_budget(cycles, page.max_tokens);
+    let budgeted = apply_budget(cycles, page.max_tokens, ws.token_estimate());
     let next = skip + budgeted.items.len();
     let notes = NOTES
         .iter()
