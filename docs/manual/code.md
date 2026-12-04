@@ -109,6 +109,14 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   unknown, not none: `+importers` adds none for it and the response lists the language under
   `scope_importers_unknown`.
 
+Shell and Terraform files carry relations too. A shell `source` or `.` with a literal path is an
+import row (`source "$DIR/lib.sh"` has no literal and none), and every simple command is a call, so
+`code_refs` callers of a function finds the scripts that run it. In HCL and Terraform, a `var.`,
+`local.`, `module.`, `data.<type>.` or `<type>.` resource-address reference is a call on the block it
+names (`var.region` is a use of `variable "region"`), and a module `source` with a relative path is
+an import row. Neither language has a file-import resolver yet, so `importers` and `cycles` report
+them as not analysed. SQL `ALTER`, `DROP` and body references are not extracted.
+
 ## Failures name their fix
 
 An argument a tool does not take is refused with a did-you-mean and the accepted list. A failure

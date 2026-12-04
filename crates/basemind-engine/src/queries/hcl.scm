@@ -71,3 +71,47 @@
   (body
     (attribute . (identifier) @symbol.name) @symbol.variable
     (#eq? @symbol.name "inputs")))
+
+;; section: imports
+;;
+;; A module's `source = "./modules/net"` with a relative path is an edge to the directory it
+;; names; registry, git and other remote sources are not files of the repository.
+
+(block
+  . (identifier) @_kind
+  (body
+    (attribute
+      . (identifier) @_attr
+      (expression (_ (_ (template_literal) @import.module))) @import.range))
+  (#eq? @_kind "module")
+  (#eq? @_attr "source")
+  (#match? @import.module "^\\.\\.?/"))
+
+;; section: calls
+;;
+;; A reference to a declaration is a use of it, in any expression: an attribute, a string
+;; interpolation, `depends_on`. The callee is the declaring block's name, the same name its symbol
+;; has, so `code refs` finds the uses of `variable "region"` as `var.region`.
+
+;; `var.<name>`, `local.<name>`, `module.<name>`
+(expression
+  (variable_expr (identifier) @_root)
+  .
+  (get_attr (identifier) @call.callee)
+  (#any-of? @_root "var" "local" "module")) @call.range
+
+;; `data.<type>.<name>`
+(expression
+  (variable_expr (identifier) @_root)
+  .
+  (get_attr)
+  .
+  (get_attr (identifier) @call.callee)
+  (#eq? @_root "data")) @call.range
+
+;; `<type>.<name>`, a managed resource's address.
+(expression
+  (variable_expr (identifier) @_root)
+  .
+  (get_attr (identifier) @call.callee)
+  (#not-any-of? @_root "var" "local" "module" "data" "each" "count" "path" "terraform" "self")) @call.range
