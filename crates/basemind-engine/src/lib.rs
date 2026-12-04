@@ -84,11 +84,11 @@ pub mod index_provenance;
 /// grammar-native intra-file layer that needs no feature flag.
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod intel;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod lane_gate;
 #[cfg(feature = "intelligence")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lance;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod lane_gate;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
