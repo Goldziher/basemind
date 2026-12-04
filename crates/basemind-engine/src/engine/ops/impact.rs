@@ -22,6 +22,8 @@ use super::impact_order;
 
 /// Definitions of one name a symbol target reads.
 const SYMBOL_DEFINITIONS_MAX: usize = 256;
+/// Hex characters of a `symbol_id`.
+const SYMBOL_ID_LEN: usize = 32;
 
 /// The files the walk starts from, and what named them.
 struct Targets {
@@ -42,7 +44,7 @@ impl Workspace {
     /// [`Workspace::code_impact`] that stops with [`EngineError::Cancelled`] once `control` says so:
     /// before the target is resolved, after it, after the import graph is built, and before the
     /// call-level answer of a symbol.
-    pub fn code_impact_until(&self, p: ImpactParams, control: &CallControl) -> Result<ImpactResponse, EngineError> {
+    pub fn code_impact_until(&self, mut p: ImpactParams, control: &CallControl) -> Result<ImpactResponse, EngineError> {
         control.check()?;
         let started = std::time::Instant::now();
         let named = usize::from(p.path.is_some()) + usize::from(p.symbol.is_some()) + usize::from(p.diff.is_some());
@@ -52,6 +54,7 @@ impl Workspace {
         if p.depth.is_some_and(|depth| depth == 0 || depth > DEPTH_MAX) {
             return Err(shape(&format!("`depth` is 1 to {DEPTH_MAX}")));
         }
+        let id_pin = pin_from_symbol_id(self, &mut p)?;
         let limits = WalkLimits::new(p.depth);
         let tiers = tiers(p.include_type_imports, p.include_module_decls);
         let symbol = p.symbol.clone();
@@ -64,7 +67,10 @@ impl Workspace {
         } else {
             None
         };
-        let pin = pin_of(&p)?;
+        let pin = match id_pin {
+            Some(pin) => Some(pin),
+            None => pin_of(&p)?,
+        };
         let targets = if let Some(path) = p.path {
             file_target(self, path)?
         } else if let Some(name) = p.symbol {
@@ -111,6 +117,53 @@ fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
             line,
         })),
     }
+}
+
+/// Whether `text` is a `symbol_id`: 32 lowercase hex characters, as `code outline` lists them.
+fn is_symbol_id(text: &str) -> bool {
+    text.len() == SYMBOL_ID_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// When `p.symbol` is a `symbol_id`, replace it by the definition's name and return the pin to that
+/// one definition. A `symbol_path` or `symbol_line` beside an id is refused: the id already pins.
+fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin>, EngineError> {
+    let Some(id) = p.symbol.as_deref().filter(|symbol| is_symbol_id(symbol)) else {
+        return Ok(None);
+    };
+    if p.symbol_path.is_some() || p.symbol_line.is_some() {
+        return Err(shape(
+            "a `symbol_id` pins one definition; drop `symbol_path` and `symbol_line`",
+        ));
+    }
+    let (name, pin) = resolve_symbol_id(ws, id)?;
+    p.symbol = Some(name);
+    Ok(Some(pin))
+}
+
+/// The name and place of the indexed definition whose `symbol_id` is `id`.
+fn resolve_symbol_id(ws: &Workspace, id: &str) -> Result<(String, Pin), EngineError> {
+    let store = ws.store_read();
+    let cache = ws.cache.load_full();
+    for path in store.index.files.keys() {
+        let Some((_, l1)) = freshness::indexed_outline(&store, &cache, path) else {
+            continue;
+        };
+        let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
+        if let Some(at) = ids.iter().position(|candidate| candidate == id) {
+            let symbol = &l1.symbols[at];
+            return Ok((
+                symbol.name.clone(),
+                Pin {
+                    path: path.clone(),
+                    line: Some(symbol.start_row + 1),
+                },
+            ));
+        }
+    }
+    Err(EngineError::invalid_argument(format!(
+        "`code impact`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
+         outline`, or pass the symbol's name"
+    )))
 }
 
 fn shape(problem: &str) -> EngineError {

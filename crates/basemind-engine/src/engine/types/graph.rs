@@ -15,7 +15,8 @@ pub struct ImpactParams {
     /// A repository-relative file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<RelPath>,
-    /// A symbol name: every file defining it is a target, unless `symbol_path` pins one.
+    /// A symbol name: every file defining it is a target, unless `symbol_path` pins one. A
+    /// `symbol_id` (32 hex characters, as `code outline` lists it) pins the one definition it names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// With `symbol`: only the definition in this file is the target, and only the callers bound
@@ -80,6 +81,9 @@ pub struct ImpactHolder {
     /// 1-based line the definition starts on: tells apart two holders of one name in one file.
     pub line: u32,
     pub kind: &'static str,
+    /// The holder's stable `symbol_id`: pass it as `symbol` to request the next hop of this one
+    /// definition.
+    pub symbol_id: String,
 }
 
 /// One call site of a symbol target, or of a definition holding such a site.
