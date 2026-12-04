@@ -7,7 +7,7 @@ use crate::engine::ops::deadcode_files::{
     CrateModules, FileFacts, PackageCaps, cap_by_package, conventional_entry, crate_modules, named_by_module_string,
 };
 use crate::engine::ops::deadcode_symbols::{
-    Local, Names, defined_for_test, facts_of, hidden_for_test, local_of, python_all,
+    ANNOTATED, Local, Names, defined_for_test, facts_of, hidden_for_test, local_of, python_all,
 };
 use crate::extract::SymbolKind;
 
@@ -72,6 +72,7 @@ fn an_exported_js_name_is_low_while_the_package_surface_is_unknown() {
             surface_partial,
             build_output,
             unreadable: 0,
+            resolved: None,
         };
         judge(&js, &path, "util", &exported, None, &j).map(|found| (found.tier, found.reason))
     };
@@ -153,6 +154,7 @@ fn go_exports_by_capital_except_in_package_main_and_cgo_exports() {
             surface_partial: false,
             build_output: &none,
             unreadable: 0,
+            resolved: None,
         };
         judge(
             &go,
@@ -380,4 +382,65 @@ fn a_language_without_the_symbol_pass_is_listed_as_not_judged() {
     ];
     assert_eq!(symbols_not_judged(&rows), ["zig", "ruby"]);
     assert!(symbols_not_judged(&rows[..1]).is_empty());
+}
+
+/// The finding for `c` named `name` spelled `code` times in code elsewhere, with `resolved` as the
+/// resolved reference count of the candidate.
+fn found_with(
+    c: &Candidate,
+    name: &str,
+    local: &Local,
+    code: i64,
+    resolved: Option<usize>,
+) -> Option<crate::engine::types::deadcode::DeadSymbol> {
+    let surface = |_: &RelPath, _: &str| false;
+    let none = |_: &RelPath| false;
+    let count = move |_: &Candidate, _: &RelPath, _: &str| resolved;
+    let j = Judge {
+        surface: &surface,
+        others: &[[code, 0, 0]],
+        surface_partial: false,
+        build_output: &none,
+        unreadable: 0,
+        resolved: Some(&count),
+    };
+    judge(c, &RelPath::from("src/x.py"), name, local, None, &j)
+}
+
+#[test]
+fn a_name_spelled_elsewhere_no_resolved_reference_binds_is_medium() {
+    for language in ["python", "javascript", "typescript", "tsx", "java"] {
+        let c = candidate(language, SymbolKind::Function, 0);
+        let local = Local {
+            in_all: (language == "python").then_some(false),
+            ..Local::default()
+        };
+        let unbound = found_with(&c, "get", &local, 3, Some(0)).expect("reported");
+        assert_eq!(unbound.tier, Tier::Medium, "{language}: {}", unbound.reason);
+        assert!(unbound.reason.contains("3 other identifier(s)"), "{}", unbound.reason);
+        assert!(
+            found_with(&c, "get", &local, 3, Some(2)).is_none(),
+            "{language}: a resolved reference is a use"
+        );
+        assert!(
+            found_with(&c, "get", &local, 3, None).is_none(),
+            "{language}: no resolution facts keeps the name-token judgement"
+        );
+    }
+}
+
+#[test]
+fn a_decorated_or_annotated_symbol_is_capped_with_its_reason() {
+    let mut js = candidate("typescript", SymbolKind::Class, 0);
+    js.decorator = Some("@Injectable()".into());
+    let found = found_with(&js, "Service", &Local::default(), 0, None).expect("reported");
+    assert_eq!(found.tier, Tier::Low);
+    assert!(found.reason.contains("decorator `@Injectable()`"), "{}", found.reason);
+
+    let mut java = candidate("java", SymbolKind::Method, 0);
+    java.flags = ANNOTATED;
+    java.decorator = Some("@Bean".into());
+    let found = found_with(&java, "bean", &Local::default(), 0, None).expect("reported");
+    assert_eq!(found.tier, Tier::Low);
+    assert!(found.reason.contains("annotation `@Bean`"), "{}", found.reason);
 }

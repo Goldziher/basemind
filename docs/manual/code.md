@@ -224,8 +224,12 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   and a Rust `pub` item of a binary crate is judged like any other. A name spelled only in comments
   is `medium`, only in strings `low`; dispatch, decorators and attributes lower a tier and say why.
   A finding is a lower bound on use, never proof of none: definitions are judged by name over the
-  indexed code, so a name another identifier spells counts as used. Definitions are judged for Rust,
-  Go, Python, JavaScript, TypeScript, TSX and Java only, and decorators are read for Python only;
+  indexed code, so a name another identifier spells counts as used. For JavaScript, TypeScript, TSX,
+  Python and Java the resolved references decide first: a definition none binds to is `medium` while
+  other identifiers spell its name, and the reason counts them; a file without resolution facts, or a
+  report made while the resolve pass is unfinished, keeps the name judgement. Definitions are judged
+  for Rust, Go, Python, JavaScript, TypeScript, TSX and Java only; a decorator (Python, JavaScript,
+  TypeScript) or an annotation (Java) lowers a tier to `low` and is named in the reason;
   `symbols_not_judged` lists the indexed languages whose definitions are not judged, and `coverage`
   gives each language's analysed kinds and what the analysis cannot see.
   `--path` narrows to a file or directory, `--kind files|symbols|imports` to one kind, `--tier` sets

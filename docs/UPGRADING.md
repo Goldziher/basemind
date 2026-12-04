@@ -27,6 +27,18 @@ generic calls as call sites, so `code_refs` callers, `code_impact` and `code_dea
 before and a class that is only instantiated is no longer dead. The next scan re-extracts the files of these
 languages once; nothing is wiped.
 
+## Dead-code tiers use resolved references
+
+`code deadcode` now decides the definitions of JavaScript, TypeScript, TSX, Python and Java by resolved
+references first. A definition that no resolved reference binds to, whose name another identifier still
+spells, was counted as used and went unreported; it is now reported at `medium`, with the number of such
+identifiers in its reason. A definition that a resolved reference binds to stays used. Files without
+resolution facts, other languages and a report made while the resolve pass is unfinished keep the
+name-token judgement, so the result remains a lower bound on use. A JavaScript or TypeScript decorator
+and a Java annotation cap the tier at `low` and are named in the reason, as a Python decorator already was.
+`--fail-on-dead-code` gates on `high` by default, so a build gated that way does not newly fail on `medium`
+findings; one run with `--tier medium` may. Nothing is rebuilt.
+
 ## Symbol history follows a signature
 
 `git_log` with a symbol identifies the definition by its signature as well as its position among the
