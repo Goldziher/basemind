@@ -235,6 +235,7 @@ pub(super) fn candidate(language: &'static str, kind: SymbolKind, flags: u8) -> 
         name: 0,
         kind,
         start_byte: 0,
+        end_byte: 0,
         line: 3,
         flags,
         decorator: None,
@@ -252,6 +253,7 @@ pub(super) fn tier_of(c: &Candidate, name: &str, local: &Local, others: [i64; 3]
         surface_partial: false,
         build_output: &no_build_output,
         unreadable: 0,
+        resolved: None,
     };
     judge(c, &RelPath::from("src/x"), name, local, None, &j).map(|found| found.tier)
 }

@@ -84,9 +84,10 @@ pub(super) struct Candidate {
     pub name: u32,
     pub kind: SymbolKind,
     pub start_byte: u32,
+    pub end_byte: u32,
     pub line: u32,
     pub flags: u8,
-    /// Python: the first decorator.
+    /// The first decorator the outline captured (Python, JS/TS), or the first Java annotation.
     pub decorator: Option<Box<str>>,
 }
 
@@ -177,13 +178,26 @@ pub(super) fn candidates_of(
             name: names.intern(&symbol.name),
             kind: symbol.kind,
             start_byte: symbol.start_byte,
+            end_byte: symbol.end_byte,
             line: symbol.start_row + 1,
             flags,
-            decorator: (language == "python")
-                .then(|| symbol.decorators.first().map(|d| d.as_str().into()))
-                .flatten(),
+            decorator: symbol
+                .decorators
+                .first()
+                .map(|d| d.as_str().into())
+                .or_else(|| (language == "java").then(|| first_annotation(signature)).flatten()),
         });
     }
+}
+
+/// The name of the first annotation a Java signature carries (`@Bean` gives `@Bean`).
+fn first_annotation(signature: &str) -> Option<Box<str>> {
+    let at = signature.find('@')?;
+    let name: String = signature[at + 1..]
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    (!name.is_empty()).then(|| format!("@{name}").into())
 }
 
 fn eligible(kind: SymbolKind) -> bool {
@@ -637,6 +651,10 @@ pub(super) struct Judge<'a> {
     pub build_output: &'a dyn Fn(&RelPath) -> bool,
     /// Files the pass could not read: a use in one of them would be missed.
     pub unreadable: usize,
+    /// The resolved references to a candidate (JavaScript, TypeScript, Python, Java): `None` when
+    /// resolution holds no facts for it, `Some(0)` when it holds facts and none bind to the
+    /// definition. A name spelled in code then no longer proves a use.
+    pub resolved: Option<&'a dyn Fn(&Candidate, &RelPath, &str) -> Option<usize>>,
 }
 
 /// The tier and reason of one candidate, or `None` when it is used, exported or an entry point.
@@ -662,7 +680,16 @@ pub(super) fn judge(
     }
     let [code, strings, comments] = j.others[candidate.name as usize];
     let (evidence, mut reason) = if code > 0 {
-        return None;
+        match j.resolved.and_then(|resolved| resolved(candidate, path, name)) {
+            Some(0) => (
+                Tier::Medium,
+                format!(
+                    "no resolved reference binds to it, but {code} other identifier(s) spell its name and may be uses \
+                     the resolver could not bind"
+                ),
+            ),
+            _ => return None,
+        }
     } else if strings > 0 {
         (
             Tier::Low,
@@ -772,6 +799,9 @@ fn caps(candidate: &Candidate, name: &str, local: &Local) -> Vec<(Tier, String)>
                     "a method may be called through dispatch or a framework".to_string(),
                 ));
             }
+            if let Some(decorator) = &candidate.decorator {
+                out.push((Tier::Low, format!("decorator `{decorator}` may register it")));
+            }
             if local.exported {
                 out.push((
                     Tier::Medium,
@@ -807,7 +837,13 @@ fn caps(candidate: &Candidate, name: &str, local: &Local) -> Vec<(Tier, String)>
                 out.push((Tier::Low, "a method may override or implement another".to_string()));
             }
             if candidate.flags & ANNOTATED != 0 {
-                out.push((Tier::Low, "an annotation may register it".to_string()));
+                out.push((
+                    Tier::Low,
+                    candidate.decorator.as_ref().map_or_else(
+                        || "an annotation may register it".to_string(),
+                        |annotation| format!("annotation `{annotation}` may register it"),
+                    ),
+                ));
             }
         }
         _ => {}

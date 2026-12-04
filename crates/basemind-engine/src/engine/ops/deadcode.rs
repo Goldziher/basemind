@@ -8,6 +8,8 @@
 //!   `mod` declarations. Only languages with a resolver are judged.
 //! - **Symbols** ([`super::deadcode_symbols`]): judged by name over one text pass of the indexed
 //!   code, so "unreferenced" is a lower bound on use, and the tier says how much the index can see.
+//!   For JavaScript, TypeScript, Python and Java the resolved references ([`super::deadcode_resolved`])
+//!   decide first: a name spelled elsewhere in code that no resolved reference binds to is `medium`.
 //! - **Imports**: the unresolved specifiers the file-edge rows keep (ADR-0047 decision 4).
 //!
 //! A report that could not judge a requested kind in full says why in `incomplete`, so a CI gate
@@ -22,6 +24,7 @@ use super::deadcode_files::{
     FILE_LANGUAGES, FileFacts, Judged, PackageCaps, cap_by_package, conventional_entry, crate_modules, is_test_data,
     manifest_entries, manifest_prefixes, named_by_module_string, nearest, surface_files, unreachable,
 };
+use super::deadcode_resolved::ResolvedUses;
 use super::deadcode_symbols::{Candidate, Judge, Names, SYMBOL_LANGUAGES, ScanFile, candidates_of, judge, text_pass};
 use super::graph_report::{coverage, notes};
 use crate::engine::call_control::CallControl;
@@ -357,12 +360,21 @@ impl Workspace {
                 })
                 .collect();
             let build_output = |path: &RelPath| nearest(&path.to_str_lossy(), &packages.js_build_output).is_some();
+            let store = self.store_read();
+            let resolved_uses = view
+                .as_deref()
+                .filter(|_| graph.probes_complete())
+                .map(|view| ResolvedUses::new(&store, view, &sweep, &cache));
+            let resolved = |candidate: &Candidate, path: &RelPath, name: &str| {
+                resolved_uses.as_ref()?.count(candidate, path, name)
+            };
             let judge_with = Judge {
                 surface: &in_surface,
                 others: &others,
                 surface_partial: !graph.probes_complete(),
                 build_output: &build_output,
                 unreadable: scan.unreadable,
+                resolved: Some(&resolved),
             };
             let mut stale = 0usize;
             let found: Vec<DeadSymbol> = candidates
@@ -832,15 +844,17 @@ fn language_note(language: &str, resolved: bool, nothing: bool) -> Option<String
         "python" => {
             "modules loaded by name are not seen unless a string spells their dotted path; a public module of a named \
              package and a public module-level name are at most `low` unless `__all__` leaves it out; \
-             a decorator lowers the tier (decorators are read for Python only; other languages' decorators and annotations are not)"
+             a decorator lowers the tier; a name spelled in code that no resolved reference binds to is `medium`, not used"
         }
         "javascript" | "typescript" | "tsx" => {
             "dynamic `import()` is not seen; an `export` reached from a package's `main`, `exports`, `source`, `module` or \
-             `types` counts as exported, and a package whose entry is a build output with no indexed source is at most `low`"
+             `types` counts as exported, and a package whose entry is a build output with no indexed source is at most `low`; \
+             a decorator lowers the tier, and a name spelled in code that no resolved reference binds to is `medium`, not used"
         }
         "java" => {
             "classes of one package use each other without an import, so a file finding is at most `low`; a `public` or \
-             `protected` member counts as exported, and JUnit tests are entry points"
+             `protected` member counts as exported, and JUnit tests are entry points; an annotation lowers the tier, and a \
+             name spelled in code that no resolved reference binds to is `medium`, not used"
         }
         _ => return None,
     };

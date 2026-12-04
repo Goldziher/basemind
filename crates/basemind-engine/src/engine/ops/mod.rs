@@ -62,6 +62,7 @@ mod cycles;
 mod deadcode;
 mod deadcode_files;
 mod deadcode_lex;
+mod deadcode_resolved;
 mod deadcode_rust;
 mod deadcode_symbols;
 mod docs_search;
