@@ -45,6 +45,8 @@ pub const MODEL_CACHE_DIR_ENV: &str = "BASEMIND_MODEL_CACHE_DIR";
 pub const TOKENIZER_CACHE_DIR_ENV: &str = "BASEMIND_TOKENIZER_CACHE_DIR";
 /// The Hugging Face client's own cache variable, which the tokenizer download reads.
 pub const HF_HUB_CACHE_ENV: &str = "HF_HUB_CACHE";
+/// The directory OCR reads its `<lang>.traineddata` files from; with it set nothing is downloaded.
+pub const TESSDATA_DIR_ENV: &str = "BASEMIND_TESSDATA_DIR";
 pub const GIT_DELTA_CACHE_BYTES_ENV: &str = "BASEMIND_GIT_DELTA_CACHE_BYTES";
 pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
@@ -126,6 +128,10 @@ pub fn engine_config_from(
     config.models.cache_dir = lookup(MODEL_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
+    config.ocr.tessdata_dir = lookup(TESSDATA_DIR_ENV)
+        .filter(|value| !is_blank(value))
+        .map(absolute)
+        .or_else(|| settings.ocr.tessdata_dir.clone());
     config.gc.budget = cache_budget_with(text(&lookup, CACHE_BUDGET_ENV).as_deref(), settings.cache.budget_mb);
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
@@ -612,6 +618,28 @@ mod tests {
         assert_eq!(
             config_of(&[(MAX_LIVE_DAEMONS_ENV, "0")]).max_live_daemons,
             MAX_LIVE_DAEMONS
+        );
+    }
+
+    #[test]
+    fn the_tessdata_directory_comes_from_the_variable_over_the_user_settings() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (from_settings, from_env) = (tmp.path().join("from_settings"), tmp.path().join("from_env"));
+        let env_value = from_env.to_str().expect("utf-8 path");
+        let mut settings = UserSettings::default();
+        settings.ocr.tessdata_dir = Some(from_settings.clone());
+        let dir = |vars: &[(&str, &str)], settings: &UserSettings| config_with(vars, settings).ocr.tessdata_dir;
+        assert_eq!(dir(&[], &UserSettings::default()), None, "xberg resolves and downloads");
+        assert_eq!(dir(&[], &settings), Some(from_settings.clone()));
+        assert_eq!(
+            dir(&[(TESSDATA_DIR_ENV, env_value)], &settings),
+            Some(from_env),
+            "the variable wins over the file"
+        );
+        assert_eq!(
+            dir(&[(TESSDATA_DIR_ENV, " ")], &settings),
+            Some(from_settings),
+            "a blank variable counts as unset"
         );
     }
 

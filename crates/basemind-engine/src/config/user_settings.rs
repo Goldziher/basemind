@@ -27,6 +27,9 @@ pub struct UserSettings {
     /// `[documents]`: how document extraction is isolated.
     #[serde(default)]
     pub documents: DocumentsSettings,
+    /// `[ocr]`: where OCR finds its trained data.
+    #[serde(default)]
+    pub ocr: OcrSettings,
 }
 
 /// The `[documents]` table.
@@ -40,6 +43,16 @@ pub struct DocumentsSettings {
     /// Most worker processes alive at once in `process` mode. `BASEMIND_DOCUMENT_WORKERS` wins when
     /// set.
     pub workers: Option<usize>,
+}
+
+/// The `[ocr]` table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct OcrSettings {
+    /// Directory holding the `<lang>.traineddata` files OCR reads. With it set nothing is
+    /// downloaded. `BASEMIND_TESSDATA_DIR` wins when set.
+    pub tessdata_dir: Option<PathBuf>,
 }
 
 /// The `[cache]` table.
@@ -114,6 +127,18 @@ mod tests {
             UserSettings::default(),
             "an unknown mode is a rejected file, not a silent thread"
         );
+    }
+
+    #[test]
+    fn the_ocr_table_sets_the_tessdata_directory() {
+        assert_eq!(
+            settings_in("[ocr]\ntessdata_dir = \"/opt/tessdata\"\n")
+                .ocr
+                .tessdata_dir,
+            Some(PathBuf::from("/opt/tessdata"))
+        );
+        assert_eq!(settings_in("[ocr]\n").ocr.tessdata_dir, None);
+        assert_eq!(settings_in("").ocr.tessdata_dir, None);
     }
 
     #[test]

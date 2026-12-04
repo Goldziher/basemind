@@ -446,6 +446,8 @@ impl Filters {
             .embedder
             .model_id(&crate::scan_retrieval::EmbedderSpec::from_config(config));
         let doc_digest = crate::config::rules::doc_digest(&config.documents, &config.resources);
+        #[cfg(feature = "documents")]
+        let doc_digest = crate::extract::doc_tessdata::mark_digest(doc_digest);
         let doc_guard_digest = crate::config::rules::doc_guard_digest(&config.documents, &doc_digest);
         Ok(Self {
             #[cfg(any(feature = "documents", feature = "code-search"))]

@@ -118,6 +118,7 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_RESOLVE_WARM` | on | CLI, daemon | `off` skips the reference-resolution warm-up during a scan, for measuring a scan without it. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
+| `BASEMIND_TESSDATA_DIR` | unset | CLI, daemon | Directory holding the `<lang>.traineddata` files OCR reads (`documents-ocr` builds). With it set nothing is downloaded: a missing file makes OCR unavailable, with a warning naming the file, and the rest of the document tier still runs. Unset: `[ocr] tessdata_dir` in the user settings file (below), else xberg resolves the file and downloads a missing one. A repository's `[documents.ocr] tessdata_dir` is ignored with a warning. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |
 | `BASEMIND_CACHE_GRACE_MINUTES` | `360` | CLI, daemon | A workspace built this recently is not evicted for the budget. |
 | `BASEMIND_WORKSPACE_MAX_INDEX_MB` | unset | CLI, daemon | Cap in MiB on one workspace's index (its views and its repository group's code index). A workspace over it is evicted before any workspace within its own cap when the cache is over budget; `cache stats` reports `workspace_caps`. `0` or unset sets no cap. Operator setting only, never read from a repository's `basemind.toml`. Blobs are shared and outside the cap. |
@@ -210,6 +211,9 @@ budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
 [documents]
 isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
 workers = 4           # as BASEMIND_DOCUMENT_WORKERS
+
+[ocr]
+tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR
 ```
 
 A running daemon reads the file when it starts: restart it (`basemind comms stop`) after an edit.

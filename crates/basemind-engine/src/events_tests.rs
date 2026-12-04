@@ -20,7 +20,10 @@ struct Recorder;
 
 impl EngineEvents for Recorder {
     fn on_event(&self, event: &EngineEvent) {
-        EVENTS.lock().unwrap_or_else(PoisonError::into_inner).push(event.clone());
+        EVENTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(event.clone());
     }
 }
 
@@ -84,7 +87,10 @@ fn a_scan_reports_each_phase_started_then_finished_in_order() {
     for pair in events.chunks(2) {
         assert_eq!(pair[0].1, ScanPhaseState::Started, "{events:?}");
         assert_eq!(pair[1].1, ScanPhaseState::Finished, "{events:?}");
-        assert_eq!(pair[0].0, pair[1].0, "a phase finishes before the next starts: {events:?}");
+        assert_eq!(
+            pair[0].0, pair[1].0,
+            "a phase finishes before the next starts: {events:?}"
+        );
     }
 }
 
@@ -141,7 +147,8 @@ fn a_call_that_waits_for_admission_reports_how_long() {
 #[test]
 fn a_call_that_waits_out_its_admission_reports_it_was_not_admitted_in_time() {
     install_recorder();
-    let state: &'static crate::backpressure::AdmissionState = Box::leak(Box::new(crate::backpressure::AdmissionState::new()));
+    let state: &'static crate::backpressure::AdmissionState =
+        Box::leak(Box::new(crate::backpressure::AdmissionState::new()));
     let under = FootprintGate::with_sampler(100, || Some(10 * MB)).with_admissions(state);
     let running = under.admit_exclusive();
     let over = FootprintGate::with_sampler(100, || Some(500 * MB))

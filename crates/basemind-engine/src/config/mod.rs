@@ -302,6 +302,7 @@ fn parse_v1(raw: &str) -> Result<Config, ConfigError> {
         serde_json::to_value(&toml_value).expect("toml::Value → serde_json::Value never fails");
     agents_policy::strip_repo_agents(&mut json_value);
     trust::strip_operator_document_keys(&mut json_value);
+    trust::strip_repo_tessdata_dir(&mut json_value);
 
     let schema_tag = json_value
         .as_object()

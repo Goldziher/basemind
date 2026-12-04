@@ -70,6 +70,8 @@ pub mod git_cache_disk;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod git_history;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod grammar_pins;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod hashing;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod index;
@@ -85,8 +87,6 @@ pub mod intel;
 pub mod lance;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
-pub mod grammar_pins;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod lang_grammars;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

@@ -59,6 +59,8 @@ pub struct EngineConfig {
     pub dependency_homes: DependencyHomes,
     /// Where document extraction runs: on a thread of this process, or in worker processes.
     pub doc_isolation: DocIsolationPolicy,
+    /// Where OCR reads its Tesseract trained data from.
+    pub ocr: OcrPolicy,
 }
 
 impl Default for EngineConfig {
@@ -80,6 +82,7 @@ impl Default for EngineConfig {
             admission: super::daemon::AdmissionLimits::default(),
             dependency_homes: DependencyHomes::default(),
             doc_isolation: DocIsolationPolicy::default(),
+            ocr: OcrPolicy::default(),
         }
     }
 }
@@ -141,6 +144,17 @@ impl Default for DocIsolationPolicy {
             program: None,
         }
     }
+}
+
+/// Where OCR reads its Tesseract trained data from. Operator-only: native Tesseract code loads the
+/// files, so a repository's `basemind.toml` can never choose the directory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OcrPolicy {
+    /// A directory the operator populated with `<lang>.traineddata` files (`BASEMIND_TESSDATA_DIR`,
+    /// else `[ocr] tessdata_dir` in the user settings). With it set, nothing is downloaded and a
+    /// missing file makes OCR unavailable. `None` leaves the lookup and download to xberg.
+    pub tessdata_dir: Option<PathBuf>,
 }
 
 /// The package caches outside any repository that dependency documentation is read from (ADR-0049).

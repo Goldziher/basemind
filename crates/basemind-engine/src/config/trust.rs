@@ -42,6 +42,28 @@ impl Grants {
     }
 }
 
+/// Drop `[documents.ocr] tessdata_dir` from a repository config, warning once with where the
+/// operator sets it. Native Tesseract code loads the files in that directory, so only the operator
+/// may choose it. It runs on the parsed document before schema validation, which has no such key and
+/// would otherwise refuse a repository that sets it; any other unknown key still fails validation.
+pub(super) fn strip_repo_tessdata_dir(config: &mut serde_json::Value) {
+    let Some(ocr) = config
+        .get_mut("documents")
+        .and_then(|documents| documents.get_mut("ocr"))
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if ocr.remove("tessdata_dir").is_some() {
+        warn_once(
+            "ignoring [documents.ocr] tessdata_dir from basemind.toml: native Tesseract code loads files from \
+             that directory, so only the operator may choose it; set BASEMIND_TESSDATA_DIR or [ocr] tessdata_dir \
+             in the user settings file"
+                .to_string(),
+        );
+    }
+}
+
 /// Strip from the repo-sourced config everything the operator has not granted.
 pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
     if config.scan.follow_symlinks && !grants.follow_symlinks {
@@ -304,6 +326,22 @@ mod tests {
         let mut cfg = repo_config("[scan]\nfollow_symlinks = true\n");
         sanitize_repo_config(&mut cfg, Grants { follow_symlinks: true });
         assert!(cfg.scan.follow_symlinks);
+    }
+
+    #[test]
+    fn a_repo_tessdata_dir_is_dropped_before_validation_and_the_file_still_loads() {
+        let cfg = repo_config("[documents.ocr]\nenabled = true\ntessdata_dir = \"/tmp/planted\"\n");
+        assert!(cfg.documents.ocr.enabled, "the rest of the table is kept");
+
+        let mut raw = serde_json::json!({"documents": {"ocr": {"tessdata_dir": "/tmp/planted", "enabled": true}}});
+        strip_repo_tessdata_dir(&mut raw);
+        assert_eq!(raw, serde_json::json!({"documents": {"ocr": {"enabled": true}}}));
+    }
+
+    #[test]
+    fn an_unrelated_unknown_ocr_key_is_still_rejected() {
+        let parsed = crate::config::parse_str("\"$schema\" = \"v1\"\n[documents.ocr]\nunknown_key = 1\n");
+        assert!(parsed.is_err(), "{parsed:?}");
     }
 
     #[test]
