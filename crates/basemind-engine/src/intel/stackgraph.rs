@@ -1,11 +1,12 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python or Java file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash or C# file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
 //!
-//! The `.tsg` rulesets are the same ones tree-sitter-stack-graphs ships upstream. They are
+//! The Python and Java `.tsg` rulesets are the ones tree-sitter-stack-graphs ships upstream; the
+//! Bash and C# rulesets are written for basemind and resolve within one file. They are
 //! compiled into a `StackGraphLanguage` **once per language** and cached, because parsing +
 //! validating the DSL is expensive relative to per-file work.
 //!
@@ -49,11 +50,15 @@ pub use admission::{ResolveStats, snapshot_stats, take_stats};
 const PYTHON_TSG: &str = include_str!("tsg/python.tsg");
 /// The vendored Java name-binding rules.
 const JAVA_TSG: &str = include_str!("tsg/java.tsg");
+/// The Bash name-binding rules. Shell `source` imports are the extractor's, not this ruleset's.
+const BASH_TSG: &str = include_str!("tsg/bash.tsg");
+/// The C# name-binding rules.
+const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 
 /// True for the languages this engine has a `.tsg` ruleset for. Callers dispatch to
 /// [`resolve_stackgraph`] only when this returns true.
 pub fn has_tsg_ruleset(lang: LangId) -> bool {
-    matches!(lang, "python" | "java")
+    matches!(lang, "python" | "java" | "bash" | "csharp")
 }
 
 /// The raw `.tsg` source for a supported language, with grammar-drift adaptations applied.
@@ -66,6 +71,8 @@ fn tsg_source(lang: LangId) -> Option<String> {
     match lang {
         "python" => Some(adapt_python_tsg(&normalize_newlines(PYTHON_TSG))),
         "java" => Some(normalize_newlines(JAVA_TSG)),
+        "bash" => Some(normalize_newlines(BASH_TSG)),
+        "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         _ => None,
     }
 }
@@ -136,8 +143,8 @@ fn build_engine(lang: LangId) -> Option<Arc<LangEngine>> {
 /// tree-sitter `locals` engine (the fallback) resolves the file cheaply.
 pub(crate) const MAX_STACKGRAPH_BYTES: usize = 512 * 1024;
 
-/// A line longer than this marks a minified or generated file: hand-written Python and Java do not
-/// have 20 KB lines.
+/// A line longer than this marks a minified or generated file: hand-written source does not have
+/// 20 KB lines.
 pub(crate) const MINIFIED_LINE_BYTES: usize = 20_000;
 
 /// Files at least this large whose average line is longer than [`MINIFIED_AVG_LINE_BYTES`] are
@@ -651,3 +658,7 @@ mod reuse_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_export_tests.rs"]
 mod export_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_fixture_tests.rs"]
+mod fixture_tests;

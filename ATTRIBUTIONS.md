@@ -18,7 +18,7 @@ the end.
 ## stack-graphs name-binding rules (`.tsg`)
 
 Tree-sitter-graph (`.tsg`) name-resolution rule files driving basemind's precise, scope- and
-import-aware navigation for Python and Java.
+import-aware navigation for Python and Java, and single-file name binding for Bash and C#.
 
 - **Source**: <https://github.com/github/stack-graphs> (archived, read-only)
 - **Upstream paths**:
@@ -52,6 +52,30 @@ import-aware navigation for Python and Java.
     stanza requires a `parameters` field and so skipped it).
   - an assignment now carries an `.output` flowing from its right side, so a chained assignment
     (`a = b = c`, which nests) no longer references an undefined `.output` on the inner assignment.
+
+- `src/intel/tsg/bash.tsg` and `src/intel/tsg/csharp.tsg` are written for basemind against the
+  pinned grammars. They reuse the global declarations and attribute shorthand block that the
+  stack-graphs rule files and tsg_indexer share, and are credited as such in their headers.
+
+### tsg_indexer test fixtures
+
+The Java and Python regression fixtures in `tests/fixtures/tsg/java/` and `tests/fixtures/tsg/python/`
+are adapted from tsg_indexer, whose Java, Python, JavaScript and TypeScript rules and tests derive
+from the GitHub stack-graphs test suites above.
+
+- **Source**: <https://github.com/eas4ai/tsg_indexer>
+- **Upstream paths**: `languages/tree-sitter-stack-graphs-java/test/`,
+  `languages/tree-sitter-stack-graphs-python/test/`
+- **Upstream commit**: `b0819c7350bb1fe1f7ba47aee8324b19b12853e1`
+- **License**: MIT OR Apache-2.0 (the MIT notice reads "Copyright (c) 2025 Shawn McAllister &
+  stack-graphs authors")
+- **Authors**: Shawn McAllister, GitHub, Inc. and the stack-graphs contributors
+- **Location**: `tests/fixtures/tsg/java/`, `tests/fixtures/tsg/python/`
+- **Purpose**: Source files whose `defined:` comments assert what each reference binds to, run by
+  `src/intel/stackgraph_fixture_tests.rs` against the Java and Python rule files.
+- **Modifications**: The files are copied unchanged. The test runner is basemind's: it resolves one
+  file at a time, so a multi-file fixture checks only that no definition outside the assertion is
+  found. The fixtures for Bash and C# in the same directory are basemind's own.
 
 ### License Compatibility
 
