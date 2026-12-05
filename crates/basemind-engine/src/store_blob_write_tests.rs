@@ -60,8 +60,8 @@ fn a_filemap_write_interrupted_at_any_byte_is_never_read_as_intact_and_is_repair
                 full.len()
             );
             assert!(
-                store.read_l1_by_hex(&hash).is_err(),
-                "a write cut at byte {cut} of {} (l2: {with_l2}) does not read as a map",
+                store.read_l1_by_hex(&hash).is_ok_and(|map| map.is_none()),
+                "a write cut at byte {cut} of {} (l2: {with_l2}) reads as no map, never a prefix",
                 full.len()
             );
             store
@@ -102,7 +102,7 @@ fn a_written_filemap_round_trips_through_the_direct_write() {
     assert_eq!(store.read_l1_by_hex(&hash).unwrap(), Some(l1()));
     assert_eq!(store.read_l2_by_hex(&hash).unwrap(), Some(l2()));
     assert!(store.filemap_blob_is_intact(&hash));
-    let leftovers = tmp_files_named(&store.blobs_dir, &hash);
+    let leftovers = tmp_files_named(store.blobs_dir(), &hash);
     assert!(
         leftovers.is_empty(),
         "the direct write leaves no tmp file: {leftovers:?}"

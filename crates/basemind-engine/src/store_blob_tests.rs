@@ -459,7 +459,7 @@ fn a_store_reports_doc_blob_presence_through_its_cache() {
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("9c{}", "5".repeat(62));
     assert!(!store.doc_blob_present(&hash_hex));
-    plant(&blob_path(&store.blobs_dir, &hash_hex, DOC_SUFFIX), b"x");
+    plant(&blob_path(store.blobs_dir(), &hash_hex, DOC_SUFFIX), b"x");
     store.blob_presence.invalidate();
     assert!(store.doc_blob_present(&hash_hex), "a blob on disk is found");
 
@@ -580,11 +580,11 @@ fn a_written_blob_lands_in_the_layout_of_its_namespace() {
 
     store.write_filemap_hex(&hash_hex, &sample_l1(), None).expect("write");
 
-    let expected = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM);
+    let expected = crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, FM);
     assert_eq!(store.blob_path_fm_hex(&hash_hex), expected);
     assert!(expected.is_file(), "the blob is in place");
     assert!(
-        !crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, FM).exists(),
+        !crate::store_blob_layout::displaced_blob_path(store.blobs_dir(), &hash_hex, FM).exists(),
         "nothing is written in the other layout"
     );
 }
@@ -595,7 +595,7 @@ fn a_blob_of_the_other_layout_is_read_and_moved_into_place() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("0f{}", "1".repeat(62));
-    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, FM);
+    let displaced = crate::store_blob_layout::displaced_blob_path(store.blobs_dir(), &hash_hex, FM);
     plant(
         &displaced,
         &crate::store_blob::frame_filemap(&sample_l1(), Some(&sample_l2())).unwrap(),
@@ -605,7 +605,7 @@ fn a_blob_of_the_other_layout_is_read_and_moved_into_place() {
 
     assert!(!displaced.exists(), "the displaced blob moved");
     assert!(
-        crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM).is_file(),
+        crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, FM).is_file(),
         "into place"
     );
     assert_eq!(
@@ -621,17 +621,17 @@ fn a_blob_written_beside_a_displaced_one_is_the_copy_every_read_finds() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("7e{}", "2".repeat(62));
-    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, FM);
+    let displaced = crate::store_blob_layout::displaced_blob_path(store.blobs_dir(), &hash_hex, FM);
     plant(&displaced, b"stale");
 
     store
         .overwrite_filemap_hex(&hash_hex, &sample_l1(), None)
         .expect("overwrite");
 
-    let placed = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM);
+    let placed = crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, FM);
     assert!(placed.is_file(), "the write goes straight to the layout in place");
     assert!(
-        crate::store_blob_layout::is_displaced_twin(&store.blobs_dir, &displaced, &hash_hex, FM),
+        crate::store_blob_layout::is_displaced_twin(store.blobs_dir(), &displaced, &hash_hex, FM),
         "a stale copy in the other layout is a twin a sweep reaps"
     );
     assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap(), Some(sample_l1()));
@@ -650,11 +650,10 @@ fn a_missing_blob_reads_as_none_in_every_tier_without_creating_anything() {
     assert!(!store.has_l2_by_hex(&hash_hex));
     assert!(!store.filemap_blob_is_intact(&hash_hex));
     assert!(
-        store
-            .with_blob(&hash_hex, FM, |path| std::fs::read(path))
+        crate::store_blob_layout::with_located(store.blobs_dir(), &hash_hex, FM, |path| std::fs::read(path))
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     );
-    assert!(!crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, FM).exists());
+    assert!(!crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, FM).exists());
 }
 
 #[test]
@@ -663,7 +662,7 @@ fn a_blob_of_the_other_layout_is_intact_and_has_its_l2_tier() {
     let tmp = tempfile::tempdir().unwrap();
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("5d{}", "6".repeat(62));
-    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, FM);
+    let displaced = crate::store_blob_layout::displaced_blob_path(store.blobs_dir(), &hash_hex, FM);
     plant(
         &displaced,
         &crate::store_blob::frame_filemap(&sample_l1(), Some(&sample_l2())).unwrap(),
@@ -729,8 +728,8 @@ fn a_blob_in_place_is_read_and_a_blob_of_the_other_layout_is_moved_then_read() {
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("9c{}", "5".repeat(62));
     store.write_filemap_hex(&hash_hex, &sample_l1(), None).unwrap();
-    let placed = crate::store_blob_layout::blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");
-    let displaced = crate::store_blob_layout::displaced_blob_path(&store.blobs_dir, &hash_hex, ".fm.msgpack");
+    let placed = crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, ".fm.msgpack");
+    let displaced = crate::store_blob_layout::displaced_blob_path(store.blobs_dir(), &hash_hex, ".fm.msgpack");
 
     assert_eq!(store.read_l1_by_hex(&hash_hex).unwrap().map(|m| m.size_bytes), Some(42));
 
@@ -771,7 +770,7 @@ fn a_store_over_a_memory_blob_store_reads_only_what_that_store_holds() {
     assert!(store.filemap_blob_present(&hash_hex));
     assert!(store.filemap_blob_is_intact(&hash_hex));
     assert!(
-        !store.blobs_dir.join(format!("{hash_hex}.fm.msgpack")).exists(),
+        !store.blobs_dir().join(format!("{hash_hex}.fm.msgpack")).exists(),
         "the filesystem namespace was never consulted"
     );
 }

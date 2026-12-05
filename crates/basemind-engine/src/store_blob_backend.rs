@@ -5,13 +5,13 @@
 //! A blob is keyed by its tier and content hash alone. The implementation is called once per file,
 //! never per row, so a trait object costs nothing measurable.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::hashing::{Hash, from_hex, hex};
 use crate::store::StoreError;
-use crate::store_blob::{read_if_exists, write_bytes_atomic};
+use crate::store_blob::{blob_bytes_complete, read_if_exists, write_blob_bytes};
 use crate::store_blob_layout::{blob_files, blob_path, displaced_blob_path, locate_blob, with_located};
 
 /// The file-suffix tier of a blob: which record the content hash names. (`BlobKind` names the
@@ -66,16 +66,62 @@ pub struct BlobEntry {
     pub touched: SystemTime,
 }
 
+/// What a [`BlobStore::items`] listing can hold: a blob a current tier names, or a file a sweep must
+/// still see but no tier owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlobItem {
+    /// A blob this release reads and writes.
+    Blob(BlobEntry),
+    /// A file in the store that names no blob of a current tier.
+    Stray(BlobStray),
+}
+
+/// A file a blob store holds that no current tier names: a temporary file a writer staged, a blob
+/// of a format an earlier release dropped, a twin in the layout this release does not read, or an
+/// unrecognised file. A sweep reports it so the counts cover everything the store occupies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobStray {
+    /// The file's name within the store's namespace.
+    pub name: String,
+    /// Stored size in bytes.
+    pub size: u64,
+    /// When the file was last written.
+    pub touched: SystemTime,
+    /// What the file is.
+    pub kind: BlobStrayKind,
+}
+
+/// The kinds of stray [`BlobStore::items`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum BlobStrayKind {
+    /// A temporary file a writer staged; reaped once it is older than the grace window.
+    Temp,
+    /// A blob of a format an earlier release dropped; reaped on sight.
+    Legacy,
+    /// A copy outside this release's layout of a blob that is in place; reaped on sight.
+    DisplacedTwin,
+    /// A file that names no blob; counted but never reaped.
+    Unknown,
+}
+
 /// A [`BlobStore`] shared between a [`crate::store::Store`], its detached handles and caches.
 pub type SharedBlobStore = Arc<dyn BlobStore>;
 
 /// A store of content-addressed blobs.
 pub trait BlobStore: Send + Sync + std::fmt::Debug {
-    /// The bytes stored under `hash` in `tier`, or `None` when there are none.
+    /// The bytes stored under `hash` in `tier`, or `None` when there are none. A store never
+    /// returns the prefix of a blob an interrupted `put` left behind.
     fn get(&self, tier: BlobTier, hash: &Hash) -> Result<Option<Vec<u8>>, StoreError>;
 
     /// Store `bytes` under `hash` in `tier`. Idempotent; replaces differing bytes whole. A `get`
     /// sees the old bytes or the new, never a prefix.
+    ///
+    /// `get` returns `Vec<u8>` rather than `Bytes`: every caller parses or decompresses the bytes
+    /// immediately, the filesystem store's `read` already produces a `Vec`, and the in-memory store
+    /// copies to hand them out. A cheaply shared buffer would add an allocation type to every
+    /// reader for no copy it saves on this path.
     fn put(&self, tier: BlobTier, hash: &Hash, bytes: &[u8]) -> Result<(), StoreError>;
 
     /// Whether a blob is stored under `hash` in `tier`.
@@ -90,6 +136,23 @@ pub trait BlobStore: Send + Sync + std::fmt::Debug {
 
     /// Every blob of `tier`. An error item ends the listing: a sweep never decides on a partial one.
     fn list(&self, tier: BlobTier) -> Box<dyn Iterator<Item = Result<BlobEntry, StoreError>> + '_>;
+
+    /// Every file the store holds, in one pass: the blobs of every tier and the strays a sweep must
+    /// report. A store that can walk its namespace itself overrides this; the default chains
+    /// [`BlobStore::list`] over [`BlobTier::ALL`] and reports no strays. An error item ends the
+    /// listing: a sweep never decides on a partial one.
+    fn items(&self) -> Box<dyn Iterator<Item = Result<BlobItem, StoreError>> + '_> {
+        Box::new(BlobTier::ALL.into_iter().flat_map(move |tier| {
+            self.list(tier)
+                .map(move |entry| entry.map(|blob| BlobItem::Blob(BlobEntry { tier, ..blob })))
+        }))
+    }
+
+    /// Remove a stray [`BlobStore::items`] reported. Removing an absent one succeeds. A store that
+    /// reports no strays never needs it.
+    fn delete_stray(&self, _stray: &BlobStray) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// The filesystem [`BlobStore`]: one blob namespace directory, in the layout of this binary.
@@ -108,6 +171,93 @@ impl FsBlobStore {
     pub fn dir(&self) -> &std::path::Path {
         &self.dir
     }
+
+    /// The [`BlobItem`] `path` names, `None` for a file deleted since the directory was read.
+    fn item(&self, path: PathBuf) -> Option<Result<BlobItem, StoreError>> {
+        let name = path.file_name()?.to_str()?.to_string();
+        if name.ends_with(".tmp") {
+            return self.stray(&path, name, BlobStrayKind::Temp);
+        }
+        let Some((tier, hash)) = BlobTier::parse_file_name(&name) else {
+            let kind = if is_legacy_blob_name(&name) {
+                BlobStrayKind::Legacy
+            } else {
+                BlobStrayKind::Unknown
+            };
+            return self.stray(&path, name, kind);
+        };
+        let stem = &name[..name.len() - tier.suffix().len()];
+        let placed = blob_path(&self.dir, stem, tier.suffix());
+        if path != placed && placed.is_file() {
+            // A copy of a blob that is in place, left by a release of the other layout.
+            return self.stray(&path, name, BlobStrayKind::DisplacedTwin);
+        }
+        entry(&path).map(move |entry| {
+            entry.map(|(size, touched)| {
+                BlobItem::Blob(BlobEntry {
+                    tier,
+                    hash,
+                    size,
+                    touched,
+                })
+            })
+        })
+    }
+
+    /// A stray item for `path`, `None` when it was deleted since the listing.
+    fn stray(&self, path: &Path, name: String, kind: BlobStrayKind) -> Option<Result<BlobItem, StoreError>> {
+        entry(path).map(|entry| {
+            entry.map(|(size, touched)| {
+                BlobItem::Stray(BlobStray {
+                    name,
+                    size,
+                    touched,
+                    kind,
+                })
+            })
+        })
+    }
+
+    /// The paths a stray can occupy: the namespace directory and the bucket its name's first two
+    /// characters name. A twin only ever sits in the layout this release does not use.
+    fn stray_paths(&self, stray: &BlobStray) -> Vec<PathBuf> {
+        if stray.kind == BlobStrayKind::DisplacedTwin
+            && let Some((tier, hash)) = BlobTier::parse_file_name(&stray.name)
+        {
+            return vec![displaced_blob_path(&self.dir, &hex(&hash), tier.suffix())];
+        }
+        let mut paths = vec![self.dir.join(&stray.name)];
+        if let Some(bucket) = stray.name.get(..2) {
+            paths.push(self.dir.join(bucket).join(&stray.name));
+        }
+        paths
+    }
+}
+
+/// The metadata of a blob file as `(size, last write)`, `None` when it was deleted since the listing.
+fn entry(path: &Path) -> Option<Result<(u64, SystemTime), StoreError>> {
+    match std::fs::metadata(path) {
+        Ok(meta) => Some(Ok((meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)))),
+        // Gone since the directory was read: a concurrent delete, not damage.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => Some(Err(io_error(path.to_path_buf(), source))),
+    }
+}
+
+/// Whether `name` is a blob of the split-tier format releases before 0.9 wrote.
+fn is_legacy_blob_name(name: &str) -> bool {
+    [".l1.msgpack", ".l2.msgpack"]
+        .iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .is_some_and(|stem| from_hex(stem).is_some())
+}
+
+fn remove_if_exists(path: &Path) -> Result<(), StoreError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_error(path.to_path_buf(), source)),
+    }
 }
 
 fn io_error(path: PathBuf, source: std::io::Error) -> StoreError {
@@ -119,17 +269,21 @@ impl BlobStore for FsBlobStore {
         let hash_hex = hex(hash);
         let placed = blob_path(&self.dir, &hash_hex, tier.suffix());
         if let Some(bytes) = read_if_exists(&placed)? {
-            return Ok(Some(bytes));
+            // An interrupted put leaves a prefix at the final name. It carries a self-described
+            // length in its envelope, so it is refused here rather than served as a blob.
+            return Ok(blob_bytes_complete(&bytes).then_some(bytes));
         }
-        read_if_exists(&locate_blob(&self.dir, &hash_hex, tier.suffix()))
+        match read_if_exists(&locate_blob(&self.dir, &hash_hex, tier.suffix()))? {
+            Some(bytes) if blob_bytes_complete(&bytes) => Ok(Some(bytes)),
+            Some(_) | None => Ok(None),
+        }
     }
 
     fn put(&self, tier: BlobTier, hash: &Hash, bytes: &[u8]) -> Result<(), StoreError> {
-        let path = blob_path(&self.dir, &hex(hash), tier.suffix());
-        if std::fs::read(&path).is_ok_and(|existing| existing == bytes) {
-            return Ok(());
-        }
-        write_bytes_atomic(path, bytes)
+        // The scanner's hot write: create the blob at its final name and write it there, rather
+        // than stage a temp file and rename it. `get` hides a prefix an interrupted write leaves
+        // (see [`blob_bytes_complete`]), and a taken name is replaced whole by the atomic path.
+        write_blob_bytes(blob_path(&self.dir, &hex(hash), tier.suffix()), bytes)
     }
 
     fn contains(&self, tier: BlobTier, hash: &Hash) -> Result<bool, StoreError> {
@@ -187,6 +341,33 @@ impl BlobStore for FsBlobStore {
                 .flatten(),
         )
     }
+
+    fn items(&self) -> Box<dyn Iterator<Item = Result<BlobItem, StoreError>> + '_> {
+        let files = match blob_files(&self.dir) {
+            Ok(files) => files,
+            Err(source) => return Box::new(std::iter::once(Err(io_error(self.dir.clone(), source)))),
+        };
+        Box::new(
+            files
+                .into_iter()
+                .scan(false, move |ended, path| {
+                    if *ended {
+                        return None;
+                    }
+                    let item = self.item(path);
+                    *ended = matches!(item, Some(Err(_)));
+                    Some(item)
+                })
+                .flatten(),
+        )
+    }
+
+    fn delete_stray(&self, stray: &BlobStray) -> Result<(), StoreError> {
+        for path in self.stray_paths(stray) {
+            remove_if_exists(&path)?;
+        }
+        Ok(())
+    }
 }
 
 /// The entry for the blob file `path` when it is a blob of `tier`; `None` for any other file or one
@@ -206,6 +387,14 @@ fn list_entry(tier: BlobTier, path: PathBuf) -> Option<Result<BlobEntry, StoreEr
         // Gone since the directory was read: a concurrent delete, not damage.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(source) => Some(Err(io_error(path, source))),
+    }
+}
+
+impl crate::store::Store {
+    /// The filesystem namespace directory of the blob cache.
+    #[allow(deprecated)] // the accessor is the replacement for the deprecated field it reads
+    pub fn blobs_dir(&self) -> &Path {
+        &self.blobs_dir
     }
 }
 

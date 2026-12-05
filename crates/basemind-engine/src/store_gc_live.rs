@@ -7,6 +7,8 @@ use std::path::Path;
 use ahash::AHashSet;
 
 use crate::store::{StoreError, VIEWS_DIR};
+use crate::store_blob_backend::BlobTier;
+#[cfg(test)]
 use crate::store_gc::blob_stem;
 
 /// The blob suffixes that belong to the CODE lane: produced by the code-map scan from a
@@ -18,6 +20,7 @@ use crate::store_gc::blob_stem;
 /// before prose was routed to the document tier) while keeping the SAME content hash: its stale
 /// `.fm` / `.chunk` / `.rref` blobs share a stem with the live `.doc` blob, so a stem-only liveness
 /// test would keep the dead code-lane blobs forever.
+#[cfg(test)]
 pub(crate) const CODE_LANE_SUFFIXES: [&str; 3] = [".fm.msgpack", ".chunk.msgpack", ".rref.msgpack"];
 
 /// Content hashes referenced by the indexes, split by the tier that references them. See
@@ -36,8 +39,18 @@ impl LiveBlobs {
         self.code.contains(stem) || self.docs.contains(stem)
     }
 
+    /// True when the blob of `tier` named by `hash_hex` is kept alive by the lane that produces that
+    /// tier: the code map keeps `.fm` / `.chunk` / `.rref`, the document lane keeps `.doc`.
+    pub(crate) fn keeps_tier(&self, tier: BlobTier, hash_hex: &str) -> bool {
+        match tier {
+            BlobTier::Doc => self.docs.contains(hash_hex),
+            BlobTier::FileMap | BlobTier::Rref | BlobTier::Chunk => self.code.contains(hash_hex),
+        }
+    }
+
     /// True when the blob `file_name` (a recognised blob filename) is kept alive by the tier that
     /// produces its suffix. `None` stem means the name is not a blob at all.
+    #[cfg(test)]
     pub(crate) fn keeps(&self, file_name: &str) -> bool {
         if let Some(stem) = CODE_LANE_SUFFIXES
             .iter()

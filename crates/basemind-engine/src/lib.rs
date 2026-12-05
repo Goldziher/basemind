@@ -187,6 +187,8 @@ pub mod store_blob_backend;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_codec;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod store_blob_complete;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_layout;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_presence;
