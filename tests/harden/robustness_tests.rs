@@ -92,7 +92,10 @@ fn a_call_that_never_came_back_is_broken_not_typed() {
                 .map(|()| -> Result<CallToolResult, rmcp::ServiceError> { unreachable!("pending never completes") })
         });
     let outcome = interpret(timeout);
-    assert!(matches!(outcome, Outcome::Broken(ref reason) if reason.contains("timeout")), "{outcome:?}");
+    assert!(
+        matches!(outcome, Outcome::Broken(ref reason) if reason.contains("timeout")),
+        "{outcome:?}"
+    );
 }
 
 #[test]
@@ -189,7 +192,11 @@ fn every_populated_case_names_a_known_tool_and_a_unique_label() {
     let mut labels = BTreeSet::new();
     for case in &table {
         assert!(crate::KNOWN_TOOLS.contains(&case.tool), "{}", case.label);
-        assert!(case.label.starts_with(case.tool), "{} is recorded under its tool", case.label);
+        assert!(
+            case.label.starts_with(case.tool),
+            "{} is recorded under its tool",
+            case.label
+        );
         assert!(labels.insert(case.label.clone()), "duplicate label {}", case.label);
     }
     for (tool, _) in cases::concurrent_calls() {
@@ -212,12 +219,31 @@ fn the_fixture_holds_the_awkward_files_and_the_file_outside_the_root() {
     let root = tempfile::tempdir().expect("root");
     let outside = tempfile::tempdir().expect("outside");
     cases::build_fixture(root.path(), outside.path(), true);
-    for file in ["src/lib.rs", "src/stale.rs", "empty.rs", "latin1.rs", "blob.bin", "one_line.rs", "big.rs"] {
+    for file in [
+        "src/lib.rs",
+        "src/stale.rs",
+        "empty.rs",
+        "latin1.rs",
+        "blob.bin",
+        "one_line.rs",
+        "big.rs",
+    ] {
         assert!(root.path().join(file).is_file(), "{file}");
     }
-    assert!(std::fs::read(root.path().join("latin1.rs")).expect("read").contains(&0xe9));
-    assert!(std::fs::read_to_string(root.path().join("latin1.rs")).is_err(), "not UTF-8");
-    assert!(std::fs::read_to_string(outside.path().join("secret.txt")).expect("read").contains(cases::SECRET));
+    assert!(
+        std::fs::read(root.path().join("latin1.rs"))
+            .expect("read")
+            .contains(&0xe9)
+    );
+    assert!(
+        std::fs::read_to_string(root.path().join("latin1.rs")).is_err(),
+        "not UTF-8"
+    );
+    assert!(
+        std::fs::read_to_string(outside.path().join("secret.txt"))
+            .expect("read")
+            .contains(cases::SECRET)
+    );
     assert!(std::fs::metadata(root.path().join("big.rs")).expect("stat").len() > 2 << 20);
     #[cfg(unix)]
     {

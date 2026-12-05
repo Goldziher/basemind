@@ -281,7 +281,11 @@ impl FakeEnv {
 impl HeadroomEnv for FakeEnv {
     fn rss(&self) -> Option<u64> {
         let now = self.now.get();
-        self.steps.iter().rev().find(|(from, _)| *from <= now).and_then(|(_, bytes)| *bytes)
+        self.steps
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= now)
+            .and_then(|(_, bytes)| *bytes)
     }
 
     fn now_ms(&self) -> u64 {
@@ -290,7 +294,8 @@ impl HeadroomEnv for FakeEnv {
 
     fn sleep(&self, duration: Duration) {
         self.sleeps.set(self.sleeps.get() + 1);
-        self.now.set(self.now.get() + u64::try_from(duration.as_millis()).unwrap());
+        self.now
+            .set(self.now.get() + u64::try_from(duration.as_millis()).unwrap());
     }
 
     fn release_memory(&self) {
@@ -328,7 +333,11 @@ fn a_job_waits_until_the_resident_set_falls_under_the_ceiling() {
     assert_eq!(env.now.get(), 50, "five polls of ten milliseconds");
     assert_eq!(env.sleeps.get(), 5);
     assert_eq!(env.releases.get(), 5, "every poll hands freed pages back");
-    assert_eq!(hold.load(Ordering::Relaxed), 0, "a wait that succeeded holds nobody back");
+    assert_eq!(
+        hold.load(Ordering::Relaxed),
+        0,
+        "a wait that succeeded holds nobody back"
+    );
 }
 
 #[test]
@@ -340,11 +349,17 @@ fn a_wait_that_outlasts_the_limit_gives_up_and_holds_the_other_jobs() {
     assert_eq!(hold.load(Ordering::Relaxed), 250 + WARM_HOLD_MS);
 
     let sleeps = env.sleeps.get();
-    assert!(!wait_for_headroom(&env, CEILING, &abandon, &hold), "a held job is left to the pass");
+    assert!(
+        !wait_for_headroom(&env, CEILING, &abandon, &hold),
+        "a held job is left to the pass"
+    );
     assert_eq!(env.sleeps.get(), sleeps, "and does not wait");
 
     env.now.set(250 + WARM_HOLD_MS);
-    assert!(!wait_for_headroom(&env, CEILING, &abandon, &hold), "the hold ends and the next job waits again");
+    assert!(
+        !wait_for_headroom(&env, CEILING, &abandon, &hold),
+        "the hold ends and the next job waits again"
+    );
     assert!(env.sleeps.get() > sleeps);
 }
 
@@ -365,11 +380,23 @@ fn a_resident_set_reading_is_shared_until_it_is_old() {
         bytes
     };
     assert_eq!(cache.get(100, || read(Some(7))), Some(7));
-    assert_eq!(cache.get(100 + RSS_SHARE_MS - 1, || read(Some(8))), Some(7), "a young reading is reused");
+    assert_eq!(
+        cache.get(100 + RSS_SHARE_MS - 1, || read(Some(8))),
+        Some(7),
+        "a young reading is reused"
+    );
     assert_eq!(reads.get(), 1);
-    assert_eq!(cache.get(100 + RSS_SHARE_MS, || read(Some(8))), Some(8), "an old one is read again");
+    assert_eq!(
+        cache.get(100 + RSS_SHARE_MS, || read(Some(8))),
+        Some(8),
+        "an old one is read again"
+    );
     assert_eq!(cache.get(200, || read(None)), None);
-    assert_eq!(cache.get(201, || read(Some(9))), None, "an unreadable set is shared too");
+    assert_eq!(
+        cache.get(201, || read(Some(9))),
+        None,
+        "an unreadable set is shared too"
+    );
     assert_eq!(reads.get(), 3);
 }
 

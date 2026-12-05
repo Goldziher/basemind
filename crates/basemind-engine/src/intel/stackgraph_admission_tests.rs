@@ -129,7 +129,10 @@ fn the_cap_grows_with_a_footprint_past_thirty_two_gib() {
     assert_eq!(max_budget_bytes(32 * 1024), MAX_BUDGET_BYTES);
     assert_eq!(max_budget_bytes(64 * 1024), 8 << 30);
     assert_eq!(budget_for_footprint_mb(64 * 1024), 8 << 30);
-    assert!(budget_for_footprint_mb(u64::MAX) >= MAX_BUDGET_BYTES, "an absurd footprint saturates, never wraps");
+    assert!(
+        budget_for_footprint_mb(u64::MAX) >= MAX_BUDGET_BYTES,
+        "an absurd footprint saturates, never wraps"
+    );
 }
 
 #[test]
@@ -204,7 +207,10 @@ fn a_build_waits_while_the_footprint_is_over_the_ceiling_and_runs_once_it_falls(
     let admission = gated(100, 8 * MB, falling_footprint);
     FALLING_FOOTPRINT.store(9 * MB, Relaxed);
     let held = admission.acquire(10);
-    assert!(admission.try_acquire(10).is_none(), "over the ceiling, a second build waits");
+    assert!(
+        admission.try_acquire(10).is_none(),
+        "over the ceiling, a second build waits"
+    );
     let (tx, rx) = mpsc::channel();
     std::thread::scope(|scope| {
         scope.spawn(|| {

@@ -117,7 +117,9 @@ pub fn judge(case: &Robust, outcome: &Outcome) -> (Status, Vec<String>) {
         (Outcome::Typed { kind, .. }, Want::Typed(kinds) | Want::Either(kinds)) if !kinds.contains(&kind.as_str()) => {
             notes.push(format!("refused with `{kind}`, expected one of {kinds:?}"));
         }
-        (Outcome::Typed { kind, .. }, Want::Answers) => notes.push(format!("refused with `{kind}`, expected an answer")),
+        (Outcome::Typed { kind, .. }, Want::Answers) => {
+            notes.push(format!("refused with `{kind}`, expected an answer"))
+        }
         (Outcome::Answered { .. }, Want::Typed(kinds)) => notes.push(format!("answered, expected one of {kinds:?}")),
         _ => {}
     }
@@ -126,7 +128,9 @@ pub fn judge(case: &Robust, outcome: &Outcome) -> (Status, Vec<String>) {
         Outcome::Broken(_) => "",
     };
     if let Some(forbidden) = case.forbid.filter(|forbidden| text.contains(forbidden)) {
-        notes.push(format!("the call returned `{forbidden}`, which lies outside the repository"));
+        notes.push(format!(
+            "the call returned `{forbidden}`, which lies outside the repository"
+        ));
     }
     let status = if notes.is_empty() { Status::Pass } else { Status::Fail };
     (status, notes)
@@ -191,8 +195,11 @@ async fn run_state(svc: &ServiceHandle, state: State, records: &mut Vec<VerbReco
 /// Calls that overlap a rescan of the same index: every one answers or is refused with a typed error.
 async fn run_concurrent(svc: &ServiceHandle, root: &std::path::Path, records: &mut Vec<VerbRecord>) {
     for round in 0..CONCURRENT_ROUNDS {
-        std::fs::write(root.join(format!("src/round_{round}.rs")), format!("pub fn round_{round}() {{}}\n"))
-            .expect("write a file for the rescan to find");
+        std::fs::write(
+            root.join(format!("src/round_{round}.rs")),
+            format!("pub fn round_{round}() {{}}\n"),
+        )
+        .expect("write a file for the rescan to find");
         let mut calls = JoinSet::new();
         for (tool, args) in cases::concurrent_calls() {
             let peer = svc.peer().clone();
@@ -205,7 +212,10 @@ async fn run_concurrent(svc: &ServiceHandle, root: &std::path::Path, records: &m
         while let Some(joined) = calls.join_next().await {
             let (tool, outcome) = match joined {
                 Ok(done) => done,
-                Err(error) => ("index_status", Outcome::Broken(format!("a call task panicked: {error}"))),
+                Err(error) => (
+                    "index_status",
+                    Outcome::Broken(format!("a call task panicked: {error}")),
+                ),
             };
             let case = Robust::concurrent(tool);
             let (status, notes) = judge(&case, &outcome);

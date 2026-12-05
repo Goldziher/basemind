@@ -248,7 +248,10 @@ fn two_worktrees_of_one_commit_share_a_key_that_a_local_edit_removes() {
     git(&main, &["add", "."]);
     git(&main, &["commit", "-q", "-m", "base"]);
     let linked = base.join("linked");
-    git(&main, &["worktree", "add", "-q", linked.to_str().expect("utf8"), "-b", "second"]);
+    git(
+        &main,
+        &["worktree", "add", "-q", linked.to_str().expect("utf8"), "-b", "second"],
+    );
 
     let expected = git_stdout(&main, &["rev-parse", "HEAD^{tree}"]);
     let main_revision = crate::index_provenance::revision_at(&main);

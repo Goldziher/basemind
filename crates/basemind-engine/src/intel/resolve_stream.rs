@@ -313,7 +313,12 @@ impl Worker {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            if !wait_for_headroom(&SystemEnv, rss_ceiling, &self.shared.abandon, &self.shared.hold_until_ms) {
+            if !wait_for_headroom(
+                &SystemEnv,
+                rss_ceiling,
+                &self.shared.abandon,
+                &self.shared.hold_until_ms,
+            ) {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -492,12 +497,7 @@ fn rss_under(env: &impl HeadroomEnv, ceiling: u64) -> bool {
 /// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under `ceiling`, handing freed
 /// pages back while waiting. False when it stayed over (the other jobs then skip for
 /// [`WARM_HOLD_MS`]) or the warm-up was abandoned.
-fn wait_for_headroom(
-    env: &impl HeadroomEnv,
-    ceiling: u64,
-    abandon: &AtomicBool,
-    hold_until_ms: &AtomicU64,
-) -> bool {
+fn wait_for_headroom(env: &impl HeadroomEnv, ceiling: u64, abandon: &AtomicBool, hold_until_ms: &AtomicU64) -> bool {
     if rss_under(env, ceiling) {
         return true;
     }

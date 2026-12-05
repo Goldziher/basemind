@@ -48,7 +48,13 @@ pub const BAD: &[&str] = &["invalid_argument"];
 /// A path or revision that is not there.
 pub const ABSENT: &[&str] = &["invalid_argument", "unavailable", "index_unavailable"];
 /// Any refusal a verb documents.
-pub const ANY: &[&str] = &["invalid_argument", "unavailable", "index_unavailable", "busy", "cancelled"];
+pub const ANY: &[&str] = &[
+    "invalid_argument",
+    "unavailable",
+    "index_unavailable",
+    "busy",
+    "cancelled",
+];
 
 /// One robustness case.
 #[derive(Debug, Clone)]
@@ -76,7 +82,11 @@ impl Robust {
 
     /// A call that overlaps a rescan of the populated index.
     pub fn concurrent(tool: &'static str) -> Self {
-        let want = if tool == "index_status" { Want::Answers } else { Want::Either(ANY) };
+        let want = if tool == "index_status" {
+            Want::Answers
+        } else {
+            Want::Either(ANY)
+        };
         Self::new(State::Populated, tool, "concurrent_scan", Value::Null, want)
     }
 
@@ -166,7 +176,12 @@ fn path_cases(tool: &'static str, key: &str) -> Vec<Robust> {
         case("dangling_symlink", "dangling.rs", Want::Either(ABSENT)),
         case("symlink_loop", "loop_a.rs", Want::Either(ABSENT)),
         case("symlink_out_of_root", "escape.rs", Want::Either(ABSENT)).forbidding(SECRET),
-        case("symlinked_dir_out_of_root", "escape_dir/secret.txt", Want::Either(ABSENT)).forbidding(SECRET),
+        case(
+            "symlinked_dir_out_of_root",
+            "escape_dir/secret.txt",
+            Want::Either(ABSENT),
+        )
+        .forbidding(SECRET),
     ]
 }
 
@@ -176,30 +191,135 @@ fn populated() -> Vec<Robust> {
     cases.extend(path_cases("code_read", "path"));
     cases.extend(path_cases("git_blame", "path"));
     cases.extend([
-        case("code_outline", "bad_cursor", json!({ "path": LIB, "cursor": "!!not a cursor" }), Want::Typed(BAD)),
-        case("code_outline", "unknown_argument", json!({ "path": LIB, "bogus": 1 }), Want::Typed(BAD)),
-        case("code_outline", "negative_limit", json!({ "path": LIB, "limit": -1 }), Want::Typed(BAD)),
-        case("code_outline", "zero_limit", json!({ "path": LIB, "limit": 0 }), Want::Either(BAD)),
+        case(
+            "code_outline",
+            "bad_cursor",
+            json!({ "path": LIB, "cursor": "!!not a cursor" }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_outline",
+            "unknown_argument",
+            json!({ "path": LIB, "bogus": 1 }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_outline",
+            "negative_limit",
+            json!({ "path": LIB, "limit": -1 }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_outline",
+            "zero_limit",
+            json!({ "path": LIB, "limit": 0 }),
+            Want::Either(BAD),
+        ),
         case("code_symbols", "empty_name", json!({ "name": "" }), Want::Either(BAD)),
         case("code_symbols", "missing_name", json!({}), Want::Either(BAD)),
-        case("code_symbols", "huge_limit", json!({ "name": "alpha", "limit": 4_294_967_296_u64 }), Want::Either(BAD)),
-        case("code_symbols", "unknown_kind", json!({ "name": "alpha", "kind": "bogus" }), Want::Either(BAD)),
-        case("code_symbols", "unknown_language", json!({ "name": "alpha", "language": "klingon" }), Want::Either(ABSENT)),
-        case("code_symbols", "non_utf8_name", json!({ "name": "caf\u{fffd}" }), Want::Either(BAD)),
-        case("code_symbols", "unknown_argument", json!({ "name": "alpha", "bogus": true }), Want::Typed(BAD)),
-        case("code_read", "missing_symbol", json!({ "path": LIB, "symbol": "no_such_symbol" }), Want::Either(ABSENT)),
-        case("code_read", "huge_span", json!({ "path": "big.rs", "line": 1, "end_line": HUGE_LINES }), Want::Either(BAD)),
-        case("code_read", "line_past_u32", json!({ "path": LIB, "line": u64::MAX }), Want::Either(BAD)),
-        case("code_read", "inverted_span", json!({ "path": LIB, "line": 3, "end_line": 1 }), Want::Typed(BAD)),
-        case("code_read", "symbol_in_binary", json!({ "path": "blob.bin", "symbol": "x" }), Want::Either(ABSENT)),
+        case(
+            "code_symbols",
+            "huge_limit",
+            json!({ "name": "alpha", "limit": 4_294_967_296_u64 }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_symbols",
+            "unknown_kind",
+            json!({ "name": "alpha", "kind": "bogus" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_symbols",
+            "unknown_language",
+            json!({ "name": "alpha", "language": "klingon" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_symbols",
+            "non_utf8_name",
+            json!({ "name": "caf\u{fffd}" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_symbols",
+            "unknown_argument",
+            json!({ "name": "alpha", "bogus": true }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_read",
+            "missing_symbol",
+            json!({ "path": LIB, "symbol": "no_such_symbol" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_read",
+            "huge_span",
+            json!({ "path": "big.rs", "line": 1, "end_line": HUGE_LINES }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_read",
+            "line_past_u32",
+            json!({ "path": LIB, "line": u64::MAX }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_read",
+            "inverted_span",
+            json!({ "path": LIB, "line": 3, "end_line": 1 }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_read",
+            "symbol_in_binary",
+            json!({ "path": "blob.bin", "symbol": "x" }),
+            Want::Either(ABSENT),
+        ),
         case("code_grep", "empty_pattern", json!({ "pattern": "" }), Want::Typed(BAD)),
-        case("code_grep", "bad_regex", json!({ "pattern": "(", "regex": true }), Want::Typed(BAD)),
-        case("code_grep", "backtracking_regex", json!({ "pattern": "(a+)+$", "regex": true, "path": "one_line.rs" }), Want::Either(BAD)),
-        case("code_grep", "non_utf8_regex", json!({ "pattern": "(?-u)\\xFF", "regex": true }), Want::Either(BAD)),
-        case("code_grep", "nul_bytes", json!({ "pattern": "\\x00", "regex": true }), Want::Either(BAD)),
-        case("code_grep", "huge_file_literal", json!({ "pattern": "huge_199999" }), Want::Either(BAD)),
-        case("code_grep", "missing_scope", json!({ "pattern": "alpha", "path": "no/such/dir/" }), Want::Either(ABSENT)),
-        case("code_grep", "huge_limit", json!({ "pattern": "alpha", "limit": 1_000_000 }), Want::Either(BAD)),
+        case(
+            "code_grep",
+            "bad_regex",
+            json!({ "pattern": "(", "regex": true }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_grep",
+            "backtracking_regex",
+            json!({ "pattern": "(a+)+$", "regex": true, "path": "one_line.rs" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_grep",
+            "non_utf8_regex",
+            json!({ "pattern": "(?-u)\\xFF", "regex": true }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_grep",
+            "nul_bytes",
+            json!({ "pattern": "\\x00", "regex": true }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_grep",
+            "huge_file_literal",
+            json!({ "pattern": "huge_199999" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_grep",
+            "missing_scope",
+            json!({ "pattern": "alpha", "path": "no/such/dir/" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_grep",
+            "huge_limit",
+            json!({ "pattern": "alpha", "limit": 1_000_000 }),
+            Want::Either(BAD),
+        ),
         case(
             "code_grep",
             "outside_content",
@@ -207,70 +327,277 @@ fn populated() -> Vec<Robust> {
             Want::Either(BAD),
         )
         .forbidding(SECRET),
-        case("code_grep", "unknown_argument", json!({ "pattern": "alpha", "bogus": 1 }), Want::Typed(BAD)),
+        case(
+            "code_grep",
+            "unknown_argument",
+            json!({ "pattern": "alpha", "bogus": 1 }),
+            Want::Typed(BAD),
+        ),
         case("code_search", "empty_query", json!({ "query": "" }), Want::Either(ANY)),
-        case("code_search", "long_query", json!({ "query": "a".repeat(LONG_QUERY_BYTES) }), Want::Either(ANY)),
-        case("code_search", "unknown_lane", json!({ "query": "alpha", "lane": "bogus" }), Want::Typed(ANY)),
-        case("code_search", "keyword_lane", json!({ "query": "alpha", "lane": "keyword" }), Want::Either(ANY)),
+        case(
+            "code_search",
+            "long_query",
+            json!({ "query": "a".repeat(LONG_QUERY_BYTES) }),
+            Want::Either(ANY),
+        ),
+        case(
+            "code_search",
+            "unknown_lane",
+            json!({ "query": "alpha", "lane": "bogus" }),
+            Want::Typed(ANY),
+        ),
+        case(
+            "code_search",
+            "keyword_lane",
+            json!({ "query": "alpha", "lane": "keyword" }),
+            Want::Either(ANY),
+        ),
         case("code_refs", "missing_name", json!({}), Want::Either(BAD)),
-        case("code_refs", "unknown_relation", json!({ "name": "alpha", "relation": "bogus" }), Want::Typed(BAD)),
-        case("code_refs", "pinned_to_binary", json!({ "name": "alpha", "path": "blob.bin" }), Want::Either(ABSENT)),
-        case("code_refs", "pinned_to_missing", json!({ "name": "alpha", "path": "no/such.rs" }), Want::Either(ABSENT)),
-        case("code_refs", "definition_without_position", json!({ "name": "alpha", "relation": "definition" }), Want::Either(BAD)),
+        case(
+            "code_refs",
+            "unknown_relation",
+            json!({ "name": "alpha", "relation": "bogus" }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "code_refs",
+            "pinned_to_binary",
+            json!({ "name": "alpha", "path": "blob.bin" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_refs",
+            "pinned_to_missing",
+            json!({ "name": "alpha", "path": "no/such.rs" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_refs",
+            "definition_without_position",
+            json!({ "name": "alpha", "relation": "definition" }),
+            Want::Either(BAD),
+        ),
         case(
             "code_refs",
             "definition_past_the_end",
             json!({ "name": "alpha", "relation": "definition", "path": LIB, "line": 99_999 }),
             Want::Either(ABSENT),
         ),
-        case("code_refs", "importers_without_path", json!({ "relation": "importers" }), Want::Either(BAD)),
-        case("code_refs", "importers_of_missing", json!({ "relation": "importers", "path": "no/such.rs" }), Want::Either(ABSENT)),
-        case("code_refs", "importers_depth", json!({ "relation": "importers", "path": LIB, "depth": 99 }), Want::Either(BAD)),
+        case(
+            "code_refs",
+            "importers_without_path",
+            json!({ "relation": "importers" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "code_refs",
+            "importers_of_missing",
+            json!({ "relation": "importers", "path": "no/such.rs" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "code_refs",
+            "importers_depth",
+            json!({ "relation": "importers", "path": LIB, "depth": 99 }),
+            Want::Either(BAD),
+        ),
         case("code_refs", "cycles", json!({ "relation": "cycles" }), Want::Answers),
         case("find_files", "empty_query", json!({ "query": "" }), Want::Either(BAD)),
-        case("find_files", "unknown_language", json!({ "language": "klingon" }), Want::Either(ABSENT)),
-        case("find_files", "bracket_glob", json!({ "path": "[*" }), Want::Either(ABSENT)),
-        case("find_files", "negative_min_lines", json!({ "min_lines": -1 }), Want::Typed(BAD)),
-        case("find_files", "huge_limit", json!({ "limit": 4_294_967_296_u64 }), Want::Either(BAD)),
-        case("find_files", "non_utf8_query", json!({ "query": "bad_\u{fffd}" }), Want::Either(BAD)),
+        case(
+            "find_files",
+            "unknown_language",
+            json!({ "language": "klingon" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "find_files",
+            "bracket_glob",
+            json!({ "path": "[*" }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "find_files",
+            "negative_min_lines",
+            json!({ "min_lines": -1 }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "find_files",
+            "huge_limit",
+            json!({ "limit": 4_294_967_296_u64 }),
+            Want::Either(BAD),
+        ),
+        case(
+            "find_files",
+            "non_utf8_query",
+            json!({ "query": "bad_\u{fffd}" }),
+            Want::Either(BAD),
+        ),
         case("docs_search", "empty_query", json!({ "query": "" }), Want::Either(ANY)),
-        case("docs_search", "long_query", json!({ "query": "a".repeat(LONG_QUERY_BYTES) }), Want::Either(ANY)),
-        case("docs_search", "unknown_format", json!({ "query": "alpha", "format": "bogus" }), Want::Either(ANY)),
+        case(
+            "docs_search",
+            "long_query",
+            json!({ "query": "a".repeat(LONG_QUERY_BYTES) }),
+            Want::Either(ANY),
+        ),
+        case(
+            "docs_search",
+            "unknown_format",
+            json!({ "query": "alpha", "format": "bogus" }),
+            Want::Either(ANY),
+        ),
         case("git_log", "not_a_repository", json!({}), Want::Either(ANY)),
-        case("git_log", "unknown_rev", json!({ "rev": "deadbeefdeadbeef" }), Want::Either(ANY)),
-        case("git_log", "symbol_without_path", json!({ "symbol": "alpha" }), Want::Either(ANY)),
-        case("git_log", "rev_with_path", json!({ "rev": "HEAD", "path": LIB }), Want::Either(ANY)),
-        case("git_log", "missing_path", json!({ "path": "no/such.rs" }), Want::Either(ANY)),
-        case("git_blame", "unknown_rev", json!({ "path": LIB, "rev": "deadbeefdeadbeef" }), Want::Either(ANY)),
-        case("git_blame", "zero_line", json!({ "path": LIB, "line": 0 }), Want::Either(ANY)),
-        case("git_blame", "end_without_line", json!({ "path": LIB, "end_line": 3 }), Want::Either(ANY)),
-        case("git_blame", "inverted_span", json!({ "path": LIB, "line": 5, "end_line": 2 }), Want::Typed(ANY)),
+        case(
+            "git_log",
+            "unknown_rev",
+            json!({ "rev": "deadbeefdeadbeef" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_log",
+            "symbol_without_path",
+            json!({ "symbol": "alpha" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_log",
+            "rev_with_path",
+            json!({ "rev": "HEAD", "path": LIB }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_log",
+            "missing_path",
+            json!({ "path": "no/such.rs" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_blame",
+            "unknown_rev",
+            json!({ "path": LIB, "rev": "deadbeefdeadbeef" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_blame",
+            "zero_line",
+            json!({ "path": LIB, "line": 0 }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_blame",
+            "end_without_line",
+            json!({ "path": LIB, "end_line": 3 }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_blame",
+            "inverted_span",
+            json!({ "path": LIB, "line": 5, "end_line": 2 }),
+            Want::Typed(ANY),
+        ),
         case("git_diff", "not_a_repository", json!({}), Want::Either(ANY)),
-        case("git_diff", "from_without_path", json!({ "from": "HEAD" }), Want::Either(ANY)),
-        case("git_diff", "structural_with_to", json!({ "path": LIB, "structural": true, "to": "HEAD" }), Want::Either(ANY)),
-        case("git_diff", "missing_path", json!({ "path": "no/such.rs" }), Want::Either(ANY)),
+        case(
+            "git_diff",
+            "from_without_path",
+            json!({ "from": "HEAD" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_diff",
+            "structural_with_to",
+            json!({ "path": LIB, "structural": true, "to": "HEAD" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "git_diff",
+            "missing_path",
+            json!({ "path": "no/such.rs" }),
+            Want::Either(ANY),
+        ),
         case("index_status", "status", json!({}), Want::Answers),
-        case("index_status", "unknown_argument", json!({ "bogus": 1 }), Want::Typed(BAD)),
-        case("index_rescan", "missing_path", json!({ "paths": ["no/such.rs"] }), Want::Either(ABSENT)),
-        case("index_rescan", "traversal", json!({ "paths": ["../outside"] }), Want::Either(ABSENT)).forbidding(SECRET),
-        case("index_rescan", "absolute_path", json!({ "paths": ["/etc"] }), Want::Either(ABSENT)),
-        case("index_rescan", "symlinked_dir_out_of_root", json!({ "paths": ["escape_dir"] }), Want::Either(ABSENT)).forbidding(SECRET),
-        case("index_rescan", "paths_not_a_list", json!({ "paths": "src" }), Want::Either(BAD)),
-        case("memory_save", "empty_key", json!({ "key": "", "value": "x" }), Want::Either(ANY)),
-        case("memory_save", "missing_value", json!({ "key": "robust/k" }), Want::Either(ANY)),
+        case(
+            "index_status",
+            "unknown_argument",
+            json!({ "bogus": 1 }),
+            Want::Typed(BAD),
+        ),
+        case(
+            "index_rescan",
+            "missing_path",
+            json!({ "paths": ["no/such.rs"] }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "index_rescan",
+            "traversal",
+            json!({ "paths": ["../outside"] }),
+            Want::Either(ABSENT),
+        )
+        .forbidding(SECRET),
+        case(
+            "index_rescan",
+            "absolute_path",
+            json!({ "paths": ["/etc"] }),
+            Want::Either(ABSENT),
+        ),
+        case(
+            "index_rescan",
+            "symlinked_dir_out_of_root",
+            json!({ "paths": ["escape_dir"] }),
+            Want::Either(ABSENT),
+        )
+        .forbidding(SECRET),
+        case(
+            "index_rescan",
+            "paths_not_a_list",
+            json!({ "paths": "src" }),
+            Want::Either(BAD),
+        ),
+        case(
+            "memory_save",
+            "empty_key",
+            json!({ "key": "", "value": "x" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "memory_save",
+            "missing_value",
+            json!({ "key": "robust/k" }),
+            Want::Either(ANY),
+        ),
         case(
             "memory_save",
             "huge_value",
             json!({ "key": "robust/huge", "value": "x".repeat(HUGE_VALUE_BYTES) }),
             Want::Either(ANY),
         ),
-        case("memory_search", "absent_key", json!({ "key": "robust/none" }), Want::Either(ANY)),
-        case("memory_search", "key_and_query", json!({ "key": "a", "query": "b" }), Want::Either(ANY)),
-        case("memory_search", "empty_query", json!({ "query": "" }), Want::Either(ANY)),
+        case(
+            "memory_search",
+            "absent_key",
+            json!({ "key": "robust/none" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "memory_search",
+            "key_and_query",
+            json!({ "key": "a", "query": "b" }),
+            Want::Either(ANY),
+        ),
+        case(
+            "memory_search",
+            "empty_query",
+            json!({ "query": "" }),
+            Want::Either(ANY),
+        ),
         case("agent_threads", "not_hosted", json!({}), Want::Either(ANY)),
         case("agent_threads", "bad_limit", json!({ "limit": -1 }), Want::Either(ANY)),
         case("agent_inbox", "not_hosted", json!({ "peek": true }), Want::Either(ANY)),
-        case("agent_inbox", "peek_wrong_type", json!({ "peek": "yes" }), Want::Either(ANY)),
+        case(
+            "agent_inbox",
+            "peek_wrong_type",
+            json!({ "peek": "yes" }),
+            Want::Either(ANY),
+        ),
     ]);
     cases
 }
@@ -287,15 +614,40 @@ fn basic(state: State) -> Vec<Robust> {
         case("code_symbols", "edited_symbol", json!({ "name": "gamma" }), any),
         case("code_symbols", "fuzzy", json!({ "name": "alpa", "fuzzy": true }), any),
         case("code_read", "symbol", json!({ "path": LIB, "symbol": "alpha" }), any),
-        case("code_read", "span", json!({ "path": LIB, "line": 1, "end_line": 2 }), any),
+        case(
+            "code_read",
+            "span",
+            json!({ "path": LIB, "line": 1, "end_line": 2 }),
+            any,
+        ),
         case("code_grep", "literal", json!({ "pattern": "alpha" }), any),
         case("code_grep", "regex", json!({ "pattern": "gam+a", "regex": true }), any),
-        case("code_search", "keyword", json!({ "query": "alpha", "lane": "keyword" }), any),
+        case(
+            "code_search",
+            "keyword",
+            json!({ "query": "alpha", "lane": "keyword" }),
+            any,
+        ),
         case("code_search", "hybrid", json!({ "query": "call alpha" }), any),
         case("code_refs", "callers", json!({ "name": "alpha" }), any),
-        case("code_refs", "pinned_callers", json!({ "name": "alpha", "path": LIB }), any),
-        case("code_refs", "implementations", json!({ "name": "alpha", "relation": "implementations" }), any),
-        case("code_refs", "importers", json!({ "relation": "importers", "path": LIB }), any),
+        case(
+            "code_refs",
+            "pinned_callers",
+            json!({ "name": "alpha", "path": LIB }),
+            any,
+        ),
+        case(
+            "code_refs",
+            "implementations",
+            json!({ "name": "alpha", "relation": "implementations" }),
+            any,
+        ),
+        case(
+            "code_refs",
+            "importers",
+            json!({ "relation": "importers", "path": LIB }),
+            any,
+        ),
         case("code_refs", "cycles", json!({ "relation": "cycles" }), any),
         case(
             "code_refs",

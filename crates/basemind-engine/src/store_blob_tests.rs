@@ -468,7 +468,11 @@ fn a_store_reports_doc_blob_presence_through_its_cache() {
         assert!(store.doc_blob_present(&hash_hex));
     }
 
-    assert_eq!(store.blob_presence.filesystem_probes(), probes, "a listed blob costs no probe");
+    assert_eq!(
+        store.blob_presence.filesystem_probes(),
+        probes,
+        "a listed blob costs no probe"
+    );
 }
 
 /// A chunk envelope as written before the header carried the extract epoch: kind `Chunk`, a 28-byte

@@ -122,4 +122,4 @@ The same run holds a robustness pass: each tool is called against an empty, a st
 fixture, with bad arguments, binary, huge, non-UTF-8 and symlinked files, and during a rescan. Every call
 must answer, with a `notice` where the answer is incomplete, or be refused with a typed error; a panic, an
 untyped error or a timeout fails the run. The nightly job gates the timings: a percentile more than
-`verbs.gate_pct` over the committed baseline fails it (`BASEMIND_HARDEN_VERBS_GATE=1`).
+`verbs.gate_pct` over the committed baseline fails it (`scripts/harden_baseline.py --gate-verbs`).

@@ -77,10 +77,7 @@ const RECHECK: Duration = Duration::from_millis(50);
 /// The footprint, in bytes, above which a build waits for a footprint ceiling of `limit_mb` MiB;
 /// `0` (no gate) when no ceiling is known.
 pub(super) fn admit_ceiling_for_footprint_mb(limit_mb: u64) -> u64 {
-    limit_mb
-        .saturating_mul(1 << 20)
-        .saturating_mul(CEILING_SHARE.0)
-        / CEILING_SHARE.1
+    limit_mb.saturating_mul(1 << 20).saturating_mul(CEILING_SHARE.0) / CEILING_SHARE.1
 }
 
 /// The budget for a footprint ceiling of `limit_mb` MiB, between [`MIN_BUDGET_BYTES`] and
