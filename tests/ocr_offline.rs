@@ -218,15 +218,44 @@ fn probe() {
     let (report, observer) = scan_collecting(&root, &cfg);
 
     if mode == "offline" {
+        // A missing trained-data file disables OCR but leaves the rest of the document tier alone:
+        // the image is still indexed, without the text OCR would have produced, and nothing is
+        // downloaded.
         assert_eq!(
-            report.stats.docs_indexed, 0,
-            "offline mode must not index a document whose trained data is missing: {:?}",
+            report.stats.docs_indexed, 1,
+            "the document tier must still index the image without OCR: {:?}",
             report.stats
         );
         assert_eq!(
-            report.stats.extract_failed, 1,
-            "the missing trained data must fail the document: {:?}",
+            report.stats.extract_failed, 0,
+            "a missing trained-data file must not fail the document: {:?}",
             report.stats
+        );
+        let chunk_count = observer
+            .results()
+            .iter()
+            .find_map(|result| match &result.status {
+                FileStatus::DocIndexed { chunk_count, .. } if result.path == "basemind-social.png" => {
+                    Some(*chunk_count)
+                }
+                _ => None,
+            })
+            .expect("the image is reported as an indexed document");
+        assert_eq!(chunk_count, 0, "an image with no OCR text has nothing to chunk");
+        let store = Store::open(&root, basemind::store::VIEW_WORKING).expect("open store");
+        let hash_hex = store
+            .lookup_doc("basemind-social.png")
+            .expect("the image is tracked")
+            .hash_hex
+            .clone();
+        let doc = store
+            .read_doc_by_hex(&hash_hex)
+            .expect("read doc blob")
+            .expect("doc blob");
+        assert!(
+            !doc.content.to_lowercase().contains("basemind"),
+            "offline mode must not OCR without a trained-data file: {:?}",
+            doc.content
         );
         return;
     }
