@@ -156,6 +156,7 @@ Observability and hardening:
 
 ### Fixed
 
+- A hook Cursor launches through the literal `$HOME/.cursor/plugins/local/basemind` fallback exports that root as `CURSOR_PLUGIN_ROOT`, so `session-start` and `inbox-notify` keep Cursor's host detection when the host sets no root; `subagent-start` is executable and a ranged `Read` is counted as allowed instead of bypassing the read counter (#533)
 - A cold scan of a very large monorepo no longer holds several GB more memory through the extract phase: queued file-map changes are applied at 8 MiB, an overlapped chunk is cut at half the governor's chunk, and the resolve warm-up bounds its queue in source bytes and leaves files over 256 KiB to the resolve pass
 - `git_log` with a symbol follows the definition by its signature, not only by its position among same-named definitions, so an overload inserted or reordered above it no longer makes older commits read another definition's body (#584)
 - `git_log` symbol history in `structural` and `structural_loose` mode sees operators and keywords (`+` to `-`, `&&` to `||`) and any leaf kind ending in `literal`, so a changed number in Java, C and C++ registers; layout tokens and comments still do not (#580)
