@@ -2,7 +2,7 @@
 [package]
 include = ["/Cargo.toml", "/Cargo.lock", "/src/**", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
 name = "basemind-stack-graphs"
-version = "0.14.3"
+version = "0.35.0"
 description = "Name binding for arbitrary programming languages (maintained basemind fork)"
 repository = "https://github.com/Goldziher/basemind"
 readme = "README.md"
@@ -26,7 +26,7 @@ either = "1.19"
 enumset = "1.1"
 fxhash = "0.2"
 itertools = "0.15"
-lsp-positions = { package = "basemind-lsp-positions", version = "0.3.6", path = "../lsp-positions" }
+lsp-positions = { package = "basemind-lsp-positions", version = "0.35.0", path = "../lsp-positions" }
 smallvec = { version = "1.16", features = ["union"] }
 thiserror = "2"
 

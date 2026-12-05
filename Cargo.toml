@@ -25,7 +25,7 @@ include = [
   "!/src/mcp/find_files_tests.rs",
 ]
 name = "basemind"
-version = "0.34.0"
+version = "0.35.0"
 authors = ["Na'aman Hirschfeld <nhirschfeld@gmail.com>"]
 edition = "2024"
 rust-version.workspace = true
@@ -160,7 +160,7 @@ ahash = "0.8"
 anstream = "1.0"
 anstyle = "1"
 anyhow = "1"
-basemind-engine = { version = "0.34.0", path = "crates/basemind-engine", features = ["unstable-internals"] }
+basemind-engine = { version = "0.35.0", path = "crates/basemind-engine", features = ["unstable-internals"] }
 blake3 = "1"
 # Streamable-HTTP MCP front-end (comms daemon only): response bodies + query parsing + hyper server. ~keep
 bytes = { version = "1", optional = true }
@@ -226,7 +226,7 @@ zstd = "0.14.5"
 
 # ~keep `basemind serve --lead` (ADR-0040) hosts the agent-launch supervisor; launching is Unix-only.
 [target.'cfg(unix)'.dependencies]
-basemind-agents = { version = "0.34.0", path = "crates/basemind-agents", optional = true }
+basemind-agents = { version = "0.35.0", path = "crates/basemind-agents", optional = true }
 
 [dev-dependencies]
 basemind = { path = ".", features = ["test-support"] }

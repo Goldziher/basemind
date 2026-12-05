@@ -20,7 +20,7 @@
 
 /// The release minor: `0.X.y` → `X` (and `M.X.y` → `M * 100 + X` once `1.0` ships). Not a format
 /// version; see the module documentation.
-pub const RELEASE_MINOR: u16 = 34;
+pub const RELEASE_MINOR: u16 = 35;
 
 /// Version of the blob format and of its namespace directory (`cache/blobs/v<format>/`), which is
 /// also the schema of every view's file map. Bumped when a blob's serialized shape changes. Bumping

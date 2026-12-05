@@ -20,7 +20,7 @@ include = [
   "!/src/index/writer_tests.rs",
 ]
 name = "basemind-engine"
-version = "0.34.0"
+version = "0.35.0"
 authors = ["Na'aman Hirschfeld <nhirschfeld@gmail.com>"]
 edition = "2024"
 rust-version.workspace = true
@@ -181,7 +181,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Hashes an operator-supplied tessdata file against its pin (`extract/doc_tessdata.rs`).
 sha2 = { version = "0.10", optional = true }
-stack-graphs = { package = "basemind-stack-graphs", version = "0.14.3", path = "../stack-graphs", optional = true }
+stack-graphs = { package = "basemind-stack-graphs", version = "0.35.0", path = "../stack-graphs", optional = true }
 streaming-iterator = "0.1"
 strsim = "0.11"
 tar = "0.4"
@@ -205,9 +205,9 @@ toon-format = { version = "0.7", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tree-sitter = "0.27"
-tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.12.3", path = "../tree-sitter-graph", optional = true }
+tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0", path = "../tree-sitter-graph", optional = true }
 tree-sitter-language-pack = "1.29.0"
-tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.10.3", path = "../tree-sitter-stack-graphs", optional = true }
+tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
 ty_module_resolver = { version = "=0.0.23", optional = true }
 xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
 zstd = "0.14.5"

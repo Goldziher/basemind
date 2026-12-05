@@ -6,8 +6,8 @@ description: Build or refresh the index with `basemind scan` on the CLI — work
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:2098bd760155e7d28a071f3a6c66546e5460e77bb9c464f5a3bf8a3da8cfd88d
-Source-Hash: blake3:8c4f5d215f7d6bd378338926a3085a4a8bd88810db3fd792ef56e41413b51cfe
+Content-Hash: blake3:5f380a0ea9723bdaefebdbf15408b0afcf75890d14c528d260047faaa617c4e6
+Source-Hash: blake3:828d1707546b7a8362145b698816fc442cd2b2052220fb7e121b186b6d25e7c7
 Schema-Version: v1
 -->
 
