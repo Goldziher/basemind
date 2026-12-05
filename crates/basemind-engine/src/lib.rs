@@ -232,6 +232,7 @@ pub mod store_lock_backend;
 pub mod store_pending;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_seed;
+pub(crate) mod store_status_resolution;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod sysres;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

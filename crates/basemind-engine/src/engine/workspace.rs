@@ -471,6 +471,13 @@ impl Workspace {
     /// Read the store: a snapshot for a hosted workspace, else the lock's read side, waiting while a
     /// scan holds it. A hosted snapshot stays valid for as long as the caller holds it, whatever is
     /// published meanwhile.
+    /// Files whose precise resolver gave up in the last scan, per reason, with the first few paths;
+    /// `None` when none did or the index predates the summary. Read from the scan's status sidecar,
+    /// so it costs one small file read rather than a pass over every resolution blob.
+    pub fn resolution_degraded(&self) -> Option<crate::intel::degraded::DegradedResolution> {
+        crate::intel::degraded::from_store(&self.store_read())
+    }
+
     pub fn store_read(&self) -> StoreRead<'_> {
         match &self.store {
             StoreSlot::Local(lock) => StoreRead::Local(lock.read()),

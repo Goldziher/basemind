@@ -59,7 +59,11 @@ the rows per grade, before any filter.
   `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
-  file the preferred engine resolved carries no note.
+  file the preferred engine resolved carries no note. The same summary reaches every surface over
+  the facts: the `resolution_degraded` field of a `basemind code impact` answer, the
+  `resolution_note` of `code_refs` callers and implementations, `index_status.resolution_degraded`,
+  and the scan summary. Each gives the exact count per reason and the first three paths in path
+  order, and a repository with no degraded file carries none of them.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route

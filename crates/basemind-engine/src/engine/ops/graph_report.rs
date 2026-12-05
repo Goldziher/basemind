@@ -59,6 +59,7 @@ pub(super) fn coverage(graph: &ImportGraph) -> GraphCoverage {
             })
             .collect(),
         without_resolver: known.without_resolver().map(str::to_string).collect(),
+        resolution_degraded: None,
     }
 }
 

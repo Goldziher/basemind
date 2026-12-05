@@ -55,6 +55,7 @@ impl ScanOutput {
             return basemind::cli::render::render_json(&value, &mut std::io::stdout().lock());
         }
         render::render_summary(out, &report.stats, self.verbosity);
+        render::render_resolution_degraded(out, report.resolution_degraded.as_ref(), self.verbosity);
         render::render_phase_timings(out, &report.phase_peaks, self.verbosity);
         render_embeddings(out, embeddings, self.verbosity);
         render_history(out, history, self.verbosity);
@@ -297,6 +298,7 @@ pub(super) fn interrupted(
     what: &str,
 ) -> Result<()> {
     render::render_summary(out, &report.stats, verbosity);
+    render::render_resolution_degraded(out, report.resolution_degraded.as_ref(), verbosity);
     Err(basemind::cli::exit::CliExit::interrupted(format!(
         "{what} interrupted: files already indexed are committed and the index is consistent but incomplete; \
          rerun to finish"

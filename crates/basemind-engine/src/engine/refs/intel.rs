@@ -130,6 +130,21 @@ pub(crate) fn degraded_note(engine: Option<ResolveEngine>, reason: Option<Degrad
     ))
 }
 
+/// The `resolution_note` of a `code_refs` answer: the pinned file's own degradation, the reason no
+/// hit was checked against the definition, and the index-wide degraded summary, in that order and
+/// joined with `; `. `None` when none applies, so a healthy index keeps its previous note.
+pub(crate) fn merge_degraded_note(
+    this_file: Option<String>,
+    base: Option<String>,
+    summary: Option<crate::intel::degraded::DegradedResolution>,
+) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    parts.extend(this_file);
+    parts.extend(base);
+    parts.extend(summary.map(|summary| summary.note()));
+    (!parts.is_empty()).then(|| parts.join("; "))
+}
+
 /// `resolution_note` for a file of a supported language that produced no resolution facts.
 pub(crate) const NO_RESOLUTION_FACTS: &str = "no resolution facts for this file";
 
