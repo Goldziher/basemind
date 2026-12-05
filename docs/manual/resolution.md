@@ -86,6 +86,15 @@ the rows per grade, before any filter.
   twice binds to both assignments. `load()` stays an import row of the Starlark extractor and its
   label is a file edge of the import graph; the rules add no edge, and a loaded symbol does not
   bind to its definition in the other file.
+- **Protocol Buffers.** Stack-graphs rules bind within one file: a field, map value, oneof field,
+  `rpc` request and response type, `extend` target, custom option name `(name)`, constant and
+  aggregate-option extension name to the messages, groups, enums, services, enum values and
+  `extend` fields of the file. A dotted name binds one component at a time through nested types and
+  the components of the file's `package` (`a.b.v1.Money`, `b.v1.Money`, `v1.Money`, `Outer.Inner`),
+  and a name binds through the enclosing messages first. Enum values bind in the scope around their
+  enum, as in protoc. A leading `.` is read as a plain lookup, an inner declaration does not shadow
+  an outer one, and scalar types, built-in options and types declared in another file stay
+  unresolved: the file-import edges (`import`, `import public`) link the files.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,

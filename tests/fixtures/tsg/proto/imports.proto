@@ -1,0 +1,41 @@
+// --- path: common/money.proto ---
+syntax = "proto3";
+package acme.common;
+
+message Money {}
+
+// --- path: common/shared.proto ---
+syntax = "proto3";
+package acme.common;
+
+import public "common/money.proto";
+
+message Shared {
+  Money amount = 1;
+//^ defined: 5
+}
+
+// --- path: billing/invoice.proto ---
+syntax = "proto3";
+package acme.billing;
+
+import "common/shared.proto";
+import "google/protobuf/timestamp.proto";
+
+message Invoice {
+  acme.common.Money total = 1;
+//^ defined: 20
+//     ^ defined: 3
+//            ^ defined: 5
+  acme.billing.Invoice self = 2;
+//^ defined: 20
+//     ^ defined: 20
+//             ^ defined: 25
+  Local local = 3;
+//^ defined: 41
+  google.protobuf.Timestamp at = 4;
+//^ defined:
+//                ^ defined:
+}
+
+message Local {}

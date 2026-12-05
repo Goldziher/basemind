@@ -1,0 +1,41 @@
+syntax = "proto2";
+package acme.shop;
+
+enum Color {
+  RED = 0;
+  GREEN = 1;
+}
+
+message Paint {
+  optional Color color = 1 [default = RED];
+//         ^ defined: 4
+//                                    ^ defined: 5
+  optional Shade shade = 2 [default = DARK];
+//         ^ defined: 22
+//                                    ^ defined: 24
+  optional Shade other = 3 [default = Shade.DARK];
+//                                    ^ defined: 22
+//                                          ^ defined:
+  optional Color third = 4 [default = Color.GREEN];
+//                                    ^ defined: 4
+//                                          ^ defined:
+  enum Shade {
+    LIGHT = 0;
+    DARK = 1;
+  }
+}
+
+message Other {
+  optional Color c = 1 [default = GREEN];
+//                                ^ defined: 6
+  optional Paint.Shade s = 2 [default = Paint.DARK];
+//         ^ defined: 9
+//               ^ defined: 22
+//                                      ^ defined: 9
+//                                            ^ defined: 24
+  optional Shade bare = 3;
+//         ^ defined:
+  optional Missing m = 4 [default = RED];
+//         ^ defined:
+//                                  ^ defined: 5
+}

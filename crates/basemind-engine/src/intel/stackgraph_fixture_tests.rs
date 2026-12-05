@@ -71,7 +71,10 @@ fn parse_assertion(line: &str) -> Option<(usize, BTreeSet<usize>)> {
         .split(',')
         .map(str::trim)
         .filter(|item| !item.is_empty())
-        .map(|item| item.parse::<usize>().unwrap_or_else(|_| panic!("bad line number {item:?} in {line:?}")))
+        .map(|item| {
+            item.parse::<usize>()
+                .unwrap_or_else(|_| panic!("bad line number {item:?} in {line:?}"))
+        })
         .collect();
     let column = (line.len() - trimmed.len()) + (trimmed.len() - body.len()) + caret;
     Some((column, expected))
@@ -84,7 +87,11 @@ fn parse_assertions(src: &str) -> Vec<Assertion> {
     for (index, line) in src.lines().enumerate() {
         match parse_assertion(line) {
             Some((column, expected)) => {
-                assert!(target_line > 0, "assertion on line {} has no source line above it", index + 1);
+                assert!(
+                    target_line > 0,
+                    "assertion on line {} has no source line above it",
+                    index + 1
+                );
                 out.push(Assertion {
                     target_line,
                     column,
@@ -159,7 +166,10 @@ fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
     for range in sections {
         let masked = mask_outside(src, range);
         let Some(refs) = resolve_stackgraph(lang, masked.as_bytes()) else {
-            failures.push(format!("{name}: the engine returned no resolution for lines {}-{}", range.0, range.1));
+            failures.push(format!(
+                "{name}: the engine returned no resolution for lines {}-{}",
+                range.0, range.1
+            ));
             continue;
         };
         for assertion in assertions
@@ -221,7 +231,11 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
     let mut failures = Vec::new();
     let mut ran = 0;
     for path in fixture_files(&root.join(dir)) {
-        let relative = path.strip_prefix(&root).expect("under the fixtures root").to_string_lossy().replace('\\', "/");
+        let relative = path
+            .strip_prefix(&root)
+            .expect("under the fixtures root")
+            .to_string_lossy()
+            .replace('\\', "/");
         if SKIPPED.iter().any(|(skipped, _)| *skipped == relative) {
             continue;
         }
@@ -229,15 +243,25 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
         failures.extend(check_fixture(lang, &relative, &src));
         ran += 1;
     }
-    assert!(ran >= min_fixtures, "{dir}: ran {ran} fixtures with {lang}, expected at least {min_fixtures}");
-    assert!(failures.is_empty(), "{dir} fixtures failed with {lang}:\n{}", failures.join("\n"));
+    assert!(
+        ran >= min_fixtures,
+        "{dir}: ran {ran} fixtures with {lang}, expected at least {min_fixtures}"
+    );
+    assert!(
+        failures.is_empty(),
+        "{dir} fixtures failed with {lang}:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
 fn skipped_fixtures_exist() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
     for (skipped, reason) in SKIPPED {
-        assert!(root.join(skipped).is_file(), "skipped fixture {skipped} ({reason}) is gone");
+        assert!(
+            root.join(skipped).is_file(),
+            "skipped fixture {skipped} ({reason}) is gone"
+        );
     }
 }
 
@@ -270,7 +294,10 @@ fn a_wrong_assertion_is_reported() {
     let src = "foo() { :; }\nfoo\n# ^ defined: 2\n";
     let failures = check_fixture("bash", "inline.sh", src);
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].contains("expected definitions on lines {2}"), "{failures:?}");
+    assert!(
+        failures[0].contains("expected definitions on lines {2}"),
+        "{failures:?}"
+    );
     assert!(check_fixture("bash", "inline.sh", "foo() { :; }\nfoo\n# ^ defined: 1\n").is_empty());
 }
 
@@ -312,4 +339,9 @@ fn go_fixtures_resolve_as_asserted() {
 #[test]
 fn starlark_fixtures_resolve_as_asserted() {
     run_language("starlark", 12);
+}
+
+#[test]
+fn proto_fixtures_resolve_as_asserted() {
+    run_language("proto", 9);
 }
