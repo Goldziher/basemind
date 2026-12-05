@@ -13,6 +13,7 @@ use ahash::AHashSet;
 
 use super::filters::Filters;
 use super::scope::ChangeScope;
+use super::types::refs::{CodeRefsParams, CodeRefsResult};
 use super::types::search::{CodeSearchHit, CodeSearchRanking, LaneUnavailable};
 use super::{EngineError, Workspace};
 use crate::embeddings::RerankControl;
@@ -25,6 +26,7 @@ use crate::search::rrf::{
     DEFAULT_RRF_K, FusionLane, LANE_EXACT, LANE_KEYWORD, LANE_VECTOR, WEIGHT_EXACT, WEIGHT_KEYWORD, WEIGHT_VECTOR,
     rrf_fuse_detailed,
 };
+use crate::search::graph_signals::CallerCounts;
 use crate::search::signals::{self, SignalContribution};
 use crate::store::Store;
 
@@ -167,7 +169,13 @@ pub(super) fn retrieve(
     };
     let sr = &ws.config.code_search.signal_rerank;
     let hits = if sr.enabled {
-        signal_rerank(hits, sr.debug, &crate::config::PathRoles::from_scan(&ws.config.scan))
+        let counts = caller_counts(ws, &hits);
+        signal_rerank(
+            hits,
+            sr.debug,
+            &crate::config::PathRoles::from_scan(&ws.config.scan),
+            &counts,
+        )
     } else {
         hits
     };
@@ -617,12 +625,65 @@ fn hydrate_hits(
     Ok(out)
 }
 
+/// Leading hits whose call sites the in-degree signal counts: each costs one pinned `code_refs` query.
+const GRAPH_SIGNAL_HITS: usize = 20;
+
+/// Call sites read per counted hit; a definition called more often than this counts as this many.
+const GRAPH_SIGNAL_SITES: u32 = 100;
+
+/// The call sites of each of `hits`, counted by resolution, for the in-degree signal. Only a leading
+/// definition hit is counted; any other hit, and a hit whose callers cannot be read (an index with no
+/// resolution facts for its language), counts as called by nothing, so the signal leaves it where
+/// the other signals put it.
+fn caller_counts(ws: &Workspace, hits: &[CodeSearchHit]) -> Vec<CallerCounts> {
+    hits.iter()
+        .enumerate()
+        .map(|(rank, hit)| {
+            let counted = rank < GRAPH_SIGNAL_HITS && !hit.symbol.is_empty() && signals::definition_bias(&hit.kind) > 0.0;
+            if counted {
+                callers_of(ws, hit).unwrap_or_default()
+            } else {
+                CallerCounts::default()
+            }
+        })
+        .collect()
+}
+
+/// The call sites `code_refs` pins to the definition `hit` holds, counted by how each resolved.
+fn callers_of(ws: &Workspace, hit: &CodeSearchHit) -> Option<CallerCounts> {
+    let params: CodeRefsParams = serde_json::from_value(serde_json::json!({
+        "name": hit.symbol,
+        "relation": "callers",
+        "path": hit.path,
+        "line": hit.line_start,
+        "limit": GRAPH_SIGNAL_SITES,
+    }))
+    .ok()?;
+    let CodeRefsResult::Callers(answer) = ws.code_refs(params).ok()? else {
+        return None;
+    };
+    let mut counts = CallerCounts::default();
+    for site in &answer.hits {
+        counts.add(site.resolution.as_str());
+    }
+    Some(counts)
+}
+
 /// `hits` reordered by the pure signals of [`crate::search::signals`], nothing dropped; each hit
-/// carries its contribution when `debug`.
-fn signal_rerank(hits: Vec<CodeSearchHit>, debug: bool, roles: &crate::config::PathRoles) -> Vec<CodeSearchHit> {
+/// carries its contribution when `debug`. `counts` holds each hit's call sites, in `hits` order; a
+/// hit past its end is counted as called by nothing.
+fn signal_rerank(
+    hits: Vec<CodeSearchHit>,
+    debug: bool,
+    roles: &crate::config::PathRoles,
+    counts: &[CallerCounts],
+) -> Vec<CodeSearchHit> {
     let contributions: Vec<SignalContribution> = hits
         .iter()
-        .map(|hit| SignalContribution::of(&hit.path, &hit.kind, roles))
+        .enumerate()
+        .map(|(index, hit)| {
+            SignalContribution::of(&hit.path, &hit.kind, roles).with_callers(counts.get(index).copied().unwrap_or_default())
+        })
         .collect();
     let totals: Vec<f32> = contributions.iter().map(SignalContribution::total).collect();
     let mut slots: Vec<Option<CodeSearchHit>> = hits.into_iter().map(Some).collect();

@@ -81,6 +81,12 @@ pub mod overview;
 mod rev_view_read_tests;
 mod signature_check;
 mod task_context;
+#[cfg(all(
+    test,
+    feature = "code-search",
+    any(feature = "code-intel-js", feature = "code-intel-stack")
+))]
+mod task_context_scanned_tests;
 #[cfg(feature = "code-search")]
 mod task_context_pack;
 mod tests_reach;

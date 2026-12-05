@@ -148,7 +148,7 @@ fn every_tool_in_the_table_is_one_the_harness_may_call() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for case in cases::table(root) {
         assert!(
-            super::super::KNOWN_TOOLS.contains(&case.tool),
+            super::super::KNOWN_TOOLS.contains(&case.tool) || super::super::CLI_TOOLS.contains(&case.tool),
             "{}: {}",
             case.label,
             case.tool

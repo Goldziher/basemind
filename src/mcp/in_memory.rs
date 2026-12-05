@@ -69,7 +69,14 @@ fn build_support_bits(root: &Path) -> Result<SupportBits> {
 ///
 /// Intended for integration tests only — gated behind `feature = "test-support"`.
 pub async fn serve_in_memory(root: &Path, view: &str) -> Result<tokio::io::DuplexStream> {
-    serve_in_memory_configured(root, view, None).await
+    serve_in_memory_configured(root, view, None, false).await
+}
+
+/// Like [`serve_in_memory`], but the session is a CLI session: the CLI-only commands
+/// (`code safe-delete`, `code context` and the rest of the CLI-only table) are answered by name, as they are for a `basemind`
+/// command on the daemon's socket, so a harness can drive `code safe-delete` and the other analyses.
+pub async fn serve_in_memory_cli(root: &Path, view: &str) -> Result<tokio::io::DuplexStream> {
+    serve_in_memory_configured(root, view, None, true).await
 }
 
 /// Like [`serve_in_memory`], but an offload-eligible call becomes a SEP-2663 task after
@@ -80,13 +87,14 @@ pub async fn serve_in_memory_with_task_threshold(
     view: &str,
     threshold: std::time::Duration,
 ) -> Result<tokio::io::DuplexStream> {
-    serve_in_memory_configured(root, view, Some(threshold)).await
+    serve_in_memory_configured(root, view, Some(threshold), false).await
 }
 
 async fn serve_in_memory_configured(
     root: &Path,
     view: &str,
     task_threshold: Option<std::time::Duration>,
+    cli: bool,
 ) -> Result<tokio::io::DuplexStream> {
     crate::cli::env_config::ensure_env_data_home_installed().map_err(anyhow::Error::msg)?;
     // Mirror the old in-process `serve` fallback: hold the write lock when free, else open read-only
@@ -102,7 +110,8 @@ async fn serve_in_memory_configured(
         read_only,
         ..ServerOptions::default()
     };
-    let server = BasemindServer::new_with_options(store, root.to_path_buf(), config, repo, git_cache, options);
+    let mut server = BasemindServer::new_with_options(store, root.to_path_buf(), config, repo, git_cache, options);
+    server.cli = cli;
     if let Some(threshold) = task_threshold {
         server.state.task_threshold_ms.store(
             u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX),

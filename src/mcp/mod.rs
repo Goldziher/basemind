@@ -70,7 +70,7 @@ pub(crate) use crate::engine::Workspace;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub use agent_context::AgentContext;
 #[cfg(feature = "test-support")]
-pub use in_memory::{serve_in_memory, serve_in_memory_with_task_threshold};
+pub use in_memory::{serve_in_memory, serve_in_memory_cli, serve_in_memory_with_task_threshold};
 pub(crate) use state::{ServedWorkspace, ServerState};
 
 #[cfg(all(feature = "comms", any(unix, windows)))]

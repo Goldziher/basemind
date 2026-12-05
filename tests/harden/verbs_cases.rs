@@ -520,6 +520,274 @@ fn service_cases() -> Vec<Case> {
     ]
 }
 
+/// The symbol the change-verification and context cases ask about: a private function defined once,
+/// called from more than one place in its own file.
+const CHANGED: &str = "cap_body";
+/// The sections of a change-check answer that hold call sites, in the order the engine fills them.
+const SITE_LISTS: [&str; 4] = ["callers", "test_callers", "other_root_callers", "unverified"];
+
+fn text_field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+    value.get(name).and_then(Value::as_str)
+}
+
+/// The call sites of one section of a change-check answer: `(path, line, resolution)`.
+fn site_rows(body: &Value, section: &str) -> Vec<(String, u64, String)> {
+    body.get(section)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            (
+                text_field(row, "path").unwrap_or_default().to_string(),
+                row.get("line").and_then(number).unwrap_or(0),
+                text_field(row, "resolution").unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Grade every site a change-check answer names against the source: a site whose line does not
+/// mention `symbol` is a false positive. Records how many sites each section holds as
+/// `sites.<section>`, and returns the `path:line` of the proven ones (every section but `unverified`).
+fn grade_sites(root: &Path, body: &Value, symbol: &str, judgement: &mut Judgement) -> BTreeSet<String> {
+    let mut proven = BTreeSet::new();
+    for section in SITE_LISTS {
+        let rows = site_rows(body, section);
+        judgement.fact(format!("sites.{section}"), rows.len() as u64);
+        for (path, line, _) in rows {
+            let text = std::fs::read_to_string(root.join(&path))
+                .ok()
+                .and_then(|source| source.lines().nth((line as usize).wrapping_sub(1)).map(str::to_owned));
+            match text {
+                Some(text) if text.contains(symbol) => judgement.hit(),
+                other => judgement.spurious(format!("{section} site {path}:{line} does not name `{symbol}`: {other:?}")),
+            }
+            if section != "unverified" {
+                proven.insert(at(&path, u32::try_from(line).unwrap_or(0)));
+            }
+        }
+    }
+    proven
+}
+
+/// The call sites of `CHANGED` that are proven, as `path:line`: its calls in non-test code of `READ`.
+fn proven_calls(root: &Path) -> BTreeSet<String> {
+    ["cap_body(&span.head", "cap_body(raw, full_bytes"]
+        .into_iter()
+        .map(|needle| at(READ, line_of(root, READ, needle)))
+        .collect()
+}
+
+/// Whether `definitions` lists the definition of `CHANGED` at `line` of `READ`, and, for each row, a
+/// miss when it names another file.
+fn grade_definitions(body: &Value, line: u32, judgement: &mut Judgement) {
+    let rows: Vec<&Value> = body
+        .get("definitions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .collect();
+    let found = rows
+        .iter()
+        .any(|row| text_field(row, "path") == Some(READ) && row.get("line").and_then(number) == Some(u64::from(line)));
+    if found {
+        judgement.hit();
+    } else {
+        judgement.miss(format!("no definition at {READ}:{line}; got {} rows", rows.len()));
+    }
+}
+
+fn expect_verdict(body: &Value, allowed: &[&str], judgement: &mut Judgement) {
+    match text_field(body, "verdict") {
+        Some(verdict) if allowed.contains(&verdict) => judgement.hit(),
+        other => judgement.miss(format!("verdict {other:?}, expected one of {allowed:?}")),
+    }
+}
+
+fn expect_proven(proven: &BTreeSet<String>, expected: &BTreeSet<String>, judgement: &mut Judgement) {
+    for site in expected {
+        if proven.contains(site) {
+            judgement.hit();
+        } else {
+            judgement.miss(format!("proven site {site} missing; found {proven:?}"));
+        }
+    }
+}
+
+fn safe_delete_case(root: &Path) -> Case {
+    let (root, line) = (root.to_path_buf(), line_of(root, READ, "fn cap_body("));
+    Case::new(
+        "code_safe_delete:called",
+        "code_safe_delete",
+        json!({ "symbol": CHANGED }),
+        judge(move |body| {
+            let mut judgement = Judgement::default();
+            expect_verdict(body, &["unsafe"], &mut judgement);
+            grade_definitions(body, line, &mut judgement);
+            let proven = grade_sites(&root, body, CHANGED, &mut judgement);
+            expect_proven(&proven, &proven_calls(&root), &mut judgement);
+            judgement
+        }),
+    )
+}
+
+fn rename_plan_case(root: &Path) -> Case {
+    let (root, line) = (root.to_path_buf(), line_of(root, READ, "fn cap_body("));
+    Case::new(
+        "code_rename_plan:fresh_name",
+        "code_rename_plan",
+        json!({ "symbol": CHANGED, "new_name": "cap_body_probe_name" }),
+        judge(move |body| {
+            let mut judgement = Judgement::default();
+            let mut edits = BTreeSet::new();
+            let mut definition = false;
+            for row in body.get("edits").and_then(Value::as_array).into_iter().flatten() {
+                let path = text_field(row, "path").unwrap_or_default();
+                let edit_line = row.get("line").and_then(number).unwrap_or(0);
+                let source = source_lines(&root, path);
+                match source.get((edit_line as usize).wrapping_sub(1)) {
+                    Some(text) if text.contains(CHANGED) => judgement.hit(),
+                    other => judgement.spurious(format!("edit {path}:{edit_line} does not name `{CHANGED}`: {other:?}")),
+                }
+                let role = text_field(row, "role");
+                definition |= role == Some("definition") && path == READ && edit_line == u64::from(line);
+                if role == Some("call") {
+                    edits.insert(at(path, u32::try_from(edit_line).unwrap_or(0)));
+                }
+            }
+            if definition {
+                judgement.hit();
+            } else {
+                judgement.miss(format!("no definition edit at {READ}:{line}"));
+            }
+            expect_proven(&edits, &proven_calls(&root), &mut judgement);
+            let collisions = body.get("collisions").and_then(Value::as_array).map_or(0, Vec::len);
+            if collisions == 0 {
+                judgement.hit();
+            } else {
+                judgement.spurious(format!("{collisions} collisions for a name nothing defines"));
+            }
+            judgement
+        }),
+    )
+}
+
+fn signature_check_case(root: &Path) -> Case {
+    let (root, line) = (root.to_path_buf(), line_of(root, READ, "fn cap_body("));
+    Case::new(
+        "code_signature_check:breaking",
+        "code_signature_check",
+        json!({
+            "symbol": CHANGED,
+            "new_signature": "fn cap_body(head: &[u8], bytes: usize, line: u32, extra: bool) -> (String, bool, u32)",
+        }),
+        judge(move |body| {
+            let mut judgement = Judgement::default();
+            expect_verdict(body, &["breaking"], &mut judgement);
+            grade_definitions(body, line, &mut judgement);
+            let changed = body
+                .get("definitions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .all(|row| row.get("changed").and_then(Value::as_bool) == Some(true));
+            if changed {
+                judgement.hit();
+            } else {
+                judgement.miss("a definition is reported unchanged for a different signature");
+            }
+            let proven = grade_sites(&root, body, CHANGED, &mut judgement);
+            expect_proven(&proven, &proven_calls(&root), &mut judgement);
+            judgement
+        }),
+    )
+}
+
+fn context_case(root: &Path) -> Case {
+    let line = line_of(root, READ, "fn cap_body(");
+    Case::new(
+        "code_context:symbol",
+        "code_context",
+        json!({ "symbol": CHANGED, "token_budget": 3000 }),
+        judge(move |body| {
+            let mut judgement = Judgement::default();
+            let items = body.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
+            let seed = items.iter().find(|item| text_field(item, "role") == Some("seed"));
+            match seed {
+                Some(item)
+                    if text_field(item, "path") == Some(READ)
+                        && item.get("line").and_then(number) == Some(u64::from(line)) =>
+                {
+                    judgement.hit();
+                }
+                other => judgement.miss(format!("the seed is not {READ}:{line}: {other:?}")),
+            }
+            let tokens = body.get("tokens").and_then(number).unwrap_or(0);
+            let budget = body.get("token_budget").and_then(number).unwrap_or(0);
+            if tokens > 0 && tokens <= budget {
+                judgement.hit();
+            } else {
+                judgement.miss(format!("the pack spends {tokens} tokens of a {budget} budget"));
+            }
+            judgement.fact("items", items.len() as u64);
+            judgement.fact("tokens", tokens);
+            judgement
+        }),
+    )
+}
+
+/// The CLI-only verbs: answered by a CLI session, off `tools/list` (see `CLI_TOOLS`).
+fn cli_cases(root: &Path) -> Vec<Case> {
+    vec![
+        safe_delete_case(root),
+        Case::new(
+            "code_safe_delete:unknown",
+            "code_safe_delete",
+            json!({ "symbol": "no_such_symbol_anywhere" }),
+            Expect::Refused,
+        ),
+        rename_plan_case(root),
+        Case::new(
+            "code_rename_plan:same_name",
+            "code_rename_plan",
+            json!({ "symbol": CHANGED, "new_name": CHANGED }),
+            Expect::Refused,
+        ),
+        Case::new(
+            "code_rename_plan:bad_name",
+            "code_rename_plan",
+            json!({ "symbol": CHANGED, "new_name": "a b" }),
+            Expect::Refused,
+        ),
+        signature_check_case(root),
+        Case::new(
+            "code_signature_check:empty",
+            "code_signature_check",
+            json!({ "symbol": CHANGED, "new_signature": "  " }),
+            Expect::Refused,
+        ),
+        Case::new(
+            "code_signature_check:unknown",
+            "code_signature_check",
+            json!({ "symbol": "no_such_symbol_anywhere", "new_signature": "fn x()" }),
+            Expect::Refused,
+        ),
+        context_case(root),
+        Case::new(
+            "code_context:estimate",
+            "code_context",
+            json!({ "symbol": CHANGED, "estimate": true }),
+            Expect::Answers,
+        ),
+        Case::new(
+            "code_context:empty",
+            "code_context",
+            json!({ "task": "" }),
+            Expect::Refused,
+        ),
+    ]
+}
+
 /// Every golden query, for the checkout at `root`.
 pub fn table(root: &Path) -> Vec<Case> {
     let mut cases = symbol_cases(root);
@@ -529,5 +797,6 @@ pub fn table(root: &Path) -> Vec<Case> {
     cases.extend(file_cases());
     cases.extend(history_cases());
     cases.extend(service_cases());
+    cases.extend(cli_cases(root));
     cases
 }
