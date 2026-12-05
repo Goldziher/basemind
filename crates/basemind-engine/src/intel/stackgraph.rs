@@ -273,7 +273,13 @@ struct Deadline {
     steps: std::sync::atomic::AtomicUsize,
     /// Stitching phases started so far; see [`MAX_STITCH_PHASES`].
     phases: std::sync::atomic::AtomicUsize,
+    /// Set once the clock budget is seen spent, so later polls answer without reading the clock.
+    timed_out: std::sync::atomic::AtomicBool,
 }
+
+/// The clock is read on one poll in this many: a poll comes once per executed statement, and reading
+/// the clock each time cost more CPU than the statement.
+const CLOCK_POLL_EVERY: usize = 64;
 
 impl Deadline {
     fn start(limit: std::time::Duration) -> Self {
@@ -283,6 +289,7 @@ impl Deadline {
             paths: std::sync::atomic::AtomicUsize::new(0),
             steps: std::sync::atomic::AtomicUsize::new(0),
             phases: std::sync::atomic::AtomicUsize::new(0),
+            timed_out: std::sync::atomic::AtomicBool::new(false),
         }
     }
     /// Count one produced path; the stitchers keep every path in an arena, so this is the memory
@@ -294,12 +301,31 @@ impl Deadline {
     /// vendored stitcher polls once per phase, the graph builder once per statement.
     fn expired(&self, stitching: bool) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
-        let over_count = if stitching {
-            self.phases.fetch_add(1, Relaxed) > MAX_STITCH_PHASES
+        let (seen, over_count) = if stitching {
+            let seen = self.phases.fetch_add(1, Relaxed);
+            (seen, seen > MAX_STITCH_PHASES)
         } else {
-            self.steps.fetch_add(1, Relaxed) > MAX_STEPS
+            let seen = self.steps.fetch_add(1, Relaxed);
+            (seen, seen > MAX_STEPS)
         };
-        over_count || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS || self.start.elapsed() > self.limit
+        over_count || self.paths.load(Relaxed) > MAX_PARTIAL_PATHS || self.clock_spent(seen)
+    }
+
+    /// True once the wall-clock budget is spent; reads the clock on one poll in [`CLOCK_POLL_EVERY`]
+    /// (the first poll included) and remembers a spent budget.
+    fn clock_spent(&self, poll: usize) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.timed_out.load(Relaxed) {
+            return true;
+        }
+        if poll % CLOCK_POLL_EVERY != 0 {
+            return false;
+        }
+        let spent = self.start.elapsed() > self.limit;
+        if spent {
+            self.timed_out.store(true, Relaxed);
+        }
+        spent
     }
 
     /// Why a failed build or stitch gave up: a spent count cap is [`DegradedReason::NodeCap`], a
