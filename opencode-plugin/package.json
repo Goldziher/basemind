@@ -40,7 +40,7 @@
     "./tui": "./tui.js"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.2.5"
+    "@opencode/plugin": "^2.4.4"
   },
   "engines": {
     "node": ">=22"
@@ -53,5 +53,5 @@
       "./skills"
     ]
   },
-  "packageManager": "pnpm@12.21.0"
+  "packageManager": "pnpm@12.26.0"
 }

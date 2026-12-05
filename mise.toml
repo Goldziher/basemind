@@ -9,14 +9,14 @@ task.run_auto_install = false
 [tools]
 "github:Goldziher/poly" = "0.36.1"
 python = "3.15.2"
-uv = "0.13.9"
-node = "26.13.1"
-pnpm = "12.21.0"
-"github:taiki-e/cargo-hack" = "0.6.46"
+uv = "0.13.12"
+node = "26.14.0"
+pnpm = "12.26.0"
+"github:taiki-e/cargo-hack" = "0.6.47"
 "github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
 "github:EmbarkStudios/cargo-about" = "0.9.3"
-ripgrep = "15.2.0"
-sccache = "0.19.0"
+ripgrep = "16.0.0"
+sccache = "0.20.1"
 
 [tasks.setup]
 description = "Install all dependencies and initialize project. Idempotent."
