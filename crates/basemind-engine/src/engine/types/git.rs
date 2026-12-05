@@ -246,6 +246,10 @@ pub struct HotFilesParams {
     /// What ranks the rows: `commits` (the default) or `lines`, the lines added and removed.
     #[serde(default)]
     pub sort: Option<String>,
+    /// A mailmap file, repo-relative, folding the emails one person committed under onto the email
+    /// that person is known by in `ownership`. Absent, every commit email stands alone.
+    #[serde(default)]
+    pub mailmap: Option<RelPath>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -792,6 +796,10 @@ pub struct HotFilesResponse {
     pub window_inspected: u32,
     pub total_files_changed: u32,
     pub files: Vec<HotFileEntry>,
+    /// True when the git-history index could not answer for HEAD and the window was walked live:
+    /// slower, and reading at most the live walk's window. The counts are still real.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     /// Server-side handler latency in microseconds — the tool body's own execution (git walk /
     /// index lookup + response construction), excluding MCP transport, argument deserialization,
     /// and response serialization. A first call against a cold server also includes lazily

@@ -83,15 +83,23 @@ Each churn row also carries `lines_changed`, the lines the window's commits adde
 removed, counted against a commit's first parent (a binary file, a file over 4 MiB, a submodule and a
 repository's first commit count zero), and `ownership`: the `top_author`, their `top_share` and the
 `bus_factor`, weighted by changed lines (a commit that changed none counts once). `--sort lines`
-ranks by `lines_changed` instead of commits, then commits, then path. A file a commit in the window
+ranks by `lines_changed` instead of commits, then commits, then path. `--mailmap <path>` reads a
+git mailmap and folds the emails one person committed under onto the email that person is known by,
+so that person's lines count once in `ownership`. A file a commit in the window
 moved is one row at its newest path, its earlier commits counted under it, with the oldest path it had
 in `old_path`; the move's source is not a deleted file. The counts are stored in the git-history
 index, which a binary of this version rebuilds once; while it does not answer for HEAD the live walk
-computes them for the window, slower, with the same answer.
+computes them for the window, slower, with the same counts, and the answer says so with `partial`.
 `basemind git hotspots` lists the files where change and size meet: the commits and authors in a
 window (`--since`, default `90d`), lines, symbols, the longest function and importers, keeping the
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
-numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
+numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). Each file row also
+carries `lines_changed`, the lines the window's commits added and removed, counted as `git churn`
+counts them (a file moved inside the window counts its earlier commits under its newest path).
+Rows rank by how many signals they share, then by commits; `--sort lines` ranks by `lines_changed`
+instead, then commits. `--mailmap <path>` folds the emails one person committed under onto the
+email that person is known by in `ownership` and `authors`. When no git-history index answers for
+HEAD the window is walked live and the answer sets `partial`. The window ends at
 HEAD's commit time, or at the end of the UTC day `--until YYYY-MM-DD` names, or at the commit time of
 `--rev <revision>` (not both); lines, symbols, the longest function and importers are then still read
 from the current index, which the answer says in `notes`. It counts the commits authored in the window; a rebased or merged branch whose commits

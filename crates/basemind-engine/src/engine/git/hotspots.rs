@@ -4,9 +4,10 @@
 //! git-history index, else a bounded live walk), lines (the file map), symbol count and the longest
 //! function (the outline), and importers (the import graph's in-degree). The population ranked is
 //! every indexed file in scope that a commit in the window touched; a file is reported when two or
-//! more of its signals are in that signal's top slice. There is no composite score: rows sort by
-//! how many signals coincide, then by commits. Branch or nesting counts are not among the file
-//! signals.
+//! more of its signals are in that signal's top slice. Each row also carries `lines_changed`, the
+//! lines the window's commits added and removed (the same per-commit counts `git churn` reads).
+//! There is no composite score: rows sort by how many signals coincide, then by commits (or by
+//! lines changed with `sort: lines`). Branch or nesting counts are not among the file signals.
 //!
 //! `--granularity symbol` (ADR-0060) ranks the function-like symbols of those files instead, with
 //! per-symbol churn from a bounded history walk; [`super::hotspots_symbol`] holds it.
@@ -15,6 +16,7 @@ use ahash::{AHashMap, AHashSet};
 use rayon::prelude::*;
 
 use super::common::{git_history_if_fresh, head_sha, require_git_repo};
+use super::mailmap::Mailmap;
 use crate::engine::error::EngineError;
 use crate::engine::files::indexed_file;
 use crate::engine::freshness;
@@ -24,7 +26,7 @@ use crate::engine::types::UNINDEXED_SCAN;
 use crate::engine::types::git::{HotspotRow, HotspotThresholds, HotspotsParams, HotspotsResponse, Ownership};
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
-use crate::git::CommitInfo;
+use crate::git::{CommitInfo, FileStat};
 use crate::path::RelPath;
 
 /// The window when the caller names none.
@@ -69,6 +71,8 @@ impl Workspace {
             path: None,
             limit: None,
             granularity: None,
+            sort: None,
+            mailmap: None,
         };
         run_hotspots(self, p, true)
     }
@@ -103,8 +107,15 @@ pub(super) struct Window {
     pub(super) commits: u32,
     /// Commits and the commits of each author per path.
     pub(super) per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)>,
+    /// Per path, the lines the window's commits added and removed there, a file moved in the window
+    /// counted under its newest path. Empty unless the walk was asked for line counts.
+    pub(super) lines_changed: AHashMap<RelPath, u32>,
     /// Whether [`Window::add`] also records each commit's files in [`Window::commit_files`].
     keep_files: bool,
+    /// Whether [`Window::add`] also records each commit's sha in [`Window::commit_shas`].
+    keep_shas: bool,
+    /// Whether the window was walked live (no git-history index answered for HEAD).
+    pub(super) partial: bool,
     /// Per commit in the window, its author time and the files it changed; kept only when asked
     /// (`git cochange` pairs files within a commit).
     pub(super) commit_files: Vec<(i64, Vec<RelPath>)>,
@@ -127,8 +138,10 @@ impl Window {
         if self.keep_files {
             let files = commit.files.iter().map(|(path, _)| path.clone()).collect();
             self.commit_files.push((commit.author_time_unix, files));
-            self.commit_shas.push(commit.sha.clone());
             self.commit_authors.push(author.clone());
+        }
+        if self.keep_shas {
+            self.commit_shas.push(commit.sha.clone());
         }
         for (path, _) in commit.files {
             let (commits, authors) = self.per_path.entry(path).or_default();
@@ -136,12 +149,34 @@ impl Window {
             *authors.entry(author.clone()).or_default() += 1;
         }
     }
+
+    /// Tally each path's added and removed lines from `stats_of`, which gives a commit's file
+    /// statistics by sha; the calls arrive in [`Window::commit_shas`] order, so a file moved in the
+    /// window can be followed from its old path to its newest. Call it once, after the walk.
+    pub(super) fn tally_lines(&mut self, mut stats_of: impl FnMut(&str) -> Vec<FileStat>) {
+        let mut renamed_to: AHashMap<RelPath, RelPath> = AHashMap::new();
+        let mut lines: AHashMap<RelPath, u64> = AHashMap::new();
+        for sha in &self.commit_shas {
+            for stat in stats_of(sha) {
+                let path = renamed_to.get(&stat.path).cloned().unwrap_or_else(|| stat.path.clone());
+                *lines.entry(path.clone()).or_default() += u64::from(stat.added) + u64::from(stat.removed);
+                if let Some(from) = stat.renamed_from {
+                    renamed_to.insert(from, path);
+                }
+            }
+        }
+        self.lines_changed = lines
+            .into_iter()
+            .map(|(path, lines)| (path, u32::try_from(lines).unwrap_or(u32::MAX)))
+            .collect();
+    }
 }
 
 /// Walk `fetch(skip, take)` (newest first by commit time, with files) for the commits authored in
 /// the `span` seconds up to `end`, both ends included, until a run of commits made before the window
 /// or `cap` commits. A commit authored after `end` is skipped without ending the walk.
-/// `committed` is a commit's commit time, read only for those authored before the window.
+/// `committed` is a commit's commit time, read only for those authored before the window. `lines`
+/// makes the walk keep each commit's sha, so [`Window::tally_lines`] can read its statistics.
 fn collect_window(
     mut fetch: impl FnMut(usize, usize) -> Vec<CommitInfo>,
     committed: impl Fn(&CommitInfo) -> Option<i64>,
@@ -149,11 +184,13 @@ fn collect_window(
     span: i64,
     cap: usize,
     keep_files: bool,
+    lines: bool,
 ) -> Window {
     let mut window = Window {
         start: end.saturating_sub(span),
         end,
         keep_files,
+        keep_shas: keep_files || lines,
         ..Window::default()
     };
     let mut inspected = 0usize;
@@ -194,16 +231,17 @@ fn collect_window(
 }
 
 /// The window's commits from the git-history index when it holds HEAD as a tip, else a live walk of at
-/// most [`LIVE_COMMIT_CAP`] commits.
+/// most [`LIVE_COMMIT_CAP`] commits (with `partial` set, and `lines` computed from the live diffs).
 pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<Window, EngineError> {
-    window_ending(ws, span, keep_files, true, WindowEnd::Head)
+    window_ending(ws, span, keep_files, true, false, WindowEnd::Head)
 }
 
 /// The commits of the window read from the git-history index alone, when the index holds `head` as
 /// an ordered tip. `None` when it does not: a live walk is not history the index can answer for, so
 /// a caller that needs history as evidence does not claim it. `end` is the window's last second.
 /// `follow_renames` names each commit's files by the newest path in the window, at one file-stats
-/// read per commit; it applies only when `keep_files` is set.
+/// read per commit; it applies only when `keep_files` is set. `lines` tallies each path's changed
+/// lines from the same per-commit statistics.
 pub(super) fn indexed_window(
     ws: &Workspace,
     head: &str,
@@ -211,6 +249,7 @@ pub(super) fn indexed_window(
     span: i64,
     keep_files: bool,
     follow_renames: bool,
+    lines: bool,
 ) -> Option<Window> {
     let repo = ws.repo.as_deref()?;
     let index = git_history_if_fresh(ws, head)?;
@@ -222,9 +261,13 @@ pub(super) fn indexed_window(
         span,
         INDEXED_COMMIT_CAP,
         keep_files,
+        lines,
     );
     if keep_files && follow_renames {
         window.follow_renames(|sha| index.file_stats_of(sha));
+    }
+    if lines {
+        window.tally_lines(|sha| index.file_stats_of(sha));
     }
     Some(window)
 }
@@ -242,12 +285,14 @@ pub(super) enum WindowEnd<'a> {
 /// [`window_of`] ending at `end` instead of HEAD's commit time. The walk still starts at the tips
 /// and skips the commits authored after the end, so a window far behind HEAD reads more commits
 /// before it reaches its own. `follow_renames` rewrites each kept commit's files to the newest path
-/// of a file the window moved (the git-history index must answer for it).
+/// of a file the window moved (the git-history index must answer for it). `lines` tallies each
+/// path's changed lines; the live walk diffs the window's commits for it and sets `partial`.
 pub(super) fn window_ending(
     ws: &Workspace,
     span: i64,
     keep_files: bool,
     follow_renames: bool,
+    lines: bool,
     end: WindowEnd<'_>,
 ) -> Result<Window, EngineError> {
     let repo = require_git_repo(ws)?;
@@ -266,7 +311,7 @@ pub(super) fn window_ending(
         }
     };
     let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
-    if let Some(window) = indexed_window(ws, &head, end, span, keep_files, follow_renames) {
+    if let Some(window) = indexed_window(ws, &head, end, span, keep_files, follow_renames, lines) {
         return Ok(window);
     }
     let log = ws
@@ -280,7 +325,14 @@ pub(super) fn window_ending(
         span,
         LIVE_COMMIT_CAP,
         keep_files,
+        lines,
     );
+    window.partial = true;
+    if lines {
+        let stats = super::churn::live_stats(repo, &window.commit_shas);
+        let mut stats = stats.into_iter();
+        window.tally_lines(|_| stats.next().unwrap_or_default());
+    }
     if window.truncated_reason.is_some() {
         window.truncated_reason = Some(UNINDEXED_SCAN);
     }
@@ -330,6 +382,7 @@ pub(super) fn ownership_by_weight<'a>(weights: impl Iterator<Item = (&'a String,
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Signals {
     commits: u32,
+    lines_changed: u32,
     authors: u32,
     lines: u32,
     symbols: u32,
@@ -362,6 +415,24 @@ impl Signals {
     }
 }
 
+/// What ranks the rows: commits, or the lines changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sort {
+    Commits,
+    Lines,
+}
+
+/// `sort`, defaulting to commits. `tool` names the caller in the refusal, in the tool's MCP spelling.
+pub(super) fn parse_sort(tool: &str, sort: Option<&str>) -> Result<Sort, EngineError> {
+    match sort {
+        None | Some("commits") => Ok(Sort::Commits),
+        Some("lines") => Ok(Sort::Lines),
+        Some(other) => Err(EngineError::invalid_argument(format!(
+            "`{tool}`: `sort` must be `commits` or `lines`, not `{other}`"
+        ))),
+    }
+}
+
 /// The smallest value of a signal's top slice: the values held by at most `percent` of the files
 /// (at least one file). A tie that would overflow the slice is left out whole, so a value most files
 /// share (a one-author repository's `authors`) marks none of them; `None` when no value qualifies
@@ -378,9 +449,9 @@ pub(super) fn threshold(values: impl Iterator<Item = u32>, percent: u32) -> Opti
 }
 
 /// Rank `files`: each signal's threshold over the files that measured it, then the files with
-/// [`SIGNALS_MIN`] or more signals at or above their threshold, sorted by how many coincide, then
-/// commits, lines and path.
-fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec<HotspotRow>) {
+/// [`SIGNALS_MIN`] or more signals at or above their threshold, sorted by how many coincide, then by
+/// commits (by lines changed, then commits, with [`Sort::Lines`]), lines and path.
+fn rank(files: Vec<(RelPath, Signals)>, percent: u32, sort: Sort) -> (HotspotThresholds, Vec<HotspotRow>) {
     let mut cuts = [None; 6];
     for (i, cut) in cuts.iter_mut().enumerate() {
         *cut = threshold(files.iter().filter_map(|(_, s)| s.values()[i]), percent);
@@ -400,6 +471,7 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec
                 path,
                 signals,
                 commits: s.commits,
+                lines_changed: s.lines_changed,
                 authors: s.authors,
                 lines: s.lines,
                 symbols: s.symbols,
@@ -411,12 +483,11 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec
         })
         .collect();
     rows.sort_by(|a, b| {
-        b.signals
-            .len()
-            .cmp(&a.signals.len())
-            .then(b.commits.cmp(&a.commits))
-            .then(b.lines.cmp(&a.lines))
-            .then_with(|| a.path.cmp(&b.path))
+        let ranked = b.signals.len().cmp(&a.signals.len()).then_with(|| match sort {
+            Sort::Commits => b.commits.cmp(&a.commits),
+            Sort::Lines => b.lines_changed.cmp(&a.lines_changed).then(b.commits.cmp(&a.commits)),
+        });
+        ranked.then(b.lines.cmp(&a.lines)).then_with(|| a.path.cmp(&b.path))
     });
     let [commits, authors, lines, symbols, longest_function, importers] = cuts;
     let thresholds = HotspotThresholds {
@@ -538,6 +609,12 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
     });
     let scope = scope.as_deref().filter(|scope| !scope.is_empty() && *scope != b".");
     let granularity = Granularity::parse(p.granularity.as_deref())?;
+    let sort = parse_sort("git_hotspots", p.sort.as_deref())?;
+    if granularity == Granularity::Symbol && p.sort.is_some() {
+        return Err(EngineError::invalid_argument(
+            "`git_hotspots`: `sort` ranks file rows; omit it with `granularity: symbol`",
+        ));
+    }
 
     let end = window_end(p.until.as_deref(), p.rev.as_deref())?;
     let moved = !matches!(end, WindowEnd::Head);
@@ -561,6 +638,8 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
                 started,
                 notes,
             },
+            sort,
+            p.mailmap.as_ref(),
             end,
         ),
         Granularity::Symbol => super::hotspots_symbol::run_symbol_hotspots(
@@ -579,7 +658,13 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
     }
 }
 
-fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> Result<HotspotsResponse, EngineError> {
+fn run_file_hotspots(
+    ws: &Workspace,
+    shared: Shared<'_>,
+    sort: Sort,
+    mailmap: Option<&RelPath>,
+    end: WindowEnd<'_>,
+) -> Result<HotspotsResponse, EngineError> {
     let Shared {
         since,
         span,
@@ -589,7 +674,8 @@ fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> 
         started,
         mut notes,
     } = shared;
-    let window = window_ending(ws, span, false, false, end)?;
+    let mailmap = mailmap.map(|rel| Mailmap::load(ws, rel, "git_hotspots")).transpose()?;
+    let window = window_ending(ws, span, false, false, true, end)?;
     // Built before the store read below: building takes that lock itself.
     let graph = match import_graph(ws) {
         Ok(graph) => Some(graph),
@@ -638,10 +724,19 @@ fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> 
                         .ok()
                         .map(|file| (file, entry, l1))
                 });
+                let folded;
+                let authors = match &mailmap {
+                    Some(mailmap) => {
+                        folded = mailmap.fold(authors);
+                        &folded
+                    }
+                    None => authors,
+                };
                 Some(Candidate {
                     path: path.clone(),
                     signals: Signals {
                         commits: *commits,
+                        lines_changed: window.lines_changed.get(path).copied().unwrap_or(0),
                         authors: authors.len() as u32,
                         ownership: ownership(authors),
                         lines: entry.lines,
@@ -681,7 +776,7 @@ fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> 
         .collect();
 
     let files_considered = files.len() as u32;
-    let (thresholds, mut rows) = rank(files, SLICE_PERCENT);
+    let (thresholds, mut rows) = rank(files, SLICE_PERCENT, sort);
     let total = rows.len() as u32;
     if !every_row {
         rows.truncate(limit);
@@ -701,6 +796,7 @@ fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> 
         truncated: window.truncated_reason.is_some(),
         truncated_reason: window.truncated_reason,
         notes,
+        partial: window.partial,
         elapsed_us: elapsed_us(started),
     })
 }
