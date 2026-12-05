@@ -1,0 +1,518 @@
+;; ================================================================================================
+;; Name-binding rules for Go, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-go rev 2346a3ab1bb3857b48b29d779a1ef9799a248cd7); every node type and field
+;; name below was checked against that grammar's node-types.json.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new.
+;;
+;; Model. Three scoped variables carry the structure:
+;;
+;;   .scope    the lexical scope a declaration enters and a reference starts from. The file (which
+;;             is the package scope as far as this file can see), each function, method, function
+;;             literal, block, `if`, `for`, `switch`, case clause and type declaration has one,
+;;             linked to the scope around it.
+;;   .members  the members of a type: its fields, its interface methods and what it promotes. A type
+;;             definition reaches them through a `.` step, so `T.field` and `v.field` resolve.
+;;   .methods  the methods declared in the file. A method has no lexical name; it is reached from
+;;             its receiver type: every type pushes `recv:<Type>` and the method pops it.
+;;
+;; A variable, parameter, field or receiver whose declared type is a named type of this file leads
+;; on to that type after its own name, so `v.field` and `v.Method` resolve through `v`. An embedded
+;; field and an embedded interface add a `.`-then-name step to the members of the type that lists
+;; them, so the embedded type's members are promoted. A type alias promotes the aliased type the
+;; same way.
+;;
+;; An import binds its package name in the file scope: the alias, or the last element of the path
+;; (without a `/vN` major-version suffix, up to the first `.` or `-`). A dot import and a blank
+;; import bind nothing. Names of another package and of another file of the same package are not in
+;; this graph; the file import graph links those files.
+;;
+;; Binding is flow-insensitive and does not shadow: a name declared in two nested scopes resolves to
+;; both. Values are not typed beyond what the declaration says, so `x := f()` and `a[i].b` stay
+;; unresolved, and `_` binds like any other name.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .members
+inherit .methods
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and members
+
+(source_file) @file {
+  node @file.scope
+  node @file.methods
+}
+
+[
+  (function_declaration)
+  (method_declaration)
+  (func_literal)
+  (block)
+  (if_statement)
+  (for_statement)
+  (expression_switch_statement)
+  (type_switch_statement)
+  (expression_case)
+  (default_case)
+  (type_case)
+  (communication_case)
+  (type_spec)
+  (type_alias)
+] @holder {
+  node @holder.scope
+}
+
+; Each inner scope sees the scope it is written in.
+(_
+  [
+    (function_declaration)
+    (method_declaration)
+    (func_literal)
+    (block)
+    (if_statement)
+    (for_statement)
+    (expression_switch_statement)
+    (type_switch_statement)
+    (expression_case)
+    (default_case)
+    (type_case)
+    (communication_case)
+    (type_spec)
+    (type_alias)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+[
+  (struct_type)
+  (interface_type)
+  (type_spec)
+  (type_alias)
+] @owner {
+  node @owner.members
+}
+
+; A type declared with a struct or interface body has that body's members.
+(type_spec type: [(struct_type) (interface_type)] @body) @spec {
+  edge @spec.members -> @body.members
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Type definitions and methods
+
+; A type is a definition of its name in the scope around its declaration. Behind it a `.` step
+; leads to its members.
+(type_declaration
+  [
+    (type_spec name: (type_identifier) @name) @spec
+    (type_alias name: (type_identifier) @name) @spec
+  ]) @declaration {
+  node @name.def
+  node @name.dot
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @declaration.scope -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @spec.members
+}
+
+; The members of a type continue into the methods declared with it as receiver.
+[
+  (type_spec name: (type_identifier) @name) @spec
+  (type_alias name: (type_identifier) @name) @spec
+] {
+  node @name.hub
+  attr (@name.hub) push_symbol = (format "recv:{}" (source-text @name))
+  edge @spec.members -> @name.hub
+  edge @name.hub -> @spec.methods
+}
+
+; `func (r T) M()`, `func (r *T) M()`, `func (r T[P]) M()`, `func (r *T[P]) M()`: M is reached from
+; the members of T.
+[
+  (method_declaration
+    receiver: (parameter_list (parameter_declaration type: (type_identifier) @receiver))
+    name: (field_identifier) @name) @method
+  (method_declaration
+    receiver: (parameter_list (parameter_declaration type: (pointer_type (type_identifier) @receiver)))
+    name: (field_identifier) @name) @method
+  (method_declaration
+    receiver: (parameter_list (parameter_declaration type: (generic_type type: (type_identifier) @receiver)))
+    name: (field_identifier) @name) @method
+  (method_declaration
+    receiver: (parameter_list
+      (parameter_declaration type: (pointer_type (generic_type type: (type_identifier) @receiver))))
+    name: (field_identifier) @name) @method
+] {
+  node @method.entry
+  node @name.def
+  attr (@method.entry) pop_symbol = (format "recv:{}" (source-text @receiver))
+  attr (@name.def) node_definition = @name
+  edge @method.methods -> @method.entry
+  edge @method.entry -> @name.def
+}
+
+; The type parameters a generic receiver names are local to the method.
+[
+  (method_declaration
+    receiver: (parameter_list
+      (parameter_declaration
+        type: (generic_type type_arguments: (type_arguments (type_elem (type_identifier) @name)))))) @method
+  (method_declaration
+    receiver: (parameter_list
+      (parameter_declaration
+        type: (pointer_type
+          (generic_type type_arguments: (type_arguments (type_elem (type_identifier) @name))))))) @method
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @method.scope -> @name.def
+}
+
+; `type A = B` promotes the members of B.
+(type_alias type: (type_identifier) @target) @spec {
+  node @target.promoted
+  attr (@target.promoted) push_symbol = "."
+  edge @spec.members -> @target.promoted
+  edge @target.promoted -> @target.ref
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Members
+
+; Named fields. A field of a named type leads on to that type.
+(field_declaration name: (field_identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.members -> @name.def
+}
+
+(field_declaration
+  name: (field_identifier) @name
+  type: [
+    (type_identifier) @type
+    (pointer_type (type_identifier) @type)
+    (generic_type type: (type_identifier) @type)
+    (pointer_type (generic_type type: (type_identifier) @type))
+  ]) {
+  edge @name.def -> @type.ref
+}
+
+; Embedded fields: the field is named after its type, and the members of the type are promoted.
+(field_declaration
+  !name
+  type: [
+    (type_identifier) @type
+    (pointer_type (type_identifier) @type)
+    (generic_type type: (type_identifier) @type)
+    (pointer_type (generic_type type: (type_identifier) @type))
+  ]) {
+  node @type.def
+  node @type.promoted
+  attr (@type.def) node_definition = @type
+  attr (@type.promoted) push_symbol = "."
+  edge @type.members -> @type.def
+  edge @type.def -> @type.ref
+  edge @type.members -> @type.promoted
+  edge @type.promoted -> @type.ref
+}
+
+(field_declaration !name type: (qualified_type name: (type_identifier) @type)) {
+  node @type.def
+  attr (@type.def) node_definition = @type
+  edge @type.members -> @type.def
+}
+
+; Interface methods, and embedded interfaces whose methods are promoted.
+(method_elem name: (field_identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.members -> @name.def
+}
+
+(interface_type (type_elem . (type_identifier) @type .)) {
+  node @type.promoted
+  attr (@type.promoted) push_symbol = "."
+  edge @type.members -> @type.promoted
+  edge @type.promoted -> @type.ref
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Imports
+
+; `import alias "path"`. A dot import and a blank import bind nothing.
+(import_spec name: (package_identifier) @alias) @spec {
+  node @alias.def
+  attr (@alias.def) node_definition = @alias
+  edge @spec.scope -> @alias.def
+}
+
+; `import "path"` binds the last element of the path, without a `/vN` major-version suffix.
+(import_spec !name path: (_) @path) @spec {
+  let trimmed = (replace (source-text @path) "/v[0-9]+[\"`]$" "\"")
+  scan trimmed {
+    "[^/]*/" {
+    }
+    "[^\\w/]*(\\w+)[^/]*" {
+      node bound
+      attr (bound) type = "pop_symbol", symbol = $1, is_definition, source_node = @path
+      edge @spec.scope -> bound
+    }
+  }
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Package-level and local definitions
+
+(source_file (function_declaration name: (identifier) @name)) @file {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @file.scope -> @name.def
+}
+
+; Parameters, receivers and named results of a function, method or function literal.
+(_ (parameter_list (parameter_declaration name: (identifier) @name))) @owner {
+  if (or (eq (node-type @owner) "function_declaration")
+         (eq (node-type @owner) "method_declaration")
+         (eq (node-type @owner) "func_literal")) {
+    node @name.def
+    attr (@name.def) node_definition = @name
+    edge @owner.scope -> @name.def
+  }
+}
+
+(_ (parameter_list (variadic_parameter_declaration name: (identifier) @name))) @owner {
+  if (or (eq (node-type @owner) "function_declaration")
+         (eq (node-type @owner) "method_declaration")
+         (eq (node-type @owner) "func_literal")) {
+    node @name.def
+    attr (@name.def) node_definition = @name
+    edge @owner.scope -> @name.def
+  }
+}
+
+(_
+  (parameter_list
+    (parameter_declaration
+      name: (identifier) @name
+      type: [
+        (type_identifier) @type
+        (pointer_type (type_identifier) @type)
+        (generic_type type: (type_identifier) @type)
+        (pointer_type (generic_type type: (type_identifier) @type))
+      ]))) @owner {
+  if (or (eq (node-type @owner) "function_declaration")
+         (eq (node-type @owner) "method_declaration")
+         (eq (node-type @owner) "func_literal")) {
+    edge @name.def -> @type.ref
+  }
+}
+
+; `x := ...`, `for k, v := range ...`, `switch v := x.(type)`, `case v := <-ch`, `var x ...` and
+; `const x ...`: the name enters the scope it is written in.
+[
+  (short_var_declaration left: (expression_list (identifier) @name))
+  (range_clause left: (expression_list (identifier) @name))
+  (type_switch_statement alias: (expression_list (identifier) @name))
+  (receive_statement left: (expression_list (identifier) @name))
+  (var_spec name: (identifier) @name)
+  (const_spec name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; `var x T` leads on to T.
+(var_spec
+  name: (identifier) @name
+  type: [
+    (type_identifier) @type
+    (pointer_type (type_identifier) @type)
+    (generic_type type: (type_identifier) @type)
+    (pointer_type (generic_type type: (type_identifier) @type))
+  ]) {
+  edge @name.def -> @type.ref
+}
+
+; `x := T{...}` and `x := &T{...}` lead on to T.
+[
+  (short_var_declaration
+    left: (expression_list . (identifier) @name .)
+    right: (expression_list
+      .
+      (composite_literal type: [(type_identifier) @type (generic_type type: (type_identifier) @type)])
+      .))
+  (short_var_declaration
+    left: (expression_list . (identifier) @name .)
+    right: (expression_list
+      .
+      (unary_expression
+        operand: (composite_literal type: [(type_identifier) @type (generic_type type: (type_identifier) @type)]))
+      .))
+] {
+  edge @name.def -> @type.ref
+}
+
+; Type parameters of a function or a type, bound by their constraint.
+(type_parameter_declaration name: (identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+(type_parameter_declaration name: (identifier) @name type: (type_constraint (type_identifier) @type)) {
+  edge @name.def -> @type.ref
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; A type name in a type position, looked up from where it stands.
+[
+  (parameter_declaration type: (type_identifier) @name)
+  (variadic_parameter_declaration type: (type_identifier) @name)
+  (field_declaration type: (type_identifier) @name)
+  (var_spec type: (type_identifier) @name)
+  (const_spec type: (type_identifier) @name)
+  (type_spec type: (type_identifier) @name)
+  (type_alias type: (type_identifier) @name)
+  (function_declaration result: (type_identifier) @name)
+  (method_declaration result: (type_identifier) @name)
+  (func_literal result: (type_identifier) @name)
+  (function_type result: (type_identifier) @name)
+  (method_elem result: (type_identifier) @name)
+  (array_type element: (type_identifier) @name)
+  (slice_type element: (type_identifier) @name)
+  (implicit_length_array_type element: (type_identifier) @name)
+  (map_type key: (type_identifier) @name)
+  (map_type value: (type_identifier) @name)
+  (channel_type value: (type_identifier) @name)
+  (pointer_type (type_identifier) @name)
+  (generic_type type: (type_identifier) @name)
+  (type_elem (type_identifier) @name)
+  (type_constraint (type_identifier) @name)
+  (composite_literal type: (type_identifier) @name)
+  (type_assertion_expression type: (type_identifier) @name)
+  (type_conversion_expression type: (type_identifier) @name)
+  (type_instantiation_expression type: (type_identifier) @name)
+  (type_case type: (type_identifier) @name)
+  (negated_type (type_identifier) @name)
+  (parenthesized_type (type_identifier) @name)
+  (argument_list (type_identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; The package name in `pkg.Type` is a use of the import that binds it.
+(qualified_type package: (package_identifier) @name) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A name used as a value, looked up from where it stands. The names a statement declares are
+; definitions, not references, so `x := y` references `y` only.
+[
+  (call_expression function: (identifier) @name)
+  (argument_list (identifier) @name)
+  (variadic_argument (identifier) @name)
+  (assignment_statement (expression_list (identifier) @name))
+  (short_var_declaration right: (expression_list (identifier) @name))
+  (return_statement (expression_list (identifier) @name))
+  (var_spec value: (expression_list (identifier) @name))
+  (const_spec value: (expression_list (identifier) @name))
+  (expression_case value: (expression_list (identifier) @name))
+  (receive_statement right: (identifier) @name)
+  (range_clause right: (identifier) @name)
+  (binary_expression left: (identifier) @name)
+  (binary_expression right: (identifier) @name)
+  (unary_expression operand: (identifier) @name)
+  (parenthesized_expression (identifier) @name)
+  (selector_expression operand: (identifier) @name)
+  (index_expression operand: (identifier) @name)
+  (index_expression index: (identifier) @name)
+  (slice_expression operand: (identifier) @name)
+  (slice_expression start: (identifier) @name)
+  (slice_expression end: (identifier) @name)
+  (slice_expression capacity: (identifier) @name)
+  (type_assertion_expression operand: (identifier) @name)
+  (type_conversion_expression operand: (identifier) @name)
+  (expression_statement (identifier) @name)
+  (inc_statement (identifier) @name)
+  (dec_statement (identifier) @name)
+  (send_statement channel: (identifier) @name)
+  (send_statement value: (identifier) @name)
+  (go_statement (identifier) @name)
+  (defer_statement (identifier) @name)
+  (if_statement condition: (identifier) @name)
+  (for_statement (identifier) @name)
+  (for_clause condition: (identifier) @name)
+  (expression_switch_statement value: (identifier) @name)
+  (type_switch_statement value: (identifier) @name)
+  (keyed_element value: (literal_element (identifier) @name))
+  (literal_value (literal_element (identifier) @name))
+  (composite_literal
+    type: [(map_type) (slice_type) (array_type) (implicit_length_array_type)]
+    body: (literal_value (keyed_element key: (literal_element (identifier) @name))))
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member access references
+
+; `x.Member`: Member is looked up in the members of what x leads to. `x` is a variable, a package
+; alias or a type of this file, or itself a selector. The chain stops at an operand that is
+; neither, such as a call.
+(selector_expression field: (field_identifier) @member) @selector {
+  node @selector.ref
+  node @selector.dot
+  attr (@selector.ref) node_reference = @member
+  attr (@selector.dot) push_symbol = "."
+  edge @selector.ref -> @selector.dot
+}
+
+(selector_expression operand: [(identifier) (selector_expression)] @operand) @selector {
+  edge @selector.dot -> @operand.ref
+}
+
+; `T{Field: value}`: the key is looked up in the members of T.
+(composite_literal
+  type: [(type_identifier) @type (generic_type type: (type_identifier) @type)]
+  body: (literal_value (keyed_element key: (literal_element (identifier) @key)))) {
+  node @key.field_ref
+  node @key.field_dot
+  attr (@key.field_ref) node_reference = @key
+  attr (@key.field_dot) push_symbol = "."
+  edge @key.field_ref -> @key.field_dot
+  edge @key.field_dot -> @type.ref
+}

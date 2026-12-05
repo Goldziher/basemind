@@ -288,3 +288,8 @@ fn bash_fixtures_resolve_as_asserted() {
 fn csharp_fixtures_resolve_as_asserted() {
     run_language("csharp", 11);
 }
+
+#[test]
+fn go_fixtures_resolve_as_asserted() {
+    run_language("go", 6);
+}
