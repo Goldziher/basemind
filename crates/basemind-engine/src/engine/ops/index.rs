@@ -598,6 +598,7 @@ mod tests {
             content_key: None,
             lines,
             git_oid: None,
+            chunk_stamp: None,
         }
     }
 

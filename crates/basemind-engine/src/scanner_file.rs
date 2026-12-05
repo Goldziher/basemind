@@ -25,6 +25,7 @@ use crate::hashing;
 use crate::index::IndexDb;
 use crate::path::RelPath;
 use crate::scanner::{EmbedMode, FileResult, FileStatus, ScanCancel, ScanError, ScanSource};
+use crate::scanner_embed_state::embed_state;
 use crate::scanner_filter::Filters;
 use crate::scanner_index_batch::WorkerIndexBatch;
 use crate::scanner_read;
@@ -250,67 +251,20 @@ fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters
     }
 }
 
-/// True when the on-disk chunk sidecar already satisfies THIS scan's requirements, so an otherwise
-/// unchanged file may be short-circuited as `Unchanged`.
-///
-/// This is distinct from [`extraction_sidecars_present`] (blob *presence*, which governs l1/l2/chunk
-/// reuse). The sidecar must have been chunked under the current `[code_search]` settings (its
-/// `config_digest`; a legacy digest-less sidecar is re-checked once so it can be stamped) and from an
-/// outline of the current extract epoch (a refresh scan run with code-search off rewrites the outline
-/// but leaves the sidecar cut from the old one). Then, a
-/// `Deferred` pass never embeds, so any such sidecar satisfies it; an `Inline` pass over an
-/// embed-eligible file requires embeddings for the current preset to already exist, else the file
-/// must be re-processed to fill them, and a changed embed policy re-processes it so its vector rows
-/// are rebuilt. The daemon writes chunk-only sidecars in `Deferred`, which a later `Inline` pass
-/// upgrades in place — without this gate the Inline pass would short-circuit past `chunk_and_embed`
-/// and never embed.
+/// The stamp of the chunk sidecar this pass just wrote or reused for `hash_hex`, read back from its
+/// header; `None` when chunking is off or no sidecar exists.
 #[cfg(feature = "code-search")]
-fn embed_state_satisfied(
-    store: &Store,
-    config: &Config,
-    filters: &Filters,
-    rel: &str,
-    hash_hex: &str,
-    mode: EmbedMode,
-) -> bool {
+fn written_stamp(store: &Store, config: &Config, hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
     if !crate::scanner_code::should_chunk(config) {
-        return true;
+        return None;
     }
-    let Ok(Some(peek)) = store.peek_chunk_state(hash_hex) else {
-        return false;
-    };
-    if peek.config_digest != filters.code_digest || peek.extract_epoch < extract::EXTRACT_EPOCH {
-        return false;
-    }
-    // A changed embed policy may have purged this file's keyword postings along with its vectors
-    // (`[code_search] enabled = false`), and the cached sidecar alone would leave them gone when the
-    // tier is switched back on. Send every file back through the cached-chunk path to re-stage them,
-    // whatever its own embed eligibility.
-    if filters.reflush_embeds {
-        return false;
-    }
-    let cfg = &config.code_search;
-    if !matches!(mode, EmbedMode::Inline) || !cfg.embed || !filters.code_embed_allowed(rel) {
-        return true;
-    }
-    peek.chunks.is_empty()
-        || (peek.embedding_dim > 0
-            && peek.embedding_model == filters.model_key
-            && peek.embeddings.len() == peek.chunks.len())
+    let peek = store.peek_chunk_state(hash_hex).ok().flatten()?;
+    Some(crate::chunk_stamp::ChunkStamp::from_peek(&peek))
 }
 
-/// Without `code-search` there is no embedding tier, so every scan's embed requirement is trivially
-/// satisfied.
 #[cfg(not(feature = "code-search"))]
-fn embed_state_satisfied(
-    _store: &Store,
-    _config: &Config,
-    _filters: &Filters,
-    _rel: &str,
-    _hash_hex: &str,
-    _mode: EmbedMode,
-) -> bool {
-    true
+fn written_stamp(_store: &Store, _config: &Config, _hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
+    None
 }
 
 /// Process a single relative path. Returns a `FileResult`; if the file is being
@@ -385,16 +339,31 @@ fn process_file(
         if meta.len() == existing.size_bytes
             && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
             && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
-            && embed_state_satisfied(store, config, filters, rel, &existing.hash_hex, embed)
+            && let Some(learned) = embed_state(
+                store,
+                config,
+                filters,
+                rel,
+                &existing.hash_hex,
+                embed,
+                existing.chunk_stamp.as_ref(),
+            )
+            .learned_if_satisfied()
         {
             // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
             // here rather than leaving the file a permanent grep candidate.
             index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
             let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
-            if stamp_moved {
-                // Record the new stamp so the next pass, and grep's live-file guard, trust it.
+            if stamp_moved || learned.is_some() {
+                // Record the new stamp so the next pass, and grep's live-file guard, trust it, and
+                // the sidecar's state so the next pass does not open it.
                 result.upsert = Some(FileEntry {
-                    mtime: settled_mtime(mtime, now_nanos()),
+                    mtime: if stamp_moved {
+                        settled_mtime(mtime, now_nanos())
+                    } else {
+                        existing.mtime
+                    },
+                    chunk_stamp: learned.or(existing.chunk_stamp),
                     ..existing.clone()
                 });
             }
@@ -461,7 +430,16 @@ fn process_file(
         && existing.extract_epoch >= extract::EXTRACT_EPOCH
         && existing.content_key.is_some()
         && sidecars_present
-        && embed_state_satisfied(store, config, filters, rel, hash_hex_str, embed)
+        && let Some(learned) = embed_state(
+            store,
+            config,
+            filters,
+            rel,
+            hash_hex_str,
+            embed,
+            existing.chunk_stamp.as_ref(),
+        )
+        .learned_if_satisfied()
     {
         // Content is unchanged but the stamp moved (touch, checkout): refresh the entry's stamp, which
         // grep holds the live file to, and make sure the content's bloom row exists.
@@ -469,11 +447,15 @@ fn process_file(
         if matches!(source, ScanSource::WorkingTree) {
             index_batch.restamp_grep_bloom(hash_hex_str, &bytes);
             let git_oid = crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel);
-            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime) || existing.git_oid != git_oid {
+            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime)
+                || existing.git_oid != git_oid
+                || learned.is_some()
+            {
                 result.upsert = Some(FileEntry {
                     size_bytes,
                     mtime,
                     git_oid,
+                    chunk_stamp: learned.or(existing.chunk_stamp),
                     ..existing.clone()
                 });
             }
@@ -614,6 +596,7 @@ fn process_file(
         content_key: Some(content),
         lines: crate::scanner_lines::count_lines(&bytes),
         git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
+        chunk_stamp: written_stamp(store, config, hash_hex_str),
     };
     FileResult {
         path: rel.to_string(),

@@ -61,6 +61,7 @@ fn owe_code(store: &mut Store, rel: &str, blob: Option<&CodeChunkBlob>) {
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
     store.pending_vectors.owe_code(rel);

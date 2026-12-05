@@ -32,6 +32,7 @@ fn entry() -> FileEntry {
         content_key: None,
         lines: 1,
         git_oid: None,
+        chunk_stamp: None,
     }
 }
 

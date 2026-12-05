@@ -115,6 +115,10 @@ server runs at once, how many run now and how many wait; a call that waits too l
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
 
+## Warm scans
+
+A scan of an unchanged tree reads no code-chunk sidecar: each file's record carries a short stamp of what the sidecar held (its chunking settings, extract epoch and embedding model, and whether its vectors cover its chunks). The first warm scan of an index that predates the stamp reads each sidecar once to record it. A scan run after an unclean shutdown ignores the stamps and reads every sidecar header, so a torn one is found and rebuilt.
+
 ## A fresh checkout of an indexed revision
 
 A fresh clone gives every file a new modification time, which would make a scan read and hash the
