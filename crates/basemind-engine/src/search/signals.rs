@@ -8,8 +8,9 @@
 //!
 //! The stage is off by default (`[code_search.signal_rerank] enabled`); whether a signal is
 //! admitted is decided by `admin eval`, not here. The call-graph signal (in-degree over resolved
-//! edges, [`super::graph_signals`]) is a pure function of caller counts the stage does not read from
-//! the index yet, so it contributes zero until a caller supplies them.
+//! edges, [`super::graph_signals`]) is a pure function of caller counts; the engine counts the call
+//! sites of the leading definition hits with `code_refs` and passes them in, and a hit whose callers
+//! are not counted contributes zero.
 
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +83,7 @@ pub struct SignalContribution {
     pub vendored: f32,
     pub depth: f32,
     /// Rank positions the in-degree over resolved call edges moved the hit up
-    /// ([`super::graph_signals`]); zero until the caller counts are supplied.
+    /// ([`super::graph_signals`]); zero for a hit whose callers were not counted.
     #[serde(default)]
     pub in_degree: f32,
 }

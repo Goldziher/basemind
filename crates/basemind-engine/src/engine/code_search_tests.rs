@@ -577,14 +577,41 @@ fn signal_rerank_demotes_tests_keeps_every_hit_and_reports_only_on_debug() {
     let ids = |hits: &[CodeSearchHit]| hits.iter().map(|hit| hit.chunk_id.clone()).collect::<Vec<_>>();
     let roles = crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan);
 
-    let quiet = signal_rerank(hits(), false, &roles);
+    let quiet = signal_rerank(hits(), false, &roles, &[]);
     assert_eq!(ids(&quiet), ["s", "t"]);
     assert!(quiet.iter().all(|hit| hit.signals.is_none()));
 
-    let debug = signal_rerank(hits(), true, &roles);
+    let debug = signal_rerank(hits(), true, &roles, &[]);
     assert_eq!(ids(&debug), ["s", "t"]);
     assert_eq!(
         debug[1].signals.map(|signals| signals.test),
         Some(-signals::TEST_PENALTY)
     );
+}
+
+#[test]
+fn the_graph_signal_lifts_a_called_definition_and_reaches_the_debug_contribution() {
+    use crate::search::graph_signals::CallerCounts;
+
+    let hits = || {
+        vec![
+            located("leaf", "src/a.rs", "leaf", (1, 5), (0, 50)),
+            located("hub", "src/b.rs", "hub", (1, 5), (0, 50)),
+        ]
+    };
+    let ids = |hits: &[CodeSearchHit]| hits.iter().map(|hit| hit.chunk_id.clone()).collect::<Vec<_>>();
+    let roles = crate::config::PathRoles::from_scan(&crate::config::ConfigV1::with_defaults().scan);
+    let called = [
+        CallerCounts::default(),
+        CallerCounts {
+            proven: 10,
+            ..CallerCounts::default()
+        },
+    ];
+
+    assert_eq!(ids(&signal_rerank(hits(), false, &roles, &[])), ["leaf", "hub"]);
+    let lifted = signal_rerank(hits(), true, &roles, &called);
+    assert_eq!(ids(&lifted), ["hub", "leaf"]);
+    assert!(lifted[0].signals.is_some_and(|signals| signals.in_degree > 0.0));
+    assert_eq!(lifted[1].signals.map(|signals| signals.in_degree), Some(0.0));
 }

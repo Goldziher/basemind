@@ -163,6 +163,14 @@ async fn connect(repo_root: &Path) -> ServiceHandle {
     ().serve(transport).await.expect("rmcp handshake with basemind serve")
 }
 
+/// Like [`connect`], but a CLI session, which answers the [`CLI_TOOLS`].
+async fn connect_cli(repo_root: &Path) -> ServiceHandle {
+    let transport = basemind::mcp::serve_in_memory_cli(repo_root, "working")
+        .await
+        .expect("in-memory cli serve");
+    ().serve(transport).await.expect("rmcp handshake with basemind serve")
+}
+
 /// Every tool the harness may call: the verb tools plus the agent tools.
 ///
 /// A fixed list rather than the server's advertised one, because the agent tools are cfg-gated:
@@ -189,6 +197,10 @@ const KNOWN_TOOLS: [&str; 17] = [
     "agent_inbox",
 ];
 
+/// The CLI-only analyses the verb pass drives through a CLI session ([`connect_cli`]): they are off
+/// `tools/list`, so a plain session answers them as unknown tools.
+const CLI_TOOLS: [&str; 4] = ["code_safe_delete", "code_rename_plan", "code_signature_check", "code_context"];
+
 /// Tools whose retrieval stack is feature-gated. Gated off, they answer with an `isError` result
 /// naming the Cargo feature, which the harness records as skipped rather than failed.
 const FEATURE_GATED_TOOLS: [&str; 4] = ["code_search", "docs_search", "memory_save", "memory_search"];
@@ -206,7 +218,7 @@ const PAGING_ARGS: [&str; 3] = ["limit", "cursor", "max_tokens"];
 /// that silent misattribution into an immediate, obvious failure. ~keep
 fn call_params(name: &'static str, args: &Value) -> CallToolRequestParams {
     assert!(
-        KNOWN_TOOLS.contains(&name),
+        KNOWN_TOOLS.contains(&name) || CLI_TOOLS.contains(&name),
         "harden calls `{name}`, which is not a basemind tool — a call site was missed when the \
          surface changed; an unknown tool would silently read back as a zero canary"
     );

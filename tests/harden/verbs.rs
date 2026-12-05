@@ -223,7 +223,8 @@ fn judge(case: &Case, first: &Answer) -> (Status, Judgement) {
     (status, judgement)
 }
 
-async fn run_case(svc: &ServiceHandle, case: &Case) -> VerbRecord {
+async fn run_case(plain: &ServiceHandle, cli: &ServiceHandle, case: &Case) -> VerbRecord {
+    let svc = if super::CLI_TOOLS.contains(&case.tool) { cli } else { plain };
     let first = invoke(svc, case.tool, &case.args).await;
     let (status, judgement) = judge(case, &first);
     let mut micros: Vec<u128> = Vec::new();
@@ -330,13 +331,15 @@ async fn harden_verbs() {
         .await
         .expect("scan join");
     let svc = super::connect(&repo).await;
+    let cli = super::connect_cli(&repo).await;
 
     let table = cases::table(&repo);
     let mut records: Vec<VerbRecord> = Vec::with_capacity(table.len());
     for case in &table {
-        records.push(run_case(&svc, case).await);
+        records.push(run_case(&svc, &cli, case).await);
     }
     let _ = svc.cancel().await;
+    let _ = cli.cancel().await;
 
     let fallbacks = flag_name_only_fallbacks(&mut records);
     print_table(&records);

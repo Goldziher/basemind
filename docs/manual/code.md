@@ -81,8 +81,11 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `signals` object to each hit with what each signal contributed. The in-degree signal over resolved
   call edges (`search::graph_signals`: a site counts 1 when `same_file` or `imported`, 0.5 when
   `name_unique` or `path_match`, 0.1 when `name_only`; the bonus is the logarithm of the weighted
-  count, at most 3) exists as a tested function and contributes zero until caller counts are fed
-  to the stage.
+  count, at most 3) is fed from the call graph: the stage counts, with one pinned `code_refs`
+  callers query each, the call sites of the first 20 hits that are definitions (at most 100 sites
+  each) and adds the bonus. A later hit, or one whose callers cannot be read, contributes zero,
+  and `debug = true` shows the `in_degree` contribution beside the others. Whether the signal
+  stays is decided by `admin eval` on the pinned corpus.
 - A `code_search` query of eight or more terms with no function word reads as a bag of keywords:
   the answer carries `query_advice` suggesting one search per concept.
 - `code_refs` matches the whole identifier: `bar` finds `Foo::bar()` and `bar()`, not `bar_baz()`.
