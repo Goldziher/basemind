@@ -155,10 +155,10 @@ src/
 │   │                         (feature code-intel-python)
 │   ├── xfile.rs            — cross-file stitch (importer binding → export site)
 │   ├── js.rs               — JS/TS via oxc (feature code-intel-js)
-│   ├── stackgraph.rs       — Python/Java via vendored .tsg stack-graphs (one parse per file)
+│   ├── stackgraph.rs       — Python/Java/Bash/C# via .tsg stack-graphs (one parse per file)
 │   ├── stackgraph_scratch.rs — per-thread reusable graph/partial-path/database state
 │   │                         (feature code-intel-stack)
-│   └── tsg/{python,java}.tsg — vendored stack-graph name-binding rulesets
+│   └── tsg/{python,java,bash,csharp}.tsg — stack-graph name-binding rulesets
 ├── git_history/            — precomputed git-history index (`git-history.fjall/` in the workspace cache,
 │   │                         see "Git-history index" below)
 │   ├── mod.rs              — GitHistoryIndex; CommitMeta; partitions

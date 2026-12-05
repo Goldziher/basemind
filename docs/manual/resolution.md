@@ -40,6 +40,17 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding.
+- **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
+  `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
+  same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
+  assignments. `source` and `.` stay import rows of the shell extractor; the rules add no import
+  edge, and no resolution crosses a sourced file.
+- **C#.** Stack-graphs rules bind within one file: namespaces, `using` directives and aliases,
+  classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
+  and base types. A member access binds through a type name, a namespace name or `this`
+  (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
+  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
+  and an inner declaration does not shadow an outer one of the same name.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,

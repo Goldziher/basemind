@@ -39,7 +39,8 @@ pub use crate::extract::SCHEMA_VER;
 /// - 5: a Python module-level assignment (`NAME = ...`) is recorded as an export.
 /// - 6: the blob records the [`ResolveEngine`] that produced it and, when a precise engine gave
 ///   up on the file, the [`DegradedReason`].
-pub const RESOLVE_EPOCH: u16 = 6;
+/// - 7: Bash and C# files resolve through stack-graph rules instead of tree-sitter `locals`.
+pub const RESOLVE_EPOCH: u16 = 7;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
