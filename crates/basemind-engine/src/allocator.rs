@@ -69,6 +69,26 @@ pub fn release_unused_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) }
 }
 
+/// Bytes mimalloc has committed from the OS, freed or not: what the allocator retains beyond live
+/// allocations is this minus the process's live heap.
+pub fn committed_bytes() -> usize {
+    let mut commit = 0usize;
+    // SAFETY: every out-pointer is either null (ignored) or `&mut commit`, a live `usize`.
+    unsafe {
+        libmimalloc_sys::mi_process_info(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut commit,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+    }
+    commit
+}
+
 /// Whether `ptr` points into mimalloc's heap: how a test proves which allocator a binary installed.
 pub fn owned_by_mimalloc(ptr: *const u8) -> bool {
     // SAFETY: only compares the address against mimalloc's segment map; never dereferences it.
@@ -98,25 +118,6 @@ mod tests {
                 a.dealloc(z, layout);
             }
         }
-    }
-
-    /// Committed bytes mimalloc holds, freed or not.
-    fn committed_bytes() -> usize {
-        let mut commit = 0usize;
-        // SAFETY: every out-pointer is either null (ignored) or `&mut commit`, a live `usize`.
-        unsafe {
-            libmimalloc_sys::mi_process_info(
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &raw mut commit,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-        }
-        commit
     }
 
     /// `release_unused_memory` is safe to call with freed blocks outstanding and never grows the

@@ -168,10 +168,17 @@ pub(crate) fn release_worker_scratch() {
     scratch::discard_kept_on_all_workers();
 }
 
-/// Set the admission budget from the resolved footprint ceiling in MiB (`0` keeps the default).
-/// The resolve pass calls this once before it fans out.
+/// Set the admission budget, and the measured footprint above which builds wait, from the resolved
+/// footprint ceiling in MiB (`0` keeps the default budget and no footprint gate). The resolve pass
+/// calls this once before it fans out.
 pub fn configure_admission_budget(footprint_limit_mb: u64) {
     admission::ADMISSION.set_budget(admission::budget_for_footprint_mb(footprint_limit_mb));
+    admission::ADMISSION.set_footprint_ceiling(admission::admit_ceiling_for_footprint_mb(footprint_limit_mb));
+}
+
+/// Bytes of admission weight held by stack-graph builds in flight.
+pub fn admission_in_use_bytes() -> u64 {
+    u64::try_from(admission::ADMISSION.in_use()).unwrap_or(u64::MAX)
 }
 
 /// Resolve a single file's intra-file references via its stack graph. Returns `None` on any

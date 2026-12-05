@@ -163,3 +163,77 @@ fn a_budget_below_the_floor_admits_one_build_at_a_time_without_deadlock() {
     drop(first);
     assert!(admission.try_acquire(weight_for(1)).is_some());
 }
+
+const MB: u64 = 1 << 20;
+
+/// The reading the one test that moves it drives; the others use fixed readers, so parallel tests
+/// never share a value.
+static FALLING_FOOTPRINT: AtomicU64 = AtomicU64::new(0);
+
+fn falling_footprint() -> Option<u64> {
+    Some(FALLING_FOOTPRINT.load(Relaxed))
+}
+
+fn huge_footprint() -> Option<u64> {
+    Some(100 * MB)
+}
+
+fn gated(budget: usize, ceiling: u64, reader: fn() -> Option<u64>) -> Admission {
+    let admission = Admission::with_footprint_reader(budget, reader);
+    admission.set_footprint_ceiling(ceiling);
+    admission
+}
+
+#[test]
+fn ceiling_derives_two_thirds_of_the_footprint_and_zero_means_no_gate() {
+    assert_eq!(admit_ceiling_for_footprint_mb(0), 0);
+    assert_eq!(admit_ceiling_for_footprint_mb(12 * 1024), 8 * 1024 * MB);
+    assert_eq!(admit_ceiling_for_footprint_mb(u64::MAX), u64::MAX / 3);
+}
+
+#[test]
+fn a_build_waits_while_the_footprint_is_over_the_ceiling_and_runs_once_it_falls() {
+    let admission = gated(100, 8 * MB, falling_footprint);
+    FALLING_FOOTPRINT.store(9 * MB, Relaxed);
+    let held = admission.acquire(10);
+    assert!(admission.try_acquire(10).is_none(), "over the ceiling, a second build waits");
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            drop(admission.acquire(10));
+            tx.send(()).expect("send");
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the waiter stays parked while the reading is high"
+        );
+        FALLING_FOOTPRINT.store(MB, Relaxed);
+        rx.recv_timeout(GUARD)
+            .expect("the waiter re-reads the footprint and is admitted without a permit dropping");
+    });
+    drop(held);
+}
+
+#[test]
+fn a_build_is_admitted_over_the_ceiling_when_nothing_is_held() {
+    let admission = gated(100, MB, huge_footprint);
+    let permit = admission.try_acquire(10);
+    assert!(permit.is_some(), "an idle admission never stalls on the footprint");
+}
+
+#[test]
+fn no_ceiling_ignores_the_footprint() {
+    let admission = gated(100, 0, huge_footprint);
+    let _first = admission.acquire(10);
+    assert!(admission.try_acquire(10).is_some());
+}
+
+#[test]
+fn in_use_reports_the_weight_held() {
+    let admission = Admission::new(100);
+    assert_eq!(admission.in_use(), 0);
+    let permit = admission.acquire(40);
+    assert_eq!(admission.in_use(), 40);
+    drop(permit);
+    assert_eq!(admission.in_use(), 0);
+}

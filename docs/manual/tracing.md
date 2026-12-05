@@ -83,6 +83,13 @@ was abandoned for the time, step, path or phase budget and fell back) and `slot_
 workers queued for the memory-weighted admission). The event carries no paths. The counters come from
 `intel::stackgraph::take_stats`, which resets them.
 
+The resolve pass also writes one `info` event, `resolve stage memory`, at each stage boundary
+(`chunks_driven`, `chunks_done`, `chunks_released`, `xfile_stitch_done`, `xfile_released`,
+`module_stitch_done`, `pass_done`). Its fields are `stage`, `rss_mb` (the memory footprint the OS
+charges the process), `peak_rss_mb`, `resident_mb` (estimated heap of the cross-file facts the stage
+holds, when it holds any), `admission_mb` (admission weight of the stack-graph builds in flight) and
+`allocator_committed_mb` (bytes the allocator holds from the OS, live or freed).
+
 The names and fields are constants of the engine's `spans` module; its tests pin them.
 
 A build with the `profiling` feature can write these spans to a trace file: `basemind manual trace-file`.
