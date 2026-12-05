@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.15.0'
+ai_rulez_version = '5.16.0'
 scope = 'all'
-tree = 'sha256:e68927ea39bcd893a2a7a1fe2b0a45824bb01dc1d0d9948a11aeff6f4b073508'
+tree = 'sha256:df9eaa0174b4240a5a34bf07fa1ac7efeb86d79166d4cc411193a4c5c835ad59'
 
 [[item]]
 kind = 'command'
@@ -28,7 +28,7 @@ digest = 'sha256:7eb6cff1f16145f379785493a4dbf651832041e31c91113d43700c305d9af42
 kind = 'command'
 id = 'bm-scan'
 path = 'commands/bm-scan.md'
-digest = 'sha256:02cf34b99275c4a2bda2faa61788b307f95657219a122a77c41dbaf4235a255b'
+digest = 'sha256:1847c9a37b5b20a8b7e6af956ce33e157db88a92b58fc27eedcb5f20c32708d0'
 
 [[item]]
 kind = 'command'
@@ -58,7 +58,7 @@ digest = 'sha256:19b647f6041e0aa1c00f0fd876ee67691a6c70b238e0989950f50ebd8f82cd5
 kind = 'skill'
 id = 'basemind-code-search'
 path = 'skills/basemind-code-search'
-digest = 'sha256:7be5cd835ba5a4a10a988f33092079d308332e1f05e56f0f9435a6f379fdf447'
+digest = 'sha256:0074cc002b3c3b83d1a8b5cdde727dba5904050bd8274cc6725bfcec07f2b351'
 
 [[item]]
 kind = 'skill'
@@ -94,7 +94,7 @@ digest = 'sha256:7907108c126ad677176165b89395cedf6aa5a76e5d6aef12cadfb94a513b2b3
 kind = 'skill'
 id = 'basemind-scan'
 path = 'skills/basemind-scan'
-digest = 'sha256:3b4d1d0ea541723fa8157d27eb9978766024cfdd4b9d526e73b60a49d8a71fed'
+digest = 'sha256:d094e322e3f5f0b46367c42bbfe81af442624439c29fe1cdb0bfddba995307fb'
 
 [[item]]
 kind = 'skill'

@@ -124,9 +124,11 @@ basemind comms doctor --probe        # lists live daemons and asks each whether 
   `BASEMIND_COMMS_DIR` and `BASEMIND_DATA_HOME` in the unit and in every client, or they disagree
   about where the socket is. After an edit run `basemind comms stop`; it refuses while a session is
   connected (`daemon_busy`).
+
 - **Idle exit.** A daemon exits after `BASEMIND_COMMS_IDLE_REAP_SECS` (default 600) without a
   client, and one nothing ever connected to exits after `BASEMIND_COMMS_BOOTSTRAP_SECS` (120). The
   unit raises both so the service manager owns the lifecycle.
+
 - **The caps.** What a daemon holds in memory is bounded by:
 
   | Setting | Value | Change it |
@@ -142,9 +144,11 @@ basemind comms doctor --probe        # lists live daemons and asks each whether 
   The constants are machine-global and deliberately not configuration keys: the daemon builds them
   before any workspace is known (`docs/ARCHITECTURE.md`, "Resource governance"). On a large host
   the daemon's ceilings are the knob to raise. `index_status` reports the admission counters.
+
 - **Logs.** The daemon appends stdout and stderr to `daemon.log` in the comms generation directory
   (`<comms dir>/g1/`), rotates it to `daemon.log.1` past 8 MiB when it spawns and trims it in place
   while it runs, so no external rotation is needed. `basemind comms doctor` prints the path.
+
 - **Inotify.** On Linux each watched directory takes an inotify watch; see the limit and how to
   raise it in `basemind manual indexing`.
 

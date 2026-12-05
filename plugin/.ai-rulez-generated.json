@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:828d1707546b7a8362145b698816fc442cd2b2052220fb7e121b186b6d25e7c7",
+  "source_hash": "blake3:3f18acd8ed0a84bbbc5faa948c8e3eb9b762d531029e0eeb7d8892eab90ab1d8",
   "outputs": {
     ".claude-plugin/plugin.json": {
       "content_hash": "blake3:c3a399ef631457780b90b608409c13b43cf2bc5830df08671ae0a918f248d838",
@@ -35,7 +35,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/hooks/hooks.json": {
-      "content_hash": "blake3:0a0f7b9e78812f5583ae0ab231086e9b03351918727bbf111540a0339abcfe6c",
+      "content_hash": "blake3:26b25a3b7c365654979577c66ef7902bb370cdca16f3b2703dca7f1f3b0ed91b",
       "mode": "0644"
     },
     ".cursor-plugin/plugin.json": {
@@ -651,7 +651,7 @@
       "mode": "0644"
     },
     "gemini-extension.json": {
-      "content_hash": "blake3:e44c5b89df4c5b0d4713161670adb2ed43c134ea0c65fa6157665daeb3b13085",
+      "content_hash": "blake3:f23d82be6d34d474c557a927507f7eecb5fc51135bd9c9d1a62a7338f026f650",
       "mode": "0644"
     },
     "hooks/agent-as": {
@@ -659,7 +659,7 @@
       "mode": "0755"
     },
     "hooks/hooks.json": {
-      "content_hash": "blake3:867c04b108f6ad7e26e3b19e6152010c57f8d4ced06e69a6ebf6e7fde7e39c6b",
+      "content_hash": "blake3:50d676a9e3be7dce60fc2873499b2a9a6ae1e479965b7b359aca0ae971558913",
       "mode": "0644"
     },
     "hooks/inbox-notify": {

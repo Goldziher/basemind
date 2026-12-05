@@ -18,10 +18,8 @@ cargo test --release --test harden -- --ignored --nocapture
 
 ## What it does
 
-1. Clones (or refreshes) 8 real OSS repos under `/tmp/basemind-harden/`:
-
-   `ripgrep` (Rust), `tokio` (Rust), `typescript` (TS/JS), `react` (TS/JSX), `django` (Python),
-   `requests` (Python), `gin` (Go), `ripgrep-shallow` (shallow clone smoke).
+1. Clones (or refreshes) 8 real OSS repos under `/tmp/basemind-harden/`: `ripgrep`, `tokio`, `typescript`,
+   `react`, `django`, `requests`, `gin`, and `ripgrep-shallow` (shallow clone smoke).
 
 2. For each repo: `basemind scan`, then an **in-process git-ops measurement** (`measure_git_ops`):
    build the git-history index synchronously and time warm, microsecond-resolution indexed-vs-live
@@ -47,22 +45,14 @@ cargo test --release --test harden -- --ignored --nocapture
   for default features only — needed where the `documents`/`memory`/`intelligence` stack can't
   compile; the harness records those tools as skipped and still measures scan + git-ops.
 - `BASEMIND_HARDEN_REPO=<name>` — restrict to a single repo when debugging.
-- Per-repo metrics land at `/tmp/basemind-harden-*.log` (full run), the NDJSON results file, and a
-  paste-ready git-ops markdown table at `<results-dir>/gitops.md`.
+- Per-repo metrics land at `/tmp/basemind-harden-*.log`, the NDJSON results file, and `<results-dir>/gitops.md`.
 
 #### Performance baselines
 
-Measured on an Apple M4 (10 cores — 4 P + 6 E, 16 GB), default-feature build (`BASEMIND_HARDEN_FEATURES=""`).
-
-| Repo | Files | Scan time | git-history build | `commits_touching` indexed / live |
-|---|---|---|---|---|
-| typescript | 81 k | ~18 s | ~3.2 s (2 k commits) | ~37 µs / ~2.3 ms |
-| django | 7 k | ~2.4 s | ~0.5 s (2 k commits) | ~39 µs / ~1.6 ms |
-| react | 7 k | ~2.0 s | ~0.6 s (2 k commits) | ~39 µs / ~2.5 ms |
-| tokio | 861 | ~0.4 s | ~0.9 s (4 k commits) | ~37 µs / ~2.1 ms |
-
-Indexed git queries are ~tens of µs flat; the index is 6–22 % of `.git`. Regressions beyond ~20% on
-the scan-time or build-time baselines should be investigated before merge.
+Measured on an Apple M4, default-feature build (`BASEMIND_HARDEN_FEATURES=""`): scan
+of typescript (81 k files) ~18 s, django / react (7 k) ~2 s, tokio (861) ~0.4 s; git-history build
+0.5-3.2 s. Indexed `commits_touching` is ~40 µs flat against ~2 ms for the live walk; the index is
+6-22 % of `.git`. Investigate regressions beyond ~20% before merge.
 
 The machine-readable baselines are `benchmarks/harden-baselines.json`, keyed by machine label
 (`apple-m4`, `github-ubuntu-latest`) and feature set. `scripts/harden.sh` runs

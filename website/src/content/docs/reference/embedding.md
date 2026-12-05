@@ -101,7 +101,6 @@ binaries ship for; it imports from `basemind_engine::api` only.
   `RetrievalError::Cancelled` once the caller has cancelled.
 - `memory_probe(Arc<dyn MemoryProbe>)` supplies the footprint gate's memory numbers.
 
-
 ## Adapting async services
 
 `basemind-engine-tower` adapts a `tower::Service` to the engine's synchronous seams, so a host gets
