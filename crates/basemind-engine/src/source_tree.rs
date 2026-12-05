@@ -134,7 +134,14 @@ impl SourceTree for GitTreeSource {
             .collect())
     }
 
-    fn read(&self, rel: &RelPath, _max: u64) -> Result<Option<Vec<u8>>, SourceError> {
+    fn read(&self, rel: &RelPath, max: u64) -> Result<Option<Vec<u8>>, SourceError> {
+        // The object header gives the size without inflating the blob; a missing path has none.
+        let path = rel.to_str_lossy();
+        if let Some(&size) = self.repo.rev_blob_sizes(&self.sha, [path.as_ref()])?.first()
+            && size > max
+        {
+            return Err(SourceError::TooLarge { size });
+        }
         Ok(self.repo.read_blob_at_rev(&self.sha, rel)?)
     }
 }
