@@ -147,6 +147,11 @@ pub fn sample() -> RssSample {
     }
 }
 
+/// The current resident set alone, without the peak [`sample`] also reads: one syscall instead of two.
+pub fn current_rss_bytes() -> Option<u64> {
+    current_rss()
+}
+
 // ---------------------------------------------------------------------------------------
 // Rate-limited reading
 // ---------------------------------------------------------------------------------------
