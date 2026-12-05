@@ -492,3 +492,56 @@ fn an_overriding_comms_dir_keeps_its_mode() {
     assert_eq!(mode(&base), 0o755, "the user's directory was chmodded");
     assert_eq!(mode(&generation), 0o700);
 }
+
+/// A record naming a daemon in another pid namespace or on another machine is reported before a
+/// spawn, instead of letting the caller poll out the readiness timeout.
+#[test]
+fn a_foreign_daemon_record_is_named_before_a_spawn() {
+    use crate::daemon_lock::{DaemonKind, DaemonRecord};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let record = DaemonRecord {
+        pid: 4242,
+        kind: DaemonKind::Comms,
+        dir: dir.path().to_path_buf(),
+        version: "9.9.9".to_string(),
+        blob_schema: None,
+        started_unix: 0,
+        process_start: None,
+        boot: None,
+        host: Some("host:elsewhere".to_string()),
+        pid_namespace: None,
+    };
+    std::fs::write(
+        dir.path().join("daemon.pid"),
+        serde_json::to_vec(&record).expect("encode record"),
+    )
+    .expect("write pidfile");
+
+    let found = foreign_daemon_in(dir.path(), Some("host:here"), None).expect("a foreign record");
+    assert_eq!(found.pid, record.pid);
+    assert!(
+        foreign_daemon_in(dir.path(), Some("host:elsewhere"), None).is_none(),
+        "the daemon's own machine can spawn beside it"
+    );
+    let error = SingletonError::ForeignDaemon {
+        dir: dir.path().to_path_buf(),
+        pid: found.pid,
+        message: foreign_daemon_message(dir.path(), found.pid),
+    };
+    assert!(
+        error.to_string().contains("another pid namespace or on another host"),
+        "{error}"
+    );
+
+    let old = DaemonRecord { host: None, ..record };
+    std::fs::write(
+        dir.path().join("daemon.pid"),
+        serde_json::to_vec(&old).expect("encode record"),
+    )
+    .expect("write pidfile");
+    assert!(
+        foreign_daemon_in(dir.path(), Some("host:here"), None).is_none(),
+        "a record with no host is judged as before, never assumed foreign"
+    );
+}

@@ -7,14 +7,22 @@
 //! `BOOT_TIME_SLACK_SECS` of each other: far less than a machine takes to restart, far more than a
 //! clock correction moves it.
 
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 /// Prefix of an identity that is a boot time in unix seconds.
 const TIME_PREFIX: &str = "t:";
 /// Prefix of an identity that is an opaque id.
 const ID_PREFIX: &str = "id:";
+/// Prefix of a host identity.
+const HOST_PREFIX: &str = "host:";
 /// How far apart two boot-time readings of one boot may be.
 const BOOT_TIME_SLACK_SECS: u64 = 10;
+/// The file under the data home holding the host identity generated where the platform gives none.
+const HOST_ID_FILE: &str = "host-id";
+
+/// The host identity, read once: a namespace inode alone does not say which machine wrote a record.
+static HOST: OnceLock<Option<String>> = OnceLock::new();
 
 /// The identity of the running boot, or `None` where the platform offers none or it cannot be read.
 pub(crate) fn current() -> Option<String> {
@@ -37,8 +45,99 @@ pub(crate) fn same_boot(a: &str, b: &str) -> Option<bool> {
     }
 }
 
-/// When the running boot began by the wall clock, or `None` where it cannot be read. Moves with
-/// every clock step: only for evidence that names no boot.
+/// The identity of the machine this process runs on, or `None` where none can be read or stored.
+/// Namespace inodes are not host-unique: the initial pid namespace is the same inode on every
+/// kernel and dynamic ones come from the same per-boot range, so a record must name its machine as
+/// well as its namespace. Read from `/etc/machine-id` on Linux, the platform UUID on macOS and the
+/// `MachineGuid` on Windows; elsewhere, or where those fail, a generated id is stored once under
+/// the data home. Cached, so every record written and read by one process agrees.
+pub fn host() -> Option<String> {
+    HOST.get_or_init(platform_host_or_stored).clone()
+}
+
+/// Whether a record written on `record_host` is of another machine than `this_host`. A record that
+/// names none, or a reader with no identity, cannot be told apart: it is judged by its pid
+/// namespace and pid, exactly as a record of an older release was.
+pub fn different_host(record_host: Option<&str>, this_host: Option<&str>) -> bool {
+    record_host.zip(this_host).is_some_and(|(then, now)| then != now)
+}
+
+/// [`host`]'s first reading: the platform's id, else the one this data home generated before, else
+/// a new generated id persisted there.
+fn platform_host_or_stored() -> Option<String> {
+    platform_host().or_else(stored_host)
+}
+
+/// The platform's machine id, prefixed so a value from one source is recognisable.
+fn platform_host() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        ["/etc/machine-id", "/var/lib/dbus/machine-id"]
+            .into_iter()
+            .find_map(|path| {
+                let id = std::fs::read_to_string(path).ok()?;
+                let id = id.trim();
+                (!id.is_empty()).then(|| format!("{HOST_PREFIX}{id}"))
+            })
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        // `ioreg` is the supported way to read the platform UUID; it runs once per process, and a
+        // missing or unparsable answer falls through to the stored id.
+        let output = std::process::Command::new("ioreg")
+            .args(["-rd1", "-c", "IOPlatformExpertDevice"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let id = text.lines().find_map(|line| {
+            let (_, rest) = line.split_once("IOPlatformUUID")?;
+            let (_, value) = rest.split_once('=')?;
+            Some(value.trim().trim_matches('"'))
+        })?;
+        (!id.is_empty()).then(|| format!("{HOST_PREFIX}{id}"))
+    }
+    #[cfg(windows)]
+    {
+        win::machine_guid().map(|id| format!("{HOST_PREFIX}{id}"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios", windows)))]
+    {
+        None
+    }
+}
+
+/// The host id generated for this data home, created and stored on first use. An id that cannot be
+/// persisted is not used: every reader must compute the same value for the record to mean anything.
+fn stored_host() -> Option<String> {
+    let path = crate::data_root::DataRoot::current().path().join(HOST_ID_FILE);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let id = text.trim();
+        if !id.is_empty() {
+            return Some(id.to_string());
+        }
+    }
+    let id = fresh_host_id()?;
+    let tmp = path.with_file_name(format!("{HOST_ID_FILE}.{}.tmp", std::process::id()));
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(&tmp, id.as_bytes()).ok()?;
+    std::fs::rename(&tmp, &path).ok()?;
+    Some(id)
+}
+
+/// A new opaque host id, unique enough for the two hosts that could share one data home. Drawn from
+/// the clock and the pid rather than a random source so the engine keeps no extra dependency.
+fn fresh_host_id() -> Option<String> {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&nanos.to_le_bytes());
+    hasher.update(&std::process::id().to_le_bytes());
+    let digest = hasher.finalize().to_hex();
+    Some(format!("{HOST_PREFIX}{}", &digest[..32]))
+}
+
 pub(crate) fn boot_time() -> Option<SystemTime> {
     #[cfg(target_os = "linux")]
     {
@@ -509,6 +608,39 @@ mod win {
         (ok != 0).then(|| (u64::from(created.high) << 32) | u64::from(created.low))
     }
 
+    /// The machine's `MachineGuid`, the Windows equivalent of `/etc/machine-id`.
+    pub(super) fn machine_guid() -> Option<String> {
+        /// `HKEY_LOCAL_MACHINE`.
+        const HKLM: isize = 0x8000_0002_u32 as i32 as isize;
+        /// `RRF_RT_REG_SZ`: accept only a `REG_SZ`.
+        const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+        let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let key = wide(r"SOFTWARE\Microsoft\Cryptography");
+        let value = wide("MachineGuid");
+        let mut buf = [0_u16; 128];
+        let mut size = u32::try_from(std::mem::size_of_val(&buf)).ok()?;
+        // SAFETY: both names are NUL-terminated UTF-16 buffers that outlive the call, and with
+        // `RRF_RT_REG_SZ` the call writes at most `size` bytes into `buf`.
+        let status = unsafe {
+            RegGetValueW(
+                HKLM,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let chars = (size as usize / 2).min(buf.len());
+        let text = String::from_utf16_lossy(&buf[..chars]);
+        let text = text.trim_end_matches('\0').trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
         /// Milliseconds since the system started.
@@ -769,5 +901,29 @@ mod tests {
         assert_eq!(same_boot("id:aa", "id:aa"), Some(true));
         assert_eq!(same_boot("id:aa", "id:ab"), Some(false));
         assert_eq!(same_boot("id:1000", "t:1000"), None);
+    }
+
+    /// A pid namespace inode is not unique across hosts, so every record also names its machine.
+    /// A record of an older release names none and is judged by its namespace and pid, as before.
+    #[test]
+    fn a_record_of_another_host_is_foreign_and_one_without_a_host_is_not() {
+        assert!(different_host(Some("host:a"), Some("host:b")));
+        assert!(!different_host(Some("host:a"), Some("host:a")));
+        assert!(
+            !different_host(None, Some("host:b")),
+            "an older record names no host and is judged as before"
+        );
+        assert!(
+            !different_host(Some("host:a"), None),
+            "a reader with no identity cannot tell one host from another"
+        );
+    }
+
+    /// One process must compute one host identity, or records it writes would not name it.
+    #[test]
+    fn the_running_host_has_an_identity_that_does_not_change() {
+        let first = host();
+        assert_eq!(first, host(), "{first:?} is stable across readings");
+        assert!(first.as_ref().is_none_or(|id| id.starts_with(HOST_PREFIX)), "{first:?}");
     }
 }

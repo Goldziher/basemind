@@ -193,24 +193,36 @@ process memory: measure on your repository, with the limit you will run under.
 
 ## Supported setup
 
-One data home belongs to one container or one host user, on that machine's local disk. The
-single-writer lock and the daemon registry rely on one kernel and one pid namespace.
+One data home belongs to one container or one host user, on that machine's local disk. That is the
+supported topology: every process sharing the data home runs on the same machine, in the same pid
+namespace.
 
-What breaks when containers on one kernel share a data volume, read from the code
-(`crates/basemind-engine/src/boot_identity.rs`, `daemon_lock.rs`):
+A daemon or lock record names the machine and the pid namespace that wrote it: the machine id is
+`/etc/machine-id` on Linux, the platform UUID on macOS, the `MachineGuid` on Windows, else a UUID
+stored under the data home; the namespace is the inode of `/proc/self/ns/pid`. A record written on
+another host or in another pid namespace is **foreign**, never dead:
 
-- A record names its process by pid, and "is it alive" is `kill(pid, 0)` in the reader's own pid
-  namespace. A live daemon of another container has a pid the reader does not know, so the check
-  answers "gone" and the reader prunes the record: `comms doctor` and `comms stop --all` do not see
-  that daemon, and the daemon ceiling does not count it.
-- The same check answers "alive" for an unrelated process that happens to have the recorded pid in
-  the reader's namespace, so a dead holder can read as live. The boot identity does not help: two
-  containers on one kernel have the same boot id, and it separates boots, not namespaces.
-- The single-writer lock itself is a file lock held by the kernel, so two writers still exclude each
-  other across containers on one kernel. Containers on different hosts sharing a network volume get
-  no such guarantee.
+- `comms doctor` lists it and says the record came from another host or pid namespace, so this
+  process cannot see or stop it.
+- The daemon ceiling counts it.
+- `comms stop` and `comms stop --all` leave it alone and say why unless the daemon is reachable. A
+  Unix socket at `<comms dir>/g1/comms.sock` is not scoped to a network namespace, so a daemon
+  sharing the comms directory on the same kernel is asked to stop before `comms stop` refuses.
+- The daemon's single-writer lock refuses to take over a foreign `daemon.pid` in the comms
+  directory it guards, even when that lock file reads free here, so a second writer cannot start on
+  a comms directory another container owns.
 
-So a live holder in another pid namespace is treated as dead by the registry. The fix is to record a
-pid-namespace identity (on Linux the inode of `/proc/self/ns/pid`) beside the pid, and to report a
-record of another namespace as foreign instead of pruning it. Until that lands, keep one data home
-per container.
+A record written by an older release names no machine. It is judged by its pid namespace and pid,
+as before, and never assumed foreign. Sharing a volume between containers on one kernel is
+therefore no longer misread as a dead daemon. It is still not a supported way to run one daemon per
+container: only one daemon owns a comms directory, and another container's clients reach it only
+while the directory, and so the socket, is mounted there too. Containers on different hosts
+sharing a network volume remain unsupported: a file lock that is not shared across hosts excludes
+nobody.
+
+A foreign record is left for a reader in its own namespace and machine to judge, so a container
+that was killed without deregistering leaves one behind. `basemind comms stop` stops a daemon that
+is still running; it does not clear a record left by one that already exited. Run `basemind comms
+doctor` in a container of that namespace, which reaps a record whose process is gone, or, after
+confirming the owning process has exited, delete its `daemon.pid` and `<data home>/daemons/g<N>/`
+record. Until then the single-writer lock refuses a new daemon there, by design.

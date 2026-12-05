@@ -260,6 +260,7 @@ fn count_prunes_dead_holders_and_counts_live_ones() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        host: None,
         pid_namespace: None,
     };
     let dead_path = machine.path().join("dead.pid");
@@ -287,6 +288,7 @@ fn foreign_record(pid: u32) -> DaemonRecord {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        host: None,
         pid_namespace: Some(OTHER_NAMESPACE),
     }
 }
@@ -352,6 +354,29 @@ fn a_record_without_a_pid_namespace_is_judged_by_its_pid_as_before() {
     let listed = live_daemons_judged_by(machine.path(), |_pid| PidState::Gone, Some(THIS_NAMESPACE));
     assert!(listed.is_empty());
     assert!(!path.exists(), "a local gone holder is pruned as before");
+}
+
+/// Pid namespace inodes are not host-unique, so a record that names another machine is foreign even
+/// when its namespace inode reads equal here. One without a host is judged by its namespace, as an
+/// older release's was.
+#[test]
+fn a_record_of_another_host_is_foreign_even_with_the_same_namespace() {
+    let record = DaemonRecord {
+        host: Some("host:elsewhere".to_string()),
+        pid_namespace: Some(THIS_NAMESPACE),
+        ..foreign_record(0x7FFF_FFFE)
+    };
+    assert!(record.is_foreign_with(Some("host:here"), Some(THIS_NAMESPACE)));
+    assert!(!record.is_foreign_with(Some("host:elsewhere"), Some(THIS_NAMESPACE)));
+
+    let old = DaemonRecord {
+        host: None,
+        ..record.clone()
+    };
+    assert!(
+        !old.is_foreign_with(Some("host:here"), Some(THIS_NAMESPACE)),
+        "a record with no host is judged by its namespace, not taken for foreign"
+    );
 }
 
 /// A foreign record of another generation is not swept when its directory or lock reads gone here:
@@ -441,6 +466,7 @@ fn a_record_whose_process_refuses_to_be_opened_is_kept() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        host: None,
         pid_namespace: None,
     };
     let path = machine.path().join("unopenable.pid");
@@ -475,6 +501,7 @@ fn a_daemon_whose_process_refuses_to_be_opened_holds_but_is_not_named() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        host: None,
         pid_namespace: None,
     };
     write_record(&root.path().join("comms-old.pid"), &record("0.33.0"));

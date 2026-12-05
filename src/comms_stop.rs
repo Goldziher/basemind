@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use basemind::comms::client::{ClientHello, CommsClient, CommsClientError};
-use basemind::comms::singleton::{self, CommsPaths, Liveness, ReclaimRules, Reclaimed, StopOutcome};
-use basemind::daemon_lock::{self, DaemonKind};
+use basemind::comms::singleton::{
+    self, CommsPaths, Liveness, ReclaimRules, Reclaimed, StopOutcome, foreign_daemon_message,
+};
+use basemind::daemon_lock::{self, DaemonKind, DaemonRecord};
 
 /// Hard bound on the `Stop` RPC itself — connect plus request. A daemon wedged before its accept
 /// loop never completes the connect, which used to hang `basemind comms stop` indefinitely: the
@@ -46,30 +48,47 @@ impl Asked {
     }
 }
 
-/// Why a daemon of another pid namespace cannot be stopped from here: its pid names a process this
-/// namespace cannot see, so neither a signal nor a lock check here says anything about it.
-fn foreign_daemon_message(dir: &std::path::Path, pid: u32) -> String {
-    format!(
-        "the daemon for {} runs in another pid namespace (pid {pid} there), so this process cannot \
-         see or stop it; run `basemind comms stop` in the container that runs it",
-        dir.display()
+/// What a stop that could not be delivered means: a record of another pid namespace or machine
+/// names why, and any other error is passed through. The message itself lives in the library so
+/// the auto-spawn refusal names the same reason.
+///
+/// A stop is always attempted before this is reported: a Unix socket at
+/// `<comms dir>/g1/comms.sock` is not scoped to a network namespace, so a daemon sharing the comms
+/// directory on this kernel can be asked to stop even when its pid is invisible here.
+fn stop_failure(paths: &CommsPaths, error: anyhow::Error) -> anyhow::Error {
+    stop_failure_judged(
+        paths,
+        error,
+        basemind::boot_identity::host().as_deref(),
+        basemind::boot_identity::namespace(),
     )
+}
+
+/// [`stop_failure`] judged with the reader's host and namespace made explicit so a test can reach
+/// both foreign paths.
+fn stop_failure_judged(
+    paths: &CommsPaths,
+    error: anyhow::Error,
+    this_host: Option<&str>,
+    this_namespace: Option<u64>,
+) -> anyhow::Error {
+    match daemon_lock::recorded_daemon(&paths.comms_dir) {
+        Some(record) if record.is_foreign_with(this_host, this_namespace) => {
+            anyhow::anyhow!("stop: {}", foreign_daemon_message(&paths.comms_dir, record.pid))
+        }
+        _ => error,
+    }
 }
 
 /// `basemind comms stop`: stop this comms directory's daemon.
 pub(crate) fn cmd_comms_stop(json: bool) -> Result<()> {
     let paths = singleton::resolve_paths().context("resolve comms paths")?;
-    if let Some(record) = daemon_lock::recorded_daemon(&paths.comms_dir)
-        && record.is_foreign()
-    {
-        anyhow::bail!("stop: {}", foreign_daemon_message(&paths.comms_dir, record.pid));
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("build tokio runtime")?;
     let (asked, reclaimed) = runtime.block_on(async {
-        let asked = ask_to_stop(&paths).await?;
+        let asked = ask_to_stop(&paths).await.map_err(|error| stop_failure(&paths, error))?;
         anyhow::Ok((asked, singleton::reclaim_holder(&paths, None, asked.rules()).await))
     })?;
     let forced = match reclaimed {
@@ -202,6 +221,19 @@ fn is_proto_skew(error: &CommsClientError) -> bool {
     }
 }
 
+/// Split the registered comms daemons into those a record names as foreign (another pid namespace
+/// or machine) and those this process can address by socket. A foreign record is reported, never
+/// signalled: its pid belongs to a process this one cannot judge.
+fn partition_daemons(
+    records: Vec<DaemonRecord>,
+    this_host: Option<&str>,
+    this_namespace: Option<u64>,
+) -> (Vec<DaemonRecord>, Vec<DaemonRecord>) {
+    records
+        .into_iter()
+        .partition(|record| record.is_foreign_with(this_host, this_namespace))
+}
+
 /// `basemind comms stop --all`: ask every live comms daemon of this protocol generation on this
 /// machine to drain, addressing each by its own socket, and reclaim the ones that have stopped
 /// answering. Daemons of other generations are out of reach by design: their own version's
@@ -218,10 +250,11 @@ fn is_proto_skew(error: &CommsClientError) -> bool {
 pub(crate) fn cmd_comms_stop_all(json: bool) -> Result<()> {
     // Comms-only: this addresses each holder over the comms stop protocol, which another daemon
     // family in the registry does not speak.
-    let this_namespace = basemind::boot_identity::namespace();
-    let (foreign, daemons): (Vec<_>, Vec<_>) = daemon_lock::live_daemons_of(DaemonKind::Comms)
-        .into_iter()
-        .partition(|record| record.is_foreign_in(this_namespace));
+    let (foreign, daemons) = partition_daemons(
+        daemon_lock::live_daemons_of(DaemonKind::Comms),
+        basemind::boot_identity::host().as_deref(),
+        basemind::boot_identity::namespace(),
+    );
     // One thread per daemon, so that eight slow daemons take one exit window and not eight.
     let outcomes: Vec<Result<Reclaimed, (String, String)>> = std::thread::scope(|scope| {
         let workers: Vec<_> = daemons
@@ -366,5 +399,87 @@ mod tests {
         assert!(why.contains("another pid namespace"), "{why}");
         assert!(why.contains("pid 42"), "{why}");
         assert!(why.contains("run `basemind comms stop`"), "{why}");
+    }
+
+    fn record(pid: u32, host: Option<&str>, pid_namespace: Option<u64>) -> DaemonRecord {
+        DaemonRecord {
+            pid,
+            kind: DaemonKind::Comms,
+            dir: std::path::PathBuf::from("/data/comms"),
+            version: "9.9.9".to_string(),
+            blob_schema: None,
+            started_unix: 0,
+            process_start: None,
+            boot: None,
+            host: host.map(str::to_string),
+            pid_namespace,
+        }
+    }
+
+    /// `comms stop --all` addresses only records its own process can judge. A record of another
+    /// host or pid namespace is partitioned out and reported with its reason, while a record
+    /// without either identity is judged locally exactly as before.
+    #[test]
+    fn stop_all_partitions_foreign_records_from_the_daemons_it_addresses() {
+        let (foreign, daemons) = partition_daemons(
+            vec![
+                record(1, Some("host:elsewhere"), Some(7)),
+                record(2, Some("host:here"), Some(8)),
+                record(3, Some("host:here"), Some(7)),
+                record(4, None, None),
+            ],
+            Some("host:here"),
+            Some(7),
+        );
+        assert_eq!(
+            foreign.iter().map(|record| record.pid).collect::<Vec<_>>(),
+            [1, 2],
+            "another host, or another namespace on this host"
+        );
+        assert_eq!(
+            daemons.iter().map(|record| record.pid).collect::<Vec<_>>(),
+            [3, 4],
+            "a local record and an older one with no identity are addressed"
+        );
+    }
+
+    /// A stop is attempted before a foreign record is reported: only a stop that could not be
+    /// delivered names the other host or namespace, and a local daemon's error passes through.
+    #[test]
+    fn a_failed_stop_names_a_foreign_record_and_passes_other_errors_through() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_of(dir.path());
+        let write = |record: &DaemonRecord| {
+            std::fs::write(
+                dir.path().join("daemon.pid"),
+                serde_json::to_vec(record).expect("encode record"),
+            )
+            .expect("write pidfile");
+        };
+
+        write(&record(7, Some("host:elsewhere"), Some(7)));
+        let why = stop_failure_judged(
+            &paths,
+            anyhow::anyhow!("connection refused"),
+            Some("host:here"),
+            Some(7),
+        );
+        assert!(
+            why.to_string().contains("another pid namespace or on another host"),
+            "{why}"
+        );
+
+        write(&record(8, Some("host:here"), Some(7)));
+        let why = stop_failure_judged(
+            &paths,
+            anyhow::anyhow!("connection refused"),
+            Some("host:here"),
+            Some(7),
+        );
+        assert_eq!(
+            why.to_string(),
+            "connection refused",
+            "a local daemon's error is reported as it came"
+        );
     }
 }

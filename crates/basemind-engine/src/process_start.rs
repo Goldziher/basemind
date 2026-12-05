@@ -77,6 +77,7 @@ mod tests {
             started_unix,
             process_start: None,
             boot: None,
+            host: None,
             pid_namespace: None,
         }
     }

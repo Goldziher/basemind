@@ -548,15 +548,15 @@ fn report_stale_scans(stale_scans: &[basemind::scan_evidence::StaleScan], now: i
     );
 }
 
-/// The line under a `comms doctor` row whose record was written in another pid namespace: its pid
-/// names a process this namespace cannot see, so neither its liveness nor a signal can be answered
-/// here.
+/// The line under a `comms doctor` row whose record was written in another pid namespace or on
+/// another machine: its pid names a process this one cannot see, so neither its liveness nor a
+/// signal can be answered here.
 #[cfg(all(feature = "comms", any(unix, windows)))]
 fn foreign_note(record: &basemind::daemon_lock::DaemonRecord, this_namespace: Option<u64>) -> Option<String> {
     record.is_foreign_in(this_namespace).then(|| {
         format!(
-            "    foreign: written in another pid namespace (pid {} there); this process cannot see or stop it \
-             — run `basemind comms stop` in that container",
+            "    foreign: written in another pid namespace or on another host (pid {} there); this process cannot \
+             see or stop it — run `basemind comms stop` where it runs",
             record.pid
         )
     })
@@ -834,6 +834,7 @@ mod doctor_tests {
             started_unix: 0,
             process_start: None,
             boot: None,
+            host: None,
             pid_namespace,
         }
     }

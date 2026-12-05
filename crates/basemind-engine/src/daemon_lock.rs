@@ -169,6 +169,12 @@ pub struct DaemonRecord {
     /// `process_start` (ticks since boot) could match a process of a later boot.
     #[serde(default)]
     pub boot: Option<String>,
+    /// The machine the daemon ran on (`crate::boot_identity::host`). Pid namespace inodes are not
+    /// unique across hosts, so a record shared over a network volume must name its machine as well
+    /// as its namespace. `None` in a record an older release wrote: compared by its namespace and
+    /// pid exactly as before, never assumed foreign.
+    #[serde(default)]
+    pub host: Option<String>,
     /// The pid namespace the daemon ran in (`crate::boot_identity::namespace`): on Linux the inode
     /// of `/proc/self/ns/pid`. A reader whose own identity differs must not judge the pid, which
     /// belongs to another namespace, and so leaves the record alone. `None` in a record an older
@@ -178,15 +184,27 @@ pub struct DaemonRecord {
 }
 
 impl DaemonRecord {
-    /// Whether this record was written in another pid namespace, so its pid names no process here.
+    /// Whether this record was written in another pid namespace or on another machine, so its pid
+    /// names no process here.
     pub fn is_foreign(&self) -> bool {
-        self.is_foreign_in(crate::boot_identity::namespace())
+        self.is_foreign_with(
+            crate::boot_identity::host().as_deref(),
+            crate::boot_identity::namespace(),
+        )
     }
 
     /// [`is_foreign`](Self::is_foreign) for a reader whose own namespace identity is
     /// `this_namespace`.
     pub fn is_foreign_in(&self, this_namespace: Option<u64>) -> bool {
-        crate::boot_identity::different_namespace(self.pid_namespace, this_namespace)
+        self.is_foreign_with(crate::boot_identity::host().as_deref(), this_namespace)
+    }
+
+    /// [`is_foreign`](Self::is_foreign) with the reader's host and namespace both made explicit, so
+    /// a test can judge a record of a host or namespace this machine does not have. The host is
+    /// compared first: a record whose machine differs is foreign whatever its namespace says.
+    pub fn is_foreign_with(&self, this_host: Option<&str>, this_namespace: Option<u64>) -> bool {
+        crate::boot_identity::different_host(self.host.as_deref(), this_host)
+            || crate::boot_identity::different_namespace(self.pid_namespace, this_namespace)
     }
 }
 
@@ -776,6 +794,7 @@ impl DaemonLock {
             started_unix: now_unix(),
             process_start: crate::boot_identity::process_start(std::process::id()),
             boot: crate::boot_identity::current(),
+            host: crate::boot_identity::host(),
             pid_namespace: crate::boot_identity::namespace(),
         };
         let machine_path = machine_registry_path_in(machine_dir, kind, dir);

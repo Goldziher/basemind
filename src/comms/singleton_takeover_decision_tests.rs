@@ -146,6 +146,7 @@ impl Generation for Scripted {
             started_unix: 1_000,
             process_start: None,
             boot: None,
+            host: None,
             pid_namespace: None,
         })
     }
