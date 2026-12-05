@@ -571,9 +571,10 @@ zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 
 ## Tesseract trained models (downloaded on first use)
 
-The release binary ships no Tesseract model. On the first OCR in a language whose model its
-tessdata directory lacks, xberg downloads `<lang>.traineddata` from `tesseract-ocr/tessdata_fast` at
-commit `87416418657359cb625c412a48b6e1d6d41c29bd` and refuses a file whose SHA-256 differs from its pin (`eng`: `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`).
+The release binary ships no Tesseract model. With no `BASEMIND_TESSDATA_DIR` set, the first OCR in a
+language whose model its tessdata cache lacks makes xberg download `<lang>.traineddata` from
+`tesseract-ocr/tessdata_fast` at commit `87416418657359cb625c412a48b6e1d6d41c29bd` and refuse a file
+whose SHA-256 differs from its pin (`eng`: `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`).
 `basemind models prefetch --ocr eng` fetches the file ahead of use into the configured directory. It
 checks the pinned SHA-256 and size before publishing; a file already there that is not the pin is
 moved aside as `eng.traineddata.unverified` and replaced, not skipped. An operator who sets
