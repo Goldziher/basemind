@@ -33,15 +33,25 @@ pub use crate::engine::error_kind::ErrorKind;
 pub use crate::engine::tokens::{BytesPerFour, TokenEstimate};
 pub use crate::engine::workspace::{ConfigSource, OpenOptions, WorkspaceSpec};
 pub use crate::engine::{Engine, EngineBuilder, EngineError, Workspace, types};
+pub use crate::events::{DegradedFileReason, EngineEvent, EngineEvents, ScanPhaseState, clear_events, set_events};
+pub use crate::git::{BlameOpts, GitProvider, TreeEntry};
 pub use crate::git_cache::GitCache;
+pub use crate::memory_probe::{MemoryProbe, SysresProbe};
 pub use crate::path::RelPath;
+pub use crate::pool_config::PoolConfig;
 pub use crate::retrieval_wiring;
 pub use crate::scan_retrieval::Retrieval;
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(feature = "intelligence")]
 pub use crate::scan_retrieval::RetrievalError;
 #[cfg(feature = "code-search")]
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
+pub use crate::source_tree::{GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree};
+pub use crate::store_blob_backend::{BlobEntry, BlobStore, BlobTier, FsBlobStore, MemoryBlobStore};
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
 pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
+pub use crate::vector_backend::{
+    Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorHit, VectorNamespace,
+    VectorRow,
+};
 pub use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};

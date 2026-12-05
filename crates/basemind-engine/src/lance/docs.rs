@@ -23,6 +23,7 @@ use super::docs_schema::{
     decode_chunk_hits, decode_doc_meta, decode_keys, doc_chunks_schema, docs_schema,
 };
 use super::{LanceStore, SweepGate, escape_sql_literal, store_dir, sweep_gate};
+use crate::scan_retrieval::RetrievalError;
 
 pub use crate::store::doc_key;
 
@@ -181,8 +182,13 @@ fn tables(dim: u16) -> [(&'static str, lancedb::arrow::arrow_schema::SchemaRef);
 impl DocStore {
     /// Open (or create) the store at `dir` for vectors of `model` at `dim`. A store of another
     /// model, dimension or table version is wiped; one of a newer version is refused.
-    pub fn open(dir: &Path, dim: u16, model: &str) -> Result<Self> {
-        let lance = LanceStore::open_tables(dir, dim, model, &tables(dim))?;
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the store cannot be opened or is of a newer version.
+    pub fn open(dir: &Path, dim: u16, model: &str) -> Result<Self, RetrievalError> {
+        let lance = LanceStore::open_tables(dir, dim, model, &tables(dim))
+            .map_err(|error| RetrievalError::store(&error))?;
         Ok(Self {
             lance,
             gate: sweep_gate(dir),
@@ -194,7 +200,11 @@ impl DocStore {
     /// one process share it: a handle a search opened ([`Self::shared_existing`]) is adopted, never
     /// opened beside ([`LanceStore::adopt_tables`]). A handle whose directory was removed or rebuilt
     /// since is dropped and the store opened again.
-    pub fn shared(dir: &Path, dim: u16, model: &str) -> Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the store cannot be opened.
+    pub fn shared(dir: &Path, dim: u16, model: &str) -> Result<Self, RetrievalError> {
         let mut handles = handles().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(store) = handles.get(dir)
             && store.dim() == dim
@@ -204,7 +214,11 @@ impl DocStore {
             if store.created {
                 return Ok(store.clone());
             }
-            if store.lance.adopt_tables(&tables(dim))? {
+            if store
+                .lance
+                .adopt_tables(&tables(dim))
+                .map_err(|error| RetrievalError::store(&error))?
+            {
                 let adopted = Self {
                     created: true,
                     ..store.clone()
@@ -227,7 +241,11 @@ impl DocStore {
     /// there. Unlike [`Self::shared`] it never wipes or creates: a store of another model, dimension or
     /// version is refused and left as it is ([`LanceStore::open_existing`]). A search holds no group
     /// lock, so wiping here would destroy the tables a scan of another binary is writing.
-    pub fn shared_existing(dir: &Path, dim: u16, model: &str) -> Result<Option<Self>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] with the reason an existing store is refused.
+    pub fn shared_existing(dir: &Path, dim: u16, model: &str) -> Result<Option<Self>, RetrievalError> {
         if !Self::exists(dir) {
             return Ok(None);
         }

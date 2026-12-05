@@ -131,7 +131,10 @@ fn require_text(text: &str, query: bool) -> Result<(), EngineError> {
 #[cfg(any(feature = "memory", feature = "code-search"))]
 fn embed_error(error: anyhow::Error) -> EngineError {
     let message = format!("embed: {error:#}");
-    if crate::embeddings::is_load_failure(&error) {
+    if matches!(
+        crate::embeddings::embed_failure(&error),
+        crate::scan_retrieval::RetrievalError::ModelUnavailable(_)
+    ) {
         EngineError::unavailable(message)
     } else {
         EngineError::internal(message)
@@ -149,7 +152,7 @@ mod tests {
         assert!(matches!(require_text("  ", true), Err(EngineError::InvalidArgument(_))));
         assert!(matches!(require_text("", false), Err(EngineError::InvalidArgument(_))));
         assert!(require_text("rivers", true).is_ok());
-        let offline = anyhow::anyhow!("failed to download model from huggingface");
+        let offline = crate::embeddings::load_failure_for_test("failed to download model from huggingface");
         assert!(matches!(embed_error(offline), EngineError::Unavailable(_)));
         let other = anyhow::anyhow!("embed_texts returned empty result");
         assert!(matches!(embed_error(other), EngineError::Internal(_)));

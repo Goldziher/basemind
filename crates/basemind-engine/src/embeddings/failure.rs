@@ -5,7 +5,7 @@ use crate::scan_retrieval::RetrievalError;
 /// `error` as a retrieval failure: a model that could not be loaded is unavailable (retrying the same
 /// call does not help), anything else is one embedding call that failed (it can succeed later).
 pub fn embed_failure(error: &anyhow::Error) -> RetrievalError {
-    if super::is_load_failure(error) {
+    if super::load_failure::is_load_failure(error) {
         RetrievalError::ModelUnavailable(format!("{error:#}"))
     } else {
         RetrievalError::Embed(RetrievalError::boxed(error))
@@ -29,8 +29,8 @@ mod tests {
     /// string matching by the caller.
     #[test]
     fn a_missing_model_is_not_retryable_and_an_embed_timeout_is() {
-        let missing = embed_failure(&anyhow!(
-            "Hugging Face offline mode is enabled and 'bge-base-en-v1.5/model.onnx' is not available in the local cache"
+        let missing = embed_failure(&crate::embeddings::load_failure_for_test(
+            "Hugging Face offline mode is enabled and 'bge-base-en-v1.5/model.onnx' is not available in the local cache",
         ));
         assert!(matches!(missing, RetrievalError::ModelUnavailable(_)), "{missing:?}");
         assert!(!missing.retryable());

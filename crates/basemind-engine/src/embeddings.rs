@@ -2,7 +2,6 @@
 
 use std::sync::OnceLock;
 
-#[cfg(any(feature = "documents", feature = "code-search"))]
 mod failure;
 mod model_key;
 #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -18,7 +17,6 @@ pub use windows::DEFAULT_BATCH_TOKENS;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use reranker::{NoReranker, RerankControl, Reranker, XbergReranker};
 
-#[cfg(any(feature = "documents", feature = "code-search"))]
 pub use failure::{embed_failure, known_preset_dimension};
 use residency::Use;
 
@@ -27,6 +25,7 @@ use xberg::embeddings::EMBEDDING_PRESETS;
 use xberg::{EmbeddingConfig, EmbeddingModelType};
 
 use crate::config::OnnxProvider;
+use crate::scan_retrieval::RetrievalError;
 
 /// Translate `[resources] onnx_provider` into xberg's acceleration setting. `Auto` yields `None`, so
 /// xberg applies its own platform default.
@@ -272,10 +271,9 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         spec: &crate::scan_retrieval::EmbedderSpec<'_>,
         texts: &[&str],
     ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
-        known_preset_dimension(spec.preset)?;
-        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)
-            .map(|embedder| embedder.with_batch_tokens(spec.batch_tokens))
-            .and_then(|embedder| embedder.embed_batch(texts))
+        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
+            .with_batch_tokens(spec.batch_tokens)
+            .embed_batch(texts)
             .map_err(|error| embed_failure(&error))
     }
 }
@@ -319,7 +317,11 @@ impl SharedEmbedder {
     /// `batch_size` is the number of texts submitted to ONNX per embed call
     /// (sourced from `[resources].embed_batch_size`). Larger batches amortise
     /// per-call overhead at a higher transient memory spike.
-    pub fn load(preset: &str, max_embed_threads: usize, batch_size: usize) -> Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::ModelUnavailable`] when `preset` names no embedding model.
+    pub fn load(preset: &str, max_embed_threads: usize, batch_size: usize) -> Result<Self, RetrievalError> {
         Self::load_with_provider(preset, max_embed_threads, batch_size, OnnxProvider::default())
     }
 
@@ -329,8 +331,8 @@ impl SharedEmbedder {
         max_embed_threads: usize,
         batch_size: usize,
         provider: OnnxProvider,
-    ) -> Result<Self> {
-        let dim = preset_dimension(preset)?;
+    ) -> Result<Self, RetrievalError> {
+        let dim = known_preset_dimension(preset)?;
         let config = EmbeddingConfig {
             model: EmbeddingModelType::Preset {
                 name: preset.to_string(),
@@ -548,12 +550,6 @@ pub fn rerank(
     })
 }
 
-/// Whether `error` is a model that could not be loaded (offline, a failed download, no ONNX runtime),
-/// remembered or fresh, rather than one input that failed.
-pub fn is_load_failure(error: &anyhow::Error) -> bool {
-    load_failure::is_load_failure(&format!("{error:#}"))
-}
-
 /// [`rerank`] around any model call `work`.
 #[cfg(any(feature = "documents", feature = "code-search"))]
 fn rerank_tracked<T>(preset: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -586,13 +582,39 @@ pub mod test_document_embedder {
     }
 }
 
+/// The error a model that could not be loaded raises, for tests of the code that classifies it.
+#[cfg(test)]
+pub(crate) fn load_failure_for_test(reason: &str) -> anyhow::Error {
+    anyhow::Error::new(load_failure::LoadFailure(reason.to_string()))
+}
+
 /// A model that could not be loaded (offline, a failed download, no ONNX runtime) is not tried
 /// again by every call for a while: each attempt can take as long as the download timeout.
 mod load_failure {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use anyhow::{Result, anyhow};
+    use anyhow::Result;
+
+    /// A model that could not be loaded. It is raised where the failure is first recognised, so
+    /// [`super::embed_failure`] tells it from one input failing by type, not by its text. It
+    /// displays as the whole cause chain of the failure it stands for.
+    #[derive(Debug)]
+    pub(crate) struct LoadFailure(pub(super) String);
+
+    impl std::fmt::Display for LoadFailure {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for LoadFailure {}
+
+    /// Whether `error` is a model that could not be loaded, as raised by [`Memo::recent`] or
+    /// [`Memo::remember`].
+    pub(crate) fn is_load_failure(error: &anyhow::Error) -> bool {
+        error.downcast_ref::<LoadFailure>().is_some()
+    }
 
     /// How long a load failure is answered from memory before the model is tried again.
     pub(super) const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -618,14 +640,22 @@ mod load_failure {
     }
 
     impl Memo {
+        /// A memo that remembers nothing.
+        #[cfg(test)]
+        pub(super) const fn new() -> Self {
+            Self(Mutex::new(None))
+        }
+
         /// The remembered failure of `model`, while it is recent.
         pub(super) fn recent(&self, model: &str) -> Result<()> {
             let failed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match failed.as_ref() {
-                Some((name, at, reason)) if name == model && at.elapsed() < RETRY_AFTER => Err(anyhow!(
-                    "{reason} (a load failure less than {} s ago; not retried yet)",
-                    RETRY_AFTER.as_secs()
-                )),
+                Some((name, at, reason)) if name == model && at.elapsed() < RETRY_AFTER => {
+                    Err(anyhow::Error::new(LoadFailure(format!(
+                        "{reason} (a load failure less than {} s ago; not retried yet)",
+                        RETRY_AFTER.as_secs()
+                    ))))
+                }
                 _ => Ok(()),
             }
         }
@@ -634,19 +664,23 @@ mod load_failure {
         /// earlier failure when it succeeded.
         pub(super) fn remember<T>(&self, model: &str, result: Result<T>) -> Result<T> {
             let mut failed = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            match &result {
-                Ok(_) => *failed = None,
-                Err(error) if is_load_failure(&format!("{error:#}")) => {
-                    *failed = Some((model.to_string(), Instant::now(), format!("{error:#}")));
+            match result {
+                Ok(value) => {
+                    *failed = None;
+                    Ok(value)
                 }
-                Err(_) => {}
+                Err(error) if looks_like_load_failure(&format!("{error:#}")) => {
+                    let reason = format!("{error:#}");
+                    *failed = Some((model.to_string(), Instant::now(), reason.clone()));
+                    Err(anyhow::Error::new(LoadFailure(reason)))
+                }
+                Err(error) => Err(error),
             }
-            result
         }
     }
 
     /// Whether an embedding error is the model failing to load rather than one input failing.
-    pub(super) fn is_load_failure(message: &str) -> bool {
+    pub(super) fn looks_like_load_failure(message: &str) -> bool {
         let message = message.to_ascii_lowercase();
         [
             "download",
@@ -929,14 +963,41 @@ mod tests {
         assert!(super::load_failure::recent(model).is_ok());
     }
 
+    /// The class is raised where the failure is recognised: a load failure that went through the
+    /// memo reaches `embed_failure` as an unavailable model, a failed input as a retryable embed.
+    #[test]
+    fn a_failure_is_classed_where_it_is_raised() {
+        let (memo, model) = (super::load_failure::Memo::new(), "classified-model");
+        let missing = memo
+            .remember(model, Err::<(), _>(anyhow!("offline mode: not in the cache")))
+            .unwrap_err();
+        assert!(matches!(embed_failure(&missing), RetrievalError::ModelUnavailable(_)));
+        let remembered = memo.recent(model).unwrap_err();
+        assert!(matches!(embed_failure(&remembered), RetrievalError::ModelUnavailable(_)));
+        assert!(memo.remember(model, Ok(())).is_ok());
+        let input = memo
+            .remember(model, Err::<(), _>(anyhow!("input text must not be empty")))
+            .unwrap_err();
+        let class = embed_failure(&input);
+        assert!(matches!(class, RetrievalError::Embed(_)), "{class:?}");
+        assert!(class.retryable());
+    }
+
+    #[test]
+    fn loading_an_unknown_preset_is_an_unavailable_model() {
+        let error = SharedEmbedder::load("no-such-preset", 1, 1).err().expect("no such preset");
+        assert!(matches!(error, RetrievalError::ModelUnavailable(_)), "{error:?}");
+        assert!(!error.retryable());
+    }
+
     #[test]
     fn a_model_missing_from_the_cache_in_offline_mode_is_a_load_failure() {
         let missing = anyhow!(
             "Hugging Face offline mode is enabled and 'bge-base-en-v1.5/model.onnx' from \
              xberg-io/embedding-models@main is not available in the local cache"
         );
-        assert!(super::is_load_failure(&missing));
-        assert!(!super::is_load_failure(&anyhow!("embed: input text must not be empty")));
+        assert!(super::load_failure::looks_like_load_failure(&format!("{missing:#}")));
+        assert!(!super::load_failure::looks_like_load_failure("embed: input text must not be empty"));
     }
 
     /// The reranker is held on the residency books while it runs, and a reranker that failed to load

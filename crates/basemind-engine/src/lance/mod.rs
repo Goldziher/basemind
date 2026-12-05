@@ -47,6 +47,7 @@ use lancedb::query::{ExecutableQuery, QueryBase};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
 
+use crate::scan_retrieval::RetrievalError;
 use schema::{MEMORY_TABLE, memory_schema};
 
 /// On-disk metadata for the lance store. Tracks the vector dim, the
@@ -318,8 +319,12 @@ impl LanceStore {
     /// entire dir is wiped and rebuilt before the connection opens — unless its `schema_ver`
     /// is newer than this binary's, which fails the open and leaves the dir untouched. A dir
     /// with tables and no meta.json is emptied too.
-    pub fn open(dir: &Path, dim: u16, embedding_model: &str) -> Result<Self> {
-        Self::open_waiting(dir, dim, embedding_model, OPEN_LOCK_WAIT)
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the store cannot be opened, rebuilt or is of a newer basemind.
+    pub fn open(dir: &Path, dim: u16, embedding_model: &str) -> Result<Self, RetrievalError> {
+        Self::open_waiting(dir, dim, embedding_model, OPEN_LOCK_WAIT).map_err(|error| RetrievalError::store(&error))
     }
 
     /// [`Self::open`] waiting at most `wait` for another open of the store.
@@ -377,7 +382,15 @@ impl LanceStore {
     /// or schema, or of a newer basemind is refused with the reason, and left as it is: wiping it
     /// here destroyed the writer's tables, and a writer and a reader of different presets then wiped
     /// each other on every search.
-    pub fn open_existing(dir: &Path, dim: u16, embedding_model: &str) -> Result<Self> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] with the reason the store is refused.
+    pub fn open_existing(dir: &Path, dim: u16, embedding_model: &str) -> Result<Self, RetrievalError> {
+        Self::read_existing(dir, dim, embedding_model).map_err(|error| RetrievalError::store(&error))
+    }
+
+    fn read_existing(dir: &Path, dim: u16, embedding_model: &str) -> Result<Self> {
         let meta_path = dir.join(META_FILE);
         if !meta_path.exists() {
             return Err(anyhow!(
@@ -454,7 +467,15 @@ impl LanceStore {
     /// Open the store at `dir` for the model and dimension its `meta.json` records, under the rules
     /// of [`Self::open`], or `None` when `dir` holds no store. For a caller that must reach every
     /// store of a repo group, whichever preset wrote it.
-    pub fn open_recorded(dir: &Path) -> Result<Option<Self>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the metadata is unreadable or the store cannot be opened.
+    pub fn open_recorded(dir: &Path) -> Result<Option<Self>, RetrievalError> {
+        Self::read_recorded(dir).map_err(|error| RetrievalError::store(&error))
+    }
+
+    fn read_recorded(dir: &Path) -> Result<Option<Self>> {
         let meta_path = dir.join(META_FILE);
         let bytes = match std::fs::read(&meta_path) {
             Ok(bytes) => bytes,
@@ -463,7 +484,7 @@ impl LanceStore {
         };
         let meta: LanceMeta =
             serde_json::from_slice(&bytes).with_context(|| format!("unreadable {}", meta_path.display()))?;
-        Self::open(dir, meta.dim, &meta.embedding_model).map(Some)
+        Self::open_waiting(dir, meta.dim, &meta.embedding_model, OPEN_LOCK_WAIT).map(Some)
     }
 
     /// Connect to the store at `dir` of model `model_key` through `session` (its caches), creating

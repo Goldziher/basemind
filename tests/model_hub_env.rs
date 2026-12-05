@@ -108,7 +108,13 @@ fn probe() {
             let message = format!("{error:#}");
             assert!(message.contains("offline mode"), "{message}");
             assert!(message.contains(MODEL_REPO), "{message}");
-            assert!(basemind::embeddings::is_load_failure(&error), "{message}");
+            assert!(
+                matches!(
+                    basemind::embeddings::embed_failure(&error),
+                    basemind::scan_retrieval::RetrievalError::ModelUnavailable(_)
+                ),
+                "{message}"
+            );
         }
         other => panic!("PROBE_MODE is not set by the parent test: {other:?}"),
     }

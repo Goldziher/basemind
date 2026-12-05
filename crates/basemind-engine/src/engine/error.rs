@@ -97,7 +97,7 @@ impl EngineError {
 /// `Internal`, so a host that retries reads [`RetrievalError::retryable`] before converting.
 ///
 /// [`RetrievalError::retryable`]: crate::scan_retrieval::RetrievalError::retryable
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(feature = "intelligence")]
 impl From<crate::scan_retrieval::RetrievalError> for EngineError {
     fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
         use crate::scan_retrieval::RetrievalError;
