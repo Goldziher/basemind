@@ -54,6 +54,46 @@ C++ and changed Go string contents (`structural_loose` ignores literal contents 
 commits it used to skip. The default `normalized` mode is unchanged. Fingerprints are computed on demand;
 nothing is rebuilt.
 
+## Upgrading from 0.34 to 0.35
+
+0.35 gives each persisted format a version of its own, so the release minor no longer wipes the blob
+store. In order:
+
+1. Update the plugin and the binary together, then restart every session. 0.35 reads the blob
+   namespace (`cache/blobs/v34/`) and the file maps 0.34 wrote, and each release keeps its group index
+   in its own directory (`cache/groups/<group>/v<minor>/` from 0.35 on), so a 0.34 and a 0.35 binary
+   can run side by side without opening, wiping or refusing each other's index. The sweep reaps the
+   older index once no process of that release runs and it has sat unwritten for
+   `BASEMIND_PRUNE_AFTER_DAYS`. On a team, everyone who shares a checked-in `basemind.toml` upgrades
+   before anyone adds a key new in 0.35: 0.34 rejects unknown keys.
+2. Run `basemind upgrade --plan` to see what the first scan costs, then `basemind scan`. `BLOB_FORMAT`
+   (34) and `INDEX_FORMAT` (41) are the values 0.34 had, so no blob is rewritten. The 0.35 group index is
+   built fresh under `v35/` from the stored file maps. The extractors and the resolver changed what
+   they emit (`EXTRACT_EPOCH` 22, `RESOLVE_EPOCH` 6), so each file is re-extracted and re-resolved
+   once with no wipe, and `GIT_HISTORY_FORMAT` 48 rebuilds the git-history index. With
+   `[code_search] embed = true`, the code-chunk vectors move to `cache/groups/<group>/code-lance/` and
+   are written again from the cached chunks without embedding.
+3. Expect the scan to return before the vectors and a first git-history index exist. A working-tree
+   `basemind scan` hands both to a background worker (the daemon, or a detached `embed-worker`):
+   `docs_search` answers by keyword and the history tools from the live walk until it finishes, and
+   `index_status` reports `embeddings` and `git_history_build`. `BASEMIND_EMBED_BACKGROUND=false`
+   keeps the work inline; `scan --staged`, `scan --rev` and `rescan` always embed as they go.
+4. Update scripts that parse `git_log`: a list row is `{sha, author, date, subject}` with a 12-digit
+   sha and names no files unless `files: true` (CLI `--files`) is passed, and the text block of
+   `git_log`, `git_blame`, `code_symbols`, `code_refs`, `docs_search` and `code_search` is TOON, or
+   compact JSON when that is shorter.
+5. Check the scope of the index if you rely on test or fixture content. The default test, fixture and
+   mock paths are wider, test data (`test_data/`, `__snapshots__/`, `*.snap`, `*.golden` and data files
+   under a test, fixture or mock directory) is list-only, and the always-on exclude floor drops tool
+   caches and lockfiles. `[scan] floor_allow` and a `!pattern` in `[scan] list_only` or `[documents]`
+   lists re-include a path.
+6. Embedders of `basemind-engine`: move to `basemind_engine::api`. `SharedEmbedder`, `LanceStore` and
+   `DocStore` return `RetrievalError` (match it by variant or `retryable()`; `embeddings::is_load_failure`
+   is gone), `Retrieval` is built with `Retrieval::none()` and its builders or `Retrieval::local()` and
+   is no longer `Copy`, `Reranker::rerank` takes a `&RerankControl`, and `OpenOptions` and `ScanSource`
+   are `#[non_exhaustive]`. Modules outside `api` are hidden unless `unstable-internals` is on and carry
+   no compatibility promise. See `docs/embedding.md`.
+
 ## Upgrading from 0.33 to 0.34
 
 0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:

@@ -10,6 +10,92 @@ An upgrade never asks you to wipe the cache. basemind keeps its index in a machi
 history under `cache/workspaces/<key>/`, and one content-addressed blob store under `cache/blobs/`
 shared by every workspace. The next scan migrates what changed and cleans up what it displaced.
 
+## Upgrading from 0.34 to 0.35
+
+0.35 gives each persisted format a version of its own, so the release minor no longer wipes the blob
+store. In order:
+
+1. Update the plugin and the binary together, then restart every session. 0.35 reads the blob
+   namespace (`cache/blobs/v34/`) and the file maps 0.34 wrote, and each release keeps its group index
+   in its own directory (`cache/groups/<group>/v<minor>/` from 0.35 on), so a 0.34 and a 0.35 binary
+   can run side by side without opening, wiping or refusing each other's index. The sweep reaps the
+   older index once no process of that release runs and it has sat unwritten for
+   `BASEMIND_PRUNE_AFTER_DAYS`. On a team, everyone who shares a checked-in `basemind.toml` upgrades
+   before anyone adds a key new in 0.35: 0.34 rejects unknown keys.
+2. Run `basemind upgrade --plan` to see what the first scan costs, then `basemind scan`. `BLOB_FORMAT`
+   (34) and `INDEX_FORMAT` (41) are the values 0.34 had, so no blob is rewritten. The 0.35 group index is
+   built fresh under `v35/` from the stored file maps. The extractors and the resolver changed what
+   they emit (`EXTRACT_EPOCH` 22, `RESOLVE_EPOCH` 6), so each file is re-extracted and re-resolved
+   once with no wipe, and `GIT_HISTORY_FORMAT` 48 rebuilds the git-history index. With
+   `[code_search] embed = true`, the code-chunk vectors move to `cache/groups/<group>/code-lance/` and
+   are written again from the cached chunks without embedding.
+3. Expect the scan to return before the vectors and a first git-history index exist. A working-tree
+   `basemind scan` hands both to a background worker (the daemon, or a detached `embed-worker`):
+   `docs_search` answers by keyword and the history tools from the live walk until it finishes, and
+   `index_status` reports `embeddings` and `git_history_build`. `BASEMIND_EMBED_BACKGROUND=false`
+   keeps the work inline; `scan --staged`, `scan --rev` and `rescan` always embed as they go.
+4. Update scripts that parse `git_log`: a list row is `{sha, author, date, subject}` with a 12-digit
+   sha and names no files unless `files: true` (CLI `--files`) is passed, and the text block of
+   `git_log`, `git_blame`, `code_symbols`, `code_refs`, `docs_search` and `code_search` is TOON, or
+   compact JSON when that is shorter.
+5. Check the scope of the index if you rely on test or fixture content. The default test, fixture and
+   mock paths are wider, test data (`test_data/`, `__snapshots__/`, `*.snap`, `*.golden` and data files
+   under a test, fixture or mock directory) is list-only, and the always-on exclude floor drops tool
+   caches and lockfiles. `[scan] floor_allow` and a `!pattern` in `[scan] list_only` or `[documents]`
+   lists re-include a path.
+6. Embedders of `basemind-engine`: move to `basemind_engine::api`. `SharedEmbedder`, `LanceStore` and
+   `DocStore` return `RetrievalError` (match it by variant or `retryable()`; `embeddings::is_load_failure`
+   is gone), `Retrieval` is built with `Retrieval::none()` and its builders or `Retrieval::local()` and
+   is no longer `Copy`, `Reranker::rerank` takes a `&RerankControl`, and `OpenOptions` and `ScanSource`
+   are `#[non_exhaustive]`. Modules outside `api` are hidden unless `unstable-internals` is on and carry
+   no compatibility promise. See the embedding guide in `docs/embedding.md`.
+
+## Upgrading from 0.33 to 0.34
+
+0.34 bumps the release minor, replaces the MCP tools and the agent messaging protocol. In order:
+
+1. Before anything else, check every boolean `BASEMIND_*` variable you set reads `1`, `true`,
+   `yes`, `on` or `0`, `false`, `no`, `off` (the manual's environment variables page). An
+   empty or blank value counts as unset and needs no change. Any other value now stops every
+   command below with an error naming the variable (`BASEMIND_ALLOW_EXTRA_ROOTS` and
+   `BASEMIND_ALLOW_DEPENDENCY_ROOTS` read it as a path list instead), and `false` now means false
+   where it used to mean true (`BASEMIND_GRAMMAR_OFFLINE`, `BASEMIND_GIT_DISCOVER_PARENTS`).
+2. Update the plugin and the binary together, then restart every session. The marketplace plugins,
+   npm and pip run the binary their manifest pins. OpenCode's `basemind-opencode` package, Hermes and
+   the status line run `basemind` from `PATH`, so update that binary too. On a team, everyone who
+   shares a checked-in `basemind.toml` upgrades before anyone adds a key new in 0.34 (`[analysis]`
+   `entry_points`, `[documents.dependencies]`): 0.33 rejects unknown keys, so a file that uses one
+   stops loading for a teammate still on 0.33.
+3. Run `basemind comms stop`, so the 0.33 daemon is replaced (see "Upgrading to agent comms v2" below).
+   The single 0.33 daemon holds the workspace lock of every repository a 0.33 client touched, even
+   through one call (`agents`, `memory put`) with `--root <repo>`, and the new `basemind scan` of
+   that repository then fails with "already running against this repo ... stop it first". The old
+   daemon keeps serving another repository through an upgrade only while it never touched the
+   repository being upgraded; stop it before you scan one it did. The 0.34 `scan` is forwarded to
+   the daemon, which reads its own environment, not yours (it warns when they differ): set
+   `BASEMIND_*` variables such as `BASEMIND_MIN_FREE_MB` in the daemon's environment, or stop the
+   daemon so the command starts one from yours.
+4. Run `basemind scan`. The index is wiped and rebuilt at its first open, and the blob store moves to
+   `cache/blobs/v34/`, so every file is re-extracted and every document re-embedded once (see "What
+   changes on upgrade" below). Run `basemind upgrade --plan` first to see what that costs, and rebuild one
+   worktree at a time (see `basemind upgrade --plan`).
+5. Re-run `basemind init` (or `/bm-init`) in each repository that has a basemind rules block. A block
+   written by 0.33 or earlier routes agents to `code` mode `outline` and the other retired tools;
+   init replaces the block in place with the verb-tool routing. Pass `--yes` when running it
+   without a terminal, or it only prints what it would change.
+6. Replace `permissions.allow` entries in `.claude/settings.json` and `.claude/settings.local.json`
+   that name a retired tool (`mcp__plugin_basemind_basemind__code`, `__git`, `__memory`, `__admin`,
+   `__graph`, `__web`, `__shell`, `__workspace`, `__agents`) or the `mcp__plugin_basemind_basemind__*`
+   wildcard, which also approves the tools that write. `basemind init --settings-target local` (or
+   `shared`) does this: it removes those entries and lists each read-only tool, under both the plugin
+   prefix and `mcp__basemind__`. `memory_save`, `index_rescan` and the agent tools keep asking.
+7. Update scripts and prompts for the tool renames ("Old tool and mode to new tool" below) and the `basemind agent`
+   CLI ("Upgrading to agent comms v2").
+8. If the daemon's HTTP front-end binds a non-loopback `BASEMIND_HTTP_ADDR`, it is now refused (the
+   daemon log says why) unless `BASEMIND_ALLOW_HTTP_REMOTE=1` is set in the daemon's environment as
+   well. The transport is plain HTTP, so the bearer token crosses the network in cleartext; prefer a
+   loopback address reached through an SSH tunnel or a TLS reverse proxy.
+
 ## Upgrading to the verb tools (ADR-0018)
 
 The mode-dispatched MCP tools `code`, `git`, `memory` and `admin` are replaced by one tool per job.
