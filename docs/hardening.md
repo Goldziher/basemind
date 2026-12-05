@@ -433,3 +433,27 @@ A wrong answer fails the run. `scripts/harden_baseline.py` compares the timings 
 of the machine's entry in `benchmarks/harden-baselines.json`; on a machine without one it prints the
 measured cases as a candidate to paste in. The budgets the timings are held to are in
 `basemind manual tool-call-budgets`.
+
+`BASEMIND_HARDEN_VERBS_GATE=1` (the nightly `hardening harness` job sets it) turns the verb timings into
+a gate: a p50 or p95 more than `verbs.gate_pct` (100) over its baseline, and more than `verbs.min_abs_us`,
+fails the run, as does any wrong or robustness answer. The `verbs.threshold_pct` (50) bound stays the
+warning; the gate is the looser tolerance a noisy shared runner does not cross by chance. A machine
+entry without a `verbs` object gates nothing.
+
+### Robustness
+
+The same invocation runs a robustness pass (`tests/harden/robustness.rs`, `verbs::robustness::harden_robustness`)
+on throwaway fixture repositories, not on this checkout. Every tool of the verb table is called against an
+empty root that was never scanned, a root scanned and then edited and deleted on disk (a stale index), and a
+populated root holding a multi-megabyte file, a binary file, a file that is not UTF-8, an empty file, a
+one-line megabyte, a non-UTF-8 file name, symlinks (valid, dangling, looping, and pointing outside the
+root) and a file outside the root. Each tool also gets its bad arguments (a missing, empty, absolute,
+traversing or replacement-character path, an unknown argument, a bad cursor, regex, relation, lane or
+revision, an inverted or oversized span, a wrong type). Ten calls, including two rescans, then overlap a
+rescan of the populated index, three times over.
+
+A call passes when it answers (with or without a `notice`) or is refused with a typed error the case
+allows (`invalid_argument`, `unavailable`, `index_unavailable`, `busy` or `cancelled`, read from
+`structuredContent.error` or the JSON-RPC code). It fails on an `internal` error (a panic), an error with no
+kind, a timeout, a transport failure, an answer where a refusal is required, and the content of the file
+outside the root. A record per case, `<tool>:robust_<state>_<case>`, goes to `verbs.ndjson` without timings.

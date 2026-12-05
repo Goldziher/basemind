@@ -117,3 +117,9 @@ runs a table of golden queries against the repository's own index, asserts the e
 and lines, counts false positives and negatives, records the resolution classes `code_refs` answered
 with, and records p50 and p95 over repeated calls. `scripts/harden_baseline.py` compares those with the
 committed baselines for the machine class and prints a regression; see `docs/hardening.md`.
+
+The same run holds a robustness pass: each tool is called against an empty, a stale and a populated
+fixture, with bad arguments, binary, huge, non-UTF-8 and symlinked files, and during a rescan. Every call
+must answer, with a `notice` where the answer is incomplete, or be refused with a typed error; a panic, an
+untyped error or a timeout fails the run. The nightly job gates the timings: a percentile more than
+`verbs.gate_pct` over the committed baseline fails it (`BASEMIND_HARDEN_VERBS_GATE=1`).

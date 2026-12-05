@@ -327,9 +327,29 @@ class VerbTests(unittest.TestCase):
         candidate = json.loads(out[out.rindex("{\n  \"verbs\"") :])
         self.assertEqual(candidate["verbs"]["basemind"]["code_symbols:exact"], {"p50_us": 1200, "p95_us": 3000})
 
+    def test_the_gate_tolerates_a_warned_rise_and_fails_a_larger_one(self) -> None:
+        status, out = self.run_main([self.verb(1000, 7000)], "--gate-verbs")
+        self.assertIn("REGRESSION basemind: code_symbols:exact p95", out)
+        self.assertNotIn("harden verb gate", out)
+        self.assertEqual(status, 0)
+        status, out = self.run_main([self.verb(1000, 9000)], "--gate-verbs")
+        self.assertIn("::error title=harden verb gate::basemind: code_symbols:exact p95 9000 us", out)
+        self.assertEqual(status, 1)
+
+    def test_the_gate_fails_a_wrong_answer_and_is_off_without_the_flag(self) -> None:
+        wrong = self.verb(1000, 4000, status="fail", notes=["panicked"])
+        status, out = self.run_main([wrong], "--gate-verbs")
+        self.assertIn("::error title=harden verb gate::basemind: code_symbols:exact: panicked", out)
+        self.assertEqual(status, 1)
+        status, _ = self.run_main([wrong])
+        self.assertEqual(status, 0)
+        status, _ = self.run_main([self.verb(1000, 9000)])
+        self.assertEqual(status, 0)
+
     def test_the_committed_baselines_name_the_verb_thresholds(self) -> None:
         committed = json.loads(self.module.DEFAULT_BASELINES.read_text())
-        self.assertEqual(sorted(committed["verbs"]), ["min_abs_us", "threshold_pct"])
+        self.assertEqual(sorted(committed["verbs"]), ["gate_pct", "min_abs_us", "threshold_pct"])
+        self.assertGreater(committed["verbs"]["gate_pct"], committed["verbs"]["threshold_pct"])
 
 
 if __name__ == "__main__":

@@ -114,6 +114,16 @@ if [ -n "${BASEMIND_HARDEN_VERBS:-}" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$
   else
     failed+=("verbs")
   fi
+
+  # The robustness pass: every tool against an empty, a stale and a populated fixture, bad arguments
+  # and a concurrent rescan, each answering or refusing with a typed error (tests/harden/robustness.rs).
+  if BASEMIND_HARDEN_VERBS_RESULTS="${VERBS}" \
+    cargo test --release ${feature_args[@]+"${feature_args[@]}"} --test harden -- \
+    --ignored --nocapture --test-threads=1 --exact verbs::robustness::harden_robustness; then
+    passed+=("robustness")
+  else
+    failed+=("robustness")
+  fi
 fi
 
 echo
@@ -126,7 +136,8 @@ echo "failed (${#failed[@]}): ${failed[*]:-<none>}"
 
 # Scan and git-history build times against benchmarks/harden-baselines.json, for this machine class
 # only (BASEMIND_HARDEN_MACHINE overrides the label). A regression is printed and annotated, and
-# fails the run only with BASEMIND_HARDEN_BASELINE_STRICT=1.
+# fails the run only with BASEMIND_HARDEN_BASELINE_STRICT=1. BASEMIND_HARDEN_VERBS_GATE=1 fails it on a
+# verb timing past the `verbs.gate_pct` tolerance of the baselines file, or a wrong verb answer.
 if [ -z "${BASEMIND_HARDEN_SKIP_SUITE:-}" ] && [ -s "${RESULTS}" ]; then
   verbs_args=()
   if [ -s "${VERBS}" ]; then verbs_args=(--verbs "${VERBS}"); fi

@@ -749,6 +749,7 @@ jobs:
       - name: run harden.sh
         env:
           BASEMIND_HARDEN_VERBS: "1"
+          BASEMIND_HARDEN_VERBS_GATE: "1"
         run: ./scripts/harden.sh
 
       # ~keep A root of its own: harden.sh truncates its root's results, and the bound is judged on a fresh cache.

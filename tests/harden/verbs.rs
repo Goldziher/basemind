@@ -24,6 +24,8 @@ use super::ServiceHandle;
 
 #[path = "verbs_cases.rs"]
 mod cases;
+#[path = "robustness.rs"]
+mod robustness;
 #[cfg(test)]
 #[path = "verbs_tests.rs"]
 mod tests;
