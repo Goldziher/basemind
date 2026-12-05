@@ -275,7 +275,8 @@ fn the_window_can_end_at_a_revision_or_a_day_instead_of_head() {
 
     let both = hotspots(root, &["--rev", "HEAD", "--until", "2020-01-01"]);
     assert!(!both.status.success());
-    assert!(String::from_utf8_lossy(&both.stderr).contains("`until` or `rev`"));
+    let both_stderr = String::from_utf8_lossy(&both.stderr);
+    assert!(both_stderr.contains("`--until` or `--rev`"), "{both_stderr}");
     let bad = hotspots(root, &["--until", "yesterday"]);
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("`2026-01-31`"));

@@ -32,6 +32,9 @@ const FILES: [(&str, &str); 8] = [
     ("f4.ts", "export const f4 = 4;\n"),
 ];
 
+/// The files a scan visits: the source files and the committed `basemind.toml`.
+const SCANNED: usize = FILES.len() + 1;
+
 fn config() -> ConfigV1 {
     let mut cfg = ConfigV1::with_defaults();
     cfg.documents.embed = false;
@@ -148,7 +151,7 @@ fn a_fresh_checkout_of_the_indexed_revision_reads_no_file_and_runs_no_resolve_pa
     let report = scan_working(&root, &mut store);
 
     assert_eq!(report.stats.updated, 0, "no file is read again");
-    assert_eq!(report.stats.skipped_unchanged, FILES.len());
+    assert_eq!(report.stats.skipped_unchanged, SCANNED);
     assert_eq!(report.resolve_mode, Some(ResolveMode::Skipped));
     assert_eq!(rows(&store), before);
 }
@@ -167,7 +170,7 @@ fn a_checkout_changing_two_files_reads_those_and_matches_a_scan_from_scratch() {
     let report = scan_working(&root, &mut store);
 
     assert_eq!(report.stats.updated, 2, "exactly the changed files are read");
-    assert_eq!(report.stats.skipped_unchanged, FILES.len() - 2);
+    assert_eq!(report.stats.skipped_unchanged, SCANNED - 2);
     assert_eq!(report.resolve_mode, Some(ResolveMode::Incremental));
     let after = rows(&store);
     assert_ne!(before, after, "the edit moves the resolution rows");
