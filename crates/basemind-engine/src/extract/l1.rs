@@ -171,6 +171,7 @@ fn dedupe_symbols(syms: Vec<Symbol>) -> Vec<Symbol> {
                     existing.decorators.push(d);
                 }
             }
+            existing.scope.exported |= sym.scope.exported;
         } else {
             slot.push((sym.name.clone(), keep.len()));
             keep.push(sym);
@@ -191,12 +192,11 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
     let mut decorators: Vec<String> = Vec::new();
     let mut scope = SymbolScope::default();
     let mut definition: Option<Node> = None;
-    // The outline is a map of what a file exposes, not of what its function bodies compute:
-    // bindings and nested definitions inside a function/method/lambda are implementation detail.
-    // A Rust `fn` item is the exception: it is a named item callable by path in its scope (test
-    // fixtures, helpers), and a call to it would otherwise resolve to nothing.
-    let nested_rust_fn = |n: Node| lang == "rust" && n.kind() == "function_item";
-
+    let mut nested = false;
+    // The outline is a map of what a file defines, not of what its function bodies compute: a
+    // binding declared inside a function/method/lambda is implementation detail. A *definition*
+    // nested in a body (a Python `def`, a JS function, a Rust `fn`) is callable from its scope and
+    // is kept, as a child of the container its range sits in.
     for cap in m.captures() {
         let cname = capture_name(q, cap.index);
         let node = cap.node;
@@ -211,15 +211,18 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                 }
             }
         } else if let Some(suffix) = cname.strip_prefix("symbol.") {
-            // Decided before the signature is built: most value matches in JS and Python are
-            // function locals, and their signature would be collapsed only to be dropped.
-            if !nested_rust_fn(node) && is_function_local(root, node) {
-                return None;
-            }
-            kind = Some(match SymbolKind::from_capture_suffix(suffix) {
+            let captured = match SymbolKind::from_capture_suffix(suffix) {
                 SymbolKind::Field if is_static_final(node, source) => SymbolKind::Const,
                 other => other,
-            });
+            };
+            // Decided before the signature is built: most value matches in JS and Python are
+            // function locals, and their signature would be collapsed only to be dropped.
+            let local = is_function_local(root, node);
+            if local && is_local_binding(captured) {
+                return None;
+            }
+            nested |= local;
+            kind = Some(captured);
             let begin = after_attributes(node);
             start_byte = begin.start_byte() as u32;
             end_byte = node.end_byte() as u32;
@@ -261,6 +264,8 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             kind.unwrap_or(SymbolKind::Unknown),
             signature.as_deref().unwrap_or_default(),
         );
+        scope.exported =
+            super::visibility::is_exported(lang, node, source, name, kind.unwrap_or(SymbolKind::Unknown), nested);
     }
 
     if lang == "sql" {
@@ -314,6 +319,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         end_col: end.column as u32,
         is_test: false,
         metrics: None,
+        exported: false,
     }
 }
 
@@ -429,6 +435,16 @@ pub(super) const FUNCTION_SCOPE_KINDS: &[&str] = &[
     "anonymous_function",
     "anonymous_function_creation_expression",
 ];
+
+/// True when a capture of `kind` is a function-local binding rather than a definition: the outline
+/// drops these from a function body, while a nested function, class or type stays as its container's
+/// child.
+fn is_local_binding(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Variable | SymbolKind::Const | SymbolKind::Field | SymbolKind::Decorator
+    )
+}
 
 /// True when `node` sits inside a function-like scope (it has a function/method/lambda ancestor).
 /// The node itself being a function does not count: top-level and class-level functions and methods

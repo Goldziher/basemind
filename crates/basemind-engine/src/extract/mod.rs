@@ -55,6 +55,7 @@ mod symbol_metrics_tests;
 #[cfg(test)]
 mod symbol_test_marker_tests;
 mod test_marker;
+mod visibility;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -181,7 +182,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call site on the declaring block, and a module `source` with a relative path is an import.
 /// - 22: symbol metrics read a table of node kinds per language (Go, Java, JavaScript, TypeScript,
 ///   C, C++, C#, Rust, Python and shell) instead of one shared table.
-pub const EXTRACT_EPOCH: u16 = 22;
+/// - 25: a symbol records whether it is `exported`, and a definition nested in a function body is
+///   kept as its container's child instead of dropped with the function's local bindings. (23 and
+///   24 belong to the SQL relations change, #731.)
+pub const EXTRACT_EPOCH: u16 = 25;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -340,6 +344,11 @@ pub struct SymbolScope {
     /// Size and branching of a function-like symbol; `None` for any other symbol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<SymbolMetrics>,
+    /// The definition is part of its file's public surface: `pub` in Rust, a name without a leading
+    /// `_` in Python, `export` in JavaScript and TypeScript, a capitalised name in Go, `public` in
+    /// Java and C#. A definition nested in a function body is never exported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exported: bool,
 }
 
 /// Complexity of one function-like symbol, counted from node kinds in the outline walk.

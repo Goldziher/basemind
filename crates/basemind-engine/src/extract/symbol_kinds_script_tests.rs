@@ -76,6 +76,7 @@ fn bash_outlines_functions_and_top_level_variables() {
         ("build_all", Function),
         ("ci_only", Function),
         ("deploy", Function),
+        ("helper", Function),
         ("log", Function),
     ];
     assert_eq!(got, symbols(&want));
