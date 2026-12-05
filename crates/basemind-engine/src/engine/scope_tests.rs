@@ -342,7 +342,13 @@ fn bare_clone(source: &Path) -> (tempfile::TempDir, Repo) {
     let bare = dir.path().join("mirror.git");
     git(
         dir.path(),
-        &["clone", "-q", "--bare", source.to_str().expect("utf-8 path"), "mirror.git"],
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            source.to_str().expect("utf-8 path"),
+            "mirror.git",
+        ],
     );
     let repo = Repo::open_bare(&bare).expect("open the bare clone");
     (dir, repo)
@@ -352,7 +358,14 @@ fn bare_clone(source: &Path) -> (tempfile::TempDir, Repo) {
 fn tree_to_tree_scopes_of_a_bare_repository_equal_a_normal_clones() {
     let (dir, normal) = fixture();
     let (_bare_dir, bare) = bare_clone(dir.path());
-    for value in ["HEAD~2..HEAD", "v1..", "..HEAD~1", "HEAD~2...HEAD", "v1...HEAD", "HEAD...HEAD"] {
+    for value in [
+        "HEAD~2..HEAD",
+        "v1..",
+        "..HEAD~1",
+        "HEAD~2...HEAD",
+        "v1...HEAD",
+        "HEAD...HEAD",
+    ] {
         assert_eq!(
             sorted(&scope_of(&bare, value).expect(value)),
             sorted(&scope_of(&normal, value).expect(value)),

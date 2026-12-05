@@ -76,7 +76,16 @@ fn checkout() -> tempfile::TempDir {
     git(&root, &["add", "."]);
     git(
         &root,
-        &["-c", "user.name=t", "-c", "user.email=t@e.x", "commit", "-q", "-m", "base"],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.x",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ],
     );
     dir
 }

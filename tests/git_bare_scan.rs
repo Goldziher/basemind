@@ -41,7 +41,13 @@ fn fixture(scratch: &Path) -> (PathBuf, PathBuf) {
     let bare = normal.parent().unwrap().join("mirror.git");
     run(
         scratch,
-        &["clone", "-q", "--bare", normal.to_str().unwrap(), bare.to_str().unwrap()],
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            normal.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
     );
     (normal, bare)
 }
@@ -84,7 +90,11 @@ fn a_bare_root_scanned_at_a_revision_indexes_that_revisions_files() {
     let hits = basemind::query::search_symbols(&store, "gamma", None).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].path.as_str(), Some("a.rs"));
-    assert_eq!(listing(&bare), before, "the scan writes nothing into the bare repository");
+    assert_eq!(
+        listing(&bare),
+        before,
+        "the scan writes nothing into the bare repository"
+    );
 }
 
 #[test]
@@ -95,7 +105,11 @@ fn a_bare_root_scanned_at_the_first_commit_does_not_see_the_second() {
     let tree = GitTreeSource::new(repo, "HEAD~1").unwrap();
     let store = scan_at(&bare, ScanSource::Custom(Arc::new(tree)));
     assert_eq!(basemind::query::search_symbols(&store, "alpha", None).unwrap().len(), 1);
-    assert!(basemind::query::search_symbols(&store, "gamma", None).unwrap().is_empty());
+    assert!(
+        basemind::query::search_symbols(&store, "gamma", None)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

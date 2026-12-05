@@ -143,7 +143,14 @@ mod tests {
     #[test]
     fn a_missing_escaping_or_root_source_is_unresolved() {
         let (targets, probes) = resolve(&["main.tf"], "main.tf", &["./gone", "../../out", "./"]);
-        assert_eq!(targets, [ModuleTarget::Unresolved; 3]);
+        assert_eq!(
+            targets,
+            vec![
+                ModuleTarget::Unresolved,
+                ModuleTarget::Unresolved,
+                ModuleTarget::Unresolved
+            ]
+        );
         assert!(probes.contains("gone"));
     }
 }
