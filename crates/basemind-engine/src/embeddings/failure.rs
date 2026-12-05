@@ -66,4 +66,36 @@ mod tests {
         assert!(RetrievalError::Embed(cause()).retryable());
         assert!(RetrievalError::Cancelled.retryable());
     }
+
+    /// A host reads the failure apart from the error kind alone: a transient embed call is
+    /// retryable and settles to `Internal`, a missing model is `Unavailable`, with no text parsed.
+    #[test]
+    fn a_transient_and_a_missing_model_have_different_engine_kinds() {
+        use crate::engine::error::EngineError;
+
+        let transient = embed_failure(&anyhow!("the model call timed out"));
+        let missing = embed_failure(&crate::embeddings::load_failure_for_test("no weights in the cache"));
+        assert!(transient.retryable());
+        assert!(!missing.retryable());
+        assert_ne!(EngineError::from(transient).kind(), EngineError::from(missing).kind());
+    }
+
+    /// The embed entry points raise the typed failure, so a caller with only the model in hand
+    /// still tells a retryable bad input from a model that is not to be had.
+    #[test]
+    fn an_empty_text_is_a_retryable_embed_failure() {
+        use crate::embeddings::{SharedEmbedder, static_tier};
+
+        let embedder = SharedEmbedder::load("fast", 1, 1).expect("the fast preset exists");
+        let single = embedder.embed("").expect_err("an empty text is refused");
+        assert!(matches!(single, RetrievalError::Embed(_)), "{single:?}");
+        assert!(single.retryable());
+        let static_embedder =
+            SharedEmbedder::load(static_tier::STATIC_HASH_PRESET, 1, 1).expect("the static preset exists");
+        let batch = static_embedder
+            .embed_batch(&["a", ""])
+            .expect_err("an empty text is refused");
+        assert!(matches!(batch, RetrievalError::Embed(_)), "{batch:?}");
+        assert!(batch.retryable());
+    }
 }

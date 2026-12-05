@@ -175,10 +175,10 @@ mod enabled {
                 reranker: self.reranker_for(&reranker.preset),
                 candidates: reranker.top_k,
             });
-            let embed = |text: &str| -> Result<Vec<f32>, String> {
+            let embed = |text: &str| -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
                 match &embedder {
-                    Ok(embedder) => embedder.embed_query(text).map_err(|error| error.to_string()),
-                    Err(reason) => Err(reason.clone()),
+                    Ok(embedder) => embedder.embed_query(text),
+                    Err(reason) => Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(reason.clone())),
                 }
             };
             let inputs = RankInputs {
@@ -187,7 +187,7 @@ mod enabled {
                 owed,
                 embed: match &embedder {
                     Ok(_) => Ok(&embed),
-                    Err(reason) => Err(reason.clone()),
+                    Err(reason) => Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(reason.clone())),
                 },
                 rerank,
             };

@@ -212,7 +212,11 @@ pub fn resolve_embed_threads(max_threads: usize) -> usize {
 /// the per-chunk embedding fan-out) to at most `current_num_threads()` workers.
 ///
 /// A later caller asking for another width logs once at `warn` which width applies.
-pub fn embed_pool(max_threads: usize) -> Result<&'static rayon::ThreadPool> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Runtime`] when the OS refuses to start the pool's threads.
+pub(crate) fn embed_pool(max_threads: usize) -> Result<&'static rayon::ThreadPool, RetrievalError> {
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let pool = crate::thread_pool::built_once(&EMBED_POOL, || {
         rayon::ThreadPoolBuilder::new()
@@ -220,7 +224,8 @@ pub fn embed_pool(max_threads: usize) -> Result<&'static rayon::ThreadPool> {
             .thread_name(|i| format!("bm-embed-{i}"))
             .build()
             .context("build the embedding thread pool")
-    })?;
+    })
+    .map_err(|error| RetrievalError::Runtime(format!("{error:#}")))?;
     crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "embedding", max_threads, pool);
     Ok(pool)
 }
@@ -275,7 +280,6 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
         SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
             .with_batch_tokens(spec.batch_tokens)
             .embed_batch(texts)
-            .map_err(|error| embed_failure(&error))
     }
 }
 
@@ -379,18 +383,23 @@ impl SharedEmbedder {
     ///
     /// The call is routed through the process-wide bounded [`embed_pool`] so it
     /// cannot saturate the global rayon pool used by the code-map scanner.
-    pub fn embed(&self, text: &str) -> Result<Vec<f32>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::ModelUnavailable`] when the model is not to be had,
+    /// [`RetrievalError::Embed`] when this one call failed (it can succeed later).
+    pub fn embed(&self, text: &str) -> Result<Vec<f32>, RetrievalError> {
         if text.is_empty() {
-            return Err(anyhow!("embed: input text must not be empty"));
+            return Err(RetrievalError::Embed("embed: input text must not be empty".into()));
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fake) = self.fake {
-            return fake(text);
+            return fake(text).map_err(|error| embed_failure(&error));
         }
         if let Some(backend) = &self.static_backend {
             return Ok(backend.embed(text));
         }
-        load_failure::recent(&self.model_name)?;
+        load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
         let (config, model, text) = (self.config.clone(), self.model_name.clone(), text.to_string());
         load_failure::remember(
             &self.model_name,
@@ -400,14 +409,20 @@ impl SharedEmbedder {
                 results
                     .pop()
                     .ok_or_else(|| anyhow!("embed_texts returned empty result"))
-            })?,
+            })
+            .map_err(|error| embed_failure(&error))?,
         )
+        .map_err(|error| embed_failure(&error))
     }
 
     /// Embed a search query: [`Self::embed`] with the preset's query prefix in front, which
     /// asymmetric models need to put a query and the passages it should find in one space (for
     /// example `arctic-embed-m-v2.0` wants `query: `). Passages are embedded without it.
-    pub fn embed_query(&self, query: &str) -> Result<Vec<f32>> {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::embed`].
+    pub fn embed_query(&self, query: &str) -> Result<Vec<f32>, RetrievalError> {
         self.embed(&with_query_prefix(self.query_prefix().as_deref(), query))
     }
 
@@ -432,18 +447,26 @@ impl SharedEmbedder {
     ///
     /// The call is routed through the process-wide bounded [`embed_pool`] so it
     /// cannot saturate the global rayon pool used by the code-map scanner.
-    pub fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::embed`].
+    pub fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fake) = self.fake {
-            return texts.iter().map(|text| fake(text)).collect();
+            return texts
+                .iter()
+                .map(|text| fake(text))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| embed_failure(&error));
         }
         if let Some(backend) = &self.static_backend {
             return static_tier::embed_batch(backend.as_ref(), texts);
         }
-        load_failure::recent(&self.model_name)?;
+        load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
@@ -457,6 +480,7 @@ impl SharedEmbedder {
             })?;
             load_failure::remember(&self.model_name, outcome)
         })
+        .map_err(|error| embed_failure(&error))
     }
 
     /// [`Self::run_on_embed_pool`] for a model call serving `kind`, recorded for the release
@@ -545,10 +569,11 @@ pub fn rerank(
     documents: Vec<String>,
     config: &xberg::core::config::RerankerConfig,
     preset: &str,
-) -> Result<Vec<xberg::RerankedDocument>> {
+) -> Result<Vec<xberg::RerankedDocument>, RetrievalError> {
     rerank_tracked(preset, || {
         xberg::rerank(query, documents, config).map_err(anyhow::Error::from)
     })
+    .map_err(|error| embed_failure(&error))
 }
 
 /// [`rerank`] around any model call `work`.
@@ -885,6 +910,17 @@ mod tests {
             .expect("no such preset");
         assert!(matches!(error, RetrievalError::ModelUnavailable(_)), "{error:?}");
         assert!(!error.retryable());
+    }
+
+    /// A load failure is recognised by the type the memo raises, never by its text: a fresh error
+    /// that merely mentions a download is one failed call, not an unavailable model.
+    #[test]
+    fn a_load_failure_is_recognised_by_type_not_text() {
+        let typed = super::load_failure_for_test("something went wrong");
+        assert!(super::load_failure::is_load_failure(&typed));
+        let untyped = anyhow!("failed to download the model from huggingface");
+        assert!(!super::load_failure::is_load_failure(&untyped));
+        assert!(matches!(embed_failure(&untyped), RetrievalError::Embed(_)));
     }
 
     #[test]

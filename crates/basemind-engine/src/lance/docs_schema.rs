@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::Context;
 #[cfg(test)]
 use lancedb::arrow::arrow_array::ListArray;
 use lancedb::arrow::arrow_array::builder::{
@@ -12,6 +12,8 @@ use lancedb::arrow::arrow_array::builder::{
 };
 use lancedb::arrow::arrow_array::{Array, BooleanArray, RecordBatch, StringArray, UInt32Array};
 use lancedb::arrow::arrow_schema::{DataType, Field, Schema, SchemaRef};
+
+use crate::scan_retrieval::RetrievalError;
 
 /// One row per chunk of a document.
 pub const DOC_CHUNKS_TABLE: &str = "doc_chunks";
@@ -158,7 +160,12 @@ pub struct DocMeta {
 
 /// The `doc_chunks` batch of `docs`. A vector of another dimension is an error: it would fail the
 /// whole write.
-pub fn chunks_batch(dim: u16, docs: &[DocRows]) -> Result<RecordBatch> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Store`] when a chunk carries a vector of another dimension or the batch cannot
+/// be built.
+pub fn chunks_batch(dim: u16, docs: &[DocRows]) -> Result<RecordBatch, RetrievalError> {
     let mut doc_key = StringBuilder::new();
     let mut chunk_ord = UInt32Builder::new();
     let mut mime_type = StringBuilder::new();
@@ -199,11 +206,14 @@ pub fn chunks_batch(dim: u16, docs: &[DocRows]) -> Result<RecordBatch> {
                     embedding.append(true);
                 }
                 Some(vector) => {
-                    return Err(anyhow!(
-                        "chunk {} of {} has a vector of dimension {}, the store holds {dim}",
-                        chunk.chunk_ord,
-                        doc.doc_key,
-                        vector.len()
+                    return Err(RetrievalError::Store(
+                        format!(
+                            "chunk {} of {} has a vector of dimension {}, the store holds {dim}",
+                            chunk.chunk_ord,
+                            doc.doc_key,
+                            vector.len()
+                        )
+                        .into(),
                     ));
                 }
                 None => {
@@ -236,10 +246,15 @@ pub fn chunks_batch(dim: u16, docs: &[DocRows]) -> Result<RecordBatch> {
         ],
     )
     .context("assemble doc_chunks batch")
+    .map_err(|error| RetrievalError::store(&error))
 }
 
 /// The `docs` batch of `docs`.
-pub fn docs_batch(docs: &[DocRows]) -> Result<RecordBatch> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Store`] when the batch cannot be built.
+pub fn docs_batch(docs: &[DocRows]) -> Result<RecordBatch, RetrievalError> {
     let mut doc_key = StringBuilder::new();
     let mut mime_type = StringBuilder::new();
     let mut title = StringBuilder::new();
@@ -275,13 +290,14 @@ pub fn docs_batch(docs: &[DocRows]) -> Result<RecordBatch> {
         ],
     )
     .context("assemble docs batch")
+    .map_err(|error| RetrievalError::store(&error))
 }
 
-fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T> {
+fn column<'a, T: 'static>(batch: &'a RecordBatch, name: &str) -> Result<&'a T, RetrievalError> {
     batch
         .column_by_name(name)
         .and_then(|c| c.as_any().downcast_ref::<T>())
-        .ok_or_else(|| anyhow!("`{name}` column missing or of another type"))
+        .ok_or_else(|| RetrievalError::Store(format!("`{name}` column missing or of another type").into()))
 }
 
 fn optional(array: &UInt32Array, i: usize) -> Option<u32> {
@@ -289,7 +305,11 @@ fn optional(array: &UInt32Array, i: usize) -> Option<u32> {
 }
 
 /// Append the chunk rows of `batch` (projected to [`HIT_COLUMNS`]) to `out`.
-pub fn decode_chunk_hits(batch: &RecordBatch, out: &mut Vec<DocChunkHit>) -> Result<()> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Store`] when the batch lacks a column of the expected type.
+pub fn decode_chunk_hits(batch: &RecordBatch, out: &mut Vec<DocChunkHit>) -> Result<(), RetrievalError> {
     let doc_key = column::<StringArray>(batch, "doc_key")?;
     let chunk_ord = column::<UInt32Array>(batch, "chunk_ord")?;
     let mime_type = column::<StringArray>(batch, "mime_type")?;
@@ -322,7 +342,11 @@ pub fn decode_chunk_hits(batch: &RecordBatch, out: &mut Vec<DocChunkHit>) -> Res
 }
 
 /// Append the `docs` rows of `batch` to `out`.
-pub fn decode_doc_meta(batch: &RecordBatch, out: &mut Vec<DocMeta>) -> Result<()> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Store`] when the batch lacks a column of the expected type.
+pub fn decode_doc_meta(batch: &RecordBatch, out: &mut Vec<DocMeta>) -> Result<(), RetrievalError> {
     let doc_key = column::<StringArray>(batch, "doc_key")?;
     let title = column::<StringArray>(batch, "title")?;
     let n_chunks = column::<UInt32Array>(batch, "n_chunks")?;
@@ -346,7 +370,11 @@ pub fn decode_doc_meta(batch: &RecordBatch, out: &mut Vec<DocMeta>) -> Result<()
 }
 
 /// The `doc_key` column of `batch`.
-pub fn decode_keys(batch: &RecordBatch, out: &mut Vec<String>) -> Result<()> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Store`] when the batch lacks the `doc_key` column.
+pub fn decode_keys(batch: &RecordBatch, out: &mut Vec<String>) -> Result<(), RetrievalError> {
     let doc_key = column::<StringArray>(batch, "doc_key")?;
     out.extend((0..batch.num_rows()).map(|i| doc_key.value(i).to_string()));
     Ok(())

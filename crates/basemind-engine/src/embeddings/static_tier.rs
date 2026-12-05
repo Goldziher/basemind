@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow};
+use crate::scan_retrieval::RetrievalError;
 
 /// The preset name that selects [`HashingBackend`].
 pub const STATIC_HASH_PRESET: &str = "static-hash";
@@ -103,12 +103,16 @@ pub fn tier_key(preset: &str) -> Option<String> {
 }
 
 /// Embed `texts` with `backend`, refusing an empty text as the model path does.
-pub fn embed_batch(backend: &dyn StaticVectorBackend, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Embed`] when a text is empty.
+pub fn embed_batch(backend: &dyn StaticVectorBackend, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
     texts
         .iter()
         .map(|text| {
             if text.is_empty() {
-                return Err(anyhow!("embed: input text must not be empty"));
+                return Err(RetrievalError::Embed("embed: input text must not be empty".into()));
             }
             Ok(backend.embed(text))
         })

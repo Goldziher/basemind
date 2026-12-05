@@ -254,7 +254,7 @@ fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
 fn on_store<T>(
     lance: &LanceStore,
     what: &'static str,
-    work: impl FnOnce(&LanceStore) -> anyhow::Result<T>,
+    work: impl FnOnce(&LanceStore) -> Result<T, crate::scan_retrieval::RetrievalError>,
 ) -> Result<T, EngineError> {
     work(lance).map_err(|e| EngineError::internal(format!("{what}: {e}")))
 }
@@ -331,7 +331,7 @@ pub(crate) fn purge_every_vector_row(ws: &Workspace) -> PurgeOutcome {
 fn on_every_store(
     ws: &Workspace,
     what: &'static str,
-    work: impl Fn(&LanceStore) -> anyhow::Result<u64>,
+    work: impl Fn(&LanceStore) -> Result<u64, crate::scan_retrieval::RetrievalError>,
 ) -> PurgeOutcome {
     let Ok(tables) = std::fs::read_dir(DataRoot::current().memory_vectors_dir_of(&ws.identity.group)) else {
         return PurgeOutcome::default();
