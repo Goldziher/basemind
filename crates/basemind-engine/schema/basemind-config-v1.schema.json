@@ -193,7 +193,8 @@
         "eager_l2": true,
         "extra_roots": [],
         "max_candidates": 500000,
-        "incremental_resolve_max": 0
+        "incremental_resolve_max": 0,
+        "seed_worktree_map": false
       }
     },
     "code_intel": {
@@ -820,6 +821,11 @@
           "format": "uint",
           "minimum": 0,
           "default": 0
+        },
+        "seed_worktree_map": {
+          "description": "Off by default. When on, the first scan of a view that holds no entry yet looks for another\nworktree of the repository group whose indexed git tree equals this one's and logs whether it\nfound one (`worktree seed plan`). It changes nothing the scan indexes: it measures how often\na seed would apply before one is built (see `docs/manual/worktree-seed.md`).",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false

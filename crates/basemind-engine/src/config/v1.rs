@@ -189,6 +189,12 @@ pub struct ScanConfig {
     /// larger delta, for example a fresh checkout of a distant revision.
     #[serde(default = "ScanConfig::default_incremental_resolve_max")]
     pub incremental_resolve_max: usize,
+    /// Off by default. When on, the first scan of a view that holds no entry yet looks for another
+    /// worktree of the repository group whose indexed git tree equals this one's and logs whether it
+    /// found one (`worktree seed plan`). It changes nothing the scan indexes: it measures how often
+    /// a seed would apply before one is built (see `docs/manual/worktree-seed.md`).
+    #[serde(default)]
+    pub seed_worktree_map: bool,
 }
 
 impl ScanConfig {
@@ -264,6 +270,7 @@ impl Default for ScanConfig {
             extra_roots: Self::default_extra_roots(),
             max_candidates: Self::default_max_candidates(),
             incremental_resolve_max: Self::default_incremental_resolve_max(),
+            seed_worktree_map: false,
         }
     }
 }

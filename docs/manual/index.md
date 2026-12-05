@@ -31,6 +31,7 @@ disagree.
 | `basemind manual tracing` | The `tracing` spans of a scan: names, fields, levels and how a subscriber reads latency from them. |
 | `basemind manual profiling` | Profiling a slow scan with the `profiling` build profile and `samply`. |
 | `basemind manual trace-file` | Writing a Chrome trace of a slow scan with `BASEMIND_TRACE` and reading it in Perfetto. |
+| `basemind manual worktree-seed` | Reusing an indexed worktree's file map for a new one: the tree key, the donor lookup, what to measure first. |
 | `basemind manual observability` | Exporting spans and metrics as OpenTelemetry (the `otel` build feature): variables, metrics, the file exporter, privacy. |
 | `basemind manual troubleshooting` | What to check when a tool is missing, empty or failing. |
 

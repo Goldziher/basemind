@@ -49,6 +49,7 @@ pages!(
     "tracing",
     "profiling",
     "trace-file",
+    "worktree-seed",
     "observability",
     "troubleshooting",
 );
