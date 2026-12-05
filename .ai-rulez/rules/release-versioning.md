@@ -11,12 +11,13 @@ x-ai-rulez:
 # Release Versioning
 
 basemind versions are bumped across every shipped surface in lock-step. The single sanctioned bumper is
-`mise run release:sync-version X.Y.Z` (script: `scripts/release-bump.sh`, also bumps every plugin
-manifest version in lock-step). Never hand-edit one
+`mise run set-version X.Y.Z` (`release:sync-version` is an alias; script: `scripts/release-bump.sh`,
+which also bumps every plugin manifest version in lock-step). The task runs the bump, then
+`scripts/check_release_versions.py X.Y.Z`, then the plugin regeneration scripts. Never hand-edit one
 surface without the others — `cargo publish` / npm / PyPI all enforce version uniqueness, so
 the workflow's per-registry skip detection breaks on a partial bump.
 
-## Surfaces (all updated by `release:sync-version`)
+## Surfaces (all updated by `set-version`)
 
 `scripts/check_release_versions.py <version>` is the authoritative list: the bump script and the
 publish workflow both run it, and it fails on any surface that is missing or disagrees.
@@ -26,6 +27,7 @@ publish workflow both run it, and it fails on any surface that is missing or dis
 | `Cargo.toml` `[package] version` | `X.Y.Z` or `X.Y.Z-rc.N` | Source of truth. |
 | `crates/basemind-engine/Cargo.toml` `[package] version`, and the root's `basemind-engine` requirement | `X.Y.Z` or `X.Y.Z-rc.N` | Published before `basemind`. |
 | `crates/basemind-agents/Cargo.toml` `[package] version`, and the root's `basemind-agents` requirement | `X.Y.Z` or `X.Y.Z-rc.N` | Published to crates.io before `basemind` (ADR-0040). |
+| `crates/{lsp-positions,stack-graphs,tree-sitter-graph,tree-sitter-stack-graphs}/Cargo.toml` `[package] version`, and the `version` requirement on each in `basemind-engine` and the other forks | `X.Y.Z` or `X.Y.Z-rc.N` | Vendored forks, published before `basemind-engine`; every crate published to crates.io carries the release version. `basemind-engine-tower` and `basemind-engine-embed` are `publish = false` and stay `0.0.0`. |
 | `npm-package/package.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | Same shape as Cargo. |
 | `pip-package/pyproject.toml` `version` | `X.Y.Z` or `X.Y.ZrcN` | PyPI canonical form (`basemind`, binary wrapper). |
 | `pip-package/basemind/__init__.py` `__version__` | matches `pyproject.toml` | Used by `downloader.py` to compute the GH release URL. |
@@ -71,7 +73,7 @@ back from the tag. `workflow_dispatch` accepts a manual tag input for re-runs.
 The marketplaces serve `./plugin` from `main`, so the release commit reaches `main` only after its
 release is public. Nothing else lands on `main` while a release is in flight.
 
-1. On a branch `release/vX.Y.Z` cut from `main`: `mise run release:sync-version X.Y.Z`, remove
+1. On a branch `release/vX.Y.Z` cut from `main`: `mise run set-version X.Y.Z`, remove
    the unreleased-surface marker (`unreleased-surface.toml` under `.github/`), move the changelog's `[Unreleased]` entries under the version.
    Commit, push the branch, never `main`.
 2. `gh workflow run ci.yaml --ref release/vX.Y.Z` and `gh workflow run hardening.yaml --ref
