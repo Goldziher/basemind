@@ -22,9 +22,7 @@ MANIFESTS = [
 
 def load_checker() -> ModuleType:
     """Load scripts/check_release_versions.py as a module."""
-    spec = importlib.util.spec_from_file_location(
-        "check_release_versions", ROOT / "scripts/check_release_versions.py"
-    )
+    spec = importlib.util.spec_from_file_location("check_release_versions", ROOT / "scripts/check_release_versions.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -46,17 +44,11 @@ class ForkVersionTests(unittest.TestCase):
 
     def problems(self, version: str) -> list[str]:
         """Disagreements in the Cargo manifests only; the other surfaces are absent from the tree."""
-        return [
-            line
-            for line in self.module.check(self.root, version)
-            if line.startswith(("crates/", "Cargo.toml"))
-        ]
+        return [line for line in self.module.check(self.root, version) if line.startswith(("crates/", "Cargo.toml"))]
 
     def rewrite(self, rel: str, old: str, new: str) -> None:
         path = self.root / rel
-        path.write_text(
-            path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8"
-        )
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
 
     def test_every_fork_is_a_surface(self) -> None:
         surfaces = {rel for rel, _, _ in self.module.SURFACES}
@@ -78,15 +70,11 @@ class ForkVersionTests(unittest.TestCase):
         ):
             path = self.root / rel
             path.write_text(
-                self.module.re.sub(
-                    pattern, r"\g<1>0.3.6\g<2>", path.read_text(encoding="utf-8"), count=1
-                ),
+                self.module.re.sub(pattern, r"\g<1>0.3.6\g<2>", path.read_text(encoding="utf-8"), count=1),
                 encoding="utf-8",
             )
         lines = self.problems(VERSION)
-        self.assertIn(
-            "crates/lsp-positions/Cargo.toml: expected 0.36.0, got 0.3.6", lines
-        )
+        self.assertIn("crates/lsp-positions/Cargo.toml: expected 0.36.0, got 0.3.6", lines)
         self.assertIn(
             "crates/stack-graphs/Cargo.toml: basemind-lsp-positions requirement expected 0.36.0, got 0.3.6",
             lines,
@@ -96,9 +84,7 @@ class ForkVersionTests(unittest.TestCase):
         for rel in MANIFESTS:
             path = self.root / rel
             text = path.read_text(encoding="utf-8")
-            text = self.module.re.sub(
-                r'(?m)^version = "[^"]+"$', f'version = "{VERSION}"', text
-            )
+            text = self.module.re.sub(r'(?m)^version = "[^"]+"$', f'version = "{VERSION}"', text)
             text = self.module.re.sub(
                 r'(package = "basemind-[a-z-]+", version = ")[^"]+(")',
                 rf"\g<1>{VERSION}\g<2>",
@@ -121,8 +107,7 @@ class ForkVersionTests(unittest.TestCase):
         lines = self.problems(VERSION)
         self.assertTrue(
             any(
-                "crates/tree-sitter-stack-graphs/Cargo.toml: basemind-stack-graphs requirement"
-                in line
+                "crates/tree-sitter-stack-graphs/Cargo.toml: basemind-stack-graphs requirement" in line
                 for line in lines
             )
         )

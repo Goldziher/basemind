@@ -117,7 +117,12 @@ class ReadRedirectTests(HookCase):
     def test_the_line_threshold_is_configurable(self) -> None:
         self.mark_indexed("s")
         path = self.write("src/lib.rs", "line\n" * 10)
-        payload = {"session_id": "s", "tool_name": "Read", "cwd": str(self.repo), "tool_input": {"file_path": str(path)}}
+        payload = {
+            "session_id": "s",
+            "tool_name": "Read",
+            "cwd": str(self.repo),
+            "tool_input": {"file_path": str(path)},
+        }
         out = self.run_hook(GUARD, payload, BASEMIND_GUARD="redirect-read", BASEMIND_GUARD_READ_MIN_LINES="5")
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
 

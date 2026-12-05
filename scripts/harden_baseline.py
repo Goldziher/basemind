@@ -213,9 +213,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--strict", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_BASELINE_STRICT"))
     )
-    parser.add_argument(
-        "--gate-verbs", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_VERBS_GATE"))
-    )
+    parser.add_argument("--gate-verbs", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_VERBS_GATE")))
     args = parser.parse_args(argv)
 
     measured = measurements(args.results)

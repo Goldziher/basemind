@@ -6,9 +6,7 @@ use std::sync::Arc;
 
 use basemind_engine::api::types::code::CodeOutlineParams;
 use basemind_engine::api::types::refs::CodeRefsParams;
-use basemind_engine::api::{
-    Config, ConfigSource, DataRoot, Engine, EngineConfig, RelPath, Workspace, WorkspaceSpec,
-};
+use basemind_engine::api::{Config, ConfigSource, DataRoot, Engine, EngineConfig, RelPath, Workspace, WorkspaceSpec};
 
 const FIXTURE: &str = "pub fn helper() {}\n\npub fn driver() {\n    helper();\n}\n";
 

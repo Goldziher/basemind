@@ -33,12 +33,14 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    `engine::Engine::new` installs it, and core, retrieval and engine code read the installed value
    (`config::engine::with` / `current`). A process that installs none gets
    `EngineConfig::default()`: the platform data home and the documented defaults.
+
 2. **A second engine shares the first.** `Engine::new` with a configuration equal to the installed
    one returns another handle on it. Any other configuration is refused with
    `EngineError::Unavailable`, so no engine's `config()` disagrees with what the library uses. The
    data home is compared as a directory: paths equal component by component, or canonicalised to
    one path (a symlinked spelling is the same home). `config::engine::update` is a test seam that
    bypasses the rule and is compiled only for tests and the `test-support` feature.
+
 3. **No environment reads below the root layer.** `cli::env_config` is the one place that maps
    the documented variables onto `EngineConfig`, with each variable's former parsing. A relative
    `BASEMIND_DATA_HOME` or `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR` is resolved against the current
@@ -48,13 +50,16 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    listed with counts: the `Env` secret a `basemind.toml` names by its variable, and the two
    `ProjectDirs` lookups that define the platform defaults (the data home, the user-level agents
    policy).
+
 4. **Children get the installed data home.** The comms daemon spawn sets `BASEMIND_DATA_HOME` from
    the installed `DataRoot`, and a launched agent gets it through `LaunchConfig::data_home`, which
    also guards the launch root in place of the launcher's variable. An embedder that configured
    its data home in code does not split its state from the daemon it starts.
+
 5. **Grammars live under the data home** (`<data home>/grammars`) unless the operator sets
    `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`, which keeps its meaning. The language pack is
    configured once per process, before its first use.
+
 6. **The process-wide ceilings stay statics.** The memory reading, the footprint admissions, the
    document semaphore and the abandoned-thread ledger measure or bound the process, not a
    configuration: a second engine would share the same memory and the same OS threads, and an
@@ -67,12 +72,14 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    `MemoryProbe` (a usage and a limit, no tokio or rayon type), and `memory_probe::footprint_gate`
    builds a gate over it. The default probe is `sysres`, so the process default is unchanged.
    Per-store runtimes stay owned by their store, as before.
+
 7. **Retrieval builds its runtimes in one module** (`lance::runtime`, ADR-0023 rule 3): document
    extraction's multi-thread runtime, and one current-thread runtime per vector store that the
    store shuts down when dropped. They never share a blocking pool: an extraction past its
    deadline is abandoned while its blocking work keeps its thread, so a shared pool would let hung
    parses hold up every search, and a dropped store's spawned lance tasks would keep its file
    handles open on a runtime that outlives it.
+
 8. **`Engine::builder` makes a self-contained engine.** `Engine::new` and decisions 1 and 2 describe
    the process default. `Engine::builder().config(..).build()` returns an engine that owns its
    configuration and installs nothing, so engines on different data homes coexist in one process.

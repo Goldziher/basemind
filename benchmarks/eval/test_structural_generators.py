@@ -319,7 +319,10 @@ class Scanner(unittest.TestCase):
         found = lg.import_statements(src, "java")
         self.assertEqual([specs for _, specs in found], [["a.b.Foo"], ["a.b.C.m"], ["a.b.C"], ["a.b"]])
         self.assertEqual(found[1][0], "import static a.b.C.m;")
-        self.assertEqual([specs for _, specs in lg.import_statements(JAVA, "java")], [["java.util.List"], ["java.util.Objects.requireNonNull"]])
+        self.assertEqual(
+            [specs for _, specs in lg.import_statements(JAVA, "java")],
+            [["java.util.List"], ["java.util.Objects.requireNonNull"]],
+        )
 
 
 class Generator(unittest.TestCase):
