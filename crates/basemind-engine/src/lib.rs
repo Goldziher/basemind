@@ -256,6 +256,9 @@ pub mod version;
 pub mod watch_health;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod wire;
+#[cfg(feature = "documents")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod worker_footprint;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod workspace_id;
 pub use config::Config;

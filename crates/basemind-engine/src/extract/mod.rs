@@ -24,6 +24,8 @@ pub(crate) mod doc_tessdata;
 pub mod doc_tiers;
 #[cfg(feature = "documents")]
 pub mod doc_worker;
+#[cfg(feature = "documents")]
+pub(crate) mod doc_worker_limits;
 pub(crate) mod http;
 #[cfg(test)]
 mod infra_relations_tests;
@@ -221,6 +223,13 @@ pub enum ExtractError {
     #[cfg(feature = "documents")]
     #[error("document extraction worker failed ({reason}): {detail}")]
     DocWorker { reason: &'static str, detail: String },
+    /// The document extraction worker was ended by one of its own resource limits
+    /// (`[documents] worker_memory_mb` / `worker_cpu_secs`, issue #721). `limit` is `memory`, `cpu`
+    /// or `resource` when the platform only reports that a job-object ceiling ended it. The file is
+    /// reported failed and the scan continues with a fresh worker.
+    #[cfg(feature = "documents")]
+    #[error("document extraction worker exceeded its {limit} limit: {detail}")]
+    DocWorkerLimit { limit: &'static str, detail: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
