@@ -248,7 +248,7 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                         | SymbolKind::Setter
                 )
             )
-            .then(|| super::metrics::measure(lang, node, source));
+            .then(|| super::metrics::measure(lang, definition_body_node(node), source));
         }
     }
 
@@ -451,6 +451,21 @@ fn is_function_local(root: Node, node: Node) -> bool {
             _ => return false,
         }
     }
+}
+
+/// The node whose subtree holds a function's body: C and C++ tag a function by its
+/// `function_declarator`, a descendant of the `function_definition` that carries the body, so the
+/// metrics are read from the definition; every other tag already is the definition.
+fn definition_body_node(node: Node) -> Node {
+    let mut current = node;
+    while let Some(parent) = current.parent() {
+        match parent.kind() {
+            "function_definition" if is_declarator_chain(parent, node) => return parent,
+            "pointer_declarator" | "parenthesized_declarator" | "reference_declarator" => current = parent,
+            _ => break,
+        }
+    }
+    node
 }
 
 /// True when `node` is `function`'s own declarator, reached through `declarator` fields. C and C++

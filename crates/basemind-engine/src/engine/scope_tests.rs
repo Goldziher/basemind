@@ -383,10 +383,10 @@ fn work_tree_scopes_of_a_bare_repository_are_unavailable() {
     let (dir, _normal) = fixture();
     let (_bare_dir, bare) = bare_clone(dir.path());
     for value in ["", "HEAD", "HEAD~1"] {
-        let error = scope_of(&bare, value).expect_err(value);
+        let error = scope_of(&bare, value).expect_err(value).settled();
         assert!(matches!(error, EngineError::Unavailable(_)), "{value}: {error:?}");
         assert!(error.to_string().contains("bare repository"), "{value}: {error}");
     }
-    let staged = change_scope(&bare, &ChangeBase::Staged).expect_err("staged");
+    let staged = change_scope(&bare, &ChangeBase::Staged).expect_err("staged").settled();
     assert!(matches!(staged, EngineError::Unavailable(_)), "{staged:?}");
 }
