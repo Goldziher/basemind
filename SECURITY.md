@@ -122,7 +122,8 @@ lists what is verified before each is used and where. For grammars:
   `tesseract-ocr/tessdata_fast` at a pinned commit and refused when its SHA-256 differs from the pin
   ([`ATTRIBUTIONS.md`](ATTRIBUTIONS.md#tesseract-trained-models-downloaded-on-first-use) lists both).
   `basemind models prefetch --ocr eng` fetches it ahead of use. A directory the operator supplies
-  (`BASEMIND_TESSDATA_DIR`) is trusted as placed: basemind does not hash its files.
+  (`BASEMIND_TESSDATA_DIR`) is used as placed, but a pinned file (`eng`) whose SHA-256 differs from the pin is
+  reported once in the log with both hashes, because an operator may supply other trained data on purpose.
 - The cache is `<data home>/grammars/tree-sitter-language-pack/v<version>/libs` (`BASEMIND_DATA_HOME`),
   or the same suffix under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`. On Unix it must be owned by the
   current user or root and not be group- or other-writable, or it is not used.

@@ -161,11 +161,14 @@ fn check_manifest_against_pin() -> Result<(), String> {
     let manifest = manager
         .fetch_manifest()
         .map_err(|e| format!("read the grammar manifest to check its pin: {e}"))?;
-    let bundle = manifest
-        .platforms
-        .get(&platform)
-        .ok_or_else(|| format!("the grammar manifest lists no bundle for {platform}"))?;
-    verify(pin, &bundle.sha256, &platform)
+    check_listed_hash(pin, manifest.platforms.get(&platform).map(|bundle| bundle.sha256.as_str()), &platform)
+}
+
+/// The manifest's hash for `platform` (`None` when it lists no bundle) against the pin. Runs before
+/// the pack downloads anything, so a refusal leaves the grammar cache as it was.
+fn check_listed_hash(pin: &str, listed: Option<&str>, platform: &str) -> Result<(), String> {
+    let listed = listed.ok_or_else(|| format!("the grammar manifest lists no bundle for {platform}"))?;
+    verify(pin, listed, platform)
 }
 
 fn pin_status_with(table: &PinTable, platform: &str) -> PinStatus {
@@ -212,6 +215,24 @@ mod tests {
         assert_eq!(verify(HASH_A, HASH_A, "linux-x86_64"), Ok(()));
         let refusal = verify(HASH_A, HASH_B, "linux-x86_64").expect_err("a tampered manifest is refused");
         assert!(refusal.contains(HASH_A) && refusal.contains(HASH_B), "{refusal}");
+        assert!(refusal.contains("linux-x86_64"), "{refusal}");
+    }
+
+    #[test]
+    fn a_manifest_whose_bundle_hash_differs_is_refused_naming_both_hashes_and_the_cache_stays_empty() {
+        let cache = tempfile::tempdir().expect("tempdir");
+        let refusal = check_listed_hash(HASH_A, Some(HASH_B), "linux-x86_64").expect_err("the tampered hash is refused");
+        assert!(refusal.contains(HASH_A) && refusal.contains(HASH_B), "{refusal}");
+        assert_eq!(check_listed_hash(HASH_A, Some(HASH_A), "linux-x86_64"), Ok(()));
+        assert!(
+            std::fs::read_dir(cache.path()).expect("read cache").next().is_none(),
+            "a refused bundle writes nothing"
+        );
+    }
+
+    #[test]
+    fn a_manifest_without_the_platform_is_refused() {
+        let refusal = check_listed_hash(HASH_A, None, "linux-x86_64").expect_err("no bundle is listed");
         assert!(refusal.contains("linux-x86_64"), "{refusal}");
     }
 

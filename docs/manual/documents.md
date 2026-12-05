@@ -87,13 +87,29 @@ What this does not cover:
   user.
 - **No resource limits.** A worker's memory and CPU are not capped, and the footprint gate reads the
   scanning process only, so a worker that allocates without bound is not stopped by
-  `max_footprint_mb`. Limits and per-platform sandboxes are not implemented.
+  `max_footprint_mb`. Limits and per-platform sandboxes are not implemented; the design notes under
+  [Planned hardening](#planned-hardening) say what they would be.
 - **Code files are parsed in the scanning process.** Tree-sitter grammars (loaded as shared
   libraries) run in-process in both modes. For untrusted code, turn the document and OCR tiers off
   or run the whole scan in a container.
 - **It costs time.** Each worker starts a process and loads the extractor's models on first use, and
   every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
   one.
+
+### Planned hardening
+
+Two follow-ups are designed and not built. Neither changes the isolation mode's contract above.
+
+- **Resource limits and footprint accounting.** On Unix a worker sets `RLIMIT_AS` and `RLIMIT_CPU`
+  before it reads a document, with values taken from `[resources]`. On Windows each worker joins a
+  job object with a per-process memory limit and a CPU time limit. A worker that passes a limit is
+  killed and its file reported failed, as for `worker_crashed`. The workers' resident memory is
+  added to the memory gate's footprint reading, so admission and `max_footprint_mb` see it.
+- **Per-platform sandboxes.** Linux: Landlock, allowing read access to the input and the model
+  directory only, plus a seccomp deny list for sockets, process creation and `ptrace`; a kernel
+  without Landlock runs the worker unsandboxed with a logged notice. macOS: a deny-default profile
+  of the system sandbox that allows reading the input. Windows: a restricted token inside the job
+  object above. Each sandbox needs a test that proves the denial on its platform.
 
 ### Measuring the cost
 

@@ -54,14 +54,16 @@ Run one data home per container, on local disk, as a non-root user. A minimal im
 archive, which holds the binary with a `lib/` directory beside it (`scripts/package-release.sh`):
 
 ```dockerfile
-FROM debian:bookworm-slim
+ARG BASE_IMAGE=debian:bookworm-slim
+FROM ${BASE_IMAGE}
 
 ARG VERSION
+ARG ARCHIVE_URL=https://github.com/Goldziher/basemind/releases/download/v${VERSION}/basemind-x86_64-unknown-linux-gnu.tar.gz
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /opt/basemind \
- && curl -fsSL "https://github.com/Goldziher/basemind/releases/download/v${VERSION}/basemind-x86_64-unknown-linux-gnu.tar.gz" \
+ && curl -fsSL "${ARCHIVE_URL}" \
   | tar -xz -C /opt/basemind \
  && ln -s /opt/basemind/basemind /usr/local/bin/basemind
 
@@ -75,10 +77,15 @@ ENV BASEMIND_DATA_HOME=/data \
 VOLUME /data
 ```
 
+- **Build arguments.** `VERSION` picks the release. `ARCHIVE_URL` replaces the whole download
+  address, for an archive you host yourself or built locally, and `BASE_IMAGE` the base: a binary
+  built on a newer system than the default base needs a base with at least that C library.
+  `tests/deploy_manual_container_smoke.sh` builds this Dockerfile with both, scans a repository in
+  the image as the non-root user and runs a query, on the Linux leg of CI.
 - **The data home** is a volume, so the index survives the container. It must be a local disk of
   this container: the lock and the daemon registry assume one kernel and one pid namespace, so
   one data home belongs to one container. Sharing a volume between containers is not a supported
-  setup.
+  setup (see [Supported setup](#supported-setup) for what goes wrong).
 - **The comms directory** is set separately because `BASEMIND_DATA_HOME` does not move it. It holds
   the daemon's socket, so it must be short: the socket is `<comms dir>/g1/comms.sock`, and the
   kernel binds at most 107 bytes of path on Linux (103 on macOS), which leaves 93 bytes (89) for the
@@ -178,5 +185,23 @@ process memory: measure on your repository, with the limit you will run under.
 ## Supported setup
 
 One data home belongs to one container or one host user, on that machine's local disk. The
-single-writer lock and the daemon registry rely on one kernel and one pid namespace, so this page
-does not describe a data home shared between containers or hosts.
+single-writer lock and the daemon registry rely on one kernel and one pid namespace.
+
+What breaks when containers on one kernel share a data volume, read from the code
+(`crates/basemind-engine/src/boot_identity.rs`, `daemon_lock.rs`):
+
+- A record names its process by pid, and "is it alive" is `kill(pid, 0)` in the reader's own pid
+  namespace. A live daemon of another container has a pid the reader does not know, so the check
+  answers "gone" and the reader prunes the record: `comms doctor` and `comms stop --all` do not see
+  that daemon, and the daemon ceiling does not count it.
+- The same check answers "alive" for an unrelated process that happens to have the recorded pid in
+  the reader's namespace, so a dead holder can read as live. The boot identity does not help: two
+  containers on one kernel have the same boot id, and it separates boots, not namespaces.
+- The single-writer lock itself is a file lock held by the kernel, so two writers still exclude each
+  other across containers on one kernel. Containers on different hosts sharing a network volume get
+  no such guarantee.
+
+So a live holder in another pid namespace is treated as dead by the registry. The fix is to record a
+pid-namespace identity (on Linux the inode of `/proc/self/ns/pid`) beside the pid, and to report a
+record of another namespace as foreign instead of pruning it. Until that lands, keep one data home
+per container.

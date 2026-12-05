@@ -576,8 +576,9 @@ tessdata directory lacks, xberg downloads `<lang>.traineddata` from `tesseract-o
 commit `87416418657359cb625c412a48b6e1d6d41c29bd` and refuses a file whose SHA-256 differs from its pin (`eng`: `7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2`).
 `basemind models prefetch --ocr eng` fetches the file ahead of use into the configured directory. An operator who sets `BASEMIND_TESSDATA_DIR` (or
 `[ocr] tessdata_dir` in the user settings file) supplies the files instead: OCR reads that directory
-only, nothing is downloaded, and a missing file makes OCR unavailable; basemind does not hash a
-file the operator placed there. A repository's own `basemind.toml` cannot set it.
+only, nothing is downloaded, and a missing file makes OCR unavailable; basemind hashes a pinned
+file the operator placed there (`eng`) and logs once, naming both hashes, when it differs, and still
+uses it. A repository's own `basemind.toml` cannot set it.
 
 - **Source**: <https://github.com/tesseract-ocr/tessdata_fast>
 - **License**: Apache-2.0; the repository's `LICENSE` is the same text as `licenses/tesseract.txt`
