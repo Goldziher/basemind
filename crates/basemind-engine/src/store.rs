@@ -263,6 +263,12 @@ pub struct FileEntry {
     /// read. Additive within the minor: a map without the field decodes to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_oid: Option<String>,
+    /// What the file's code-chunk sidecar held when this entry was written, so a warm scan decides
+    /// the file is unchanged without opening the sidecar ([`crate::chunk_stamp`]). `None` for a map
+    /// that predates it, a scan with chunking off or a file with no sidecar; the next scan that finds
+    /// the sidecar stamps it. Additive within the minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_stamp: Option<crate::chunk_stamp::ChunkStamp>,
 }
 
 /// Per-document index entry — the doc-tier analogue of [`FileEntry`]. Records the content hash of
@@ -570,12 +576,13 @@ impl Store {
             view,
             Some(group::ReadAccess::HeldHandle),
             StoreIdentity::from_root(root),
+            false,
         )
     }
 
     /// [`Store::open_read_only`] under a host-supplied `identity` ([`Store::open_with_identity`]).
     pub fn open_read_only_with_identity(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity)
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity, false)
     }
 
     /// [`Store::open_read_only`] for one CLI command run with no daemon: when this process holds no
@@ -588,6 +595,7 @@ impl Store {
             view,
             Some(group::ReadAccess::BriefLock),
             StoreIdentity::from_root(root),
+            false,
         )
     }
 
@@ -599,17 +607,20 @@ impl Store {
     /// entirely leaves the daemon free to hold it; the daemon's own hosted read store attaches the
     /// writer's handle to a store opened this way.
     pub fn open_read_only_no_index(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root))
+        Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root), false)
     }
 
     /// Shared body for the read-only opens. `index_access` says how the group index may be reached,
     /// `None` for never (see [`Store::open_read_only`] vs [`Store::open_read_only_no_index`]).
+    /// `held_view` allows the index of another view to open while this process holds the workspace
+    /// write lock, for [`Store::open_held_view`] alone.
     #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
-    fn open_read_only_inner(
+    pub(crate) fn open_read_only_inner(
         root: &Path,
         view: &str,
         index_access: Option<group::ReadAccess>,
         identity: StoreIdentity,
+        held_view: bool,
     ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
         let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
@@ -648,7 +659,8 @@ impl Store {
         if matches!(index_access, Some(group::ReadAccess::BriefLock)) {
             wait_for_embed_worker(&basemind_dir);
         }
-        let index_db = if let Some(access) = index_access.filter(|_| schema_ok && !writer_lock_is_held(&basemind_dir)) {
+        let may_read_group = !writer_lock_is_held(&basemind_dir) || (held_view && group::group_is_held(&identity));
+        let index_db = if let Some(access) = index_access.filter(|_| schema_ok && may_read_group) {
             let (db, rebuild) = group::open_index_read_only(&identity, view, &index, access)?;
             index_rebuild_needed |= rebuild;
             db

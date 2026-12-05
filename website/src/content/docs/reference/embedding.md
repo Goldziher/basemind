@@ -88,6 +88,20 @@ Every operation is synchronous. Run it on a blocking thread from an async runtim
 `crates/engine-embed` is this recipe as a program that CI builds and runs on every platform the
 binaries ship for; it imports from `basemind_engine::api` only.
 
+## Pools and gates
+
+A host that serves many repositories from one process bounds its resources itself. `PoolConfig`
+holds the numbers: workspaces kept hot (`hot_cap`), read stacks kept warm (`warm_read_stack_cap`),
+how long an idle read stack lives (`read_stack_idle_ttl`), concurrent scans (`scan_slots`) and
+concurrent read-stack builds (`build_slots`). Its defaults are the daemon's, every `with_*` setter
+raises zero to one, and the engine reads no environment variable for them.
+
+The daemon's `scan_slots` and `build_slots` are process-wide and the first pool built decides them:
+one gate serves every workspace in the process, so a later pool with different counts runs its work
+under the first pool's counts. A host that needs a different bound supplies it to the first pool it
+builds, or runs a second process. This is the contract until the pool moves into the engine (#559),
+which can own one gate per pool.
+
 ## Seams on the engine
 
 `Engine::builder()` takes the parts a host supplies, and every workspace opened with
@@ -100,7 +114,6 @@ binaries ship for; it imports from `basemind_engine::api` only.
   `NoReranker` skips the stage. `Reranker::rerank` receives a `RerankControl` and returns
   `RetrievalError::Cancelled` once the caller has cancelled.
 - `memory_probe(Arc<dyn MemoryProbe>)` supplies the footprint gate's memory numbers.
-
 
 ## Adapting async services
 

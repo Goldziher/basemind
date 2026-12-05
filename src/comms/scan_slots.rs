@@ -12,8 +12,12 @@ use crate::pool_config::PoolConfig;
 
 static RESCAN_SLOTS: OnceLock<AsyncGate> = OnceLock::new();
 
-/// Size the daemon's scan slots from `config` ([`PoolConfig::scan_slots`]). The first call wins, so
-/// the slots one daemon's pool is configured with are the ones every scan takes.
+/// Size the daemon's scan slots from `config` ([`PoolConfig::scan_slots`]).
+///
+/// The slots are process-wide and the first call wins: one gate serves every scan a process runs,
+/// and it must not shrink under scans it already admitted. [`crate::comms::workspace_pool::WorkspacePool::with_config`]
+/// is the only caller, so the first pool built decides, and a later pool's `scan_slots` is ignored
+/// until the pool moves into the engine (#559).
 pub(crate) fn configure(config: &PoolConfig) {
     init(&RESCAN_SLOTS, config);
 }

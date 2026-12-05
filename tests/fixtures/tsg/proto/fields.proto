@@ -1,0 +1,38 @@
+syntax = "proto3";
+package acme.store;
+
+message Item {
+  string sku = 1;
+}
+
+enum Tier {
+  TIER_NONE = 0;
+}
+
+message Cart {
+  map<string, Item> items = 1;
+//            ^ defined: 4
+  map<int32, Cart.Entry> entries = 2;
+//           ^ defined: 12
+//                ^ defined: 37
+  map<string, acme.store.Item> remote = 3;
+//            ^ defined: 2
+//                 ^ defined: 2
+//                       ^ defined: 4
+  oneof payment {
+    Card card = 4;
+//  ^ defined: 36
+    Item gift = 5;
+//  ^ defined: 4
+    Tier tier = 6;
+//  ^ defined: 8
+  }
+  repeated Tier tiers = 7;
+//         ^ defined: 8
+  optional Entry latest = 8;
+//         ^ defined: 37
+  map<string, Unknown> lost = 9;
+//            ^ defined:
+  message Card {}
+  message Entry {}
+}

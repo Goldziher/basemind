@@ -63,6 +63,7 @@ fn workspace(data: &DataRoot, key: &str, root: &Path, group: &str, stem: char) -
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
     fs::write(

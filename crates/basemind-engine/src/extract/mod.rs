@@ -24,6 +24,8 @@ pub(crate) mod doc_tessdata;
 pub mod doc_tiers;
 #[cfg(feature = "documents")]
 pub mod doc_worker;
+#[cfg(feature = "documents")]
+pub(crate) mod doc_worker_limits;
 pub(crate) mod http;
 #[cfg(test)]
 mod infra_relations_tests;
@@ -40,6 +42,9 @@ mod query_walk;
 mod rationale;
 mod rust_macro_items;
 mod sql_header;
+#[cfg(test)]
+mod sql_relations_tests;
+mod sql_scope;
 mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
@@ -181,7 +186,13 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call site on the declaring block, and a module `source` with a relative path is an import.
 /// - 22: symbol metrics read a table of node kinds per language (Go, Java, JavaScript, TypeScript,
 ///   C, C++, C#, Rust, Python and shell) instead of one shared table.
-pub const EXTRACT_EPOCH: u16 = 22;
+/// - 23: a SQL query, view or function body is a call site on each table it reads or writes, and
+///   `ALTER`, `DROP` and `TRUNCATE` use the object they change; the callee is the schema-qualified
+///   object reference (`a.users`), so two schemas' tables stay apart.
+/// - 24: a SQL `WITH` binding is not a table use, and `DROP INDEX` keeps its schema.
+/// - 25: a JavaScript or TypeScript function named as the callback of a `describe`, `it` or `test`
+///   call (`it('adds', adds)`) records `is_test`.
+pub const EXTRACT_EPOCH: u16 = 25;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -212,6 +223,13 @@ pub enum ExtractError {
     #[cfg(feature = "documents")]
     #[error("document extraction worker failed ({reason}): {detail}")]
     DocWorker { reason: &'static str, detail: String },
+    /// The document extraction worker was ended by one of its own resource limits
+    /// (`[documents] worker_memory_mb` / `worker_cpu_secs`, issue #721). `limit` is `memory`, `cpu`
+    /// or `resource` when the platform only reports that a job-object ceiling ended it. The file is
+    /// reported failed and the scan continues with a fresh worker.
+    #[cfg(feature = "documents")]
+    #[error("document extraction worker exceeded its {limit} limit: {detail}")]
+    DocWorkerLimit { limit: &'static str, detail: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

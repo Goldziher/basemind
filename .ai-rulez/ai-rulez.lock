@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.15.0'
+ai_rulez_version = '5.16.0'
 scope = 'all'
-tree = 'sha256:aff050997c8444c42a22ed8aefa6c62dfa4e27dedc2d27e375e92c3dbbc8d6dd'
+tree = 'sha256:98efa11fb0b119c128eb8f07e91fb0fb0e97192cc7be1c5df17a54a7cbefd202'
 
 [[served]]
 name = 'adr-workflow'
@@ -214,13 +214,13 @@ digest = 'sha256:6f40b53a2c97b04753acc52788d0c4c439af5a9fa2065473a15053087855ac4
 kind = 'context'
 id = 'crate-layout'
 path = 'context/crate-layout.md'
-digest = 'sha256:8e770576c587654a4ecd0ba57d7f482fb91646c80c440db9c737ed9a9c29cdbd'
+digest = 'sha256:2101450333d27f3cfacd311f917302454c8243c6b21bcd889450647f4176a5d1'
 
 [[item]]
 kind = 'context'
 id = 'harden-harness'
 path = 'context/harden-harness.md'
-digest = 'sha256:93661c5648db214ed2720bb6a042d66cd7e781803824a44c2457f7294503de4a'
+digest = 'sha256:06c5c034c5d1ce771a9a17994f6fb9db36443e8de9e03f9f72aea75006ed86c0'
 
 [[item]]
 kind = 'context'
@@ -232,7 +232,7 @@ digest = 'sha256:c56f2040b16431b6bb0ee7a3f41c88566519060078e277aa80b435173283d0f
 kind = 'context'
 id = 'mcp-surface'
 path = 'context/mcp-surface.md'
-digest = 'sha256:e5a750107387b2e855dc11268cae8016dc1f4182fd141fe613783ee48870a37d'
+digest = 'sha256:f77eca8d66263e5f3d1b2149596500af99e5f7eed29ff49044d825a268862dcf'
 
 [[item]]
 kind = 'context'
@@ -286,13 +286,13 @@ digest = 'sha256:9b08b2235ee349531da00c205b383679de8321bcbcc5d519ed527fdc0e13904
 kind = 'rule'
 id = 'release-versioning'
 path = 'rules/release-versioning.md'
-digest = 'sha256:c8ec90750e1acd24215bb353f7a7aecbe07fdd43b66a573eb6a2455a575c2e49'
+digest = 'sha256:760d4b94875800da53e49702ca974ca34c93bc88cc92e1302df78f3d89d5e28a'
 
 [[item]]
 kind = 'rule'
 id = 'schema-and-blob-compat'
 path = 'rules/schema-and-blob-compat.md'
-digest = 'sha256:492b5ad318c635ba6c20f303a998f12e179d0f13aa8cc42c1e58cdef0240d37b'
+digest = 'sha256:ed6edb6998bc55f3fa646ecc222ca559ee4f4e6e16a14b5551d648cc1e8f9ee3'
 
 [[item]]
 kind = 'rule'

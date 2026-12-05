@@ -5,7 +5,7 @@ description: Enable the basemind status line in your Claude Code user settings (
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:4bec0f17f31181289e828bfbec33120b119bf4cbd1f7eee83576b58340073ddf
-Source-Hash: blake3:828d1707546b7a8362145b698816fc442cd2b2052220fb7e121b186b6d25e7c7
+Source-Hash: blake3:2a4bb229939291a6d0ce50b9b3d10dd4cf1cf2bb70f547684503cf75555dfa7d
 Schema-Version: v1
 -->
 

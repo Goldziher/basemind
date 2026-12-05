@@ -14,6 +14,7 @@ fn the_sorted_key_set_follows_every_store_mutation() {
         content_key: None,
         lines: 0,
         git_oid: None,
+        chunk_stamp: None,
     };
     let doc = || DocEntry {
         hash_hex: "bb".to_string(),

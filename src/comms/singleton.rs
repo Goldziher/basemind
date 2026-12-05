@@ -95,6 +95,28 @@ const SUN_PATH_MAX: usize = if cfg!(target_os = "linux") { 107 } else { 103 };
 const SPAWN_READY_TIMEOUT: Duration = super::daemon::HOLDER_DRAIN_WAIT.saturating_add(Duration::from_secs(15));
 /// Poll interval while waiting for a spawned daemon.
 const SPAWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Why a daemon in another pid namespace or on another machine cannot be seen or stopped from here.
+/// Shared by `basemind comms stop` and the auto-spawn refusal.
+pub fn foreign_daemon_message(dir: &Path, pid: u32) -> String {
+    format!(
+        "the daemon for {} runs in another pid namespace or on another host (pid {pid} there), so \
+         this process cannot see or stop it; run `basemind comms stop` where it runs",
+        dir.display()
+    )
+}
+
+/// The record in `dir` that names a daemon this process cannot see, judged with the reader's host
+/// and namespace made explicit so a test can reach the foreign path.
+fn foreign_daemon_in(
+    dir: &Path,
+    this_host: Option<&str>,
+    this_namespace: Option<u64>,
+) -> Option<crate::daemon_lock::DaemonRecord> {
+    let record = crate::daemon_lock::recorded_daemon(dir)?;
+    record.is_foreign_with(this_host, this_namespace).then_some(record)
+}
+
 /// Resolved per-user comms paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommsPaths {
@@ -129,6 +151,17 @@ pub enum SingletonError {
     /// A spawned daemon did not become reachable in time.
     #[error("spawned comms daemon did not become ready within the timeout")]
     SpawnTimeout,
+    /// A record in this generation names a daemon this process cannot see: it runs in another pid
+    /// namespace or on another machine, so a daemon spawned here would only converge on its lock.
+    #[error("{message}")]
+    ForeignDaemon {
+        /// The generation directory whose record names the daemon.
+        dir: PathBuf,
+        /// The pid the record names, meaningful only where that daemon runs.
+        pid: u32,
+        /// The operator-facing explanation.
+        message: String,
+    },
     /// The socket path exceeds what `sockaddr_un` can hold, so no daemon can ever bind it.
     /// Reported before spawning: waiting out the readiness timeout would blame a hang for what is
     /// really a path-length limit, which is how this first surfaced.
@@ -668,7 +701,21 @@ async fn ensure_daemon_as(
     if settled == takeover::Existing::Use {
         return Ok(());
     }
-    // No compatible daemon answered — we are about to spawn one. Enforce the machine ceiling for the
+    // No compatible daemon answered — we are about to spawn one. A record left by a daemon this
+    // process cannot see (another pid namespace or machine) is not a reason to spawn: the new
+    // daemon would converge on that holder's lock and exit 0, leaving the client to time out.
+    if let Some(record) = foreign_daemon_in(
+        &paths.comms_dir,
+        crate::boot_identity::host().as_deref(),
+        crate::boot_identity::namespace(),
+    ) {
+        return Err(SingletonError::ForeignDaemon {
+            dir: paths.comms_dir.clone(),
+            pid: record.pid,
+            message: foreign_daemon_message(&paths.comms_dir, record.pid),
+        });
+    }
+    // Enforce the machine ceiling for the
     // comms family first so a runaway (each isolated comms dir spawning its own detached daemon) is
     // refused loudly, not silently piled up. Counting per kind keeps another family's daemons from
     // consuming the comms budget. The count covers every generation's daemons, read from the

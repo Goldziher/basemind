@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:828d1707546b7a8362145b698816fc442cd2b2052220fb7e121b186b6d25e7c7",
+  "source_hash": "blake3:2a4bb229939291a6d0ce50b9b3d10dd4cf1cf2bb70f547684503cf75555dfa7d",
   "outputs": {
     ".claude-plugin/plugin.json": {
       "content_hash": "blake3:c3a399ef631457780b90b608409c13b43cf2bc5830df08671ae0a918f248d838",
@@ -35,7 +35,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/hooks/hooks.json": {
-      "content_hash": "blake3:0a0f7b9e78812f5583ae0ab231086e9b03351918727bbf111540a0339abcfe6c",
+      "content_hash": "blake3:26b25a3b7c365654979577c66ef7902bb370cdca16f3b2703dca7f1f3b0ed91b",
       "mode": "0644"
     },
     ".cursor-plugin/plugin.json": {
@@ -651,7 +651,7 @@
       "mode": "0644"
     },
     "gemini-extension.json": {
-      "content_hash": "blake3:e44c5b89df4c5b0d4713161670adb2ed43c134ea0c65fa6157665daeb3b13085",
+      "content_hash": "blake3:f23d82be6d34d474c557a927507f7eecb5fc51135bd9c9d1a62a7338f026f650",
       "mode": "0644"
     },
     "hooks/agent-as": {
@@ -659,11 +659,11 @@
       "mode": "0755"
     },
     "hooks/hooks.json": {
-      "content_hash": "blake3:867c04b108f6ad7e26e3b19e6152010c57f8d4ced06e69a6ebf6e7fde7e39c6b",
+      "content_hash": "blake3:50d676a9e3be7dce60fc2873499b2a9a6ae1e479965b7b359aca0ae971558913",
       "mode": "0644"
     },
     "hooks/inbox-notify": {
-      "content_hash": "blake3:b19567cab5258cd363d8f1dc15e82e35a5133e8cfae5b9d1dc2204420619706a",
+      "content_hash": "blake3:fb7318f768de82f0308fb62cb5bea58e52502d224269fb995438a625df1feda3",
       "mode": "0755"
     },
     "hooks/json-lib.sh": {
@@ -671,7 +671,7 @@
       "mode": "0644"
     },
     "hooks/pre-tool-guard": {
-      "content_hash": "blake3:88a61a072b9546eb44b2d7ad9d23d572e9c9f900fcc61cd6bd60f024036e64da",
+      "content_hash": "blake3:09acfcf4838ac323df17bf4cecfc9c69b43e34ac3f46c76596e14b692d4e700d",
       "mode": "0755"
     },
     "hooks/run-hook.cmd": {
@@ -679,12 +679,12 @@
       "mode": "0755"
     },
     "hooks/session-start": {
-      "content_hash": "blake3:b0943e155f2a969dc18b05a92f2864ad3cc32099f4b71da575e5544d8cee16ea",
+      "content_hash": "blake3:bb17b00971e477a98a97bda7ca4b634bb673ef337635339bd1d1e8ecbfc8dc45",
       "mode": "0755"
     },
     "hooks/subagent-start": {
       "content_hash": "blake3:55868d95d314eb6d74b1faf6d11660f67cee255f1d2fe6f7d751d747b723298f",
-      "mode": "0644"
+      "mode": "0755"
     },
     "kimi.plugin.json": {
       "content_hash": "blake3:d6f12bcc0cdf107c1fbfa63e95f90fc2d5506f2ab0eb21cebf3586e6e10464a9",

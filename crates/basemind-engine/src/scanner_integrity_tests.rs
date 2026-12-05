@@ -543,9 +543,9 @@ fn a_failed_purge_in_an_incremental_scan_still_writes_the_file_map() {
     assert_eq!(stale_entries_on_disk(&store).len(), 1);
 }
 
-/// A chunk sidecar is not trusted for existing: every pass that chunks reads its header, which
-/// states the payload's length, so one cut short by a power loss is chunked again by the next pass
-/// with no marker needed.
+/// A chunk sidecar cut short by a power loss is chunked again by the next pass that verifies blobs:
+/// it reads the sidecar header, which states the payload's length, where an ordinary warm pass
+/// answers from the stamp on the file's entry and opens no sidecar.
 #[cfg(feature = "code-search")]
 #[test]
 fn a_torn_chunk_sidecar_is_rebuilt_by_the_next_pass() {
@@ -575,7 +575,14 @@ fn a_torn_chunk_sidecar_is_rebuilt_by_the_next_pass() {
     let whole = std::fs::read(&sidecar).expect("the scan wrote a chunk sidecar");
     std::fs::write(&sidecar, &whole[..whole.len() - 1]).expect("tear the sidecar");
     assert!(store.peek_chunk_state(&hash_hex).is_err());
+    assert_eq!(
+        pass(&mut store).stats.skipped_unchanged,
+        1,
+        "an ordinary warm pass answers from the stamp"
+    );
 
+    std::mem::forget(crate::scan_evidence::ScanBreadcrumb::begin_in(&store.basemind_dir, root).expect("crumb"));
+    crate::scan_evidence::clear(&store.basemind_dir);
     assert_eq!(pass(&mut store).stats.updated, 1, "the file is chunked again");
 
     assert!(matches!(store.peek_chunk_state(&hash_hex), Ok(Some(_))));

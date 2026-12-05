@@ -31,6 +31,8 @@ pub mod chunk;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod chunk_stamp;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod config;
 /// Single-owner daemon lock + pidfile + the machine-wide, kind-tagged live-daemon registry and
 /// ceiling, shared by every daemon family.
@@ -143,6 +145,8 @@ pub mod scanner_docs_lane;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_embed_state;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_events;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_file;
@@ -254,6 +258,9 @@ pub mod version;
 pub mod watch_health;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod wire;
+#[cfg(feature = "documents")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod worker_footprint;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod workspace_id;
 pub use config::Config;

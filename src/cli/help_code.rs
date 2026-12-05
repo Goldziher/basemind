@@ -175,7 +175,9 @@ Returns: the files that import the target, transitively up to `--depth` levels (
 5), each with its depth and whether it sits in an import cycle. The target is a file, a symbol
 (`--symbol`), a change (`--diff <rev>`, `--diff A..B`) or the uncommitted changes (`--changed`).
 Each impacted file is bucketed prod, config, test or external with counts, and `order` says what to
-change first. `--fail-above <n>` exits 1 when more than `n` files are impacted.
+change first. With `--diff A..B --symbols`, each changed symbol carries the callers, importers and
+tests of the index its revision holds. `--fail-above <n>` exits 1 when more than `n` files are
+impacted.
 
 Example:
   basemind code impact src/store.rs --depth 2
@@ -516,15 +518,21 @@ Next: `basemind git hotspots` to weigh change against size.";
 
 /// `basemind git hotspots`.
 pub const GIT_HOTSPOTS: &str = "\
-When to use: looking for the files where frequent change meets size, the likeliest to need care.
+When to use: looking for the files, or the functions, where frequent change meets size, the
+likeliest to need care.
 
-Returns: per file, the commits and authors in the `--since` window (default `90d`), lines,
-symbols, the longest function and importers, listing files with two or more of these in the top
-10% of the files changed in the window. Raw numbers, no score. The window ends at HEAD's commit
+Returns: by default, per file, the commits and authors in the `--since` window (default `90d`),
+lines, symbols, the longest function and importers, listing files with two or more of these in the
+top 10% of the files changed in the window. With `--granularity symbol`, per function-like symbol
+of those files, the commits that changed its body and their authors (a walk of at most the 50
+newest commits touching the file, flagged when capped), lines, params, the deepest nesting and the
+cyclomatic count, again listing the symbols with two or more factors in their top slice; each row
+carries the percentile rank of every factor. Raw numbers, no score. The window ends at HEAD's commit
 time unless `--until YYYY-MM-DD` or `--rev <revision>` ends it earlier.
 
 Example:
   basemind git hotspots --since 30d
+  basemind git hotspots --since 30d --granularity symbol
   basemind git hotspots --since 30d --rev v1.0.0
 
 Next: `basemind code explain <path>` on a hotspot.";

@@ -59,4 +59,3 @@ The Claude Code plugin ships a pre-tool guard and a SubagentStart hook. Both are
 Every `redirect-read` decision appends `redirected` or `allowed` to `counters/read-redirect` in the hook state directory, so the redirected-to-allowed ratio can be read back.
 
 The SubagentStart hook injects the short tool-swap guidance into a new subagent's context, only for a session whose start-up probe found the workspace indexed.
-

@@ -1,2 +1,2 @@
-baseline = "v1.22.0"
+baseline = "v1.25.0"
 task_sets = ["governance", "governance-check", "lint-format"]

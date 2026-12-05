@@ -1,0 +1,54 @@
+syntax = "proto3";
+package acme.billing.v1;
+
+message Money {
+  int64 units = 1;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  PAID = 1;
+}
+
+message Invoice {
+  Money total = 1;
+//^ defined: 4
+  Status status = 2;
+//^ defined: 8
+  Line line = 3;
+//^ defined: 45
+  repeated Invoice.Line lines = 4;
+//         ^ defined: 13
+//                 ^ defined: 45
+  acme.billing.v1.Money fee = 5;
+//^ defined: 2
+//     ^ defined: 2
+//             ^ defined: 2
+//                ^ defined: 4
+  .acme.billing.v1.Money tax = 6;
+// ^ defined: 2
+//                 ^ defined: 4
+  v1.Money discount = 7;
+//^ defined: 2
+//   ^ defined: 4
+  billing.v1.Money other = 8;
+//^ defined: 2
+//           ^ defined: 4
+  Kind kind = 9;
+//^ defined: 51
+  Money.Missing nope = 10;
+//^ defined: 4
+//      ^ defined:
+  Unknown stranger = 11;
+//^ defined:
+  string label = 12;
+  message Line {
+    Money amount = 1;
+//  ^ defined: 4
+    Invoice parent = 2;
+//  ^ defined: 13
+  }
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+  }
+}

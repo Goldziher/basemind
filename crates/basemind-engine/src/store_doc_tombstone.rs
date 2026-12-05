@@ -1,9 +1,11 @@
-//! Tombstones for documents whose extraction timed out.
+//! Tombstones for documents whose extraction timed out or whose worker hit a resource ceiling.
 //!
 //! A document that overruns `[documents] extraction_timeout_secs` leaves no blob and no
 //! [`crate::store::DocEntry`], so without a record every scan would pay the full timeout for it again
-//! (and strand another abandoned thread). A tombstone remembers "this exact content, under these
-//! extraction limits, timed out", so the next scan skips it while nothing relevant changed.
+//! (and strand another abandoned thread). The same holds for a document a worker was killed for by
+//! its `[documents] worker_memory_mb` / `worker_cpu_secs` ceiling: retrying re-burns the ceiling.
+//! A tombstone remembers "this exact content, under these extraction limits, failed", so the next
+//! scan skips it while nothing relevant changed.
 //!
 //! A tombstone only applies when both halves match:
 //!
@@ -22,14 +24,16 @@ use crate::path::RelPath;
 use crate::store::Store;
 use crate::store_key_order::KeyOrder;
 
-/// Why an unchanged document is not re-extracted: it already timed out under these limits.
+/// Why an unchanged document is not re-extracted: it already timed out (or was ended by a worker
+/// resource ceiling) under these limits.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DocTombstone {
-    /// Content hash (hex) of the document that timed out.
+    /// Content hash (hex) of the document that failed.
     pub hash_hex: String,
-    /// [`crate::config::rules::doc_guard_digest`] of the limits it timed out under.
+    /// [`crate::config::rules::doc_guard_digest`] of the limits it failed under.
     pub guard_digest: String,
-    /// The per-file budget it overran, in seconds. Informational: shown in logs, not compared.
+    /// The per-file budget it overran, in seconds, or 0 for a worker-limit hit. Informational: shown
+    /// in logs, not compared.
     pub timeout_secs: u64,
 }
 

@@ -324,7 +324,7 @@ class VerbTests(unittest.TestCase):
 
     def test_an_unknown_machine_prints_the_measured_cases_as_a_candidate(self) -> None:
         _, out = self.run_main([self.verb(1200, 3000)], machine="elsewhere")
-        candidate = json.loads(out[out.rindex("{\n  \"verbs\"") :])
+        candidate = json.loads(out[out.rindex('{\n  "verbs"') :])
         self.assertEqual(candidate["verbs"]["basemind"]["code_symbols:exact"], {"p50_us": 1200, "p95_us": 3000})
 
     def test_the_gate_tolerates_a_warned_rise_and_fails_a_larger_one(self) -> None:
