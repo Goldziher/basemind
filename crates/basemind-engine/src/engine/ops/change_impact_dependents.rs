@@ -17,7 +17,7 @@ use crate::engine::import_graph::{Direction, Tiers, WalkLimits, import_graph};
 use crate::engine::refs::calls::{index_for_refs, run_find_callers};
 use crate::engine::rev_source::RevSource;
 use crate::engine::types::change_impact::{ChangeImpact, DependentCaller, SymbolDependents};
-use crate::engine::types::refs::{FindCallersParams, ReferenceHit};
+use crate::engine::types::refs::{FindCallersParams, ResolutionFilter};
 use crate::engine::workspace::{OpenOptions, Workspace};
 use crate::path::RelPath;
 use crate::store::{Store, view_name_for_rev};
@@ -28,6 +28,15 @@ use super::impact_calls::is_caller;
 const SYMBOLS_MAX: usize = 500;
 /// Call sites one symbol reports.
 const CALLERS_MAX: usize = 200;
+/// Name-scan hits one callers page reads: one past the cap, so a page that fills it is a real cut.
+const CALLERS_PAGE: usize = CALLERS_MAX + 1;
+/// Name-scan pages one symbol's caller list follows before it reports the list cut. A name whose
+/// first page is all non-caller hits reaches its callers on a later page; the bound keeps a name
+/// with far more non-caller than caller sites from paging without end.
+const CALLERS_PAGES_MAX: usize = 8;
+/// The resolutions that make a site a caller of the definition. A site resolved to another
+/// definition, to a local binding, or to an external name is not one (`is_caller`).
+const CALLER_RESOLUTIONS: &str = "same_file,imported,name_only,name_unique,path_match";
 /// Direct importers one symbol reports.
 const IMPORTERS_MAX: usize = 200;
 
@@ -217,10 +226,10 @@ fn dependents_of(
     revision: String,
     side: &'static str,
 ) -> Result<(SymbolDependents, bool), EngineError> {
-    let mut callers = callers_of(ws, path, name, kind, line, &revision)?;
+    let (mut callers, scanned_more) = callers_of(ws, path, name, kind, line, &revision)?;
     callers.sort_unstable_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     callers.dedup();
-    let callers_truncated = callers.len() > CALLERS_MAX;
+    let callers_truncated = scanned_more || callers.len() > CALLERS_MAX;
     callers.truncate(CALLERS_MAX);
 
     let (mut importers, importers_truncated, no_edges) = importers_of(ws, path, tiers);
@@ -250,7 +259,11 @@ fn dependents_of(
     ))
 }
 
-/// The call sites of the definition `name` at `path:line`, as `code_refs` callers lists them.
+/// The call sites of the definition `name` at `path:line`, as `code_refs` callers lists them, and
+/// whether the name scan had more hits after the last page read. A page holds the name scan's hits,
+/// which include sites that resolve to another definition, so the caller set is only complete when
+/// the scan ran out; paging past a page of non-caller hits is what keeps a caller from being
+/// silently dropped. `CALLERS_MAX` caps the rows, `CALLERS_PAGES_MAX` the work.
 fn callers_of(
     ws: &Workspace,
     path: &RelPath,
@@ -258,7 +271,7 @@ fn callers_of(
     kind: &str,
     line: u32,
     revision: &str,
-) -> Result<Vec<DependentCaller>, EngineError> {
+) -> Result<(Vec<DependentCaller>, bool), EngineError> {
     let store = ws.store_read();
     let index = index_for_refs(&store)?;
     let source = ws
@@ -267,28 +280,51 @@ fn callers_of(
         .map(|repo| RevSource::new(repo.clone(), revision.to_string(), ws.config.scan.max_file_bytes));
     let files = IndexedFiles::of(ws).at_rev(source.as_ref());
     let cache = ws.cache.load_full();
-    let params = FindCallersParams {
-        path: path.clone(),
-        name: name.to_string(),
-        substring: false,
-        kind: Some(kind.to_string()),
-        line: Some(line),
-        limit: Some(CALLERS_MAX as u32),
-        max_tokens: None,
-        cursor: None,
-        resolution: None,
-        scope: None,
-    };
-    let page = run_find_callers(&store, &*index, files, &cache, params, || None)?;
-    Ok(page
-        .hits
-        .into_iter()
-        .filter(|hit| is_caller(hit.resolution))
-        .map(|hit: ReferenceHit| DependentCaller {
-            path: hit.path,
-            line: hit.line,
-        })
-        .collect())
+    let filter = ResolutionFilter::parse(CALLER_RESOLUTIONS)
+        .map_err(|problem| EngineError::internal(format!("the caller resolution filter: {problem}")))?;
+    let mut callers: Vec<DependentCaller> = Vec::new();
+    let mut seen: AHashSet<(RelPath, u32)> = AHashSet::new();
+    let mut cursor = None;
+    let mut pages = 0;
+    let more;
+    loop {
+        let params = FindCallersParams {
+            path: path.clone(),
+            name: name.to_string(),
+            substring: false,
+            kind: Some(kind.to_string()),
+            line: Some(line),
+            limit: Some(CALLERS_PAGE as u32),
+            max_tokens: None,
+            cursor,
+            resolution: Some(filter),
+            scope: None,
+        };
+        let page = run_find_callers(&store, &*index, files, &cache, params, || None)?;
+        for hit in page.hits.into_iter().filter(|hit| is_caller(hit.resolution)) {
+            if seen.insert((hit.path.clone(), hit.line)) {
+                callers.push(DependentCaller {
+                    path: hit.path,
+                    line: hit.line,
+                });
+            }
+        }
+        pages += 1;
+        if callers.len() > CALLERS_MAX {
+            more = true;
+            break;
+        }
+        let Some(next) = page.next_cursor else {
+            more = page.truncated;
+            break;
+        };
+        if pages >= CALLERS_PAGES_MAX {
+            more = true;
+            break;
+        }
+        cursor = Some(next);
+    }
+    Ok((callers, more))
 }
 
 /// The files importing the file defining the symbol, one hop away in the index's import graph, and

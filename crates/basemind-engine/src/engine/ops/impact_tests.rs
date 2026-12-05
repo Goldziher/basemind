@@ -734,6 +734,35 @@ mod scanned {
     }
 
     #[test]
+    fn a_symbol_id_shared_by_two_identical_definitions_is_refused_with_each_place() {
+        let (_dir, ws) = workspace_with_files(&[
+            ("src/e.rs", "pub fn render() {}\npub fn use_e() { render(); }\n"),
+            ("src/f.rs", "pub fn render() {}\npub fn use_f() { render(); }\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n"),
+        ]);
+        let id = id_of(&ws, "src/e.rs", 1);
+        assert_eq!(
+            id,
+            id_of(&ws, "src/f.rs", 1),
+            "identical definitions share one identity"
+        );
+        let refused = match ws.code_impact(ImpactParams {
+            symbol: Some(id),
+            ..ImpactParams::default()
+        }) {
+            Err(EngineError::InvalidArgument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(refused.contains("names 2 definitions"), "{refused}");
+        assert!(
+            refused.contains("src/e.rs:1") && refused.contains("src/f.rs:1"),
+            "{refused}"
+        );
+        // The name with a pin still resolves the one definition, which is the way out.
+        assert_eq!(pinned(&ws, "src/e.rs", Some(1)).definitions.len(), 1);
+    }
+
+    #[test]
     fn a_name_within_the_definition_cap_is_not_flagged_truncated() {
         let (_dir, ws) = two_renders();
         assert!(!symbol_impact(&ws, "render").targets_truncated);

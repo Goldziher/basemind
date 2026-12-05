@@ -49,7 +49,7 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer carries its `symbol_id`, `qualified_name` and `span`.
+- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. The `definition` of a callers answer carries its `symbol_id`, `qualified_name` and `span`.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a
@@ -156,7 +156,9 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
   row's `holder` gives the file, name, first line, kind and `symbol_id` of the definition holding the site;
   `--symbol <symbol_id>` pins that one definition, so the next hop is the same query as the `--symbol-path`
-  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over them).
+  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over
+  them); two identical definitions in different files share an id, which is refused with each place, and the
+  name with `--symbol-path` and `--symbol-line` picks one.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the
@@ -174,7 +176,8 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   `unresolved_languages`. Each symbol also carries `dependents`, read from the index of its own
   revision: `side` is `head` for a symbol present at head and `base` for a removed one, `revision`
   names the commit that index holds, and `callers` (file and line), `importers` (the files importing
-  the defining file) and `tests` (the caller and importer files with the `test` path role) follow.
+  the defining file) and `tests` (the caller and importer files with the `test` path role) follow;
+  a caller or importer list stops at 200 entries and `truncated` says when it did.
   File content behind those indexes comes from the revision's git objects, never the working tree, so
   a dirty work tree changes neither the lists nor `revision`; the answer says in `notes` that the
   work tree is dirty. A revision whose index is absent is named in `notes` with the `basemind scan

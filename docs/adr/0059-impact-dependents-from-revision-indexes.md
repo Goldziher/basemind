@@ -34,10 +34,14 @@ content, so reading it would make the same two commits answer differently on a d
 3. File content behind the index is read from the revision's git objects through `RevSource`, never
    from the working tree, so a dirty work tree cannot move a caller's line or fail a stale check. A
    dirty work tree adds one note saying dependents come from the index.
-4. Callers come from the existing `code_refs` callers query, importers from the existing file-level
-   import graph, and tests are those paths carrying the `test` role. Nothing re-walks call sites or
-   imports. One answer lists dependents for at most 500 changed symbols, 200 callers and 200
-   importers each.
+4. Callers come from the existing `code_refs` callers query restricted to the resolutions that make
+   a site a caller, importers from the existing file-level import graph, and tests are those paths
+   carrying the `test` role. Nothing re-walks call sites or imports. The query is read page by page
+   (a page holds name-scan hits, some of which resolve elsewhere) until the caller list reaches its
+   cap or the scan runs out, so a caller is never dropped because a page of non-caller hits filled
+   the limit; a fixed page bound keeps a name with far more non-caller than caller sites finite.
+   One answer lists dependents for at most 500 changed symbols, 200 callers and 200 importers each,
+   and `truncated` says a caller or importer list stopped at its cap or page bound.
 5. `code impact` stays CLI-only: `dependents` are fields of the engine's `ChangeImpact` answer, and
    no MCP tool argument or `tools/list` entry changes.
 

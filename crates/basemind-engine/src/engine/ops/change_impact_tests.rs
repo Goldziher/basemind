@@ -174,8 +174,11 @@ fn a_changed_symbol_carries_a_stable_id_and_its_container() {
 mod scanned {
     use super::*;
     use crate::engine::ops::graph_report::tests::{scanned_workspace, write};
+    use crate::engine::ops::impact_calls::is_caller;
+    use crate::engine::refs::calls::{index_for_refs, run_find_callers};
     use crate::engine::rev_source::tests::{commit, empty_repo};
     use crate::engine::types::change_impact::DependentCaller;
+    use crate::engine::types::refs::{FindCallersParams, FindCallersResponse};
     use crate::scanner::{EmbedMode, ScanSource, scan};
     use crate::store::{Store, view_name_for_rev};
 
@@ -298,5 +301,136 @@ mod scanned {
             "{:?}",
             dirty.notes
         );
+    }
+
+    /// A repo whose head commit changes `fanout` and whose head `src/callers.rs` calls it `calls`
+    /// times: the head index is the only one a head-side symbol reads.
+    fn fanout_fixture(calls: usize) -> (tempfile::TempDir, Workspace) {
+        crate::store::init_isolated_cache();
+        let dir = empty_repo();
+        let root = dir.path();
+        let body = "    fanout();\n".repeat(calls);
+        commit(
+            root,
+            &[
+                ("basemind.toml", b""),
+                ("Cargo.toml", b"[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"),
+                ("src/lib.rs", b"mod a;\nmod callers;\n"),
+                ("src/a.rs", b"pub fn fanout() -> u32 { 1 }\n"),
+                ("src/callers.rs", b"pub fn run() {}\n"),
+            ],
+            "base",
+        );
+        write(root, "src/a.rs", "pub fn fanout() -> u32 { 2 }\n");
+        write(root, "src/callers.rs", &format!("pub fn run() {{\n{body}}}\n"));
+        commit(root, &[], "head");
+        let ws = scanned_workspace(root, true);
+        (dir, ws)
+    }
+
+    #[test]
+    fn a_caller_list_past_its_cap_reports_the_cut() {
+        let (_dir, ws) = fanout_fixture(250);
+        let changes = ws.change_impact("HEAD~1..HEAD").expect("impact");
+        let fanout = changes
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "fanout")
+            .expect("fanout changed");
+        let dependents = fanout.dependents.as_ref().expect("the head index answers");
+        assert_eq!(dependents.side, "head");
+        assert_eq!(dependents.callers.len(), 200, "{:?}", dependents.callers);
+        assert!(dependents.truncated, "the caller list stopped at its cap");
+    }
+
+    /// A repo whose head `src/a.ts` calls `target` `calls` times through a local `target` binding
+    /// before the one call that reaches the exported function. Every site shares the definition's
+    /// content, so the name scan meets them in source order: the caller waits past the first page.
+    #[cfg(feature = "code-intel-js")]
+    fn shadowed_calls_fixture(calls: usize) -> (tempfile::TempDir, Workspace, u32) {
+        crate::store::init_isolated_cache();
+        let dir = empty_repo();
+        let root = dir.path();
+        let sites = "  target();\n".repeat(calls);
+        commit(
+            root,
+            &[
+                ("basemind.toml", b""),
+                ("src/a.ts", b"export function target() { return 1; }\n"),
+            ],
+            "base",
+        );
+        write(
+            root,
+            "src/a.ts",
+            &format!(
+                "export function target() {{ return 2; }}\nexport function shadow() {{\n  const target = () => 3;\n{sites}}}\nexport function real() {{ target(); }}\n"
+            ),
+        );
+        commit(root, &[], "head");
+        let ws = scanned_workspace(root, true);
+        let real_line = u32::try_from(calls).expect("calls fit in a line number") + 5;
+        (dir, ws, real_line)
+    }
+
+    /// The first page of a name's call sites as `code impact` reads it: the definition pinned, no
+    /// resolution filter, 201 rows.
+    #[cfg(feature = "code-intel-js")]
+    fn first_page(ws: &Workspace, path: &RelPath, name: &str, line: u32) -> FindCallersResponse {
+        let store = ws.store_read();
+        let index = index_for_refs(&store).expect("refs index");
+        let cache = ws.cache.load_full();
+        run_find_callers(
+            &store,
+            &*index,
+            crate::engine::files::IndexedFiles::of(ws),
+            &cache,
+            FindCallersParams {
+                path: path.clone(),
+                name: name.to_string(),
+                substring: false,
+                kind: Some("function".to_string()),
+                line: Some(line),
+                limit: Some(201),
+                max_tokens: None,
+                cursor: None,
+                resolution: None,
+                scope: None,
+            },
+            || None,
+        )
+        .expect("callers")
+    }
+
+    #[cfg(feature = "code-intel-js")]
+    #[test]
+    fn callers_after_a_page_of_non_caller_hits_are_not_lost() {
+        let calls = 250;
+        let (_dir, ws, real_line) = shadowed_calls_fixture(calls);
+        let path = RelPath::from("src/a.ts");
+        let first = first_page(&ws, &path, "target", 1);
+        assert_eq!(first.hits.len(), 201, "the first page is full of non-caller sites");
+        let grades: Vec<&str> = first.hits.iter().map(|hit| hit.resolution.as_str()).collect();
+        assert!(
+            first.hits.iter().all(|hit| !is_caller(hit.resolution)),
+            "the caller is past the first page, not on it: {grades:?}"
+        );
+        assert!(first.next_cursor.is_some(), "the caller waits on a later page");
+        let changes = ws.change_impact("HEAD~1..HEAD").expect("impact");
+        let target = changes
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "target")
+            .expect("target changed");
+        let dependents = target.dependents.as_ref().expect("the head index answers");
+        assert_eq!(
+            dependents.callers,
+            [DependentCaller {
+                path: path.clone(),
+                line: real_line
+            }],
+            "the caller after the non-caller page is still listed"
+        );
+        assert!(!dependents.truncated, "every call site was read");
     }
 }
