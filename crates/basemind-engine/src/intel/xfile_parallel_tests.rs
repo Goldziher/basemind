@@ -273,6 +273,7 @@ fn world(salt: u64) -> World {
                 content_key: None,
                 lines: 1,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
         if spec.resident && !spec.imports.is_empty() {

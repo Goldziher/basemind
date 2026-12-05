@@ -11,6 +11,7 @@ fn entry_of(path: &Path) -> FileEntry {
         content_key: None,
         lines: 0,
         git_oid: None,
+        chunk_stamp: None,
     }
 }
 

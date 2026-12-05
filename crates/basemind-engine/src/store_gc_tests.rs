@@ -71,6 +71,7 @@ pub(super) fn build_fixture() -> Fixture {
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
     let bytes = rmp_serde::to_vec_named(&index).expect("encode index");
@@ -348,6 +349,7 @@ fn build_two_view_fixture() -> (tempfile::TempDir, PathBuf) {
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
         let bytes = rmp_serde::to_vec_named(&index).expect("encode");
@@ -454,6 +456,7 @@ pub(super) fn seed_workspace(workspaces_dir: &Path, key: &str, stems: &[&str]) {
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
     }

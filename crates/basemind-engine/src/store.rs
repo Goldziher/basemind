@@ -263,6 +263,12 @@ pub struct FileEntry {
     /// read. Additive within the minor: a map without the field decodes to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_oid: Option<String>,
+    /// What the file's code-chunk sidecar held when this entry was written, so a warm scan decides
+    /// the file is unchanged without opening the sidecar ([`crate::chunk_stamp`]). `None` for a map
+    /// that predates it, a scan with chunking off or a file with no sidecar; the next scan that finds
+    /// the sidecar stamps it. Additive within the minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_stamp: Option<crate::chunk_stamp::ChunkStamp>,
 }
 
 /// Per-document index entry — the doc-tier analogue of [`FileEntry`]. Records the content hash of

@@ -24,6 +24,7 @@ pub(super) fn write_index_with(fx: &Fixture, code_hash: Option<&str>, doc_hash: 
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
     }

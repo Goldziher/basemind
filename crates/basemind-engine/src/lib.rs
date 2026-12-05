@@ -31,6 +31,8 @@ pub mod chunk;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod chunk_stamp;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod config;
 /// Single-owner daemon lock + pidfile + the machine-wide, kind-tagged live-daemon registry and
 /// ceiling, shared by every daemon family.
@@ -142,6 +144,8 @@ pub mod scanner_docs;
 pub mod scanner_docs_lane;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_drive;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_embed_state;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_events;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
