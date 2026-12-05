@@ -352,25 +352,39 @@ mod ocr {
                 pin.language
             ));
         }
-        let replaced = target.exists();
-        if replaced {
+        // Fetch and verify before touching the operator's file: a failed download must leave the
+        // directory exactly as it was.
+        let url = format!("{base}/{}.traineddata", pin.language);
+        let bytes = fetch(&url)?;
+        verify(&bytes, pin, &url)?;
+        std::fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+        let replaced = target.exists() && !matches_pin(&target, pin).unwrap_or(false);
+        let aside = if replaced {
             let aside = move_aside(&target)?;
             tracing::warn!(
                 file = %target.display(),
                 moved_to = %aside.display(),
                 "a tessdata file that is not the pinned one was moved aside"
             );
-        }
-        let url = format!("{base}/{}.traineddata", pin.language);
-        let bytes = fetch(&url)?;
-        verify(&bytes, pin, &url)?;
-        std::fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
-        publish(dir, &target, &bytes, pin)?;
-        Ok(if replaced {
-            Outcome::Replaced
+            Some(aside)
         } else {
-            Outcome::Downloaded
-        })
+            None
+        };
+        match publish(dir, &target, &bytes, pin) {
+            Ok(()) => Ok(if replaced {
+                Outcome::Replaced
+            } else {
+                Outcome::Downloaded
+            }),
+            Err(error) => {
+                // Put the operator's file back when publishing the verified bytes failed, so a
+                // transient error never leaves the directory without trained data.
+                if let Some(aside) = aside {
+                    let _ = std::fs::rename(&aside, &target);
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Whether `path` is exactly the pinned file (size first, so a huge file is never read).
@@ -614,6 +628,56 @@ mod ocr {
                 b"operator model, not the pin",
                 "the replaced file is kept beside the pinned one"
             );
+        }
+
+        #[test]
+        fn a_failed_download_leaves_the_operator_file_in_place() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let target = dir.path().join("eng.traineddata");
+            std::fs::write(&target, b"operator model, not the pin").unwrap();
+            let (base, _) = serve_once(Vec::new(), 500);
+
+            let error = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("the mirror fails");
+
+            assert!(error.contains("500"), "{error}");
+            assert_eq!(
+                std::fs::read(&target).unwrap(),
+                b"operator model, not the pin",
+                "a failed download must not move the operator's file aside"
+            );
+            assert!(
+                !dir.path().join("eng.traineddata.unverified").exists(),
+                "nothing was moved aside"
+            );
+        }
+
+        #[test]
+        fn a_wrong_hash_leaves_the_operator_file_in_place() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let target = dir.path().join("eng.traineddata");
+            std::fs::write(&target, b"operator model, not the pin").unwrap();
+            let (base, seen) = serve_once(b"a modified model".to_vec(), 200);
+
+            let error = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("the hash differs");
+
+            assert!(error.contains("SHA-256"), "{error}");
+            assert_eq!(
+                seen.load(Ordering::SeqCst),
+                1,
+                "the modified file was fetched before it was rejected"
+            );
+            assert_eq!(
+                std::fs::read(&target).unwrap(),
+                b"operator model, not the pin",
+                "an unverified download must not move the operator's file aside"
+            );
+            assert!(!dir.path().join("eng.traineddata.unverified").exists());
         }
 
         #[test]

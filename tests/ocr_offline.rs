@@ -6,8 +6,9 @@
 //! the child makes: with a populated directory OCR must succeed and the listener must stay quiet.
 //!
 //! The pinned `eng.traineddata` is not committed. The parent obtains it through `models prefetch`
-//! (which verifies the pin) or copies `BASEMIND_TEST_TESSDATA`; when it cannot, the test prints why
-//! it was skipped instead of pretending to have checked anything.
+//! (which verifies the pin) or copies `BASEMIND_TEST_TESSDATA`; when neither works the test fails
+//! instead of passing without having checked anything. A second probe covers the offline refusal:
+//! with an empty directory the scan must fail the document and open no connection.
 
 #![cfg(feature = "documents-ocr")]
 
@@ -37,16 +38,14 @@ fn populated_tessdata() -> Option<(tempfile::TempDir, PathBuf)> {
     config.data_root = basemind::data_root::DataRoot::new(dir.path().join("data"));
     config.ocr.tessdata_dir = Some(tessdata.clone());
     if let Err(error) = basemind::engine::Engine::new(config) {
-        eprintln!("skipped: could not install the test engine: {error}");
-        return None;
+        panic!("the test engine must install (set BASEMIND_TEST_TESSDATA when offline): {error}");
     }
     let selection = basemind::models::Selection {
         ocr: vec!["eng".to_string()],
         ..Default::default()
     };
     if let Err(error) = basemind::models::prefetch(&selection, |_| {}) {
-        eprintln!("skipped: no pinned eng.traineddata (set BASEMIND_TEST_TESSDATA to a local copy): {error}");
-        return None;
+        panic!("the pinned eng.traineddata must be available (set BASEMIND_TEST_TESSDATA to a local copy): {error}");
     }
     let mut fetched: Vec<_> = std::fs::read_dir(&tessdata)
         .ok()?
@@ -77,17 +76,9 @@ fn point_proxies(child: &mut Command, proxy: &str) {
     child.env("NO_PROXY", "").env("no_proxy", "");
 }
 
-#[test]
-fn ocr_runs_without_a_connection_when_tessdata_is_supplied() {
-    let Some((_data, tessdata)) = populated_tessdata() else {
-        return;
-    };
-    let workspace = tempfile::tempdir().expect("workspace");
-    // Outside the scanned tree: a data home inside it would be walked as documents.
+/// Run the child probe in offline mode, recording every proxy connection it opens.
+fn run_probe(workspace: &Path, tessdata: &Path, mode: &str) -> (std::process::Output, usize) {
     let data_home = tempfile::tempdir().expect("data home");
-    let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/media/basemind-social.png");
-    std::fs::copy(&image, workspace.path().join("basemind-social.png")).expect("copy the OCR fixture");
-
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind the connection recorder");
     listener.set_nonblocking(true).expect("non-blocking listener");
     let proxy = format!("http://{}", listener.local_addr().expect("listener address"));
@@ -102,9 +93,9 @@ fn ocr_runs_without_a_connection_when_tessdata_is_supplied() {
     let mut child = Command::new(std::env::current_exe().expect("this test binary"));
     child
         .args(["--exact", "probe", "--ignored", "--nocapture", "--test-threads=1"])
-        .env("PROBE_MODE", "ocr")
-        .env("PROBE_WORKSPACE", workspace.path())
-        .env("BASEMIND_TESSDATA_DIR", &tessdata)
+        .env("PROBE_MODE", mode)
+        .env("PROBE_WORKSPACE", workspace)
+        .env("BASEMIND_TESSDATA_DIR", tessdata)
         .env("BASEMIND_DATA_HOME", data_home.path())
         .env("BASEMIND_OFFLINE", "1")
         .env("HF_HUB_OFFLINE", "1")
@@ -115,7 +106,22 @@ fn ocr_runs_without_a_connection_when_tessdata_is_supplied() {
 
     stop.store(true, Ordering::SeqCst);
     recorder.join().expect("stop the connection recorder");
+    (output, seen.load(Ordering::SeqCst))
+}
 
+/// The scanned workspace with the OCR fixture image in it.
+fn workspace_with_image() -> tempfile::TempDir {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/media/basemind-social.png");
+    std::fs::copy(&image, workspace.path().join("basemind-social.png")).expect("copy the OCR fixture");
+    workspace
+}
+
+#[test]
+fn ocr_runs_without_a_connection_when_tessdata_is_supplied() {
+    let (_data, tessdata) = populated_tessdata().expect("a populated tessdata directory");
+    let workspace = workspace_with_image();
+    let (output, connections) = run_probe(workspace.path(), &tessdata, "ocr");
     assert!(
         output.status.success(),
         "the offline OCR probe failed:\nstdout:\n{}\nstderr:\n{}",
@@ -123,9 +129,32 @@ fn ocr_runs_without_a_connection_when_tessdata_is_supplied() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
-        seen.load(Ordering::SeqCst),
-        0,
+        connections, 0,
         "OCR with a populated tessdata directory opened a connection (a proxy is a download attempt)"
+    );
+}
+
+#[test]
+fn ocr_refuses_the_network_for_a_missing_trained_data_in_offline_mode() {
+    let empty = tempfile::tempdir().expect("empty tessdata");
+    let tessdata = empty.path().join("tessdata");
+    std::fs::create_dir_all(&tessdata).expect("create the empty directory");
+    let workspace = workspace_with_image();
+    let (output, connections) = run_probe(workspace.path(), &tessdata, "offline");
+    assert!(
+        output.status.success(),
+        "the offline refusal probe failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        connections, 0,
+        "offline mode must refuse a missing trained-data file without opening a connection"
+    );
+    assert_eq!(
+        std::fs::read_dir(&tessdata).expect("read the directory").count(),
+        0,
+        "offline mode must not write anything into the tessdata directory"
     );
 }
 
@@ -170,7 +199,8 @@ fn scan_collecting(root: &Path, cfg: &ConfigV1) -> (basemind::scanner::ScanRepor
 #[test]
 #[ignore = "run by ocr_runs_without_a_connection_when_tessdata_is_supplied"]
 fn probe() {
-    if std::env::var("PROBE_MODE").as_deref() != Ok("ocr") {
+    let mode = std::env::var("PROBE_MODE").unwrap_or_default();
+    if mode != "ocr" && mode != "offline" {
         return;
     }
     let root = PathBuf::from(std::env::var("PROBE_WORKSPACE").expect("PROBE_WORKSPACE is set"));
@@ -187,6 +217,19 @@ fn probe() {
     cfg.documents.ocr.enabled = true;
     let (report, observer) = scan_collecting(&root, &cfg);
 
+    if mode == "offline" {
+        assert_eq!(
+            report.stats.docs_indexed, 0,
+            "offline mode must not index a document whose trained data is missing: {:?}",
+            report.stats
+        );
+        assert_eq!(
+            report.stats.extract_failed, 1,
+            "the missing trained data must fail the document: {:?}",
+            report.stats
+        );
+        return;
+    }
     assert_eq!(report.stats.docs_indexed, 1, "stats: {:?}", report.stats);
     assert_eq!(report.stats.extract_failed, 0, "stats: {:?}", report.stats);
     let chunk_count = observer
