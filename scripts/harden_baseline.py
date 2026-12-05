@@ -2,7 +2,7 @@
 
 Usage:
     python3 scripts/harden_baseline.py <results.ndjson> [--baselines FILE] [--machine LABEL]
-        [--features SET] [--verbs verbs.ndjson] [--strict]
+        [--features SET] [--verbs verbs.ndjson] [--strict] [--gate-verbs]
 
 `benchmarks/harden-baselines.json` keys its numbers by a machine label and the cargo features the
 numbers were measured with. A run is compared only when a baseline exists for its machine label and
@@ -23,6 +23,12 @@ and case (`{"basemind": {"code_symbols:exact": {"p50_us": 900, "p95_us": 3000}}}
 a percentile exceeds its baseline by more than `verbs.threshold_pct` and `verbs.min_abs_us` of the file's
 top-level `verbs` object (50 % and 2000 us when omitted), looser than the scan thresholds because a
 millisecond call varies more run to run. Skipped and failed cases carry no timing and are not compared.
+
+`--gate-verbs` (or `BASEMIND_HARDEN_VERBS_GATE=1`) makes the verb timings a gate: the exit status is
+non-zero when a percentile exceeds its baseline by more than `verbs.gate_pct` (100 % when omitted) and
+the same absolute floor, or when a golden or robustness case answered wrongly, whatever `--strict` says
+about the scan times. The advisory threshold stays the warning; the gate tolerance is the looser bound a
+nightly run fails on.
 
 The machine label is `--machine`, else `BASEMIND_HARDEN_MACHINE`, else derived: `github-ubuntu-latest`
 on a GitHub-hosted Linux x64 runner, `apple-m4` on an Apple M4.
@@ -101,6 +107,7 @@ def measurements(results: Path) -> dict[str, dict[str, int]]:
 
 DEFAULT_VERB_THRESHOLD_PCT = 50
 DEFAULT_VERB_MIN_ABS_US = 2000
+DEFAULT_VERB_GATE_PCT = 100
 VERB_PERCENTILES = ("p50_us", "p95_us")
 
 
@@ -206,6 +213,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--strict", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_BASELINE_STRICT"))
     )
+    parser.add_argument(
+        "--gate-verbs", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_VERBS_GATE"))
+    )
     args = parser.parse_args(argv)
 
     measured = measurements(args.results)
@@ -235,20 +245,32 @@ def main(argv: list[str]) -> int:
     )
     compared = sum(1 for repo in measured if repo in entry["repos"])
     print(f"baseline: {machine}, features {args.features!r}, {compared} of {len(measured)} repositories compared")
+    gated: list[str] = []
     if args.verbs:
         verbs = baselines.get("verbs", {})
+        measured_verbs = verb_measurements(args.verbs)
+        min_abs_us = verbs.get("min_abs_us", DEFAULT_VERB_MIN_ABS_US)
         found += verb_regressions(
-            verb_measurements(args.verbs),
+            measured_verbs,
             entry.get("verbs", {}),
             verbs.get("threshold_pct", DEFAULT_VERB_THRESHOLD_PCT),
-            verbs.get("min_abs_us", DEFAULT_VERB_MIN_ABS_US),
+            min_abs_us,
         )
-        for line in verb_failures(args.verbs):
+        if args.gate_verbs:
+            gated += verb_regressions(
+                measured_verbs, entry.get("verbs", {}), verbs.get("gate_pct", DEFAULT_VERB_GATE_PCT), min_abs_us
+            )
+        failures = verb_failures(args.verbs)
+        for line in failures:
             print(f"VERB FAILURE {line}")
+        if args.gate_verbs:
+            gated += failures
     for line in found:
         print(f"REGRESSION {line}")
         print(f"::warning title=harden baseline::{line}")
-    return 1 if found and args.strict else 0
+    for line in gated:
+        print(f"::error title=harden verb gate::{line}")
+    return 1 if (found and args.strict) or gated else 0
 
 
 if __name__ == "__main__":

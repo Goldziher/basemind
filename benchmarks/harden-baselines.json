@@ -1,7 +1,7 @@
 {
   "threshold_pct": 20,
   "min_abs_ms": 500,
-  "verbs": { "threshold_pct": 50, "min_abs_us": 2000 },
+  "verbs": { "threshold_pct": 50, "min_abs_us": 2000, "gate_pct": 100 },
   "machines": {
     "apple-m4": {
       "features": "",
