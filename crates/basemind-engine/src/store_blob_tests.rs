@@ -392,6 +392,85 @@ fn chunk_peek_prefix_read_recovers_digest_and_counts_with_large_payload() {
     assert_eq!(store.read_chunks_by_hex(&hash_hex).unwrap(), Some(blob));
 }
 
+/// An unchanged file's check peeks its sidecar once per file: the header, model name and digest
+/// come in one `read`, where the header alone used to cost one and the rest of it another.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_chunk_peek_reads_the_sidecar_header_with_one_read() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = "6".repeat(64);
+    let blob = crate::chunk::CodeChunkBlob {
+        config_digest: "d".repeat(crate::config::rules::DIGEST_LEN),
+        schema_ver: SCHEMA_VER,
+        extract_epoch: crate::extract::EXTRACT_EPOCH,
+        embedding_dim: 4,
+        embedding_model: "balanced".to_string(),
+        chunks: (0..50).map(noisy_chunk).collect(),
+        embeddings: (0..50).map(|i| vec![i as f32; 4]).collect(),
+    };
+    store.write_chunks_hex(&hash_hex, &blob).expect("write chunk blob");
+    let before = CHUNK_PEEK_READS.with(std::cell::Cell::get);
+
+    let peek = store.peek_chunk_state(&hash_hex).unwrap().expect("peek present");
+
+    assert_eq!(CHUNK_PEEK_READS.with(std::cell::Cell::get) - before, 1);
+    assert_eq!(peek.embedding_model, "balanced");
+    assert_eq!(peek.config_digest, blob.config_digest);
+    assert_eq!(peek.chunks.len(), 50);
+}
+
+/// A model name longer than the first read still peeks whole, with a second read for the rest.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_chunk_peek_with_a_model_name_past_the_first_read_still_decodes() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = "4".repeat(64);
+    let model = "m".repeat(CHUNK_PEEK_READ_LEN + 40);
+    let blob = crate::chunk::CodeChunkBlob {
+        config_digest: "e".repeat(crate::config::rules::DIGEST_LEN),
+        schema_ver: SCHEMA_VER,
+        extract_epoch: crate::extract::EXTRACT_EPOCH,
+        embedding_dim: 4,
+        embedding_model: model.clone(),
+        chunks: (0..3).map(noisy_chunk).collect(),
+        embeddings: (0..3).map(|i| vec![i as f32; 4]).collect(),
+    };
+    store.write_chunks_hex(&hash_hex, &blob).expect("write chunk blob");
+    let before = CHUNK_PEEK_READS.with(std::cell::Cell::get);
+
+    let peek = store.peek_chunk_state(&hash_hex).unwrap().expect("peek present");
+
+    assert_eq!(CHUNK_PEEK_READS.with(std::cell::Cell::get) - before, 2);
+    assert_eq!(peek.embedding_model, model);
+    assert_eq!(peek.config_digest, blob.config_digest);
+}
+
+/// The unchanged-document check asks the presence cache, so a document already listed costs no
+/// filesystem probe.
+#[cfg(feature = "documents")]
+#[test]
+fn a_store_reports_doc_blob_presence_through_its_cache() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
+    let hash_hex = format!("9c{}", "5".repeat(62));
+    assert!(!store.doc_blob_present(&hash_hex));
+    plant(&blob_path(&store.blobs_dir, &hash_hex, DOC_SUFFIX), b"x");
+    store.blob_presence.invalidate();
+    assert!(store.doc_blob_present(&hash_hex), "a blob on disk is found");
+
+    let probes = store.blob_presence.filesystem_probes();
+    for _ in 0..3 {
+        assert!(store.doc_blob_present(&hash_hex));
+    }
+
+    assert_eq!(store.blob_presence.filesystem_probes(), probes, "a listed blob costs no probe");
+}
+
 /// A chunk envelope as written before the header carried the extract epoch: kind `Chunk`, a 28-byte
 /// fixed header, and a payload without the field.
 #[cfg(feature = "code-search")]
