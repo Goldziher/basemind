@@ -63,7 +63,7 @@ impl Workspace {
             let Some(diff) = p.diff.as_deref() else {
                 return Err(shape("`symbols` needs a `diff`"));
             };
-            Some(self.change_impact(diff)?)
+            Some(self.change_impact_at(diff, tiers)?)
         } else {
             None
         };

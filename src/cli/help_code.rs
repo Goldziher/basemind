@@ -175,7 +175,9 @@ Returns: the files that import the target, transitively up to `--depth` levels (
 5), each with its depth and whether it sits in an import cycle. The target is a file, a symbol
 (`--symbol`), a change (`--diff <rev>`, `--diff A..B`) or the uncommitted changes (`--changed`).
 Each impacted file is bucketed prod, config, test or external with counts, and `order` says what to
-change first. `--fail-above <n>` exits 1 when more than `n` files are impacted.
+change first. With `--diff A..B --symbols`, each changed symbol carries the callers, importers and
+tests of the index its revision holds. `--fail-above <n>` exits 1 when more than `n` files are
+impacted.
 
 Example:
   basemind code impact src/store.rs --depth 2

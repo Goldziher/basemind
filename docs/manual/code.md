@@ -171,8 +171,17 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   holding it) and the diff hunks that overlap it; `base` and `head` name the commits. A file git
   pairs with a rename is one `renamed` entry in `files` naming its `old_path`, and its symbols pair
   across the rename. Changed files in a language with no outline are listed by extension in
-  `unresolved_languages`. A renamed symbol is one removed and one added; dependents of the changed
-  symbols are not part of `changes` yet. A diff against the working tree is refused.
+  `unresolved_languages`. Each symbol also carries `dependents`, read from the index of its own
+  revision: `side` is `head` for a symbol present at head and `base` for a removed one, `revision`
+  names the commit that index holds, and `callers` (file and line), `importers` (the files importing
+  the defining file) and `tests` (the caller and importer files with the `test` path role) follow.
+  File content behind those indexes comes from the revision's git objects, never the working tree, so
+  a dirty work tree changes neither the lists nor `revision`; the answer says in `notes` that the
+  work tree is dirty. A revision whose index is absent is named in `notes` with the `basemind scan
+  --rev <sha>` call that provides it. A revision view is scanned for content and holds call sites
+  but no resolved import edges, so importers of removed symbols are listed only when that index has
+  them, which `notes` says. A renamed symbol is one removed and one added. A diff against the
+  working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
   `basemind code cycles --check <from> <to>` says whether `from` importing `to` would close a cycle.
