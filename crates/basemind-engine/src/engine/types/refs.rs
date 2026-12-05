@@ -561,8 +561,9 @@ pub struct DefinitionLocation {
 pub struct GotoDefinitionResponse {
     /// Echo of the queried file.
     pub path: RelPath,
-    /// Normalized 1-based line / 0-based byte column of the queried position.
+    /// 1-based line of the queried position.
     pub line: u32,
+    /// 1-based column of the queried position, in `encoding`'s unit.
     pub column: u32,
     /// The resolved definition, or absent when the position holds no resolved binding
     /// (module-global, unresolved name, or a language without resolution coverage).
