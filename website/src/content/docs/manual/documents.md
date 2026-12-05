@@ -1,0 +1,140 @@
+---
+title: Document search
+description: "Searching PDFs, Office, HTML, Markdown, config and data files."
+---
+
+This page is the same text as `basemind manual documents`, which a binary prints offline.
+
+The code map holds code only. Prose, data and config files (Markdown, reStructuredText, CSV, JSON,
+YAML, TOML, XML, INI and the like) and binary documents (PDF, Office, HTML, email, notebooks) form
+the document tier: a scan extracts and chunks them, and `docs_search` ranks the passages by meaning
+and by words, then cites each hit (path, pages, section, lines).
+
+| Question | MCP call | CLI |
+|---|---|---|
+| Where is a topic discussed? | `docs_search {"query":"how releases are versioned"}` | `basemind docs search "how releases are versioned"` |
+| Only PDFs | `docs_search {"query":"…","format":"pdf"}` | `basemind docs search "…" --format pdf` |
+| Only under a directory | `docs_search {"query":"…","path":"docs/"}` | `basemind docs search "…" --path docs/` |
+| Only paths matching a glob | `docs_search {"query":"…","path":"docs/**/*.md"}` | `basemind docs search "…" --path "docs/**/*.md"` |
+| One exact MIME type | `docs_search {"query":"…","mime_type":"application/pdf"}` | `basemind docs search "…" --mime-type application/pdf` |
+| Documents with a keyword | `docs_search {"query":"…","keywords":"rate limit"}` | `basemind docs search "…" --keywords "rate limit"` |
+| Documents naming a person | `docs_search {"query":"…","entity":"PERSON"}` | `basemind docs search "…" --entity PERSON` |
+
+The hidden `memory documents` command is the same search under its earlier name.
+
+## Contracts
+
+- `docs_search` needs a build with the `documents` feature (the release binary has it); without it
+  the call is an error naming the feature. Documents must be scanned first: `basemind scan`.
+- `format` is one of `pdf`, `office`, `html`, `markdown`, `email`, `notebook`, `text`, `other`.
+  `path` is a repository-relative prefix, or a glob over the whole path when it holds `*`, as in
+  the code tools. Filters apply before ranking.
+- `keywords` are whole keywords, comma-separated, any one matching, matched against the phrases the
+  extractor stored: `flood response` matches a document whose keyword is `flood response`, `flood`
+  does not. `entity` keeps chunks naming an entity of that category and needs a build with
+  named-entity recognition. Both read what a scan extracted and both extractors are off by default:
+  set `[documents.keywords] enabled = true` and `[documents.ner] enabled = true`, then rescan.
+  With the extractor off, or an `entity` category the extractor never emits (the call lists the
+  accepted ones), the filter is an error, not an empty result.
+- Plain text, logs, CSV, JSON, YAML and TOML are chunked from the file itself, so every hit cites
+  its lines. `code_grep` still searches them as text and `find_files` still lists them.
+- Structured data (JSON, JSON Lines, YAML, TOML, CSV, TSV, XML) is not embedded by default: it is
+  ranked by its words, not by meaning. `[documents] embed_exclude` holds that default list; setting
+  it replaces the list, so `embed_exclude = []` embeds those formats too.
+- Tests and test data stay out of the document tier by default. Test code under a test path
+  (`tests/`, `test_*/`, `*_tests/`, `__mocks__/`, `*_test.*`, `*.spec.*` and the rest of
+  `[scan] test_globs`) stays in the code map, marked as test, and is never embedded. Test data
+  (`test_data/`, `testdata/`, `*_test_data/`, `__snapshots__/`, `golden/`, `*.snap`, and the JSON,
+  YAML, CSV, XML and text files under a test, fixture or mock directory) is only listed
+  (`[scan] list_only`): `find_files` lists it, nothing extracts, chunks, indexes or embeds it. A
+  `!pattern` entry in those lists re-includes a path.
+- Structured data certain to pass `[documents] max_chunks_per_document` (at least
+  `max_characters` × (`max_chunks_per_document` + 1) bytes) is skipped before it is read, as too
+  large, instead of being chunked and indexed without vectors.
+- Archives (`.zip`, `.tar`, …) are never extracted. Which files become documents, the embedding
+  model and the size and time limits are set in the `[documents]` table of `basemind.toml`.
+
+## Isolating document extraction
+
+By default extraction runs on a thread of the scanning process (`isolate = "thread"`). A thread that
+overruns `[documents] extraction_timeout_secs` is abandoned, not stopped, and nothing contains a
+native crash in a parser: a segfault takes the whole process down, and in the daemon that is every
+workspace it serves. For files you do not control, an operator can run extraction in worker
+processes instead:
+
+```toml
+# settings.toml, the user settings file (see basemind manual environment)
+[documents]
+isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE
+workers = 4           # as BASEMIND_DOCUMENT_WORKERS, the default
+```
+
+`index_status` reports the mode as `document_isolation`.
+
+- **Only the operator sets it.** A `[documents] isolate` or `workers` in a repository's
+  `basemind.toml` is ignored with a warning.
+- **What runs in a worker.** Parsing the document, chunking it and applying
+  `max_chunks_per_document`: the hidden `extract-worker` command of the same binary, a pool
+  of up to `workers` processes started on demand and replaced after 256 documents. Embedding stays in
+  the scanning process, so the stored document is the one `thread` mode stores.
+- **A worker that dies costs one document.** The file is reported failed (`worker_crashed`; the
+  scan summary counts it under `failed`) and the scan goes on with a fresh worker. A worker that
+  does not answer within twice the extraction timeout plus five seconds is killed and its file
+  reported failed (`worker_timeout`). A worker that reports its own timeout is killed as well, which
+  ends the thread it abandoned; that file is tombstoned as in `thread` mode.
+- **A library embedding the engine** names the `basemind` binary in `EngineConfig.doc_isolation`'s
+  `program`; by default the worker is the running executable.
+
+What this does not cover:
+
+- **It is not a sandbox.** A worker has the user's privileges, environment and filesystem and network
+  access. It contains faults, not an attacker: a parser bug that gives code execution does so as the
+  user.
+- **No resource limits.** A worker's memory and CPU are not capped, and the footprint gate reads the
+  scanning process only, so a worker that allocates without bound is not stopped by
+  `max_footprint_mb`. Limits and per-platform sandboxes are not implemented; the design notes under
+  [Planned hardening](#planned-hardening) say what they would be.
+- **Code files are parsed in the scanning process.** Tree-sitter grammars (loaded as shared
+  libraries) run in-process in both modes. For untrusted code, turn the document and OCR tiers off
+  or run the whole scan in a container.
+- **It costs time.** Each worker starts a process and loads the extractor's models on first use, and
+  every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
+  one.
+
+### Planned hardening
+
+Two follow-ups are designed and not built. Neither changes the isolation mode's contract above.
+
+- **Resource limits and footprint accounting.** On Unix a worker sets `RLIMIT_AS` and `RLIMIT_CPU`
+  before it reads a document, with values taken from `[resources]`. On Windows each worker joins a
+  job object with a per-process memory limit and a CPU time limit. A worker that passes a limit is
+  killed and its file reported failed, as for `worker_crashed`. The workers' resident memory is
+  added to the memory gate's footprint reading, so admission and `max_footprint_mb` see it.
+- **Per-platform sandboxes.** Linux: Landlock, allowing read access to the input and the model
+  directory only, plus a seccomp deny list for sockets, process creation and `ptrace`; a kernel
+  without Landlock runs the worker unsandboxed with a logged notice. macOS: a deny-default profile
+  of the system sandbox that allows reading the input. Windows: a restricted token inside the job
+  object above. Each sandbox needs a test that proves the denial on its platform.
+
+### Measuring the cost
+
+`examples/doc_isolation_bench.rs` extracts every supported document under a directory with `workers`
+concurrent callers, in thread mode and then in process mode, and prints documents per second for each
+with the pool size. Embedding is off in both, so it compares what a worker does: parsing and
+chunking.
+
+```sh
+cargo build --release --features documents
+cargo run --release --features documents --example doc_isolation_bench -- \
+  benchmarks/eval/docs/corpus target/release/basemind 4 5
+```
+
+The arguments are the corpus directory, the release `basemind` the workers run as, the pool size
+(default 4) and the measured rounds (default 5, after one warm-up round). The evaluation corpus holds
+Markdown, HTML, PDF and Office documents, so the process-mode figure includes the parsers the
+isolation exists for. The cost depends on the mix: a corpus of small text files pays the pipe and
+process start for little parsing work, a corpus of large PDFs pays it once per many seconds of parsing.
+
+## Embedding tiers
+
+`[documents] embedding_preset` picks the embedding tier. The default is the ONNX `balanced` preset, which downloads its model on first use. `static-hash` is a built-in tier that embeds in process with a deterministic hashing backend: no model file, no network, and weaker semantic recall than an ONNX preset. Vectors carry the tier in their model key, so changing the preset (or a static backend's version) re-embeds the index on the next scan instead of mixing vector spaces.

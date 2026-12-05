@@ -253,6 +253,31 @@ Paths are validated before they reach the index: absolute paths, `..` or `.` seg
 segments, backslashes and NUL are rejected. `completion/complete` completes `{path}` from the index.
 `resources/subscribe` is not supported.
 
+## MCP prompts and completions
+
+basemind also serves four reusable prompt templates (`prompts/list`, `prompts/get`). Each is a short
+workflow that tells the model which basemind tools to call, in order, for a common task; a client
+shows them as slash commands or a prompt picker. The list is fixed for the lifetime of a server
+process, so a client may cache it for five minutes.
+
+| Prompt | Arguments | What it asks the model to do |
+|---|---|---|
+| `onboard-repo` | none | Get oriented in the repository: `index_status` for the language mix and index state, `git_log` for recent activity, `find_files` for the layout, `code_outline` of the files that keep changing. |
+| `trace-symbol` | `symbol` | Follow one symbol: `code_symbols` for its definitions, `code_refs` for its call sites and the callers that resolve to the definition, `git_blame` for who last changed it. |
+| `explain-file` | `path` | Explain a file structure-first: `code_outline`, then `code_read` of only the symbols that carry its purpose. |
+| `review-working-tree` | none | Review uncommitted changes: `git_diff` for the status, `git_diff` with `structural: true` per file, `git_blame` and `git_log` for the prior intent of what changed. |
+
+`completion/complete` completes the arguments of these prompts from the in-memory code map, at most
+100 values per request:
+
+| Reference | Argument | Completes from |
+|---|---|---|
+| prompt `trace-symbol` | `symbol` | Indexed symbol names that start with the typed prefix, sorted and deduplicated. |
+| prompt `explain-file` | `path` | Indexed file paths. |
+| resource template `basemind://outline/{path}` | `path` | Indexed file paths. |
+
+Any other prompt or argument completes to an empty list. Completion takes no store lock.
+
 ## Cancellation and tasks
 
 A client cancellation (`notifications/cancelled`) abandons these read-only calls at once and
