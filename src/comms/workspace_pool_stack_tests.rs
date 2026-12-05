@@ -239,8 +239,9 @@ async fn the_idle_sweep_uses_the_read_stack_ttl_the_pool_was_configured_with() {
     use crate::pool_config::PoolConfig;
 
     crate::store::init_isolated_cache();
-    let workspace = workspace_with_sources();
     for (ttl, dropped) in [(Duration::from_secs(3600), 0), (Duration::ZERO, 1)] {
+        // A pool that keeps its stack holds the workspace's store lock, so each pool gets its own tree.
+        let workspace = workspace_with_sources();
         let pool = Arc::new(WorkspacePool::with_config(
             PoolConfig::default().with_read_stack_idle_ttl(ttl),
         ));
