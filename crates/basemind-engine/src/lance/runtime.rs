@@ -50,7 +50,7 @@ fn worker_threads() -> usize {
 /// # Errors
 ///
 /// [`RetrievalError::Runtime`] when the runtime could not be built.
-pub fn extraction() -> Result<&'static Runtime, RetrievalError> {
+pub(crate) fn extraction() -> Result<&'static Runtime, RetrievalError> {
     static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -74,19 +74,24 @@ pub fn extraction() -> Result<&'static Runtime, RetrievalError> {
 /// datasets and file handles, and must end before the store's directory can be removed. A
 /// current-thread runtime runs those tasks only inside the store's own `block_on`s, so shutting it
 /// down drops every one of them on the dropping thread.
-pub fn store() -> std::io::Result<Runtime> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Runtime`] when the runtime could not be built (thread exhaustion).
+pub(crate) fn store() -> Result<Runtime, RetrievalError> {
     tokio::runtime::Builder::new_current_thread()
         .max_blocking_threads(STORE_BLOCKING_THREADS)
         .thread_keep_alive(KEEP_ALIVE)
         .thread_name("basemind-lance")
         .enable_all()
         .build()
+        .map_err(|error| RetrievalError::Runtime(format!("build the vector store's runtime: {error}")))
 }
 
 /// Shut a store's runtime down: its tasks are dropped here, and its blocking file IO is awaited
 /// for up to [`STORE_SHUTDOWN_GRACE`] when this thread may block. Inside an async context it may
 /// not (tokio panics), so the in-flight IO is left to finish on its own.
-pub fn shut_down_store(runtime: Runtime) {
+pub(crate) fn shut_down_store(runtime: Runtime) {
     if tokio::runtime::Handle::try_current().is_ok() {
         runtime.shutdown_background();
     } else {
