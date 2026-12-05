@@ -9,7 +9,7 @@
     "preToolUse": [
       {
         "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" pre-tool-guard",
-        "matcher": "Grep|Glob|Bash"
+        "matcher": "Grep|Glob|Bash|Read"
       },
       {
         "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" agent-as",
@@ -19,6 +19,11 @@
     "sessionStart": [
       {
         "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" session-start"
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "\"${CURSOR_PLUGIN_ROOT:-$HOME/.cursor/plugins/local/basemind}/hooks/run-hook.cmd\" subagent-start"
       }
     ]
   }

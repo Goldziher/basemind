@@ -14,7 +14,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Grep|Glob|Bash",
+        "matcher": "Grep|Glob|Bash|Read",
         "hooks": [
           {
             "type": "command",
@@ -41,6 +41,17 @@
           {
             "type": "command",
             "command": "\"${extensionPath}/hooks/run-hook.cmd\" session-start",
+            "async": false
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${extensionPath}/hooks/run-hook.cmd\" subagent-start",
             "async": false
           }
         ]

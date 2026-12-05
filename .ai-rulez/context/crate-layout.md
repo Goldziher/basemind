@@ -14,23 +14,13 @@ basemind is two Rust crates (ADR-0039): `crates/basemind-engine` (stores, scan, 
 
 ## `src/`
 
-- `lib.rs` — public re-exports.
-- `main.rs` — CLI entry (`scan`, `serve`).
+- `lib.rs` (public re-exports), `main.rs` (CLI entry: `scan`, `serve`).
 - `scanner.rs` — rayon-parallel file walker; orchestrates per-file extraction and writes blobs + index.
 - `scanner_docs.rs` — document-tier scan (PDF / Office / HTML → LanceDB) when `--features documents`.
 - `store.rs` — content-addressed msgpack blob store at `~/.local/share/basemind/cache/blobs/v<schema>/<hash>.{fm,chunk,rref,doc}.msgpack`. Holds the `IndexDb` handle.
 - `index/` — Fjall-backed secondary index (`mod.rs`, `keys.rs`, `writer.rs`).
-- `extract/` — tree-sitter extraction tiers:
-  - `l1.rs` — outlines (symbols, signatures, imports, docs).
-  - `l2.rs` — call sites (callee, byte offset, line/col).
-  - `l3.rs` — structural hash of symbol bodies.
-  - `doc.rs` — xberg integration; `FileMapDoc` (plus `keywords` / `entities` / `summary` on the documents path).
-- `config/` — schema-driven config:
-  - `v1.rs` — top-level `ConfigV1` + `LlmConfig`, schemars-derived.
-  - `documents.rs` — `DocumentsConfig` sub-tree, `ApiKey` enum, `SecretString`.
-  - `overrides.rs` — `DocumentsCliOverrides` (backs clap `#[command(flatten)]` + MCP `#[serde(flatten)]`).
-  - `layered.rs` — `merge_layers` (Mcp > Cli > Env > File > Default).
-  - `source.rs` — `ConfigSource` + `ProvenanceMap` ledger.
+- `extract/` — tree-sitter extraction tiers: `l1.rs` (outlines: symbols, signatures, imports, docs), `l2.rs` (call sites: callee, byte offset, line/col), `l3.rs` (structural hash of symbol bodies), `doc.rs` (xberg integration; `FileMapDoc`, plus `keywords` / `entities` / `summary` on the documents path).
+- `config/` — schema-driven config: `v1.rs` (`ConfigV1`, `LlmConfig`, schemars-derived), `documents.rs` (`DocumentsConfig`, `ApiKey`, `SecretString`), `overrides.rs` (`DocumentsCliOverrides`, shared by clap flatten and MCP serde flatten), `layered.rs` (`merge_layers`, Mcp > Cli > Env > File > Default), `source.rs` (`ConfigSource`, `ProvenanceMap`).
 - `mcp/` — MCP server: the verb tools `VERB_TOOLS` lists, one per job with an exact schema (ADR-0018), plus the three deferred agent tools (`agent_post`, `agent_inbox`, `agent_threads`) in a `comms` build (ADR-0021) and the two lead tools (`agent_launch`, `agent_stop`, `lead_tools.rs`) on a `basemind serve --lead` session (ADR-0040).
   - `mod.rs` — server bootstrap.
   - `types_tools.rs` — one `deny_unknown_fields` params struct per verb tool, and the `tool_args!` table that names each tool and builds `VERB_TOOLS`.
@@ -45,14 +35,11 @@ basemind is two Rust crates (ADR-0039): `crates/basemind-engine` (stores, scan, 
 - `path.rs` — `RelPath` byte-precise repo-relative paths.
 - `lang.rs` — `LangId = &'static str` (the tree-sitter-language-pack pack name), parser pool, query cache, override-then-TSLP-fallback `try_get_query`.
 - `queries/<pack-name>.scm` — hand-written extraction queries (`;; section: symbols / imports / calls / docs`) that win over the upstream `tags.scm` fallback.
-- `render.rs`, `hashing.rs`, `watcher.rs`, `config/` — supporting modules.
+- `render.rs`, `hashing.rs`, `watcher.rs` — supporting modules.
 
 ### `tests/`
 
-- `mcp_smoke.rs` — synthetic-fixture MCP contract.
-- `harden.rs` — clones 8 real OSS repos and exercises the full tool sweep with canary assertions.
-- `git_smoke.rs` / `git_cache_smoke.rs` / `scan_smoke.rs` / `schema_bump.rs` / `config_schema.rs` — focused smoke tests.
-- `fixtures/` — small synthetic repos for unit tests.
+- `mcp_smoke.rs` — synthetic-fixture MCP contract; `harden.rs` — clones 8 real OSS repos and sweeps every tool with canary assertions; `git_smoke.rs`, `git_cache_smoke.rs`, `scan_smoke.rs`, `schema_bump.rs`, `config_schema.rs` — focused smoke tests; `fixtures/` — small synthetic repos.
 
 #### Global cache (`~/.local/share/basemind/`, created at scan time)
 
@@ -65,5 +52,5 @@ basemind is two Rust crates (ADR-0039): `crates/basemind-engine` (stores, scan, 
 - `crates/basemind-engine/schema/` — JSON Schemas (e.g. `basemind-config-v1.schema.json`), regenerated from the Rust types via `schemars` and asserted byte-equal by `tests/config_schema.rs`. Never hand-edit.
 - `build.rs` — links the macOS compiler runtime (the engine crate has its own).
 - `poly.toml` — poly checks: typos, markdown, cargo fmt/clippy/sort/machete/deny, rustdoc-lint. The 1000-line cap is `tests/max_lines.rs`.
-- `deny.toml` — cargo-deny license / source allow-list.
+- `deny.toml` — cargo-deny license and source allow-list.
 - `Cargo.toml` — the `basemind` crate depends on `basemind-engine`; carries `rmcp`, `clap`, `tokio`, daemon deps.

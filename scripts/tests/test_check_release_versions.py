@@ -69,6 +69,20 @@ class ForkVersionTests(unittest.TestCase):
             self.assertIn(f"crates/{crate}/Cargo.toml", surfaces)
 
     def test_repository_forks_disagree_with_a_different_release(self) -> None:
+        for rel, pattern in (
+            ("crates/lsp-positions/Cargo.toml", r'(?m)^(version = ")[^"]+(")'),
+            (
+                "crates/stack-graphs/Cargo.toml",
+                r'(package = "basemind-lsp-positions", version = ")[^"]+(")',
+            ),
+        ):
+            path = self.root / rel
+            path.write_text(
+                self.module.re.sub(
+                    pattern, r"\g<1>0.3.6\g<2>", path.read_text(encoding="utf-8"), count=1
+                ),
+                encoding="utf-8",
+            )
         lines = self.problems(VERSION)
         self.assertIn(
             "crates/lsp-positions/Cargo.toml: expected 0.36.0, got 0.3.6", lines

@@ -77,7 +77,7 @@ command = "\"${PLUGIN_ROOT}/hooks/run-hook.cmd\" session-start"
 
 [[plugin.hooks]]
 event = "PreToolUse"
-matcher = "Grep|Glob|Bash"
+matcher = "Grep|Glob|Bash|Read"
 [[plugin.hooks.hooks]]
 type = "command"
 command = "\"${PLUGIN_ROOT}/hooks/run-hook.cmd\" pre-tool-guard"
@@ -88,6 +88,12 @@ matcher = "mcp__.*basemind.*__agent_(post|inbox|threads)"
 [[plugin.hooks.hooks]]
 type = "command"
 command = "\"${PLUGIN_ROOT}/hooks/run-hook.cmd\" agent-as"
+
+[[plugin.hooks]]
+event = "SubagentStart"
+[[plugin.hooks.hooks]]
+type = "command"
+command = "\"${PLUGIN_ROOT}/hooks/run-hook.cmd\" subagent-start"
 
 [[plugin.hooks]]
 event = "UserPromptSubmit"
