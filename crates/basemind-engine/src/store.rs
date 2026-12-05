@@ -321,6 +321,12 @@ pub struct Store {
     /// exactly once. Per-workspace state (views, LanceDB, lock) lives under [`Store::basemind_dir`].
     /// See [`global_blobs_dir`].
     pub blobs_dir: PathBuf,
+    /// The blob store every blob read goes through: the filesystem store over
+    /// [`Store::blobs_dir`] unless the host supplied one ([`Store::with_blob_store`]).
+    pub(crate) blobs: crate::store_blob_backend::SharedBlobStore,
+    /// Whether [`Store::blobs`] was supplied by the host, so the filesystem presence cache does not
+    /// speak for it.
+    pub(crate) blobs_injected: bool,
     /// Which blobs of [`Store::blobs_dir`] are in place, answered from memory
     /// ([`crate::store_blob_presence`]); shared with the sweeps that delete blobs.
     pub(crate) blob_presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
@@ -498,6 +504,8 @@ impl Store {
             identity,
             basemind_dir,
             blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blobs_injected: false,
             blobs_dir,
             data_root,
             blobs_shared,
@@ -652,6 +660,8 @@ impl Store {
             identity,
             basemind_dir,
             blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blobs_injected: false,
             blobs_dir,
             data_root,
             blobs_shared,

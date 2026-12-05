@@ -26,7 +26,10 @@ use crate::store_blob_codec::{
     BlobKind, CompressedPayload, checked_u32_len, compress_payload, corrupt_blob, decompress_payload, encode_prefix,
     envelope_prefix, read_u32,
 };
+use crate::store_blob_backend::{BlobStore, BlobTier, SharedBlobStore};
 use crate::store_blob_layout::{blob_path, locate_blob, with_located};
+pub use crate::store_blob_read::{read_l1_blob_in, read_l2_blob_in};
+pub(crate) use crate::store_blob_read::{read_blob_located, read_l1_blob_from, read_l2_blob_from};
 
 const SINGLE_HEADER_LEN: usize = 16;
 const FILEMAP_HEADER_LEN: usize = 24;
@@ -90,48 +93,6 @@ pub(crate) fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, StoreError>
             path: path.to_path_buf(),
             source,
         }),
-    }
-}
-
-/// Read the blob `<hash_hex><suffix>` of `blobs_dir`, returning the path it was read from. The path
-/// in this binary's layout is opened directly, so a blob in place costs the one open; only when it
-/// is absent there does [`locate_blob`] look for (and move into place) a blob of the other layout.
-fn read_blob_located(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> Result<Option<(PathBuf, Vec<u8>)>, StoreError> {
-    let placed = blob_path(blobs_dir, hash_hex, suffix);
-    if let Some(bytes) = read_if_exists(&placed)? {
-        return Ok(Some((placed, bytes)));
-    }
-    let located = locate_blob(blobs_dir, hash_hex, suffix);
-    Ok(read_if_exists(&located)?.map(|bytes| (located, bytes)))
-}
-
-/// Read one file's L1 outline straight out of the global blob directory.
-///
-/// Blobs are content-addressed, so `blobs_dir` + the hash is the whole identity of the read — no
-/// index, no view, and no [`Store`] (hence no store lock). That is what lets the MCP read stack's
-/// L1 cache (`crate::engine::l1_cache`) serve a miss from a `&self` method on a shared, lock-free
-/// handle instead of having to reach back through the async `RwLock<Store>` every reader holds.
-pub fn read_l1_blob_in(blobs_dir: &Path, hash_hex: &str) -> Result<Option<FileMapL1>, StoreError> {
-    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX)? else {
-        return Ok(None);
-    };
-    let map = parse_filemap_l1(&path, &bytes)?;
-    check_schema(map.schema_ver)?;
-    Ok(Some(map))
-}
-
-/// Read one file's L2 calls straight out of the global blob directory — the [`Store`]-free twin of
-/// [`read_l1_blob_in`]. `Ok(None)` when the blob is absent or carries no L2 tier.
-pub fn read_l2_blob_in(blobs_dir: &Path, hash_hex: &str) -> Result<Option<FileMapL2>, StoreError> {
-    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX)? else {
-        return Ok(None);
-    };
-    match parse_filemap_l2(&path, &bytes)? {
-        Some(map) => {
-            check_schema(map.schema_ver)?;
-            Ok(Some(map))
-        }
-        None => Ok(None),
     }
 }
 
@@ -266,8 +227,8 @@ fn decode_single_or_legacy<'a>(path: &Path, bytes: &'a [u8], expected: BlobKind)
 }
 
 #[cfg(feature = "documents")]
-fn is_current_single_blob(blobs_dir: &Path, hash_hex: &str) -> bool {
-    let Ok(Some((path, bytes))) = read_blob_located(blobs_dir, hash_hex, DOC_SUFFIX) else {
+fn is_current_single_blob(blobs: &dyn BlobStore, blobs_dir: &Path, hash_hex: &str) -> bool {
+    let Ok(Some((path, bytes))) = read_blob_located(blobs, blobs_dir, hash_hex, BlobTier::Doc) else {
         return false;
     };
     let path = path.as_path();
@@ -283,8 +244,8 @@ fn is_current_single_blob(blobs_dir: &Path, hash_hex: &str) -> bool {
     rmp_serde::from_slice::<BlobSchemaPeek>(&decoded).is_ok_and(|peek| peek.schema_ver == SCHEMA_VER)
 }
 
-fn is_current_filemap_blob(blobs_dir: &Path, hash_hex: &str) -> bool {
-    let Ok(Some((path, bytes))) = read_blob_located(blobs_dir, hash_hex, FM_SUFFIX) else {
+fn is_current_filemap_blob(blobs: &dyn BlobStore, blobs_dir: &Path, hash_hex: &str) -> bool {
+    let Ok(Some((path, bytes))) = read_blob_located(blobs, blobs_dir, hash_hex, BlobTier::FileMap) else {
         return false;
     };
     let path = path.as_path();
@@ -626,10 +587,11 @@ fn write_tracked(
 
 /// The resolution facts stored for `hash_hex` under `blobs_dir`, as [`Store::read_resolved_by_hex`].
 fn read_resolved_blob(
+    blobs: &dyn BlobStore,
     blobs_dir: &Path,
     hash_hex: &str,
 ) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-    let Some((path, bytes)) = read_blob_located(blobs_dir, hash_hex, RREF_SUFFIX)? else {
+    let Some((path, bytes)) = read_blob_located(blobs, blobs_dir, hash_hex, BlobTier::Rref)? else {
         return Ok(None);
     };
     let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
@@ -648,6 +610,7 @@ fn read_resolved_blob(
 #[derive(Clone)]
 pub(crate) struct ResolvedBlobHandle {
     blobs_dir: PathBuf,
+    blobs: SharedBlobStore,
     presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
     index_db: Option<crate::index::IndexDb>,
 }
@@ -655,7 +618,7 @@ pub(crate) struct ResolvedBlobHandle {
 impl ResolvedBlobHandle {
     /// See [`Store::read_resolved_by_hex`].
     pub(crate) fn read(&self, hash_hex: &str) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-        read_resolved_blob(&self.blobs_dir, hash_hex)
+        read_resolved_blob(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     /// See [`Store::write_resolved_hex`].
@@ -670,10 +633,32 @@ impl ResolvedBlobHandle {
 }
 
 impl Store {
+    /// Serve every blob read of this store from `blobs` instead of the filesystem namespace of
+    /// [`Store::blobs_dir`], which then only labels errors. For hosts that keep blobs elsewhere and
+    /// for tests over an in-memory store. Blob writes and sweeps still address the filesystem
+    /// namespace.
+    #[must_use]
+    pub fn with_blob_store(mut self, blobs: SharedBlobStore) -> Self {
+        self.blobs = blobs;
+        self.blobs_injected = true;
+        self
+    }
+
+    /// The filesystem namespace directory of the blob cache.
+    pub fn blobs_dir(&self) -> &Path {
+        &self.blobs_dir
+    }
+
+    /// The blob store this store reads blobs through.
+    pub fn blob_store(&self) -> &SharedBlobStore {
+        &self.blobs
+    }
+
     /// A detached handle on this store's resolution blobs.
     pub(crate) fn resolved_blob_handle(&self) -> ResolvedBlobHandle {
         ResolvedBlobHandle {
             blobs_dir: self.blobs_dir.clone(),
+            blobs: self.blobs.clone(),
             presence: self.blob_presence.clone(),
             index_db: self.index_db.clone(),
         }
@@ -702,16 +687,25 @@ impl Store {
         with_located(&self.blobs_dir, hash_hex, suffix, op)
     }
 
+    /// Whether the blob of `tier` for `hash_hex` is in place: from the presence cache for the
+    /// filesystem store, from the supplied store otherwise.
+    fn blob_in_place(&self, hash_hex: &str, tier: BlobTier) -> bool {
+        if !self.blobs_injected {
+            return self.blob_presence.contains(hash_hex, tier.suffix());
+        }
+        hashing::from_hex(hash_hex).is_some_and(|hash| self.blobs.contains(tier, &hash).unwrap_or(false))
+    }
+
     /// Whether the combined-filemap blob for `hash_hex` is in place, answered from the presence
     /// cache ([`crate::store_blob_presence`]) without a filesystem call when the blob is listed.
     pub fn filemap_blob_present(&self, hash_hex: &str) -> bool {
-        self.blob_presence.contains(hash_hex, FM_SUFFIX)
+        self.blob_in_place(hash_hex, BlobTier::FileMap)
     }
 
     /// [`Self::filemap_blob_present`] for the code-chunk sidecar.
     #[cfg(feature = "code-search")]
     pub fn chunk_blob_present(&self, hash_hex: &str) -> bool {
-        self.blob_presence.contains(hash_hex, CHUNK_SUFFIX)
+        self.blob_in_place(hash_hex, BlobTier::Chunk)
     }
 
     pub fn blob_path_fm(&self, hash: &Hash) -> PathBuf {
@@ -731,13 +725,13 @@ impl Store {
     /// the blob, so it is for the pass after an unclean shutdown, where existing proves nothing
     /// (see [`crate::scan_evidence::blobs_need_verifying`]); every other pass asks only `exists()`.
     pub fn filemap_blob_is_intact(&self, hash_hex: &str) -> bool {
-        is_current_filemap_blob(&self.blobs_dir, hash_hex)
+        is_current_filemap_blob(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     /// [`Self::filemap_blob_is_intact`] for a document blob.
     #[cfg(feature = "documents")]
     pub fn doc_blob_is_intact(&self, hash_hex: &str) -> bool {
-        is_current_single_blob(&self.blobs_dir, hash_hex)
+        is_current_single_blob(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     #[cfg(feature = "documents")]
@@ -755,20 +749,20 @@ impl Store {
     /// the frame — the trailing L2 bytes are read off disk but never decoded, so the common
     /// outline-only read path (`MapCache` build, `search_symbols`) pays no L2 decode cost.
     pub fn read_l1_by_hex(&self, hash_hex: &str) -> Result<Option<FileMapL1>, StoreError> {
-        read_l1_blob_in(&self.blobs_dir, hash_hex)
+        read_l1_blob_from(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     /// Read the L2 calls from the combined-filemap blob. Returns `Ok(None)` both when the blob
     /// is absent and when it carries no L2 tier (the file was scanned with `eager_l2 = false`
     /// or L2 extraction failed) — callers escalate via `query::file_outline_l2`.
     pub fn read_l2_by_hex(&self, hash_hex: &str) -> Result<Option<FileMapL2>, StoreError> {
-        read_l2_blob_in(&self.blobs_dir, hash_hex)
+        read_l2_blob_from(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     /// Whether the combined-filemap blob carries an L2 tier, read from its header without
     /// decompressing or decoding the tier. `false` when the blob is absent or unreadable.
     pub fn has_l2_by_hex(&self, hash_hex: &str) -> bool {
-        let Ok(Some((path, bytes))) = read_blob_located(&self.blobs_dir, hash_hex, FM_SUFFIX) else {
+        let Ok(Some((path, bytes))) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::FileMap) else {
             return false;
         };
         match envelope_prefix(&path, &bytes) {
@@ -784,7 +778,7 @@ impl Store {
     /// `create_new` + `write` per file (see [`write_blob_bytes`]) without making L1-only reads decompress L2.
     /// `l2 = None` writes an empty L2 frame.
     pub fn write_filemap_hex(&self, hash_hex: &str, l1: &FileMapL1, l2: Option<&FileMapL2>) -> Result<(), StoreError> {
-        if is_current_filemap_blob(&self.blobs_dir, hash_hex) {
+        if is_current_filemap_blob(&*self.blobs, &self.blobs_dir, hash_hex) {
             return Ok(());
         }
         self.overwrite_filemap_hex(hash_hex, l1, l2)
@@ -827,7 +821,7 @@ impl Store {
         hash_hex: &str,
         schema_ver: impl FnOnce(&T) -> u16,
     ) -> Result<Option<T>, StoreError> {
-        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, DOC_SUFFIX)? else {
+        let Some((path, bytes)) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::Doc)? else {
             return Ok(None);
         };
         let decoded = decode_single_or_legacy(&path, &bytes, BlobKind::Single)?;
@@ -849,12 +843,10 @@ impl Store {
     /// cycle — it never fails the scan.
     #[cfg(feature = "documents")]
     pub fn touch_doc_blob(&self, hash_hex: &str) {
-        if let Err(error) = with_located(&self.blobs_dir, hash_hex, DOC_SUFFIX, |path| {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(std::time::SystemTime::now()))
-        }) {
+        let Some(hash) = hashing::from_hex(hash_hex) else {
+            return;
+        };
+        if let Err(error) = self.blobs.touch(BlobTier::Doc, &hash) {
             tracing::debug!(%error, hash = hash_hex, "touch_doc_blob: refreshing mtime failed");
         }
     }
@@ -888,7 +880,7 @@ impl Store {
         &self,
         hash_hex: &str,
     ) -> Result<Option<crate::intel::model::FileResolvedRefs>, StoreError> {
-        read_resolved_blob(&self.blobs_dir, hash_hex)
+        read_resolved_blob(&*self.blobs, &self.blobs_dir, hash_hex)
     }
 
     /// Path of a file's code-chunk sidecar (`<hash>.chunk.msgpack`) — the per-file chunk list +
@@ -916,7 +908,7 @@ impl Store {
     /// re-chunks rather than trusting a stale blob.
     #[cfg(feature = "code-search")]
     pub fn read_chunks_by_hex(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkBlob>, StoreError> {
-        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, CHUNK_SUFFIX)? else {
+        let Some((path, bytes)) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::Chunk)? else {
             return Ok(None);
         };
         let decoded = decode_chunk_or_legacy(&path, &bytes)?;
@@ -929,7 +921,7 @@ impl Store {
     /// [`read_chunks_by_hex`](Self::read_chunks_by_hex); backs `code_search` hit hydration.
     #[cfg(feature = "code-search")]
     pub fn read_chunk_texts_by_hex(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkTexts>, StoreError> {
-        let Some((path, bytes)) = read_blob_located(&self.blobs_dir, hash_hex, CHUNK_SUFFIX)? else {
+        let Some((path, bytes)) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::Chunk)? else {
             return Ok(None);
         };
         let decoded = decode_chunk_or_legacy(&path, &bytes)?;

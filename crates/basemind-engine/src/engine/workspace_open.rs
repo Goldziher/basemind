@@ -38,6 +38,7 @@ use crate::git::Repo;
 use crate::git_cache::GitCache;
 use crate::scanner::EmbedMode;
 use crate::store::{SharedLock, Store, VIEW_WORKING};
+use crate::store_blob_backend::SharedBlobStore;
 use crate::store_lock::LockHolder;
 use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
 
@@ -135,6 +136,8 @@ pub struct WorkspaceSpec {
     pub group_id: Option<GroupId>,
     /// The lock the store takes; an advisory `flock` on the cache directory when `None`.
     pub lock: Option<SharedLock>,
+    /// The store blobs are read from; the filesystem blob cache of the data home when `None`.
+    pub blob_store: Option<SharedBlobStore>,
     /// Run the scan the index owes at open ([`BootScan`]) before returning, instead of leaving it to
     /// the caller ([`Workspace::open_with_plan`]).
     pub run_boot_scan: bool,
@@ -153,6 +156,7 @@ impl WorkspaceSpec {
             workspace_id: None,
             group_id: None,
             lock: None,
+            blob_store: None,
             run_boot_scan: false,
         }
     }
@@ -169,6 +173,15 @@ impl WorkspaceSpec {
     #[must_use]
     pub fn lock(mut self, lock: SharedLock) -> Self {
         self.lock = Some(lock);
+        self
+    }
+
+    /// Read blobs through `blobs` instead of the filesystem blob cache, for a host that keeps them
+    /// elsewhere or a test over an in-memory store. Blob writes and sweeps still address the
+    /// filesystem cache.
+    #[must_use]
+    pub fn blob_store(mut self, blobs: SharedBlobStore) -> Self {
+        self.blob_store = Some(blobs);
         self
     }
 
@@ -299,12 +312,17 @@ impl Workspace {
             workspace_id,
             group_id,
             lock,
+            blob_store,
             run_boot_scan,
         } = spec;
         require_process_home(engine)?;
         let config = resolve_config(&root, config)?;
         let identity = StoreIdentity::resolve(&root, workspace_id, group_id);
         let store = open_store(&root, &view, &options, identity, lock.unwrap_or_default())?;
+        let store = match blob_store {
+            Some(blobs) => store.with_blob_store(blobs),
+            None => store,
+        };
         let basemind_dir = store.basemind_dir.clone();
         let repo = Repo::discover(&root).ok().map(Arc::new);
         let git_cache = Arc::new(

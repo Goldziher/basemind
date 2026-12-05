@@ -657,3 +657,32 @@ fn a_blob_in_place_is_read_and_a_blob_of_the_other_layout_is_moved_then_read() {
     assert!(placed.is_file(), "the read moved the blob into place");
     assert!(!displaced.exists());
 }
+
+#[cfg(feature = "test-support")]
+#[test]
+fn a_store_over_a_memory_blob_store_reads_only_what_that_store_holds() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let memory = std::sync::Arc::new(crate::store_blob_backend::MemoryBlobStore::new());
+    let store = Store::open(tmp.path(), VIEW_WORKING)
+        .expect("open store")
+        .with_blob_store(memory.clone());
+    let hash_hex = "c".repeat(64);
+    let hash = hashing::from_hex(&hash_hex).expect("a 64-digit hash");
+
+    assert!(store.read_l1_by_hex(&hash_hex).expect("read l1").is_none(), "nothing yet");
+    assert!(!store.filemap_blob_present(&hash_hex));
+
+    let bytes = frame_filemap(&sample_l1(), Some(&sample_l2())).expect("frame");
+    memory.put(BlobTier::FileMap, &hash, &bytes).expect("put");
+
+    assert_eq!(store.read_l1_by_hex(&hash_hex).expect("read l1").map(|m| m.size_bytes), Some(42));
+    assert!(store.read_l2_by_hex(&hash_hex).expect("read l2").is_some());
+    assert!(store.has_l2_by_hex(&hash_hex));
+    assert!(store.filemap_blob_present(&hash_hex));
+    assert!(store.filemap_blob_is_intact(&hash_hex));
+    assert!(
+        !store.blobs_dir.join(format!("{hash_hex}.fm.msgpack")).exists(),
+        "the filesystem namespace was never consulted"
+    );
+}

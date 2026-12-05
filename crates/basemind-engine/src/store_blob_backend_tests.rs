@@ -35,8 +35,14 @@ fn exercise(store: &dyn BlobStore) {
     expected.sort();
     assert_eq!(listed, expected);
 
+    store.touch(BlobTier::Doc, &b).unwrap();
+    assert!(
+        store.touch(BlobTier::Doc, &a).is_ok(),
+        "touching a present blob succeeds"
+    );
     store.delete(BlobTier::Doc, &a).unwrap();
     store.delete(BlobTier::Doc, &a).unwrap();
+    assert!(store.touch(BlobTier::Doc, &a).is_err(), "touching an absent blob fails");
     assert!(!store.contains(BlobTier::Doc, &a).unwrap());
     assert!(store.contains(BlobTier::Doc, &b).unwrap());
 }

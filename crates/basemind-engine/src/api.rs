@@ -43,5 +43,6 @@ pub use crate::scan_retrieval::RetrievalError;
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
+pub use crate::store_blob_backend::{BlobEntry, BlobStore, BlobTier, FsBlobStore, SharedBlobStore};
 pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
 pub use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};

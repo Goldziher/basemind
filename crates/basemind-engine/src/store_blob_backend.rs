@@ -6,12 +6,13 @@
 //! never per row, so a trait object costs nothing measurable.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::hashing::{Hash, from_hex, hex};
 use crate::store::StoreError;
 use crate::store_blob::{read_if_exists, write_bytes_atomic};
-use crate::store_blob_layout::{blob_files, blob_path, displaced_blob_path, locate_blob};
+use crate::store_blob_layout::{blob_files, blob_path, displaced_blob_path, locate_blob, with_located};
 
 /// The file-suffix tier of a blob: which record the content hash names. (`BlobKind` names the
 /// envelope kind inside the file.)
@@ -65,6 +66,9 @@ pub struct BlobEntry {
     pub touched: SystemTime,
 }
 
+/// A [`BlobStore`] shared between a [`crate::store::Store`], its detached handles and caches.
+pub type SharedBlobStore = Arc<dyn BlobStore>;
+
 /// A store of content-addressed blobs.
 pub trait BlobStore: Send + Sync {
     /// The bytes stored under `hash` in `tier`, or `None` when there are none.
@@ -79,6 +83,10 @@ pub trait BlobStore: Send + Sync {
 
     /// Remove the blob under `hash` in `tier`; removing an absent one succeeds.
     fn delete(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError>;
+
+    /// Refresh the last-written time of the blob under `hash` in `tier` to now, so a sweep that keeps
+    /// recent blobs keeps it. Fails when the blob is absent.
+    fn touch(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError>;
 
     /// Every blob of `tier`. An error item ends the listing: a sweep never decides on a partial one.
     fn list(&self, tier: BlobTier) -> Box<dyn Iterator<Item = Result<BlobEntry, StoreError>> + '_>;
@@ -147,6 +155,17 @@ impl BlobStore for FsBlobStore {
             }
         }
         Ok(())
+    }
+
+    fn touch(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError> {
+        let hash_hex = hex(hash);
+        with_located(&self.dir, &hash_hex, tier.suffix(), |path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .and_then(|file| file.set_modified(SystemTime::now()))
+        })
+        .map_err(|source| io_error(blob_path(&self.dir, &hash_hex, tier.suffix()), source))
     }
 
     fn list(&self, tier: BlobTier) -> Box<dyn Iterator<Item = Result<BlobEntry, StoreError>> + '_> {
@@ -230,6 +249,19 @@ impl BlobStore for MemoryBlobStore {
     fn delete(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError> {
         self.blobs().remove(&(tier, *hash));
         Ok(())
+    }
+
+    fn touch(&self, tier: BlobTier, hash: &Hash) -> Result<(), StoreError> {
+        match self.blobs().get_mut(&(tier, *hash)) {
+            Some((_, touched)) => {
+                *touched = SystemTime::now();
+                Ok(())
+            }
+            None => Err(io_error(
+                PathBuf::from(format!("{}{}", hex(hash), tier.suffix())),
+                std::io::Error::from(std::io::ErrorKind::NotFound),
+            )),
+        }
     }
 
     fn list(&self, tier: BlobTier) -> Box<dyn Iterator<Item = Result<BlobEntry, StoreError>> + '_> {

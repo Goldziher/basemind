@@ -191,6 +191,8 @@ pub mod store_blob_layout;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_presence;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod store_blob_read;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_cache_admin;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_doc_tombstone;
