@@ -5,15 +5,28 @@
 //! agent request and forwarded read. Waiting for a slot holds no thread, so the reads behind a
 //! burst of scans are answered while the scans queue.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 
 use crate::mcp::async_gate::AsyncGate;
 use crate::pool_config::PoolConfig;
 
-/// The slots every daemon scan takes one of: [`PoolConfig::scan_slots`] of them, held by the
-/// engine's permit gate ([`crate::permit_gate`]).
-pub(crate) static RESCAN_SLOTS: LazyLock<AsyncGate> =
-    LazyLock::new(|| AsyncGate::new(PoolConfig::default().scan_slots));
+static RESCAN_SLOTS: OnceLock<AsyncGate> = OnceLock::new();
+
+/// Size the daemon's scan slots from `config` ([`PoolConfig::scan_slots`]). The first call wins, so
+/// the slots one daemon's pool is configured with are the ones every scan takes.
+pub(crate) fn configure(config: &PoolConfig) {
+    init(&RESCAN_SLOTS, config);
+}
+
+fn init<'a>(cell: &'a OnceLock<AsyncGate>, config: &PoolConfig) -> &'a AsyncGate {
+    cell.get_or_init(|| AsyncGate::new(config.scan_slots))
+}
+
+/// The slots every daemon scan takes one of, held by the engine's permit gate
+/// ([`crate::permit_gate`]): the configured [`PoolConfig::scan_slots`], else the default's.
+pub(crate) fn rescan_slots() -> &'static AsyncGate {
+    init(&RESCAN_SLOTS, &PoolConfig::default())
+}
 
 /// Run `f` on a blocking thread once one of `slots` is free. The permit moves into the closure, so
 /// it is held until the work itself ends, even when the caller stops waiting for it.

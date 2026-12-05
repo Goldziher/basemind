@@ -20,7 +20,8 @@ pub(crate) static READ_STACK_BUILD_GATE: LazyLock<AsyncGate> = LazyLock::new(new
 /// FS, a giant repo) cannot park every other workspace's first use forever.
 pub(crate) const READ_STACK_BUILD_GATE_WAIT: Duration = Duration::from_secs(15 * 60);
 
-/// A gate of [`crate::mcp::background_pool::build_slots`] permits.
+/// A gate of [`crate::mcp::background_pool::build_slots`] permits: the configured count once the pool is
+/// built, else the default.
 fn new_build_gate() -> AsyncGate {
     AsyncGate::new(crate::mcp::background_pool::build_slots())
 }

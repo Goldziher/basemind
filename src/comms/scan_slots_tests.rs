@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::mcp::async_gate::AsyncGate;
@@ -224,11 +224,22 @@ fn a_read_during_a_storm_is_answered_while_every_slot_is_taken() {
     });
 }
 
-/// The daemon's scan concurrency is the engine's default scan-slot count, four.
+/// Without a configuration the daemon's scan concurrency is the engine's default, four.
 #[test]
-fn the_daemons_scan_slots_equal_the_pool_configs_default() {
+fn the_daemons_scan_slots_default_to_the_pool_configs_default() {
     let config = crate::pool_config::PoolConfig::default();
 
     assert_eq!(config.scan_slots, 4);
-    assert_eq!(super::RESCAN_SLOTS.available(), config.scan_slots);
+    assert_eq!(super::init(&OnceLock::new(), &config).available(), 4);
+}
+
+/// A non-default `scan_slots` sizes the slots, and the first configuration stays in force.
+#[test]
+fn the_scan_slots_follow_the_configured_pool_and_the_first_configuration_wins() {
+    let cell = OnceLock::new();
+    let configured = crate::pool_config::PoolConfig::default().with_scan_slots(7);
+    let later = crate::pool_config::PoolConfig::default().with_scan_slots(2);
+
+    assert_eq!(super::init(&cell, &configured).available(), 7);
+    assert_eq!(super::init(&cell, &later).available(), 7);
 }
