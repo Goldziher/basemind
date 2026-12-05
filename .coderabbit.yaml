@@ -1,0 +1,32 @@
+# Generated plugin and AI-assistant bundles are refreshed wholesale by `mise run plugin:generate`
+# and `ai-rulez`, so a lock bump churns hundreds of files with no reviewable logic. Review the
+# source in `plugin/.ai-rulez/`, `scripts/` and `.ai-rulez/`, not the rendered copies.
+reviews:
+  path_filters:
+    - "!plugin/.claude-plugin/**"
+    - "!plugin/.codex-plugin/**"
+    - "!plugin/.cursor-plugin/**"
+    - "!plugin/.factory-plugin/**"
+    - "!plugin/.hermes/**"
+    - "!plugin/.opencode/**"
+    - "!plugin/.pi/**"
+    - "!plugin/agents/**"
+    - "!plugin/commands/**"
+    - "!plugin/hooks/**"
+    - "!plugin/skills/**"
+    - "!plugin/*.json"
+    - "!plugin/.ai-rulez-generated.json"
+    - "!.claude-plugin/**"
+    - "!.codex-plugin/**"
+    - "!.cursor-plugin/**"
+    - "!.factory/**"
+    - "!.gemini/**"
+    - "!.kimi-code/**"
+    - "!.opencode/**"
+    - "!.pi/**"
+    - "!opencode-plugin/**"
+    - "!skills/**"
+    - "!commands/**"
+    - "!hooks/**"
+    - "!gemini-extension.json"
+    - "!kimi.plugin.json"
