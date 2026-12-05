@@ -3727,3 +3727,130 @@ async fn code_refs_links_http_calls_to_routes_by_path() {
     assert!(message.contains("drop `column`"), "{message}");
     service.cancel().await.expect("shut down");
 }
+
+/// The symbol identity `code_outline` lists is what `code_refs` and `git_log` accept as a pin and
+/// report back, and `encoding` is accepted on every position-bearing answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn symbol_identity_is_wired_through_the_symbol_tools() {
+    let dir = build_repo();
+    let root = dir.path();
+    std::fs::write(
+        root.join("f.py"),
+        "LIMIT = 3\n\ndef run(value):\n    return LIMIT + value\n",
+    )
+    .unwrap();
+    run_scan(root);
+    let service = spawn_serve(root).await;
+
+    let outline = decode_text(
+        &service
+            .call_tool(call_params("code_outline", json!({ "path": "a.rs" })))
+            .await
+            .expect("code_outline"),
+    );
+    let alpha = outline["symbols"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .find(|symbol| symbol["name"] == "alpha")
+        .expect("alpha")
+        .clone();
+    let id = alpha["symbol_id"].as_str().expect("alpha's symbol_id").to_string();
+    assert_eq!(alpha["exported"], json!(true), "{outline}");
+
+    let definition = decode_text(
+        &service
+            .call_tool(call_params(
+                "code_refs",
+                json!({ "name": "LIMIT", "relation": "definition", "path": "f.py", "line": 4 }),
+            ))
+            .await
+            .expect("code_refs definition"),
+    );
+    let located = &definition["definition"];
+    assert!(
+        located["symbol_id"].as_str().is_some_and(|id| id.len() == 32),
+        "{definition}"
+    );
+    assert_eq!(located["qualified_name"], json!("LIMIT"), "{definition}");
+    assert!(located["span"].is_object(), "{definition}");
+
+    let pinned = decode_text(
+        &service
+            .call_tool(call_params("code_refs", json!({ "name": "alpha", "path": "a.rs" })))
+            .await
+            .expect("code_refs callers"),
+    );
+    let by_id = decode_text(
+        &service
+            .call_tool(call_params("code_refs", json!({ "name": id })))
+            .await
+            .expect("code_refs by symbol_id"),
+    );
+    assert_eq!(by_id["definition"], pinned["definition"], "{by_id}");
+
+    let trait_id = outline["symbols"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .find(|symbol| symbol["name"] == "Drawable")
+        .and_then(|symbol| symbol["symbol_id"].as_str())
+        .expect("Drawable's symbol_id")
+        .to_string();
+    let by_name = decode_text(
+        &service
+            .call_tool(call_params(
+                "code_refs",
+                json!({ "name": "Drawable", "relation": "implementations" }),
+            ))
+            .await
+            .expect("implementations"),
+    );
+    assert!(
+        by_name["hits"]["a.rs"][0]["symbol_id"].is_string(),
+        "an implementation carries the implementing definition's id: {by_name}"
+    );
+    let refused = service
+        .call_tool(call_params(
+            "code_refs",
+            json!({ "name": trait_id, "relation": "implementations" }),
+        ))
+        .await
+        .expect("implementations by symbol_id");
+    let refused = error_text(&refused);
+    assert!(refused.contains("takes the trait's name"), "{refused}");
+
+    let history = decode_text(
+        &service
+            .call_tool(call_params("git_log", json!({ "path": "a.rs", "symbol": "alpha" })))
+            .await
+            .expect("git_log symbol"),
+    );
+    let history_id = history["symbol_id"].as_str().expect("git_log symbol_id").to_string();
+    assert_eq!(history_id, id, "{history}");
+    assert_eq!(history["qualified_name"], json!("alpha"), "{history}");
+    assert!(history["span"].is_object(), "{history}");
+    let by_history_id = decode_text(
+        &service
+            .call_tool(call_params("git_log", json!({ "symbol": history_id })))
+            .await
+            .expect("git_log by symbol_id"),
+    );
+    assert_eq!(by_history_id["history"], history["history"], "{by_history_id}");
+
+    let utf16 = decode_text(
+        &service
+            .call_tool(call_params(
+                "code_outline",
+                json!({ "path": "a.rs", "encoding": "utf16" }),
+            ))
+            .await
+            .expect("code_outline encoding: utf16"),
+    );
+    assert_eq!(
+        utf16["symbols"], outline["symbols"],
+        "ASCII columns are the same in both units"
+    );
+
+    service.cancel().await.expect("shut down");
+}

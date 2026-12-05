@@ -26,15 +26,15 @@ tool's body, before changing one.
 
 | Tool | Arguments (required first; `?` = optional; every tool marked * also takes `limit?`, `cursor?`, `max_tokens?`) | Job |
 |---|---|---|
-| `code_outline`* | `path` | a file's symbols and imports |
+| `code_outline`* | `path`, `encoding?` | a file's symbols (`symbol_id`, `qualified_name`, `span`, `exported`) and imports |
 | `code_symbols`* | `name`, `kind?`, `path?`, `language?`, `fuzzy?` | find a definition by name |
 | `code_read` | `path`, then `symbol?` (+ `line?` / `kind?` when several share the name) or `line?` + `end_line?` | one symbol's body, or a line span |
 | `code_grep`* | `pattern`, `regex?`, `path?`, `language?`, `context?` | exact text search over indexed code and text documents |
 | `code_search`* | `query`, `lane?`, `path?`, `language?` | search code by meaning; pointers, not bodies |
-| `code_refs`* | `name`, `relation?`, `path?`, `line?`, `column?`, `match?` | call sites, callers, implementations, importers, or the definition a reference binds to |
+| `code_refs`* | `name`, `relation?`, `path?`, `line?`, `column?`, `match?`, `encoding?` | call sites, callers, implementations, importers, or the definition a reference binds to; a `symbol_id` pins a definition |
 | `find_files`* | `query?`, `path?`, `language?` | fuzzy file-name search, or a listing |
 | `docs_search`* | `query`, `mime_type?`, `format?`, `path?`, `keywords?`, `entity?` | semantic search over indexed documents |
-| `git_log`* | `path?`, `query?`, `author?`, `symbol?`, `line?`, `rev?` | recent commits, a path's or symbol's history, a commit search, or one commit |
+| `git_log`* | `path?`, `query?`, `author?`, `symbol?`, `line?`, `rev?`, `encoding?` | recent commits, a path's or symbol's history (a `symbol_id` as `symbol` pins it), a commit search, or one commit |
 | `git_blame`* | `path`, `line?` + `end_line?`, `symbol?`, `rev?` | per-line authorship of a file, a span, or one symbol |
 | `git_diff` | `path?`, `from?`, `to?`, `structural?` | working-tree status, a file's diff, or the symbols added and removed |
 | `memory_save` | `key`, `value`, `tags?`, `visibility?` | write a durable note |
@@ -64,6 +64,8 @@ Off the MCP surface and reachable only from the CLI: `git churn`, `git by-path <
   `engine::files::indexed_file` (`IndexedFiles`), which refuses an absolute path, a `..` component
   and a symlink leaving the repository, and consults the index first. `line`,
   `end_line` and `column` are 1-based; a position the index does not hold is omitted, never 0.
+  `code_outline`, `code_refs` and `git_log` take `encoding` (`utf8` default, `utf16`) to choose
+  whether a column counts bytes or UTF-16 code units.
 - **Lists.** Every list takes `limit` and `cursor` and returns `next_cursor`. A list is trimmed to
   a default budget of 6000 tokens (`DEFAULT_MAX_TOKENS`) and then sets `budgeted`. `limit: 0` is
   refused in `cursor_bind::bound`, once for every tool that takes `limit`.
@@ -78,7 +80,10 @@ Off the MCP surface and reachable only from the CLI: `git churn`, `git by-path <
   again without `cursor`; never an empty page.
 - **Pinned symbols.** `code_refs` with `path`, `code_read`, `git_blame` and `git_log` with `symbol`
   resolve through `engine::pick::pick_symbol`: a missing file or symbol is an error, and a name
-  several definitions share is an error listing each until `line` picks one.
+  several definitions share is an error listing each until `line` picks one. A `symbol_id` on
+  `code_refs` (`callers`, `implementations`), `code_impact` and `git_log` resolves to that one
+  definition's name, file and line (`engine::ops::impact::resolve_symbol_id`); an id beside
+  `path`/`line` is refused.
 - **Failures are results.** `BasemindServer::answer` (`src/mcp/tool_contract.rs`) turns an `McpError`
   into an `isError: true` result whose text names the fix and whose `structuredContent` carries its
   `error` code and `retryable` flag (`crates/basemind-engine/src/engine/error_kind.rs`); an overloaded server answers the same

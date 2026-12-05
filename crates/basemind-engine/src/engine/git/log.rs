@@ -29,8 +29,8 @@ use crate::path::RelPath;
 /// The argument shapes `git_log` accepts, quoted in every shape error.
 const LOG_SHAPES: &str = "accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when \
      it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body \
-     changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and \
-     `max_tokens` page every list";
+     changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one \
+     commit in full); `limit`, `cursor` and `max_tokens` page every list";
 
 impl Workspace {
     /// `git_log`: recent commits, a path's history, a commit search, a symbol's history, or one
@@ -56,9 +56,28 @@ impl Workspace {
 }
 
 /// `git_log`: recent commits, a path's history, a commit search, a symbol's history, or one commit.
-fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError> {
+fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineError> {
     let shape_error = |problem: &str| EngineError::invalid_argument(format!("`git_log`: {problem}; {LOG_SHAPES}"));
     let max_tokens = budget(p.max_tokens);
+
+    // A `symbol_id` names its own file and line: it is the same pin as `path` and `line`, without
+    // the caller having to know either.
+    let symbol_id = p
+        .symbol
+        .as_deref()
+        .filter(|symbol| crate::engine::ops::impact::is_symbol_id(symbol))
+        .map(str::to_string);
+    if let Some(id) = symbol_id {
+        if p.path.is_some() || p.line.is_some() {
+            return Err(shape_error(
+                "a `symbol_id` pins one definition and its file; drop `path` and `line`",
+            ));
+        }
+        let (name, pin) = crate::engine::ops::impact::resolve_symbol_id(ws, "git_log", &id)?;
+        p.symbol = Some(name);
+        p.path = Some(pin.path);
+        p.line = pin.line;
+    }
 
     if let Some(rev) = p.rev {
         if p.path.is_some()
@@ -96,6 +115,7 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
                 hash_mode: p.hash_mode,
                 cursor: p.cursor,
                 max_tokens,
+                encoding: p.encoding,
             },
         )
         .map(GitLogResult::Symbol);

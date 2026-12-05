@@ -76,6 +76,7 @@ impl Workspace {
             None => 0,
         };
         let with_metrics = p.metrics.unwrap_or(false);
+        let encoding = p.encoding;
         let (limit, limit_clamped) = search_limit(p.limit, OUTLINE_LIMIT_DEFAULT);
 
         let l1 = if live.fresh {
@@ -105,8 +106,12 @@ impl Workspace {
                     signature: symbol.signature.clone(),
                     symbol_id,
                     qualified_name: symbol.scope.qualified_name.clone(),
-                    span: symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope)),
+                    span: symbol
+                        .scope
+                        .has_span()
+                        .then(|| SymbolSpan::at(&symbol.scope, &source, encoding)),
                     is_test: symbol.scope.is_test,
+                    exported: symbol.scope.exported,
                     metrics: with_metrics
                         .then_some(symbol.scope.metrics)
                         .flatten()

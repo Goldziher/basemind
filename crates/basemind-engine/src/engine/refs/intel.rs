@@ -96,6 +96,7 @@ pub(crate) fn run_goto_definition(
         resolution_note,
         resolution: None,
         ambiguous: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -199,6 +200,9 @@ fn definition_location(
             path,
             line,
             column: column + 1,
+            symbol_id: None,
+            qualified_name: None,
+            span: None,
         }
     };
     if &def_path == query_path {

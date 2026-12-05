@@ -429,6 +429,9 @@ pub(crate) fn run_route_definition(
     let routes = cache.routes();
     let matched = routes.matching(call);
     let located = |route: &&RouteDef| DefinitionLocation {
+        symbol_id: None,
+        qualified_name: None,
+        span: None,
         path: route.path.clone(),
         line: route.line,
         column: route.column + 1,
@@ -448,6 +451,7 @@ pub(crate) fn run_route_definition(
             .then(|| "no indexed route matches this call's method and path".to_string()),
         resolution: (!matched.is_empty()).then_some(Resolution::PathMatch),
         ambiguous,
+        notes: Vec::new(),
     })
 }
 
