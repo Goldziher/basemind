@@ -281,6 +281,25 @@ pub fn render_summary(w: &mut impl Write, stats: &ScanStats, verbosity: Verbosit
     }
 }
 
+/// The files whose precise resolution engine gave up, with the count per reason and the first few
+/// paths, in the same words every other surface uses. Silent under `--quiet` and when nothing
+/// degraded, so a healthy scan prints nothing.
+pub fn render_resolution_degraded(
+    w: &mut impl Write,
+    degraded: Option<&crate::intel::degraded::DegradedResolution>,
+    verbosity: Verbosity,
+) {
+    let Some(degraded) = degraded else {
+        return;
+    };
+    if verbosity == Verbosity::Quiet {
+        return;
+    }
+    let style = Style::new().fg_color(Some(Color::Ansi(AnsiColor::Yellow))).render();
+    let reset = Reset.render();
+    let _ = writeln!(w, "{style}{}{reset}", degraded.note());
+}
+
 /// The dependencies whose documentation was not indexed (`[documents.dependencies]`), one line
 /// each under a `deps_unavailable` heading. Silent under `--quiet` and when there are none.
 pub fn render_deps_unavailable(
@@ -670,7 +689,8 @@ mod tests {
     use std::io::Write;
 
     use super::{
-        ScanLineObserver, Verbosity, WarnTally, format_elapsed, phase_timings_line, sanitize_path, updated_with_reused,
+        ScanLineObserver, Verbosity, WarnTally, format_elapsed, phase_timings_line, render_resolution_degraded,
+        sanitize_path, updated_with_reused,
     };
     use crate::scan_phase_peaks::PhasePeak;
     use crate::scanner::{FileResult, FileStatus, ScanObserver};
@@ -818,5 +838,40 @@ mod tests {
     fn reused_extractions_are_shown_inside_the_updated_count() {
         assert_eq!(updated_with_reused("updated 162", 162), "updated 162 (162 reused)");
         assert_eq!(updated_with_reused("updated 3", 0), "updated 3");
+    }
+
+    #[test]
+    fn degraded_resolution_prints_the_count_each_reason_and_the_first_paths() {
+        let degraded = crate::intel::degraded::DegradedResolution {
+            files: 2,
+            by_reason: [("node_cap".to_string(), 1), ("timeout".to_string(), 1)]
+                .into_iter()
+                .collect(),
+            examples: vec![crate::intel::degraded::DegradedFile {
+                path: crate::path::RelPath::from("big.py"),
+                reason: "node_cap".to_string(),
+            }],
+        };
+        let mut out = Vec::new();
+        render_resolution_degraded(&mut out, Some(&degraded), Verbosity::Default);
+        let line = String::from_utf8(out).expect("utf8");
+        assert!(line.contains("resolution degraded for 2 files"), "{line}");
+        assert!(line.contains("node_cap 1") && line.contains("timeout 1"), "{line}");
+        assert!(line.contains("big.py (node_cap)"), "{line}");
+
+        let mut verbose = Vec::new();
+        render_resolution_degraded(&mut verbose, Some(&degraded), Verbosity::Verbose);
+        assert_eq!(
+            String::from_utf8(verbose).expect("utf8"),
+            line,
+            "verbose prints the same line"
+        );
+
+        let mut quiet = Vec::new();
+        render_resolution_degraded(&mut quiet, Some(&degraded), Verbosity::Quiet);
+        assert!(quiet.is_empty(), "quiet stays silent");
+        let mut healthy = Vec::new();
+        render_resolution_degraded(&mut healthy, None, Verbosity::Default);
+        assert!(healthy.is_empty(), "a healthy scan prints nothing");
     }
 }

@@ -219,11 +219,15 @@ pub(crate) fn abort_on_fault(store: &Store, done: usize, total: usize) -> Result
 /// complete only when `resolved` says every commit landed and its rows are synced. A pass that
 /// panicked or lost a non-fatal commit leaves the marker unset and the scan degraded rather than
 /// failed.
-pub(crate) fn finish_resolve(store: &Store, resolved: bool) -> Result<(), ScanError> {
+pub(crate) fn finish_resolve(
+    store: &Store,
+    resolved: bool,
+    resolution: Option<&crate::intel::degraded::DegradedResolution>,
+) -> Result<(), ScanError> {
     let files = store.index.files.len();
     abort_on_fault(store, files, files)?;
     if resolved && sync_index_tail(store) {
-        store.write_status_sidecar_with(&ScanHealth::complete());
+        store.write_status_sidecar_with_resolution(&ScanHealth::complete(), resolution);
     }
     Ok(())
 }

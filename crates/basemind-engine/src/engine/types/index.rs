@@ -61,6 +61,11 @@ pub struct StatusResponse {
     /// the last scan finished cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degraded: Option<String>,
+    /// Files whose precise resolution engine gave up on the last scan, per reason, with the first
+    /// few paths. Their references, callers and definitions are name-only, not proven. Absent when
+    /// none did (or the index predates the summary), so a healthy index answers as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
     /// `true` while this serve's boot-time initial scan (auto-scan of an empty index) is still
     /// running. A client seeing this should treat empty query results as "index not ready yet"
     /// and poll again, rather than "no matches". Absent (false) once the index is built.

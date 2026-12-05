@@ -59,6 +59,7 @@ fn plant_workspace(
             partial_reason: None,
             progress_done: None,
             progress_total: None,
+            resolution_degraded: None,
         };
         write(
             &dir.join(crate::store::STATUS_SIDECAR_FILE),

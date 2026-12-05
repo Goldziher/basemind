@@ -82,6 +82,7 @@ impl Workspace {
         let graph = import_graph(self)?;
         control.check()?;
         let mut response = answer(&graph, targets, limits, tiers);
+        response.coverage.resolution_degraded = self.resolution_degraded();
         control.check()?;
         if let Some(name) = symbol {
             add_calls(self, &mut response, &name, limits.depth, follow_name_unique);

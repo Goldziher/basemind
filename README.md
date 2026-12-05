@@ -246,7 +246,8 @@ For JavaScript, TypeScript, Python and Java, navigation resolves each use to the
 to, through scopes and imports. Bash, C#, HCL and Terraform resolve within one file by stack-graph rules. Every other
 language binds by tree-sitter scope. A reference result
 keeps every call site of the name and grades each one, so a result is never cut to what resolution
-could prove: `basemind manual resolution`.
+could prove: `basemind manual resolution`. A file a precise resolver gave up on is reported with its
+reason by `code_refs`, `code_impact`, `index_status` and the scan summary.
 
 `code_grep` skips files whose trigram filter proves they cannot match
 ([ADR-0012](docs/adr/0012-grep-content-prefilter.md)). Each tool's text answer uses the encoding that

@@ -720,6 +720,7 @@ fn cmd_watch(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Re
             BatchKind::InitialScan => {
                 render::render_files(&mut stdout, batch.results, verbosity);
                 render::render_summary(&mut stdout, &batch.report.stats, verbosity);
+                render::render_resolution_degraded(&mut stdout, batch.report.resolution_degraded.as_ref(), verbosity);
             }
             BatchKind::Incremental { paths } => {
                 render::render_batch_header(&mut stdout, paths, verbosity);
@@ -728,6 +729,7 @@ fn cmd_watch(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Re
             BatchKind::FullRescan => {
                 render::render_files(&mut stdout, batch.results, verbosity);
                 render::render_summary(&mut stdout, &batch.report.stats, verbosity);
+                render::render_resolution_degraded(&mut stdout, batch.report.resolution_degraded.as_ref(), verbosity);
             }
         });
         basemind::watcher::watch(&root_buf, store_w, config_w, shutdown_rx, cb)

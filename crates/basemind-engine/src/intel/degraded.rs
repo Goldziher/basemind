@@ -1,0 +1,148 @@
+//! Files whose precise resolution engine gave up, summarised for the answers that depend on the
+//! resolution facts.
+//!
+//! The resolve pass records, per file, the engine that produced its facts and why a precise engine
+//! gave up ([`crate::intel::model::FileResolvedRefs::degraded_reason`]). A reader cannot tell "this
+//! name is ambiguous" from "the resolver gave up on this file" without that reason, so every surface
+//! over the facts reports it: the graph commands' shared coverage, `code_refs` callers and
+//! implementations, `index_status`, and the scan summary.
+//!
+//! One summary is computed per scan (`sweep`) and carried in the status sidecar, so a read answers
+//! it without reopening every resolution blob: the counts are per reason, and the first few paths
+//! (in path order) show which files to look at.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::path::RelPath;
+use crate::store::Store;
+
+/// How many degraded files an answer names. The count stays exact; only the path list is capped.
+pub const EXAMPLE_FILES: usize = 3;
+
+/// One file whose precise resolver gave up, with the reason it recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DegradedFile {
+    /// Repository-relative path.
+    pub path: RelPath,
+    /// `timeout`, `node_cap`, `non_utf8`, `error` or `unsupported`.
+    pub reason: String,
+}
+
+/// Files whose precise resolution engine gave up, per reason, with the first few paths.
+///
+/// Absent from an answer when nothing degraded, so a healthy repository keeps its previous shape.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct DegradedResolution {
+    /// Files the precise engine gave up on.
+    pub files: usize,
+    /// How many of them gave up for each reason (`node_cap`, `timeout`, …).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_reason: BTreeMap<String, usize>,
+    /// The first [`EXAMPLE_FILES`] in path order, so a reader knows where to look.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<DegradedFile>,
+}
+
+impl DegradedResolution {
+    /// One-line note for a `resolution_note` or a scan summary:
+    /// `resolution degraded for 3 files: node_cap 2, timeout 1 (first: a.py (node_cap), ...)`.
+    pub fn note(&self) -> String {
+        let plural = if self.files == 1 { "" } else { "s" };
+        let reasons = self
+            .by_reason
+            .iter()
+            .map(|(reason, count)| format!("{reason} {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.examples.is_empty() {
+            return format!("resolution degraded for {} file{plural}: {reasons}", self.files);
+        }
+        let examples = self
+            .examples
+            .iter()
+            .map(|file| format!("{} ({})", file.path, file.reason))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "resolution degraded for {} file{plural}: {reasons} (first: {examples})",
+            self.files
+        )
+    }
+
+    /// Summarise `files` (path and reason) into the bounded answer: the exact count, the count per
+    /// reason, and the first [`EXAMPLE_FILES`] paths in path order, so the answer is deterministic
+    /// whatever order the scan visited the files in. `None` when no file degraded.
+    pub(crate) fn from_files(files: Vec<(RelPath, String)>) -> Option<Self> {
+        if files.is_empty() {
+            return None;
+        }
+        let mut files = files;
+        files.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        let count = files.len();
+        let mut by_reason: BTreeMap<String, usize> = BTreeMap::new();
+        for (_, reason) in &files {
+            *by_reason.entry(reason.clone()).or_default() += 1;
+        }
+        let examples = files
+            .into_iter()
+            .take(EXAMPLE_FILES)
+            .map(|(path, reason)| DegradedFile { path, reason })
+            .collect();
+        Some(Self {
+            files: count,
+            by_reason,
+            examples,
+        })
+    }
+}
+
+/// The degraded-resolution summary the last scan recorded, or `None` when it recorded none or this
+/// index predates the field.
+pub fn from_store(store: &Store) -> Option<DegradedResolution> {
+    crate::store::read_status_sidecar(&store.basemind_dir)?.resolution_degraded
+}
+
+/// Read every indexed file's resolution facts and summarise the files a precise engine gave up on.
+/// `None` when none degraded. Files of a language with no resolver carry no facts to blame.
+///
+/// Runs once at the end of a scan, never on a read path: the status sidecar then answers every
+/// reader. A blob that cannot be read is skipped, like the resolver's own best-effort contract.
+pub fn sweep(store: &Store) -> Option<DegradedResolution> {
+    let mut degraded: Vec<(RelPath, String)> = Vec::new();
+    let mut supported: ahash::AHashMap<&str, bool> = ahash::AHashMap::new();
+    for (path, entry) in &store.index.files {
+        let language = entry.language.as_str();
+        let supported = *supported
+            .entry(language)
+            .or_insert_with(|| crate::intel::resolve::supports(language));
+        if !supported {
+            continue;
+        }
+        let Ok(Some(facts)) = store.read_resolved_by_hex(&entry.hash_hex) else {
+            continue;
+        };
+        let Some(reason) = facts.degraded_reason else {
+            continue;
+        };
+        degraded.push((path.clone(), reason.as_str().to_string()));
+    }
+    DegradedResolution::from_files(degraded)
+}
+
+/// Python source just over the stack-graph size cap, so the precise engine gives up with
+/// `node_cap` and the locals fallback answers. It defines `big`, so a pinned callers answer has a
+/// definition to grade. Shared by the scan, impact and status tests.
+#[cfg(all(test, feature = "code-intel-stack"))]
+pub(crate) fn over_cap_python() -> String {
+    let mut body = String::from("def big():\n    return 1\n");
+    while body.len() <= crate::intel::stackgraph::MAX_STACKGRAPH_BYTES {
+        body.push_str("# padding for the stack-graph size cap\n");
+    }
+    body
+}
+
+#[cfg(test)]
+#[path = "degraded_tests.rs"]
+mod tests;
