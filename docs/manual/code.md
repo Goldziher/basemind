@@ -127,7 +127,11 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. SQL `ALTER`, `DROP` and body references are not extracted.
+and `cycles` see them. SQL carries relations too: a query, view or function body is a call site on
+each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
+`ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
+included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
+`b.users`; a `WITH` binding is not a use of a table of the same name.
 
 ## Failures name their fix
 
