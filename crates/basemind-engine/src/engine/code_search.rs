@@ -20,13 +20,13 @@ use crate::embeddings::RerankControl;
 use crate::path::RelPath;
 use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
+use crate::search::graph_signals::CallerCounts;
 use crate::search::hydrate::ChunkHydrator;
 use crate::search::lanes::{Degraded, LaneCause, LaneOutcome};
 use crate::search::rrf::{
     DEFAULT_RRF_K, FusionLane, LANE_EXACT, LANE_KEYWORD, LANE_VECTOR, WEIGHT_EXACT, WEIGHT_KEYWORD, WEIGHT_VECTOR,
     rrf_fuse_detailed,
 };
-use crate::search::graph_signals::CallerCounts;
 use crate::search::signals::{self, SignalContribution};
 use crate::store::Store;
 
@@ -639,7 +639,8 @@ fn caller_counts(ws: &Workspace, hits: &[CodeSearchHit]) -> Vec<CallerCounts> {
     hits.iter()
         .enumerate()
         .map(|(rank, hit)| {
-            let counted = rank < GRAPH_SIGNAL_HITS && !hit.symbol.is_empty() && signals::definition_bias(&hit.kind) > 0.0;
+            let counted =
+                rank < GRAPH_SIGNAL_HITS && !hit.symbol.is_empty() && signals::definition_bias(&hit.kind) > 0.0;
             if counted {
                 callers_of(ws, hit).unwrap_or_default()
             } else {
@@ -682,7 +683,8 @@ fn signal_rerank(
         .iter()
         .enumerate()
         .map(|(index, hit)| {
-            SignalContribution::of(&hit.path, &hit.kind, roles).with_callers(counts.get(index).copied().unwrap_or_default())
+            SignalContribution::of(&hit.path, &hit.kind, roles)
+                .with_callers(counts.get(index).copied().unwrap_or_default())
         })
         .collect();
     let totals: Vec<f32> = contributions.iter().map(SignalContribution::total).collect();

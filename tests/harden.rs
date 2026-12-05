@@ -199,7 +199,12 @@ const KNOWN_TOOLS: [&str; 17] = [
 
 /// The CLI-only analyses the verb pass drives through a CLI session ([`connect_cli`]): they are off
 /// `tools/list`, so a plain session answers them as unknown tools.
-const CLI_TOOLS: [&str; 4] = ["code_safe_delete", "code_rename_plan", "code_signature_check", "code_context"];
+const CLI_TOOLS: [&str; 4] = [
+    "code_safe_delete",
+    "code_rename_plan",
+    "code_signature_check",
+    "code_context",
+];
 
 /// Tools whose retrieval stack is feature-gated. Gated off, they answer with an `isError` result
 /// naming the Cargo feature, which the harness records as skipped rather than failed.

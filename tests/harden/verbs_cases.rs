@@ -560,7 +560,9 @@ fn grade_sites(root: &Path, body: &Value, symbol: &str, judgement: &mut Judgemen
                 .and_then(|source| source.lines().nth((line as usize).wrapping_sub(1)).map(str::to_owned));
             match text {
                 Some(text) if text.contains(symbol) => judgement.hit(),
-                other => judgement.spurious(format!("{section} site {path}:{line} does not name `{symbol}`: {other:?}")),
+                other => judgement.spurious(format!(
+                    "{section} site {path}:{line} does not name `{symbol}`: {other:?}"
+                )),
             }
             if section != "unverified" {
                 proven.insert(at(&path, u32::try_from(line).unwrap_or(0)));
@@ -647,7 +649,9 @@ fn rename_plan_case(root: &Path) -> Case {
                 let source = source_lines(&root, path);
                 match source.get((edit_line as usize).wrapping_sub(1)) {
                     Some(text) if text.contains(CHANGED) => judgement.hit(),
-                    other => judgement.spurious(format!("edit {path}:{edit_line} does not name `{CHANGED}`: {other:?}")),
+                    other => {
+                        judgement.spurious(format!("edit {path}:{edit_line} does not name `{CHANGED}`: {other:?}"))
+                    }
                 }
                 let role = text_field(row, "role");
                 definition |= role == Some("definition") && path == READ && edit_line == u64::from(line);

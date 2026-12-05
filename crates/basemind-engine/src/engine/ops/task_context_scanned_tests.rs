@@ -34,9 +34,16 @@ fn the_seed_is_read_in_full_and_everything_it_brings_in_is_graded_lower() {
     let answer = pack(&ws, around_ay());
     let seed = &answer.items[0];
     assert_eq!(seed.role, Role::Seed);
-    assert_eq!((seed.path.clone(), seed.symbol.as_str(), seed.line), (RelPath::from("src/a.rs"), "ay", 2));
+    assert_eq!(
+        (seed.path.clone(), seed.symbol.as_str(), seed.line),
+        (RelPath::from("src/a.rs"), "ay", 2)
+    );
     assert_eq!(seed.fidelity, Fidelity::Body);
-    assert!(seed.text.as_deref().is_some_and(|text| text.contains("bee()")), "{:?}", seed.text);
+    assert!(
+        seed.text.as_deref().is_some_and(|text| text.contains("bee()")),
+        "{:?}",
+        seed.text
+    );
 
     let callers: Vec<_> = answer.items.iter().filter(|item| item.role == Role::Caller).collect();
     assert!(!callers.is_empty(), "no caller in {:?}", answer.items);
@@ -53,7 +60,10 @@ fn the_seed_is_read_in_full_and_everything_it_brings_in_is_graded_lower() {
 fn a_roomy_budget_cuts_nothing_and_a_tiny_one_says_what_it_cut() {
     let (_dir, ws) = workspace();
     let roomy = pack(&ws, around_ay());
-    assert!((roomy.omitted, roomy.truncated, roomy.budgeted) == (0, false, false), "{roomy:?}");
+    assert!(
+        (roomy.omitted, roomy.truncated, roomy.budgeted) == (0, false, false),
+        "{roomy:?}"
+    );
     assert_eq!(roomy.truncated_reason, None);
 
     let tiny = pack(
@@ -89,7 +99,11 @@ fn an_estimate_sizes_the_pack_and_reads_nothing() {
     assert_eq!(answer.etag, None);
     assert!(answer.tokens > 0);
     assert!(answer.items.iter().all(|item| item.text.is_none()));
-    assert!(answer.notes.iter().any(|note| note.starts_with("estimate:")), "{:?}", answer.notes);
+    assert!(
+        answer.notes.iter().any(|note| note.starts_with("estimate:")),
+        "{:?}",
+        answer.notes
+    );
 
     let refused = ws.task_context(TaskContextParams {
         estimate: true,

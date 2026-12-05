@@ -100,7 +100,10 @@ fn a_file_replaced_after_it_was_hashed_is_hashed_again() {
     std::fs::write(&file, b"first").expect("write");
     assert!(mismatches(dir.path(), &["eng".to_string()], &[("eng", expected.as_str())]).is_empty());
     std::fs::write(&file, b"second, longer").expect("write");
-    assert_eq!(mismatches(dir.path(), &["eng".to_string()], &[("eng", expected.as_str())]).len(), 1);
+    assert_eq!(
+        mismatches(dir.path(), &["eng".to_string()], &[("eng", expected.as_str())]).len(),
+        1
+    );
 }
 
 #[test]

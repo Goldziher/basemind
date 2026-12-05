@@ -161,7 +161,11 @@ fn check_manifest_against_pin() -> Result<(), String> {
     let manifest = manager
         .fetch_manifest()
         .map_err(|e| format!("read the grammar manifest to check its pin: {e}"))?;
-    check_listed_hash(pin, manifest.platforms.get(&platform).map(|bundle| bundle.sha256.as_str()), &platform)
+    check_listed_hash(
+        pin,
+        manifest.platforms.get(&platform).map(|bundle| bundle.sha256.as_str()),
+        &platform,
+    )
 }
 
 /// The manifest's hash for `platform` (`None` when it lists no bundle) against the pin. Runs before
@@ -221,7 +225,8 @@ mod tests {
     #[test]
     fn a_manifest_whose_bundle_hash_differs_is_refused_naming_both_hashes_and_the_cache_stays_empty() {
         let cache = tempfile::tempdir().expect("tempdir");
-        let refusal = check_listed_hash(HASH_A, Some(HASH_B), "linux-x86_64").expect_err("the tampered hash is refused");
+        let refusal =
+            check_listed_hash(HASH_A, Some(HASH_B), "linux-x86_64").expect_err("the tampered hash is refused");
         assert!(refusal.contains(HASH_A) && refusal.contains(HASH_B), "{refusal}");
         assert_eq!(check_listed_hash(HASH_A, Some(HASH_A), "linux-x86_64"), Ok(()));
         assert!(

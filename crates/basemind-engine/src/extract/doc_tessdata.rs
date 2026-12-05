@@ -19,7 +19,10 @@ use xberg::core::config::OcrConfig;
 
 /// The SHA-256 of `<language>.traineddata` at the `tesseract-ocr/tessdata_fast` commit xberg pins
 /// (`87416418657359cb625c412a48b6e1d6d41c29bd`). Only `eng` is pinned.
-const PINNED: &[(&str, &str)] = &[("eng", "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2")];
+const PINNED: &[(&str, &str)] = &[(
+    "eng",
+    "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+)];
 
 /// A trained-data file whose hash is not the pinned one.
 #[derive(Debug, PartialEq, Eq)]
@@ -149,7 +152,10 @@ fn file_sha256(file: &Path) -> Option<String> {
         return Some(hash.clone());
     }
     let bytes = std::fs::read(file).ok()?;
-    let hash: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     hashed.insert(file.to_path_buf(), (stamp, hash.clone()));
     Some(hash)
 }

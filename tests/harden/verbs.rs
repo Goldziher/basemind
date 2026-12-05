@@ -224,7 +224,11 @@ fn judge(case: &Case, first: &Answer) -> (Status, Judgement) {
 }
 
 async fn run_case(plain: &ServiceHandle, cli: &ServiceHandle, case: &Case) -> VerbRecord {
-    let svc = if super::CLI_TOOLS.contains(&case.tool) { cli } else { plain };
+    let svc = if super::CLI_TOOLS.contains(&case.tool) {
+        cli
+    } else {
+        plain
+    };
     let first = invoke(svc, case.tool, &case.args).await;
     let (status, judgement) = judge(case, &first);
     let mut micros: Vec<u128> = Vec::new();
