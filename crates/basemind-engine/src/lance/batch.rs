@@ -15,6 +15,7 @@ use lancedb::table::optimize::Duration as ChronoDuration;
 use lancedb::table::{CompactionOptions, OptimizeAction};
 
 use super::LanceStore;
+use crate::scan_retrieval::RetrievalError;
 
 /// Documents folded into one delete+append commit pair.
 pub const BATCH_MAX_DOCS: usize = 256;
@@ -78,47 +79,54 @@ impl<R> PendingBatch<R> {
 impl LanceStore {
     /// Replace the `code_chunks` rows of many contents, each keyed by its content hash: one delete
     /// and one append per batch. A hash must appear once in `items`: its rows would be written twice.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read or written.
     #[cfg(feature = "code-search")]
-    pub fn replace_code_chunks_many(&self, items: Vec<(String, Vec<super::CodeRow>)>) -> Result<()> {
+    pub fn replace_code_chunks_many(&self, items: Vec<(String, Vec<super::CodeRow>)>) -> Result<(), RetrievalError> {
         if items.is_empty() {
             return Ok(());
         }
         let table_name = super::schema::CODE_CHUNKS_TABLE;
-        self.inner.rt().block_on(async {
-            let table = self
-                .inner
-                .connection
-                .open_table(table_name)
-                .execute()
-                .await
-                .with_context(|| format!("open {table_name} table"))?;
-            // Skip the delete (a scan plus a commit) when the table holds nothing to replace; this
-            // is every batch of a first scan.
-            if table
-                .count_rows(None)
-                .await
-                .with_context(|| format!("count {table_name} rows"))?
-                > 0
-            {
-                let hashes: Vec<String> = items.iter().map(|(hash, _)| hash.clone()).collect();
-                table
-                    .delete(&super::content_in(&hashes))
+        self.inner
+            .rt()
+            .block_on(async {
+                let table = self
+                    .inner
+                    .connection
+                    .open_table(table_name)
+                    .execute()
                     .await
-                    .with_context(|| format!("delete {} contents from {table_name}", items.len()))?;
+                    .with_context(|| format!("open {table_name} table"))?;
+                // Skip the delete (a scan plus a commit) when the table holds nothing to replace; this
+                // is every batch of a first scan.
+                if table
+                    .count_rows(None)
+                    .await
+                    .with_context(|| format!("count {table_name} rows"))?
+                    > 0
+                {
+                    let hashes: Vec<String> = items.iter().map(|(hash, _)| hash.clone()).collect();
+                    table
+                        .delete(&super::content_in(&hashes))
+                        .await
+                        .with_context(|| format!("delete {} contents from {table_name}", items.len()))?;
+                    self.after_commit(&table, table_name).await;
+                }
+                let flat: Vec<super::CodeRow> = items.into_iter().flat_map(|(_, rows)| rows).collect();
+                if flat.is_empty() {
+                    return anyhow::Ok(());
+                }
+                table
+                    .add(super::build_code_chunks_batch(self.inner.dim, &flat)?)
+                    .execute()
+                    .await
+                    .with_context(|| format!("insert {} {table_name} rows", flat.len()))?;
                 self.after_commit(&table, table_name).await;
-            }
-            let flat: Vec<super::CodeRow> = items.into_iter().flat_map(|(_, rows)| rows).collect();
-            if flat.is_empty() {
-                return anyhow::Ok(());
-            }
-            table
-                .add(super::build_code_chunks_batch(self.inner.dim, &flat)?)
-                .execute()
-                .await
-                .with_context(|| format!("insert {} {table_name} rows", flat.len()))?;
-            self.after_commit(&table, table_name).await;
-            anyhow::Ok(())
-        })
+                anyhow::Ok(())
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Count a commit against `table_name` and run the bounded-retention maintenance when due:
@@ -149,41 +157,55 @@ impl LanceStore {
 
     /// Compact small fragments and prune versions older than `retention` on every table that took
     /// writes since the last call. Cheap when nothing was written. Run at the end of a scan.
-    pub fn maintain(&self, retention: Duration) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when a table cannot be optimized.
+    pub fn maintain(&self, retention: Duration) -> Result<(), RetrievalError> {
         let dirty: Vec<String> = {
             let mut map = self.inner.commits.lock().unwrap_or_else(|e| e.into_inner());
             let names: Vec<String> = map.iter().filter(|(_, n)| **n > 0).map(|(k, _)| k.clone()).collect();
             map.clear();
             names
         };
-        self.inner.rt().block_on(async {
-            for name in dirty {
-                let table = self
-                    .inner
-                    .connection
-                    .open_table(&name)
-                    .execute()
-                    .await
-                    .with_context(|| format!("open {name} table"))?;
-                optimize_table(&table, true, retention)
-                    .await
-                    .with_context(|| format!("optimize {name}"))?;
-            }
-            anyhow::Ok(())
-        })
+        self.inner
+            .rt()
+            .block_on(async {
+                for name in dirty {
+                    let table = self
+                        .inner
+                        .connection
+                        .open_table(&name)
+                        .execute()
+                        .await
+                        .with_context(|| format!("open {name} table"))?;
+                    optimize_table(&table, true, retention)
+                        .await
+                        .with_context(|| format!("optimize {name}"))?;
+                }
+                anyhow::Ok(())
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Table version counts, for diagnostics and the benchmark: `(table, versions)`.
-    pub fn version_counts(&self) -> Result<Vec<(String, usize)>> {
-        self.inner.rt().block_on(async {
-            let mut out = Vec::new();
-            for name in self.inner.connection.table_names().execute().await? {
-                let table = self.inner.connection.open_table(&name).execute().await?;
-                out.push((name, table.list_versions().await?.len()));
-            }
-            out.sort();
-            anyhow::Ok(out)
-        })
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table versions cannot be listed.
+    pub fn version_counts(&self) -> Result<Vec<(String, usize)>, RetrievalError> {
+        self.inner
+            .rt()
+            .block_on(async {
+                let mut out = Vec::new();
+                for name in self.inner.connection.table_names().execute().await? {
+                    let table = self.inner.connection.open_table(&name).execute().await?;
+                    out.push((name, table.list_versions().await?.len()));
+                }
+                out.sort();
+                anyhow::Ok(out)
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 }
 

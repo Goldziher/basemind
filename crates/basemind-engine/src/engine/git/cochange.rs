@@ -80,6 +80,33 @@ impl Workspace {
     }
 }
 
+/// The files that changed in a commit with one of `targets` over the 90-day co-change window, read
+/// from the git-history index alone. `None` when the index cannot answer for HEAD (no repository, no
+/// index, or an index that has not caught up), so a caller does not claim history it does not have.
+/// A file renamed in the window counts under the path its commits wrote, not its newest one.
+pub(crate) fn co_changed_with(ws: &Workspace, targets: &[RelPath]) -> Option<AHashSet<RelPath>> {
+    let repo = ws.repo.as_deref()?;
+    let head = super::common::head_sha(repo).ok()?;
+    let end = repo.commit_time(&head)?;
+    let span = parse_since(SINCE_DEFAULT).ok()?;
+    // Renames are not followed: the window is read for one answer, not to name each file by its
+    // newest path, and a rename read per commit is the expensive half of a window.
+    let window = super::hotspots::indexed_window(ws, &head, end, span, true, false)?;
+    Some(shared_with(&window.commit_files, targets))
+}
+
+/// The files that changed in a commit that also touched one of `targets`.
+fn shared_with(commits: &[(i64, Vec<RelPath>)], targets: &[RelPath]) -> AHashSet<RelPath> {
+    let targets: AHashSet<&RelPath> = targets.iter().collect();
+    let mut shared = AHashSet::new();
+    for (_, files) in commits {
+        if files.iter().any(|file| targets.contains(file)) {
+            shared.extend(files.iter().filter(|file| !targets.contains(file)).cloned());
+        }
+    }
+    shared
+}
+
 impl Window {
     /// Name every file by the newest path it had in the window. `stats_of` gives a commit's file
     /// statistics by sha; one that moved a file names its old path, and the commits before it that

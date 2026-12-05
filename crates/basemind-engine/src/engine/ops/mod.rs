@@ -47,6 +47,7 @@ mod search_limit_tests {
 mod call_control_tests;
 mod change_check;
 mod change_impact;
+mod change_impact_dependents;
 pub mod code_grep;
 mod code_outline;
 mod code_path;

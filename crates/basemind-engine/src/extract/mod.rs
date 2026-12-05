@@ -40,6 +40,9 @@ mod query_walk;
 mod rationale;
 mod rust_macro_items;
 mod sql_header;
+#[cfg(test)]
+mod sql_relations_tests;
+mod sql_scope;
 mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
@@ -182,10 +185,15 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call site on the declaring block, and a module `source` with a relative path is an import.
 /// - 22: symbol metrics read a table of node kinds per language (Go, Java, JavaScript, TypeScript,
 ///   C, C++, C#, Rust, Python and shell) instead of one shared table.
-/// - 25: a symbol records whether it is `exported`, and a definition nested in a function body is
-///   kept as its container's child instead of dropped with the function's local bindings. (23 and
-///   24 belong to the SQL relations change, #731.)
-pub const EXTRACT_EPOCH: u16 = 25;
+/// - 23: a SQL query, view or function body is a call site on each table it reads or writes, and
+///   `ALTER`, `DROP` and `TRUNCATE` use the object they change; the callee is the schema-qualified
+///   object reference (`a.users`), so two schemas' tables stay apart.
+/// - 24: a SQL `WITH` binding is not a table use, and `DROP INDEX` keeps its schema.
+/// - 25: a JavaScript or TypeScript function named as the callback of a `describe`, `it` or `test`
+///   call (`it('adds', adds)`) records `is_test`.
+/// - 26: a symbol records whether it is `exported`, and a definition nested in a function body is
+///   kept as its container's child instead of dropped with the function's local bindings.
+pub const EXTRACT_EPOCH: u16 = 26;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

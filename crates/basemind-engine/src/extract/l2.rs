@@ -41,6 +41,9 @@ pub(super) fn extract_l2_from_tree(
     if lang == "markdown" {
         calls.extend(markdown_references(source));
     }
+    if lang == "sql" {
+        super::sql_scope::drop_cte_references(root, source, &mut calls);
+    }
     let docs = run_docs(lang, root, source)?;
 
     Ok(FileMapL2 {
@@ -84,12 +87,14 @@ fn run_docs(lang: LangId, root: tree_sitter::Node, source: &[u8]) -> Result<Vec<
 }
 
 fn build_call(q: &Query, m: &QueryMatch, source: &[u8], skip_lexical: &dyn Fn(usize) -> bool) -> Option<Call> {
+    let mut qualifier: Option<Node> = None;
     let mut callee: Option<Node> = None;
     let mut range_node = None;
     let mut lexical: (Option<Node>, Option<Node>) = (None, None);
     for cap in m.captures() {
         let cname = capture_name(q, cap.index);
         match cname {
+            "call.qualifier" => qualifier = Some(cap.node),
             "call.callee" => callee = Some(cap.node),
             "call.range" => range_node = Some(cap.node),
             "call.lexical_callee" => lexical.0 = Some(cap.node),
@@ -105,7 +110,12 @@ fn build_call(q: &Query, m: &QueryMatch, source: &[u8], skip_lexical: &dyn Fn(us
         return lexical_macro_call(name, args, source);
     }
     let (callee, range) = (callee?, range_node?);
-    Some(call_at_name(callee.utf8_text(source).ok()?.to_string(), callee, range))
+    let text = match qualifier {
+        Some(prefix) => format!("{}.{}", prefix.utf8_text(source).ok()?, callee.utf8_text(source).ok()?),
+        None => callee.utf8_text(source).ok()?.to_string(),
+    };
+    let position = qualifier.unwrap_or(callee);
+    Some(call_at_name(text, position, range))
 }
 
 /// A call positioned at its callee name node, ending where the call ends. In `a\n    .b()` and

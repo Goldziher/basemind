@@ -1,0 +1,270 @@
+;; ================================================================================================
+;; Name-binding rules for Starlark (`.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE`, `.star`), resolved
+;; within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, starlark grammar rev 5654e4512e83f3a3f7dfab3de80715c1e2eea4a4); every node type and
+;; field name below was checked against that grammar's node-types.json. The grammar has the shape
+;; of the Python grammar without classes, imports, `global` and generator expressions, so the
+;; Python rules do not compile against it and these rules are a smaller set of their own.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md).
+;;
+;; Model. A file is one module scope. `def`, `lambda` and each comprehension open a scope that sees
+;; the scope it is written in. Binding is flow-insensitive and does not shadow: a name assigned
+;; twice resolves to both assignments, a function sees the module names defined after it, and a
+;; name that is both a local and a module name resolves to both. A default value and a lambda
+;; default are looked up in the scope of the function they belong to, so they also see its
+;; parameters.
+;;
+;; `load("//pkg:file.bzl", "symbol", alias = "other")` binds `symbol` and `alias` in the module at
+;; the string and the keyword. The import row and the file edge to the loaded file are the
+;; extractor's and the module resolver's, so these rules add no edge to another file.
+;;
+;; A target is the string of the `name` argument of a call at the top of a file, or of an assigned
+;; call. A string `":name"` in an argument of such a call, alone, in a list or in a sum of lists,
+;; refers to the target of that name in the file. Targets live in a namespace of their own (their
+;; symbols carry a leading `:`), so a target `lib` never binds to a variable `lib`.
+;;
+;; Attribute names (`ctx.attr`, `native.cc_library`) and keyword argument names are never
+;; references, and names the file does not define (builtins, `native`, rule functions that are
+;; not loaded) stay unresolved.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute label_definition = node       => type = "pop_symbol", symbol = (format ":{}" (source-text node)), source_node = node, is_definition
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+
+;;;;;;;;;;;
+;; Scopes
+
+(module) @mod {
+  node @mod.scope
+}
+
+[
+  (function_definition)
+  (lambda)
+  (list_comprehension)
+  (dictionary_comprehension)
+  (set_comprehension)
+] @holder {
+  node @holder.scope
+}
+
+; Each inner scope sees the scope it is written in.
+(_
+  [
+    (function_definition)
+    (lambda)
+    (list_comprehension)
+    (dictionary_comprehension)
+    (set_comprehension)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+;;;;;;;;;;;;;;;;
+;; Definitions
+
+; `def name(...)` binds the name where the `def` stands, not in its own scope.
+(_ (function_definition name: (identifier) @name)) @parent {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @parent.scope -> @name.def
+}
+
+; Parameters belong to the scope of their function or lambda.
+[
+  (parameters (identifier) @name)
+  (parameters (default_parameter name: (identifier) @name))
+  (parameters (list_splat_pattern (identifier) @name))
+  (parameters (dictionary_splat_pattern (identifier) @name))
+  (lambda_parameters (identifier) @name)
+  (lambda_parameters (default_parameter name: (identifier) @name))
+  (lambda_parameters (list_splat_pattern (identifier) @name))
+  (lambda_parameters (dictionary_splat_pattern (identifier) @name))
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; Assignment, loop and comprehension targets: `x = 1`, `x += 1`, `a, *b = ...`, `[a, b] = ...`,
+; `for x in ...`, `[... for x in ...]`, `(y := 1)`.
+[
+  (assignment left: (identifier) @name)
+  (assignment left: (list_splat_pattern (identifier) @name))
+  (augmented_assignment left: (identifier) @name)
+  (for_statement left: (identifier) @name)
+  (for_statement left: (list_splat_pattern (identifier) @name))
+  (for_in_clause left: (identifier) @name)
+  (for_in_clause left: (list_splat_pattern (identifier) @name))
+  (pattern_list (identifier) @name)
+  (pattern_list (list_splat_pattern (identifier) @name))
+  (tuple_pattern (identifier) @name)
+  (tuple_pattern (list_splat_pattern (identifier) @name))
+  (list_pattern (identifier) @name)
+  (list_pattern (list_splat_pattern (identifier) @name))
+  (named_expression name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; `load("//pkg:file.bzl", "symbol")` binds the string; `load(..., alias = "symbol")` binds the alias.
+(call
+  function: (identifier) @_fn
+  arguments: (argument_list . (string) (string (string_content) @name))
+  (#eq? @_fn "load")) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+(call
+  function: (identifier) @_fn
+  arguments: (argument_list (keyword_argument name: (identifier) @name))
+  (#eq? @_fn "load")) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; A target: `rule(name = "lib")` and `x = rule(name = "lib")` at the top of the file.
+[
+  (module
+    (expression_statement
+      (call
+        arguments: (argument_list
+          (keyword_argument name: (identifier) @_key value: (string (string_content) @name) (#eq? @_key "name"))))))
+  (module
+    (expression_statement
+      (assignment
+        right: (call
+          arguments: (argument_list
+            (keyword_argument name: (identifier) @_key value: (string (string_content) @name) (#eq? @_key "name")))))))
+] {
+  node @name.def
+  attr (@name.def) label_definition = @name
+  edge @name.scope -> @name.def
+}
+
+;;;;;;;;;;;;;;
+;; References
+
+; A name used as a value, looked up from where it stands. `x += 1` reads `x` as well as binding it.
+[
+  (call function: (identifier) @name)
+  (argument_list (identifier) @name)
+  (keyword_argument value: (identifier) @name)
+  (list_splat (identifier) @name)
+  (dictionary_splat (identifier) @name)
+  (attribute object: (identifier) @name)
+  (subscript value: (identifier) @name)
+  (subscript subscript: (identifier) @name)
+  (slice (identifier) @name)
+  (binary_operator left: (identifier) @name)
+  (binary_operator right: (identifier) @name)
+  (boolean_operator left: (identifier) @name)
+  (boolean_operator right: (identifier) @name)
+  (comparison_operator (identifier) @name)
+  (not_operator argument: (identifier) @name)
+  (unary_operator argument: (identifier) @name)
+  (conditional_expression (identifier) @name)
+  (parenthesized_expression (identifier) @name)
+  (list (identifier) @name)
+  (set (identifier) @name)
+  (tuple (identifier) @name)
+  (expression_list (identifier) @name)
+  (pair key: (identifier) @name)
+  (pair value: (identifier) @name)
+  (assignment right: (identifier) @name)
+  (augmented_assignment left: (identifier) @name)
+  (augmented_assignment right: (identifier) @name)
+  (named_expression value: (identifier) @name)
+  (default_parameter value: (identifier) @name)
+  (return_statement (identifier) @name)
+  (assert_statement (identifier) @name)
+  (expression_statement (identifier) @name)
+  (if_statement condition: (identifier) @name)
+  (elif_clause condition: (identifier) @name)
+  (if_clause (identifier) @name)
+  (for_statement right: (identifier) @name)
+  (for_in_clause right: (identifier) @name)
+  (lambda body: (identifier) @name)
+  (list_comprehension body: (identifier) @name)
+  (set_comprehension body: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A label `":name"` in an argument of a top-level call refers to the target of that name. Only the
+; `:name` form is a reference: a bare string may be a file name and a `//pkg:name` label names a
+; target of another package.
+[
+  (module
+    (expression_statement
+      (call
+        arguments: (argument_list
+          (keyword_argument
+            value: (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$")))))))
+  (module
+    (expression_statement
+      (call
+        arguments: (argument_list
+          (keyword_argument
+            value: (list (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$"))))))))
+  (module
+    (expression_statement
+      (call
+        arguments: (argument_list
+          (keyword_argument
+            value: (binary_operator (list (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$")))))))))
+  (module
+    (expression_statement
+      (assignment
+        right: (call
+          arguments: (argument_list
+            (keyword_argument
+              value: (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$"))))))))
+  (module
+    (expression_statement
+      (assignment
+        right: (call
+          arguments: (argument_list
+            (keyword_argument
+              value: (list (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$")))))))))
+  (module
+    (expression_statement
+      (assignment
+        right: (call
+          arguments: (argument_list
+            (keyword_argument
+              value: (binary_operator (list (string (string_content) @name (#match? @name "^:[A-Za-z0-9_./+=,-]+$"))))))))))
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}

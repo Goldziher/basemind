@@ -21,10 +21,24 @@ pub enum ModelKind {
     Ocr,
 }
 
-/// The OCR languages [`prefetch`] can fetch: those whose trained data xberg pins to a revision and
-/// a SHA-256.
+/// The OCR languages [`prefetch`] can fetch: those whose trained data this build pins to a
+/// revision, SHA-256 and size (see `extract::doc_tessdata`).
 #[cfg(feature = "documents-ocr")]
-const OCR_LANGUAGES: &[&str] = &["eng"];
+fn ocr_languages() -> impl Iterator<Item = &'static str> {
+    crate::extract::doc_tessdata::pinned_languages().map(|pin| pin.language)
+}
+
+/// The OCR languages a default configuration fetches, empty in a build without the OCR tier.
+fn default_ocr_languages() -> Vec<String> {
+    #[cfg(feature = "documents-ocr")]
+    {
+        ocr_languages().map(str::to_string).collect()
+    }
+    #[cfg(not(feature = "documents-ocr"))]
+    {
+        Vec::new()
+    }
+}
 
 /// A model this build can download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,11 +84,7 @@ impl Selection {
                 Vec::new()
             },
             tokenizer: cfg!(feature = "tokenizer"),
-            ocr: if cfg!(feature = "documents-ocr") {
-                vec!["eng".to_string()]
-            } else {
-                Vec::new()
-            },
+            ocr: default_ocr_languages(),
         }
     }
 }
@@ -123,13 +133,13 @@ pub fn list() -> Vec<ModelEntry> {
         description: "o200k tokenizer behind `basemind admin tokens` and document token counts".to_string(),
     });
     #[cfg(feature = "documents-ocr")]
-    entries.extend(OCR_LANGUAGES.iter().map(|language| ModelEntry {
+    entries.extend(ocr_languages().map(|language| ModelEntry {
         kind: ModelKind::Ocr,
-        name: (*language).to_string(),
+        name: language.to_string(),
         repo: "tesseract-ocr/tessdata_fast".to_string(),
         description: format!(
-            "Tesseract {language}.traineddata, pinned to a revision and SHA-256 by xberg; written to \
-             `BASEMIND_TESSDATA_DIR` when set"
+            "Tesseract {language}.traineddata, verified against the pinned revision, SHA-256 and size; \
+             written to `BASEMIND_TESSDATA_DIR` when set, else xberg's tessdata cache"
         ),
     }));
     entries
@@ -237,13 +247,7 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
         ))
         .map_err(|error| error.to_string()),
         #[cfg(feature = "documents-ocr")]
-        ModelKind::Ocr => {
-            let dir = crate::config::engine::with(|config| config.ocr.tessdata_dir.clone());
-            xberg::ocr::TessdataManager::for_model(dir, xberg::core::config::TessdataModel::Fast)
-                .ensure_languages(&[entry.name.as_str()])
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        }
+        ModelKind::Ocr => ocr::ensure(&entry.name).map(|_| ()),
         #[allow(unreachable_patterns, reason = "a kind whose feature is off has no listed entry")]
         _ => Err("not built into this binary".to_string()),
     }
@@ -257,6 +261,472 @@ fn fetch_kind(entry: &ModelEntry) -> Result<(), String> {
 )))]
 fn fetch_kind(_entry: &ModelEntry) -> Result<(), String> {
     Err("not built into this binary".to_string())
+}
+
+/// Verified download of the pinned Tesseract trained data for `models prefetch --ocr`.
+///
+/// xberg would download the same file and check its own pin, but it skips an existing file by its
+/// name alone for the `fast` set, and its source URL cannot be pointed at a mirror in a test. This
+/// module owns the prefetch path instead: it verifies the SHA-256 and byte size before publishing,
+/// moves a file that is not the pin aside before replacing it, and honours offline mode.
+#[cfg(feature = "documents-ocr")]
+mod ocr {
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use sha2::{Digest, Sha256};
+
+    use crate::extract::doc_tessdata::{Pin, TESSDATA_FAST_REVISION, pin};
+
+    /// The largest file this path reads or accepts, matching xberg's own trained-data cap.
+    const MAX_TRAINEDDATA_BYTES: u64 = 64 * 1024 * 1024;
+    const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+
+    /// What [`ensure`] did, for the caller's log and the tests.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Outcome {
+        /// The pinned file was already in place.
+        Present,
+        /// A file that was not the pin was moved aside and the pinned one published.
+        Replaced,
+        /// The pinned file was downloaded and published.
+        Downloaded,
+    }
+
+    /// The base of the pinned source; `<base>/<language>.traineddata` is the file.
+    fn default_base() -> String {
+        format!("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/{TESSDATA_FAST_REVISION}")
+    }
+
+    /// The directory `prefetch` writes into: the operator's `tessdata_dir`, else xberg's managed
+    /// `fast` cache, which OCR resolution reads when no directory is configured.
+    fn target_dir() -> PathBuf {
+        crate::config::engine::with(|config| config.ocr.tessdata_dir.clone()).unwrap_or_else(|| {
+            xberg::ocr::TessdataManager::for_model(None, xberg::core::config::TessdataModel::Fast)
+                .cache_dir()
+                .to_path_buf()
+        })
+    }
+
+    /// Fetch the pinned trained data for `language` into the configured directory.
+    ///
+    /// A file that is not the pin is moved aside (`<language>.traineddata.unverified`) rather than
+    /// overwritten, so an operator's copy is recoverable; the new file is published by rename only
+    /// after its SHA-256 and size match the pin.
+    pub(super) fn ensure(language: &str) -> Result<Outcome, String> {
+        let pin = pin(language).ok_or_else(|| {
+            let languages: Vec<&str> = crate::extract::doc_tessdata::pinned_languages()
+                .map(|pin| pin.language)
+                .collect();
+            format!(
+                "no pinned trained data for '{language}'; this build pins {}",
+                languages.join(", ")
+            )
+        })?;
+        let dir = target_dir();
+        let offline = crate::config::engine::with(|config| config.grammars.offline);
+        ensure_from(&dir, pin, &default_base(), offline, &http_fetch)
+    }
+
+    /// [`ensure`] with the directory, pin, source base, offline flag and fetch given, so the tests
+    /// can serve a controlled mirror and use a synthetic pin.
+    fn ensure_from(
+        dir: &Path,
+        pin: &Pin<'_>,
+        base: &str,
+        offline: bool,
+        fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<Outcome, String> {
+        let target = dir.join(format!("{}.traineddata", pin.language));
+        if target.is_file() && matches_pin(&target, pin).unwrap_or(false) {
+            return Ok(Outcome::Present);
+        }
+        if offline {
+            return Err(format!(
+                "{} is missing or is not the pinned {} trained data (SHA-256 {}), and offline mode \
+                 forbids the download; run `basemind models prefetch --ocr {}` on a connected machine \
+                 and copy the file there",
+                target.display(),
+                pin.language,
+                pin.sha256,
+                pin.language
+            ));
+        }
+        // Fetch and verify before touching the operator's file: a failed download must leave the
+        // directory exactly as it was.
+        let url = format!("{base}/{}.traineddata", pin.language);
+        let bytes = fetch(&url)?;
+        verify(&bytes, pin, &url)?;
+        std::fs::create_dir_all(dir).map_err(|error| format!("create {}: {error}", dir.display()))?;
+        let replaced = target.exists() && !matches_pin(&target, pin).unwrap_or(false);
+        let aside = if replaced {
+            let aside = move_aside(&target)?;
+            tracing::warn!(
+                file = %target.display(),
+                moved_to = %aside.display(),
+                "a tessdata file that is not the pinned one was moved aside"
+            );
+            Some(aside)
+        } else {
+            None
+        };
+        match publish(dir, &target, &bytes, pin) {
+            Ok(()) => Ok(if replaced {
+                Outcome::Replaced
+            } else {
+                Outcome::Downloaded
+            }),
+            Err(error) => {
+                // Put the operator's file back when publishing the verified bytes failed, so a
+                // transient error never leaves the directory without trained data.
+                if let Some(aside) = aside {
+                    let _ = std::fs::rename(&aside, &target);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Whether `path` is exactly the pinned file (size first, so a huge file is never read).
+    fn matches_pin(path: &Path, pin: &Pin<'_>) -> std::io::Result<bool> {
+        let metadata = std::fs::metadata(path)?;
+        if !metadata.is_file() || metadata.len() != pin.size {
+            return Ok(false);
+        }
+        let bytes = std::fs::read(path)?;
+        Ok(hex::encode(Sha256::digest(&bytes)) == pin.sha256)
+    }
+
+    /// Refuse bytes that are not exactly the pinned file. Nothing is written on a mismatch.
+    fn verify(bytes: &[u8], pin: &Pin<'_>, url: &str) -> Result<(), String> {
+        if bytes.len() as u64 != pin.size {
+            return Err(format!(
+                "{url} returned {} bytes, not the pinned {} for {}; nothing was written",
+                bytes.len(),
+                pin.size,
+                pin.language
+            ));
+        }
+        let actual = hex::encode(Sha256::digest(bytes));
+        if actual != pin.sha256 {
+            return Err(format!(
+                "{url} returned SHA-256 {actual}, not the pinned {} for {}; nothing was written",
+                pin.sha256, pin.language
+            ));
+        }
+        Ok(())
+    }
+
+    /// Move a file that is not the pin to a free `<name>.unverified[.N]` beside it.
+    fn move_aside(target: &Path) -> Result<PathBuf, String> {
+        let stem = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("traineddata");
+        let mut aside = target.with_file_name(format!("{stem}.unverified"));
+        let mut counter = 1u32;
+        while aside.exists() {
+            aside = target.with_file_name(format!("{stem}.unverified.{counter}"));
+            counter += 1;
+        }
+        std::fs::rename(target, &aside).map_err(|error| {
+            format!(
+                "move {} aside to {}: {error}; make the directory writable or remove the file",
+                target.display(),
+                aside.display()
+            )
+        })?;
+        Ok(aside)
+    }
+
+    /// Write the verified bytes beside `target` and rename them into place.
+    fn publish(dir: &Path, target: &Path, bytes: &[u8], pin: &Pin<'_>) -> Result<(), String> {
+        use std::io::Write as _;
+
+        let mut temp = tempfile::NamedTempFile::new_in(dir)
+            .map_err(|error| format!("create a temporary file in {}: {error}", dir.display()))?;
+        temp.write_all(bytes)
+            .and_then(|()| temp.as_file().sync_all())
+            .map_err(|error| format!("write {}: {error}", temp.path().display()))?;
+        match temp.persist(target) {
+            Ok(_) => Ok(()),
+            // ~keep Another writer published between the check and the rename; keep its file when
+            // it is the pin, so a concurrent prefetch is not an error.
+            Err(_error) if matches_pin(target, pin).unwrap_or(false) => Ok(()),
+            Err(error) => Err(format!(
+                "publish {}: {}; remove the file and run prefetch again",
+                target.display(),
+                error.error
+            )),
+        }
+    }
+
+    /// Fetch `url` through the process environment's proxy settings, with xberg's size cap.
+    fn http_fetch(url: &str) -> Result<Vec<u8>, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(DOWNLOAD_TIMEOUT))
+            .build()
+            .into();
+        get(&agent, url, MAX_TRAINEDDATA_BYTES)
+    }
+
+    fn get(agent: &ureq::Agent, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        let response = agent.get(url).call().map_err(|error| format!("GET {url}: {error}"))?;
+        if response.status() != 200 {
+            return Err(format!("GET {url}: HTTP {}", response.status()));
+        }
+        response
+            .into_body()
+            .with_config()
+            .limit(max_bytes)
+            .read_to_vec()
+            .map_err(|error| format!("GET {url}: {error}"))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        //! Tests for the verified Tesseract trained-data download (`models::ocr`).
+        //!
+        //! Every download here goes to a loopback HTTP server the test controls, so no test reaches the
+        //! network. One serves the modified file and asserts it is rejected before anything is published;
+        //! another serves the pinned bytes and asserts only the pinned file was fetched.
+
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::path::Path;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use sha2::{Digest, Sha256};
+
+        use super::{MAX_TRAINEDDATA_BYTES, Outcome, ensure_from, get};
+        use crate::extract::doc_tessdata::Pin;
+
+        /// An agent that never consults a proxy from the environment, so a developer's `HTTP_PROXY` cannot
+        /// steal a request meant for the loopback mirror.
+        fn direct_agent() -> ureq::Agent {
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_secs(10)))
+                .build()
+                .into()
+        }
+
+        fn fetch_direct(url: &str) -> Result<Vec<u8>, String> {
+            get(&direct_agent(), url, MAX_TRAINEDDATA_BYTES)
+        }
+
+        /// Serve `body` once with `status` and return the base URL and how many requests arrived.
+        fn serve_once(body: Vec<u8>, status: u16) -> (String, Arc<AtomicUsize>) {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind the mirror");
+            let base = format!("http://{}", listener.local_addr().expect("mirror address"));
+            let seen = Arc::new(AtomicUsize::new(0));
+            let requests = Arc::clone(&seen);
+            std::thread::spawn(move || {
+                for stream in listener.incoming().take(1) {
+                    let Ok(mut stream) = stream else { continue };
+                    requests.fetch_add(1, Ordering::SeqCst);
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone the connection"));
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        match reader.read_line(&mut header) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if header == "\r\n" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    let (reason, body) = if status == 200 {
+                        ("OK", body.clone())
+                    } else {
+                        ("Error", Vec::new())
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(&body);
+                }
+            });
+            (base, seen)
+        }
+
+        fn pin_of<'a>(language: &'a str, body: &[u8], sha256: &'a str) -> Pin<'a> {
+            Pin {
+                language,
+                sha256,
+                size: body.len() as u64,
+            }
+        }
+
+        fn sha256_hex(bytes: &[u8]) -> String {
+            hex::encode(Sha256::digest(bytes))
+        }
+
+        #[test]
+        fn the_pinned_file_is_published_from_the_mirror() {
+            let body = b"the pinned model".to_vec();
+            let expected = sha256_hex(&body);
+            let pin = pin_of("eng", &body, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (base, seen) = serve_once(body.clone(), 200);
+
+            let outcome = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect("publish");
+
+            assert_eq!(outcome, Outcome::Downloaded);
+            assert_eq!(std::fs::read(dir.path().join("eng.traineddata")).unwrap(), body);
+            assert_eq!(seen.load(Ordering::SeqCst), 1, "only the pinned file is fetched");
+        }
+
+        #[test]
+        fn a_modified_file_from_the_mirror_is_rejected_and_never_published() {
+            let pinned = b"the pinned model".to_vec();
+            // Same size, one byte different: only the SHA-256 can tell this from the pin.
+            let mut served = pinned.clone();
+            served[0] = b'T';
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (base, seen) = serve_once(served, 200);
+
+            let error =
+                ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("a wrong hash is refused");
+
+            assert_eq!(seen.load(Ordering::SeqCst), 1);
+            assert!(error.contains("SHA-256"), "{error}");
+            assert!(error.contains(&expected), "the error names the pin: {error}");
+            assert!(
+                !dir.path().join("eng.traineddata").exists(),
+                "a file whose hash is wrong must never become the trained data OCR loads"
+            );
+            assert_eq!(
+                std::fs::read_dir(dir.path()).unwrap().count(),
+                0,
+                "the rejected download leaves no temporary file behind"
+            );
+        }
+
+        #[test]
+        fn a_wrong_file_is_moved_aside_and_replaced_by_the_pin() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let target = dir.path().join("eng.traineddata");
+            std::fs::write(&target, b"operator model, not the pin").unwrap();
+            let (base, _) = serve_once(pinned.clone(), 200);
+
+            let outcome = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect("replace the wrong file");
+
+            assert_eq!(outcome, Outcome::Replaced);
+            assert_eq!(std::fs::read(&target).unwrap(), pinned);
+            assert_eq!(
+                std::fs::read(dir.path().join("eng.traineddata.unverified")).unwrap(),
+                b"operator model, not the pin",
+                "the replaced file is kept beside the pinned one"
+            );
+        }
+
+        #[test]
+        fn a_failed_download_leaves_the_operator_file_in_place() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let target = dir.path().join("eng.traineddata");
+            std::fs::write(&target, b"operator model, not the pin").unwrap();
+            let (base, _) = serve_once(Vec::new(), 500);
+
+            let error = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("the mirror fails");
+
+            assert!(error.contains("500"), "{error}");
+            assert_eq!(
+                std::fs::read(&target).unwrap(),
+                b"operator model, not the pin",
+                "a failed download must not move the operator's file aside"
+            );
+            assert!(
+                !dir.path().join("eng.traineddata.unverified").exists(),
+                "nothing was moved aside"
+            );
+        }
+
+        #[test]
+        fn a_wrong_hash_leaves_the_operator_file_in_place() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let target = dir.path().join("eng.traineddata");
+            std::fs::write(&target, b"operator model, not the pin").unwrap();
+            let (base, seen) = serve_once(b"a modified model".to_vec(), 200);
+
+            let error = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("the hash differs");
+
+            assert!(error.contains("SHA-256"), "{error}");
+            assert_eq!(
+                seen.load(Ordering::SeqCst),
+                1,
+                "the modified file was fetched before it was rejected"
+            );
+            assert_eq!(
+                std::fs::read(&target).unwrap(),
+                b"operator model, not the pin",
+                "an unverified download must not move the operator's file aside"
+            );
+            assert!(!dir.path().join("eng.traineddata.unverified").exists());
+        }
+
+        #[test]
+        fn a_file_that_is_already_the_pin_is_not_fetched() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join("eng.traineddata"), &pinned).unwrap();
+
+            let outcome = ensure_from(dir.path(), &pin, "http://127.0.0.1:9", false, &|_: &str| {
+                panic!("a file that is already the pin must not be downloaded again")
+            })
+            .expect("present");
+
+            assert_eq!(outcome, Outcome::Present);
+        }
+
+        #[test]
+        fn offline_refuses_a_missing_file_without_a_fetch() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+
+            let error = ensure_from(dir.path(), &pin, "http://127.0.0.1:9", true, &|_: &str| {
+                panic!("offline mode must not attempt a download")
+            })
+            .expect_err("offline refuses");
+
+            assert!(error.contains("offline mode forbids the download"), "{error}");
+            assert!(error.contains("models prefetch --ocr eng"), "{error}");
+            assert!(!Path::new(&dir.path().join("eng.traineddata")).exists());
+        }
+
+        #[test]
+        fn a_server_error_is_reported_without_publishing() {
+            let pinned = b"the pinned model".to_vec();
+            let expected = sha256_hex(&pinned);
+            let pin = pin_of("eng", &pinned, &expected);
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (base, _) = serve_once(Vec::new(), 503);
+
+            let error = ensure_from(dir.path(), &pin, &base, false, &fetch_direct).expect_err("status refused");
+
+            assert!(error.contains("503"), "{error}");
+            assert!(!dir.path().join("eng.traineddata").exists());
+        }
+    }
 }
 
 #[cfg(test)]

@@ -25,6 +25,10 @@ pub struct HotspotsParams {
     /// Rows returned; default 20, at most 200.
     #[serde(default)]
     pub limit: Option<u32>,
+    /// `file` (default) ranks files; `symbol` ranks the functions, methods and accessors of the
+    /// files the window touched. The two modes answer different row shapes.
+    #[serde(default)]
+    pub granularity: Option<String>,
 }
 
 /// The smallest value in each signal's top slice; absent when no file has the signal.
@@ -79,6 +83,67 @@ pub struct HotspotRow {
     pub ownership: Ownership,
 }
 
+/// The smallest value of each symbol factor in its top slice; absent when no symbol has the factor.
+#[derive(Debug, Default, Serialize)]
+pub struct SymbolThresholds {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commits: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authors: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub params: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_nesting: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclomatic: Option<u32>,
+}
+
+/// One function-like symbol where two or more factors are in their top slice. Every number is raw;
+/// there is no score. `commits` and `authors` count the window's commits, the rest read the
+/// indexed outline.
+#[derive(Debug, Serialize)]
+pub struct SymbolHotspotRow {
+    pub path: RelPath,
+    pub name: String,
+    pub kind: &'static str,
+    /// 1-based first line of the definition.
+    pub line: u32,
+    /// 1-based last line of the definition, inclusive.
+    pub end_line: u32,
+    /// The factors whose top slice holds this symbol, in [`SymbolThresholds`] order.
+    pub signals: Vec<&'static str>,
+    /// Commits in the window whose content changed the symbol's body, its introduction included;
+    /// compared by the normalized fingerprint `git log --symbol` uses.
+    pub commits: u32,
+    /// Distinct authors among those commits.
+    pub authors: u32,
+    /// Rows the definition spans.
+    pub lines: u32,
+    /// Entries in its parameter list.
+    pub params: u32,
+    /// Deepest nesting of branches, loops, `match` and `try` in its body.
+    pub max_nesting: u32,
+    /// One plus the branches, loops, cases, handlers and short-circuit operators in its body.
+    pub cyclomatic: u32,
+    /// Where each factor sits among the symbols ranked: the share of the other symbols with a lower
+    /// value, a whole percentage. The largest value is 100 unless it is tied, and a value every
+    /// symbol shares is 0.
+    pub percentiles: SymbolPercentiles,
+}
+
+/// The percentile rank of each factor of one symbol.
+#[derive(Debug, Serialize)]
+pub struct SymbolPercentiles {
+    pub commits: u32,
+    pub authors: u32,
+    pub lines: u32,
+    pub params: u32,
+    pub max_nesting: u32,
+    pub cyclomatic: u32,
+}
+
 /// The answer of `basemind git hotspots`.
 #[derive(Debug, Serialize)]
 pub struct HotspotsResponse {
@@ -89,15 +154,26 @@ pub struct HotspotsResponse {
     pub window_end: i64,
     /// Commits in the window.
     pub commits: u32,
-    /// Indexed files in scope that a commit in the window touched: the population ranked.
+    /// The population ranked: indexed files in scope that a commit in the window touched, or, with
+    /// `granularity: symbol`, their function-like symbols.
     pub files_considered: u32,
     /// The top slice of each signal, as a percentage of `files_considered`.
     pub slice_percent: u32,
+    /// The top slice of each file signal; empty with `granularity: symbol`.
     pub thresholds: HotspotThresholds,
-    /// Files with two or more signals in their top slice, before `limit`.
+    /// Files (or, with `granularity: symbol`, symbols) with two or more signals in their top
+    /// slice, before `limit`.
     pub total: u32,
+    /// File rows; empty with `granularity: symbol`.
     pub files: Vec<HotspotRow>,
-    /// Set when the commit walk stopped before the window's start.
+    /// Symbol rows, with `granularity: symbol`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<SymbolHotspotRow>,
+    /// The top slice of each symbol factor, with `granularity: symbol`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_thresholds: Option<SymbolThresholds>,
+    /// Set when the commit walk stopped before the window's start, or (with `granularity: symbol`)
+    /// when a file's symbol walk was capped.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

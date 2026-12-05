@@ -953,6 +953,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-language-pack",
  "ty_module_resolver",
+ "ureq",
  "xberg",
  "zstd 0.14.5",
 ]

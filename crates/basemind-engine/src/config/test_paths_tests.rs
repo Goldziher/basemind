@@ -132,3 +132,26 @@ fn a_negated_entry_re_includes_listed_test_data() {
     assert!(!list_only.is_match("integrations/vendor_a/impl/vendor_a_test_data/get_devices_valid.yaml"));
     assert!(list_only.is_match("integrations/vendor_b/impl/vendor_b_test_data/get_devices_valid.yaml"));
 }
+
+/// The built-in test paths have one source: every default list the config ships is built from
+/// [`TEST_PATH_GLOBS`], and the `test` path role — the classifier `code deadcode` treats as an entry
+/// point and `code tests` buckets a test file by — reads `[scan] test_globs` from it. No consumer
+/// keeps a copy of the list.
+#[test]
+fn the_builtin_test_path_list_has_one_source() {
+    let cfg = ConfigV1::with_defaults();
+    assert_eq!(cfg.scan.test_globs, owned(TEST_PATH_GLOBS), "[scan] test_globs");
+    assert_eq!(
+        cfg.code_search.embed_exclude,
+        owned(TEST_PATH_GLOBS),
+        "[code_search] embed_exclude"
+    );
+    let mut custom = cfg.clone();
+    custom.scan.test_globs = vec!["qa/**".to_string()];
+    let roles = PathRoles::new(&custom.scan).expect("default roles compile");
+    assert!(roles.has("qa/a.rs", Role::Test));
+    assert!(
+        !roles.has("web/a.test.ts", Role::Test),
+        "the role holds no copy of the built-in list"
+    );
+}

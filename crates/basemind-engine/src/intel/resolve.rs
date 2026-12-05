@@ -44,7 +44,7 @@ pub fn supports(language: &str) -> bool {
 /// empty facts (the caller simply writes no resolved edges for that file).
 ///
 /// `precise` is the `[code_intel] precise_resolution` master switch: when `false`, the precise
-/// engines (oxc for JS/TS, stack-graphs for Python/Java) are skipped and every language falls back
+/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#) are skipped and every language falls back
 /// to tree-sitter `locals` scope binding.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]

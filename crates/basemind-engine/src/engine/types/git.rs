@@ -960,7 +960,9 @@ pub enum GitDiffResult {
 }
 
 pub use super::hotspots::HotspotsParams;
-pub(crate) use super::hotspots::{HotspotRow, HotspotThresholds, HotspotsResponse, Ownership};
+pub(crate) use super::hotspots::{
+    HotspotRow, HotspotThresholds, HotspotsResponse, Ownership, SymbolHotspotRow, SymbolPercentiles, SymbolThresholds,
+};
 
 pub use super::cochange::CochangeParams;
 pub(crate) use super::cochange::{CochangeResponse, CochangeRow};

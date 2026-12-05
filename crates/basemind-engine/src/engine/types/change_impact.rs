@@ -50,6 +50,35 @@ pub struct ChangedFile {
     pub old_path: Option<RelPath>,
 }
 
+/// One call site of a changed symbol, in the revision whose index supplied the dependents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DependentCaller {
+    pub path: RelPath,
+    /// 1-based line of the call site.
+    pub line: u32,
+}
+
+/// Who depends on a changed symbol in the revision that defines it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SymbolDependents {
+    /// `head` for a symbol present at the head revision, `base` for a removed one.
+    pub side: &'static str,
+    /// The commit of the index these dependents were read from.
+    pub revision: String,
+    /// Direct call sites of the symbol in that revision, by file and line.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub callers: Vec<DependentCaller>,
+    /// Files importing the file that defines the symbol, one import hop away.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub importers: Vec<RelPath>,
+    /// Caller and importer files carrying the `test` path role.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<RelPath>,
+    /// A dependents list stopped at its cap.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
 /// One symbol a change touches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedSymbol {
@@ -75,10 +104,15 @@ pub struct ChangedSymbol {
     /// The diff hunks that overlap either span.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hunks: Vec<HunkRange>,
+    /// The files that call or import the symbol, read from the index that holds its revision; absent
+    /// when no index for that revision is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dependents: Option<SymbolDependents>,
 }
 
-/// The symbols two revisions differ in, read from the revisions' git objects: the answer does not
-/// depend on what the working tree holds.
+/// The symbols two revisions differ in, read from the revisions' git objects: the symbols do not
+/// depend on what the working tree holds. Each symbol's `dependents` name the commit of the index
+/// they were read from, so an absent index is visible rather than an empty list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangeImpact {
     /// The commit the change is taken from.

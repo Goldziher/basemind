@@ -63,7 +63,7 @@ impl Workspace {
             let Some(diff) = p.diff.as_deref() else {
                 return Err(shape("`symbols` needs a `diff`"));
             };
-            Some(self.change_impact(diff)?)
+            Some(self.change_impact_at(diff, tiers)?)
         } else {
             None
         };
@@ -141,29 +141,51 @@ fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin
 }
 
 /// The name and place of the indexed definition whose `symbol_id` is `id`.
+///
+/// A `symbol_id` names a definition's identity — language, qualified name, kind and parameter types
+/// — not its file, so two identical definitions in different files carry the same id. Resolving one
+/// of them by index iteration order would make the answer depend on hash order: the id is refused
+/// when it names more than one definition, listing each place, the same rule [`pick_symbol`] applies
+/// to a name several definitions share.
+///
+/// [`pick_symbol`]: crate::engine::pick::pick_symbol
 pub(crate) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
     let store = ws.store_read();
     let cache = ws.cache.load_full();
+    let mut found: Vec<(RelPath, String, u32)> = Vec::new();
     for path in store.index.files.keys() {
         let Some((_, l1)) = freshness::indexed_outline(&store, &cache, path) else {
             continue;
         };
         let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
-        if let Some(at) = ids.iter().position(|candidate| candidate == id) {
-            let symbol = &l1.symbols[at];
-            return Ok((
-                symbol.name.clone(),
-                Pin {
-                    path: path.clone(),
-                    line: Some(symbol.start_row + 1),
-                },
-            ));
+        for (symbol, candidate) in l1.symbols.iter().zip(ids) {
+            if candidate == id {
+                found.push((path.clone(), symbol.name.clone(), symbol.start_row + 1));
+            }
         }
     }
-    Err(EngineError::invalid_argument(format!(
-        "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
-         outline`, or pass the symbol's name"
-    )))
+    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+    match found.len() {
+        0 => Err(EngineError::invalid_argument(format!(
+            "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
+             outline`, or pass the symbol's name"
+        ))),
+        1 => {
+            let (path, name, line) = found.remove(0);
+            Ok((name, Pin { path, line: Some(line) }))
+        }
+        count => {
+            let listed: Vec<String> = found
+                .iter()
+                .map(|(path, name, line)| format!("{name} at {path}:{line}"))
+                .collect();
+            Err(EngineError::invalid_argument(format!(
+                "`{tool}`: the symbol_id `{id}` names {count} definitions: {}; pass the symbol's name with its \
+                 path and line to pin one",
+                listed.join(", ")
+            )))
+        }
+    }
 }
 
 fn shape(problem: &str) -> EngineError {

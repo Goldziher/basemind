@@ -106,6 +106,9 @@ pub(super) fn run_combined(
     let mut imports = Vec::new();
     let mut implementations = Vec::new();
     let mut routes = super::http::Routes::default();
+    // Read once per file: a JS/TS definition is a test when a `describe`/`it`/`test` call in the
+    // same file names it as its callback.
+    let js_callbacks = super::test_marker::JsTestCallbacks::collect(lang, root, source);
     let dropped = super::query_walk::for_each_match(q, root, source, |m| {
         let class = m
             .captures()
@@ -114,7 +117,7 @@ pub(super) fn run_combined(
             .find(|class| !matches!(class, CaptureClass::Other));
         match class {
             Some(CaptureClass::Symbol) => {
-                if let Some(sym) = build_symbol(q, m, root, source, lang) {
+                if let Some(sym) = build_symbol(q, m, root, source, lang, &js_callbacks) {
                     symbols.push(sym);
                 }
             }
@@ -166,6 +169,10 @@ fn dedupe_symbols(syms: Vec<Symbol>) -> Vec<Symbol> {
                     existing.signature = sym.signature;
                 }
             }
+            // The kept capture is the same definition, so a marker one capture read and the other
+            // did not still holds: `const adds = …` is captured as a const and again as the function
+            // holding the arrow, and only the function capture is a `it('adds', adds)` callback.
+            existing.scope.is_test |= sym.scope.is_test;
             for d in sym.decorators {
                 if !existing.decorators.contains(&d) {
                     existing.decorators.push(d);
@@ -180,7 +187,14 @@ fn dedupe_symbols(syms: Vec<Symbol>) -> Vec<Symbol> {
     keep
 }
 
-fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: LangId) -> Option<Symbol> {
+fn build_symbol(
+    q: &Query,
+    m: &QueryMatch,
+    root: Node,
+    source: &[u8],
+    lang: LangId,
+    js_callbacks: &super::test_marker::JsTestCallbacks,
+) -> Option<Symbol> {
     let mut name: Option<String> = None;
     let mut name_node: Option<Node> = None;
     let mut kind: Option<SymbolKind> = None;
@@ -263,6 +277,7 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             name,
             kind.unwrap_or(SymbolKind::Unknown),
             signature.as_deref().unwrap_or_default(),
+            js_callbacks,
         );
         scope.exported =
             super::visibility::is_exported(lang, node, source, name, kind.unwrap_or(SymbolKind::Unknown), nested);

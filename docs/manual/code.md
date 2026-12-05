@@ -51,10 +51,13 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `container`. The index also records
   `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
   counted from syntax-tree node kinds by a table per language (Rust, Python and Starlark, Go, Java, JavaScript, TypeScript and TSX, C and C++, C#, shell); any other language reads a generic table of the kinds grammars commonly share, which counts the branch and loop kinds that grammar happens to use. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
-  function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
+  function or `Test*` class, Go `TestXxx(t *testing.T)`, or a JavaScript/TypeScript function named as
+  the callback of a `describe`, `it` or `test` call — `it('adds', adds)` marks `adds`, while an
+  inline `it('adds', () => …)` names no definition the outline holds) carries `is_test: true` in
+  `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` or `implementations` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
+- `code_refs` with relation `callers` or `implementations` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
 - `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
@@ -133,7 +136,11 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. SQL `ALTER`, `DROP` and body references are not extracted.
+and `cycles` see them. SQL carries relations too: a query, view or function body is a call site on
+each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
+`ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
+included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
+`b.users`; a `WITH` binding is not a use of a table of the same name.
 
 ## Failures name their fix
 
@@ -162,7 +169,9 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
   row's `holder` gives the file, name, first line, kind and `symbol_id` of the definition holding the site;
   `--symbol <symbol_id>` pins that one definition, so the next hop is the same query as the `--symbol-path`
-  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over them).
+  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over
+  them); two identical definitions in different files share an id, which is refused with each place, and the
+  name with `--symbol-path` and `--symbol-line` picks one.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the
@@ -177,8 +186,18 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   holding it) and the diff hunks that overlap it; `base` and `head` name the commits. A file git
   pairs with a rename is one `renamed` entry in `files` naming its `old_path`, and its symbols pair
   across the rename. Changed files in a language with no outline are listed by extension in
-  `unresolved_languages`. A renamed symbol is one removed and one added; dependents of the changed
-  symbols are not part of `changes` yet. A diff against the working tree is refused.
+  `unresolved_languages`. Each symbol also carries `dependents`, read from the index of its own
+  revision: `side` is `head` for a symbol present at head and `base` for a removed one, `revision`
+  names the commit that index holds, and `callers` (file and line), `importers` (the files importing
+  the defining file) and `tests` (the caller and importer files with the `test` path role) follow;
+  a caller or importer list stops at 200 entries and `truncated` says when it did.
+  File content behind those indexes comes from the revision's git objects, never the working tree, so
+  a dirty work tree changes neither the lists nor `revision`; the answer says in `notes` that the
+  work tree is dirty. A revision whose index is absent is named in `notes` with the `basemind scan
+  --rev <sha>` call that provides it. A revision view is scanned for content and holds call sites
+  but no resolved import edges, so importers of removed symbols are listed only when that index has
+  them, which `notes` says. A renamed symbol is one removed and one added. A diff against the
+  working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
   `basemind code cycles --check <from> <to>` says whether `from` importing `to` would close a cycle.
@@ -292,8 +311,10 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   route (`import` or `call`), the grade of the weakest edge on it (`imported`, `same_file`,
   `path_match` or `name_only`; only the first two are proven), the `evidence` that ties it to the
   target (`import`: a resolved import route; `name_call`: a call site naming the target;
-  `name_convention`: the file is named after the target's file, as `foo_test.rs`, `test_foo.py`,
-  `foo.test.ts` and `FooTest.java` are for `foo`), its framework and a command that runs
+  `co_change`: a commit in the git-history index's 90-day window changed the test file and a target
+  together, present only when that index answers for HEAD; `name_convention`: the file is named
+  after the target's file, as `foo_test.rs`, `test_foo.py`, `foo.test.ts` and `FooTest.java` are for
+  `foo`), its framework and a command that runs
   it, and `run` lists the distinct commands. Frameworks are cargo, pytest, go, rspec and, for
   JavaScript and TypeScript, vitest or jest as the root `package.json` names them.
 - `basemind code untested` lists the symbols of production files that no test file reaches through

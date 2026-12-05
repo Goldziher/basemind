@@ -1,0 +1,312 @@
+;; ================================================================================================
+;; Name-binding rules for C#, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-c-sharp rev e3971fcb53bf5573a7e0d4ff6db46d2a77a4bf71); every node type and
+;; field name below was checked against that grammar's node-types.json.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new:
+;; the tsg_indexer C# ruleset names nodes, fields and scoped variables the grammar and the DSL do
+;; not define.
+;;
+;; Model. Three scoped variables carry the structure:
+;;
+;;   .scope    the lexical scope a declaration enters and a reference starts from. The file, each
+;;             namespace, type, method, constructor, local function, lambda and block has one, linked
+;;             to the scope around it.
+;;   .members  the members a type, namespace or the file holds. A type or namespace definition
+;;             reaches its members through a `.` step, so `Outer.Widget` and `Color.Red` resolve.
+;;             The lexical scope of a type or namespace sees its members.
+;;   .outer    a type's scope as seen from outside its body: where the type's base list resolves.
+;;
+;; A base type adds a `.`-then-name step to the members of the type that lists it, so an inherited
+;; member resolves through the base. A `using Ns;` directive does the same for the namespace it
+;; names. Binding is flow-insensitive and does not shadow: a name declared in two nested scopes
+;; resolves to both. Types are not inferred, so `x.M()` on a local variable stays unresolved; a
+;; member access binds only through a type name, a namespace name or `this`. Only an unqualified
+;; identifier names a namespace; `namespace A.B { }` declares no name.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_node = node              => type = "push_symbol", node_symbol = node
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .members
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and members
+
+(compilation_unit) @unit {
+  node @unit.scope
+  node @unit.members
+  edge @unit.scope -> @unit.members
+}
+
+(namespace_declaration) @ns {
+  node @ns.scope
+  node @ns.members
+  edge @ns.scope -> @ns.members
+}
+
+[
+  (class_declaration)
+  (struct_declaration)
+  (interface_declaration)
+  (record_declaration)
+  (enum_declaration)
+] @decl {
+  node @decl.scope
+  node @decl.members
+  node @decl.outer
+  edge @decl.scope -> @decl.members
+  edge @decl.scope -> @decl.outer
+}
+
+[
+  (method_declaration)
+  (constructor_declaration)
+  (local_function_statement)
+  (lambda_expression)
+  (block)
+] @holder {
+  node @holder.scope
+}
+
+; Each inner scope sees the scope it is written in; a type's header and body see it through `.outer`.
+(_
+  [
+    (namespace_declaration)
+    (method_declaration)
+    (constructor_declaration)
+    (local_function_statement)
+    (lambda_expression)
+    (block)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+(_
+  [
+    (class_declaration)
+    (struct_declaration)
+    (interface_declaration)
+    (record_declaration)
+    (enum_declaration)
+  ] @decl) @parent {
+  edge @decl.outer -> @parent.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Type and namespace definitions
+
+; A type is a definition of its name in the members around it. Behind it a `.` step leads to its
+; own members.
+(_
+  [
+    (class_declaration name: (identifier) @name)
+    (struct_declaration name: (identifier) @name)
+    (interface_declaration name: (identifier) @name)
+    (record_declaration name: (identifier) @name)
+    (enum_declaration name: (identifier) @name)
+    (namespace_declaration name: (identifier) @name)
+  ] @declaration) @parent {
+  node @name.def
+  node @name.dot
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @parent.members -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @declaration.members
+}
+
+; `class D : B`: the members of D continue into the members of B.
+[
+  (class_declaration (base_list (identifier) @base)) @declaration
+  (struct_declaration (base_list (identifier) @base)) @declaration
+  (interface_declaration (base_list (identifier) @base)) @declaration
+  (record_declaration (base_list (identifier) @base)) @declaration
+  (class_declaration (base_list (generic_name . (identifier) @base))) @declaration
+  (struct_declaration (base_list (generic_name . (identifier) @base))) @declaration
+  (interface_declaration (base_list (generic_name . (identifier) @base))) @declaration
+  (record_declaration (base_list (generic_name . (identifier) @base))) @declaration
+] {
+  node @base.ref
+  node @base.dot
+  node @base.name
+  attr (@base.ref) node_reference = @base
+  attr (@base.dot) push_symbol = "."
+  attr (@base.name) push_node = @base
+  edge @base.ref -> @declaration.outer
+  edge @declaration.members -> @base.dot
+  edge @base.dot -> @base.name
+  edge @base.name -> @declaration.outer
+}
+
+; `using Ns;` makes the types of the namespace Ns visible where the directive stands.
+(using_directive !name (identifier) @imported) @using {
+  node @imported.ref
+  node @imported.dot
+  node @imported.name
+  attr (@imported.ref) node_reference = @imported
+  attr (@imported.dot) push_symbol = "."
+  attr (@imported.name) push_node = @imported
+  edge @imported.ref -> @imported.scope
+  edge @using.scope -> @imported.dot
+  edge @imported.dot -> @imported.name
+  edge @imported.name -> @using.members
+}
+
+; `using Alias = Target;`
+(using_directive name: (identifier) @alias) @using {
+  node @alias.def
+  attr (@alias.def) node_definition = @alias
+  edge @using.scope -> @alias.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member definitions
+
+[
+  (method_declaration name: (identifier) @name)
+  (property_declaration name: (identifier) @name)
+  (enum_member_declaration name: (identifier) @name)
+  (field_declaration (variable_declaration (variable_declarator name: (identifier) @name)))
+] @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @owner.members -> @name.def
+}
+
+; The parameters of a primary constructor are members of the type.
+[
+  (class_declaration (parameter_list (parameter name: (identifier) @name)))
+  (struct_declaration (parameter_list (parameter name: (identifier) @name)))
+  (record_declaration (parameter_list (parameter name: (identifier) @name)))
+] @decl {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @decl.members -> @name.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Local definitions
+
+[
+  (method_declaration parameters: (parameter_list (parameter name: (identifier) @name))) @owner
+  (constructor_declaration parameters: (parameter_list (parameter name: (identifier) @name))) @owner
+  (local_function_statement parameters: (parameter_list (parameter name: (identifier) @name))) @owner
+  (lambda_expression parameters: (parameter_list (parameter name: (identifier) @name))) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @owner.scope -> @name.def
+}
+
+(lambda_expression parameters: (implicit_parameter) @name) @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @owner.scope -> @name.def
+}
+
+(_ (local_function_statement name: (identifier) @name)) @parent {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @parent.scope -> @name.def
+}
+
+[
+  (local_declaration_statement (variable_declaration (variable_declarator name: (identifier) @name)))
+  (for_statement initializer: (variable_declaration (variable_declarator name: (identifier) @name)))
+  (foreach_statement left: (identifier) @name)
+  (catch_declaration name: (identifier) @name)
+  (type_parameter name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; An identifier used as a value or as a type, looked up from where it stands.
+[
+  (invocation_expression function: (identifier) @name)
+  (invocation_expression function: (generic_name . (identifier) @name))
+  (argument !name (identifier) @name)
+  (assignment_expression left: (identifier) @name)
+  (assignment_expression right: (identifier) @name)
+  (binary_expression left: (identifier) @name)
+  (binary_expression right: (identifier) @name)
+  (return_statement (identifier) @name)
+  (variable_declarator "=" (identifier) @name)
+  (parenthesized_expression (identifier) @name)
+  (prefix_unary_expression (identifier) @name)
+  (postfix_unary_expression (identifier) @name)
+  (element_access_expression expression: (identifier) @name)
+  (foreach_statement right: (identifier) @name)
+  (object_creation_expression type: (identifier) @name)
+  (object_creation_expression type: (generic_name . (identifier) @name))
+  (variable_declaration type: (identifier) @name)
+  (variable_declaration type: (generic_name . (identifier) @name))
+  (parameter type: (identifier) @name)
+  (method_declaration returns: (identifier) @name)
+  (property_declaration type: (identifier) @name)
+  (type_argument_list (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member access references
+
+; `Type.Member`, `Namespace.Type`, `Enum.Member`: the member is looked up in the members of what
+; the left side names. `this.Member` is looked up in the members of the enclosing type.
+[
+  (member_access_expression expression: (identifier) @object name: (identifier) @name)
+  (using_directive (qualified_name qualifier: (identifier) @object name: (identifier) @name))
+  (base_list (qualified_name qualifier: (identifier) @object name: (identifier) @name))
+  (variable_declaration type: (qualified_name qualifier: (identifier) @object name: (identifier) @name))
+  (parameter type: (qualified_name qualifier: (identifier) @object name: (identifier) @name))
+  (object_creation_expression type: (qualified_name qualifier: (identifier) @object name: (identifier) @name))
+] {
+  node @object.ref
+  node @name.ref
+  node @name.dot
+  node @name.object
+  attr (@object.ref) node_reference = @object
+  attr (@name.ref) node_reference = @name
+  attr (@name.dot) push_symbol = "."
+  attr (@name.object) push_node = @object
+  edge @object.ref -> @object.scope
+  edge @name.ref -> @name.dot
+  edge @name.dot -> @name.object
+  edge @name.object -> @name.scope
+}
+
+(member_access_expression expression: "this" name: (identifier) @name) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.members
+}

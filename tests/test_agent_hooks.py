@@ -441,6 +441,35 @@ class HookTimeoutTests(unittest.TestCase):
                     self.assertGreaterEqual(hook["timeout"], 10 * unit)
 
 
+class CursorNativeHooksTests(unittest.TestCase):
+    """The generated Cursor bundle declares its hooks the way Cursor reads them."""
+
+    HOOKS = ROOT / "plugin/.cursor-plugin/hooks/hooks.json"
+
+    def test_events_are_camel_case_and_entries_are_flat(self) -> None:
+        manifest = json.loads(self.HOOKS.read_text())
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(set(manifest["hooks"]), {"sessionStart", "beforeSubmitPrompt", "preToolUse", "subagentStart"})
+        for event, entries in manifest["hooks"].items():
+            for entry in entries:
+                with self.subTest(event=event, command=entry["command"]):
+                    self.assertNotIn("hooks", entry)
+                    self.assertNotIn("type", entry)
+                    self.assertIn("/hooks/run-hook.cmd", entry["command"])
+
+    def test_the_pre_tool_matchers_survive_and_session_events_have_none(self) -> None:
+        hooks = json.loads(self.HOOKS.read_text())["hooks"]
+        matchers = {entry["command"].rsplit(" ", 1)[1]: entry["matcher"] for entry in hooks["preToolUse"]}
+        self.assertEqual(matchers["pre-tool-guard"], "Grep|Glob|Bash|Read")
+        self.assertIn("agent_", matchers["agent-as"])
+        for event in ("sessionStart", "beforeSubmitPrompt", "subagentStart"):
+            self.assertTrue(all("matcher" not in entry for entry in hooks[event]), event)
+
+    def test_the_manifest_names_the_hooks_file(self) -> None:
+        manifest = json.loads((ROOT / "plugin/.cursor-plugin/plugin.json").read_text())
+        self.assertEqual(manifest["hooks"], "./hooks/hooks.json")
+
+
 @unittest.skipIf(os.name == "nt", "the manifests' commands are POSIX shell")
 class HookRootTests(unittest.TestCase):
     """A hook resolves its script against the host's plugin root, never the session's directory."""
@@ -505,6 +534,82 @@ class HookRootTests(unittest.TestCase):
                         result = self.run_command(command, Path(tmp), **{variable: str(plugin)})
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertTrue(marker.exists())
+
+
+@unittest.skipIf(os.name == "nt", "the fallback root is a POSIX path")
+class CursorFallbackRootTests(unittest.TestCase):
+    """A hook Cursor launches through the literal fallback root still names CURSOR_PLUGIN_ROOT."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.plugin = self.home / ".cursor/plugins/local/basemind"
+        self.plant(self.plugin)
+
+    def plant(self, plugin: Path) -> None:
+        hooks = plugin / "hooks"
+        hooks.mkdir(parents=True)
+        for name in ("inbox-notify", "session-start", "json-lib.sh"):
+            shutil.copyfile(HOOKS / name, hooks / name)
+        scripts = plugin / "scripts"
+        scripts.mkdir()
+        launcher = scripts / "mcp-launch.sh"
+        launcher.write_text(
+            "#!/bin/bash\n"
+            'printf \'%s\' "${CURSOR_PLUGIN_ROOT:-}" > "$HOME/seen-root"\n'
+            'case "$1" in\n'
+            "status) printf '%s' '{\"file_count\":3,\"schema_version\":7}' ;;\n"
+            "agent) if [ \"$2\" = hook ]; then printf '%s' 'session-1' ; "
+            "else printf '%s' \"$INBOX_RESULT\" ; fi ;;\n"
+            "esac\n"
+        )
+        launcher.chmod(0o755)
+
+    def run_hook(self, plugin: Path, name: str, event: dict, **extra: str) -> subprocess.CompletedProcess:
+        env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "TMPDIR": str(self.home),
+            "INBOX_RESULT": json.dumps(INBOX),
+            **extra,
+        }
+        for variable in ("CURSOR_PLUGIN_ROOT", "CLAUDE_PLUGIN_ROOT", "COPILOT_CLI"):
+            if variable not in extra:
+                env.pop(variable, None)
+        return subprocess.run(
+            ["/bin/bash", str(plugin / "hooks" / name)],
+            input=json.dumps(event),
+            env=env,
+            cwd=self.home,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+
+    def seen_root(self) -> str:
+        return (self.home / "seen-root").read_text()
+
+    def test_the_fallback_root_is_exported_and_answers_cursor(self) -> None:
+        for name in ("session-start", "inbox-notify"):
+            with self.subTest(hook=name):
+                result = self.run_hook(self.plugin, name, {"session_id": "s1", "source": "startup"})
+                self.assertIn("additional_context", json.loads(result.stdout))
+                self.assertEqual(self.seen_root(), str(self.plugin))
+                (self.home / "seen-root").unlink()
+
+    def test_a_root_the_host_set_is_not_overridden(self) -> None:
+        result = self.run_hook(self.plugin, "session-start", {"session_id": "s1"}, CURSOR_PLUGIN_ROOT="/explicit")
+        self.assertIn("additional_context", json.loads(result.stdout))
+        self.assertEqual(self.seen_root(), "/explicit")
+
+    def test_a_plugin_outside_the_fallback_root_names_no_cursor_root(self) -> None:
+        plugin = self.home / "checkout/plugin"
+        self.plant(plugin)
+        result = self.run_hook(plugin, "session-start", {"session_id": "s1"}, CLAUDE_PLUGIN_ROOT=str(plugin))
+        self.assertIn("hookSpecificOutput", json.loads(result.stdout))
+        self.assertEqual(self.seen_root(), "")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,43 @@
+syntax = "proto3";
+package acme.pay.v1;
+
+import "google/protobuf/empty.proto";
+
+service Billing {
+  rpc Create(CreateRequest) returns (Invoice);
+//           ^ defined: 32
+//                                   ^ defined: 39
+  rpc Get(stream GetRequest) returns (stream Invoice.Line);
+//               ^ defined: 37
+//                                           ^ defined: 39
+//                                                   ^ defined: 40
+  rpc Ping(google.protobuf.Empty) returns (Pong);
+//         ^ defined:
+//                         ^ defined:
+//                                         ^ defined: 43
+  rpc Page(Billing.Page) returns (.acme.pay.v1.Invoice);
+//         ^ defined: 6
+//                 ^ defined:
+//                                 ^ defined: 2
+//                                          ^ defined: 2
+//                                             ^ defined: 39
+  rpc Local(Scoped) returns (v1.Pong) {
+//          ^ defined:
+//                           ^ defined: 2
+//                              ^ defined: 43
+    option deprecated = true;
+  }
+}
+
+message CreateRequest {
+  Invoice invoice = 1;
+//^ defined: 39
+}
+
+message GetRequest {}
+
+message Invoice {
+  message Line {}
+}
+
+message Pong {}

@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Index, LockHolder, StoreError, acquire_lock_as};
+use super::{Index, LockHolder, Store, StoreError, acquire_lock_as};
 use crate::data_root::DataRoot;
 use crate::index::group::{GroupDb, GroupLock};
 use crate::index::{IndexDb, IndexError};
@@ -221,6 +221,31 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
         Err(IndexError::Fjall(fjall::Error::Locked)) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+impl Store {
+    /// Open another view of a group this process already holds open, such as a revision view beside
+    /// the working view a query is reading. Unlike [`Store::open_read_only`] it may read the group
+    /// index while this process holds the workspace write lock: the group handle is ours, so the
+    /// read takes no lock and writes nothing. A second *session* still opens with
+    /// [`Store::open_read_only`] and stays blob-only while a writer holds the group (ADR-0042).
+    pub(crate) fn open_held_view(root: &Path, view: &str) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(
+            root,
+            view,
+            Some(ReadAccess::HeldHandle),
+            StoreIdentity::from_root(root),
+            true,
+        )
+    }
+}
+
+/// Whether this process already holds the repository group's database. A read of another view may
+/// then open that view's index even while this process holds the workspace write lock for a scan:
+/// the group is already open, and the read takes no lock and writes nothing.
+pub(crate) fn group_is_held(identity: &StoreIdentity) -> bool {
+    let dir = DataRoot::current().group_index_dir_of(&identity.group);
+    GroupDb::shared(&group_db_dir_in(&dir)).is_some()
 }
 
 /// The read-only open of a view. Opening the group database as a writer does (journal flush,

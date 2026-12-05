@@ -137,6 +137,12 @@ how long an idle read stack lives (`read_stack_idle_ttl`), concurrent scans (`sc
 concurrent read-stack builds (`build_slots`). Its defaults are the daemon's, every `with_*` setter
 raises zero to one, and the engine reads no environment variable for them.
 
+The daemon's `scan_slots` and `build_slots` are process-wide and the first pool built decides them:
+one gate serves every workspace in the process, so a later pool with different counts runs its work
+under the first pool's counts. A host that needs a different bound supplies it to the first pool it
+builds, or runs a second process. This is the contract until the pool moves into the engine (#559),
+which can own one gate per pool.
+
 The primitives behind those limits are internals, available with the `unstable-internals` feature:
 `permit_gate::PermitGate` (a counting gate with blocking, timed and try acquire, and no async
 runtime), `lane_gate::Lane` (a bounded set of slots for expensive calls, with an overflow pool for

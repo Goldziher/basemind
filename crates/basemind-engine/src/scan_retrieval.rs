@@ -43,7 +43,11 @@ pub enum RetrievalError {
     /// The model was found but failed to load.
     #[error("model failed to load: {0}")]
     ModelLoad(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// A model call failed on its input or timed out; the same call can succeed later.
+    /// The caller handed over text the model cannot embed (an empty string, or a batch holding
+    /// one): the same call can never succeed.
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    /// A model call failed or timed out; the same call can succeed later.
     #[error("embedding failed: {0}")]
     Embed(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// The vector store failed.
@@ -61,7 +65,8 @@ pub enum RetrievalError {
 #[cfg(feature = "intelligence")]
 impl RetrievalError {
     /// Whether the same call, unchanged, can succeed later: an embedding call that failed or was
-    /// cancelled, as against a model that is missing or will not load and a store that is failing.
+    /// cancelled. A model that is missing or will not load, a failing store and an input the model
+    /// refuses do not change on retry.
     pub const fn retryable(&self) -> bool {
         matches!(self, Self::Embed(_) | Self::Cancelled)
     }

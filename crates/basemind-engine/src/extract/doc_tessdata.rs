@@ -4,9 +4,11 @@
 //! the `main` branch of `tessdata_fast`. With a directory configured, OCR is pointed at it, and a
 //! directory that lacks a file turns OCR off instead of falling through to that download.
 //!
-//! A file in the directory is hashed against the pin xberg holds for the same language (the
-//! revision and SHA-256 `ATTRIBUTIONS.md` lists). A file that differs is reported once, naming both
-//! hashes, and still used: an operator may supply other trained data on purpose.
+//! A file in the directory is hashed against the pin this build records for the same language (the
+//! revision, SHA-256 and byte size `ATTRIBUTIONS.md` lists). A file that differs is reported once,
+//! naming both hashes, and still used: an operator may supply other trained data on purpose, and
+//! `BASEMIND_TESSDATA_DIR` is an operator-only choice (a repository's `basemind.toml` cannot set
+//! it). `basemind models prefetch --ocr` is the path that replaces a wrong file with the pin.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,12 +19,38 @@ use sha2::{Digest, Sha256};
 
 use xberg::core::config::OcrConfig;
 
-/// The SHA-256 of `<language>.traineddata` at the `tesseract-ocr/tessdata_fast` commit xberg pins
-/// (`87416418657359cb625c412a48b6e1d6d41c29bd`). Only `eng` is pinned.
-const PINNED: &[(&str, &str)] = &[(
-    "eng",
-    "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-)];
+/// The `tesseract-ocr/tessdata_fast` commit the pins below and `ATTRIBUTIONS.md` name.
+#[cfg(feature = "documents-ocr")]
+pub(crate) const TESSDATA_FAST_REVISION: &str = "87416418657359cb625c412a48b6e1d6d41c29bd";
+
+/// One `<language>.traineddata` pinned to a source revision, SHA-256 and byte size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pin<'a> {
+    pub(crate) language: &'a str,
+    pub(crate) sha256: &'a str,
+    pub(crate) size: u64,
+}
+
+/// Only `eng` is pinned: it is the only trained-data file whose revision, SHA-256 and size this
+/// repository's `ATTRIBUTIONS.md` records. A language is added here only after its pin is listed
+/// there, never copied from a dependency.
+pub(crate) const PINNED: &[Pin<'static>] = &[Pin {
+    language: "eng",
+    sha256: "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+    size: 4_113_088,
+}];
+
+/// The pin for `language`, when this build pins it.
+#[cfg(feature = "documents-ocr")]
+pub(crate) fn pin(language: &str) -> Option<&'static Pin<'static>> {
+    PINNED.iter().find(|pin| pin.language == language)
+}
+
+/// Every pinned language, in table order.
+#[cfg(feature = "documents-ocr")]
+pub(crate) fn pinned_languages() -> impl Iterator<Item = &'static Pin<'static>> {
+    PINNED.iter()
+}
 
 /// A trained-data file whose hash is not the pinned one.
 #[derive(Debug, PartialEq, Eq)]
@@ -109,8 +137,9 @@ fn warn_on_mismatch(dir: &Path, languages: &[String]) {
     for mismatch in mismatches(dir, languages, PINNED) {
         crate::config::trust::warn_once(format!(
             "{} has SHA-256 {}, not the {} that basemind pins for it (tessdata_fast); OCR reads it as \
-             supplied. Copy the pinned file there or run `basemind models prefetch --ocr` into an empty \
-             directory to get it",
+             supplied, so check it is the model you meant. To install the pin, run `basemind models \
+             prefetch --ocr` with this directory as BASEMIND_TESSDATA_DIR; a file that is not the pin is \
+             moved aside",
             mismatch.file.display(),
             mismatch.actual,
             mismatch.expected,
@@ -120,16 +149,16 @@ fn warn_on_mismatch(dir: &Path, languages: &[String]) {
 
 /// The files `<language>.traineddata` under `dir` that `pins` lists and whose hash differs. A file
 /// that cannot be read is not reported: OCR reports it when it loads the file.
-fn mismatches(dir: &Path, languages: &[String], pins: &[(&str, &str)]) -> Vec<Mismatch> {
+fn mismatches<'a>(dir: &Path, languages: &[String], pins: &[Pin<'a>]) -> Vec<Mismatch> {
     languages
         .iter()
         .filter_map(|language| {
-            let (_, expected) = pins.iter().find(|(pinned, _)| pinned == language)?;
+            let pin = pins.iter().find(|pin| pin.language == language)?;
             let file = dir.join(format!("{language}.traineddata"));
             let actual = file_sha256(&file)?;
-            (actual != *expected).then(|| Mismatch {
+            (actual != pin.sha256).then(|| Mismatch {
                 file,
-                expected: (*expected).to_string(),
+                expected: pin.sha256.to_string(),
                 actual,
             })
         })

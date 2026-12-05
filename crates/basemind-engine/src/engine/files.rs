@@ -52,6 +52,11 @@ impl<'a> IndexedFiles<'a> {
         Self { rev, ..self }
     }
 
+    /// The revision these files are read from, when a revision view stands behind them.
+    pub(crate) fn revision(&self) -> Option<&'a crate::engine::rev_source::RevSource> {
+        self.rev
+    }
+
     /// A root whose scan did not follow symlinks.
     #[cfg(test)]
     pub(crate) fn contained(root: &'a std::path::Path) -> Self {
