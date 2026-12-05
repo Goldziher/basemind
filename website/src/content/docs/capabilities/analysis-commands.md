@@ -1,6 +1,6 @@
 ---
 title: Analysis commands
-description: The CLI-only reports built on the index and git history: impact, cycles, dead code, change checks, test reach, contracts, migrations, hotspots, churn and co-change.
+description: "The CLI-only reports built on the index and git history: impact, cycles, dead code, change checks, test reach, contracts, migrations, hotspots, churn and co-change."
 ---
 
 Besides the verb tools, basemind answers a set of analysis questions that have no MCP tool. Every
