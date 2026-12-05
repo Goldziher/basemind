@@ -335,3 +335,45 @@ fn an_expansion_adds_to_the_scope() {
     scope.extend([RelPath::from("a.rs"), RelPath::from("a.rs"), RelPath::from("b.rs")]);
     assert_eq!(scope.len(), 2);
 }
+
+/// A bare clone of the fixture's three commits, in its own directory.
+fn bare_clone(source: &Path) -> (tempfile::TempDir, Repo) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bare = dir.path().join("mirror.git");
+    git(
+        dir.path(),
+        &["clone", "-q", "--bare", source.to_str().expect("utf-8 path"), "mirror.git"],
+    );
+    let repo = Repo::open_bare(&bare).expect("open the bare clone");
+    (dir, repo)
+}
+
+#[test]
+fn tree_to_tree_scopes_of_a_bare_repository_equal_a_normal_clones() {
+    let (dir, normal) = fixture();
+    let (_bare_dir, bare) = bare_clone(dir.path());
+    for value in ["HEAD~2..HEAD", "v1..", "..HEAD~1", "HEAD~2...HEAD", "v1...HEAD", "HEAD...HEAD"] {
+        assert_eq!(
+            sorted(&scope_of(&bare, value).expect(value)),
+            sorted(&scope_of(&normal, value).expect(value)),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        sorted(&scope_of(&bare, "HEAD~1..HEAD").expect("range")),
+        ["added.rs", "new.rs", "old.rs"]
+    );
+}
+
+#[test]
+fn work_tree_scopes_of_a_bare_repository_are_unavailable() {
+    let (dir, _normal) = fixture();
+    let (_bare_dir, bare) = bare_clone(dir.path());
+    for value in ["", "HEAD", "HEAD~1"] {
+        let error = scope_of(&bare, value).expect_err(value);
+        assert!(matches!(error, EngineError::Unavailable(_)), "{value}: {error:?}");
+        assert!(error.to_string().contains("bare repository"), "{value}: {error}");
+    }
+    let staged = change_scope(&bare, &ChangeBase::Staged).expect_err("staged");
+    assert!(matches!(staged, EngineError::Unavailable(_)), "{staged:?}");
+}

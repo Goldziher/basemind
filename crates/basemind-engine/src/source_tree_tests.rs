@@ -155,6 +155,16 @@ fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
     let repo = Arc::new(crate::git::Repo::open_bare(&bare).expect("bare"));
     let tree = GitTreeSource::new(repo, "HEAD").expect("tree");
     assert_eq!(tree.sha().len(), 40);
+    let size = FILES[0].1.len() as u64;
+    assert!(matches!(
+        tree.read(&RelPath::from("src/a.rs"), size - 1),
+        Err(SourceError::TooLarge { size: found }) if found == size
+    ));
+    assert_eq!(
+        tree.read(&RelPath::from("src/a.rs"), size).expect("read"),
+        Some(FILES[0].1.as_bytes().to_vec())
+    );
+    assert_eq!(tree.read(&RelPath::from("missing.rs"), 0).expect("read"), None);
     let root = marked_root();
     let store = scan_source(root.path(), ScanSource::Custom(Arc::new(tree)), &config());
     assert_eq!(file_map(&store), expected);
