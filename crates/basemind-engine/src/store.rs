@@ -877,6 +877,11 @@ impl Store {
         self.file_map.bytes_written()
     }
 
+    /// Distinct contents `index.files` holds: the count the status sidecar records as `blob_count`.
+    pub(crate) fn distinct_blob_count(&self) -> usize {
+        self.hash_refs.distinct()
+    }
+
     /// Refresh the cheap `status.json` sidecar for a shell statusline (see [`StatusSidecar`]).
     ///
     /// A no-op for non-working views: the statusline only ever reflects the working view, and writing
@@ -892,14 +897,8 @@ impl Store {
 
     /// [`Self::write_status_sidecar`] recording `health` — what a full scan states about itself.
     pub fn write_status_sidecar_with(&self, health: &ScanHealth) {
-        if self.view != VIEW_WORKING {
-            return;
-        }
-        let file_count = self.index.files.len();
-        // This workspace's distinct contents, not a directory listing of the machine-wide blob
-        // namespace, which every watcher batch paid for and which counted every workspace's blobs. ~keep
-        let blob_count = self.hash_refs.distinct();
-        write_status_sidecar(&self.basemind_dir, file_count, blob_count, health);
+        let resolution = read_status_sidecar(&self.basemind_dir).and_then(|sidecar| sidecar.resolution_degraded);
+        self.write_status_sidecar_with_resolution(health, resolution.as_ref());
     }
 
     /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is

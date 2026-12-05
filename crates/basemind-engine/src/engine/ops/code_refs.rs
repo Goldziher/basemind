@@ -228,6 +228,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
             )
             .map(|mut implementations| {
                 flag_listed(ws, &cache, &mut implementations.hits);
+                implementations.resolution_note = ws.resolution_degraded().map(|summary| summary.note());
                 CodeRefsResult::Implementations(implementations)
             })
         }

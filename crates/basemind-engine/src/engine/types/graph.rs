@@ -341,6 +341,10 @@ pub struct GraphCoverage {
     /// Indexed languages with no resolver: their imports are not in the graph.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub without_resolver: Vec<String>,
+    /// Files whose precise resolver gave up, per reason, with the first few paths. Absent when none
+    /// did, so a healthy index keeps its previous answer shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
 /// One language's share of [`GraphCoverage`].

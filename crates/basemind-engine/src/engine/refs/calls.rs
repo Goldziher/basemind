@@ -244,12 +244,13 @@ pub(crate) fn run_find_callers(
     // Resolution facts are a per-file blob the scan writes only for a file that produced some. No
     // blob is not `resolved_total: 0`: the language has no resolution engine, the resolve pass did
     // not finish, or this file bound nothing; `resolution` says which (`intel::resolution_gap`).
-    let resolution_ran = route.is_none()
-        && store
-            .read_resolved_by_hex(&entry.hash_hex)
-            .ok()
-            .flatten()
-            .is_some_and(|refs| !refs.is_empty());
+    let facts = store.read_resolved_by_hex(&entry.hash_hex).ok().flatten();
+    // A fallback engine's facts still answer, but the precise engine gave up: say so rather than let
+    // a `name_only` row read as "nothing calls this".
+    let this_degraded = facts
+        .as_ref()
+        .and_then(|facts| super::intel::degraded_note(facts.engine, facts.degraded_reason));
+    let resolution_ran = route.is_none() && facts.as_ref().is_some_and(|facts| !facts.is_empty());
     let resolved = if resolution_ran {
         let pinned = PinnedDefinition {
             path: &params.path,
@@ -261,7 +262,7 @@ pub(crate) fn run_find_callers(
         None
     };
     let resolved_total = resolved.as_ref().map(|r| r.total);
-    let resolution_note = if resolved.is_some() || route.is_some() {
+    let base_note = if resolved.is_some() || route.is_some() {
         None
     } else if resolution_ran {
         Some(super::intel::NO_DEFINITION_FACTS.to_string())
@@ -271,6 +272,8 @@ pub(crate) fn run_find_callers(
         let language = cache.language_of(&params.path).or(Some(l1.language.as_str()));
         super::intel::resolution_gap(language, super::intel::resolve_pass_complete(store))
     };
+    let resolution_note =
+        super::intel::merge_degraded_note(this_degraded, base_note, crate::intel::degraded::from_store(store));
 
     let mut page = merge_resolved(scan, resolved, &params.path, limit, cursor_bytes.as_deref());
     if let Some(links) = links {

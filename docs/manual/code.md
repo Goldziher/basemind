@@ -57,7 +57,7 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. Relation `implementations` takes the trait's name, not a `symbol_id`: the index lists implementations by trait name, which same-named traits share. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
+- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. Relation `implementations` takes the trait's name, not a `symbol_id`: the index lists implementations by trait name, which same-named traits share. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`. When a file's precise resolver gave up, callers and implementations add the degraded count per reason and the first three paths to `resolution_note`.
 - `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`. A `code_refs` row whose file changed since the scan keeps its byte column, because the index holds no unit offsets for it, and the answer's `notes` says so.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
@@ -163,7 +163,10 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   by the resolution facts), `name_only` (a callee named alike), `name_unique` (named alike, and the only
   definition of the name) or `path_match` (a call by a literal route path), the last three listed
   and never proven; only `name_unique` is followed, and only with `--follow-name-unique`. Call sites that bind to
-  another definition are not callers and are left out.
+  another definition are not callers and are left out. `coverage.resolution_degraded` counts, per
+  reason, the files whose precise resolver gave up, with the first three paths: a call set that is
+  name-only for one of them is not proof that nothing calls the target. The scan summary prints the
+  same counts, so a scan that degraded a file says so on its own.
   `--symbol-path <file>` (with `--symbol-line <n>` for two definitions of one name in a file) pins
   a symbol target to that one definition, so only its callers are listed; a plain name targets every
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller

@@ -309,6 +309,7 @@ fn scan_paths_inner(
 
     let precise = config.code_intel.precise_resolution;
     let pool = scanner_pool(config.resources.scan_threads)?;
+    let mut resolved = false;
     run_optional_lane(LANE_RESOLVE, || {
         let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
@@ -326,6 +327,7 @@ fn scan_paths_inner(
                 )
             })
         }));
+        resolved = complete;
         if complete
             && !resolve_was_owed
             && let Some(db) = store.index_db.as_ref()
@@ -334,6 +336,13 @@ fn scan_paths_inner(
             tracing::warn!(%error, "resolve pass: could not clear the owed mark");
         }
     });
+    // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
+    // keeps the summary the last completed one recorded rather than clearing it.
+    if resolved {
+        let resolution_degraded = crate::intel::degraded::sweep(store);
+        report.resolution_degraded = resolution_degraded.clone();
+        store.write_status_resolution(resolution_degraded.as_ref());
+    }
 
     flush_vector_lanes(
         store,

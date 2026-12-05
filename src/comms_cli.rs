@@ -548,6 +548,20 @@ fn report_stale_scans(stale_scans: &[basemind::scan_evidence::StaleScan], now: i
     );
 }
 
+/// The line under a `comms doctor` row whose record was written in another pid namespace or on
+/// another machine: its pid names a process this one cannot see, so neither its liveness nor a
+/// signal can be answered here.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+fn foreign_note(record: &basemind::daemon_lock::DaemonRecord, this_namespace: Option<u64>) -> Option<String> {
+    record.is_foreign_in(this_namespace).then(|| {
+        format!(
+            "    foreign: written in another pid namespace or on another host (pid {} there); this process cannot \
+             see or stop it — run `basemind comms stop` where it runs",
+            record.pid
+        )
+    })
+}
+
 #[cfg(all(feature = "comms", any(unix, windows)))]
 fn cmd_comms_doctor(json: bool, probe: bool, clear_fatal: bool) -> Result<()> {
     use basemind::comms::singleton;
@@ -564,6 +578,7 @@ fn cmd_comms_doctor(json: bool, probe: bool, clear_fatal: bool) -> Result<()> {
     let daemons = daemon_lock::live_daemons();
     let other_generations = daemon_lock::count_live_daemons_of_other_generations(DaemonKind::Comms);
     let ceiling = daemon_lock::max_live_daemons();
+    let this_namespace = basemind::boot_identity::namespace();
     let now = now_unix();
 
     // Probe only the comms family: a `shells` daemon left by an older release sits in the same registry
@@ -588,6 +603,7 @@ fn cmd_comms_doctor(json: bool, probe: bool, clear_fatal: bool) -> Result<()> {
                     "version": record.version,
                     "uptime_secs": (now - record.started_unix).max(0),
                     "log": basemind::comms::singleton::daemon_log_path(&record.dir),
+                    "foreign": record.is_foreign_in(this_namespace),
                 });
                 if let Some(verdict) = verdict {
                     row["reachable"] = probe_json(verdict);
@@ -631,10 +647,14 @@ fn cmd_comms_doctor(json: bool, probe: bool, clear_fatal: bool) -> Result<()> {
                     basemind::comms::singleton::daemon_log_path(&record.dir).display()
                 );
             }
+            if let Some(note) = foreign_note(record, this_namespace) {
+                println!("{note}");
+            }
         }
         if daemons.len() + other_generations > ceiling {
             println!(
-                "WARNING: {} daemons exceed the ceiling of {ceiling}; run `basemind comms stop --all` to reclaim",
+                "WARNING: {} daemons exceed the ceiling of {ceiling}; run `basemind comms stop --all` to reclaim \
+                 the ones this process can see",
                 daemons.len() + other_generations,
             );
         }
@@ -795,6 +815,42 @@ mod statusline_tests {
     fn caps_the_name_list_with_an_overflow_marker() {
         let hot = [ws("/a/one"), ws("/a/two"), ws("/a/three"), ws("/a/four"), ws("/a/five")];
         assert_eq!(super::format_statusline(&hot), "bm: one · two · three +2 · 5 hot");
+    }
+}
+
+#[cfg(all(test, feature = "comms", any(unix, windows)))]
+mod doctor_tests {
+    use std::path::PathBuf;
+
+    use basemind::daemon_lock::{DaemonKind, DaemonRecord};
+
+    fn record(pid: u32, pid_namespace: Option<u64>) -> DaemonRecord {
+        DaemonRecord {
+            pid,
+            kind: DaemonKind::Comms,
+            dir: PathBuf::from("/data/comms"),
+            version: "9.9.9".to_string(),
+            blob_schema: None,
+            started_unix: 0,
+            process_start: None,
+            boot: None,
+            host: None,
+            pid_namespace,
+        }
+    }
+
+    #[test]
+    fn a_foreign_daemon_row_says_why_it_cannot_be_stopped_here() {
+        let note = super::foreign_note(&record(7, Some(2)), Some(1)).expect("a foreign record is called out");
+        assert!(note.contains("another pid namespace"), "{note}");
+        assert!(note.contains("cannot see or stop"), "{note}");
+        assert!(note.contains("`basemind comms stop`"), "{note}");
+
+        assert!(super::foreign_note(&record(7, Some(1)), Some(1)).is_none());
+        assert!(
+            super::foreign_note(&record(7, None), Some(1)).is_none(),
+            "a record without an identity behaves as before"
+        );
     }
 }
 

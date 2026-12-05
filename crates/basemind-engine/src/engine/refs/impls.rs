@@ -83,6 +83,7 @@ pub(crate) fn run_find_implementations(
         budgeted,
         limit_clamped,
         hits,
+        resolution_note: None,
         next_cursor,
         notes: Vec::new(),
         notice: notice(),

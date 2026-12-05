@@ -236,6 +236,7 @@ pub mod store_lock_backend;
 pub mod store_pending;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_seed;
+pub(crate) mod store_status_resolution;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod sysres;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
@@ -256,6 +257,9 @@ pub mod version;
 pub mod watch_health;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod wire;
+#[cfg(feature = "documents")]
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod worker_footprint;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod workspace_id;
 pub use config::Config;

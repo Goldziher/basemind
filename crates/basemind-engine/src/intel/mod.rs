@@ -11,6 +11,8 @@
 //! The grammar-native intra-file layer (tree-sitter `locals`) lives in
 //! [`crate::extract::locals`] and needs no feature flag.
 
+/// Files whose precise resolution engine gave up, summarised for every surface over the facts.
+pub mod degraded;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;

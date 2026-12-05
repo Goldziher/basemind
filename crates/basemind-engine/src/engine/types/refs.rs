@@ -645,6 +645,10 @@ pub struct FindImplementationsResponse {
     /// since the scan, which keeps its byte column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<&'static str>,
+    /// Why some implementations may be missing: the index's precise resolver gave up on those
+    /// files, with the count per reason and the first few paths. Absent when none degraded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
     #[serde(skip_serializing_if = "Option::is_none")]
