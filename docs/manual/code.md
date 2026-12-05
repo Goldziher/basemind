@@ -120,8 +120,10 @@ import row (`source "$DIR/lib.sh"` has no literal and none), and every simple co
 `code_refs` callers of a function finds the scripts that run it. In HCL and Terraform, a `var.`,
 `local.`, `module.`, `data.<type>.` or `<type>.` resource-address reference is a call on the block it
 names (`var.region` is a use of `variable "region"`), and a module `source` with a relative path is
-an import row. Neither language has a file-import resolver yet, so `importers` and `cycles` report
-them as not analysed. SQL `ALTER`, `DROP` and body references are not extracted.
+an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
+(tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
+module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
+and `cycles` see them. SQL `ALTER`, `DROP` and body references are not extracted.
 
 ## Failures name their fix
 

@@ -15,6 +15,8 @@
 //! - [`crate::intel::module_go`]: import paths under the `go.mod` module to the package's files.
 //! - [`crate::intel::module_proto`]: `import` paths under a proto source root to the file.
 //! - [`crate::intel::module_starlark`]: `load` labels to the `.bzl` file.
+//! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files.
+//! - [`crate::intel::module_shell`]: `source ./lib.sh` to the script.
 
 use std::path::Path;
 
@@ -28,7 +30,9 @@ use crate::intel::model::FileResolvedRefs;
 use crate::intel::module_go::{GoModules, is_package_file};
 use crate::intel::module_proto::ProtoImports;
 use crate::intel::module_rust::RustModules;
+use crate::intel::module_shell::ShellSources;
 use crate::intel::module_starlark::StarlarkLoads;
+use crate::intel::module_terraform::TerraformModules;
 use crate::intel::resolver::ProbeSet;
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::intel::xfile::FileEdgesBuilder;
@@ -106,12 +110,17 @@ pub enum ModuleResolver {
     Go(GoModules),
     Proto(ProtoImports),
     Starlark(StarlarkLoads),
+    Terraform(TerraformModules),
+    Shell(ShellSources),
 }
 
 impl ModuleResolver {
     /// Whether `language` (a TSLP pack name) has a file-level module resolver.
     pub(crate) fn supports(language: &str) -> bool {
-        matches!(language, "rust" | "go" | "proto" | "starlark")
+        matches!(
+            language,
+            "rust" | "go" | "proto" | "starlark" | "hcl" | "terraform" | "bash"
+        )
     }
 
     /// Whether adding or removing the repo-relative `rel` can change a listing of the repository
@@ -128,6 +137,8 @@ impl ModuleResolver {
             "go" => Some(Self::Go(GoModules::default())),
             "proto" => Some(Self::Proto(ProtoImports)),
             "starlark" => Some(Self::Starlark(StarlarkLoads)),
+            "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
+            "bash" => Some(Self::Shell(ShellSources)),
             _ => None,
         }
     }
@@ -144,6 +155,8 @@ impl ModuleResolver {
             Self::Go(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Proto(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Starlark(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::Terraform(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::Shell(resolver) => resolver.resolve(probe, importer, &l1.imports),
         }
     }
 }
@@ -278,6 +291,25 @@ pub(crate) fn parent_dir(rel: &str) -> &str {
     rel.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
+/// `rel` resolved against the directory `dir` with its `.` and `..` components folded away, or
+/// `None` when it is absolute, empty, or climbs out of the repository root.
+pub(crate) fn join_normalized(dir: &str, rel: &str) -> Option<String> {
+    if rel.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 /// `rel` with the directory `dir` stripped, or `None` when `rel` is not under it.
 pub(crate) fn strip_dir<'a>(rel: &'a str, dir: &str) -> Option<&'a str> {
     if dir.is_empty() {
@@ -379,8 +411,17 @@ mod tests {
     }
 
     #[test]
+    fn join_normalized_folds_dots_and_refuses_an_escape() {
+        assert_eq!(join_normalized("a/b", "../c/./d.sh").as_deref(), Some("a/c/d.sh"));
+        assert_eq!(join_normalized("", "x/y").as_deref(), Some("x/y"));
+        assert_eq!(join_normalized("a", "../../x"), None);
+        assert_eq!(join_normalized("a", "/etc/x"), None);
+        assert_eq!(join_normalized("a", "."), None);
+    }
+
+    #[test]
     fn every_module_resolver_language_builds_a_resolver() {
-        for language in ["rust", "go", "proto", "starlark"] {
+        for language in ["rust", "go", "proto", "starlark", "hcl", "terraform", "bash"] {
             assert!(ModuleResolver::supports(language), "{language}");
             assert!(ModuleResolver::for_language(language).is_some(), "{language}");
         }

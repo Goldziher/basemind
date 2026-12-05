@@ -30,9 +30,15 @@ pub(crate) mod module_rust;
 /// What a `Cargo.toml` tells the Rust module resolver: target roots, dependencies, workspace paths.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust_crates;
+/// Shell `source ./lib.sh` resolution (a literal script path → the script file).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_shell;
 /// Starlark `load()` label resolution (`//pkg:file.bzl` → the file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
+/// Terraform and HCL module `source` resolution (a relative directory → the module's files).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_terraform;
 pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
