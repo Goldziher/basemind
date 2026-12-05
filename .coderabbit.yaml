@@ -1,6 +1,7 @@
 # Generated plugin and AI-assistant bundles are refreshed wholesale by `mise run plugin:generate`
 # and `ai-rulez`, so a lock bump churns hundreds of files with no reviewable logic. Review the
-# source in `plugin/.ai-rulez/`, `scripts/` and `.ai-rulez/`, not the rendered copies.
+# source in `plugin/.ai-rulez/`, `scripts/` and `.ai-rulez/`, the hand-written launchers and
+# manifests, not the rendered copies.
 reviews:
   path_filters:
     - "!plugin/.claude-plugin/**"
@@ -16,15 +17,23 @@ reviews:
     - "!plugin/skills/**"
     - "!plugin/*.json"
     - "!plugin/.ai-rulez-generated.json"
-    - "!.claude-plugin/**"
-    - "!.codex-plugin/**"
-    - "!.cursor-plugin/**"
+    - "!.codex-plugin/commands/**"
+    - "!.codex-plugin/hooks/**"
+    - "!.codex-plugin/skills/**"
+    - "!.codex-plugin/agents/**"
+    - "!.cursor-plugin/commands/**"
+    - "!.cursor-plugin/hooks/**"
+    - "!.cursor-plugin/skills/**"
+    - "!.cursor-plugin/agents/**"
     - "!.factory/**"
     - "!.gemini/**"
     - "!.kimi-code/**"
+    - "!.pi/agents/**"
+    - "!.pi/prompts/**"
+    - "!.pi/skills/**"
     - "!.opencode/**"
-    - "!.pi/**"
-    - "!opencode-plugin/**"
+    - "!opencode-plugin/commands/**"
+    - "!opencode-plugin/skills/**"
     - "!skills/**"
     - "!commands/**"
     - "!hooks/**"
