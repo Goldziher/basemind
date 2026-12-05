@@ -387,6 +387,25 @@ fn chunk_payload<'a>(path: &Path, bytes: &'a [u8]) -> Result<CompressedPayload<'
     })
 }
 
+/// Bytes the first read of a chunk sidecar's header asks for: the 30-byte header, a model name and
+/// the digest fit in it, so the common sidecar is peeked with one read.
+#[cfg(feature = "code-search")]
+const CHUNK_PEEK_READ_LEN: usize = 512;
+
+#[cfg(all(feature = "code-search", test))]
+thread_local! {
+    /// `read` calls a thread made to peek chunk sidecars, so a test can prove how many a peek costs.
+    static CHUNK_PEEK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "code-search")]
+fn read_counted(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<()> {
+    use std::io::Read;
+    #[cfg(test)]
+    CHUNK_PEEK_READS.with(|reads| reads.set(reads.get() + 1));
+    file.read_exact(buf)
+}
+
 /// Read only a chunk sidecar's header from disk: the fixed header (28 or 30 bytes by kind), then the
 /// model name and digest region it describes, never the compressed payload. `Ok(None)` when the file
 /// is missing. Blobs that are not envelopes (legacy raw msgpack) are returned whole, since they have
@@ -404,8 +423,10 @@ fn read_chunk_header_prefix(path: &Path) -> Result<Option<(Vec<u8>, usize, bool)
         Err(e) => return Err(io_err(e)),
     };
     let total_len = usize::try_from(file.metadata().map_err(io_err)?.len()).map_err(|_| corrupt_blob(path))?;
-    let mut head = vec![0u8; CHUNK_HEADER_LEN.min(total_len)];
-    file.read_exact(&mut head).map_err(io_err)?;
+    // One read takes the header, the model name and the digest for any realistic model name; a
+    // longer one costs a second.
+    let mut head = vec![0u8; CHUNK_PEEK_READ_LEN.min(total_len)];
+    read_counted(&mut file, &mut head).map_err(io_err)?;
     let Some(prefix) = envelope_prefix(path, &head)? else {
         // Legacy raw blob: no envelope, so read the rest and decode it whole.
         file.read_to_end(&mut head).map_err(io_err)?;
@@ -415,8 +436,12 @@ fn read_chunk_header_prefix(path: &Path) -> Result<Option<(Vec<u8>, usize, bool)
     let model_len = read_u16(path, &head, 18)? as usize;
     let want = (header_len + model_len + crate::config::rules::DIGEST_LEN).min(total_len);
     let have = head.len();
-    head.resize(want, 0);
-    file.read_exact(&mut head[have..]).map_err(io_err)?;
+    if want > have {
+        head.resize(want, 0);
+        read_counted(&mut file, &mut head[have..]).map_err(io_err)?;
+    } else {
+        head.truncate(want);
+    }
     Ok(Some((head, total_len, true)))
 }
 
@@ -700,6 +725,12 @@ impl Store {
     /// cache ([`crate::store_blob_presence`]) without a filesystem call when the blob is listed.
     pub fn filemap_blob_present(&self, hash_hex: &str) -> bool {
         self.blob_in_place(hash_hex, BlobTier::FileMap)
+    }
+
+    /// [`Self::filemap_blob_present`] for a document blob.
+    #[cfg(feature = "documents")]
+    pub fn doc_blob_present(&self, hash_hex: &str) -> bool {
+        self.blob_presence.contains(hash_hex, DOC_SUFFIX)
     }
 
     /// [`Self::filemap_blob_present`] for the code-chunk sidecar.

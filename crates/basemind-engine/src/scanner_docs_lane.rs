@@ -154,7 +154,7 @@ fn process_doc(
             && if filters.verify_blobs {
                 store.doc_blob_is_intact(hash_hex)
             } else {
-                store.blob_path_doc_hex(hash_hex).exists()
+                store.doc_blob_present(hash_hex)
             }
     };
     // The code lane's `(size, mtime)` shortcut: an unchanged document is neither read nor hashed, so
