@@ -70,7 +70,7 @@ pub struct BlobEntry {
 pub type SharedBlobStore = Arc<dyn BlobStore>;
 
 /// A store of content-addressed blobs.
-pub trait BlobStore: Send + Sync {
+pub trait BlobStore: Send + Sync + std::fmt::Debug {
     /// The bytes stored under `hash` in `tier`, or `None` when there are none.
     fn get(&self, tier: BlobTier, hash: &Hash) -> Result<Option<Vec<u8>>, StoreError>;
 

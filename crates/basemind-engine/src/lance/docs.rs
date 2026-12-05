@@ -187,8 +187,8 @@ impl DocStore {
     ///
     /// [`RetrievalError::Store`] when the store cannot be opened or is of a newer version.
     pub fn open(dir: &Path, dim: u16, model: &str) -> Result<Self, RetrievalError> {
-        let lance = LanceStore::open_tables(dir, dim, model, &tables(dim))
-            .map_err(|error| RetrievalError::store(&error))?;
+        let lance =
+            LanceStore::open_tables(dir, dim, model, &tables(dim)).map_err(|error| RetrievalError::store(&error))?;
         Ok(Self {
             lance,
             gate: sweep_gate(dir),

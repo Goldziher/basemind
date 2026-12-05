@@ -20,16 +20,16 @@ use crate::extract::SCHEMA_VER;
 use crate::extract::{FileMapL1, FileMapL2};
 use crate::hashing::{self, Hash};
 use crate::store::{Store, StoreError, check_schema};
+use crate::store_blob_backend::{BlobStore, BlobTier, SharedBlobStore};
 #[cfg(feature = "code-search")]
 use crate::store_blob_codec::read_u16;
 use crate::store_blob_codec::{
     BlobKind, CompressedPayload, checked_u32_len, compress_payload, corrupt_blob, decompress_payload, encode_prefix,
     envelope_prefix, read_u32,
 };
-use crate::store_blob_backend::{BlobStore, BlobTier, SharedBlobStore};
 use crate::store_blob_layout::{blob_path, locate_blob, with_located};
-pub use crate::store_blob_read::{read_l1_blob_in, read_l2_blob_in};
 pub(crate) use crate::store_blob_read::{read_blob_located, read_l1_blob_from, read_l2_blob_from};
+pub use crate::store_blob_read::{read_l1_blob_in, read_l2_blob_in};
 
 const SINGLE_HEADER_LEN: usize = 16;
 const FILEMAP_HEADER_LEN: usize = 24;
@@ -762,7 +762,8 @@ impl Store {
     /// Whether the combined-filemap blob carries an L2 tier, read from its header without
     /// decompressing or decoding the tier. `false` when the blob is absent or unreadable.
     pub fn has_l2_by_hex(&self, hash_hex: &str) -> bool {
-        let Ok(Some((path, bytes))) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::FileMap) else {
+        let Ok(Some((path, bytes))) = read_blob_located(&*self.blobs, &self.blobs_dir, hash_hex, BlobTier::FileMap)
+        else {
             return false;
         };
         match envelope_prefix(&path, &bytes) {

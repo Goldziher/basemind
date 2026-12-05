@@ -35,7 +35,10 @@ fn is_layout_owner(path: &Path) -> bool {
 fn only_the_blob_layout_modules_join_paths_under_the_blob_directory() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for src in [manifest_dir.join("src"), manifest_dir.join("crates/basemind-engine/src")] {
+    for src in [
+        manifest_dir.join("src"),
+        manifest_dir.join("crates/basemind-engine/src"),
+    ] {
         let before = files.len();
         collect_rs_files(&src, &mut files);
         assert!(files.len() > before, "found no .rs files under {}", src.display());

@@ -670,13 +670,19 @@ fn a_store_over_a_memory_blob_store_reads_only_what_that_store_holds() {
     let hash_hex = "c".repeat(64);
     let hash = hashing::from_hex(&hash_hex).expect("a 64-digit hash");
 
-    assert!(store.read_l1_by_hex(&hash_hex).expect("read l1").is_none(), "nothing yet");
+    assert!(
+        store.read_l1_by_hex(&hash_hex).expect("read l1").is_none(),
+        "nothing yet"
+    );
     assert!(!store.filemap_blob_present(&hash_hex));
 
     let bytes = frame_filemap(&sample_l1(), Some(&sample_l2())).expect("frame");
     memory.put(BlobTier::FileMap, &hash, &bytes).expect("put");
 
-    assert_eq!(store.read_l1_by_hex(&hash_hex).expect("read l1").map(|m| m.size_bytes), Some(42));
+    assert_eq!(
+        store.read_l1_by_hex(&hash_hex).expect("read l1").map(|m| m.size_bytes),
+        Some(42)
+    );
     assert!(store.read_l2_by_hex(&hash_hex).expect("read l2").is_some());
     assert!(store.has_l2_by_hex(&hash_hex));
     assert!(store.filemap_blob_present(&hash_hex));

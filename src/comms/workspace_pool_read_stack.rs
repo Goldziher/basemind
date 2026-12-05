@@ -334,6 +334,9 @@ impl WorkspacePool {
                 tracing::warn!(root = %entry.root.display(), %error, "index rebuild scan failed");
             }
         };
-        tokio::spawn(crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), rebuild).instrument(span));
+        tokio::spawn(
+            crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), rebuild)
+                .instrument(span),
+        );
     }
 }

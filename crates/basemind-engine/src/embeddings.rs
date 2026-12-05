@@ -973,7 +973,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(embed_failure(&missing), RetrievalError::ModelUnavailable(_)));
         let remembered = memo.recent(model).unwrap_err();
-        assert!(matches!(embed_failure(&remembered), RetrievalError::ModelUnavailable(_)));
+        assert!(matches!(
+            embed_failure(&remembered),
+            RetrievalError::ModelUnavailable(_)
+        ));
         assert!(memo.remember(model, Ok(())).is_ok());
         let input = memo
             .remember(model, Err::<(), _>(anyhow!("input text must not be empty")))
@@ -985,7 +988,9 @@ mod tests {
 
     #[test]
     fn loading_an_unknown_preset_is_an_unavailable_model() {
-        let error = SharedEmbedder::load("no-such-preset", 1, 1).err().expect("no such preset");
+        let error = SharedEmbedder::load("no-such-preset", 1, 1)
+            .err()
+            .expect("no such preset");
         assert!(matches!(error, RetrievalError::ModelUnavailable(_)), "{error:?}");
         assert!(!error.retryable());
     }
@@ -997,7 +1002,9 @@ mod tests {
              xberg-io/embedding-models@main is not available in the local cache"
         );
         assert!(super::load_failure::looks_like_load_failure(&format!("{missing:#}")));
-        assert!(!super::load_failure::looks_like_load_failure("embed: input text must not be empty"));
+        assert!(!super::load_failure::looks_like_load_failure(
+            "embed: input text must not be empty"
+        ));
     }
 
     /// The reranker is held on the residency books while it runs, and a reranker that failed to load
