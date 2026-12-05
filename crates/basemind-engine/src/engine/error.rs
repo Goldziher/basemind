@@ -91,10 +91,11 @@ impl EngineError {
     }
 }
 
-/// A retrieval failure as the caller reads it: a model that is not to be had is unavailable, a
-/// cancellation is a cancellation and the rest are internal, the cause kept in the message for the
-/// log. The conversion drops the retry flag: an embedding failure becomes a non-retryable
-/// `Internal`, so a host that retries reads [`RetrievalError::retryable`] before converting.
+/// A retrieval failure as the caller reads it: a model that is not to be had is unavailable, an
+/// input the model refuses is an invalid argument, a cancellation is a cancellation and the rest
+/// are internal, the cause kept in the message for the log. The conversion drops the retry flag: an
+/// embedding failure becomes a non-retryable `Internal`, so a host that retries reads
+/// [`RetrievalError::retryable`] before converting.
 ///
 /// [`RetrievalError::retryable`]: crate::scan_retrieval::RetrievalError::retryable
 #[cfg(feature = "intelligence")]
@@ -103,6 +104,7 @@ impl From<crate::scan_retrieval::RetrievalError> for EngineError {
         use crate::scan_retrieval::RetrievalError;
         match error {
             RetrievalError::ModelUnavailable(_) => Self::Unavailable(error.to_string()),
+            RetrievalError::InvalidInput(_) => Self::InvalidArgument(error.to_string()),
             RetrievalError::Cancelled => Self::Cancelled,
             other => Self::Internal(other.to_string()),
         }
@@ -624,6 +626,7 @@ mod tests {
         let cases = [
             (RetrievalError::ModelUnavailable("offline".to_string()), "unavailable"),
             (RetrievalError::ModelLoad(boxed()), "internal"),
+            (RetrievalError::InvalidInput("empty".to_string()), "invalid_argument"),
             (RetrievalError::Embed(boxed()), "internal"),
             (RetrievalError::Store(boxed()), "internal"),
             (RetrievalError::Cancelled, "cancelled"),

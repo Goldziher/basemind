@@ -106,13 +106,13 @@ pub fn tier_key(preset: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// [`RetrievalError::Embed`] when a text is empty.
+/// [`RetrievalError::InvalidInput`] when a text is empty.
 pub fn embed_batch(backend: &dyn StaticVectorBackend, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
     texts
         .iter()
         .map(|text| {
             if text.is_empty() {
-                return Err(RetrievalError::Embed("embed: input text must not be empty".into()));
+                return Err(RetrievalError::InvalidInput("the text to embed is empty".into()));
             }
             Ok(backend.embed(text))
         })

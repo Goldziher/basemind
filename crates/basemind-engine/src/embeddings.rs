@@ -387,10 +387,11 @@ impl SharedEmbedder {
     /// # Errors
     ///
     /// [`RetrievalError::ModelUnavailable`] when the model is not to be had,
+    /// [`RetrievalError::InvalidInput`] when `text` is empty,
     /// [`RetrievalError::Embed`] when this one call failed (it can succeed later).
     pub fn embed(&self, text: &str) -> Result<Vec<f32>, RetrievalError> {
         if text.is_empty() {
-            return Err(RetrievalError::Embed("embed: input text must not be empty".into()));
+            return Err(RetrievalError::InvalidInput("the text to embed is empty".into()));
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fake) = self.fake {
@@ -437,8 +438,8 @@ impl SharedEmbedder {
     /// Embed a batch of texts in one call. Returns one `Vec<f32>` of length `self.dim()` per
     /// input, in order.
     ///
-    /// The texts are not checked here: xberg refuses a batch holding an empty text, failing the
-    /// whole call. An empty batch returns an empty vector without touching the model.
+    /// An empty text in the batch is refused before the model is called; an empty batch returns an
+    /// empty vector without touching the model.
     ///
     /// At most `batch_size` texts (`[resources] embed_batch_size`) and, padded to the longest of
     /// them, at most `batch_tokens` token positions (`[resources] embed_batch_tokens`) reach the
@@ -454,6 +455,9 @@ impl SharedEmbedder {
     pub fn embed_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
         if texts.is_empty() {
             return Ok(Vec::new());
+        }
+        if texts.iter().any(|text| text.is_empty()) {
+            return Err(RetrievalError::InvalidInput("a batch text is empty".into()));
         }
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fake) = self.fake {
@@ -881,7 +885,7 @@ mod tests {
     }
 
     /// The class is raised where the failure is recognised: a load failure that went through the
-    /// memo reaches `embed_failure` as an unavailable model, a failed input as a retryable embed.
+    /// memo reaches `embed_failure` as an unavailable model, a failed model call as a retryable embed.
     #[test]
     fn a_failure_is_classed_where_it_is_raised() {
         let (memo, model) = (super::load_failure::Memo::new(), "classified-model");
@@ -896,7 +900,7 @@ mod tests {
         ));
         assert!(memo.remember(model, Ok(())).is_ok());
         let input = memo
-            .remember(model, Err::<(), _>(anyhow!("input text must not be empty")))
+            .remember(model, Err::<(), _>(anyhow!("the model call timed out")))
             .unwrap_err();
         let class = embed_failure(&input);
         assert!(matches!(class, RetrievalError::Embed(_)), "{class:?}");

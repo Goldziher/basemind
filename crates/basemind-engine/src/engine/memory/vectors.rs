@@ -609,10 +609,13 @@ pub(crate) fn whole_notes(
 /// Embed `notes` in one model call. When the batch fails each note is tried alone, so one note the
 /// model rejects costs only itself; a note that still fails is logged and left out.
 fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEntry, Vec<f32>)> {
-    let batch = ws.shared_embedder().and_then(|embedder| {
-        let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
-        embedder.embed_batch(&refs).map_err(|e| e.to_string())
-    });
+    let batch = ws
+        .shared_embedder()
+        .map_err(|error| error.to_string())
+        .and_then(|embedder| {
+            let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
+            embedder.embed_batch(&refs).map_err(|e| e.to_string())
+        });
     match batch {
         Ok(embeddings) if embeddings.len() == notes.len() => notes.into_iter().zip(embeddings).collect(),
         _ => {
