@@ -209,13 +209,18 @@ fn fixture_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Run every fixture of `lang` that is not skipped; the failures of all of them are reported at once.
 fn run_language(lang: LangId, min_fixtures: usize) {
+    run_fixtures(lang, lang, min_fixtures);
+}
+
+/// Run the fixtures under `dir` with the grammar of `lang`, for languages that share one fixture set.
+fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
     if grammar_unavailable(lang) {
         return;
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
     let mut failures = Vec::new();
     let mut ran = 0;
-    for path in fixture_files(&root.join(lang)) {
+    for path in fixture_files(&root.join(dir)) {
         let relative = path.strip_prefix(&root).expect("under the fixtures root").to_string_lossy().replace('\\', "/");
         if SKIPPED.iter().any(|(skipped, _)| *skipped == relative) {
             continue;
@@ -224,8 +229,8 @@ fn run_language(lang: LangId, min_fixtures: usize) {
         failures.extend(check_fixture(lang, &relative, &src));
         ran += 1;
     }
-    assert!(ran >= min_fixtures, "{lang}: ran {ran} fixtures, expected at least {min_fixtures}");
-    assert!(failures.is_empty(), "{lang} fixtures failed:\n{}", failures.join("\n"));
+    assert!(ran >= min_fixtures, "{dir}: ran {ran} fixtures with {lang}, expected at least {min_fixtures}");
+    assert!(failures.is_empty(), "{dir} fixtures failed with {lang}:\n{}", failures.join("\n"));
 }
 
 #[test]
@@ -287,4 +292,14 @@ fn bash_fixtures_resolve_as_asserted() {
 #[test]
 fn csharp_fixtures_resolve_as_asserted() {
     run_language("csharp", 11);
+}
+
+#[test]
+fn hcl_fixtures_resolve_as_asserted() {
+    run_language("hcl", 10);
+}
+
+#[test]
+fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
+    run_fixtures("terraform", "hcl", 10);
 }

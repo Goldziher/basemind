@@ -1,0 +1,329 @@
+;; ================================================================================================
+;; Name-binding rules for HCL and Terraform, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-hcl rev 64ad62785d442eb4d45df3a1764962dafd5bc98b, the `hcl` grammar and its
+;; `terraform` dialect, which share every node type used here); every node type and field name
+;; below was checked against that grammar's node-types.json.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new:
+;; tsg_indexer has no HCL ruleset.
+;;
+;; Model. A declaration is a chain of pop steps from the file scope, one step per component of the
+;; address it declares, and a reference is the matching chain of push steps, so `var.region` binds
+;; to `variable "region"`:
+;;
+;;   variable "x"      var.x               locals { x = .. }   local.x
+;;   resource T "n"    T.n                 data T "n"          data.T.n
+;;   module "m"        module.m            output "o"          output.o
+;;   dependency "d"    dependency.d        include "i"         include.i    (Terragrunt)
+;;
+;; The reference is the last component of the address; `.attr`, `[0]`, `[*]` and `.*` after it name
+;; attributes of the declaration, which this ruleset does not declare, so they are not references.
+;; A reference is looked up in an attribute chain anywhere an expression stands: an attribute
+;; value, a string or heredoc interpolation, `depends_on`, a conditional, a function argument.
+;;
+;; `self.x` binds to the attribute `x` of the enclosing resource, data or module block, `each.key`
+;; and `each.value` to its `for_each`, and `count.index` to its `count`. `path.*`, `terraform.*`
+;; and provider references such as `aws.west` have no declaration in the file and stay unresolved.
+;; The iterator of a `for` expression or template directive, and the label of a `dynamic` block,
+;; bind within it.
+;;
+;; The rules see one file. The files of a Terraform module share one scope in Terraform itself, but
+;; the repository's file imports link a `module` block to the files of its `source` directory and
+;; link no two files of the same directory, so a reference to a declaration in a sibling file, and
+;; `module.m.output`, stay unresolved. `.tfvars` assignments declare nothing.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_node = node              => type = "push_symbol", node_symbol = node
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+attribute symbol_reference = symbol     => type = "push_symbol", symbol = symbol, is_reference
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .self_attrs
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes
+
+; The file scope holds every top-level declaration. `.self_attrs` is where `self`, `each` and `count`
+; look: the attributes of the nearest enclosing resource, data or module block. Outside one it
+; reaches nothing.
+(config_file) @file {
+  node @file.scope
+  node @file.self_attrs
+}
+
+[
+  (for_tuple_expr)
+  (for_object_expr)
+  (template_for)
+] @holder {
+  node @holder.scope
+}
+
+(block . (identifier) @kind (#eq? @kind "dynamic")) @block {
+  node @block.scope
+}
+
+(config_file
+  (body
+    (block . (identifier) @kind (#any-of? @kind "resource" "data" "module")) @block)) {
+  node @block.self_attrs
+}
+
+; Each inner scope sees the scope it is written in.
+(_
+  [
+    (for_tuple_expr)
+    (for_object_expr)
+    (template_for)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+(_
+  (block . (identifier) @kind (#eq? @kind "dynamic")) @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+;;;;;;;;;;;;;;;;
+;; Definitions
+
+; `variable "x" {}` declares `var.x`.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      . [(string_lit (template_literal) @name) (identifier) @name]
+      (#eq? @kind "variable")))) {
+  node @name.ns
+  node @name.dot
+  node @name.def
+  attr (@name.ns) pop_symbol = "var"
+  attr (@name.dot) pop_symbol = "."
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.ns
+  edge @name.ns -> @name.dot
+  edge @name.dot -> @name.def
+}
+
+; `module "m" {}`, `output "o" {}` and Terragrunt `dependency "d" {}` and `include "i" {}` declare
+; `module.m`, `output.o`, `dependency.d` and `include.i`.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      . [(string_lit (template_literal) @name) (identifier) @name]
+      (#any-of? @kind "module" "output" "dependency" "include")))) {
+  node @name.ns
+  node @name.dot
+  node @name.def
+  attr (@name.ns) pop_symbol = (source-text @kind)
+  attr (@name.dot) pop_symbol = "."
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.ns
+  edge @name.ns -> @name.dot
+  edge @name.dot -> @name.def
+}
+
+; Each entry of `locals {}` declares `local.<name>`.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      (body (attribute . (identifier) @name))
+      (#eq? @kind "locals")))) {
+  node @name.ns
+  node @name.dot
+  node @name.def
+  attr (@name.ns) pop_symbol = "local"
+  attr (@name.dot) pop_symbol = "."
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.ns
+  edge @name.ns -> @name.dot
+  edge @name.dot -> @name.def
+}
+
+; `resource "T" "n" {}` declares `T.n`.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      . [(string_lit (template_literal) @label) (identifier) @label]
+      . [(string_lit (template_literal) @name) (identifier) @name]
+      (#eq? @kind "resource")))) {
+  node @name.ns
+  node @name.dot
+  node @name.def
+  attr (@name.ns) pop_symbol = (source-text @label)
+  attr (@name.dot) pop_symbol = "."
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.ns
+  edge @name.ns -> @name.dot
+  edge @name.dot -> @name.def
+}
+
+; `data "T" "n" {}` declares `data.T.n`.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      . [(string_lit (template_literal) @label) (identifier) @label]
+      . [(string_lit (template_literal) @name) (identifier) @name]
+      (#eq? @kind "data")))) {
+  node @name.ns
+  node @name.dot
+  node @name.label_ns
+  node @name.label_dot
+  node @name.def
+  attr (@name.ns) pop_symbol = "data"
+  attr (@name.dot) pop_symbol = "."
+  attr (@name.label_ns) pop_symbol = (source-text @label)
+  attr (@name.label_dot) pop_symbol = "."
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.ns
+  edge @name.ns -> @name.dot
+  edge @name.dot -> @name.label_ns
+  edge @name.label_ns -> @name.label_dot
+  edge @name.label_dot -> @name.def
+}
+
+; The attributes of a resource, data or module block are what `self`, `each` and `count` reach.
+(config_file
+  (body
+    (block
+      . (identifier) @kind
+      (body (attribute . (identifier) @name))
+      (#any-of? @kind "resource" "data" "module")) @block)) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @block.self_attrs -> @name.def
+}
+
+; The iterator of `[for k, v in xs : ...]` and `{for k, v in xs : ...}`.
+(for_intro (identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; The iterator of `%{ for k, v in xs }`.
+(template_for_start (identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+}
+
+; `dynamic "x" {}` makes `x` the iterator of its `content`.
+(block
+  . (identifier) @kind
+  . [(string_lit (template_literal) @name) (identifier) @name]
+  (#eq? @kind "dynamic")) @block {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @block.scope -> @name.def
+}
+
+;;;;;;;;;;;;;;
+;; References
+
+; `var.x`, `local.x`, `module.m`, `dependency.d`, `include.i` and the `T.n` of a resource look the
+; last component up behind the root. The tail of the chain is not a reference.
+(_
+  (variable_expr (identifier) @root)
+  . (get_attr (identifier) @name)
+  (#not-any-of? @root "data" "each" "count" "self" "path" "terraform")) {
+  node @name.ref
+  node @name.dot
+  node @name.root
+  attr (@name.ref) node_reference = @name
+  attr (@name.dot) push_symbol = "."
+  attr (@name.root) push_node = @root
+  edge @name.ref -> @name.dot
+  edge @name.dot -> @name.root
+  edge @name.root -> @name.scope
+}
+
+; `data.T.n`
+(_
+  (variable_expr (identifier) @root)
+  . (get_attr (identifier) @label)
+  . (get_attr (identifier) @name)
+  (#eq? @root "data")) {
+  node @name.ref
+  node @name.dot
+  node @name.label_ref
+  node @name.label_dot
+  node @name.root
+  attr (@name.ref) node_reference = @name
+  attr (@name.dot) push_symbol = "."
+  attr (@name.label_ref) push_node = @label
+  attr (@name.label_dot) push_symbol = "."
+  attr (@name.root) push_node = @root
+  edge @name.ref -> @name.dot
+  edge @name.dot -> @name.label_ref
+  edge @name.label_ref -> @name.label_dot
+  edge @name.label_dot -> @name.root
+  edge @name.root -> @name.scope
+}
+
+; `self.x` is an attribute of the enclosing block.
+(_
+  (variable_expr (identifier) @root)
+  . (get_attr (identifier) @name)
+  (#eq? @root "self")) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.self_attrs
+}
+
+; `each.key` and `each.value` come from the `for_each` of the enclosing block.
+(_
+  (variable_expr (identifier) @root)
+  . (get_attr (identifier) @name)
+  (#eq? @root "each")
+  (#any-of? @name "key" "value")) {
+  node @name.ref
+  attr (@name.ref) symbol_reference = "for_each", source_node = @name
+  edge @name.ref -> @name.self_attrs
+}
+
+; `count.index` comes from the `count` of the enclosing block.
+(_
+  (variable_expr (identifier) @root)
+  . (get_attr (identifier) @name)
+  (#eq? @root "count")
+  (#eq? @name "index")) {
+  node @name.ref
+  attr (@name.ref) symbol_reference = "count", source_node = @name
+  edge @name.ref -> @name.self_attrs
+}
+
+; A name that is not the root of an address is looked up where it stands: the iterator of an
+; enclosing `for` or `dynamic`, as in `v` and `v.name`.
+(variable_expr
+  (identifier) @name
+  (#not-any-of? @name "var" "local" "module" "dependency" "include" "data" "each" "count" "self" "path" "terraform")) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}

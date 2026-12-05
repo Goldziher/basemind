@@ -243,7 +243,7 @@ to put it under a memory limit, run it from the user unit
 `BASEMIND_NO_AUTOSPAWN=1`.
 
 For JavaScript, TypeScript, Python and Java, navigation resolves each use to the definition it binds
-to, through scopes and imports. Bash and C# resolve within one file by stack-graph rules. Every other
+to, through scopes and imports. Bash, C#, HCL and Terraform resolve within one file by stack-graph rules. Every other
 language binds by tree-sitter scope. A reference result
 keeps every call site of the name and grades each one, so a result is never cut to what resolution
 could prove: `basemind manual resolution`.
