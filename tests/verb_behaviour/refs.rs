@@ -431,7 +431,14 @@ async fn a_route_is_called_by_the_http_requests_its_path_matches() {
             "path": "src/requests.rs",
             "line": 4,
             "column": 12,
-            "definition": { "path": "src/routes.rs", "line": 3, "column": 10, "name": "GET /users/:param" },
+            "definition": {
+                "path": "src/routes.rs",
+                "line": 3,
+                "column": 10,
+                "name": "GET /users/:param",
+                "symbol_id": "9d7f59b2ebb2b19e58530ce3c2f4a735",
+                "qualified_name": "app::GET /users/:param"
+            },
             "resolution": "path_match"
         })
     );
@@ -540,5 +547,172 @@ async fn an_edited_client_file_is_refused_for_definition_and_its_call_sites_are_
             { "line": 4, "callee": "GET /v2/users/7", "stale": true }
         ] }),
         "{callers}"
+    );
+}
+
+/// A Python file whose definitions and call site sit after a multibyte character, so a byte column
+/// and a UTF-16 column differ.
+const MULTIBYTE_PY: &str = "\
+class Café: pass
+
+def helper(value):
+    return value
+
+def caller():
+    text = \"é\"; return helper(text) + helper(text)
+";
+
+/// A trait and one implementation of it, to pin an `implementations` query by `symbol_id`.
+const TRAITS_RS: &str = "\
+pub trait Draw {
+    fn draw(&self);
+}
+
+pub struct Circle;
+
+impl Draw for Circle {
+    fn draw(&self) {}
+}
+";
+
+const IDENTITY_PY: &str = "\
+LIMIT = 3
+
+def run(value):
+    return LIMIT + value
+";
+
+fn outline_symbol<'a>(outline: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    outline["symbols"]
+        .as_array()
+        .expect("symbols")
+        .iter()
+        .find(|symbol| symbol["name"] == name)
+        .unwrap_or_else(|| panic!("`{name}` missing from {outline}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_definition_row_carries_its_symbol_id_qualified_name_and_span() {
+    let (_dir, client) = started_with(&[("src/identity.py", IDENTITY_PY)]).await;
+    let answer = call(
+        &client,
+        "code_refs",
+        json!({ "name": "LIMIT", "relation": "definition", "path": "src/identity.py", "line": 4 }),
+    )
+    .await;
+    let definition = &answer["definition"];
+    assert!(
+        definition["symbol_id"].as_str().is_some_and(|id| id.len() == 32),
+        "the definition carries its stable id: {answer}"
+    );
+    assert_eq!(definition["qualified_name"], "LIMIT", "{answer}");
+    assert_eq!(definition["span"]["start_line"], 1, "{answer}");
+    assert_eq!(definition["span"]["end_line"], 1, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_symbol_id_pins_the_same_definition_as_path_and_line() {
+    let (_dir, client) = started_with(&[("src/twins.rs", TWINS_RS)]).await;
+    let pinned = call(
+        &client,
+        "code_refs",
+        json!({ "name": "new", "path": "src/twins.rs", "line": 12 }),
+    )
+    .await;
+    let id = pinned["definition"]["symbol_id"].as_str().expect("symbol_id");
+
+    let by_id = call(&client, "code_refs", json!({ "name": id })).await;
+    assert_eq!(by_id["definition"], pinned["definition"], "{by_id}");
+
+    let beside_a_path = call_err(&client, "code_refs", json!({ "name": id, "path": "src/twins.rs" })).await;
+    assert!(
+        beside_a_path.contains("a `symbol_id` pins one definition"),
+        "{beside_a_path}"
+    );
+    let unknown = "0".repeat(32);
+    let refused = call_err(&client, "code_refs", json!({ "name": unknown })).await;
+    assert!(refused.contains("no indexed definition has the symbol_id"), "{refused}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn implementations_accepts_a_trait_symbol_id() {
+    let (_dir, client) = started_with(&[("src/traits.rs", TRAITS_RS)]).await;
+    let outline = call(&client, "code_outline", json!({ "path": "src/traits.rs" })).await;
+    let id = outline_symbol(&outline, "Draw")["symbol_id"]
+        .as_str()
+        .expect("Draw's id");
+
+    let by_name = call(
+        &client,
+        "code_refs",
+        json!({ "name": "Draw", "relation": "implementations" }),
+    )
+    .await;
+    let by_id = call(
+        &client,
+        "code_refs",
+        json!({ "name": id, "relation": "implementations" }),
+    )
+    .await;
+    assert_eq!(by_id["hits"], by_name["hits"], "{by_id}");
+    let hit = &by_id["hits"]["src/traits.rs"][0];
+    assert_eq!(hit["impl_type"], "Circle", "{by_id}");
+    assert!(
+        hit["symbol_id"].as_str().is_some_and(|id| id.len() == 32),
+        "an implementation row carries the implementing definition's id: {by_id}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_log_symbol_rows_carry_and_accept_a_symbol_id() {
+    let (_dir, client) = started().await;
+    let by_pin = call(&client, "git_log", json!({ "path": "tools.py", "symbol": "run" })).await;
+    let id = by_pin["symbol_id"].as_str().expect("the pinned symbol's id");
+    assert_eq!(by_pin["qualified_name"], "run", "{by_pin}");
+    assert_eq!(by_pin["span"]["start_line"], 1, "{by_pin}");
+
+    let by_id = call(&client, "git_log", json!({ "symbol": id })).await;
+    assert_eq!(by_id["history"], by_pin["history"], "{by_id}");
+    assert_eq!(by_id["symbol_id"], id, "{by_id}");
+
+    let beside_a_path = call_err(&client, "git_log", json!({ "symbol": id, "path": "tools.py" })).await;
+    assert!(
+        beside_a_path.contains("a `symbol_id` pins one definition and its file"),
+        "{beside_a_path}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn utf16_columns_count_code_units_where_utf8_counts_bytes() {
+    let (_dir, client) = started_with(&[("src/multi.py", MULTIBYTE_PY)]).await;
+    let utf8 = call(&client, "code_outline", json!({ "path": "src/multi.py" })).await;
+    let utf16 = call(
+        &client,
+        "code_outline",
+        json!({ "path": "src/multi.py", "encoding": "utf16" }),
+    )
+    .await;
+    let span = |outline: &serde_json::Value| outline_symbol(outline, "Café")["span"].clone();
+    let (bytes, units) = (span(&utf8), span(&utf16));
+    assert_eq!(bytes["start_col"], units["start_col"], "{units}");
+    assert_eq!(
+        units["end_col"].as_u64().unwrap() + 1,
+        bytes["end_col"].as_u64().unwrap(),
+        "`é` is two bytes and one code unit: {bytes} vs {units}"
+    );
+
+    let callers = |encoding: &str| {
+        call(
+            &client,
+            "code_refs",
+            json!({ "name": "helper", "path": "src/multi.py", "encoding": encoding }),
+        )
+    };
+    let (by_bytes, by_units) = (callers("utf8").await, callers("utf16").await);
+    let column = |answer: &serde_json::Value| answer["hits"]["src/multi.py"][0]["column"].clone();
+    assert_eq!(
+        column(&by_units).as_u64().unwrap() + 1,
+        column(&by_bytes).as_u64().unwrap(),
+        "the call site sits after a multibyte character: {by_bytes} vs {by_units}"
     );
 }

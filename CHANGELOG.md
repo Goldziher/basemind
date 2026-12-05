@@ -119,6 +119,7 @@ Observability and hardening:
 - The value-gate corpus covers Python, TypeScript, Go and Java, and `gate.py` reports recall per language (#313)
 - `scripts/changelog_section.py` fails a release whose changelog section is over 60000 characters and uses a hand-written `docs/release-notes/<version>.md` as the release body when one exists (#450)
 - The documentation site carries a favicon, icon sizes, a web app manifest, Open Graph and Twitter metadata and JSON-LD, and lists `llms.txt`, `llms-small.txt` and `llms-full.txt` in `robots.txt`
+- An outline symbol carries `exported` (each language's own visibility), a definition nested in a function body is kept as its container's child, and the `code_refs` `definition` and `implementations` rows and a `git_log` symbol answer carry `symbol_id`, `qualified_name` and `span`; a `symbol_id` pins a definition on `code_refs` (`callers`, `implementations`) and `git_log` as it does on `code_impact`. `code_outline`, `code_refs` and `git_log` take `encoding` (`utf8` default, `utf16`) for their columns. `EXTRACT_EPOCH` is 25, so every file is re-extracted once (#577; #731 takes 23 and 24)
 
 ### Changed
 

@@ -95,9 +95,9 @@ impl Workspace {
 }
 
 /// The definition a symbol target is pinned to: its file and, when given, its first line.
-pub(super) struct Pin {
-    pub(super) path: RelPath,
-    pub(super) line: Option<u32>,
+pub(crate) struct Pin {
+    pub(crate) path: RelPath,
+    pub(crate) line: Option<u32>,
 }
 
 impl Pin {
@@ -120,7 +120,7 @@ fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
 }
 
 /// Whether `text` is a `symbol_id`: 32 lowercase hex characters, as `code outline` lists them.
-pub(super) fn is_symbol_id(text: &str) -> bool {
+pub(crate) fn is_symbol_id(text: &str) -> bool {
     text.len() == SYMBOL_ID_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -141,7 +141,7 @@ fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin
 }
 
 /// The name and place of the indexed definition whose `symbol_id` is `id`.
-pub(super) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
+pub(crate) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
     let store = ws.store_read();
     let cache = ws.cache.load_full();
     for path in store.index.files.keys() {

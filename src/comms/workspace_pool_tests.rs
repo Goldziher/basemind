@@ -581,6 +581,7 @@ async fn a_hosted_read_answers_from_the_index_while_a_scan_holds_the_writer() {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };

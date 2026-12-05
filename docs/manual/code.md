@@ -35,21 +35,27 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   candidates of each lane.
 - `code_outline` lists a code file's symbols (kind, name, signature, `line` / `end_line`) and its
   imports. Each symbol also carries a `qualified_name` (`Parser::parse` in Rust, `Parser.parse`
-  elsewhere), a `span` and a `symbol_id`. `span` is `{start_line, start_col, end_line, end_col}` over
-  the whole definition from its first decorator or attribute (`line` still names the definition
-  itself); lines and columns are 1-based, columns count UTF-8 bytes and `end_col` is the column just
-  past the last byte. `symbol_id` is 32 hex characters that stay the same across scans and revisions
+  elsewhere), a `span`, a `symbol_id` and `exported`. `span` is `{start_line, start_col, end_line,
+  end_col}` over the whole definition from its first decorator or attribute (`line` still names the
+  definition itself); lines and columns are 1-based, columns count UTF-8 bytes unless `encoding` says
+  `utf16`, and `end_col` is the column just past the last byte. `exported` follows each language's
+  own visibility: a Rust `pub` (not `pub(crate)`), a Python name without a leading `_`, an
+  `export` in JavaScript and TypeScript, a capitalised Go name, `public` in Java, `public` or
+  `protected` in C#. `symbol_id` is 32 hex characters that stay the same across scans and revisions
   while the symbol's container chain, name, kind and parameter types do not change: renaming a
   parameter keeps it, changing a parameter's type (a typed language) or the parameter count (Python,
   JavaScript) changes it, and same-keyed symbols of one file are told apart by their order.
   A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
-  separate symbols. Definitions nested inside function bodies are still left out of the outline. The index also records
+  separate symbols. A definition nested in a function body (a Python `def`, a JavaScript function, a
+  Java local class, a C# local function) is a symbol too, with the enclosing definition as its
+  `container`. The index also records
   `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
   counted from syntax-tree node kinds by a table per language (Rust, Python and Starlark, Go, Java, JavaScript, TypeScript and TSX, C and C++, C#, shell); any other language reads a generic table of the kinds grammars commonly share, which counts the branch and loop kinds that grammar happens to use. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
   function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer carries its `symbol_id`, `qualified_name` and `span`.
+- `code_refs` with relation `callers` or `implementations` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
+- `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a

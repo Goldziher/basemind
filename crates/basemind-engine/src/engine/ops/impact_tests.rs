@@ -671,6 +671,7 @@ mod scanned {
                 limit: None,
                 cursor: None,
                 max_tokens: None,
+                encoding: Default::default(),
                 resolution: None,
                 changed: None,
             };

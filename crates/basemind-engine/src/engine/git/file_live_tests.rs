@@ -114,6 +114,7 @@ fn history(ws: &Workspace, name: &str) -> Result<SymbolHistoryResponse, EngineEr
             hash_mode: None,
             max_tokens: None,
             cursor: None,
+            encoding: Default::default(),
         },
     )
 }
@@ -390,6 +391,7 @@ fn a_same_named_definition_inserted_above_does_not_change_the_commits_listed() {
             hash_mode: None,
             max_tokens: None,
             cursor: None,
+            encoding: Default::default(),
         },
     )
     .expect("`B::new` has a history");

@@ -268,6 +268,7 @@ impl Workspace {
             limit: Some(RECENT_COMMITS),
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             files: false,
             hash_mode: None,
         };
