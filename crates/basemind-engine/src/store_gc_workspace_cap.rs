@@ -1,10 +1,11 @@
-//! The optional per-workspace byte caps of the cache sweep.
+//! The optional per-workspace byte caps of the cache sweep and the scan.
 //!
 //! The cache budget is one machine-wide number, so a single very large repository can push every
 //! other workspace out. An operator can bound the index and the vector stores of each workspace
-//! instead ([`WorkspaceCaps`], from `BASEMIND_WORKSPACE_MAX_INDEX_MB` and
-//! `BASEMIND_WORKSPACE_MAX_VECTOR_MB`, never from a repository's `basemind.toml`). Both are off by
-//! default, and without them nothing here measures or changes anything.
+//! instead ([`WorkspaceCaps`], from `BASEMIND_WORKSPACE_MAX_INDEX_MB` /
+//! `BASEMIND_WORKSPACE_MAX_VECTOR_MB`, else `[cache] workspace_max_index_mb` /
+//! `workspace_max_vector_mb` in the user settings file, never from a repository's `basemind.toml`).
+//! Both are off by default, and without them nothing here measures or changes anything.
 //!
 //! A cap bounds the workspace's own index state and its vector stores, not the blob store: blobs are
 //! one content-addressed store shared by every workspace and worktree, and stay outside the caps. The
@@ -20,14 +21,24 @@ use crate::store::VIEWS_DIR;
 use crate::store_gc::{GcError, dir_size};
 
 /// Environment variable holding a workspace's index cap in MiB. Unset, blank, `0` or unparseable
-/// means no cap.
+/// means no cap (blank falls back to the user settings' `[cache] workspace_max_index_mb`).
 pub const WORKSPACE_MAX_INDEX_ENV: &str = "BASEMIND_WORKSPACE_MAX_INDEX_MB";
 
 /// Environment variable holding a workspace's vector-store cap in MiB. Unset, blank, `0` or
-/// unparseable means no cap.
+/// unparseable means no cap (blank falls back to the user settings' `[cache] workspace_max_vector_mb`).
 pub const WORKSPACE_MAX_VECTOR_ENV: &str = "BASEMIND_WORKSPACE_MAX_VECTOR_MB";
 
 const MIB: u64 = 1024 * 1024;
+
+/// A cap in bytes as an operator reads it: whole MiB when it is one, else the byte count. Used in
+/// the partial-scan message and the scan's log line, so a sub-MiB test cap does not read as `0 MiB`.
+pub fn render_cap(bytes: u64) -> String {
+    if bytes >= MIB && bytes.is_multiple_of(MIB) {
+        format!("{} MiB", bytes / MIB)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
 
 /// A cap in bytes from an environment value in MiB: `None` for no value, a blank one, `0`, or one
 /// that is not a number.

@@ -307,7 +307,6 @@ impl Gate {
         !self.exclude.as_ref().is_some_and(|e| e.is_match(key)) && self.include.as_ref().is_none_or(|i| i.is_match(key))
     }
 }
-
 pub struct Filters {
     /// The document and vector stack this scan hands chunks and documents to, bound once here so
     /// no file pays for resolving it.
@@ -396,6 +395,8 @@ pub struct Filters {
     dep_docs: std::sync::OnceLock<crate::deps_docs::DepDocs>,
     /// The checkout's staging index, read by a working-tree pass: what vouches for a file without a read.
     pub(crate) checkout: Option<crate::scanner_checkout::CheckoutIndex>,
+    /// ADR-0061: this pass's workspace byte cap; `None` off (the default), so no file pays for it.
+    pub(crate) cap: Option<Arc<crate::scanner_cap::ScanCap>>,
 }
 
 impl Filters {
@@ -486,6 +487,7 @@ impl Filters {
             docs_embedded: std::sync::atomic::AtomicUsize::new(0),
             dep_docs: std::sync::OnceLock::new(),
             checkout: None,
+            cap: None,
         })
     }
 
