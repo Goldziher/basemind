@@ -25,7 +25,7 @@ Scan, query through the CLI, exit. No daemon runs, so nothing needs a socket pat
 export BASEMIND_DATA_HOME="$RUNNER_TEMP/basemind-data"   # the directory your CI caches
 export BASEMIND_NO_AUTOSPAWN=1                            # a stray command cannot start a daemon
 
-basemind upgrade --plan                      # optional: what a minor-release scan rebuilds and needs
+basemind upgrade --plan                      # optional: what a scan after a format bump rebuilds and needs
 basemind scan --root "$PWD"
 basemind status --root "$PWD" --json
 basemind code symbols ExampleService --root "$PWD" --limit 10 --json
@@ -38,8 +38,8 @@ basemind code symbols ExampleService --root "$PWD" --limit 10 --json
   only the answer (`basemind manual cli`).
 - Cache the data home between runs: restore it before the scan and save it after. Keep the
   checkout path the same on every run, or the workspace is built again from the shared blobs. A
-  minor release rebuilds the index on its first scan (`basemind manual setup`), so put the binary's
-  minor version in the cache key. `basemind upgrade --plan` prints, per workspace, what the installed
+  release that bumps a persisted format rebuilds that store on its first scan (`basemind manual setup`),
+  so put the binary's version in the cache key. `basemind upgrade --plan` prints, per workspace, what the installed
   binary would rebuild, the bytes freed and needed, and a scan estimate; it writes nothing
   (`docs/UPGRADING.md`).
 - A scan refuses to start when the volume has less free space than its estimate plus
@@ -143,7 +143,7 @@ basemind comms doctor --probe        # lists live daemons and asks each whether 
 
 ## Sizing
 
-The scan's free-space check charges a first scan, or the first after a minor release, for what it
+The scan's free-space check charges a first scan, or the first after a release that bumps a format, for what it
 writes, per byte of source it extracts (`crates/basemind-engine/src/disk_space.rs`):
 
 | Part | Charged per source byte | Measured on a monorepo of about 600 MiB of source |

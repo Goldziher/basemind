@@ -82,7 +82,7 @@ nothing is rebuilt.
 4. Run `basemind scan`. The index is wiped and rebuilt at its first open, and the blob store moves to
    `cache/blobs/v34/`, so every file is re-extracted and every document re-embedded once (see "What
    changes on upgrade"). Run `basemind upgrade --plan` first to see what that costs, and rebuild one
-   worktree at a time (see "Planning a release-minor rebuild").
+   worktree at a time (see "Planning a rebuild").
 5. Re-run `basemind init` (or `/bm-init`) in each repository that has a basemind rules block. A block
    written by 0.33 or earlier routes agents to `code` mode `outline` and the other retired tools;
    init replaces the block in place with the verb-tool routing. Pass `--yes` when running it
