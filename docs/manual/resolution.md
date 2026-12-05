@@ -39,7 +39,62 @@ the rows per grade, before any filter.
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
-  across files through imports; every other language gets tree-sitter scope binding.
+  across files through imports; every other language gets tree-sitter scope binding, apart from
+  the within-file stack-graphs rules below.
+- **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
+  `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
+  same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
+  assignments. `source` and `.` stay import rows of the shell extractor; the rules add no import
+  edge, and no resolution crosses a sourced file.
+- **C#.** Stack-graphs rules bind within one file: namespaces, `using` directives and aliases,
+  classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
+  and base types. A member access binds through a type name, a namespace name or `this`
+  (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
+  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
+  and an inner declaration does not shadow an outer one of the same name.
+- **HCL and Terraform.** Stack-graphs rules bind a reference to its declaration within one file:
+  `var.x` to `variable "x"`, `local.x` to an entry of `locals`, `module.m` to `module "m"`, `T.n` to
+  `resource "T" "n"`, `data.T.n` to `data "T" "n"`, and in Terragrunt `dependency.d` and `include.i`.
+  The reference is found in any expression (an attribute, an interpolation or heredoc, `depends_on`,
+  a conditional, a function argument), through `.attr`, `[0]`, `[*]` and `.*` after the address.
+  `self.x` binds to the attribute `x` of the enclosing resource, data or module block, `each.key`
+  and `each.value` to its `for_each`, `count.index` to its `count`; the iterator of a `for`
+  expression or `%{ for }` directive and the label of a `dynamic` block bind inside it. `path.*`,
+  `terraform.*`, provider references (`aws.west`), the attributes of another block (`aws_s3_bucket.logs.id`
+  binds `logs`, not `id`) and `module.m.output` stay unresolved. A `module` block's relative
+  `source` is a file edge to the files of that directory, but no edge links two files of one
+  module directory, so a declaration in a sibling `.tf` file is not found.
+- **Go.** Stack-graphs rules bind within one file: functions, constants, variables, type
+  declarations and aliases, struct fields, interface methods, generic type parameters, parameters,
+  results, receivers and locals, with block, `if`, `for`, `switch` and closure scoping. A method
+  binds through its receiver type, so `v.Method`, `v.field`, `T{field: x}` and a field or method
+  promoted from an embedded struct or interface resolve through a variable, parameter, field or
+  receiver whose declared type (or `x := T{}` literal) is a type of the file. An import binds its
+  alias, or the last path element (without a `/vN` suffix, up to the first `.` or `-`), so
+  `alias.Name` reaches the import; dot and blank imports bind nothing. Calls and indexing are not
+  typed, so `x := f()` and `a[i].b` stay unresolved. The rules see one file: a package spans the
+  files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
+  the imported package directory) links those files, but a name declared in another file or package
+  stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
+- **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+  `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
+  variables, lambdas, and the names a `load()` binds (`"symbol"` and `alias = "symbol"`). A `def`,
+  a `lambda` and a comprehension each see the scope they are written in, and a function sees the
+  module names defined after it. A `":name"` string in an argument of a top-level rule or macro
+  call binds to the target whose `name` argument is `"name"` in the same file, in a namespace
+  separate from variables. Binding is flow-insensitive and does not shadow, so a name assigned
+  twice binds to both assignments. `load()` stays an import row of the Starlark extractor and its
+  label is a file edge of the import graph; the rules add no edge, and a loaded symbol does not
+  bind to its definition in the other file.
+- **Protocol Buffers.** Stack-graphs rules bind within one file: a field, map value, oneof field,
+  `rpc` request and response type, `extend` target, custom option name `(name)`, constant and
+  aggregate-option extension name to the messages, groups, enums, services, enum values and
+  `extend` fields of the file. A dotted name binds one component at a time through nested types and
+  the components of the file's `package` (`a.b.v1.Money`, `b.v1.Money`, `v1.Money`, `Outer.Inner`),
+  and a name binds through the enclosing messages first. Enum values bind in the scope around their
+  enum, as in protoc. A leading `.` is read as a plain lookup, an inner declaration does not shadow
+  an outer one, and scalar types, built-in options and types declared in another file stay
+  unresolved: the file-import edges (`import`, `import public`) link the files.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,

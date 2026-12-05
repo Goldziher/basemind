@@ -1,0 +1,60 @@
+syntax = "proto2";
+package acme.opts;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MessageOptions {
+//     ^ defined:
+//            ^ defined:
+//                     ^ defined:
+  optional string audit = 50001;
+  optional Level level = 50002;
+//         ^ defined: 15
+}
+
+enum Level { LOW = 0; HIGH = 1; }
+
+message Account {
+  option (audit) = "yes";
+//        ^ defined: 10
+  option (acme.opts.level) = HIGH;
+//        ^ defined: 2
+//             ^ defined: 2
+//                  ^ defined: 11
+//                           ^ defined: 15
+  option (opts.audit) = "x";
+//        ^ defined: 2
+//             ^ defined: 10
+  option deprecated = true;
+//       ^ defined:
+  string name = 1 [(audit) = "n", (level) = LOW, deprecated = true];
+//                  ^ defined: 10
+//                                 ^ defined: 11
+//                                          ^ defined: 15
+  option (audit) = { [opts.audit]: "x" };
+//        ^ defined: 10
+//                    ^ defined: 2
+//                         ^ defined: 10
+}
+
+extend Account {
+//     ^ defined: 17
+  optional int32 more = 100;
+}
+
+message Holder {
+  extend Account {
+//       ^ defined: 17
+    optional int32 nested_ext = 101;
+  }
+  option (nested_ext) = 1;
+//        ^ defined: 48
+}
+
+option (Holder.nested_ext) = 2;
+//      ^ defined: 45
+//             ^ defined: 48
+option (more) = 3;
+//      ^ defined: 42
+option (missing) = 4;
+//      ^ defined:

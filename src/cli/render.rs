@@ -537,6 +537,51 @@ fn render_special(tool_name: &str, items: &[Value], out: &mut impl Write, cut: &
             }
             Ok(Some(()))
         }
+        "git_hotspots" => {
+            // File rows fall through to the generic table. Symbol rows carry the function's
+            // percentiles, which would print as raw JSON in a cell.
+            if items.first().and_then(|item| item.get("name")).is_none() {
+                return Ok(None);
+            }
+            for item in items.iter().take(MAX_HUMAN_ITEMS) {
+                let Some(obj) = item.as_object() else {
+                    return Ok(None);
+                };
+                let num = |key: &str| obj.get(key).and_then(Value::as_u64).unwrap_or(0);
+                let pct = |key: &str| {
+                    obj.get("percentiles")
+                        .and_then(|percentiles| percentiles.get(key))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                };
+                writeln!(
+                    out,
+                    "  {}:{}-{} {} {}\n    commits {}(p{}) authors {}(p{}) lines {}(p{}) params {}(p{}) \
+                     nest {}(p{}) cyclo {}(p{})",
+                    obj.get("path").and_then(Value::as_str).unwrap_or(""),
+                    num("line"),
+                    num("end_line"),
+                    obj.get("name").and_then(Value::as_str).unwrap_or(""),
+                    obj.get("kind").and_then(Value::as_str).unwrap_or(""),
+                    num("commits"),
+                    pct("commits"),
+                    num("authors"),
+                    pct("authors"),
+                    num("lines"),
+                    pct("lines"),
+                    num("params"),
+                    pct("params"),
+                    num("max_nesting"),
+                    pct("max_nesting"),
+                    num("cyclomatic"),
+                    pct("cyclomatic")
+                )?;
+            }
+            if items.len() > MAX_HUMAN_ITEMS {
+                writeln!(out, "  … and {} more", items.len() - MAX_HUMAN_ITEMS)?;
+            }
+            Ok(Some(()))
+        }
         "git_diff" => {
             // Hunk bodies are multi-line diff text: print them raw under a unified-diff style
             // header instead of flattening them into a table cell.
@@ -729,6 +774,31 @@ mod tests {
         );
         assert_eq!(
             out, "results:\n  src/a.rs:3: fn alpha(a: u8, b: u8)\n  src/b.rs:9: struct Alpha\n",
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn symbol_hotspot_rows_print_their_span_and_percentiles_one_per_line() {
+        let out = render_as(
+            "git_hotspots",
+            &json!({"symbols": [{
+                "path": "src/lib.rs",
+                "name": "f",
+                "kind": "function",
+                "line": 3,
+                "end_line": 9,
+                "commits": 4,
+                "lines": 7,
+                "max_nesting": 3,
+                "cyclomatic": 8,
+                "percentiles": {"commits": 75, "lines": 25, "max_nesting": 90, "cyclomatic": 95},
+            }]}),
+        );
+        assert_eq!(
+            out,
+            "\nsymbols (1 items):\n  src/lib.rs:3-9 f function\n    commits 4(p75) authors 0(p0) lines 7(p25) \
+             params 0(p0) nest 3(p90) cyclo 8(p95)\n",
             "{out}"
         );
     }

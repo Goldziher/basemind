@@ -231,10 +231,11 @@ pub enum GitCmd {
         #[arg(long)]
         sort: Option<String>,
     },
-    /// Files where change and size meet: commits and authors in a window, lines, symbols, the
-    /// longest function and importers, listing files with two or more signals in the top 10% of
-    /// the files changed in the window. Raw numbers, no score; branch and nesting counts are not
-    /// measured (CLI only).
+    /// Files where change and size meet — or, with `--granularity symbol`, the functions where
+    /// change and complexity meet. File rows list the files with two or more of commits, authors,
+    /// lines, symbols, longest function and importers in the top 10% of the files changed in the
+    /// window; symbol rows add the percentiles of churn, lines, params, nesting and cyclomatic
+    /// complexity. Raw numbers, no score (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_HOTSPOTS)]
     Hotspots {
         /// Window length: `<N>d`, `<N>w` or `<N>y` (default `90d`). It ends at HEAD's commit time
@@ -253,6 +254,10 @@ pub enum GitCmd {
         /// Rows to print (default 20, at most 200).
         #[arg(long)]
         limit: Option<u32>,
+        /// What the rows are: `file` (default) or `symbol`, the functions and methods of the files
+        /// the window touched.
+        #[arg(long)]
+        granularity: Option<String>,
     },
     /// The symbols added, removed, renamed or changed between two revisions (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_SYMBOL_DIFF)]
@@ -606,6 +611,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             rev,
             path,
             limit,
+            granularity,
         } => {
             let p = HotspotsParams {
                 since,
@@ -613,6 +619,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 rev,
                 path: path.map(|path| resolve_path(tools, &path)),
                 limit,
+                granularity,
             };
             (
                 "git_hotspots",

@@ -175,12 +175,18 @@ pub(crate) fn run_find_callers(
     // One snapshot for the stamp, the outline and the resolution facts: all three follow the
     // store's entry, which this call holds a read guard on.
     let (entry, l1) = freshness::indexed_outline(store, cache, &params.path).ok_or_else(not_indexed)?;
-    let file = files.file(store, &params.path).map_err(|refusal| match refusal {
-        Unreadable::NotIndexed => not_indexed(),
-        Unreadable::Outside => outside_repository("code_refs", &params.path),
-    })?;
-    // The outline's spans and the resolution facts below are offsets into the indexed bytes.
-    let source = freshness::load_fresh("code_refs", &params.path, &file, (&entry).into(), files.max_file_bytes)?;
+    // The outline's spans and the resolution facts below are offsets into the indexed bytes. A
+    // revision view reads them from the commit's git objects, never from the working tree.
+    let source = match files.revision() {
+        Some(rev) => rev.load("code_refs", &params.path)?,
+        None => {
+            let file = files.file(store, &params.path).map_err(|refusal| match refusal {
+                Unreadable::NotIndexed => not_indexed(),
+                Unreadable::Outside => outside_repository("code_refs", &params.path),
+            })?;
+            freshness::load_fresh("code_refs", &params.path, &file, (&entry).into(), files.max_file_bytes)?
+        }
+    };
     // A route symbol is named in normalized form, which a route name in any parameter syntax parses to.
     let pinned_name = Endpoint::parse(&params.name).map_or_else(|| params.name.clone(), |endpoint| endpoint.name());
     let symbol = crate::engine::pick::pick_symbol(
@@ -260,10 +266,10 @@ pub(crate) fn run_find_callers(
     } else if resolution_ran {
         Some(super::intel::NO_DEFINITION_FACTS.to_string())
     } else {
-        super::intel::resolution_gap(
-            cache.language_of(&params.path),
-            super::intel::resolve_pass_complete(store),
-        )
+        // A caller in a revision view has no entry in the (empty) revision-view map, but its
+        // outline names the language just the same.
+        let language = cache.language_of(&params.path).or(Some(l1.language.as_str()));
+        super::intel::resolution_gap(language, super::intel::resolve_pass_complete(store))
     };
     let resolution_note =
         super::intel::merge_degraded_note(this_degraded, base_note, crate::intel::degraded::from_store(store));

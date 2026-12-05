@@ -58,6 +58,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("boot_identity", Core),
     ("chunk", Core),
     ("chunk_drive", Core),
+    ("chunk_stamp", Core),
     ("cli", Root),
     ("comms", Root),
     ("config", Core),
@@ -124,6 +125,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_docs", Retrieval),
     ("scanner_docs_lane", Retrieval),
     ("scanner_drive", Core),
+    ("scanner_embed_state", Core),
     ("scanner_events", Core),
     ("scanner_file", Core),
     ("scanner_filter", Core),
@@ -181,6 +183,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("watch_health", Core),
     ("watcher", Root),
     ("wire", Core),
+    ("worker_footprint", Core),
     ("workspace_id", Core),
 ];
 

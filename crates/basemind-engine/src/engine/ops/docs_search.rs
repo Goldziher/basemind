@@ -35,6 +35,7 @@ mod enabled {
     use crate::lance::docs::DocStore;
     use crate::lance::docs_rank::{DocsRequest, DocsSearchError, Filters, LiveDocs, RankInputs, RerankSettings};
     use crate::lance::docs_types::DocsRanking;
+    use crate::scan_retrieval::RetrievalError;
 
     fn tool_error(error: DocsSearchError) -> EngineError {
         let message = format!("`docs_search`: {error}");
@@ -44,6 +45,17 @@ mod enabled {
             DocsSearchError::Store(_) => EngineError::Internal(message),
             DocsSearchError::Cancelled => EngineError::Cancelled,
         }
+    }
+
+    /// Why the vector lane is off when the embedder will not load: the load failure's own reason,
+    /// without the `model unavailable:` prefix its `Display` adds. The lane wraps this in
+    /// [`RetrievalError::ModelUnavailable`], and naming the failure twice would read as two of them.
+    fn embedder_off(error: RetrievalError) -> String {
+        let reason = match error {
+            RetrievalError::ModelUnavailable(reason) => reason,
+            other => other.to_string(),
+        };
+        format!("the embedding model could not load: {reason}")
     }
 
     impl Workspace {
@@ -165,8 +177,7 @@ mod enabled {
             };
             let config = &self.config;
             let embedder = if config.documents.embed {
-                self.shared_embedder()
-                    .map_err(|error| format!("the embedding model could not load: {error}"))
+                self.shared_embedder().map_err(embedder_off)
             } else {
                 Err("embeddings are off (`[documents] embed = false`)".to_string())
             };
@@ -175,10 +186,10 @@ mod enabled {
                 reranker: self.reranker_for(&reranker.preset),
                 candidates: reranker.top_k,
             });
-            let embed = |text: &str| -> Result<Vec<f32>, String> {
+            let embed = |text: &str| -> Result<Vec<f32>, RetrievalError> {
                 match &embedder {
-                    Ok(embedder) => embedder.embed_query(text).map_err(|error| error.to_string()),
-                    Err(reason) => Err(reason.clone()),
+                    Ok(embedder) => embedder.embed_query(text),
+                    Err(reason) => Err(RetrievalError::ModelUnavailable(reason.clone())),
                 }
             };
             let inputs = RankInputs {
@@ -187,11 +198,28 @@ mod enabled {
                 owed,
                 embed: match &embedder {
                     Ok(_) => Ok(&embed),
-                    Err(reason) => Err(reason.clone()),
+                    Err(reason) => Err(RetrievalError::ModelUnavailable(reason.clone())),
                 },
                 rerank,
             };
             crate::lance::docs_rank::rank_until(&request.query, filters, inputs, cancelled).map_err(tool_error)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A failed embedder load used to be wrapped whole, so the lane message repeated
+        /// `model unavailable:`. The reason is built once and named once.
+        #[test]
+        fn a_failed_embedder_load_is_named_once() {
+            let load = RetrievalError::ModelUnavailable("unknown embedding preset 'x'".to_string());
+            let lane = RetrievalError::ModelUnavailable(embedder_off(load));
+            assert_eq!(
+                lane.to_string(),
+                "model unavailable: the embedding model could not load: unknown embedding preset 'x'"
+            );
         }
     }
 }

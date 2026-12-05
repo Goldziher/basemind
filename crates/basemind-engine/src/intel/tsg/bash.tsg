@@ -1,0 +1,94 @@
+;; ================================================================================================
+;; Name-binding rules for Bash and POSIX shell, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, bash grammar rev 05144cb2adad0c232ff4e525c5084d17a693e9fb); every node type and field
+;; name below was checked against that grammar's node-types.json.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new:
+;; the tsg_indexer Bash ruleset names nodes and variables the grammar and the DSL do not define.
+;;
+;; Model. Shell has dynamic scoping and runs top to bottom, so the rules bind flow-insensitively:
+;; a file has one function namespace and one variable namespace, every definition in the file is
+;; visible from every reference, and a name assigned twice resolves to both assignments. Functions
+;; and variables are separate namespaces, so `foo` as a command never binds to `$foo`.
+;;
+;; `source` and `.` bind nothing here: the extractor records them as import rows and the file
+;; import graph links the files, so this ruleset adds no import edge of its own.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .fn_scope
+inherit .var_scope
+
+;;;;;;;;;;;
+;; Program
+
+(program) @prog {
+  node @prog.fn_scope
+  node @prog.var_scope
+}
+
+;;;;;;;;;;;;;;;;
+;; Definitions
+
+; `name() { ... }` and `function name { ... }`
+(function_definition name: (word) @name) @function {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @function.fn_scope -> @name.def
+}
+
+; `x=1`, `a[0]=1`, `export x`, `declare -a x`, `for x in ...`
+[
+  (variable_assignment name: (variable_name) @name)
+  (variable_assignment name: (subscript name: (variable_name) @name))
+  (declaration_command (variable_name) @name)
+  (for_statement variable: (variable_name) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.var_scope -> @name.def
+}
+
+;;;;;;;;;;;;;;
+;; References
+
+; `$x`, `${x}`, `${x:-d}`, `${x[0]}`
+[
+  (simple_expansion (variable_name) @name)
+  (expansion (variable_name) @name)
+  (expansion (subscript name: (variable_name) @name))
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.var_scope
+}
+
+; A command name binds to a function defined in the file. Commands that are not defined here
+; (builtins, programs on PATH, `source`, `.`) stay unresolved.
+(command name: (command_name (word) @name)) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.fn_scope
+}

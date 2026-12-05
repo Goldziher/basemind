@@ -184,9 +184,6 @@ Read)
   [ "${MODE}" = "redirect-read" ] || exit 0
   read_file="$(json_get "${fields}" tool_input.file_path string)"
   [ -n "${read_file}" ] || exit 0
-  # A ranged read already asks for a slice, which is what code_read would return.
-  [ -z "$(json_get "${fields}" tool_input.offset number)" ] || exit 0
-  [ -z "$(json_get "${fields}" tool_input.limit number)" ] || exit 0
   read_cwd="$(json_get "${fields}" cwd string)"
   [ -n "${read_cwd}" ] || read_cwd="$(pwd)"
   relpath="$(repo_relative "${read_file}" "${read_cwd}")"
@@ -253,6 +250,12 @@ count_read() {
 }
 
 if [ "${tool}" = "Read" ]; then
+  # A ranged read already asks for a slice, which is what code_read would return.
+  if [ -n "$(json_get "${fields}" tool_input.offset number)" ] ||
+    [ -n "$(json_get "${fields}" tool_input.limit number)" ]; then
+    count_read allowed
+    exit 0
+  fi
   read_abs="${read_file}"
   [ -f "${read_abs}" ] || read_abs="${read_cwd%/}/${read_file}"
   nlines="$(awk 'END { print NR }' "${read_abs}" 2>/dev/null || true)"

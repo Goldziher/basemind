@@ -334,6 +334,7 @@ fn hotspots_count_the_history_an_unshallowed_clone_gained() {
                 rev: None,
                 path: None,
                 limit: None,
+                granularity: None,
             })
             .expect("hotspots")
             .commits

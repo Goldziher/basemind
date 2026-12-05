@@ -1,0 +1,203 @@
+;; ================================================================================================
+;; Name-binding rules for Protocol Buffers (proto2, proto3 and editions), resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-proto rev 68a898a1715f1b0fce0d21ae6d1f4e24c60fcb2c); every node type and
+;; field name below was checked against that grammar.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new.
+;;
+;; Model. Two scoped variables carry the structure, as in the C# rules:
+;;
+;;   .scope    the lexical scope a reference starts from. The file, each message, group, enum and
+;;             service has one, linked to the scope around it.
+;;   .members  the types a file, message, group, enum or service holds. A type definition reaches
+;;             its own members through a `.` step, so `Outer.Inner` resolves.
+;;
+;; The package is a chain of namespaces: every component of `package a.b.v1;` is a definition in the
+;; file's scope, so `a.b.v1.Invoice`, `b.v1.Invoice` and `v1.Invoice` all reach the package's
+;; members, which are the file's top-level declarations. Another file of the same package adds its
+;; own members to the same namespace; this engine resolves one file at a time, so a name declared
+;; only in another file stays unresolved here and is linked by the file import edges.
+;;
+;; A dotted name (`Outer.Inner`, `acme.v1.Money`, an option's `(acme.custom)`) is one reference per
+;; component: the first is looked up in the scope, and each later one is looked up in the members of
+;; what the components before it name. A leading `.` (fully qualified) is not distinguished: the
+;; name is looked up from the scope like any other. An inner declaration does not shadow an outer
+;; one of the same name.
+;;
+;; Enum values are definitions in the members around their enum, as in protoc (`Color.RED` is not a
+;; name, `RED` is). The fields of an `extend` block are definitions in the members around the block,
+;; which is where a custom option `(name)` finds them. Built-in options (`deprecated`,
+;; `java_package`), scalar types and the types of other files stay unresolved.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_node = node              => type = "push_symbol", node_symbol = node
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .members
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and members
+
+(source_file) @unit {
+  node @unit.scope
+  node @unit.members
+  edge @unit.scope -> @unit.members
+}
+
+[
+  (message)
+  (group)
+  (enum)
+  (service)
+] @decl {
+  node @decl.scope
+  node @decl.members
+  edge @decl.scope -> @decl.members
+}
+
+; A nested declaration sees the scope it is written in.
+(_
+  [
+    (message)
+    (group)
+    (enum)
+    (service)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Type definitions
+
+; A type is a definition of its name in the members around it. Behind it a `.` step leads to its
+; own members.
+(_
+  [
+    (message (message_name (identifier) @name))
+    (group (message_name (identifier) @name))
+    (enum (enum_name (identifier) @name))
+    (service (service_name (identifier) @name))
+  ] @declaration) @parent {
+  node @name.def
+  node @name.dot
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @parent.members -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @declaration.members
+}
+
+; An enum value is a member of the scope around its enum.
+(_ (enum (enum_body (enum_field (identifier) @name)))) @parent {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @parent.members -> @name.def
+}
+
+; A field of an `extend` block declares an extension in the scope around the block.
+(_ (extend (message_body (field (identifier) @name)))) @parent {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @parent.members -> @name.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Package
+
+; Each component of the package name is a definition in the file's scope. Behind it a `.` step
+; leads to the next component, and behind the last one to the file's members.
+(package (full_ident (identifier) @id)) {
+  node @id.def
+  node @id.dot
+  attr (@id.def) node_definition = @id
+  attr (@id.dot) pop_symbol = "."
+  edge @id.scope -> @id.def
+  edge @id.def -> @id.dot
+}
+
+(package (full_ident (identifier) @first . (identifier) @next)) {
+  edge @first.dot -> @next.def
+}
+
+(package (full_ident (identifier) @last .)) {
+  edge @last.dot -> @last.members
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; References to types and names
+
+; Every component of a dotted name is a reference. A name is a `message_or_enum_type` (a field type,
+; map value type, rpc request or response) or a `full_ident` where the grammar allows a name: the
+; target of `extend`, a custom option's name in parentheses, a constant, and an extension name in an
+; aggregate option value.
+[
+  (message_or_enum_type (identifier) @id)
+  (extend (full_ident (identifier) @id))
+  (option (full_ident (identifier) @id))
+  (field_option (full_ident (identifier) @id))
+  (enum_value_option (full_ident (identifier) @id))
+  (constant (full_ident (identifier) @id))
+  (extension_name name: (full_ident (identifier) @id))
+  (extension_name type: (full_ident (identifier) @id))
+] {
+  node @id.ref
+  node @id.dot
+  node @id.name
+  attr (@id.ref) node_reference = @id
+  attr (@id.dot) push_symbol = "."
+  attr (@id.name) push_node = @id
+}
+
+; The first component is looked up in the scope.
+[
+  (message_or_enum_type . (identifier) @id)
+  (extend (full_ident . (identifier) @id))
+  (option (full_ident . (identifier) @id))
+  (field_option (full_ident . (identifier) @id))
+  (enum_value_option (full_ident . (identifier) @id))
+  (constant (full_ident . (identifier) @id))
+  (extension_name name: (full_ident . (identifier) @id))
+  (extension_name type: (full_ident . (identifier) @id))
+] {
+  edge @id.ref -> @id.scope
+  edge @id.name -> @id.scope
+}
+
+; Each later component is looked up in the members of the components before it: its reference
+; pushes the name of the one before it behind a `.`.
+[
+  (message_or_enum_type (identifier) @before . (identifier) @id)
+  (extend (full_ident (identifier) @before . (identifier) @id))
+  (option (full_ident (identifier) @before . (identifier) @id))
+  (field_option (full_ident (identifier) @before . (identifier) @id))
+  (enum_value_option (full_ident (identifier) @before . (identifier) @id))
+  (constant (full_ident (identifier) @before . (identifier) @id))
+  (extension_name name: (full_ident (identifier) @before . (identifier) @id))
+  (extension_name type: (full_ident (identifier) @before . (identifier) @id))
+] {
+  edge @id.ref -> @id.dot
+  edge @id.name -> @id.dot
+  edge @id.dot -> @before.name
+}

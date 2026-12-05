@@ -22,9 +22,10 @@ pub struct TestHit {
     /// Only a proven (`same_file` or `imported`) route is a sure reach.
     pub grade: &'static str,
     /// Every kind of evidence that ties the file to the target: `import` (a resolved import route),
-    /// `name_call` (a call site naming the target) and `name_convention` (the file is named after
+    /// `name_call` (a call site naming the target), `co_change` (a commit in the git-history window
+    /// changed this test file and a target together) and `name_convention` (the file is named after
     /// the target's file, as `foo_test.rs`, `test_foo.py`, `foo.test.ts` or `FooTest.java` are for
-    /// `foo`).
+    /// `foo`). `co_change` appears only when the git-history index answers for HEAD.
     pub evidence: Vec<&'static str>,
     /// The test framework the file's language and the repository's manifests point to.
     #[serde(skip_serializing_if = "Option::is_none")]

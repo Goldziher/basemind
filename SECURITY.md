@@ -89,8 +89,9 @@ page and chunk ceilings and the archive entry limits bound the damage; they do n
 - `[documents] isolate = "process"` (operator setting, see
   [Isolating document extraction](docs/manual/documents.md#isolating-document-extraction)) runs
   document extraction in worker processes, so a crash or a hang in a document parser costs that one
-  document. It is fault isolation only: a worker has the user's privileges and no filesystem,
-  network or resource limit, and its memory is not counted in the footprint reading.
+  document. It is fault isolation, not a sandbox: a worker has the user's filesystem and network
+  access, though `[documents] worker_memory_mb` and `worker_cpu_secs` bound its memory and CPU, and
+  its resident memory is counted in the footprint reading the admission gates sample.
 - Code files are always parsed in the scanning process, whatever the setting.
 - For input you do not control, also disable the document and OCR tiers (`[documents] enabled =
   false`), or run the whole scan in a container or a VM.
@@ -119,11 +120,17 @@ lists what is verified before each is used and where. For grammars:
   unpinned and names a non-default manifest. A library is not hashed again when it is loaded from
   the cache.
 - The Tesseract trained data OCR loads (`eng.traineddata`, `documents-ocr` builds) is downloaded from
-  `tesseract-ocr/tessdata_fast` at a pinned commit and refused when its SHA-256 differs from the pin
+  `tesseract-ocr/tessdata_fast` at a pinned commit and refused when its SHA-256 or size differs from the pin
   ([`ATTRIBUTIONS.md`](ATTRIBUTIONS.md#tesseract-trained-models-downloaded-on-first-use) lists both).
-  `basemind models prefetch --ocr eng` fetches it ahead of use. A directory the operator supplies
-  (`BASEMIND_TESSDATA_DIR`) is used as placed, but a pinned file (`eng`) whose SHA-256 differs from the pin is
-  reported once in the log with both hashes, because an operator may supply other trained data on purpose.
+  `basemind models prefetch --ocr eng` fetches it ahead of use: it verifies the pin before publishing and,
+  when the configured directory already holds a file that is not the pin, moves that file aside as
+  `eng.traineddata.unverified` and installs the pinned one instead of skipping it.
+  A directory the operator supplies (`BASEMIND_TESSDATA_DIR`) is used as placed; a repository's
+  `basemind.toml` cannot set it. A pinned file (`eng`) whose SHA-256 differs from the pin is reported
+  once in the log with both hashes and is still used, because the operator owns that directory and may
+  supply other trained data on purpose. The policy is therefore log-and-use for the operator's
+  directory, verify-and-replace for `prefetch`, and fail-closed for every download: a file whose hash
+  does not match the pin is never published.
 - The cache is `<data home>/grammars/tree-sitter-language-pack/v<version>/libs` (`BASEMIND_DATA_HOME`),
   or the same suffix under `TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`. On Unix it must be owned by the
   current user or root and not be group- or other-writable, or it is not used.

@@ -254,7 +254,7 @@ fn memory_lance_store_if_any(ws: &Workspace) -> Option<Arc<LanceStore>> {
 fn on_store<T>(
     lance: &LanceStore,
     what: &'static str,
-    work: impl FnOnce(&LanceStore) -> anyhow::Result<T>,
+    work: impl FnOnce(&LanceStore) -> Result<T, crate::scan_retrieval::RetrievalError>,
 ) -> Result<T, EngineError> {
     work(lance).map_err(|e| EngineError::internal(format!("{what}: {e}")))
 }
@@ -331,7 +331,7 @@ pub(crate) fn purge_every_vector_row(ws: &Workspace) -> PurgeOutcome {
 fn on_every_store(
     ws: &Workspace,
     what: &'static str,
-    work: impl Fn(&LanceStore) -> anyhow::Result<u64>,
+    work: impl Fn(&LanceStore) -> Result<u64, crate::scan_retrieval::RetrievalError>,
 ) -> PurgeOutcome {
     let Ok(tables) = std::fs::read_dir(DataRoot::current().memory_vectors_dir_of(&ws.identity.group)) else {
         return PurgeOutcome::default();
@@ -609,10 +609,13 @@ pub(crate) fn whole_notes(
 /// Embed `notes` in one model call. When the batch fails each note is tried alone, so one note the
 /// model rejects costs only itself; a note that still fails is logged and left out.
 fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEntry, Vec<f32>)> {
-    let batch = ws.shared_embedder().and_then(|embedder| {
-        let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
-        embedder.embed_batch(&refs).map_err(|e| e.to_string())
-    });
+    let batch = ws
+        .shared_embedder()
+        .map_err(|error| error.to_string())
+        .and_then(|embedder| {
+            let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
+            embedder.embed_batch(&refs).map_err(|e| e.to_string())
+        });
     match batch {
         Ok(embeddings) if embeddings.len() == notes.len() => notes.into_iter().zip(embeddings).collect(),
         _ => {

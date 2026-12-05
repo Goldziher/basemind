@@ -17,7 +17,7 @@ use crate::embeddings::SharedEmbedder;
 impl Workspace {
     /// The shared embedding engine, loaded on first use. Callers that arrive during the load wait
     /// for it; a load that fails is tried again by the next call.
-    pub(crate) fn shared_embedder(&self) -> Result<Arc<SharedEmbedder>, String> {
+    pub(crate) fn shared_embedder(&self) -> Result<Arc<SharedEmbedder>, crate::scan_retrieval::RetrievalError> {
         if let Some(embedder) = self.embedder.get() {
             return Ok(Arc::clone(embedder));
         }
@@ -34,8 +34,7 @@ impl Workspace {
             config.resources.embed_batch_size,
             config.resources.onnx_provider,
         )
-        .map(Arc::new)
-        .map_err(|e| format!("load embedder: {e}"))?;
+        .map(Arc::new)?;
         Ok(Arc::clone(self.embedder.get_or_init(|| loaded)))
     }
 
@@ -78,7 +77,9 @@ impl Workspace {
     #[cfg(any(feature = "memory", feature = "code-search"))]
     fn embed_with(&self, text: &str, query: bool) -> Result<Vec<f32>, EngineError> {
         require_text(text, query)?;
-        let embedder = self.shared_embedder().map_err(EngineError::Unavailable)?;
+        let embedder = self
+            .shared_embedder()
+            .map_err(|error| EngineError::unavailable(error.to_string()))?;
         let embedded = if query {
             embedder.embed_query(text)
         } else {
@@ -126,18 +127,22 @@ fn require_text(text: &str, query: bool) -> Result<(), EngineError> {
     }))
 }
 
-/// The class of an embedding failure: a model that will not load is unavailable, anything else is
-/// internal.
+/// The class of an embedding failure: a model that will not load is unavailable, an input it
+/// refuses is the caller's to fix, and anything else is internal.
 #[cfg(any(feature = "memory", feature = "code-search"))]
-fn embed_error(error: anyhow::Error) -> EngineError {
-    let message = format!("embed: {error:#}");
-    if matches!(
-        crate::embeddings::embed_failure(&error),
-        crate::scan_retrieval::RetrievalError::ModelUnavailable(_)
-    ) {
-        EngineError::unavailable(message)
-    } else {
-        EngineError::internal(message)
+fn embed_error(error: crate::scan_retrieval::RetrievalError) -> EngineError {
+    use crate::scan_retrieval::RetrievalError;
+    let message = match &error {
+        RetrievalError::ModelUnavailable(reason) | RetrievalError::Runtime(reason) => format!("embed: {reason}"),
+        RetrievalError::ModelLoad(source) | RetrievalError::Embed(source) => format!("embed: {source}"),
+        RetrievalError::InvalidInput(reason) => format!("embed: {reason}"),
+        RetrievalError::Store(source) => format!("embed: vector store: {source}"),
+        RetrievalError::Cancelled => return EngineError::Cancelled,
+    };
+    match error {
+        RetrievalError::ModelUnavailable(_) => EngineError::unavailable(message),
+        RetrievalError::InvalidInput(_) => EngineError::invalid_argument(message),
+        _ => EngineError::internal(message),
     }
 }
 
@@ -152,9 +157,13 @@ mod tests {
         assert!(matches!(require_text("  ", true), Err(EngineError::InvalidArgument(_))));
         assert!(matches!(require_text("", false), Err(EngineError::InvalidArgument(_))));
         assert!(require_text("rivers", true).is_ok());
-        let offline = crate::embeddings::load_failure_for_test("failed to download model from huggingface");
+        let offline = crate::embeddings::embed_failure(&crate::embeddings::load_failure_for_test(
+            "failed to download model from huggingface",
+        ));
         assert!(matches!(embed_error(offline), EngineError::Unavailable(_)));
-        let other = anyhow::anyhow!("embed_texts returned empty result");
+        let other = crate::embeddings::embed_failure(&anyhow::anyhow!("embed_texts returned empty result"));
         assert!(matches!(embed_error(other), EngineError::Internal(_)));
+        let refused = crate::scan_retrieval::RetrievalError::InvalidInput("the text to embed is empty".to_string());
+        assert!(matches!(embed_error(refused), EngineError::InvalidArgument(_)));
     }
 }

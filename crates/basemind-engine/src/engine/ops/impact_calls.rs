@@ -52,7 +52,7 @@ fn followed(resolution: Resolution, follow_name_unique: bool) -> bool {
 
 /// Whether the site is a caller at all: a site binding to another definition, or to a local that
 /// is no definition, is not.
-fn is_caller(resolution: Resolution) -> bool {
+pub(super) fn is_caller(resolution: Resolution) -> bool {
     matches!(
         resolution,
         Resolution::SameFile

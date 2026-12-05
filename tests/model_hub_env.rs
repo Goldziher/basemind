@@ -105,14 +105,11 @@ fn probe() {
             assert_eq!(std::env::var("HF_HUB_OFFLINE").as_deref(), Ok("1"));
             let offline = SharedEmbedder::load("balanced", 1, 1).expect("the balanced preset exists");
             let error = offline.embed("hello").expect_err("no model is cached");
-            let message = format!("{error:#}");
+            let message = error.to_string();
             assert!(message.contains("offline mode"), "{message}");
             assert!(message.contains(MODEL_REPO), "{message}");
             assert!(
-                matches!(
-                    basemind::embeddings::embed_failure(&error),
-                    basemind::scan_retrieval::RetrievalError::ModelUnavailable(_)
-                ),
+                matches!(error, basemind::scan_retrieval::RetrievalError::ModelUnavailable(_)),
                 "{message}"
             );
         }
