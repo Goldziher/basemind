@@ -3,6 +3,12 @@
 # source in `plugin/.ai-rulez/`, `scripts/` and `.ai-rulez/`, the hand-written launchers and
 # manifests, not the rendered copies.
 reviews:
+  # This repository requires one approving review. CodeRabbit's review is the reviewer: it approves
+  # once its own threads are resolved and the latest commit is reviewed, and it approves a review it
+  # intentionally skipped (generated-only pull requests) so the merge box is not stuck.
+  auto_approvals:
+    enabled: true
+    approve_on_skipped_review: true
   path_filters:
     - "!plugin/.claude-plugin/**"
     - "!plugin/.codex-plugin/**"
