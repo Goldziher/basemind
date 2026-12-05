@@ -40,17 +40,19 @@ composite score" rule stays absolute.
    its introduction included; the normalized fingerprint `git log --symbol` uses), `authors` (the
    distinct authors among them), `lines`, `params`, `max_nesting` and `cyclomatic` (the outline).
 4. **Churn is a bounded walk.** For each file the walk reads at most `SYMBOL_COMMITS_MAX` (50) of
-   the newest commits of the window touching it, seeded one commit before the oldest inspected one,
-   and compares every function-like symbol's fingerprint revision to revision. That bounds the
-   parses to 50 per file and one blob read per commit visited; the outline cache deduplicates
-   content. When a file's window history is longer, `truncated_reason` is `symbol_history_cap`, the
+   the newest commits of the window touching it, and compares every function-like symbol's
+   fingerprint with that of the commit's own first parent, read even when the walk skipped it, so a
+   commit outside the window does not hand its change to the next one kept. That bounds the outlines
+   to at most 100 distinct revisions per file (50 commits plus their parents, memoized; normally
+   the neighbouring commit is already read), and the outline cache deduplicates content. When a file's window history is longer, `truncated_reason` is `symbol_history_cap`, the
    answer is `truncated`, and a note names how many files were cut. Renames are not followed: a file
    moved inside the window counts its earlier commits under the path it had then.
 5. **Selection and order.** A symbol is reported when at least two of its six factors are in that
    factor's top 10%, the rule files use, over the symbols considered. Rows sort by how many factors
    coincide, then churn, cyclomatic, lines, path and line. Symbols with no churn (their file's
    history did not change their body) are still ranked; percentiles are the share of the *other*
-   symbols with a lower value, a whole percentage, so a shared value does not read as extreme.
+   symbols with a lower value over the other symbols, a whole percentage, so a tied maximum reads
+   below 100 and a shared value does not read as extreme.
 6. **No composite score.** The file command's rule stands, absolutely: every number is raw, and the
    coincidence count is not a score but the sort key files already use. An opt-in weighted sort
    would need a weight set no data in this repository justifies, would be machine-tuned, and would
@@ -59,9 +61,9 @@ composite score" rule stays absolute.
 ## Consequences
 
 - `basemind git hotspots --granularity symbol` answers on a warm index from the index and git
-  blobs only: one blob read per commit the walk visits (at most 50 per file) plus the tree-sitter
-  parse of each distinct content, so the cost is bounded by the touched files' recent history, not
-  by the size of the tree.
+  blobs only: one blob read per commit and per parent the walk visits (at most 100 revisions per
+  file, memoized) plus the tree-sitter parse of each distinct content, so the cost is bounded by
+  the touched files' recent history, not by the size of the tree.
 - The file answer is unchanged, and `code explain`'s `hotspot` call keeps it.
 - No persisted format changes and no schema bump.
 - A symbol whose name is reused (a method `new` in two containers) is told apart by occurrence

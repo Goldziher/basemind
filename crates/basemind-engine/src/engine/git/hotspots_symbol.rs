@@ -25,7 +25,7 @@ use crate::engine::types::git::{
     HotspotThresholds, HotspotsResponse, SymbolHotspotRow, SymbolPercentiles, SymbolThresholds,
 };
 use crate::engine::workspace::Workspace;
-use crate::extract::{FileMapL1, SymbolKind};
+use crate::extract::{FileMapL1, Symbol, SymbolKind};
 use crate::lang::{self, LangId};
 use crate::path::RelPath;
 
@@ -216,29 +216,21 @@ fn symbols_of_file(
     let Some(lang) = lang::intern(&candidate.language) else {
         return (Vec::new(), false);
     };
-    // The state just before the oldest commit inspected, so a symbol that already existed then is
-    // not counted as introduced by the window's first commit (the seed `git log --symbol` reads).
-    let seed = candidate
-        .history
-        .last()
-        .and_then(|(sha, _)| repo.first_parent(sha).ok().flatten())
-        .and_then(|sha| outline_at(cache, repo, &candidate.path, lang, &sha));
-    let churn = symbol_churn(lang, seed, &candidate.history, |sha| {
-        outline_at(cache, repo, &candidate.path, lang, sha)
-    });
+    // Each commit is compared with its own first parent, read even when the walk skipped it.
+    let churn = symbol_churn(
+        lang,
+        &candidate.history,
+        |sha| repo.first_parent(sha).ok().flatten(),
+        |sha| outline_at(cache, repo, &candidate.path, lang, sha),
+    );
 
-    let mut seen: AHashMap<(String, SymbolKind), usize> = AHashMap::new();
+    let mut seen: AHashMap<(String, SymbolKind, bool), usize> = AHashMap::new();
     let mut seeds = Vec::new();
     for symbol in candidate.l1.symbols.iter() {
         let Some(metrics) = symbol.scope.metrics else {
             continue;
         };
-        let occurrence = {
-            let slot = seen.entry((symbol.name.clone(), symbol.kind)).or_default();
-            let occurrence = *slot;
-            *slot += 1;
-            occurrence
-        };
+        let occurrence = occurrence_of(&candidate.l1.symbols, symbol, &mut seen);
         let key = (symbol.name.clone(), symbol.kind, occurrence);
         let commits = churn.commits.get(&key).copied().unwrap_or(0);
         let authors = churn.authors.get(&key).map_or(0, |authors| authors.len() as u32);
@@ -277,46 +269,68 @@ fn outline_at(
     outline_entry_for_blob(cache, oid, lang, bytes)
 }
 
-/// How many of `history` (newest first) changed each symbol's body, and who wrote them. A commit
-/// whose file cannot be read counts as the symbol being absent, so the next one that has it counts
-/// as introduced.
+/// How many of `history` (newest first) changed each symbol's body, and who wrote them. Each
+/// commit is compared with its own first parent, read even when the walk skipped that parent, so a
+/// commit outside the window does not hand its change to the next one kept. A commit whose file
+/// cannot be read counts as absent, and the next one that has it counts as introduced.
 fn symbol_churn(
     lang: LangId,
-    seed: Option<Arc<OutlineEntry>>,
     history: &[(String, String)],
-    mut outline_at: impl FnMut(&str) -> Option<Arc<OutlineEntry>>,
+    parent_of: impl Fn(&str) -> Option<String>,
+    outline_at: impl Fn(&str) -> Option<Arc<OutlineEntry>>,
 ) -> Churn {
-    let mut previous = seed.map_or_else(AHashMap::new, |entry| fingerprints(&entry, lang));
+    let mut outlines: AHashMap<String, Option<Arc<OutlineEntry>>> = AHashMap::new();
+    let mut outline_of = |sha: &str| {
+        outlines
+            .entry(sha.to_string())
+            .or_insert_with(|| outline_at(sha))
+            .clone()
+    };
+    let parents: AHashMap<String, Option<String>> =
+        history.iter().map(|(sha, _)| (sha.clone(), parent_of(sha))).collect();
     let mut churn = Churn::default();
     for (sha, author) in history.iter().rev() {
-        let Some(entry) = outline_at(sha) else {
-            previous.clear();
+        let Some(entry) = outline_of(sha) else {
             continue;
         };
         let current = fingerprints(&entry, lang);
+        let previous = parents
+            .get(sha)
+            .and_then(|parent| parent.as_deref())
+            .and_then(&mut outline_of)
+            .map_or_else(AHashMap::new, |entry| fingerprints(&entry, lang));
         for (key, print) in &current {
             if previous.get(key) != Some(print) {
                 *churn.commits.entry(key.clone()).or_default() += 1;
                 churn.authors.entry(key.clone()).or_default().insert(author.clone());
             }
         }
-        previous = current;
     }
     churn
+}
+
+/// The occurrence of `symbol` among the same-named, same-kind definitions of `symbols`, counted
+/// separately for nested and item-level ones and flagged like `Picked::occurrence`, so a nested
+/// function is followed as the nested definition it is rather than borrowing an item-level one.
+fn occurrence_of(symbols: &[Symbol], symbol: &Symbol, seen: &mut AHashMap<(String, SymbolKind, bool), usize>) -> usize {
+    let nested = crate::engine::pick::is_nested(symbols, symbol);
+    let slot = seen.entry((symbol.name.clone(), symbol.kind, nested)).or_default();
+    let occurrence = *slot;
+    *slot += 1;
+    if nested {
+        occurrence | crate::engine::pick::NESTED_OCCURRENCE
+    } else {
+        occurrence
+    }
 }
 
 /// The fingerprint of every function-like symbol of one revision, keyed as [`symbol_churn`] keys
 /// them.
 fn fingerprints(entry: &OutlineEntry, lang: LangId) -> AHashMap<SymbolKey, Vec<u8>> {
-    let mut seen: AHashMap<(String, SymbolKind), usize> = AHashMap::new();
+    let mut seen: AHashMap<(String, SymbolKind, bool), usize> = AHashMap::new();
     let mut prints = AHashMap::new();
     for symbol in entry.map.symbols.iter().filter(|s| s.scope.metrics.is_some()) {
-        let occurrence = {
-            let slot = seen.entry((symbol.name.clone(), symbol.kind)).or_default();
-            let occurrence = *slot;
-            *slot += 1;
-            occurrence
-        };
+        let occurrence = occurrence_of(&entry.map.symbols, symbol, &mut seen);
         if let Some(print) = symbol_fingerprint(
             entry,
             &symbol.name,
@@ -332,15 +346,11 @@ fn fingerprints(entry: &OutlineEntry, lang: LangId) -> AHashMap<SymbolKey, Vec<u
     prints
 }
 
-/// The share of the other values below `value` in `sorted`, a whole percentage: the largest value is
-/// 100 unless it is tied, and a value every value shares is 0.
+/// The share of the other symbols with a lower value, a whole percentage: a tied maximum reads
+/// below 100 and a value every symbol shares is 0.
 fn percentile_rank(sorted: &[u32], value: u32) -> u32 {
     let lower = sorted.partition_point(|candidate| *candidate < value);
-    let equal = sorted[lower..]
-        .iter()
-        .take_while(|candidate| **candidate == value)
-        .count();
-    let others = sorted.len().saturating_sub(equal);
+    let others = sorted.len().saturating_sub(1);
     if others == 0 {
         return 0;
     }

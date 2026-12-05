@@ -109,10 +109,11 @@ With `--granularity symbol` it ranks the function-like symbols of those files in
 the window that changed the symbol's body (its introduction counts) and their authors, lines,
 parameters, the deepest nesting and the cyclomatic count, keeping the symbols with two or more factors
 in the top 10% of the symbols considered. A symbol's churn compares the normalized body fingerprint
-`git log --symbol` uses, over at most the 50 newest commits of the window that touch its file; when a
-file changed more often, `truncated_reason` is `symbol_history_cap` and a note names how many files
-were cut. Each symbol row carries the raw factors and their `percentiles`: the share of the other
-symbols with a lower value, so the largest is 100 unless tied and a value every symbol shares is 0.
+`git log --symbol` uses, over at most the 50 newest commits of the window that touch its file, each
+commit against its own first parent; when a file changed more often, `truncated_reason` is
+`symbol_history_cap` and a note names how many files were cut. Each symbol row carries the raw
+factors and their `percentiles`: the share of the other symbols with a lower value, so a tied
+maximum reads below 100 and a value every symbol shares is 0.
 Renames are not followed, so a file moved inside the window counts its earlier commits under the path
 it had then. There is no composite score in either mode.
 `basemind git cochange <path>` lists the files that changed in the same commits as one file, over
