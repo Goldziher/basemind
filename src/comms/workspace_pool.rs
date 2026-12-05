@@ -268,7 +268,12 @@ impl WorkspacePool {
     }
 
     /// Construct an empty pool bounded by `config`.
+    ///
+    /// The config also sizes the daemon's scan slots and read-stack build slots, which are process
+    /// wide: the first pool built decides them.
     pub(crate) fn with_config(config: PoolConfig) -> Self {
+        crate::comms::scan_slots::configure(&config);
+        crate::mcp::background_pool::configure_build_slots(config.build_slots);
         let blob_gc = std::sync::Arc::<crate::blob_gc_gate::BlobGcGate>::default();
         Self {
             map: Mutex::new(AHashMap::new()),

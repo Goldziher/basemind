@@ -6,12 +6,26 @@
 //! needed. Here they queue for a few threads of their own, so interactive reads come first.
 
 use std::sync::mpsc;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
-/// How many read-stack builds may run at once ([`crate::pool_config::default_build_slots`]). The
-/// daemon's read-stack build gate holds this many permits.
+/// The build-slot count the host configured, set at most once before the first build.
+static CONFIGURED_BUILD_SLOTS: OnceLock<usize> = OnceLock::new();
+
+/// Fix how many read-stack builds may run at once, for the pool's threads and the build gate. The
+/// first call wins and later ones are ignored, so a host that never calls it keeps
+/// [`crate::pool_config::default_build_slots`]. Returns the count in force.
+pub(crate) fn configure_build_slots(slots: usize) -> usize {
+    *CONFIGURED_BUILD_SLOTS.get_or_init(|| slots.max(1))
+}
+
+/// How many read-stack builds may run at once: the configured count, else
+/// [`crate::pool_config::default_build_slots`]. The daemon's read-stack build gate holds this many
+/// permits.
 pub(crate) fn build_slots() -> usize {
-    crate::pool_config::default_build_slots()
+    CONFIGURED_BUILD_SLOTS
+        .get()
+        .copied()
+        .unwrap_or_else(crate::pool_config::default_build_slots)
 }
 
 /// Threads for background builds: one per build slot, and one more so a term warm runs while every

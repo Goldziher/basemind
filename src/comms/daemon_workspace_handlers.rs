@@ -4,7 +4,7 @@
 
 use super::*;
 
-use crate::comms::scan_slots::{RESCAN_SLOTS, on_blocking_slot};
+use crate::comms::scan_slots::{on_blocking_slot, rescan_slots};
 
 impl Broker {
     /// Scan/rescan a workspace on the sole-writer pool. The scan is CPU-bound, so it runs on a
@@ -41,7 +41,7 @@ impl Broker {
         let pool = Arc::clone(&self.workspaces);
         let cancel = self.scan_cancel.clone();
         let started = Instant::now();
-        match on_blocking_slot(&RESCAN_SLOTS, move || {
+        match on_blocking_slot(rescan_slots(), move || {
             pool.rescan_as(&root, paths, full, embed, verify, &cancel)
         })
         .await

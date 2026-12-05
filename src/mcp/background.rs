@@ -41,7 +41,7 @@ fn spawn_logged(panicked: &'static str, work: impl FnOnce() + Send + 'static) {
 fn spawn_scan_logged(hosted: bool, panicked: &'static str, work: impl FnOnce() + Send + 'static) {
     #[cfg(all(feature = "comms", any(unix, windows)))]
     if hosted {
-        let slotted = crate::comms::scan_slots::on_blocking_slot(&crate::comms::scan_slots::RESCAN_SLOTS, work);
+        let slotted = crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), work);
         tokio::spawn(
             async move {
                 if let Err(error) = slotted.await
@@ -645,7 +645,7 @@ fn queue_hosted_pass(
     let (ws, pool, stopping) = (Arc::downgrade(&writer.ws), writer.pool.clone(), Arc::clone(stopping));
     let queued = ws.clone();
     tokio::spawn(crate::comms::scan_slots::drain(
-        &crate::comms::scan_slots::RESCAN_SLOTS,
+        crate::comms::scan_slots::rescan_slots(),
         move || queued.upgrade()?.scan_queue.take(),
         move |pass| {
             let Some(ws) = ws.upgrade() else {

@@ -320,8 +320,6 @@ impl WorkspacePool {
     /// The flag is read again once the slot is held, so a rebuild queued behind an earlier one that
     /// cleared it does not walk the tree twice.
     fn spawn_pending_rebuild(self: &std::sync::Arc<Self>, entry: &std::sync::Arc<WorkspaceEntry>) {
-        use crate::comms::scan_slots::RESCAN_SLOTS;
-
         if !entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
@@ -336,6 +334,6 @@ impl WorkspacePool {
                 tracing::warn!(root = %entry.root.display(), %error, "index rebuild scan failed");
             }
         };
-        tokio::spawn(crate::comms::scan_slots::on_blocking_slot(&RESCAN_SLOTS, rebuild).instrument(span));
+        tokio::spawn(crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), rebuild).instrument(span));
     }
 }
