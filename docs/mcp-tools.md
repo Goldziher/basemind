@@ -1,7 +1,7 @@
 # MCP verb tools
 
-What each verb tool takes and answers. `src/mcp/types_tools.rs` is the authoritative list of tools
-(`VERB_TOOLS`) and of every argument, and `tests/mcp_smoke.rs` the live contract of each answer;
+What each verb tool takes and answers. `src/mcp/params.rs` is the authoritative list of tools
+(`VERB_TOOLS`) and `src/mcp/types_tools.rs` of every argument, and `tests/mcp_smoke.rs` the live contract of each answer;
 where this table and the code disagree, the code wins. The rules every tool follows (exact
 arguments, paging, cuts, cursors, text encodings) are in the `mcp-surface` context of
 `.ai-rulez/context/mcp-surface.md`.
@@ -37,7 +37,7 @@ are bytes divided by four. `git_log`, `git_blame`, `code_symbols`, `code_refs`, 
 | Answer | Text block | Bytes | Tokens |
 | --- | --- | --- | --- |
 | `git_log {}`, 20 commits, a large monorepo, before: every commit with its files, compact JSON | JSON | ~22,000 | ~5,500 |
-| `git_log {}`, 20 commits, fixed fixture (`LOG_FIXTURE` in `src/wire_tests.rs`), `{sha, author, date, subject}` rows | JSON | 2,047 | ~512 |
+| `git_log {}`, 20 commits, fixed fixture (`LOG_FIXTURE` in `crates/basemind-engine/src/wire_tests.rs`), `{sha, author, date, subject}` rows | JSON | 2,047 | ~512 |
 | the same rows | TOON `commits[20]{sha,author,date,subject}:` | 1,271 | ~318 |
 
 `a_twenty_commit_git_log_answer_stays_small` fails when that fixture's TOON answer passes 1,500 bytes,

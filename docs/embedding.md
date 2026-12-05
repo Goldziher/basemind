@@ -70,3 +70,114 @@ binaries ship for; it imports from `basemind_engine::api` only.
   `NoReranker` skips the stage. `Reranker::rerank` receives a `RerankControl` and returns
   `RetrievalError::Cancelled` once the caller has cancelled.
 - `memory_probe(Arc<dyn MemoryProbe>)` supplies the footprint gate's memory numbers.
+
+## Requests and responses
+
+A `Request` is an operation's name and its parameters, so a host that speaks JSON (an RPC layer, a
+queue worker) needs no per-operation code: `{"op": "code_outline", "params": {"path": "src/lib.rs"}}`
+deserializes into one, `Workspace::call(request, &control)` runs it, and the `Response` serializes
+back. A Rust host calls the matching `Workspace` method with the parameter type from `api::types`
+and gets the typed result. Both paths run the same operation body, so a cursor, a `max_tokens`
+budget and an error mean the same on each.
+
+`CallControl` carries the caller's cancellation and deadline; `CallControl::none()` runs to
+completion. A failure is an `EngineError`, and `EngineError::kind()` returns an `ErrorKind` (the
+`isError` codes of the MCP surface) with a retry flag, so a host classifies an error without
+matching its variants. Error text names no absolute host path: a data-home path is written
+`$BASEMIND_DATA_HOME/...` and a repository path repository-relative.
+
+## Blob storage
+
+The content-addressed blob cache (file maps, document records, resolution records, chunk sidecars)
+sits behind `BlobStore`: `get`, `put`, `contains`, `delete`, `touch` and `list` over a `BlobTier`
+and a content hash. `FsBlobStore` is the default, over the data home's blob directory.
+`WorkspaceSpec::blob_store(SharedBlobStore)` makes a workspace read its blobs through another
+implementation (an object store, a shared volume); `MemoryBlobStore`, behind the `test-support`
+feature, serves tests. Blob writes and garbage-collection sweeps still address the filesystem cache,
+so a read-through implementation must hold the blobs the index references.
+
+## Source trees
+
+A scan reads the work tree by default. `ScanSource::Custom(Arc<dyn SourceTree>)` takes the candidate
+files and their bytes from the host instead: `list` returns each file's path and size, and `read`
+returns a file's bytes or `None`. Nothing is read from the file system for those files, so a bare
+repository's commit (`GitTreeSource`), a tree built in memory (`MemTreeSource`) or an archive is
+indexed with no checkout. Content keys remain the blake3 of the bytes `read` returns.
+
+## Events
+
+`set_events(Arc<dyn EngineEvents>)` installs one process-wide sink and `clear_events()` removes it.
+The engine then reports scan phases (`ScanPhase`, `ScanProgress`), files indexed in a lesser form
+(`DegradedFile`), a workspace released while idle (`Evicted`), a call that waited for memory
+admission (`CallQueued`) and cache sweeps (`Gc`) as values. A workspace event names its
+`WorkspaceId`, so a host that scans several repositories tells them apart. No event carries a file
+path, a symbol name or query text, and nothing leaves the process. `on_event` runs on the thread
+that produced the event and may be called from several at once, so it must be quick and must not
+block. With no sink installed an event costs one relaxed atomic load.
+
+## Vectors and retrieval
+
+A scan reaches the embedding and vector stack through `Retrieval`. `retrieval_wiring::backend()`
+binds the build's stack (empty without the `documents` or `code-search` feature), and a host
+replaces a part with `Retrieval::embedder`, `Retrieval::vectors` or `Retrieval::documents`. `Embedder`
+embeds code chunks; `Reranker` (see above) reorders search hits.
+
+`VectorBackend` is the backend-neutral vector store contract: `capabilities`, `upsert`, `delete`,
+`present`, `nearest`, `lexical` and `maintain`, over a `VectorNamespace` (a host-chosen partition,
+a `ModelId` and a dimension), a `Collection` (code, documents, memory), content-keyed `RowKey`s and
+a typed `Filter`. No signature names a store, a path or SQL text. An in-memory implementation is the
+reference the others are compared with. The engine's own scan and search still go through the
+`Retrieval` traits.
+
+## Pools and gates
+
+A host that serves many repositories from one process bounds its resources itself. `PoolConfig`
+holds the numbers: workspaces kept hot (`hot_cap`), read stacks kept warm (`warm_read_stack_cap`),
+how long an idle read stack lives (`read_stack_idle_ttl`), concurrent scans (`scan_slots`) and
+concurrent read-stack builds (`build_slots`). Its defaults are the daemon's, every `with_*` setter
+raises zero to one, and the engine reads no environment variable for them.
+
+The primitives behind those limits are internals, available with the `unstable-internals` feature:
+`permit_gate::PermitGate` (a counting gate with blocking, timed and try acquire, and no async
+runtime), `lane_gate::Lane` (a bounded set of slots for expensive calls, with an overflow pool for
+abandoned work) and `backpressure::FootprintGate` (admission by memory footprint, fed by the
+`MemoryProbe` of the builder). The host owns the waiting: it retries `try_claim` when the release
+hook fires, so the engine never blocks a runtime thread.
+
+## Engine features
+
+`basemind-engine` has no default features. The `api` module is the same with any of them.
+
+| Feature | Adds |
+| --- | --- |
+| `tokenizer` | the real o200k token counter for savings estimates |
+| `intelligence` | the shared base of the retrieval stack (vector store and embedding runtime) |
+| `documents` | document search over PDF, Office, spreadsheets, email, HTML, XML, Markdown and notebooks |
+| `documents-ocr`, `documents-ocr-paddle`, `documents-heic` | OCR, PaddleOCR and HEIC photos |
+| `documents-ner` | named-entity filters for document search |
+| `code-search` | embeddings and reranking over code chunks |
+| `memory` | semantic search over memory notes |
+| `code-intel-js`, `code-intel-stack`, `code-intel-python`, `code-intel` | reference resolution for JavaScript and TypeScript, for stack-graph languages, for Python, and all three |
+| `comms` | the daemon-hosted code paths (shared outlines, scan queue); the daemon is in the `basemind` crate |
+| `unstable-internals` | the internal modules, in the documentation and the semver checks |
+| `test-support` | in-memory test doubles such as `MemoryBlobStore` |
+
+## Semver policy
+
+`basemind-engine` is released with `basemind` at the same version. The `semver-checks` CI job runs
+`cargo-semver-checks` against the last crates.io release of each published crate; it reports and
+does not yet block (a break not in `.github/semver/allowlist.txt` is printed and fails a step the job
+tolerates). The compatibility promise covers `basemind_engine::api` and what it re-exports. Types
+that may grow (`EngineEvent`, `BlobTier`, `ScanSource`, `PoolConfig`) are `#[non_exhaustive]`, so a
+new variant or field is not a break. Every other top-level module is an internal and may change in
+any release; the `basemind` crate reaches them through `unstable-internals`.
+
+## tower adapters
+
+`crates/basemind-engine-tower` adapts the engine's synchronous seams to `tower::Service`, so timeout,
+retry, rate limit, concurrency limit, load shedding and metrics come from `tower` layers the host
+chooses. `ServiceEmbedder` turns an embedding service into an `Embedder`, `ServiceReranker` turns a
+rerank service into a `Reranker`, and `EngineService` goes the other way: the engine's operations
+as a service, with `DeadlineLayer` to bound a call. A failed or timed-out model service is a
+retryable `RetrievalError`. The engine itself names no `tower` or async-runtime type; the adapters
+are a downstream crate and are not published (see the crate list in the README).

@@ -588,7 +588,7 @@ and NER but not PaddleOCR.
 
 ## Schema Versioning
 
-basemind keeps one version constant per persisted format in `src/version.rs` (`INDEX_FORMAT`, `BLOB_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format:
+basemind keeps one version constant per persisted format in `crates/basemind-engine/src/version.rs` (`INDEX_FORMAT`, `BLOB_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format:
 
 - **`INDEX_SCHEMA_VER`** — Fjall keyspace format (`<cache>/groups/<group>/index.fjall/`, one per repository group)
 - **`SCHEMA_VER`** — msgpack blob format (`<cache>/blobs/<hash>.{l1,l2,l3}.msgpack`, global + content-addressed)

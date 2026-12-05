@@ -6,8 +6,8 @@ snapshot for a major version of the basemind config format. The schemas are
 
 ## Source of truth
 
-The Rust structs in `src/config/v1.rs` (and the sub-configs under
-`src/config/documents.rs`) carry `schemars::JsonSchema` derives. The snapshot
+The Rust structs in `crates/basemind-engine/src/config/v1.rs` (and the sub-configs under
+`crates/basemind-engine/src/config/documents.rs`) carry `schemars::JsonSchema` derives. The snapshot
 in `basemind-config-v1.schema.json` is regenerated from
 `schemars::schema_for!(ConfigV1)` and asserted byte-equal by
 `tests/config_schema.rs`. Drift in either direction fails CI.
@@ -25,8 +25,6 @@ cargo test --test config_schema -- --ignored regenerate_schema
   shipped; v2 lands as `basemind-config-v2.schema.json`.
 - The TOML config carries a top-level `$schema` field. Validation picks the
   matching schema by that value.
-- Migration between versions lives in `src/config/migrate.rs`. v1 is the
-  current schema, so the chain is empty (`migrate_to_latest` is a passthrough).
-  When v2 lands, add a `migrate_v1_to_v2(value: Value) -> Result<Value, ConfigError>`
-  step and wire it into the chain — and expose a `basemind config migrate`
-  subcommand that runs the chain and rewrites the user's TOML in place.
+- No migration chain exists yet: v1 is the only schema. When v2 lands, add a
+  `v1 -> v2` migration step to the config loader and expose a
+  `basemind config migrate` subcommand that rewrites the user's TOML in place.

@@ -203,13 +203,15 @@ Every key: the [configuration reference](https://basemind.ai/reference/configura
 
 ## CLI
 
-`basemind code`, `git`, `memory`, `admin`, `cache`, `agent`, `comms` and `workspace` group the
-commands; `scan`, `rescan`, `watch`, `status`, `overview`, `serve`, `init`, `doctor` and `manual`
-sit at the top level. Add `--json` to a query for the response the MCP tool returns.
+`basemind code`, `git`, `docs`, `memory`, `admin`, `cache`, `index`, `models`, `agent`, `comms`,
+`daemon` and `workspace` group the commands; `scan`, `rescan`, `watch`, `status`, `overview`,
+`serve`, `init`, `hook`, `doctor`, `lang`, `sessions`, `upgrade`, `completions`, `statusline`, `man`
+and `manual` sit at the top level. Add `--json` to a query for the response the MCP tool returns.
 
 - `basemind <command> --help`: a command's flags.
 - `basemind manual`: the offline manual (code, resolution, git, documents, memory, agents, indexing,
-  paging, setup, exit codes, environment, deploy, troubleshooting). It needs no index.
+  paging, tool-call budgets, setup, data, exit codes, environment, deploy, tracing, profiling,
+  worktree seeding, observability, troubleshooting). It needs no index.
 - The [CLI reference](https://basemind.ai/reference/cli/).
 
 ## How it works
@@ -273,7 +275,8 @@ directory; a repository cannot turn it on
 ([ADR-0040](docs/adr/0040-cross-harness-agent-launch.md),
 [ADR-0044](docs/adr/0044-launched-agent-comms-and-user-mcp-isolation.md)).
 
-The full design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+The full design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). To embed the engine in your own
+program: [`docs/embedding.md`](docs/embedding.md).
 
 ## Performance
 
@@ -297,6 +300,38 @@ p50. The CLI reports process start (`startup_us`) apart from the query's own tim
 against gold generated from it ([`benchmarks/eval/`](benchmarks/eval/README.md)). Results, including
 the cases where `grep` is cheaper: [`benchmarks/README.md`](benchmarks/README.md#measured-results)
 and the [performance page](https://basemind.ai/reference/performance/).
+
+## Crates
+
+Seven crates are published to crates.io. `cargo publish` needs each crate's dependencies on the
+registry first, so they go out in this order:
+
+1. `basemind-lsp-positions`
+2. `basemind-tree-sitter-graph`
+3. `basemind-stack-graphs`
+4. `basemind-tree-sitter-stack-graphs`
+5. `basemind-engine`
+6. `basemind-agents`
+7. `basemind`
+
+The first four are maintained forks of the stack-graphs libraries, ported to the tree-sitter version
+basemind uses; they keep their own version numbers and the release checks that each in-tree source
+equals its crates.io version. `basemind-engine`, `basemind-agents` and `basemind` are lock-step: they
+share the release version (`scripts/release-bump.sh` rewrites all three, and
+`scripts/check_release_versions.py` refuses a release where they differ).
+
+- `basemind-engine` is the index and its operations without a command line, MCP server or daemon,
+  for programs that embed it: [`docs/embedding.md`](docs/embedding.md).
+- `basemind-agents` launches a coding agent in another harness with a brief, an identity and safety
+  limits ([ADR-0040](docs/adr/0040-cross-harness-agent-launch.md)).
+- `basemind` is the CLI, the MCP server and the daemon.
+
+Two more crates are never published. `crates/engine-embed` is a CI check that a program can embed
+`basemind-engine` alone, with the engine's default features and nothing from the `basemind` crate.
+`crates/basemind-engine-tower` adapts the engine's seams to `tower` services; it lives outside the
+engine so the engine's dependency tree stays free of `tower` and an async runtime
+([ADR-0039](docs/adr/0039-engine-unification-and-two-crates.md)). Each is a workspace of its own,
+so building it never unifies features into the main workspace.
 
 ## License
 

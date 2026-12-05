@@ -38,13 +38,13 @@ user did not grant.
   [Operator grants](#operator-grants).
 - **The root guard.** Refusing a workspace root that is neither a git repository nor holds a
   basemind config prevents an accidental whole-filesystem scan; it is not an authorization
-  boundary (`src/config/root_guard.rs`).
+  boundary (`crates/basemind-engine/src/config/root_guard.rs`).
 
 ## The boundaries
 
 - **Repository config asks, the operator grants.** A repository's `basemind.toml` can ask for a
   capability that reaches outside the repository, but only a `BASEMIND_ALLOW_*` variable in the
-  operator's environment grants it (`TrustPolicy`, `src/config/engine.rs`). Without the grant the
+  operator's environment grants it (`TrustPolicy`, `crates/basemind-engine/src/config/engine.rs`). Without the grant the
   setting is ignored with a warning.
 - **A daemon started implicitly drops the grants.** When a session or a CLI call starts the
   daemon, `BASEMIND_ALLOW_ANY_ROOT`, `BASEMIND_ALLOW_EXTRA_ROOTS`, `BASEMIND_ALLOW_DEPENDENCY_ROOTS`,
@@ -53,7 +53,7 @@ user did not grant.
   (`src/comms/singleton_spawn.rs`).
 - **Tool paths stay in the workspace.** A path from a tool call is refused when it is absolute,
   climbs out with `..`, or resolves through a symlink to a target outside the workspace
-  (`contained_file`, `src/path.rs`).
+  (`contained_file`, `crates/basemind-engine/src/path.rs`).
 - **The socket and the comms directory are owner-only.** On Unix the comms directory is mode `0700`
   and the socket `0600`, and the daemon rejects a peer whose uid differs from its own
   (`src/comms/singleton.rs`, `src/comms/frontend_uds.rs`). On Windows a client refuses a named

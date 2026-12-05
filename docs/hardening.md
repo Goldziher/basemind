@@ -131,7 +131,7 @@ little live data it reads. The owner waived that climb until #164 lands, within 
 daemon may grow by no more than the block caches it holds for the soaked workspace, 296 MiB
 (`--lsm-cache-mib`): the group index's 256 MiB (`INDEX_CACHE_CEILING_BYTES`), the memory store's
 8 MiB (`MEMORY_CACHE_BYTES`), the git history's 16 MiB and the comms store's 16 MiB (`CACHE_BYTES`
-in `src/git_history/mod.rs` and `src/comms/v2/store/open.rs`). R2 and R2f turn that capacity into a
+in `crates/basemind-engine/src/git_history/mod.rs` and `src/comms/v2/store/open.rs`). R2 and R2f turn that capacity into a
 slope bound over the window they judge: 296 MiB divided by the load minutes (16.5 MiB/min over the
 18 judged minutes of a 20-minute soak, 6.9 MiB/min over the 43 of a 45-minute one). A daemon climb
 at or under it passes as `waived`; one above it is more than the caches can hold and fails. R2 also

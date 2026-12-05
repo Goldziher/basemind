@@ -57,7 +57,7 @@ code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resol
 ## Source layout
 
 The code is two crates (ADR-0039). `crates/basemind-engine` holds the stores, the scan pipeline, the
-retrieval stack and `src/engine/` (the synchronous `Workspace` operations); it names neither rmcp nor
+retrieval stack and `crates/basemind-engine/src/engine/` (the synchronous `Workspace` operations); it names neither rmcp nor
 clap. The root `basemind` crate holds the CLI (`cli/`), the MCP adapter (`mcp/`), the daemon
 (`comms/`), the agent-launch host (`lead/`), `eval/`, `render.rs`, `sessions/`, `watcher.rs` and the
 binary, and re-exports the engine's modules at their old paths (`basemind::store`,
@@ -331,7 +331,7 @@ Key invariants:
   document/code embedding batches, BM25 corpus stats — is enrichment: each lane
   runs inside `scanner_lanes::run_optional_lane` (`catch_unwind`-wrapped), so a
   panic or hang in one lane degrades only that lane (e.g. "no resolved refs")
-  and never costs the code map itself. Source: `src/scanner_lanes.rs`.
+  and never costs the code map itself. Source: `crates/basemind-engine/src/scanner_lanes.rs`.
 - **Code-only code map** — `code_symbols`, `code_outline` and `code_refs` see code only; `code_grep`
   also searches the text documents below as text. Markdown, rst, asciidoc, vimdoc, csv, json, yaml,
   toml, ini, xml, properties, dotenv, diff, gitignore/gitattributes and fluent files are chunked and
@@ -350,7 +350,7 @@ Key invariants:
   binary and a PDF with no text layer is indexed empty with a warning; without `documents-ner` a
   `docs_search` with `entity` is an error and `[documents.ner] enabled = true` logs a warning. Archive
   extraction and the LLM-backed summarization and NER backends are not compiled into any build.
-  Source: `src/extract/doc_tiers.rs`.
+  Source: `crates/basemind-engine/src/extract/doc_tiers.rs`.
 - **Bounded scan** — per-file results are streamed to the index in chunks (`scanner_drive.rs`), never
   accumulated; the footprint gate pauses the drive between chunks and shrinks it when it cannot
   hold the ceiling (see [Resource governance](#resource-governance)).
@@ -365,7 +365,7 @@ Key invariants:
 
 basemind's default navigation (`code_refs`) is a name-based scan over
 the tree-sitter code map: fast and complete, but it can't tell a shadowed local from an import
-or a same-named symbol in another scope. The `intel` tier (`src/intel/`) adds a second,
+or a same-named symbol in another scope. The `intel` tier (`crates/basemind-engine/src/intel/`) adds a second,
 precision layer: per-ecosystem engines that run their own parser, resolve scope and imports
 properly, and produce resolved reference/definition edges the scanner's post-scan pass
 persists into the Fjall `refs_by_def` reverse index.
@@ -377,7 +377,7 @@ persists into the Fjall `refs_by_def` reverse index.
 | JavaScript / TypeScript | oxc (`oxc_semantic` + `oxc_resolver`) | `code-intel-js` | Full scope + import/export resolution, intra- and cross-file. Self-contained — no tree-sitter grammar needed. |
 | Python, Java | vendored `.tsg` stack-graphs (`crates/stack-graphs`) | `code-intel-stack` | `.tsg` name-binding rules executed against the tree-sitter parse tree, per file, for intra-file resolution; cross-file resolution runs through the shared `SpecifierResolver` join (functions/classes/imports for both languages). Java qualified member calls are a known gap (see below). |
 | Python imports | ty's module resolver (`ty_module_resolver`) | `code-intel-python` (opt-in, adds `code-intel-stack`) | Cross-file import resolution only: the stitch's Python resolver asks ty first, over the indexed `.py`/`.pyi` files, and falls back to the path arithmetic. |
-| Every other language | tree-sitter `locals` query (`src/extract/locals.rs`) | none (always on) | Intra-file lexical scope binding only — the grammar-native fallback, no import resolution. |
+| Every other language | tree-sitter `locals` query (`crates/basemind-engine/src/extract/locals.rs`) | none (always on) | Intra-file lexical scope binding only — the grammar-native fallback, no import resolution. |
 
 `[code_intel] precise_resolution` (default `true`) is the master switch: when `false`, the
 oxc/stack-graphs engines are skipped and every language falls back to `locals`.
@@ -479,7 +479,7 @@ is not evidence a hit isn't a real caller — resolution can't see through a mod
 (`from pkg import mod` then `mod.f()`) or an unresolvable path alias — so a caller wanting
 completeness should trust `total`, not `resolved_total`; a caller wanting precision filters on
 `resolved`. `code_refs` with `relation: "definition"`
-(`src/engine/refs/intel.rs`) is the direct read surface over this tier: it resolves a
+(`crates/basemind-engine/src/engine/refs/intel.rs`) is the direct read surface over this tier: it resolves a
 `path:line:column` position (1-based) to its definition, following one cross-file hop when the in-file
 binding is an import, and returns no `definition` (not an error) when the position holds no
 resolved binding.
@@ -489,8 +489,8 @@ resolved binding.
 Java cross-file member-call resolution (`Foo.greet()`, where `Foo` is imported) is not yet
 resolved to the imported class's method — only same-file, non-conflated intra resolution is
 covered today (see the `java_imported_class_not_conflated_with_local_method` test in
-`src/intel/stackgraph.rs`). Java static imports (`import static a.b.C.method;`) are also not
-distinguished from type imports and so never cross-file-resolve (`src/intel/resolver.rs`).
+`crates/basemind-engine/src/intel/stackgraph.rs`). Java static imports (`import static a.b.C.method;`) are also not
+distinguished from type imports and so never cross-file-resolve (`crates/basemind-engine/src/intel/resolver.rs`).
 Both are misses, never wrong answers — the name-based scan still finds these call sites.
 
 ## Inverted index
@@ -498,15 +498,15 @@ Both are misses, never wrong answers — the name-based scan still finds these c
 One Fjall LSM database per repository group (ADR-0028) at `<cache>/cache/groups/<group>/index.fjall/`
 (`<cache>` is `BASEMIND_DATA_HOME`, default `~/.local/share/basemind` on Linux; `<group>` is the
 blake3 of the canonical main worktree root, or the workspace key outside git). Every view of every
-worktree of the group shares it: a view's rows sit under its 4-byte view id (`src/index/scoped.rs`),
-and the group allocates the ids (`src/index/group.rs`). The group's `.lock` admits one process; that
+worktree of the group shares it: a view's rows sit under its 4-byte view id (`crates/basemind-engine/src/index/scoped.rs`),
+and the group allocates the ids (`crates/basemind-engine/src/index/group.rs`). The group's `.lock` admits one process; that
 process keeps one handle shared by every view it serves, and a process without it answers from blobs
 (see [Index reads](#index-reads-and-resident-lookup-structures)). Each view seals its own generation,
 and its file map names the group's incarnation and its view id; a map that does not match is emptied
-and only that view is rebuilt. Source: `src/index/{mod,keys,writer,group,scoped}.rs`,
-`src/store_group.rs`.
+and only that view is rebuilt. Source: `crates/basemind-engine/src/index/{mod,keys,writer,group,scoped}.rs`,
+`crates/basemind-engine/src/store_group.rs`.
 
-The group sweep (ADR-0041, `src/index/group_sweep.rs`, `src/store_group_sweep.rs`) runs at the end of
+The group sweep (ADR-0041, `crates/basemind-engine/src/index/group_sweep.rs`, `crates/basemind-engine/src/store_group_sweep.rs`) runs at the end of
 a full pass: it retires views whose view directory is gone, then, when the group owes it, deletes the
 symbol and call rows of every content no view's file map names and no writer has pending.
 
@@ -539,7 +539,7 @@ database at `<cache>/cache/repos/<group>/memory.fjall/` (see [Split memory](#spl
 A store written before the audit and mining features were removed also holds `memory_archive` and
 `proposals`. They are never opened and never deleted.
 
-Key shapes (length-prefixed, see `src/index/keys.rs` and `src/index/keys_content.rs`; `ckey` is the
+Key shapes (length-prefixed, see `crates/basemind-engine/src/index/keys.rs` and `crates/basemind-engine/src/index/keys_content.rs`; `ckey` is the
 16-byte content key of content hash, language and extract epoch):
 
 ```text
@@ -559,7 +559,7 @@ Length-prefixed components guarantee prefix-scan isolation: a `Foo` prefix never
 spills into `Foobar`. Every key above is stored under the view's 4-byte id, except `grep_bloom` and
 the four symbol and call keyspaces, which the group shares by content. A view reads the content-keyed
 rows only through its live keys: the content key each entry of its file map records, with the paths
-holding it (`src/index/live_keys.rs`). A name scan expands each row into its sites (a
+holding it (`crates/basemind-engine/src/index/live_keys.rs`). A name scan expands each row into its sites (a
 `calls_by_callee` row packs every call of its callee in the content, ADR-0043) and each site to one
 hit per live holder, the HIT key being the site key (`… ‖ ckey ‖ start_byte`) followed by that path;
 a site of a content the view does not hold yields no hit. Schema version is stamped in the `meta` keyspace; mismatch on
@@ -573,7 +573,7 @@ unless `match: "substring"`). The keys are length-prefixed, so a prefix scan can
 naive shape walks every key. Two resident structures keep the common queries in the millisecond range
 without changing a single result:
 
-- **Name dictionary** (`src/index/name_dict.rs`). The distinct callee and trait names (orders of
+- **Name dictionary** (`crates/basemind-engine/src/index/name_dict.rs`). The distinct callee and trait names (orders of
   magnitude fewer than the keys; a few MB at monorepo scale) live in one contiguous allocation. A
   query is a `memmem` sweep over it, and only the matching names' key ranges are scanned; keys, order,
   totals, the scan cap (`truncated_reason: "scan_cap"`) and cursors are those of the full walk. The
@@ -581,7 +581,7 @@ without changing a single result:
   costs one empty range scan.
   The first query after the index opens still walks the partition while a background pass builds it,
   and a needle matching over 5 % of the distinct names goes back to the walk.
-- **Term index** (`src/engine/term_index.rs`). `code_symbols` and the `code_refs` importer lookup search
+- **Term index** (`crates/basemind-engine/src/engine/term_index.rs`). `code_symbols` and the `code_refs` importer lookup search
   only names and import
   strings, held per file with no spans or signatures; a hit fetches its span and signature from the
   outline cache by `(path, symbol index)`, so only the returned page is decoded. It is built in the
@@ -611,15 +611,15 @@ the sizing and measurements.
 
 ## Schema versioning
 
-Each persisted format has its own constant in `src/version.rs` (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format and not by a release, plus a finer-grained extractor epoch:
+Each persisted format has its own constant in `crates/basemind-engine/src/version.rs` (`BLOB_FORMAT`, `INDEX_FORMAT`, `GIT_CACHE_FORMAT`, `GIT_HISTORY_FORMAT`), bumped in the change that alters the format and not by a release, plus a finer-grained extractor epoch:
 
-- `INDEX_SCHEMA_VER` in `src/index/mod.rs` — Fjall partition / key encoding (`INDEX_FORMAT`),
+- `INDEX_SCHEMA_VER` in `crates/basemind-engine/src/index/mod.rs` — Fjall partition / key encoding (`INDEX_FORMAT`),
   bumped when the keyspace layout changes. A wholly new
   keyspace whose absence reads as "nothing known" (such as `grep_bloom`) needs no bump. The probe
   keyspaces are the variant that is not harmless empty, so they carry a `meta` stamp
   (`import_probe_ver`) instead: absent means "run the wholesale resolve pass once", with no wipe.
-- `SCHEMA_VER` in `src/extract/mod.rs` — msgpack blob format (`BLOB_FORMAT`)
-- `EXTRACT_EPOCH` in `src/extract/mod.rs` — extraction *output* revision; see below.
+- `SCHEMA_VER` in `crates/basemind-engine/src/extract/mod.rs` — msgpack blob format (`BLOB_FORMAT`)
+- `EXTRACT_EPOCH` in `crates/basemind-engine/src/extract/mod.rs` — extraction *output* revision; see below.
 
 Bump cadence:
 
@@ -642,11 +642,11 @@ Extraction results live in a content-addressed blob store shared by every worksp
 (`<cache>/cache/blobs/v<schema>/`, one namespace per blob schema, so two installed versions never read
 or overwrite each other's blobs; the sweep also removes un-namespaced blobs and older namespaces,
 and leaves a newer namespace alone). Inside a namespace a blob sits in a bucket named for the first two hex
-digits of its hash (`v<schema>/ab/<hash>.fm.msgpack`, `src/store_blob_layout.rs`), from the namespace
+digits of its hash (`v<schema>/ab/<hash>.fm.msgpack`, `crates/basemind-engine/src/store_blob_layout.rs`), from the namespace
 after `v34`: `v34` stays flat, because 0.34.0 shares it and looks for flat names only. A blob found
 in the other layout of its namespace is moved into place when first read, a live blob whose twin is
 in place is reaped as a duplicate, and the sweep walks both layouts. A workspace's `files` (code lane) and `doc_files` (document lane) entries
-reference blobs by hash. The sweep (`src/store_gc.rs`, `src/store_gc_live.rs`) is tier-aware: a `.doc`
+reference blobs by hash. The sweep (`crates/basemind-engine/src/store_gc.rs`, `crates/basemind-engine/src/store_gc_live.rs`) is tier-aware: a `.doc`
 blob is live only if some workspace's `doc_files` references the hash, and `.fm` / `.chunk` / `.rref`
 blobs only if a `files` entry does. That matters when a path changes tier (a markdown file that used
 to be code-mapped keeps its content hash, so its dead code-lane blobs would otherwise be pinned by the
@@ -656,23 +656,23 @@ runs after any scan that migrated, refreshed or reset something (the daemon does
 hourly in the daemon, and on `basemind cache gc`, which like the daemon's sweep first reaps the workspaces of
 deleted worktrees and the groups no workspace names. There is no MCP tool for it: a session cannot sweep
 without racing its own rescans. The size-budget enforcer and the last
-sweep's health (`gc-state.json`, shown as `last_gc` by `cache stats`) are in `src/store_gc_budget.rs`.
+sweep's health (`gc-state.json`, shown as `last_gc` by `cache stats`) are in `crates/basemind-engine/src/store_gc_budget.rs`.
 Unless `BASEMIND_CACHE_BUDGET_MB` or `[cache] budget_mb` in the user settings file
-(`src/config/user_settings.rs`) sets it, each sweep resolves the budget from the disk: half of the
+(`crates/basemind-engine/src/config/user_settings.rs`) sets it, each sweep resolves the budget from the disk: half of the
 cache's footprint (workspaces with their git caches, groups and blobs) plus the free space on its
 volume, at most 20 GiB, so the cache stops growing where it is as large as the free space it leaves.
 Budget eviction never touches a locked, most-recently-used or recently built workspace (even over
-budget, which is reported instead); the rules live in `src/store_gc_protect.rs`. The collector heals
+budget, which is reported instead); the rules live in `crates/basemind-engine/src/store_gc_protect.rs`. The collector heals
 nothing: a view of an older schema or blob layout, or one whose file map does not decode, has no vote
 in the sweep and is passed over without the workspace lock, never removed, and its next writer open
 rebuilds it. An older install may still use such a view, but the view can outlive its blobs. The sweep
-of superseded namespaces (`src/store_gc_namespaces.rs`) leaves an older version's namespace while a
+of superseded namespaces (`crates/basemind-engine/src/store_gc_namespaces.rs`) leaves an older version's namespace while a
 live process of that version is registered under the data home (`daemons/`, `hosting/<pid>`; a
 record names the blob schema its process reads, one a release up to 0.33 wrote only its version) and
 until nothing was written into it for `BASEMIND_PRUNE_AFTER_DAYS` days (14 by default, the launcher's
 retention of an unused version); once it is reaped, that install re-extracts on its next scan.
 The daemon's cache sweep also deletes the per-view `index.fjall` of releases up to 0.33 in every
-workspace whose repository's group index exists (`src/store_gc_legacy_views.rs`, ADR-0054), under
+workspace whose repository's group index exists (`crates/basemind-engine/src/store_gc_legacy_views.rs`, ADR-0054), under
 the workspace lock and after moving any notes it holds, and none while a 0.33 daemon is registered.
 With the cache over budget, budget enforcement deletes every per-view index left, adopted or not, by
 the same rules before it evicts any workspace; `cache stats` counts the ones left on the machine
@@ -821,17 +821,17 @@ Contract of the 15 verb tools (`src/mcp/tool_contract.rs`, `src/mcp/strict.rs`):
 - **Lists.** Every list takes `limit` and `cursor` and returns `next_cursor`. A default `max_tokens`
   budget of 6000 applies; a trimmed list sets `budgeted`. Index scans use `scan_cap = limit * 8` to
   bound work on common names. The ranked tools (`code_search`, `docs_search`) page by offset over a
-  larger top-k (`src/engine/ranked.rs`).
+  larger top-k (`crates/basemind-engine/src/engine/ranked.rs`).
 - **Errors.** A failure is a tool result with `isError: true` whose `structuredContent` is
-  `{"error": <code>, "retryable": <bool>}` (`src/mcp/error_kind.rs`; the codes are listed in
+  `{"error": <code>, "retryable": <bool>}` (`crates/basemind-engine/src/engine/error_kind.rs`; the codes are listed in
   `docs/UPGRADING.md`) and whose text names the fix: a path that is not indexed says whether it is
   a document (use `docs_search`) or needs `index_rescan`; an empty index says to run `index_rescan`
   or `basemind scan`; a store or index that cannot be read says to run `basemind doctor`
-  (`EngineError::settled`, `src/engine/error.rs`); a compiled-out feature names the Cargo feature.
+  (`EngineError::settled`, `crates/basemind-engine/src/engine/error.rs`); a compiled-out feature names the Cargo feature.
   `EngineError::kind()` returns the same code and retry flag for an error without matching its
   variant, and a retrieval failure (`RetrievalError`) says whether `retryable()`.
   An empty index is never a plain empty result: responses carry a `notice` with
-  `state: "empty_index"`. The text names no absolute host path (`src/mcp/error_text.rs`): a
+  `state: "empty_index"`. The text names no absolute host path (`crates/basemind-engine/src/engine/redaction.rs`): a
   data-home path is written `$BASEMIND_DATA_HOME/…` and a repository path repository-relative, and
   the full text is logged. A panicking tool body answers with a fixed message and a log reference.
 - **Inline results.** Every call is answered inline. For a client that declared the Tasks extension,
@@ -842,7 +842,7 @@ Contract of the 15 verb tools (`src/mcp/tool_contract.rs`, `src/mcp/strict.rs`):
   host that defers MCP tools loads the schemas at session start and no tool-search round trip is
   needed. The agent tools are not marked and stay deferred
   ([ADR-0021](adr/0021-agent-comms-v2.md)); the session-start hook and the server instructions name them.
-- **Cursors.** A `next_cursor` is bound to the query that issued it (`src/mcp/cursor_bind.rs`): the
+- **Cursors.** A `next_cursor` is bound to the query that issued it (`crates/basemind-engine/src/engine/paging.rs`): the
   tool name and the arguments that select the list, hashed. Passed to another query, or used after
   the index or HEAD moved, it is an `isError` result saying to call again without `cursor`.
 - **Paths.** A caller-supplied path is read from the working tree only after it is found in the
@@ -859,7 +859,7 @@ Contract of the 15 verb tools (`src/mcp/tool_contract.rs`, `src/mcp/strict.rs`):
 - **CLI parity.** Every MCP tool has a CLI command, checked by `tests/cli_parity/`
   ([ADR-0014](adr/0014-cli-mcp-parity-guard.md), amended by ADR-0018); the CLI also has shorthands and
   administrative commands with no tool.
-- **Layout.** Tool bodies are engine operations in `src/engine/ops/` and `src/engine/git/` (see
+- **Layout.** Tool bodies are engine operations in `crates/basemind-engine/src/engine/ops/` and `crates/basemind-engine/src/engine/git/` (see
   [Source layout](#source-layout), ADR-0039); `tools.rs` and the `tools_<area>.rs` siblings contain
   `#[tool]` shims only.
 
@@ -879,7 +879,7 @@ and one sweeper holds the directory to its budget. `log/` and `blame/` stay per 
 HEAD-keyed entries (`log`) roll off naturally when HEAD moves.
 
 Each disk subdirectory is held to `BASEMIND_GIT_CACHE_LOG_MAX_BYTES` (256 MiB) by an mtime-LRU sweep on
-a background thread (`src/git_cache_disk.rs`): one when the cache opens, and one whenever the bytes
+a background thread (`crates/basemind-engine/src/git_cache_disk.rs`): one when the cache opens, and one whenever the bytes
 written since the last sweep take a subdirectory past its budget. A sweep evicts the oldest payloads
 down to nine tenths of the budget.
 
@@ -891,7 +891,7 @@ A separate, per-workspace Fjall store at `git-history.fjall/` in the workspace c
 `git-cache/` blame/log tier above. It turns `git_log` (recent commits, commits touching a path, the
 commit walk behind `path` + `symbol`, and full-text `query` / `author` search) and the CLI's
 `git churn` and `git by-path` from live history walks into posting-list lookups. Source:
-`src/git_history/{mod,builder,reader,fts,keys,encoding,proto,remote}.rs`.
+`crates/basemind-engine/src/git_history/{mod,builder,reader,fts,keys,encoding,proto,remote}.rs`.
 
 - It is repo-global (identical across the working/staged/rev views) and carries its own
   `GIT_HISTORY_SCHEMA`, independent of the code-map `INDEX_SCHEMA_VER` — a code-map schema bump
@@ -931,7 +931,7 @@ commit walk behind `path` + `symbol`, and full-text `query` / `author` search) a
 
 ## Resource governance
 
-The `[resources]` config table (`src/config/resources.rs`) is the single place an operator bounds
+The `[resources]` config table (`crates/basemind-engine/src/config/resources.rs`) is the single place an operator bounds
 basemind's footprint on a constrained machine:
 
 | Field | Default | Purpose |
@@ -940,13 +940,13 @@ basemind's footprint on a constrained machine:
 | `embed_threads` | `0` (auto: `max(2, logical_cpus / 4)`) | Cap on the ONNX embedding pool. |
 | `embed_batch_size` | `32` | Chunks submitted to ONNX per call. A file with more chunks than this is embedded window by window, so peak embedding memory follows this value, not the file's chunk count; smaller windows lower the peak and cost more calls. |
 | `embed_batch_tokens` | `4096` | Padded token positions per embedding call (chunks times the longest chunk, estimated at 3 characters per token and capped at the model's 512). Bounds a call's activation memory independently of `embed_batch_size`: 32 chunks of about 500 tokens is 16k positions, the default admits 8. Each concurrent call on the embedding pool (`embed_threads` wide) holds its own, so peak embedding memory is about `embed_threads x embed_batch_tokens`. A lone chunk over the cap is embedded alone. Code-search embedder only. |
-| `max_concurrent_documents` | `0` (unbounded) | Cap on concurrent document extraction, enforced by a counting semaphore (`src/backpressure.rs`). Document extraction then passes `FootprintGate::admit_exclusive`: over `max_footprint_mb` only one document runs at a time, and a document whose header-derived estimate (`src/extract/doc_cost.rs`) exceeds the whole ceiling is skipped as too large. Distinct from `max_footprint_mb`, which reacts to memory already allocated: an extraction's spike lands faster than the 50 ms sampler sees it, so this bounds how many spikes may overlap before the first one starts. |
+| `max_concurrent_documents` | `0` (unbounded) | Cap on concurrent document extraction, enforced by a counting semaphore (`crates/basemind-engine/src/backpressure.rs`). Document extraction then passes `FootprintGate::admit_exclusive`: over `max_footprint_mb` only one document runs at a time, and a document whose header-derived estimate (`crates/basemind-engine/src/extract/doc_cost.rs`) exceeds the whole ceiling is skipped as too large. Distinct from `max_footprint_mb`, which reacts to memory already allocated: an extraction's spike lands faster than the 50 ms sampler sees it, so this bounds how many spikes may overlap before the first one starts. |
 | `document_models` | `full` | Model families document extraction runs: `full` (every configured post-processor the build has; OCR needs `documents-ocr`, NER needs `documents-ner`) \| `code_only` (embeddings only, no keywords/NER/summarization/OCR) \| `none` (metadata + keyword search only). |
 | `onnx_provider` | `cpu` | ONNX execution provider for embeddings, reranker and NER: `cpu` \| `auto` \| `coreml` \| `cuda` \| `tensorrt`. `auto` on macOS means CoreML, which compiles per input shape and measured 7.6 GB for one tiny document vs 0.8 GB on CPU. |
 | `max_footprint_mb` | `0` (auto) | Ceiling on process memory footprint. A positive integer is an explicit mebibyte ceiling; `0` or `"auto"` derives one from the environment (75% of an enforced cgroup limit, else 25% of machine RAM, floored at 2048 MiB); `"off"` disables the gate. |
-| `max_map_cache_mb` | `256` | Byte budget for the MCP read stack's decoded-outline cache (`src/engine/l1_cache.rs`), per workspace; the daemon's hosted read stacks share one cache (`src/engine/l1_shared.rs`), charged against the largest budget any of them sets. `0` = unbounded. A miss costs one blob read and never changes an answer. A read-only session's projected call / implementation indexes are charged against it. |
+| `max_map_cache_mb` | `256` | Byte budget for the MCP read stack's decoded-outline cache (`crates/basemind-engine/src/engine/l1_cache.rs`), per workspace; the daemon's hosted read stacks share one cache (`crates/basemind-engine/src/engine/l1_shared.rs`), charged against the largest budget any of them sets. `0` = unbounded. A miss costs one blob read and never changes an answer. A read-only session's projected call / implementation indexes are charged against it. |
 
-In the shared daemon these values are ceilings, not settings: `src/config/daemon.rs` applies
+In the shared daemon these values are ceilings, not settings: `crates/basemind-engine/src/config/daemon.rs` applies
 `min(file, cap)` to each (and to `[scan]` / `[documents]` limits), with `0` / `"auto"` /
 `"off"` resolving to the cap, and the operator raises a cap through `BASEMIND_DAEMON_MAX_*` in the
 daemon's environment. ONNX Runtime memory is bounded in every process (`embeddings::bound_ort_memory`:
@@ -958,18 +958,18 @@ drops resident embedding engines when the last concurrent embedding pass ends.
 
 Other bounds that are not `[resources]` keys:
 
-- **Stack-graph resolution** (`src/intel/stackgraph.rs`) abandons a file past 600,000 steps, 50,000
+- **Stack-graph resolution** (`crates/basemind-engine/src/intel/stackgraph.rs`) abandons a file past 600,000 steps, 50,000
   partial paths or a 3 s budget (degrading to the `locals` fallback) and runs at most 2 builds at a
   time; a wall-clock budget alone let parallel workers stitching 100-200 KB files take a large-monorepo
   scan from ~2 GB to 9-13 GB. Each file is parsed once (the graph build returns its tree to the
   import/export queries), and each worker thread reuses one emptied graph/partial-path/database set
-  (`src/intel/stackgraph_scratch.rs`), dropped rather than kept when a file grew it past about 25 MB.
+  (`crates/basemind-engine/src/intel/stackgraph_scratch.rs`), dropped rather than kept when a file grew it past about 25 MB.
 - **Panicking embed jobs** are contained (`catch_unwind`) so a panic surfaces as an error instead of
   aborting the process through rayon.
 - **Allocator.** `mimalloc` is the global allocator (it returns freed pages to the OS;
-  `src/allocator.rs`, installed in `main.rs` except in the never-shipped `system-allocator` leak-check
+  `crates/basemind-engine/src/allocator.rs`, installed in `main.rs` except in the never-shipped `system-allocator` leak-check
   build, and asserted by a test of the binary target). On macOS
-  `src/alloc_tag.rs` retags its mappings from Mach VM tag 100 (`VM_MEMORY_IOACCELERATOR`) to 254
+  `crates/basemind-engine/src/alloc_tag.rs` retags its mappings from Mach VM tag 100 (`VM_MEMORY_IOACCELERATOR`) to 254
   (application-specific), so `footprint`, `vmmap` and Activity Monitor report the heap as application
   memory, not "GPU" memory.
 
@@ -994,13 +994,13 @@ identically; what it costs is latency. It does stop that workspace's filesystem 
 rebuild, so edits made in the gap are picked up on the next watcher event or rescan rather than
 immediately — the same window a daemon restart or the 15-minute entry sweep already opens.
 
-The best-effort `FootprintGate` backpressure (`src/backpressure.rs`) samples the process
-footprint via `src/sysres.rs` and parks the calling worker in a bounded backoff loop while the
+The best-effort `FootprintGate` backpressure (`crates/basemind-engine/src/backpressure.rs`) samples the process
+footprint via `crates/basemind-engine/src/sysres.rs` and parks the calling worker in a bounded backoff loop while the
 process is over the ceiling. It is deliberately never a hard invariant: an unreadable sample admits
 immediately, and a sustained overshoot admits anyway after `max_wait` (5s) to guarantee forward
 progress — the gate shaves the scan's peak memory, it never fails a scan. It acts at three levels:
 
-- **Drive loop** (`src/scanner_drive.rs`): candidates are processed in chunks and the gate is
+- **Drive loop** (`crates/basemind-engine/src/scanner_drive.rs`): candidates are processed in chunks and the gate is
   consulted between chunks, holding no index batch. Each admit that had to be waited out halves the
   chunk size and worker count, and consecutive clear admits widen them back, so a scan that cannot
   hold its ceiling converges on a narrower, slower pass instead of a dead one.
@@ -1009,11 +1009,11 @@ progress — the gate shaves the scan's peak memory, it never fails a scan. It a
 - **Document extraction, exclusive** (`admit_exclusive`): over the ceiling at most ONE document is
   admitted at a time (the admission holds a process-wide token), and an otherwise idle process is
   admitted at once, since waiting on an idle process can never free memory. Before extraction a
-  document's peak memory is estimated from its header (`src/extract/doc_cost.rs`: raster pixels,
+  document's peak memory is estimated from its header (`crates/basemind-engine/src/extract/doc_cost.rs`: raster pixels,
   OOXML/ODF uncompressed size, per-type factors, 32 MiB floor); one whose estimate exceeds the whole
   ceiling is skipped and counted as too large, with a warning naming the estimate and the limit.
 
-`src/sysres.rs` (plus `src/sysres_cgroup.rs`) reports both usage and the *limit* the platform
+`crates/basemind-engine/src/sysres.rs` (plus `crates/basemind-engine/src/sysres_cgroup.rs`) reports both usage and the *limit* the platform
 imposes, which is what makes `auto` possible:
 
 | Platform | Usage | Limit |
@@ -1037,7 +1037,7 @@ turn a memory problem into a syscall storm. `auto` budgets **75%** of an enforce
 of an advisory one, floored at 2 GiB so a small container cannot produce a ceiling the ONNX
 runtime alone would sit above.
 
-**Not a memory bound, and not a bug:** `SCANNER_STACK_SIZE` (256 MiB, `src/scanner_file.rs`) is the
+**Not a memory bound, and not a bug:** `SCANNER_STACK_SIZE` (256 MiB, `crates/basemind-engine/src/scanner_file.rs`) is the
 per-worker stack *reservation* for the scanner's rayon pool. A thread stack is lazily-committed
 virtual address space — only the pages actually touched become resident — so it never counts toward
 RSS or a cgroup limit, and it appears in no memory measurement this section describes. It looks
@@ -1118,7 +1118,7 @@ Linux, `~/Library/Application Support/basemind` on macOS, `%APPDATA%\basemind\da
 
 ```text
 comms/
-  g1/                 protocol generation 1 (RENDEZVOUS_GENERATION in src/daemon_lock.rs)
+  g1/                 protocol generation 1 (RENDEZVOUS_GENERATION in crates/basemind-engine/src/daemon_lock.rs)
     comms.sock        Unix socket; on Windows the pipe \\.\pipe\basemind-comms-<USER>-<hash of this dir>
     daemon.lock       single-owner flock, held for the daemon's lifetime
     daemon.pid        the holder's record
