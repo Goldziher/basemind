@@ -4,6 +4,8 @@
 #   Cargo.toml                            [package] version, and its basemind-engine and basemind-agents requirements
 #   crates/basemind-engine/Cargo.toml     [package] version (published beside basemind, lock-step)
 #   crates/basemind-agents/Cargo.toml     [package] version (published beside basemind, lock-step)
+#   crates/{lsp-positions,stack-graphs,tree-sitter-graph,tree-sitter-stack-graphs}/Cargo.toml
+#                                         [package] version and every dependent's `version` requirement on them
 #   crates/basemind-engine/src/version.rs RELEASE_MINOR, when the minor changes
 #   npm-package/package.json              "version"
 
@@ -53,6 +55,22 @@ rm crates/basemind-engine/Cargo.toml.bak
 echo "→ basemind-agents    → $VERSION"
 sed -i.bak -E "s/^version = \"[^\"]+\"$/version = \"$VERSION\"/" crates/basemind-agents/Cargo.toml
 rm crates/basemind-agents/Cargo.toml.bak
+
+# The four vendored forks are published to crates.io with basemind and carry the same version. Their
+# requirement in every dependent manifest names the fork by its published package name.
+FORK_DIRS=(lsp-positions stack-graphs tree-sitter-graph tree-sitter-stack-graphs)
+FORK_PACKAGES=(basemind-lsp-positions basemind-stack-graphs basemind-tree-sitter-graph basemind-tree-sitter-stack-graphs)
+for fork in "${FORK_DIRS[@]}"; do
+  echo "→ crates/$fork → $VERSION"
+  sed -i.bak -E "s/^version = \"[^\"]+\"$/version = \"$VERSION\"/" "crates/$fork/Cargo.toml"
+  rm "crates/$fork/Cargo.toml.bak"
+done
+for manifest in Cargo.toml crates/*/Cargo.toml; do
+  for package in "${FORK_PACKAGES[@]}"; do
+    sed -i.bak -E "s/(package = \"$package\", version = \")[^\"]+(\")/\1$VERSION\2/" "$manifest"
+  done
+  rm "$manifest.bak"
+done
 
 if [[ -f npm-package/package.json ]]; then
   echo "→ npm-package        → $VERSION"

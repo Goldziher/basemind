@@ -116,13 +116,21 @@ run = "./scripts/harden.sh"
 description = "Record the README demos (docs/media/*.gif, docs/demos/comms-demo.gif) with vhs"
 run = "./scripts/demo-record.sh"
 
-[tasks."release:sync-version"]
-description = "Sync version across every shipped surface (Cargo, npm wrappers, PyPI, plugin manifests)"
-usage = 'arg "<version>" help="Release version, e.g. 0.1.0"'
+[tasks.set-version]
+description = "Set one version on every published surface (the seven crates.io crates, npm, PyPI, plugin manifests), then verify it"
+usage = 'arg "<version>" help="Release version, e.g. 0.37.0 or 0.37.0-rc.1"'
 run = [
   './scripts/release-bump.sh "$usage_version"',
+  'python3 scripts/check_release_versions.py "$usage_version"',
+  "python3 scripts/sync_plugin_version.py",
+  "bash scripts/sync-plugin-skills.sh",
   "cargo test --test config_schema --features full -- --ignored regenerate_schema",
 ]
+
+[tasks."release:sync-version"]
+description = "Alias of set-version"
+usage = 'arg "<version>" help="Release version, e.g. 0.37.0 or 0.37.0-rc.1"'
+run = 'mise run set-version "$usage_version"'
 
 [tasks."release:licenses"]
 description = "Generate THIRD_PARTY_LICENSES, the notice file every release archive ships (cargo-about over the `full` graph)"
