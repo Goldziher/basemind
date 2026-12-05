@@ -201,16 +201,19 @@ in another pid namespace is **foreign**, never dead:
 - The daemon ceiling counts it.
 - `comms stop` and `comms stop --all` leave it alone and say why; only a process in that namespace
   can stop it.
-- The daemon's single-writer lock refuses to take over its record, even when the lock file reads
-  free here, so a second writer cannot start on a data home another container owns.
+- The daemon's single-writer lock refuses to take over a foreign `daemon.pid` in the comms
+  directory it guards, even when that lock file reads free here, so a second writer cannot start on
+  a comms directory another container owns.
 
 Sharing a volume between containers on one kernel is therefore no longer misread as a dead daemon.
 It is still not a supported way to run one daemon per container: the container that does not own
-the record has no daemon, and its clients cannot reach the other container's socket (a separate
-network namespace). Containers on different hosts sharing a network volume remain unsupported: a
-file lock that is not shared across hosts excludes nobody.
+the record sees no daemon registered for the comms directory it reads, and its clients cannot reach
+the other container's socket (a separate network namespace). Containers on different hosts sharing
+a network volume remain unsupported: a file lock that is not shared across hosts excludes nobody.
 
 A foreign record is left for a reader in its own namespace to judge, so a container that was killed
-without deregistering leaves one behind. It stays until `basemind comms stop` runs in a container of
-that namespace, or an operator removes its `daemon.pid` and `<data home>/daemons/g<N>/` record.
-Until then the single-writer lock refuses a new daemon there, by design.
+without deregistering leaves one behind. `basemind comms stop` stops a daemon that is still
+running; it does not clear a record left by one that already exited. Run `basemind comms doctor` in
+a container of that namespace, which reaps a record whose process is gone, or, after confirming the
+owning process has exited, delete its `daemon.pid` and `<data home>/daemons/g<N>/` record. Until
+then the single-writer lock refuses a new daemon there, by design.
