@@ -87,7 +87,7 @@ documents = [
 
 # Tesseract OCR for images and PDFs with no text layer. Its own tier because it compiles leptonica
 # and tesseract from source through cmake.
-documents-ocr = ["documents", "xberg/ocr"]
+documents-ocr = ["documents", "xberg/ocr", "dep:ureq"]
 
 # PaddleOCR as an extra OCR stage. Opt-in for source builds, never part of the `basemind` crate's `full`.
 documents-ocr-paddle = ["documents-ocr", "xberg/paddle-ocr"]
@@ -209,6 +209,9 @@ tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0"
 tree-sitter-language-pack = "1.29.0"
 tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
 ty_module_resolver = { version = "=0.0.23", optional = true }
+# Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
+# stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
+ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
 xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
 zstd = "0.14.5"
 
