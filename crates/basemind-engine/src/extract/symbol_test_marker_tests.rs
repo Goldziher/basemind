@@ -56,3 +56,52 @@ fn a_go_test_function_takes_a_testing_t() {
     assert!(!is_test("go", source, "Testimony"));
     assert!(!is_test("go", source, "helper"));
 }
+
+#[test]
+fn a_javascript_definition_named_as_a_test_callback_is_a_test() {
+    let source = "const adds = (a, b) => a + b;\n\
+                  it('adds', adds);\n\n\
+                  function subtracts(a, b) {\n  return a - b;\n}\n\
+                  test.only('subtracts', subtracts);\n\n\
+                  const helper = () => 1;\n\
+                  expect(helper()).toBe(1);\n\
+                  run(helper);\n";
+    assert!(is_test("javascript", source, "adds"));
+    assert!(is_test("javascript", source, "subtracts"));
+    assert!(!is_test("javascript", source, "helper"));
+}
+
+#[test]
+fn every_javascript_test_call_form_marks_its_named_callback() {
+    let source = "const scales = () => {};\n\
+                  describe.each([1, 2])('scales', scales);\n\
+                  const skipped = () => {};\n\
+                  test.skip('skipped', skipped);\n\
+                  const suite = () => {};\n\
+                  describe('suite', suite);\n";
+    assert!(is_test("javascript", source, "scales"));
+    assert!(is_test("javascript", source, "skipped"));
+    assert!(is_test("javascript", source, "suite"));
+}
+
+#[test]
+fn a_typescript_test_callback_is_marked_and_tsx_reads_the_same_forms() {
+    let source = "const renders = (): void => {};\n\
+                  test.concurrent('renders', renders);\n";
+    for lang in ["typescript", "tsx"] {
+        assert!(is_test(lang, source, "renders"), "{lang}");
+    }
+}
+
+#[test]
+fn an_inline_javascript_test_callback_outlines_no_symbol_to_mark() {
+    // The outline names a file's definitions, not its function locals; an inline callback is one,
+    // so a test written as `it('works', () => …)` has no symbol carrying `is_test`.
+    assert!(flags("javascript", "it('works', () => { expect(1).toBe(1); });\n").is_empty());
+}
+
+#[test]
+fn a_callback_of_a_call_that_is_not_a_test_runner_is_not_marked() {
+    let source = "const handler = () => {};\nrun('handler', handler);\n";
+    assert!(!is_test("javascript", source, "handler"));
+}
