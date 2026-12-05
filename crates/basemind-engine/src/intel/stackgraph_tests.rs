@@ -2,7 +2,7 @@ use super::*;
 
 /// True when `lang`'s grammar cannot be loaded, reported through [`crate::testing::unavailable`],
 /// which fails the test unless the environment allows a missing grammar.
-fn grammar_unavailable(lang: LangId) -> bool {
+pub(super) fn grammar_unavailable(lang: LangId) -> bool {
     let _ = crate::lang::ensure_grammars();
     if crate::lang::language(lang).is_ok() {
         return false;
