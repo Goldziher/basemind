@@ -518,11 +518,15 @@ mod scanned {
         }
     }
 
-    /// Two `render` definitions in different files, each called from its own file.
+    /// Two `render` definitions in different files, each called from its own file. Their parameter
+    /// types differ so their `symbol_id`s do: an id names the definition's identity, not its file.
     fn two_renders() -> (tempfile::TempDir, Workspace) {
         workspace_with_files(&[
             ("src/e.rs", "pub fn render() {}\npub fn use_e() { render(); }\n"),
-            ("src/f.rs", "pub fn render() {}\npub fn use_f() { render(); }\n"),
+            (
+                "src/f.rs",
+                "pub fn render(value: u32) { let _ = value; }\npub fn use_f() { render(); }\n",
+            ),
             ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n"),
         ])
     }
