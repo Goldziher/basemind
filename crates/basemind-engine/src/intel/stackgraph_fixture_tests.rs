@@ -308,3 +308,8 @@ fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
 fn go_fixtures_resolve_as_asserted() {
     run_language("go", 6);
 }
+
+#[test]
+fn starlark_fixtures_resolve_as_asserted() {
+    run_language("starlark", 12);
+}

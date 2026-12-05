@@ -58,11 +58,13 @@ const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
 /// The Go name-binding rules.
 const GO_TSG: &str = include_str!("tsg/go.tsg");
+/// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
+const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 
 /// True for the languages this engine has a `.tsg` ruleset for. Callers dispatch to
 /// [`resolve_stackgraph`] only when this returns true.
 pub fn has_tsg_ruleset(lang: LangId) -> bool {
-    matches!(lang, "python" | "java" | "bash" | "csharp" | "hcl" | "terraform" | "go")
+    matches!(lang, "python" | "java" | "bash" | "csharp" | "hcl" | "terraform" | "go" | "starlark")
 }
 
 /// The raw `.tsg` source for a supported language, with grammar-drift adaptations applied.
@@ -79,6 +81,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
         "go" => Some(normalize_newlines(GO_TSG)),
+        "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         _ => None,
     }
 }
