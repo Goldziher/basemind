@@ -51,6 +51,16 @@ the rows per grade, before any filter.
   (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
   type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
   and an inner declaration does not shadow an outer one of the same name.
+- **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+  `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
+  variables, lambdas, and the names a `load()` binds (`"symbol"` and `alias = "symbol"`). A `def`,
+  a `lambda` and a comprehension each see the scope they are written in, and a function sees the
+  module names defined after it. A `":name"` string in an argument of a top-level rule or macro
+  call binds to the target whose `name` argument is `"name"` in the same file, in a namespace
+  separate from variables. Binding is flow-insensitive and does not shadow, so a name assigned
+  twice binds to both assignments. `load()` stays an import row of the Starlark extractor and its
+  label is a file edge of the import graph; the rules add no edge, and a loaded symbol does not
+  bind to its definition in the other file.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,

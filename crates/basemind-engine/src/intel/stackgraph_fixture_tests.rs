@@ -288,3 +288,8 @@ fn bash_fixtures_resolve_as_asserted() {
 fn csharp_fixtures_resolve_as_asserted() {
     run_language("csharp", 11);
 }
+
+#[test]
+fn starlark_fixtures_resolve_as_asserted() {
+    run_language("starlark", 12);
+}
