@@ -105,11 +105,8 @@ fn every_file_of_a_relative_module_source_lists_its_importer() {
             "{module_file}: {report}"
         );
     }
-    let remote = json(
-        dir.path(),
-        &["code", "refs", "--relation", "importers", "--path", "infra/main.tf"],
-    );
-    assert_eq!(remote["by_depth"], serde_json::json!({}), "{remote}");
+    let remote = json(dir.path(), &["code", "refs", "registry/up", "--relation", "importers"]);
+    assert_eq!(strings(&remote["paths"]), Vec::<&str>::new(), "{remote}");
 }
 
 #[test]

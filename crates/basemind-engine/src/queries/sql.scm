@@ -93,5 +93,7 @@
 (drop_sequence (object_reference) @call.callee @call.range)
 (drop_function (object_reference) @call.callee @call.range)
 (drop_procedure (object_reference) @call.callee @call.range)
-(drop_index name: (identifier) @call.callee @call.range)
+;; `DROP INDEX [schema.]<name>`: the callee is the qualified name, so `a.idx` and `b.idx` stay apart.
+(drop_index schema: (identifier) @call.qualifier name: (identifier) @call.callee @call.range)
+(drop_index !schema name: (identifier) @call.callee @call.range)
 (drop_schema (identifier) @call.callee @call.range)

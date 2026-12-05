@@ -102,3 +102,29 @@ fn an_alter_clause_uses_one_object_not_the_names_it_configures() {
     let source = "ALTER SEQUENCE s OWNED BY t.c;\nALTER INDEX idx SET TABLESPACE ts;\n";
     assert_eq!(callees(source), ["s", "idx"]);
 }
+
+#[test]
+fn a_drop_index_keeps_its_schema() {
+    let source = "DROP INDEX a.idx;\nDROP INDEX b.idx;\nDROP INDEX idx;\n";
+    assert_eq!(callees(source), ["a.idx", "b.idx", "idx"]);
+}
+
+#[test]
+fn a_cte_reference_is_not_a_use_of_a_table_of_that_name() {
+    let source = "\
+WITH users AS (SELECT * FROM a.accounts)\n\
+SELECT * FROM users;\n";
+    assert_eq!(callees(source), ["a.accounts"]);
+}
+
+#[test]
+fn a_non_recursive_cte_body_still_names_the_table_it_shadows() {
+    let source = "WITH users AS (SELECT * FROM users) SELECT * FROM users;";
+    assert_eq!(callees(source), ["users"]);
+}
+
+#[test]
+fn a_recursive_cte_body_names_the_cte() {
+    let source = "WITH RECURSIVE users AS (SELECT * FROM users) SELECT * FROM users;";
+    assert_eq!(callees(source), Vec::<String>::new());
+}

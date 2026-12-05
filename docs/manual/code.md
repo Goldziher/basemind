@@ -131,7 +131,7 @@ and `cycles` see them. SQL carries relations too: a query, view or function body
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
 `ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
-`b.users`.
+`b.users`; a `WITH` binding is not a use of a table of the same name.
 
 ## Failures name their fix
 

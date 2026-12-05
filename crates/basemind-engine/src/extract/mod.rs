@@ -42,6 +42,7 @@ mod rust_macro_items;
 mod sql_header;
 #[cfg(test)]
 mod sql_relations_tests;
+mod sql_scope;
 mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
@@ -186,7 +187,7 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 23: a SQL query, view or function body is a call site on each table it reads or writes, and
 ///   `ALTER`, `DROP` and `TRUNCATE` use the object they change; the callee is the schema-qualified
 ///   object reference (`a.users`), so two schemas' tables stay apart.
-pub const EXTRACT_EPOCH: u16 = 23;
+pub const EXTRACT_EPOCH: u16 = 24;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
