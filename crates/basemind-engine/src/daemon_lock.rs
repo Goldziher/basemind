@@ -17,7 +17,9 @@
 //!    `<data_home>/daemons/g<N>/`, `N` being its `RENDEZVOUS_GENERATION`. `live_daemons` and
 //!    `live_daemons_of` list this generation's holders only, pruning dead ones via
 //!    `crate::boot_identity::PidState::may_be_live`; they are what `comms doctor` and `comms stop --all` act on, so neither can
-//!    reach another generation's daemon. `count_live_daemons_of` tallies one kind's holders
+//!    reach another generation's daemon. A record of another pid namespace is foreign: its pid says
+//!    nothing here, so it is never pruned, counts toward the ceiling, and is listed but never
+//!    signalled or taken over. `count_live_daemons_of` tallies one kind's holders
 //!    across every generation — this one's directory, the other `g<M>/` directories and the
 //!    unscoped `daemons/` that releases up to 0.33 register in — by reading the records, never by
 //!    contacting a daemon, and a spawner (e.g. `ensure_daemon` in `comms::singleton`) refuses to
@@ -167,6 +169,39 @@ pub struct DaemonRecord {
     /// `process_start` (ticks since boot) could match a process of a later boot.
     #[serde(default)]
     pub boot: Option<String>,
+    /// The pid namespace the daemon ran in (`crate::boot_identity::namespace`): on Linux the inode
+    /// of `/proc/self/ns/pid`. A reader whose own identity differs must not judge the pid, which
+    /// belongs to another namespace, and so leaves the record alone. `None` in a record an older
+    /// release wrote, or where the platform has no identity: judged by its pid as before.
+    #[serde(default)]
+    pub pid_namespace: Option<u64>,
+}
+
+impl DaemonRecord {
+    /// Whether this record was written in another pid namespace, so its pid names no process here.
+    pub fn is_foreign(&self) -> bool {
+        self.is_foreign_in(crate::boot_identity::namespace())
+    }
+
+    /// [`is_foreign`](Self::is_foreign) for a reader whose own namespace identity is
+    /// `this_namespace`.
+    pub fn is_foreign_in(&self, this_namespace: Option<u64>) -> bool {
+        crate::boot_identity::different_namespace(self.pid_namespace, this_namespace)
+    }
+}
+
+/// What runs at `record`'s pid, judged in `this_namespace`: a record from another pid namespace
+/// names a process there, which `state` (this namespace's view) cannot answer for.
+fn judged_state(
+    record: &DaemonRecord,
+    state: impl Fn(u32) -> crate::boot_identity::PidState,
+    this_namespace: Option<u64>,
+) -> crate::boot_identity::PidState {
+    if record.is_foreign_in(this_namespace) {
+        crate::boot_identity::PidState::Foreign
+    } else {
+        state(record.pid)
+    }
 }
 
 /// The registry root (`<data_home>/daemons/`), holding one subdirectory per generation. Releases
@@ -217,13 +252,31 @@ fn read_record(path: &Path) -> Option<DaemonRecord> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
+/// The record `<dir>/daemon.pid` holds, whatever its namespace or liveness: the entry as written.
+/// [`recorded_holder`] is the same record once its pid is judged here.
+pub fn recorded_daemon(dir: &Path) -> Option<DaemonRecord> {
+    read_record(&dir.join(DAEMON_PID_FILE))
+}
+
 /// The live process `<dir>/daemon.pid` names, if any. Only the lock holder writes that file, but
 /// it outlives a daemon that was killed, so the process may be an unrelated one that was given
-/// the pid since. A caller about to signal it must also find `daemon.lock` held, the process the
-/// one the record names ([`crate::process_start::can_have_written`]), and the pid equal to the
-/// one the daemon reported, when it reported one.
+/// the pid since. A record of another pid namespace names no process here and is not returned: the
+/// caller could not tell the daemon from a stranger that was given its pid in this namespace. A
+/// caller about to signal it must also find `daemon.lock` held, the process the one the record
+/// names ([`crate::process_start::can_have_written`]), and the pid equal to the one the daemon
+/// reported, when it reported one.
 pub fn recorded_holder(dir: &Path) -> Option<DaemonRecord> {
-    read_record(&dir.join(DAEMON_PID_FILE)).filter(|record| pid_is_live(record.pid))
+    recorded_holder_judged_by(dir, crate::boot_identity::pid_state, crate::boot_identity::namespace())
+}
+
+/// [`recorded_holder`] with what runs at a pid read by `state` and this reader's namespace.
+fn recorded_holder_judged_by(
+    dir: &Path,
+    state: impl Fn(u32) -> crate::boot_identity::PidState,
+    this_namespace: Option<u64>,
+) -> Option<DaemonRecord> {
+    read_record(&dir.join(DAEMON_PID_FILE))
+        .filter(|record| judged_state(record, &state, this_namespace) == crate::boot_identity::PidState::Live)
 }
 
 /// Every live daemon of this generation registered on this machine (under the resolved data home),
@@ -250,16 +303,23 @@ fn live_daemons_of_in(machine_dir: &Path, kind: DaemonKind) -> Vec<DaemonRecord>
 
 /// `live_daemons` over an explicit machine dir. Injected so unit tests use a temp registry.
 fn live_daemons_in(machine_dir: &Path) -> Vec<DaemonRecord> {
-    live_daemons_judged_by(machine_dir, crate::boot_identity::pid_state)
+    live_daemons_judged_by(
+        machine_dir,
+        crate::boot_identity::pid_state,
+        crate::boot_identity::namespace(),
+    )
 }
 
-/// [`live_daemons_in`] with what runs at a pid read by `state`. A record is pruned only when its
-/// process is surely gone (`crate::boot_identity::PidState::may_be_live`): one Windows refuses to
-/// open may be a daemon of another account or sandbox sharing the data home, and losing its record
-/// would hide it from `comms doctor` and `stop --all` and from the ceiling for good. It is listed.
+/// [`live_daemons_in`] with what runs at a pid read by `state`, in the namespace `this_namespace`.
+/// A record is pruned only when its process is surely gone
+/// (`crate::boot_identity::PidState::may_be_live`): one Windows refuses to open may be a daemon of
+/// another account or sandbox sharing the data home, and one of another pid namespace is invisible
+/// here. Losing either record would hide it from `comms doctor` and `stop --all` and from the
+/// ceiling for good. Both are listed.
 fn live_daemons_judged_by(
     machine_dir: &Path,
     state: impl Fn(u32) -> crate::boot_identity::PidState,
+    this_namespace: Option<u64>,
 ) -> Vec<DaemonRecord> {
     let Ok(entries) = std::fs::read_dir(machine_dir) else {
         return Vec::new();
@@ -271,7 +331,7 @@ fn live_daemons_judged_by(
             continue;
         }
         match read_record(&path) {
-            Some(record) if state(record.pid).may_be_live() => live.push(record),
+            Some(record) if judged_state(&record, &state, this_namespace).may_be_live() => live.push(record),
             // Missing/corrupt record or a dead holder: reap the stale pidfile so the count is honest.
             _ => {
                 let _ = std::fs::remove_file(&path);
@@ -289,28 +349,30 @@ pub fn count_live_daemons_of(kind: DaemonKind) -> usize {
 
 /// `count_live_daemons_of` over an explicit registry root.
 fn count_all_generations_in(root: &Path, kind: DaemonKind) -> usize {
-    live_daemons_of_in(&generation_registry_in(root), kind).len() + count_other_generations_in(root, kind)
+    live_daemons_of_in(&generation_registry_in(root), kind).len()
+        + count_other_generations_in(root, kind, crate::boot_identity::namespace())
 }
 
 /// How many live daemons of one kind other generations have registered: the releases up to 0.33,
 /// whose records sit directly in the registry root, and every `g<M>/` but this binary's. They count
 /// toward the ceiling and are otherwise out of this binary's reach.
 pub fn count_live_daemons_of_other_generations(kind: DaemonKind) -> usize {
-    count_other_generations_in(&daemons_root(), kind)
+    count_other_generations_in(&daemons_root(), kind, crate::boot_identity::namespace())
 }
 
-/// [`count_live_daemons_of_other_generations`] over an explicit registry root.
-fn count_other_generations_in(root: &Path, kind: DaemonKind) -> usize {
+/// [`count_live_daemons_of_other_generations`] over an explicit registry root, judged in
+/// `this_namespace`.
+fn count_other_generations_in(root: &Path, kind: DaemonKind, this_namespace: Option<u64>) -> usize {
     let own = generation_registry_in(root);
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
     };
-    let mut count = count_recorded_in(root, kind);
+    let mut count = count_recorded_in(root, kind, this_namespace);
     for entry in entries.flatten() {
         let path = entry.path();
         let named_generation = entry.file_name().to_str().is_some_and(is_generation_name);
         if named_generation && path != own && path.is_dir() {
-            count += count_recorded_in(&path, kind);
+            count += count_recorded_in(&path, kind, this_namespace);
         }
     }
     count
@@ -318,8 +380,10 @@ fn count_other_generations_in(root: &Path, kind: DaemonKind) -> usize {
 
 /// The live `kind` daemons recorded directly in `dir`. Read-only, unlike [`live_daemons_in`]: a
 /// record another generation wrote is that generation's to prune, and one this binary cannot parse
-/// may be a shape a later release introduced.
-fn count_recorded_in(dir: &Path, kind: DaemonKind) -> usize {
+/// may be a shape a later release introduced. A foreign record counts: its process runs in another
+/// pid namespace, so it is as live for the ceiling as one this process can see. Another generation's
+/// record is counted as before, by a live pid here.
+fn count_recorded_in(dir: &Path, kind: DaemonKind, this_namespace: Option<u64>) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -328,7 +392,7 @@ fn count_recorded_in(dir: &Path, kind: DaemonKind) -> usize {
         .map(|entry| entry.path())
         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("pid"))
         .filter_map(|path| read_record(&path))
-        .filter(|record| record.kind == kind && pid_is_live(record.pid))
+        .filter(|record| record.kind == kind && (record.is_foreign_in(this_namespace) || pid_is_live(record.pid)))
         .count()
 }
 
@@ -342,23 +406,29 @@ pub fn registered_daemon(pid: u32) -> Option<DaemonRecord> {
 
 /// [`registered_daemon`] over an explicit registry root.
 fn registered_daemon_in(root: &Path, pid: u32) -> Option<DaemonRecord> {
-    registered_daemon_judged_by(root, pid, crate::boot_identity::pid_state)
+    registered_daemon_judged_by(
+        root,
+        pid,
+        crate::boot_identity::pid_state,
+        crate::boot_identity::namespace(),
+    )
 }
 
-/// [`registered_daemon_in`] with what runs at a pid read by `state`.
+/// [`registered_daemon_in`] with what runs at a pid read by `state`, in `this_namespace`. A foreign
+/// record is not named: the pid belongs to another namespace and here may be a stranger's.
 fn registered_daemon_judged_by(
     root: &Path,
     pid: u32,
     state: impl Fn(u32) -> crate::boot_identity::PidState,
+    this_namespace: Option<u64>,
 ) -> Option<DaemonRecord> {
-    if state(pid) != crate::boot_identity::PidState::Live {
-        return None;
-    }
-    census_of(root, state, crate::process_start::can_have_written)
+    census_of(root, &state, crate::process_start::can_have_written, this_namespace)
         .daemons
         .into_iter()
         .map(|daemon| daemon.record)
-        .find(|record| record.pid == pid)
+        .find(|record| {
+            record.pid == pid && judged_state(record, &state, this_namespace) == crate::boot_identity::PidState::Live
+        })
 }
 
 /// A registered daemon's record and where it was found.
@@ -396,20 +466,30 @@ pub fn registered_daemons(data: &DataRoot) -> DaemonCensus {
 
 /// [`registered_daemons`] over an explicit registry root.
 fn registered_daemons_in(root: &Path) -> DaemonCensus {
-    registered_daemons_judged_by(root, crate::boot_identity::pid_state)
+    registered_daemons_judged_by(root, crate::boot_identity::pid_state, crate::boot_identity::namespace())
 }
 
-/// [`registered_daemons_in`] with what runs at a pid read by `state`.
-fn registered_daemons_judged_by(root: &Path, state: impl Fn(u32) -> crate::boot_identity::PidState) -> DaemonCensus {
-    census_of(root, state, crate::process_start::may_still_have_written)
-}
-
-/// The daemons registered under `root` whose pid `state` says may be live and whose record
-/// `may_have_written` says the process under that pid can have written.
-fn census_of(
+/// [`registered_daemons_in`] with what runs at a pid read by `state`, in `this_namespace`.
+fn registered_daemons_judged_by(
     root: &Path,
     state: impl Fn(u32) -> crate::boot_identity::PidState,
+    this_namespace: Option<u64>,
+) -> DaemonCensus {
+    census_of(
+        root,
+        &state,
+        crate::process_start::may_still_have_written,
+        this_namespace,
+    )
+}
+
+/// The daemons registered under `root` whose pid `state` says may be live in `this_namespace` and
+/// whose record `may_have_written` says the process under that pid can have written.
+fn census_of(
+    root: &Path,
+    state: &impl Fn(u32) -> crate::boot_identity::PidState,
     may_have_written: impl Fn(&DaemonRecord) -> bool,
+    this_namespace: Option<u64>,
 ) -> DaemonCensus {
     let (mut records, mut complete) = records_in(root, true);
     if let Ok(entries) = std::fs::read_dir(root) {
@@ -428,7 +508,13 @@ fn census_of(
     }
     let daemons = records
         .into_iter()
-        .filter(|daemon| state(daemon.record.pid).may_be_live() && may_have_written(&daemon.record))
+        .filter(|daemon| {
+            let judged = judged_state(&daemon.record, state, this_namespace);
+            // A foreign record's process cannot be ruled out here, so its start is not compared
+            // with whatever runs under the same pid in this namespace.
+            judged.may_be_live()
+                && (judged == crate::boot_identity::PidState::Foreign || may_have_written(&daemon.record))
+        })
         .collect();
     DaemonCensus { daemons, complete }
 }
@@ -496,14 +582,16 @@ pub fn lock_state(dir: &Path) -> LockState {
 /// it owned no longer exists, or its `daemon.lock` is there and free. Such a record still counts
 /// toward the ceiling whenever its pid has been reused by a live process, and the generation that
 /// wrote it may never run again to prune it. A record this binary cannot parse stays, and so does
-/// one whose directory has no `daemon.lock`: a later release may lock another way. With `dry_run`
-/// nothing is removed. Returns how many records were (or would be) removed.
+/// one whose directory has no `daemon.lock`: a later release may lock another way. A record of
+/// another pid namespace stays whatever its lock and directory read here: neither says anything
+/// about a process this one cannot see, and only a reader in that namespace can prove it gone.
+/// With `dry_run` nothing is removed. Returns how many records were (or would be) removed.
 pub fn prune_other_generations_records(dry_run: bool) -> usize {
-    prune_other_generations_in(&daemons_root(), dry_run)
+    prune_other_generations_in(&daemons_root(), dry_run, crate::boot_identity::namespace())
 }
 
-/// [`prune_other_generations_records`] over an explicit registry root.
-fn prune_other_generations_in(root: &Path, dry_run: bool) -> usize {
+/// [`prune_other_generations_records`] over an explicit registry root, judged in `this_namespace`.
+fn prune_other_generations_in(root: &Path, dry_run: bool, this_namespace: Option<u64>) -> usize {
     let own = generation_registry_in(root);
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
@@ -526,6 +614,9 @@ fn prune_other_generations_in(root: &Path, dry_run: bool) -> usize {
             let Some(record) = read_record(&path) else {
                 continue;
             };
+            if record.is_foreign_in(this_namespace) {
+                continue;
+            }
             let gone = !record.dir.exists() || lock_state(&record.dir) == LockState::Free;
             if gone && (dry_run || std::fs::remove_file(&path).is_ok()) {
                 pruned += 1;
@@ -568,16 +659,23 @@ const RELEASE_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 /// while a concurrent fork/exec elsewhere in the machine briefly carries a copy of the holder's fd
 /// (until the child execs and close-on-exec drops it). `Drop` removes the pidfile before the lock
 /// is released, so that window shows up as a lock that is held yet has no record naming a live
-/// process. Only then do we poll for [`RELEASE_GRACE`]; a record naming a live pid is a genuine peer
-/// and converges immediately, so the common redundant-spawn path stays instant.
-fn contend_for_lock(file: &File, pid_path: &Path) -> Option<Option<DaemonRecord>> {
+/// process. Only then do we poll for [`RELEASE_GRACE`]; a record naming a live pid, or one of
+/// another pid namespace (which this process cannot judge), is a genuine peer and converges
+/// immediately, so the common redundant-spawn path stays instant.
+fn contend_for_lock(file: &File, pid_path: &Path, this_namespace: Option<u64>) -> Option<Option<DaemonRecord>> {
     let deadline = std::time::Instant::now() + RELEASE_GRACE;
     loop {
         if file.try_lock_exclusive().is_ok() {
             return None;
         }
         let record = read_record(pid_path);
-        if record.as_ref().is_some_and(|r| pid_is_live(r.pid)) || std::time::Instant::now() >= deadline {
+        let peer = record.as_ref().is_some_and(|r| {
+            matches!(
+                judged_state(r, crate::boot_identity::pid_state, this_namespace),
+                crate::boot_identity::PidState::Live | crate::boot_identity::PidState::Foreign
+            )
+        });
+        if peer || std::time::Instant::now() >= deadline {
             return Some(record);
         }
         std::thread::sleep(RELEASE_POLL);
@@ -635,6 +733,29 @@ impl DaemonLock {
         version: &str,
         machine_dir: &Path,
     ) -> std::io::Result<DaemonLockOutcome> {
+        Self::acquire_at_in(kind, dir, version, machine_dir, crate::boot_identity::namespace())
+    }
+
+    /// [`acquire_at`](Self::acquire_at) for a process whose pid namespace is `this_namespace`.
+    /// Injected so tests exercise the foreign path, which cannot be built from two real namespaces.
+    ///
+    /// A record of another pid namespace refuses the lock before it is even tried: its holder runs
+    /// where this process cannot see it, and a lock file that reads free here (a network volume
+    /// whose locks are not shared) does not prove it gone. Taking the lock would run a second
+    /// writer over one data home, so the only safe answer is to converge on the record.
+    pub(crate) fn acquire_at_in(
+        kind: DaemonKind,
+        dir: &Path,
+        version: &str,
+        machine_dir: &Path,
+        this_namespace: Option<u64>,
+    ) -> std::io::Result<DaemonLockOutcome> {
+        let pid_path = dir.join(DAEMON_PID_FILE);
+        if let Some(record) = read_record(&pid_path)
+            && record.is_foreign_in(this_namespace)
+        {
+            return Ok(DaemonLockOutcome::AlreadyHeld(Some(record)));
+        }
         let lock_path = dir.join(DAEMON_LOCK_FILE);
         let file = OpenOptions::new()
             .create(true)
@@ -642,7 +763,7 @@ impl DaemonLock {
             .write(true)
             .truncate(false)
             .open(&lock_path)?;
-        if let Some(holder) = contend_for_lock(&file, &dir.join(DAEMON_PID_FILE)) {
+        if let Some(holder) = contend_for_lock(&file, &pid_path, this_namespace) {
             return Ok(DaemonLockOutcome::AlreadyHeld(holder));
         }
 
@@ -655,8 +776,8 @@ impl DaemonLock {
             started_unix: now_unix(),
             process_start: crate::boot_identity::process_start(std::process::id()),
             boot: crate::boot_identity::current(),
+            pid_namespace: crate::boot_identity::namespace(),
         };
-        let pid_path = dir.join(DAEMON_PID_FILE);
         let machine_path = machine_registry_path_in(machine_dir, kind, dir);
         write_record(&pid_path, &record);
         let _ = std::fs::create_dir_all(machine_dir);

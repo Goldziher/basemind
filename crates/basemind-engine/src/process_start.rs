@@ -18,6 +18,10 @@ const SLACK_SECS: i64 = 2;
 /// started no later than the record says the daemon did, and `true` where the platform gives no
 /// start time, so the check narrows what may be signalled and never widens it.
 pub fn can_have_written(record: &DaemonRecord) -> bool {
+    if record.is_foreign() {
+        // The pid belongs to another namespace: whatever runs here under it is not the writer.
+        return false;
+    }
     is_recorded_process(record).unwrap_or_else(|| {
         crate::boot_identity::process_started_unix(record.pid)
             .is_none_or(|started| started <= record.started_unix + SLACK_SECS)
@@ -30,6 +34,11 @@ pub fn can_have_written(record: &DaemonRecord) -> bool {
 /// clock stepped forward makes it pass over a daemon that still runs, and keeping what a stranger
 /// given the pid holds costs only disk, for as long as that process runs.
 pub fn may_still_have_written(record: &DaemonRecord) -> bool {
+    if record.is_foreign() {
+        // A process this namespace cannot see keeps whatever it holds: only a reader in its own
+        // namespace can rule it out.
+        return true;
+    }
     is_recorded_process(record).unwrap_or(true)
 }
 
@@ -68,6 +77,7 @@ mod tests {
             started_unix,
             process_start: None,
             boot: None,
+            pid_namespace: None,
         }
     }
 

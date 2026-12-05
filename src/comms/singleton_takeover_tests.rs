@@ -195,6 +195,7 @@ fn record_holder_since(dir: &Path, pid: u32, started_unix: i64) {
         started_unix,
         process_start: None,
         boot: None,
+        pid_namespace: None,
     };
     std::fs::write(
         dir.join("daemon.pid"),

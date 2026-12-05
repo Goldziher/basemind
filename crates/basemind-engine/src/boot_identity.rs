@@ -81,6 +81,30 @@ pub(crate) fn boot_time() -> Option<SystemTime> {
     }
 }
 
+/// The pid namespace this process runs in: on Linux the inode of `/proc/self/ns/pid`, which differs
+/// for every namespace on the machine. `None` elsewhere, and where it cannot be read; a record that
+/// names one is then judged by its pid exactly as before.
+pub fn namespace() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self/ns/pid").ok().map(|meta| meta.ino())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Whether a record written in `record_namespace` is of another pid namespace than `this_namespace`.
+/// A record that names none, or a process that has no identity to compare it with, cannot be told
+/// apart from this namespace: it is judged by its pid, exactly as a record of an older release was.
+pub fn different_namespace(record_namespace: Option<u64>, this_namespace: Option<u64>) -> bool {
+    record_namespace
+        .zip(this_namespace)
+        .is_some_and(|(then, now)| then != now)
+}
+
 /// When the process holding `pid` started, as a value that is the same at every reading for one
 /// process and differs for the next process given that pid in the same boot. `None` when there is
 /// no such process or it cannot be read. Not comparable across platforms or with wall-clock time,
@@ -195,17 +219,23 @@ pub enum PidState {
         allow(dead_code, reason = "only Windows refuses to open a process")
     )]
     Unopenable,
+    /// The record was written in another pid namespace (see [`different_namespace`]): its pid names
+    /// a process there that this one cannot see. Not alive here, and not gone: only a reader in
+    /// that namespace can tell whether the process still runs.
+    Foreign,
 }
 
 impl PidState {
     /// Whether the process a record names may still be running, for a caller that deletes the
-    /// record when it is not: [`PidState::Unopenable`] counts as running. basemind processes of
-    /// one account open each other, but one of another account sharing the data home, or one in
-    /// a restricted-token or AppContainer sandbox, refuses; deleting its record would lose a live
-    /// process. The cost is that a stale record whose pid Windows gave to such a process stays
-    /// until that process exits.
+    /// record when it is not: [`PidState::Unopenable`] and [`PidState::Foreign`] count as running.
+    /// basemind processes of one account open each other, but one of another account sharing the
+    /// data home, or one in a restricted-token or AppContainer sandbox, refuses; deleting its
+    /// record would lose a live process. One of another pid namespace is invisible here, so a pid
+    /// that reads gone says nothing about it. The cost is that a stale record whose pid Windows
+    /// gave to such a process, or one left by a container that no longer runs, stays until a
+    /// reader that can judge it removes it.
     pub fn may_be_live(self) -> bool {
-        matches!(self, Self::Live | Self::Unopenable)
+        matches!(self, Self::Live | Self::Unopenable | Self::Foreign)
     }
 }
 
@@ -215,7 +245,9 @@ impl PidState {
 /// exited process its parent has not waited on) answers `kill` but runs nothing, so it is
 /// [`PidState::Gone`] on Linux and macOS, where its state can be read. Windows: see `win::state`;
 /// it has no zombies, an exited process reads its exit code. A pid no process can have (see
-/// `valid_pid`) is gone.
+/// `valid_pid`) is gone. The answer is about this process's own pid namespace, so it never says
+/// [`PidState::Foreign`]: a record of another namespace is judged by its holder before its pid is
+/// asked (see [`different_namespace`]).
 #[cfg(any(unix, windows))]
 pub fn pid_state(pid: u32) -> PidState {
     let Some(pid) = valid_pid(pid) else {
@@ -640,6 +672,26 @@ mod tests {
             "ERROR_INVALID_PARAMETER: no such pid"
         );
         assert_eq!(windows_state(Err(None)), PidState::Gone);
+    }
+
+    /// A record of another pid namespace names a process this one cannot see: it is not gone, and
+    /// only a reader in that namespace can say otherwise. An older record names no namespace and is
+    /// judged by its pid exactly as before.
+    #[test]
+    fn a_foreign_record_may_be_live_and_an_absent_identity_is_not_foreign() {
+        assert!(PidState::Foreign.may_be_live(), "a foreign holder may still run");
+        assert!(!PidState::Gone.may_be_live());
+
+        assert!(different_namespace(Some(1), Some(2)));
+        assert!(!different_namespace(Some(1), Some(1)));
+        assert!(
+            !different_namespace(None, Some(2)),
+            "a record without an identity is judged by its pid, as an older release's was"
+        );
+        assert!(
+            !different_namespace(Some(2), None),
+            "a platform with no identity cannot tell one namespace from another"
+        );
     }
 
     /// Only a process that is surely gone loses its record: one that refuses to be opened may be a

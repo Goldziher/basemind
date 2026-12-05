@@ -260,6 +260,7 @@ fn count_prunes_dead_holders_and_counts_live_ones() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        pid_namespace: None,
     };
     let dead_path = machine.path().join("dead.pid");
     write_record(&dead_path, &dead);
@@ -269,6 +270,159 @@ fn count_prunes_dead_holders_and_counts_live_ones() {
         "the dead holder is pruned, only the live one counts"
     );
     assert!(!dead_path.exists(), "the dead pidfile was reaped");
+}
+
+/// Another pid namespace on one kernel: the reader's identity and the record's differ. A container
+/// that shares a data home gets this, and must neither prune nor name nor take over the record.
+const THIS_NAMESPACE: u64 = 0x1111;
+const OTHER_NAMESPACE: u64 = 0x2222;
+
+fn foreign_record(pid: u32) -> DaemonRecord {
+    DaemonRecord {
+        pid,
+        kind: DaemonKind::Comms,
+        dir: PathBuf::from("/nonexistent"),
+        version: "9.9.9".to_string(),
+        blob_schema: None,
+        started_unix: now_unix(),
+        process_start: None,
+        boot: None,
+        pid_namespace: Some(OTHER_NAMESPACE),
+    }
+}
+
+/// A record written in another pid namespace names a process this one cannot see. Its pid reads
+/// gone here, but the record is neither stale nor this process's to prune: it stays, it is listed,
+/// and it is never named as the holder of the local process that may carry its pid.
+#[test]
+fn a_foreign_record_is_kept_and_never_named_as_a_local_holder() {
+    use crate::boot_identity::PidState;
+
+    let machine = tempfile::tempdir().expect("machine tempdir");
+    let record = foreign_record(0x7FFF_FFFE);
+    let path = machine.path().join("comms-foreign.pid");
+    write_record(&path, &record);
+
+    let listed = live_daemons_judged_by(machine.path(), |_pid| PidState::Gone, Some(THIS_NAMESPACE));
+    assert_eq!(listed.iter().map(|r| r.pid).collect::<Vec<_>>(), [record.pid]);
+    assert!(path.exists(), "a foreign record is not this process's to prune");
+
+    let root = tempfile::tempdir().expect("registry root");
+    write_record(&root.path().join("comms-foreign.pid"), &record);
+    assert!(
+        registered_daemon_judged_by(root.path(), record.pid, |_pid| PidState::Live, Some(THIS_NAMESPACE)).is_none(),
+        "the pid names a foreign process, not a local one"
+    );
+    assert_eq!(
+        count_recorded_in(root.path(), DaemonKind::Comms, Some(THIS_NAMESPACE)),
+        1,
+        "a foreign record counts toward the ceiling"
+    );
+    assert_eq!(
+        count_recorded_in(root.path(), DaemonKind::Comms, Some(OTHER_NAMESPACE)),
+        0,
+        "in its own namespace the unused pid is gone"
+    );
+
+    let dir = tempfile::tempdir().expect("daemon dir");
+    write_record(&dir.path().join(DAEMON_PID_FILE), &record);
+    assert!(
+        recorded_holder_judged_by(dir.path(), |_pid| PidState::Live, Some(THIS_NAMESPACE)).is_none(),
+        "a foreign record is not a holder this process may signal"
+    );
+}
+
+/// A record of an older release names no pid namespace. It is judged by its pid exactly as before,
+/// in whichever namespace the reader runs.
+#[test]
+fn a_record_without_a_pid_namespace_is_judged_by_its_pid_as_before() {
+    use crate::boot_identity::PidState;
+
+    let machine = tempfile::tempdir().expect("machine tempdir");
+    let record = DaemonRecord {
+        pid_namespace: None,
+        ..foreign_record(0x7FFF_FFFE)
+    };
+    let path = machine.path().join("comms-old.pid");
+    write_record(&path, &record);
+
+    let listed = live_daemons_judged_by(machine.path(), |_pid| PidState::Live, Some(THIS_NAMESPACE));
+    assert_eq!(listed.iter().map(|r| r.pid).collect::<Vec<_>>(), [record.pid]);
+
+    let listed = live_daemons_judged_by(machine.path(), |_pid| PidState::Gone, Some(THIS_NAMESPACE));
+    assert!(listed.is_empty());
+    assert!(!path.exists(), "a local gone holder is pruned as before");
+}
+
+/// A foreign record of another generation is not swept when its directory or lock reads gone here:
+/// neither says anything about a process this namespace cannot see.
+#[test]
+fn a_foreign_record_of_another_generation_is_not_swept_by_this_one() {
+    let root = tempfile::tempdir().expect("registry root");
+    let generation = root.path().join("g9");
+    std::fs::create_dir_all(&generation).expect("another generation's registry");
+    let path = generation.join("comms-foreign.pid");
+    write_record(&path, &foreign_record(0x7FFF_FFFE));
+
+    assert_eq!(
+        prune_other_generations_in(root.path(), false, Some(THIS_NAMESPACE)),
+        0,
+        "a foreign record's directory and lock are not evidence here"
+    );
+    assert!(path.exists(), "only a reader in its own namespace can prune it");
+
+    assert_eq!(
+        prune_other_generations_in(root.path(), false, Some(OTHER_NAMESPACE)),
+        1,
+        "the control: from its own namespace the missing directory proves it gone"
+    );
+    assert!(!path.exists());
+}
+
+/// The writer lock a daemon takes is the same record: a foreign holder refuses it even when the
+/// lock file reads free here, because taking it would put a second writer over one data home.
+#[test]
+fn the_writer_lock_refuses_to_take_over_a_foreign_record() {
+    let machine = tempfile::tempdir().expect("machine tempdir");
+    let comms = tempfile::tempdir().expect("comms tempdir");
+    let foreign = foreign_record(0x7FFF_FFFE);
+    write_record(&comms.path().join(DAEMON_PID_FILE), &foreign);
+
+    match DaemonLock::acquire_at_in(
+        DaemonKind::Comms,
+        comms.path(),
+        "9.9.9",
+        machine.path(),
+        Some(THIS_NAMESPACE),
+    )
+    .expect("refuse a foreign record")
+    {
+        DaemonLockOutcome::AlreadyHeld(Some(record)) => assert_eq!(record, foreign),
+        other => panic!("a foreign holder must not be taken over, got {other:?}"),
+    }
+    assert_eq!(
+        lock_state(comms.path()),
+        LockState::Absent,
+        "the lock was not even opened"
+    );
+
+    // Control: the same record without an identity is not foreign, so the free lock is taken.
+    write_record(
+        &comms.path().join(DAEMON_PID_FILE),
+        &DaemonRecord {
+            pid_namespace: None,
+            ..foreign
+        },
+    );
+    let acquired = DaemonLock::acquire_at_in(
+        DaemonKind::Comms,
+        comms.path(),
+        "9.9.9",
+        machine.path(),
+        Some(THIS_NAMESPACE),
+    )
+    .expect("acquire a local record");
+    assert!(matches!(acquired, DaemonLockOutcome::Acquired(_)));
 }
 
 /// A record whose process Windows refuses to open may name a live daemon of another account or
@@ -287,16 +441,19 @@ fn a_record_whose_process_refuses_to_be_opened_is_kept() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        pid_namespace: None,
     };
     let path = machine.path().join("unopenable.pid");
     write_record(&path, &record);
 
     let unopenable = |_pid: u32| windows_state(Err(Some(ERROR_ACCESS_DENIED)));
-    let listed = live_daemons_judged_by(machine.path(), unopenable);
+    let listed = live_daemons_judged_by(machine.path(), unopenable, crate::boot_identity::namespace());
     assert_eq!(listed.iter().map(|r| r.pid).collect::<Vec<_>>(), [record.pid]);
     assert!(path.exists(), "the pidfile is kept");
 
-    assert!(live_daemons_judged_by(machine.path(), |_pid| PidState::Gone).is_empty());
+    assert!(
+        live_daemons_judged_by(machine.path(), |_pid| PidState::Gone, crate::boot_identity::namespace()).is_empty()
+    );
     assert!(!path.exists(), "a gone process's pidfile is pruned");
 }
 
@@ -318,26 +475,37 @@ fn a_daemon_whose_process_refuses_to_be_opened_holds_but_is_not_named() {
         started_unix: now_unix(),
         process_start: None,
         boot: None,
+        pid_namespace: None,
     };
     write_record(&root.path().join("comms-old.pid"), &record("0.33.0"));
     std::fs::create_dir_all(root.path().join("g1")).expect("mkdir generation");
     write_record(&root.path().join("g1/comms-new.pid"), &record("0.34.0"));
     let unopenable = |_pid: u32| windows_state(Err(Some(ERROR_ACCESS_DENIED)));
 
-    let listed: Vec<(String, bool)> = registered_daemons_judged_by(root.path(), unopenable)
-        .daemons
-        .into_iter()
-        .map(|daemon| (daemon.record.version, daemon.pre_generation))
-        .collect();
+    let listed: Vec<(String, bool)> =
+        registered_daemons_judged_by(root.path(), unopenable, crate::boot_identity::namespace())
+            .daemons
+            .into_iter()
+            .map(|daemon| (daemon.record.version, daemon.pre_generation))
+            .collect();
     assert_eq!(listed, [("0.33.0".to_string(), true), ("0.34.0".to_string(), false)]);
     assert!(
-        registered_daemons_judged_by(root.path(), |_pid| PidState::Gone)
+        registered_daemons_judged_by(root.path(), |_pid| PidState::Gone, crate::boot_identity::namespace())
             .daemons
             .is_empty()
     );
 
-    assert_eq!(registered_daemon_judged_by(root.path(), PID, unopenable), None);
-    let named = registered_daemon_judged_by(root.path(), PID, |_pid| PidState::Live).expect("a live holder");
+    assert_eq!(
+        registered_daemon_judged_by(root.path(), PID, unopenable, crate::boot_identity::namespace()),
+        None
+    );
+    let named = registered_daemon_judged_by(
+        root.path(),
+        PID,
+        |_pid| PidState::Live,
+        crate::boot_identity::namespace(),
+    )
+    .expect("a live holder");
     assert_eq!(named.version, "0.33.0");
 }
 
@@ -425,7 +593,10 @@ fn listings_cover_this_generation_only_and_the_ceiling_counts_all_of_them() {
     let listed = live_daemons_of_in(&own, DaemonKind::Comms);
     assert_eq!(listed.len(), 1, "only this generation's daemon is listed: {listed:?}");
     assert_eq!(listed[0].dir, comms.path());
-    assert_eq!(count_other_generations_in(root.path(), DaemonKind::Comms), 2);
+    assert_eq!(
+        count_other_generations_in(root.path(), DaemonKind::Comms, crate::boot_identity::namespace()),
+        2
+    );
     assert_eq!(
         count_all_generations_in(root.path(), DaemonKind::Comms),
         3,
@@ -498,19 +669,32 @@ fn records_of_other_generations_are_pruned_only_when_their_daemon_is_provably_go
     let ours = record(&own, "ours", &dirs.path().join("removed"));
     let unreadable = other.join("comms-newer-shape.pid");
     std::fs::write(&unreadable, br#"{"pid":"a later shape"}"#).expect("write");
-    assert_eq!(count_other_generations_in(root.path(), DaemonKind::Comms), 4);
+    assert_eq!(
+        count_other_generations_in(root.path(), DaemonKind::Comms, crate::boot_identity::namespace()),
+        4
+    );
 
-    assert_eq!(prune_other_generations_in(root.path(), true), 2, "a dry run counts");
+    assert_eq!(
+        prune_other_generations_in(root.path(), true, crate::boot_identity::namespace()),
+        2,
+        "a dry run counts"
+    );
     assert!(dir_gone.exists() && lock_free.exists(), "and removes nothing");
 
-    assert_eq!(prune_other_generations_in(root.path(), false), 2);
+    assert_eq!(
+        prune_other_generations_in(root.path(), false, crate::boot_identity::namespace()),
+        2
+    );
     assert!(!dir_gone.exists(), "its directory is gone");
     assert!(!lock_free.exists(), "its lock is free");
     assert!(lock_held.exists(), "a held lock is a running daemon");
     assert!(no_lock.exists(), "no daemon.lock proves nothing");
     assert!(unreadable.exists(), "an unreadable record may be a later shape");
     assert!(ours.exists(), "this generation prunes its own records by pid");
-    assert_eq!(count_other_generations_in(root.path(), DaemonKind::Comms), 2);
+    assert_eq!(
+        count_other_generations_in(root.path(), DaemonKind::Comms, crate::boot_identity::namespace()),
+        2
+    );
     drop(holder);
 }
 

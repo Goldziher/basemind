@@ -46,9 +46,24 @@ impl Asked {
     }
 }
 
+/// Why a daemon of another pid namespace cannot be stopped from here: its pid names a process this
+/// namespace cannot see, so neither a signal nor a lock check here says anything about it.
+fn foreign_daemon_message(dir: &std::path::Path, pid: u32) -> String {
+    format!(
+        "the daemon for {} runs in another pid namespace (pid {pid} there), so this process cannot \
+         see or stop it; run `basemind comms stop` in the container that runs it",
+        dir.display()
+    )
+}
+
 /// `basemind comms stop`: stop this comms directory's daemon.
 pub(crate) fn cmd_comms_stop(json: bool) -> Result<()> {
     let paths = singleton::resolve_paths().context("resolve comms paths")?;
+    if let Some(record) = daemon_lock::recorded_daemon(&paths.comms_dir)
+        && record.is_foreign()
+    {
+        anyhow::bail!("stop: {}", foreign_daemon_message(&paths.comms_dir, record.pid));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -152,14 +167,21 @@ fn why_left_running(paths: &CommsPaths, left: &Reclaimed) -> String {
              doctor` lists it)",
             STOP_GRACE.as_secs()
         ),
-        Reclaimed::Unidentified => format!(
-            "something still holds the daemon lock or socket in {dir} and answers nothing, but {} does not \
-             name a live comms daemon that holds the lock, so nothing was signalled; find the process \
-             (`lsof {}` shows the lock's holder, `basemind comms doctor` the registered daemons), terminate \
-             it yourself, then retry",
-            paths.comms_dir.join("daemon.pid").display(),
-            paths.comms_dir.join("daemon.lock").display(),
-        ),
+        Reclaimed::Unidentified => {
+            if let Some(record) = daemon_lock::recorded_daemon(&paths.comms_dir)
+                && record.is_foreign()
+            {
+                return foreign_daemon_message(&paths.comms_dir, record.pid);
+            }
+            format!(
+                "something still holds the daemon lock or socket in {dir} and answers nothing, but {} does not \
+                 name a live comms daemon that holds the lock, so nothing was signalled; find the process \
+                 (`lsof {}` shows the lock's holder, `basemind comms doctor` the registered daemons), terminate \
+                 it yourself, then retry",
+                paths.comms_dir.join("daemon.pid").display(),
+                paths.comms_dir.join("daemon.lock").display(),
+            )
+        }
         Reclaimed::Survived { pid } => format!("the daemon for {dir} (pid {pid}) is still running after SIGKILL"),
         Reclaimed::Unknown => format!(
             "the daemon for {dir} did not answer the stop request and could not be pinged, so whether it is \
@@ -196,7 +218,10 @@ fn is_proto_skew(error: &CommsClientError) -> bool {
 pub(crate) fn cmd_comms_stop_all(json: bool) -> Result<()> {
     // Comms-only: this addresses each holder over the comms stop protocol, which another daemon
     // family in the registry does not speak.
-    let daemons = daemon_lock::live_daemons_of(DaemonKind::Comms);
+    let this_namespace = basemind::boot_identity::namespace();
+    let (foreign, daemons): (Vec<_>, Vec<_>) = daemon_lock::live_daemons_of(DaemonKind::Comms)
+        .into_iter()
+        .partition(|record| record.is_foreign_in(this_namespace));
     // One thread per daemon, so that eight slow daemons take one exit window and not eight.
     let outcomes: Vec<Result<Reclaimed, (String, String)>> = std::thread::scope(|scope| {
         let workers: Vec<_> = daemons
@@ -212,7 +237,10 @@ pub(crate) fn cmd_comms_stop_all(json: bool) -> Result<()> {
     let mut stopped = 0usize;
     let mut forced = 0usize;
     let mut refused = Vec::new();
-    let mut left = Vec::new();
+    let mut left: Vec<(u32, String)> = foreign
+        .iter()
+        .map(|record| (record.pid, foreign_daemon_message(&record.dir, record.pid)))
+        .collect();
     for (record, outcome) in daemons.iter().zip(outcomes) {
         match outcome {
             Ok(Reclaimed::Gone { forced: by_pid }) => {
@@ -241,16 +269,24 @@ pub(crate) fn cmd_comms_stop_all(json: bool) -> Result<()> {
                         "message": message,
                     }))
                     .collect::<Vec<_>>(),
+                "foreign": foreign
+                    .iter()
+                    .map(|record| serde_json::json!({ "pid": record.pid, "dir": record.dir }))
+                    .collect::<Vec<_>>(),
                 "left_running": left
                     .iter()
                     .map(|(pid, reason)| serde_json::json!({ "pid": pid, "reason": reason }))
                     .collect::<Vec<_>>(),
             })
         );
-    } else if daemons.is_empty() {
+    } else if daemons.is_empty() && foreign.is_empty() {
         println!("no live basemind daemons to stop");
     } else {
-        println!("asked {} daemon(s) to stop", daemons.len());
+        if daemons.is_empty() {
+            println!("no live basemind daemons this process can stop");
+        } else {
+            println!("asked {} daemon(s) to stop", daemons.len());
+        }
         if forced > 0 {
             println!("  force-terminated {forced} daemon(s) that did not answer the stop request");
         }
@@ -320,5 +356,15 @@ mod tests {
         let paths = paths_of(std::path::Path::new("comms/g1"));
         let why = why_left_running(&paths, &Reclaimed::Unknown);
         assert!(why.contains("nothing was signalled"), "{why}");
+    }
+
+    /// A daemon of another pid namespace is never reported as stopped: its pid names a process this
+    /// one cannot see, so the operator is told where to run the command instead.
+    #[test]
+    fn a_foreign_daemon_is_reported_as_another_namespaces_to_stop() {
+        let why = foreign_daemon_message(std::path::Path::new("/data/comms"), 42);
+        assert!(why.contains("another pid namespace"), "{why}");
+        assert!(why.contains("pid 42"), "{why}");
+        assert!(why.contains("run `basemind comms stop`"), "{why}");
     }
 }
