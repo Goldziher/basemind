@@ -299,6 +299,7 @@ impl Worker {
     fn run(&self, receiver: &Mutex<Receiver<Job>>) {
         let _in_scan = self.parent.clone().entered();
         let gate = FootprintGate::new(self.footprint);
+        let rss_ceiling = warm_rss_ceiling_bytes(gate.limit_mb());
         loop {
             let next = receiver.lock().recv();
             let Ok(job) = next else {
@@ -312,7 +313,7 @@ impl Worker {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            if !wait_for_headroom(&self.shared.abandon, &self.shared.hold_until_ms) {
+            if !wait_for_headroom(&SystemEnv, rss_ceiling, &self.shared.abandon, &self.shared.hold_until_ms) {
                 self.shared.skipped.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
@@ -377,13 +378,34 @@ fn admitted<S: Fn() -> Option<u64>>(gate: &FootprintGate<S>, abandon: &AtomicBoo
     admitted
 }
 
-/// Resident set above which the warm-up holds its next job. The warm-up is an optimisation: a
-/// scan whose extract phase is already large must not grow by the stack graphs of the files
-/// resolving beside it, whatever the footprint ceiling allows.
+/// Resident set above which the warm-up holds its next job when no footprint ceiling is known. The
+/// warm-up is an optimisation: a scan whose extract phase is already large must not grow by the
+/// stack graphs of the files resolving beside it, whatever the footprint ceiling allows.
 pub(crate) const WARM_RSS_CEILING_BYTES: u64 = 3 << 30;
 
-/// Longest a job waits for the resident set to fall under [`WARM_RSS_CEILING_BYTES`] before it is
-/// left to the resolve pass.
+/// Smallest resident-set ceiling a configured footprint may yield, so a tiny setting does not stop
+/// the warm-up from ever starting.
+const MIN_WARM_RSS_CEILING_BYTES: u64 = 256 << 20;
+
+/// The warm-up's share of the footprint ceiling, as `numerator / denominator`: with the 8 GiB an
+/// auto ceiling commonly yields, 3/8 is the default [`WARM_RSS_CEILING_BYTES`].
+const WARM_RSS_SHARE: (u64, u64) = (3, 8);
+
+/// The resident-set ceiling for a footprint ceiling of `limit_mb` MiB: [`WARM_RSS_SHARE`] of it,
+/// between [`MIN_WARM_RSS_CEILING_BYTES`] and [`WARM_RSS_CEILING_BYTES`]; the default when no
+/// ceiling is known (`0`).
+pub(crate) fn warm_rss_ceiling_bytes(limit_mb: u64) -> u64 {
+    if limit_mb == 0 {
+        return WARM_RSS_CEILING_BYTES;
+    }
+    let (numerator, denominator) = WARM_RSS_SHARE;
+    (limit_mb.saturating_mul(1 << 20) / denominator)
+        .saturating_mul(numerator)
+        .clamp(MIN_WARM_RSS_CEILING_BYTES, WARM_RSS_CEILING_BYTES)
+}
+
+/// Longest a job waits for the resident set to fall under the warm-up ceiling before it is left to
+/// the resolve pass.
 const WARM_HEADROOM_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How long every job is left to the pass, without waiting, after one waited in vain. Without it a
@@ -392,41 +414,105 @@ const WARM_HOLD_MS: u64 = 1_000;
 
 const WARM_HEADROOM_POLL: std::time::Duration = std::time::Duration::from_millis(10);
 
-/// Milliseconds since the first call in this process.
-fn process_ms() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    u64::try_from(START.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+/// How long a resident-set reading is shared by the warm-up threads. Reading it is a syscall, and
+/// one per job across every thread was a measurable share of a warm scan's system time.
+const RSS_SHARE_MS: u64 = 20;
+
+/// What the headroom wait reads and does, so a test can drive it with a clock it advances.
+trait HeadroomEnv {
+    /// The resident set in bytes, `None` when it cannot be read.
+    fn rss(&self) -> Option<u64>;
+    /// Milliseconds on a monotonic clock.
+    fn now_ms(&self) -> u64;
+    fn sleep(&self, duration: std::time::Duration);
+    /// Hand freed pages back to the OS while waiting.
+    fn release_memory(&self);
+}
+
+/// A resident-set reading shared by every warm-up thread for [`RSS_SHARE_MS`].
+struct RssCache {
+    /// Clock time of the reading plus one, so `0` means never read.
+    at_ms: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl RssCache {
+    const UNREADABLE: u64 = u64::MAX;
+
+    const fn new() -> Self {
+        Self {
+            at_ms: AtomicU64::new(0),
+            bytes: AtomicU64::new(Self::UNREADABLE),
+        }
+    }
+
+    /// The cached reading when it is under [`RSS_SHARE_MS`] old at `now_ms`, else `read()`, cached.
+    /// The two words can tear across threads; both are advisory.
+    fn get(&self, now_ms: u64, read: impl FnOnce() -> Option<u64>) -> Option<u64> {
+        let at = self.at_ms.load(Ordering::Relaxed);
+        if at != 0 && now_ms.saturating_sub(at - 1) < RSS_SHARE_MS {
+            return Some(self.bytes.load(Ordering::Relaxed)).filter(|bytes| *bytes != Self::UNREADABLE);
+        }
+        let fresh = read();
+        self.bytes.store(fresh.unwrap_or(Self::UNREADABLE), Ordering::Relaxed);
+        self.at_ms.store(now_ms.saturating_add(1), Ordering::Relaxed);
+        fresh
+    }
+}
+
+static WARM_RSS: RssCache = RssCache::new();
+
+/// The process itself: the real clock, the real resident set.
+struct SystemEnv;
+
+impl HeadroomEnv for SystemEnv {
+    fn rss(&self) -> Option<u64> {
+        WARM_RSS.get(self.now_ms(), crate::sysres::current_rss_bytes)
+    }
+
+    fn now_ms(&self) -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        u64::try_from(START.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn sleep(&self, duration: std::time::Duration) {
+        std::thread::sleep(duration);
+    }
+
+    fn release_memory(&self) {
+        crate::allocator::release_unused_memory();
+    }
 }
 
 /// Whether the resident set is under `ceiling`; true when it cannot be read.
-fn rss_under(ceiling: u64) -> bool {
-    crate::sysres::sample()
-        .current_bytes
-        .is_none_or(|bytes| bytes <= ceiling)
+fn rss_under(env: &impl HeadroomEnv, ceiling: u64) -> bool {
+    env.rss().is_none_or(|bytes| bytes <= ceiling)
 }
 
-/// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under the warm-up ceiling,
-/// handing freed pages back while waiting. False when it stayed over (the other jobs then skip for
+/// Wait, up to [`WARM_HEADROOM_WAIT`], until the resident set is under `ceiling`, handing freed
+/// pages back while waiting. False when it stayed over (the other jobs then skip for
 /// [`WARM_HOLD_MS`]) or the warm-up was abandoned.
-fn wait_for_headroom(abandon: &AtomicBool, hold_until_ms: &AtomicU64) -> bool {
-    wait_for_headroom_under(WARM_RSS_CEILING_BYTES, abandon, hold_until_ms)
-}
-
-fn wait_for_headroom_under(ceiling: u64, abandon: &AtomicBool, hold_until_ms: &AtomicU64) -> bool {
-    if rss_under(ceiling) {
+fn wait_for_headroom(
+    env: &impl HeadroomEnv,
+    ceiling: u64,
+    abandon: &AtomicBool,
+    hold_until_ms: &AtomicU64,
+) -> bool {
+    if rss_under(env, ceiling) {
         return true;
     }
-    if process_ms() < hold_until_ms.load(Ordering::Relaxed) {
+    if env.now_ms() < hold_until_ms.load(Ordering::Relaxed) {
         return false;
     }
-    let deadline = std::time::Instant::now() + WARM_HEADROOM_WAIT;
-    while !rss_under(ceiling) {
-        if abandon.load(Ordering::Relaxed) || std::time::Instant::now() >= deadline {
-            hold_until_ms.store(process_ms().saturating_add(WARM_HOLD_MS), Ordering::Relaxed);
+    let wait_ms = u64::try_from(WARM_HEADROOM_WAIT.as_millis()).unwrap_or(u64::MAX);
+    let deadline = env.now_ms().saturating_add(wait_ms);
+    while !rss_under(env, ceiling) {
+        if abandon.load(Ordering::Relaxed) || env.now_ms() >= deadline {
+            hold_until_ms.store(env.now_ms().saturating_add(WARM_HOLD_MS), Ordering::Relaxed);
             return false;
         }
-        crate::allocator::release_unused_memory();
-        std::thread::sleep(WARM_HEADROOM_POLL);
+        env.release_memory();
+        env.sleep(WARM_HEADROOM_POLL);
     }
     true
 }

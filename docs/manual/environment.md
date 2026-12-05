@@ -106,6 +106,23 @@ not raise it. `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` is a floor instead.
 | `BASEMIND_DAEMON_MAX_CHUNKS_PER_DOCUMENT` | `20000` | daemon | `[documents] max_chunks_per_document`. |
 | `BASEMIND_DAEMON_MIN_DEBOUNCE_MS` | `50` | daemon | `[watch] debounce_ms`. |
 
+## Derived memory limits
+
+No environment variable sets these; each follows `[resources] max_footprint_mb` (the ceiling the
+footprint gate enforces, in MiB) and keeps its fixed default when no ceiling is known (`off`, or an
+unreadable machine). Lower the ceiling and they shrink with it; raise it and they grow only up to
+the stated cap.
+
+| Limit | No ceiling | With a ceiling of `L` MiB |
+|---|---|---|
+| Resolve warm-up resident-set ceiling (the warm-up holds its next job above it, then leaves the file to the resolve pass) | 3 GiB | 3/8 of `L`, between 256 MiB and 3 GiB |
+| Document extraction budget in flight | 3 GiB | half of `L`, at most 3 GiB |
+| Stack-graph stitching admission budget | 2 GiB | a quarter of `L`, between 256 MiB and the cap |
+| Cap of the stitching budget | 4 GiB | 4 GiB, or an eighth of `L` when that is more (ceilings past 32 GiB) |
+
+The warm-up reads the process resident set once per 20 ms and shares the reading across its
+threads, so a scan of many unchanged files does not spend its system time on per-file reads.
+
 ## Indexing and cache
 
 | Variable | Default | Scope | Effect |

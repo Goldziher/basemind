@@ -28,11 +28,23 @@ pub(super) const DEFAULT_BUDGET_BYTES: usize = 2 << 30;
 /// ordinary files through side by side.
 const MIN_BUDGET_BYTES: usize = 256 << 20;
 
-/// Largest budget a footprint ceiling may yield. Admitted builds are live at once, so the budget
-/// is the stitching phase's memory ceiling whatever the machine has: a quarter of a large
-/// footprint would otherwise let the pass grow by that much. Ordinary files weigh tens of
-/// megabytes each, so the cap still admits more builds than the pool has workers.
+/// Largest budget when no footprint ceiling is known, and the floor of the cap a ceiling may
+/// raise (see [`max_budget_bytes`]). Admitted builds are live at once, so the budget is the
+/// stitching phase's memory ceiling whatever the machine has: a quarter of a large footprint would
+/// otherwise let the pass grow by that much. Ordinary files weigh tens of megabytes each, so the
+/// cap still admits more builds than the pool has workers.
 pub(super) const MAX_BUDGET_BYTES: usize = 4 << 30;
+
+/// Divisor of the footprint ceiling that raises the cap above [`MAX_BUDGET_BYTES`]: past 32 GiB
+/// the cap grows with the ceiling at an eighth of it.
+const CAP_FOOTPRINT_SHARE: u64 = 8;
+
+/// The cap for a footprint ceiling of `limit_mb` MiB: [`MAX_BUDGET_BYTES`], or an eighth of the
+/// ceiling when that is more.
+pub(super) fn max_budget_bytes(limit_mb: u64) -> usize {
+    let eighth = usize::try_from(limit_mb.saturating_mul(1 << 20) / CAP_FOOTPRINT_SHARE).unwrap_or(usize::MAX);
+    eighth.max(MAX_BUDGET_BYTES)
+}
 
 /// Divisor applied to the footprint ceiling: stitching may hold a quarter of the process budget,
 /// leaving the rest to extraction, parsing and the index.
@@ -49,7 +61,7 @@ pub(super) const MIN_WEIGHT_BYTES: usize = 256 << 20;
 pub(super) const BYTES_PER_SOURCE_BYTE: usize = 8 * 1024;
 
 /// The budget for a footprint ceiling of `limit_mb` MiB, between [`MIN_BUDGET_BYTES`] and
-/// [`MAX_BUDGET_BYTES`]; `0` (no ceiling known) is the default.
+/// [`max_budget_bytes`]; `0` (no ceiling known) is the default.
 pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
     if limit_mb == 0 {
         return DEFAULT_BUDGET_BYTES;
@@ -57,7 +69,7 @@ pub(super) fn budget_for_footprint_mb(limit_mb: u64) -> usize {
     let bytes = limit_mb.saturating_mul(1 << 20) / FOOTPRINT_SHARE;
     usize::try_from(bytes)
         .unwrap_or(usize::MAX)
-        .clamp(MIN_BUDGET_BYTES, MAX_BUDGET_BYTES)
+        .clamp(MIN_BUDGET_BYTES, max_budget_bytes(limit_mb))
 }
 
 /// Estimated admission weight of a file of `source_len` bytes, never under [`MIN_WEIGHT_BYTES`].

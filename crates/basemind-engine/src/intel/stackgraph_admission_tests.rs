@@ -119,9 +119,17 @@ fn budget_derives_from_the_footprint_with_a_floor() {
 #[test]
 fn a_large_footprint_cannot_raise_the_budget_past_the_cap() {
     assert_eq!(budget_for_footprint_mb(16 * 1024), MAX_BUDGET_BYTES);
-    assert_eq!(budget_for_footprint_mb(1 << 20), MAX_BUDGET_BYTES);
-    assert_eq!(budget_for_footprint_mb(u64::MAX), MAX_BUDGET_BYTES);
+    assert_eq!(budget_for_footprint_mb(32 * 1024), MAX_BUDGET_BYTES);
     assert!(budget_for_footprint_mb(8192) < MAX_BUDGET_BYTES);
+}
+
+#[test]
+fn the_cap_grows_with_a_footprint_past_thirty_two_gib() {
+    assert_eq!(max_budget_bytes(0), MAX_BUDGET_BYTES);
+    assert_eq!(max_budget_bytes(32 * 1024), MAX_BUDGET_BYTES);
+    assert_eq!(max_budget_bytes(64 * 1024), 8 << 30);
+    assert_eq!(budget_for_footprint_mb(64 * 1024), 8 << 30);
+    assert!(budget_for_footprint_mb(u64::MAX) >= MAX_BUDGET_BYTES, "an absurd footprint saturates, never wraps");
 }
 
 #[test]
