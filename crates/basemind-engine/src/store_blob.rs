@@ -387,8 +387,7 @@ fn chunk_payload<'a>(path: &Path, bytes: &'a [u8]) -> Result<CompressedPayload<'
     })
 }
 
-/// Bytes the first read of a chunk sidecar's header asks for: the 30-byte header, a model name and
-/// the digest fit in it, so the common sidecar is peeked with one read.
+/// Bytes the first read of a chunk sidecar's header asks for; the common sidecar fits in one read.
 #[cfg(feature = "code-search")]
 const CHUNK_PEEK_READ_LEN: usize = 512;
 
