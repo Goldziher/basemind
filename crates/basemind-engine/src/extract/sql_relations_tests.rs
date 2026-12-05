@@ -128,3 +128,36 @@ fn a_recursive_cte_body_names_the_cte() {
     let source = "WITH RECURSIVE users AS (SELECT * FROM users) SELECT * FROM users;";
     assert_eq!(callees(source), Vec::<String>::new());
 }
+
+#[test]
+fn a_reference_before_a_non_recursive_binding_is_a_table_use() {
+    let source = "WITH x AS (SELECT * FROM users), users AS (SELECT * FROM a.accounts) SELECT * FROM x;";
+    assert_eq!(callees(source), ["users", "a.accounts"]);
+}
+
+#[test]
+fn an_unquoted_cte_name_matches_regardless_of_case() {
+    let source = "WITH users AS (SELECT * FROM a.accounts) SELECT * FROM USERS;";
+    assert_eq!(callees(source), ["a.accounts"]);
+}
+
+#[test]
+fn a_quoted_cte_name_keeps_its_case() {
+    let source = "WITH \"Users\" AS (SELECT * FROM a.accounts) SELECT * FROM \"Users\";";
+    assert_eq!(callees(source), ["a.accounts"]);
+}
+
+#[test]
+fn a_write_target_is_a_table_even_when_a_cte_has_its_name() {
+    let source = "WITH users AS (SELECT 1 AS id) INSERT INTO users SELECT * FROM users;";
+    assert_eq!(callees(source), ["users"]);
+}
+
+#[test]
+fn update_delete_and_truncate_targets_are_tables() {
+    let source = "\
+WITH users AS (SELECT 1 AS id) UPDATE users SET id = 2;\n\
+WITH users AS (SELECT 1 AS id) DELETE FROM users WHERE id = 1;\n\
+WITH users AS (SELECT 1 AS id) TRUNCATE users;\n";
+    assert_eq!(callees(source), ["users", "users", "users"]);
+}
