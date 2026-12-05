@@ -1,7 +1,7 @@
 ---
 argument-hint:
     - path
-description: Build or refresh the basemind index with `basemind scan` on the CLI — works without the MCP server (use it when basemind reports "no index" / "no indexed files").
+description: Build or refresh the index with `basemind scan` on the CLI — works without the MCP server (use it when basemind reports "no index" / "no indexed files").
 ---
 
 <!--
