@@ -187,7 +187,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 23: a SQL query, view or function body is a call site on each table it reads or writes, and
 ///   `ALTER`, `DROP` and `TRUNCATE` use the object they change; the callee is the schema-qualified
 ///   object reference (`a.users`), so two schemas' tables stay apart.
-pub const EXTRACT_EPOCH: u16 = 24;
+/// - 24: a SQL `WITH` binding is not a table use, and `DROP INDEX` keeps its schema.
+/// - 25: a JavaScript or TypeScript function named as the callback of a `describe`, `it` or `test`
+///   call (`it('adds', adds)`) records `is_test`.
+pub const EXTRACT_EPOCH: u16 = 25;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

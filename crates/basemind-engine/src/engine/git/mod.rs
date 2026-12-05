@@ -12,7 +12,7 @@
 
 mod by_path;
 mod churn;
-mod cochange;
+pub(crate) mod cochange;
 pub(crate) mod common;
 mod file;
 mod fingerprint;
