@@ -26,7 +26,7 @@ use rayon::prelude::*;
 use super::{
     COMMIT_BATCH, FactsCatalog, FileEdgesBuilder, FileFacts, Unbound, indexed_submodule, resolve_export_transitively,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::chunk_drive::drive_chunks_governed;
 use crate::chunk_drive::{ChunkCut, drive_chunks_pipelined};
 use crate::index::IndexDb;
@@ -57,7 +57,7 @@ pub(super) enum Exec {
     Parallel,
     /// One importer after another on the calling thread, every probe reaching the file system: the
     /// sequential implementation the parallel one must match row for row.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
     Reference,
 }
 
@@ -65,7 +65,7 @@ impl Exec {
     fn probe_cache(self) -> FsProbeCache {
         match self {
             Self::Parallel => FsProbeCache::default(),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
             Self::Reference => FsProbeCache::disabled(),
         }
     }
@@ -166,7 +166,7 @@ pub(super) fn stitch(
             |staging, resolved| staging.stage(resolved),
             Staging::finish,
         ),
-        #[cfg(test)]
+        #[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
         Exec::Reference => {
             let mut staging = Staging::new(index_db);
             drive_chunks_governed(
@@ -218,7 +218,7 @@ impl Pass<'_> {
                 .par_iter()
                 .filter_map(|key| span.in_scope(|| self.resolve_importer(key)))
                 .collect(),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "code-intel-js", feature = "code-intel-stack"))]
             Exec::Reference => chunk.iter().filter_map(|key| self.resolve_importer(key)).collect(),
         }
     }

@@ -307,7 +307,7 @@ impl FsProbeCache {
     }
 
     /// How many directories were listed.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "code-intel-stack"))]
     pub(crate) fn listing_reads(&self) -> u64 {
         self.listings.misses.load(Ordering::Relaxed)
     }
@@ -332,7 +332,7 @@ impl FsProbeCache {
     }
 
     /// How many probes reached the file system.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "code-intel-stack"))]
     pub(crate) fn fs_calls(&self) -> u64 {
         #[cfg(feature = "code-intel-stack")]
         let calls = self.is_file.misses.load(Ordering::Relaxed);

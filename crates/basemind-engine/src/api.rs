@@ -48,8 +48,11 @@ pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
 pub use crate::source_tree::{GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree};
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
-pub use crate::store_blob_backend::{BlobEntry, BlobStore, BlobTier, FsBlobStore, MemoryBlobStore, SharedBlobStore};
+#[cfg(feature = "test-support")]
+pub use crate::store_blob_backend::MemoryBlobStore;
+pub use crate::store_blob_backend::{BlobEntry, BlobStore, BlobTier, FsBlobStore, SharedBlobStore};
 pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
+#[cfg(any(feature = "documents", feature = "code-search"))]
 pub use crate::vector_backend::{
     Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorHit, VectorNamespace,
     VectorRow,
