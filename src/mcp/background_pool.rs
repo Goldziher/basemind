@@ -11,16 +11,22 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 /// The build-slot count the host configured, set at most once before the first build.
 static CONFIGURED_BUILD_SLOTS: OnceLock<usize> = OnceLock::new();
 
-/// Fix how many read-stack builds may run at once, for the pool's threads and the build gate. The
-/// first call wins and later ones are ignored, so a host that never calls it keeps
-/// [`crate::pool_config::default_build_slots`]. Returns the count in force.
+/// Fix how many read-stack builds may run at once, for the pool's threads and the build gate.
+///
+/// The count is process-wide: the first call wins and later ones are ignored, because one gate serves
+/// every workspace a process hosts and it must not be resized under builds it already admitted. A
+/// host that never calls it keeps [`crate::pool_config::default_build_slots`]. [`crate::comms::workspace_pool::WorkspacePool::with_config`]
+/// is the only caller, so the first pool built decides; this stays the contract until the pool moves
+/// into the engine (#559), which can then own one gate per pool. Returns the count in force.
+#[cfg(feature = "comms")]
 pub(crate) fn configure_build_slots(slots: usize) -> usize {
     *CONFIGURED_BUILD_SLOTS.get_or_init(|| slots.max(1))
 }
 
 /// How many read-stack builds may run at once: the configured count, else
 /// [`crate::pool_config::default_build_slots`]. The daemon's read-stack build gate holds this many
-/// permits.
+/// permits. The count is process-wide and fixed by the first pool configured
+/// (`configure_build_slots`).
 pub(crate) fn build_slots() -> usize {
     CONFIGURED_BUILD_SLOTS
         .get()

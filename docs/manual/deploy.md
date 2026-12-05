@@ -136,7 +136,8 @@ basemind comms doctor --probe        # lists live daemons and asks each whether 
   | Hot workspaces (an open index each) | 4, evicted least recently used; idle entries dropped after 15 minutes | No: a constant (`DEFAULT_HOT_CAP`, `WORKSPACE_HOT_TTL`) |
   | Warm read stacks | 3 | `BASEMIND_WARM_READ_STACKS` |
   | A read stack idle after its last session | dropped after 10 minutes | No: a constant |
-  | Concurrent rescans | 4 | No: a constant (`MAX_CONCURRENT_RESCANS`) |
+  | Concurrent rescans | 4 | No: `PoolConfig::scan_slots` (`DEFAULT_SCAN_SLOTS`) |
+  | Concurrent read-stack builds | 1–3, from the core count | No: `PoolConfig::build_slots` (`build_slots_for`) |
   | Daemon idle exit | 10 minutes | `BASEMIND_COMMS_IDLE_REAP_SECS` |
   | Heavy and whole-corpus calls at once, and the wait before `server_busy` | from the core count; 2000 ms | `BASEMIND_DAEMON_HEAVY_CONCURRENCY`, `BASEMIND_DAEMON_MEDIUM_CONCURRENCY`, `BASEMIND_DAEMON_QUEUE_WAIT_MS` |
   | A workspace's `[resources]` and `[scan]` values | clamped to the daemon's ceilings | `BASEMIND_DAEMON_MAX_*` |
@@ -144,6 +145,9 @@ basemind comms doctor --probe        # lists live daemons and asks each whether 
   The constants are machine-global and deliberately not configuration keys: the daemon builds them
   before any workspace is known (`docs/ARCHITECTURE.md`, "Resource governance"). On a large host
   the daemon's ceilings are the knob to raise. `index_status` reports the admission counters.
+  The scan and build slots are process-wide and the first pool built fixes them; a second pool in
+  the same process runs under the first pool's counts, so give the bound to the first pool or use
+  a second process.
 
 - **Logs.** The daemon appends stdout and stderr to `daemon.log` in the comms generation directory
   (`<comms dir>/g1/`), rotates it to `daemon.log.1` past 8 MiB when it spawns and trims it in place

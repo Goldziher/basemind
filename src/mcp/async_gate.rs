@@ -8,6 +8,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(feature = "comms")]
 use crate::permit_gate::{Permit, PermitGate};
 use tokio::sync::Notify;
 
@@ -36,12 +37,18 @@ pub(crate) async fn wait_for<T>(freed: &Notify, mut take: impl FnMut() -> Option
 }
 
 /// A [`PermitGate`] whose slots a task waits for without holding a thread. A clone shares the slots.
+///
+/// Built only for hosted work that waits asynchronously ([`crate::comms`]): a build without that
+/// front end admits work through the engine's synchronous gates, so this module would otherwise
+/// carry an unused type into every build.
+#[cfg(feature = "comms")]
 #[derive(Clone)]
 pub(crate) struct AsyncGate {
     gate: PermitGate,
     freed: Freed,
 }
 
+#[cfg(feature = "comms")]
 impl AsyncGate {
     /// A gate of `limit` slots, with zero raised to one.
     pub(crate) fn new(limit: usize) -> Self {
@@ -80,6 +87,6 @@ pub(crate) async fn timeout<T>(wait: Duration, work: impl Future<Output = T>) ->
     tokio::time::timeout(wait, work).await.ok()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "comms"))]
 #[path = "async_gate_tests.rs"]
 mod tests;
