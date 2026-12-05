@@ -21,6 +21,11 @@ pub struct TestHit {
     /// resolution of the weakest site, one of `same_file`, `imported`, `path_match`, `name_only`.
     /// Only a proven (`same_file` or `imported`) route is a sure reach.
     pub grade: &'static str,
+    /// Every kind of evidence that ties the file to the target: `import` (a resolved import route),
+    /// `name_call` (a call site naming the target) and `name_convention` (the file is named after
+    /// the target's file, as `foo_test.rs`, `test_foo.py`, `foo.test.ts` or `FooTest.java` are for
+    /// `foo`).
+    pub evidence: Vec<&'static str>,
     /// The test framework the file's language and the repository's manifests point to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framework: Option<&'static str>,

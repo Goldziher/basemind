@@ -60,6 +60,8 @@ impl Workspace {
     pub(crate) fn git_hotspots_all(&self) -> Result<HotspotsResponse, EngineError> {
         let p = HotspotsParams {
             since: None,
+            until: None,
+            rev: None,
             path: None,
             limit: None,
         };
@@ -185,11 +187,43 @@ fn collect_window(
 /// The window's commits from the git-history index when it holds HEAD as a tip, else a live walk of at
 /// most [`LIVE_COMMIT_CAP`] commits.
 pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<Window, EngineError> {
+    window_ending(ws, span, keep_files, WindowEnd::Head)
+}
+
+/// Where a window ends.
+pub(super) enum WindowEnd<'a> {
+    /// At HEAD's commit time.
+    Head,
+    /// At the last second of a UTC day, as Unix seconds.
+    At(i64),
+    /// At the commit time of a revision.
+    Rev(&'a str),
+}
+
+/// [`window_of`] ending at `end` instead of HEAD's commit time. The walk still starts at the tips
+/// and skips the commits authored after the end, so a window far behind HEAD reads more commits
+/// before it reaches its own.
+pub(super) fn window_ending(
+    ws: &Workspace,
+    span: i64,
+    keep_files: bool,
+    end: WindowEnd<'_>,
+) -> Result<Window, EngineError> {
     let repo = require_git_repo(ws)?;
     let head = head_sha(repo)?;
-    let end = repo
-        .commit_time(&head)
-        .ok_or_else(|| EngineError::internal(format!("HEAD {head}: no commit time")))?;
+    let end = match end {
+        WindowEnd::Head => repo
+            .commit_time(&head)
+            .ok_or_else(|| EngineError::internal(format!("HEAD {head}: no commit time")))?,
+        WindowEnd::At(end) => end,
+        WindowEnd::Rev(rev) => {
+            let sha = repo.resolve_rev(rev).map_err(|e| {
+                EngineError::invalid_argument(format!("`git_hotspots`: `rev` does not name a revision: {e}"))
+            })?;
+            repo.commit_time(&sha)
+                .ok_or_else(|| EngineError::invalid_argument(format!("`git_hotspots`: `rev` {rev} is not a commit")))?
+        }
+    };
     let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
     if let Some(index) = git_history_if_fresh(ws, &head) {
         let mut window = collect_window(
@@ -404,6 +438,24 @@ struct Candidate {
     )>,
 }
 
+/// The window end `until` (a UTC day) or `rev` names; HEAD's commit time when neither is given.
+fn window_end<'a>(until: Option<&str>, rev: Option<&'a str>) -> Result<WindowEnd<'a>, EngineError> {
+    match (until, rev) {
+        (Some(_), Some(_)) => Err(EngineError::invalid_argument(
+            "`git_hotspots`: give `until` or `rev`, not both: each one ends the window",
+        )),
+        (Some(until), None) => super::search::parse_date(until.trim())
+            .map(|day| WindowEnd::At(day + SECS_PER_DAY - 1))
+            .ok_or_else(|| {
+                EngineError::invalid_argument(format!(
+                    "`git_hotspots`: `until` must be a day such as `2026-01-31`, not `{until}`"
+                ))
+            }),
+        (None, Some(rev)) => Ok(WindowEnd::Rev(rev)),
+        (None, None) => Ok(WindowEnd::Head),
+    }
+}
+
 fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<HotspotsResponse, EngineError> {
     let started = std::time::Instant::now();
     let since = p.since.unwrap_or_else(|| SINCE_DEFAULT.to_string());
@@ -426,8 +478,17 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
     });
     let scope = scope.as_deref().filter(|scope| !scope.is_empty() && *scope != b".");
 
-    let window = window_of(ws, span, false)?;
+    let end = window_end(p.until.as_deref(), p.rev.as_deref())?;
+    let moved = !matches!(end, WindowEnd::Head);
+    let window = window_ending(ws, span, false, end)?;
     let mut notes = Vec::new();
+    if moved {
+        notes.push(
+            "the window ends before HEAD: lines, symbols, the longest function and importers are read from \
+             the current index, not as of the window's end"
+                .to_string(),
+        );
+    }
     // Built before the store read below: building takes that lock itself.
     let graph = match import_graph(ws) {
         Ok(graph) => Some(graph),

@@ -656,6 +656,39 @@ mod scanned {
     }
 
     #[test]
+    fn code_refs_pins_a_definition_by_symbol_id_and_names_it_in_the_answer() {
+        use crate::engine::types::refs::{CodeRefsParams, CodeRefsResult};
+        let (_dir, ws) = two_renders();
+        let refs = |name: String, path: Option<&str>, line: Option<u32>| {
+            let params = CodeRefsParams {
+                name: Some(name),
+                relation: None,
+                path: path.map(RelPath::from),
+                line,
+                column: None,
+                depth: None,
+                match_mode: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                resolution: None,
+                changed: None,
+            };
+            match ws.code_refs(params) {
+                Ok(CodeRefsResult::Callers(callers)) => callers,
+                other => panic!("expected callers, got {other:?}"),
+            }
+        };
+        let id = id_of(&ws, "src/f.rs", 1);
+        let by_id = refs(id.clone(), None, None);
+        let by_place = refs("render".to_string(), Some("src/f.rs"), Some(1));
+        assert_eq!(by_id.definition.path, by_place.definition.path);
+        assert_eq!(by_id.definition.line, by_place.definition.line);
+        assert_eq!(by_id.total, by_place.total);
+        assert_eq!(by_id.definition.symbol_id, id);
+    }
+
+    #[test]
     fn an_unknown_symbol_id_or_one_beside_a_pin_is_refused() {
         let (_dir, ws) = two_renders();
         let refused = |p: ImpactParams| match ws.code_impact(p) {

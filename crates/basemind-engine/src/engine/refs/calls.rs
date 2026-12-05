@@ -194,12 +194,24 @@ pub(crate) fn run_find_callers(
         params.line,
     )?
     .symbol;
+    let symbol_id = l1
+        .symbols
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, symbol))
+        .map(|at| crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols).swap_remove(at))
+        .unwrap_or_default();
     let definition = DefinitionView {
         path: params.path.clone(),
         name: symbol.name.clone(),
         kind: kind_to_str(symbol.kind),
         line: symbol.start_row + 1,
         column: symbol.start_col + 1,
+        symbol_id,
+        qualified_name: symbol.scope.qualified_name.clone(),
+        span: symbol
+            .scope
+            .has_span()
+            .then(|| crate::engine::types::code::SymbolSpan::from(&symbol.scope)),
     };
 
     let (stamped, cursor_bytes) = unstamp(params.cursor.as_ref())?.unzip();

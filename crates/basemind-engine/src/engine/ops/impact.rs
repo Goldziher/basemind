@@ -95,9 +95,9 @@ impl Workspace {
 }
 
 /// The definition a symbol target is pinned to: its file and, when given, its first line.
-struct Pin {
-    path: RelPath,
-    line: Option<u32>,
+pub(super) struct Pin {
+    pub(super) path: RelPath,
+    pub(super) line: Option<u32>,
 }
 
 impl Pin {
@@ -120,7 +120,7 @@ fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
 }
 
 /// Whether `text` is a `symbol_id`: 32 lowercase hex characters, as `code outline` lists them.
-fn is_symbol_id(text: &str) -> bool {
+pub(super) fn is_symbol_id(text: &str) -> bool {
     text.len() == SYMBOL_ID_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -135,13 +135,13 @@ fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin
             "a `symbol_id` pins one definition; drop `symbol_path` and `symbol_line`",
         ));
     }
-    let (name, pin) = resolve_symbol_id(ws, id)?;
+    let (name, pin) = resolve_symbol_id(ws, "code impact", id)?;
     p.symbol = Some(name);
     Ok(Some(pin))
 }
 
 /// The name and place of the indexed definition whose `symbol_id` is `id`.
-fn resolve_symbol_id(ws: &Workspace, id: &str) -> Result<(String, Pin), EngineError> {
+pub(super) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
     let store = ws.store_read();
     let cache = ws.cache.load_full();
     for path in store.index.files.keys() {
@@ -161,7 +161,7 @@ fn resolve_symbol_id(ws: &Workspace, id: &str) -> Result<(String, Pin), EngineEr
         }
     }
     Err(EngineError::invalid_argument(format!(
-        "`code impact`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
+        "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
          outline`, or pass the symbol's name"
     )))
 }

@@ -358,3 +358,53 @@ mod scanned {
         );
     }
 }
+
+#[test]
+fn a_test_file_names_its_evidence_and_the_stem_it_is_named_after() {
+    let stems = [
+        ("tests/test_lib.py", "lib"),
+        ("tests/lib_test.go", "lib"),
+        ("tests/lib_tests.rs", "lib"),
+        ("web/lib.test.ts", "lib"),
+        ("src/test/LibTest.java", "lib"),
+        ("spec/lib_spec.rb", "lib"),
+        ("tests/other.rs", "other"),
+        ("tests/test.rs", "test"),
+    ];
+    for (path, want) in stems {
+        assert_eq!(tested_stem(&RelPath::from(path)), want, "{path}");
+    }
+    let answer = impact(
+        vec![
+            hit("tests/lib_test.rs", 1, "src/lib.rs"),
+            hit("tests/other.rs", 1, "src/lib.rs"),
+        ],
+        vec![
+            caller("tests/lib_test.rs", 1, "imported"),
+            caller("tests/named.rs", 1, "name_only"),
+        ],
+        vec![
+            step("src/lib.rs", 0),
+            step("tests/lib_test.rs", 1),
+            step("tests/other.rs", 1),
+            step("tests/named.rs", 1),
+        ],
+    );
+    let response = tests_of(answer, JsRunner::Npm);
+    let evidence: Vec<(String, Vec<&str>)> = response
+        .tests
+        .iter()
+        .map(|test| (test.path.to_string(), test.evidence.clone()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (
+                "tests/lib_test.rs".to_string(),
+                vec!["import", "name_call", "name_convention"]
+            ),
+            ("tests/other.rs".to_string(), vec!["import"]),
+            ("tests/named.rs".to_string(), vec!["name_call"]),
+        ]
+    );
+}

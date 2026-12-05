@@ -12,7 +12,9 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeRefsParams {
-    /// Name called, implemented or defined; for `importers`, whole segments of the import path.
+    /// Name called, implemented or defined; for `importers`, whole segments of the import path. For
+    /// `callers`, a `symbol_id` (32 hex characters, as `code_outline` lists it) pins the one definition
+    /// it names, as `path` and `line` do.
     #[serde(default)]
     pub name: Option<String>,
     /// What to list (default `callers`). `definition` takes no `limit`, `cursor` or `max_tokens`.
@@ -520,6 +522,15 @@ pub struct DefinitionView {
     pub line: u32,
     /// 1-based column of the definition.
     pub column: u32,
+    /// The definition's stable `symbol_id`, as `code_outline` lists it; pass it as `name` to pin the
+    /// same definition again.
+    pub symbol_id: String,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole definition, from its first decorator or attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
 }
 
 /// A resolved definition site returned by `goto_definition`.

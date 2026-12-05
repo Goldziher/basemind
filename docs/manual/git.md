@@ -92,7 +92,9 @@ computes them for the window, slower, with the same answer.
 window (`--since`, default `90d`), lines, symbols, the longest function and importers, keeping the
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
 numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
-HEAD's commit time and counts the commits authored in it; a rebased or merged branch whose commits
+HEAD's commit time, or at the end of the UTC day `--until YYYY-MM-DD` names, or at the commit time of
+`--rev <revision>` (not both); lines, symbols, the longest function and importers are then still read
+from the current index, which the answer says in `notes`. It counts the commits authored in the window; a rebased or merged branch whose commits
 keep older author dates is passed over, not taken for the window's start. Each row also carries
 `ownership`: the `top_author` (lowercased email), their `top_share` of the file's commits in the window
 as a whole percentage, and the `bus_factor`, the fewest authors whose commits together make up 80% of

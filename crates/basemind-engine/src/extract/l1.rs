@@ -248,7 +248,7 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                         | SymbolKind::Setter
                 )
             )
-            .then(|| super::metrics::measure(node, source));
+            .then(|| super::metrics::measure(lang, node, source));
         }
     }
 

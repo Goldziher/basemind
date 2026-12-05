@@ -330,6 +330,8 @@ fn hotspots_count_the_history_an_unshallowed_clone_gained() {
         let window_commits = || {
             ws.git_hotspots(HotspotsParams {
                 since: None,
+                until: None,
+                rev: None,
                 path: None,
                 limit: None,
             })

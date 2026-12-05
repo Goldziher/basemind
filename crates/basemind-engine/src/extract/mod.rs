@@ -179,7 +179,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 21: shell `source` and `.` with a literal path are imports and every simple command is a call
 ///   site; a Terraform or HCL `var.`, `local.`, `module.`, `data.` or resource-address reference is a
 ///   call site on the declaring block, and a module `source` with a relative path is an import.
-pub const EXTRACT_EPOCH: u16 = 21;
+/// - 22: symbol metrics read a table of node kinds per language (Go, Java, JavaScript, TypeScript,
+///   C, C++, C#, Rust, Python and shell) instead of one shared table.
+pub const EXTRACT_EPOCH: u16 = 22;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

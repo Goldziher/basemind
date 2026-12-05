@@ -8,9 +8,17 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HotspotsParams {
-    /// Window ending at HEAD's commit time: `<N>d`, `<N>w` or `<N>y`; default `90d`.
+    /// Window length: `<N>d`, `<N>w` or `<N>y`; default `90d`. It ends at HEAD's commit time unless
+    /// `until` or `rev` moves it.
     #[serde(default)]
     pub since: Option<String>,
+    /// End the window at the end of this UTC day (`YYYY-MM-DD`) instead of at HEAD's commit time.
+    /// Not with `rev`.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// End the window at the commit time of this revision instead of HEAD's. Not with `until`.
+    #[serde(default)]
+    pub rev: Option<String>,
     /// Only files at this path or under this directory.
     #[serde(default)]
     pub path: Option<RelPath>,
@@ -74,9 +82,9 @@ pub struct HotspotRow {
 /// The answer of `basemind git hotspots`.
 #[derive(Debug, Serialize)]
 pub struct HotspotsResponse {
-    /// The window as asked (`90d`).
+    /// The window length as asked (`90d`).
     pub since: String,
-    /// Unix seconds: the window is `[window_start, window_end]`, ending at HEAD's commit time.
+    /// Unix seconds: the window is `[window_start, window_end]`, ending at HEAD's commit time, or where `until` or `rev` put it.
     pub window_start: i64,
     pub window_end: i64,
     /// Commits in the window.

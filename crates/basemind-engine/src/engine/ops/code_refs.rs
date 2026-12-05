@@ -82,8 +82,29 @@ impl Workspace {
     }
 }
 
-fn code_refs(ws: &Workspace, p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
+/// Replace a `symbol_id` given as the `name` of relation `callers` by the definition's name, file and
+/// line, the pin `path` and `line` give. An id beside `path` or `line` is refused: it already pins.
+fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams) -> Result<(), EngineError> {
+    let Some(id) = p.name.as_deref().filter(|name| super::impact::is_symbol_id(name)) else {
+        return Ok(());
+    };
+    if p.path.is_some() || p.line.is_some() {
+        return Err(EngineError::invalid_argument(format!(
+            "`code_refs`: a `symbol_id` pins one definition; drop `path` and `line`; {REFS_SHAPES}"
+        )));
+    }
+    let (name, pin) = super::impact::resolve_symbol_id(ws, "code_refs", id)?;
+    p.name = Some(name);
+    p.path = Some(pin.path);
+    p.line = pin.line;
+    Ok(())
+}
+
+fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
     let relation = Relation::parse(p.relation.as_deref())?;
+    if relation == Relation::Callers {
+        pin_symbol_id(ws, &mut p)?;
+    }
     let substring = Matching::parse(p.match_mode.as_deref())? == Matching::Substring;
     let shape_error = |problem: &str| EngineError::invalid_argument(format!("`code_refs`: {problem}; {REFS_SHAPES}"));
     if relation != Relation::Definition && p.column.is_some() {
