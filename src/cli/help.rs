@@ -31,7 +31,8 @@ next. Nor does it build the git-history index from scratch: a `git-history: buil
 background` line counts the commits that pass indexes (history tools walk git until it is done);
 an append of new commits runs before the scan returns. With a daemon running, a working-tree scan
 is forwarded to it; a scan never starts a daemon.
-A newer minor release rebuilds the index on its first scan.
+A release that bumps a persisted format constant rebuilds that store on its first scan; the release
+minor alone rebuilds nothing.
 
 Example:
   basemind scan
@@ -321,8 +322,8 @@ Next: `basemind memory list` to confirm nothing is left.";
 
 /// `basemind upgrade`.
 pub const UPGRADE: &str = "\
-When to use: before installing a release that bumps the release minor, to see what the next scan
-rebuilds.
+When to use: before installing a release that bumps a persisted format constant (the blob, index,
+git-cache or git-history format), to see what the next scan rebuilds.
 
 Returns: per repository group and workspace, what is rebuilt, the bytes that frees and needs, and a
 scan estimate. It reads only; nothing is converted until each workspace's next scan.

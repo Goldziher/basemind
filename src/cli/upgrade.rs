@@ -1,4 +1,4 @@
-//! `basemind upgrade --plan`: the dry run of a release-minor rebuild ([`crate::upgrade_plan`]).
+//! `basemind upgrade --plan`: the dry run of a format-bump rebuild ([`crate::upgrade_plan`]).
 
 use std::io::Write;
 
@@ -11,7 +11,7 @@ use crate::cli::render::render_json;
 /// Arguments of `basemind upgrade`.
 #[derive(Args, Debug)]
 pub struct UpgradeArgs {
-    /// Print, per repository group and workspace, what the next scan rebuilds after a release-minor
+    /// Print, per repository group and workspace, what the next scan rebuilds after a persisted-format
     /// bump, the bytes that frees and needs, and a scan estimate. Reads only; changes nothing.
     #[arg(long)]
     pub plan: bool,

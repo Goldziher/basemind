@@ -796,10 +796,11 @@ jobs:
       ref: ${{ github.sha }}
       version: ${{ needs.release-version.outputs.version }}
 
-  # ~keep The upgrade users hit is across a minor bump (index wipe, new blob namespace, protocol
-  # ~keep generation), but the tree carries the released minor until the release commit. This job
-  # ~keep runs the real bump procedure in its own checkout, never committed, then the upgrade test
-  # ~keep against the last release, which must now be of an older minor.
+  # ~keep The upgrade users hit is across a release that bumps a persisted format (index wipe, new
+  # ~keep blob namespace) or the protocol generation, which the release procedure moves with the minor, but the
+  # ~keep tree carries the released minor until the release commit. This job runs the real bump
+  # ~keep procedure in its own checkout, never committed, then the upgrade test against the last
+  # ~keep release, which must now be of an older minor.
   upgrade-next-minor:
     name: upgrade test across the next minor
     if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/main')

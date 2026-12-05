@@ -1,0 +1,55 @@
+{
+  "index_format": 41,
+  "file_map_l1": {
+    "schema_ver": 34,
+    "language": "rust",
+    "size_bytes": 42,
+    "had_errors": false,
+    "error_count": 0,
+    "symbols": [
+      {
+        "name": "run",
+        "kind": "function",
+        "start_byte": 0,
+        "end_byte": 14,
+        "start_row": 0,
+        "start_col": 0,
+        "signature": "pub fn run()"
+      }
+    ],
+    "imports": [
+      {
+        "module": "std::io",
+        "raw": "use std::io;",
+        "start_byte": 15,
+        "end_byte": 27
+      }
+    ],
+    "extract_epoch": 21
+  },
+  "provenance": {
+    "revision": {
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "dirty": false
+    },
+    "builder": {
+      "version": "0.0.0",
+      "format": 34,
+      "extract_epoch": 21,
+      "code_digest": "code",
+      "doc_digest": "doc",
+      "embedding_model": "model"
+    },
+    "origin": "scanned",
+    "history": [
+      {
+        "origin": "scanned",
+        "revision": {
+          "commit": "0123456789abcdef0123456789abcdef01234567",
+          "dirty": false
+        },
+        "at": 10
+      }
+    ]
+  }
+}

@@ -44,8 +44,8 @@ A repository checks in what every teammate shares; each teammate's machine keeps
   them on.
 - A repository cannot set these variables: the cache, the caps and the grants are the operator's.
 - Keep the team on one minor release. A checked-in `basemind.toml` that uses a key an older release
-  does not know stops loading for a teammate on that release, and each minor release rebuilds the
-  index on its first scan.
+  does not know stops loading for a teammate on that release, and a release that bumps a
+  persisted format rebuilds that store on its first scan.
 
 ## The MCP server
 
@@ -68,7 +68,7 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 | `basemind cache clear` | Clear one component (`--component`); everything but `git-cache` needs `--yes` off a terminal. |
 | `basemind models list` | The embedding presets, reranker presets, tokenizer and OCR trained data this build can download. |
 | `basemind models prefetch` | Download models into the model cache ahead of use (`--embedding`, `--reranker`, `--tokenizer`, `--ocr`; no flag fetches a default configuration's). |
-| `basemind upgrade --plan` | Before a release-minor rebuild: per group and workspace, what is rebuilt, the bytes freed and needed, and a scan estimate. Writes nothing. |
+| `basemind upgrade --plan` | Before a format-bump rebuild: per group and workspace, what is rebuilt, the bytes freed and needed, and a scan estimate. Writes nothing. |
 | `basemind index export <dest>` | Write the blobs of this data home to a tar that seeds another: a CI job, a container image or an air-gapped install. Carries the blob namespace of this release only; the index and vectors are not in it yet. |
 | `basemind index import <src>` | Read such a tar into this data home. A format mismatch is refused naming both versions, every blob is checked against the manifest and for an entry path outside the archive before any is placed, and `--max-bytes` bounds what is read. The first scan then finds the blobs in place. |
 

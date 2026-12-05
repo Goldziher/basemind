@@ -134,3 +134,7 @@ mod tests {
 #[cfg(test)]
 #[path = "format_guard_tests.rs"]
 mod format_guard_tests;
+
+#[cfg(test)]
+#[path = "format_golden_tests.rs"]
+mod format_golden_tests;

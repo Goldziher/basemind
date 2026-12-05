@@ -19,8 +19,8 @@ Every step here uses the CLI, so it works while the MCP server is down.
 6. **MCP tools missing or failing.** A stdio MCP server cannot be restarted from inside the
    session; reconnect it from the host (Claude Code's MCP panel, Cursor's MCP settings). Meanwhile
    the CLI reads the same cache: `basemind code …`, `basemind git …`.
-7. **After an upgrade.** Run `basemind comms stop` so the next call starts the new daemon. A newer
-   minor release rebuilds the index on its first scan.
+7. **After an upgrade.** Run `basemind comms stop` so the next call starts the new daemon. A release
+   that bumps a persisted format rebuilds that store on its first scan.
 8. **Too many daemons, or a daemon that will not serve.** `basemind comms doctor --probe` lists
    each live daemon and asks whether it can serve; it prunes dead registry entries.
 9. **A tool says a feature is missing.** The binary was built without it; the release binary has
