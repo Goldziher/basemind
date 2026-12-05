@@ -147,3 +147,5 @@ them.
 | [0056](0056-memory-scope-and-remote-changes.md) | Memory scope: a path-keyed store, notes refiled on a remote change | Proposed |
 | [0057](0057-impact-callers-graded-by-resolution.md) | `code impact`: callers graded by resolution, and downstream dependencies | Accepted (amended by ADR-0058) |
 | [0058](0058-impact-buckets-order-and-gate.md) | `code impact`: buckets, order of work and `--fail-above` | Accepted |
+| [0059](0059-impact-dependents-from-revision-indexes.md) | `code impact`: changed symbols' dependents come from the index of their revision | Proposed |
+| [0060](0060-symbol-granularity-hotspots.md) | `git hotspots --granularity symbol`: per-symbol churn, percentiles, no composite score | Accepted |

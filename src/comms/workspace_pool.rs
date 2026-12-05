@@ -269,8 +269,12 @@ impl WorkspacePool {
 
     /// Construct an empty pool bounded by `config`.
     ///
-    /// The config also sizes the daemon's scan slots and read-stack build slots, which are process
-    /// wide: the first pool built decides them.
+    /// The config also sizes the daemon's scan slots ([`PoolConfig::scan_slots`]) and read-stack
+    /// build slots ([`PoolConfig::build_slots`]). Both are process-wide and the first pool built
+    /// decides them: one gate serves every workspace in the process, and resizing it under work it
+    /// already admitted would break the bound. A later pool with a different `scan_slots` or
+    /// `build_slots` serves its own workspaces under the first pool's counts. This stays the
+    /// contract until the pool moves into the engine (#559), which can then own one gate per pool.
     pub(crate) fn with_config(config: PoolConfig) -> Self {
         crate::comms::scan_slots::configure(&config);
         crate::mcp::background_pool::configure_build_slots(config.build_slots);

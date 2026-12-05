@@ -293,7 +293,11 @@ impl DocStore {
     }
 
     /// Which of `keys` have a complete set of rows, and whether those rows carry vectors.
-    pub fn present(&self, keys: &[String]) -> Result<AHashMap<String, bool>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn present(&self, keys: &[String]) -> Result<AHashMap<String, bool>, RetrievalError> {
         let mut out = AHashMap::with_capacity(keys.len());
         if keys.is_empty() {
             return Ok(out);
@@ -317,10 +321,15 @@ impl DocStore {
             }
             Ok(out)
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Every `doc_key` the store holds a document row for.
-    pub fn keys(&self) -> Result<Vec<String>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn keys(&self) -> Result<Vec<String>, RetrievalError> {
         self.block_on(async {
             let table = self.table(DOCS_TABLE).await?;
             let mut stream = table
@@ -335,6 +344,7 @@ impl DocStore {
             }
             Ok(keys)
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Write the rows of `docs`, replacing any rows of the same keys. The chunk rows commit before
@@ -343,7 +353,11 @@ impl DocStore {
     ///
     /// Waits for a running sweep ([`Self::sweep_exclusive`]). The caller's file map on disk must
     /// already name every key of `docs`, or a sweep may delete them.
-    pub fn write(&self, docs: &[DocRows]) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be written.
+    pub fn write(&self, docs: &[DocRows]) -> Result<(), RetrievalError> {
         if docs.is_empty() {
             return Ok(());
         }
@@ -370,11 +384,16 @@ impl DocStore {
             self.lance.after_commit(&table, DOCS_TABLE).await;
             Ok(())
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Delete every row of `keys`, document rows first, so a key is never present without its
     /// chunk rows.
-    pub fn delete_keys(&self, keys: &[String]) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be deleted.
+    pub fn delete_keys(&self, keys: &[String]) -> Result<(), RetrievalError> {
         if keys.is_empty() {
             return Ok(());
         }
@@ -398,6 +417,7 @@ impl DocStore {
             }
             Ok(())
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// Hold off every write to this store until the guard drops. A sweep holds it from the read of
@@ -410,11 +430,17 @@ impl DocStore {
     /// Delete the rows of every key not in `live`. Returns how many documents went. This is the
     /// store's half of the dead-row sweep: the caller says what is live, the store lists nothing
     /// else (ADR-0029 rule 11).
-    pub fn delete_dead(&self, live: &AHashSet<String>) -> Result<usize> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be listed or deleted.
+    pub fn delete_dead(&self, live: &AHashSet<String>) -> Result<usize, RetrievalError> {
         let present: AHashSet<String> = self.keys()?.into_iter().collect();
         let dead: Vec<String> = present.iter().filter(|key| !live.contains(*key)).cloned().collect();
         // Chunk rows whose document row was never written (a cut-short write) are dead as well.
-        let orphans = self.orphan_chunk_keys(&present, live)?;
+        let orphans = self
+            .orphan_chunk_keys(&present, live)
+            .map_err(|error| RetrievalError::store(&error))?;
         let mut all = dead.clone();
         all.extend(orphans);
         all.sort_unstable();
@@ -448,7 +474,11 @@ impl DocStore {
     /// Build every missing index and bring the existing ones up to date with appended rows. An
     /// index on an empty table is left for the scan that first writes rows. Run at the end of a
     /// scan (ADR-0029 consequences: "index upkeep is added to the end of a scan").
-    pub fn maintain_indexes(&self) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when an index cannot be built or the store cannot be maintained.
+    pub fn maintain_indexes(&self) -> Result<(), RetrievalError> {
         self.block_on(async {
             for name in [DOC_CHUNKS_TABLE, DOCS_TABLE] {
                 let table = self.table(name).await?;
@@ -479,13 +509,18 @@ impl DocStore {
                     .with_context(|| format!("update {name} indexes"))?;
             }
             Ok(())
-        })?;
+        })
+        .map_err(|error| RetrievalError::store(&error))?;
         self.lance.maintain(super::SCAN_RETENTION)
     }
 
     /// What a search can use: whether the full-text index exists (the lexical lane fails without
     /// one) and how many chunk rows carry a vector.
-    pub fn capabilities(&self) -> Result<StoreCapabilities> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn capabilities(&self) -> Result<StoreCapabilities, RetrievalError> {
         self.block_on(async {
             let table = self.table(DOC_CHUNKS_TABLE).await?;
             let lexical = table
@@ -501,12 +536,22 @@ impl DocStore {
                 .context("count embedded doc_chunks")?;
             Ok(StoreCapabilities { lexical, rows, vectors })
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The vector lane: the `k` nearest chunks under `predicate`, exactly (ADR-0029 rule 6: no
     /// vector index below 50,000 pre-filtered rows, and none is built today). Chunks without a
     /// vector are never returned.
-    pub fn nearest(&self, query: &[f32], predicate: &DocPredicate, k: usize) -> Result<Vec<DocChunkHit>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn nearest(
+        &self,
+        query: &[f32],
+        predicate: &DocPredicate,
+        k: usize,
+    ) -> Result<Vec<DocChunkHit>, RetrievalError> {
         if predicate.selects_nothing() {
             return Ok(Vec::new());
         }
@@ -522,11 +567,22 @@ impl DocStore {
                 .select(Select::columns(HIT_COLUMNS));
             collect(predicate.apply(search)).await
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The lexical lane: BM25 over chunk text under `predicate`, `fuzzy` allowing one edit per
     /// term. Fails when the full-text index does not exist yet; see [`Self::capabilities`].
-    pub fn lexical(&self, text: &str, predicate: &DocPredicate, k: usize, fuzzy: bool) -> Result<Vec<DocChunkHit>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn lexical(
+        &self,
+        text: &str,
+        predicate: &DocPredicate,
+        k: usize,
+        fuzzy: bool,
+    ) -> Result<Vec<DocChunkHit>, RetrievalError> {
         if predicate.selects_nothing() {
             return Ok(Vec::new());
         }
@@ -544,10 +600,15 @@ impl DocStore {
                 .select(Select::columns(HIT_COLUMNS));
             collect(predicate.apply(search)).await
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The chunks `ords` of each document in `wanted`: the neighbours a page expands into.
-    pub fn chunks(&self, wanted: &[(String, Vec<u32>)]) -> Result<Vec<DocChunkHit>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn chunks(&self, wanted: &[(String, Vec<u32>)]) -> Result<Vec<DocChunkHit>, RetrievalError> {
         let clauses: Vec<String> = wanted
             .iter()
             .filter(|(_, ords)| !ords.is_empty())
@@ -571,10 +632,15 @@ impl DocStore {
                 .select(Select::columns(HIT_COLUMNS));
             collect(query).await
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The document rows of `keys`.
-    pub fn documents(&self, keys: &[String]) -> Result<Vec<DocMeta>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn documents(&self, keys: &[String]) -> Result<Vec<DocMeta>, RetrievalError> {
         if keys.is_empty() {
             return Ok(Vec::new());
         }
@@ -596,10 +662,15 @@ impl DocStore {
             }
             Ok(out)
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The keys of the documents carrying any of `keywords` (lower-cased whole keywords).
-    pub fn keys_with_keywords(&self, keywords: &[String]) -> Result<Vec<String>> {
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read.
+    pub fn keys_with_keywords(&self, keywords: &[String]) -> Result<Vec<String>, RetrievalError> {
         if keywords.is_empty() {
             return Ok(Vec::new());
         }
@@ -622,6 +693,7 @@ impl DocStore {
             }
             Ok(keys)
         })
+        .map_err(|error| RetrievalError::store(&error))
     }
 }
 

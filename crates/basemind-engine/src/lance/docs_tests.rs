@@ -125,7 +125,9 @@ fn a_fuzzy_rerun_that_finds_less_keeps_the_exact_hits() {
         store: Some(&store),
         live,
         owed: 0,
-        embed: Err("off".to_string()),
+        embed: Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+            "off".to_string(),
+        )),
         rerank: None,
     };
     let ranking = crate::lance::docs_rank::rank(&request.query, &filters, inputs).unwrap();
@@ -151,7 +153,9 @@ fn a_cancelled_rank_runs_no_lane() {
         store: Some(&store),
         live,
         owed: 0,
-        embed: Err("off".to_string()),
+        embed: Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+            "off".to_string(),
+        )),
         rerank: None,
     };
     let outcome = crate::lance::docs_rank::rank_until(&request.query, &filters, inputs, &|| true);

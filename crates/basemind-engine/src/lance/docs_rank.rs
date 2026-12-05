@@ -169,7 +169,7 @@ impl LiveDocs {
 }
 
 /// How the vector lane gets its query vector: `Ok` the vector, `Err` why it cannot.
-pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, String>;
+pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError>;
 
 /// The reranker to run, when it is on.
 #[derive(Debug, Clone)]
@@ -188,7 +188,7 @@ pub struct RankInputs<'a> {
     /// Paths still owed their rows by an interrupted or deferred scan.
     pub owed: usize,
     /// The vector lane's query embedder, or why the lane is off.
-    pub embed: Result<QueryEmbedder<'a>, String>,
+    pub embed: Result<QueryEmbedder<'a>, crate::scan_retrieval::RetrievalError>,
     pub rerank: Option<RerankSettings>,
 }
 
@@ -319,6 +319,12 @@ impl From<String> for LaneError {
     }
 }
 
+impl From<crate::scan_retrieval::RetrievalError> for LaneError {
+    fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
+        Self::Failed(format!("{error}"))
+    }
+}
+
 /// A lane's ranking: its hits, whether it ran fuzzy, and whether the liveness projection gave up
 /// at its cap with too few hits.
 struct Lane {
@@ -333,7 +339,7 @@ fn vector_lane(
     predicate: &DocPredicate,
     allowed: &AHashSet<String>,
     caps: StoreCapabilities,
-    embed: Result<QueryEmbedder<'_>, String>,
+    embed: Result<QueryEmbedder<'_>, crate::scan_retrieval::RetrievalError>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Lane, LaneError> {
     let embed = embed?;
@@ -421,7 +427,7 @@ fn project(
     predicate: &DocPredicate,
     allowed: &AHashSet<String>,
     cancelled: &dyn Fn() -> bool,
-    mut search: impl FnMut(usize) -> anyhow::Result<Vec<DocChunkHit>>,
+    mut search: impl FnMut(usize) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError>,
 ) -> Result<(Vec<DocChunkHit>, bool), LaneError> {
     let mut fetch_checked = |k: usize| {
         if cancelled() {

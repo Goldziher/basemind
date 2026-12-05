@@ -17,6 +17,7 @@ pub(crate) mod common;
 mod file;
 mod fingerprint;
 mod hotspots;
+mod hotspots_symbol;
 mod log;
 mod search;
 mod show;

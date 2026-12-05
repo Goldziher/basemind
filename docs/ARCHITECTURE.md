@@ -986,7 +986,14 @@ of a repository decode each shared file once:
 | `BASEMIND_WARM_READ_STACKS` | `3` | Daemon-hosted read stacks kept warm at once. Building one past the cap sheds the least-recently-used, skipping any workspace with a live connection. |
 | read-stack idle TTL | `10 min` | A read stack unused this long since its last session ended is dropped while its hot store entry survives (swept every 60 s), against the 15-minute TTL for the entry itself. Deliberately not shorter: the warm-stack **cap** is what bounds residency, so a tighter clock buys at most three stacks while reaching the staleness window below more often. |
 
-Both are machine-global daemon knobs, so they are constants with an env override rather than
+The pool also sizes the two work bounds the daemon admits against: `PoolConfig::scan_slots`
+(default 4, one per concurrent rescan) and `PoolConfig::build_slots` (one per four cores, clamped
+1–3, for hosted read-stack builds). Both are process-wide and the first pool built fixes them: one
+gate serves every workspace in the process, so a later pool with different counts runs under the
+first pool's counts. That stays the contract until the pool moves into the engine (#559), which can
+own one gate per pool.
+
+Both warm-stack knobs are machine-global, so they are constants with an env override rather than
 `[resources]` keys: the pool is built before any workspace is known, and a per-workspace config key
 would have no answer to which workspace's number governs the shared daemon. Shedding a stack is safe
 because it is a projection of the same on-disk blobs — the next connection rebuilds it and answers
