@@ -53,4 +53,5 @@ Every list takes `limit` and `cursor` and returns `next_cursor` while more remai
 - `span_limit`, `git_log`: Follow `next_cursor`, an empty page included, until it is absent.
 - `unindexed_scan`, `git_log`: No history index, newest commits only: wait for it (`index_status`), repeat.
 - `commit_cap`, `basemind git hotspots`: The window holds more commits than the walk reads: narrow `since`.
+- `symbol_history_cap`, `basemind git hotspots --granularity symbol`: A file changed more often in the window than the 50 commits the symbol walk reads: narrow `since`.
 - `shallow_clone`, `git_log`, `git_blame`: An absent commit is inconclusive: `git fetch --unshallow`.

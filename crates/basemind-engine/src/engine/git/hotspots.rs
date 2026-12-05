@@ -5,7 +5,11 @@
 //! function (the outline), and importers (the import graph's in-degree). The population ranked is
 //! every indexed file in scope that a commit in the window touched; a file is reported when two or
 //! more of its signals are in that signal's top slice. There is no composite score: rows sort by
-//! how many signals coincide, then by commits. Branch or nesting counts are not measured.
+//! how many signals coincide, then by commits. Branch or nesting counts are not among the file
+//! signals.
+//!
+//! `--granularity symbol` (ADR-0060) ranks the function-like symbols of those files instead, with
+//! per-symbol churn from a bounded history walk; [`super::hotspots_symbol`] holds it.
 
 use ahash::{AHashMap, AHashSet};
 use rayon::prelude::*;
@@ -26,7 +30,7 @@ use crate::path::RelPath;
 /// The window when the caller names none.
 const SINCE_DEFAULT: &str = "90d";
 /// Each signal's top slice, as a percentage of the files ranked.
-const SLICE_PERCENT: u32 = 10;
+pub(super) const SLICE_PERCENT: u32 = 10;
 /// Rows returned when the caller names no `limit`, and the most returned.
 const LIMIT_DEFAULT: u32 = 20;
 const LIMIT_MAX: u32 = 200;
@@ -64,6 +68,7 @@ impl Workspace {
             rev: None,
             path: None,
             limit: None,
+            granularity: None,
         };
         run_hotspots(self, p, true)
     }
@@ -97,7 +102,7 @@ pub(super) struct Window {
     pub(super) end: i64,
     pub(super) commits: u32,
     /// Commits and the commits of each author per path.
-    per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)>,
+    pub(super) per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)>,
     /// Whether [`Window::add`] also records each commit's files in [`Window::commit_files`].
     keep_files: bool,
     /// Per commit in the window, its author time and the files it changed; kept only when asked
@@ -105,6 +110,9 @@ pub(super) struct Window {
     pub(super) commit_files: Vec<(i64, Vec<RelPath>)>,
     /// The sha of each commit of [`Window::commit_files`], in the same order.
     pub(super) commit_shas: Vec<String>,
+    /// The author of each commit of [`Window::commit_files`], in the same order: the lowercased
+    /// email, or the name when it has none.
+    pub(super) commit_authors: Vec<String>,
     /// Whether [`Window::commit_files`] names a file moved in the window by its newest path.
     pub(super) renames_followed: bool,
     /// Per path a commit of the window moved a file from, the path it moved to (its newest).
@@ -120,6 +128,7 @@ impl Window {
             let files = commit.files.iter().map(|(path, _)| path.clone()).collect();
             self.commit_files.push((commit.author_time_unix, files));
             self.commit_shas.push(commit.sha.clone());
+            self.commit_authors.push(author.clone());
         }
         for (path, _) in commit.files {
             let (commits, authors) = self.per_path.entry(path).or_default();
@@ -187,7 +196,7 @@ fn collect_window(
 /// The window's commits from the git-history index when it holds HEAD as a tip, else a live walk of at
 /// most [`LIVE_COMMIT_CAP`] commits.
 pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<Window, EngineError> {
-    window_ending(ws, span, keep_files, WindowEnd::Head)
+    window_ending(ws, span, keep_files, true, WindowEnd::Head)
 }
 
 /// Where a window ends.
@@ -202,11 +211,13 @@ pub(super) enum WindowEnd<'a> {
 
 /// [`window_of`] ending at `end` instead of HEAD's commit time. The walk still starts at the tips
 /// and skips the commits authored after the end, so a window far behind HEAD reads more commits
-/// before it reaches its own.
+/// before it reaches its own. `follow_renames` rewrites each kept commit's files to the newest path
+/// of a file the window moved (the git-history index must answer for it).
 pub(super) fn window_ending(
     ws: &Workspace,
     span: i64,
     keep_files: bool,
+    follow_renames: bool,
     end: WindowEnd<'_>,
 ) -> Result<Window, EngineError> {
     let repo = require_git_repo(ws)?;
@@ -234,7 +245,7 @@ pub(super) fn window_ending(
             INDEXED_COMMIT_CAP,
             keep_files,
         );
-        if keep_files {
+        if keep_files && follow_renames {
             window.follow_renames(|sha| index.file_stats_of(sha));
         }
         return Ok(window);
@@ -336,7 +347,7 @@ impl Signals {
 /// (at least one file). A tie that would overflow the slice is left out whole, so a value most files
 /// share (a one-author repository's `authors`) marks none of them; `None` when no value qualifies
 /// or the qualifying value is zero.
-fn threshold(values: impl Iterator<Item = u32>, percent: u32) -> Option<u32> {
+pub(super) fn threshold(values: impl Iterator<Item = u32>, percent: u32) -> Option<u32> {
     let mut values: Vec<u32> = values.collect();
     values.sort_unstable_by(|a, b| b.cmp(a));
     let mut cut = (values.len() * percent as usize).div_ceil(100).max(1).min(values.len());
@@ -401,7 +412,7 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32) -> (HotspotThresholds, Vec
 }
 
 /// Whether `path` is `scope` or lies under it.
-fn in_scope(path: &RelPath, scope: Option<&[u8]>) -> bool {
+pub(super) fn in_scope(path: &RelPath, scope: Option<&[u8]>) -> bool {
     let Some(scope) = scope else { return true };
     let path = path.as_bytes();
     path == scope || (path.starts_with(scope) && path.get(scope.len()) == Some(&b'/'))
@@ -456,6 +467,36 @@ fn window_end<'a>(until: Option<&str>, rev: Option<&'a str>) -> Result<WindowEnd
     }
 }
 
+/// What `git hotspots` ranks: files (default) or their function-like symbols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Granularity {
+    File,
+    Symbol,
+}
+
+impl Granularity {
+    fn parse(value: Option<&str>) -> Result<Self, EngineError> {
+        match value.map(str::trim) {
+            None | Some("file") => Ok(Self::File),
+            Some("symbol") => Ok(Self::Symbol),
+            Some(other) => Err(EngineError::invalid_argument(format!(
+                "`git_hotspots`: `granularity` must be `file` or `symbol`, not `{other}`"
+            ))),
+        }
+    }
+}
+
+/// The parsed arguments both granularities share.
+pub(super) struct Shared<'a> {
+    pub(super) since: &'a str,
+    pub(super) span: i64,
+    pub(super) limit: usize,
+    pub(super) scope: Option<&'a [u8]>,
+    pub(super) every_row: bool,
+    pub(super) started: std::time::Instant,
+    pub(super) notes: Vec<String>,
+}
+
 fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<HotspotsResponse, EngineError> {
     let started = std::time::Instant::now();
     let since = p.since.unwrap_or_else(|| SINCE_DEFAULT.to_string());
@@ -477,10 +518,10 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
         bytes
     });
     let scope = scope.as_deref().filter(|scope| !scope.is_empty() && *scope != b".");
+    let granularity = Granularity::parse(p.granularity.as_deref())?;
 
     let end = window_end(p.until.as_deref(), p.rev.as_deref())?;
     let moved = !matches!(end, WindowEnd::Head);
-    let window = window_ending(ws, span, false, end)?;
     let mut notes = Vec::new();
     if moved {
         notes.push(
@@ -489,6 +530,47 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
                 .to_string(),
         );
     }
+    match granularity {
+        Granularity::File => run_file_hotspots(
+            ws,
+            Shared {
+                since: &since,
+                span,
+                limit,
+                scope,
+                every_row,
+                started,
+                notes,
+            },
+            end,
+        ),
+        Granularity::Symbol => super::hotspots_symbol::run_symbol_hotspots(
+            ws,
+            Shared {
+                since: &since,
+                span,
+                limit,
+                scope,
+                every_row,
+                started,
+                notes,
+            },
+            end,
+        ),
+    }
+}
+
+fn run_file_hotspots(ws: &Workspace, shared: Shared<'_>, end: WindowEnd<'_>) -> Result<HotspotsResponse, EngineError> {
+    let Shared {
+        since,
+        span,
+        limit,
+        scope,
+        every_row,
+        started,
+        mut notes,
+    } = shared;
+    let window = window_ending(ws, span, false, false, end)?;
     // Built before the store read below: building takes that lock itself.
     let graph = match import_graph(ws) {
         Ok(graph) => Some(graph),
@@ -586,7 +668,7 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
         rows.truncate(limit);
     }
     Ok(HotspotsResponse {
-        since,
+        since: since.to_string(),
         window_start: window.start,
         window_end: window.end,
         commits: window.commits,
@@ -595,6 +677,8 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
         thresholds,
         total,
         files: rows,
+        symbols: Vec::new(),
+        symbol_thresholds: None,
         truncated: window.truncated_reason.is_some(),
         truncated_reason: window.truncated_reason,
         notes,
