@@ -14,7 +14,8 @@ broker. Every tool returns paths, line numbers, and signatures — not file bodi
 answer costs a fraction of the tokens of reading source. The MCP surface is one tool per job with an
 exact schema and no `mode` argument: `code_outline`, `code_symbols`, `code_read`, `code_grep`,
 `code_search`, `code_refs`, `find_files`, `docs_search`, `git_log`, `git_blame`, `git_diff`,
-`memory_save`, `memory_search`, `index_status`, `index_rescan`. The tools are always loaded, so call
+`memory_save`, `memory_search`, `index_status`, `index_rescan` (15 verb tools), plus three agent tools in
+builds with `comms` (`agent_post`, `agent_inbox`, `agent_threads`). The tools are always loaded, so call
 them directly; unknown arguments are rejected, lines are 1-based, and a fixable failure is an
 `isError` result that names the fix. The operating rule for agents: **basemind first,
 shell/grep/git fallback.**
@@ -27,9 +28,16 @@ shell/grep/git fallback.**
 - [MCP tool reference](https://basemind.ai/reference/mcp-tools/): Every tool, its arguments, an example call, the shared contract, and the mapping from the previous `code` / `git` / `memory` / `admin` tools.
 - [CLI reference](https://basemind.ai/reference/cli/): The scriptable CLI, a command for every MCP tool plus shorthands and administrative commands: top-level `status`, `rescan`, `cache`, `doctor`, `completions`, documented exit codes (0 ok, 1 error, 2 usage, 3 busy, 4 daemon unreachable, 130 interrupted), and `--json`.
 - MCP resources: `basemind://status`, `basemind://outline/{path}`, `basemind://memory/{key}`.
+- [MCP prompts and completions](https://basemind.ai/reference/mcp-tools/#mcp-prompts-and-completions): The four prompt templates (`onboard-repo`, `trace-symbol`, `explain-file`, `review-working-tree`) and the argument completion behind them.
 - [Installation](https://basemind.ai/start/installation/): Plugin, MCP server, and standalone CLI setup.
 - [Data and uninstall](https://basemind.ai/start/uninstall/): Where basemind keeps its data on each platform, and how to remove it per install channel.
 - [Configuration](https://basemind.ai/reference/configuration/): `basemind.toml` (repo root or `.config/`), scan and document scoping, per-grammar `[languages]` overrides, the credential exclude floor, operator trust grants (`BASEMIND_ALLOW_*`), daemon caps (`BASEMIND_DAEMON_MAX_*`), feature flags, and layered overrides.
+- [Environment variables](https://basemind.ai/reference/environment/): Every `BASEMIND_*` operator variable, the daemon caps, and the user settings file.
+- [Cargo features](https://basemind.ai/reference/cargo-features/): The complete feature matrix of the `basemind` and `basemind-engine` crates, what each implies and whether `full` enables it (`profiling` and `otel` never are).
+- [Deployment](https://basemind.ai/reference/deployment/): Running basemind in a CI job, a container image or a long-running server: data home, comms directory, caps, sizing.
+- [Embedding basemind-engine](https://basemind.ai/reference/embedding/): Use the index and its operations from your own Rust program without the CLI, the MCP server or the daemon.
+- [Analysis commands](https://basemind.ai/capabilities/analysis-commands/): The CLI-only reports: `code impact|cycles|explain|context|deadcode|safe-delete|rename-plan|signature-check|tests|untested|contracts|path|migration` and `git hotspots|churn|cochange|symbol-diff|by-path`.
+- [Manual](https://basemind.ai/manual/): The offline manual compiled into the binary (`basemind manual <topic>`), one page per topic: [code](https://basemind.ai/manual/code/), [git](https://basemind.ai/manual/git/), [resolution](https://basemind.ai/manual/resolution/), [paging](https://basemind.ai/manual/paging/), [tool call budgets](https://basemind.ai/manual/tool-call-budgets/), [indexing](https://basemind.ai/manual/indexing/), [setup](https://basemind.ai/manual/setup/), [agents](https://basemind.ai/manual/agents/), [documents](https://basemind.ai/manual/documents/), [CLI](https://basemind.ai/manual/cli/), [exit codes](https://basemind.ai/manual/exit-codes/), [troubleshooting](https://basemind.ai/manual/troubleshooting/), [tracing](https://basemind.ai/manual/tracing/), [profiling](https://basemind.ai/manual/profiling/) and [trace file](https://basemind.ai/manual/trace-file/).
 - [Hosted llms.txt](https://basemind.ai/llms.txt): Always-current docs map, generated from the site (this repo-root file is the hand-curated project map).
 - [llms-full.txt](https://basemind.ai/llms-full.txt): The complete documentation as a single file, for LLM ingestion.
 - [GitHub repository](https://github.com/Goldziher/basemind): Source, issues, and releases.
@@ -67,4 +75,4 @@ shell/grep/git fallback.**
 - [.ai-rulez](https://github.com/Goldziher/basemind/tree/main/.ai-rulez): Project rules and skills for agents working in the repo.
 - [Architecture](https://github.com/Goldziher/basemind/blob/main/docs/ARCHITECTURE.md): How the scanner, index, daemon and MCP surface fit together; [upgrading](https://github.com/Goldziher/basemind/blob/main/docs/UPGRADING.md) and the [ADRs](https://github.com/Goldziher/basemind/tree/main/docs/adr).
 - [Benchmarks](https://github.com/Goldziher/basemind/blob/main/benchmarks/README.md): `basemind admin eval`, the retrieval-quality and token-savings harness, with measured results.
-- [Cargo.toml](https://github.com/Goldziher/basemind/blob/main/Cargo.toml): Crate manifest and feature flags (`documents`, `documents-ocr`, `documents-ner`, `documents-ocr-paddle`, `memory`, `comms`, `code-intel`, `code-search`, `full`).
+- [Cargo features](https://basemind.ai/reference/cargo-features/): The complete feature matrix with an "in `full`" column, from the [`Cargo.toml`](https://github.com/Goldziher/basemind/blob/main/Cargo.toml) manifests (`documents`, `documents-ocr`, `documents-ner`, `documents-ocr-paddle`, `memory`, `comms`, `code-intel`, `code-search`, `profiling`, `otel`, `full`).

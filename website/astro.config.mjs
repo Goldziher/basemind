@@ -126,6 +126,16 @@ export default defineConfig({
             "reference/evaluation",
           ],
           promote: ["index*", "start/**", "concepts/**"],
+          demote: ["manual/**"],
+          customSets: [
+            {
+              label: "Manual",
+              paths: ["manual/**"],
+              description:
+                "The offline manual compiled into the binary (`basemind manual <topic>`): code navigation, " +
+                "git, resolution, paging, budgets, indexing, setup, exit codes, troubleshooting, tracing and profiling.",
+            },
+          ],
           minify: { collapseCodeBlocks: true },
           details:
             "Operating rule: basemind first, shell/grep/git fallback — prefer its MCP tools " +
@@ -158,6 +168,7 @@ export default defineConfig({
           items: [
             { label: "Code intelligence", slug: "capabilities/code-intelligence" },
             { label: "Git intelligence", slug: "capabilities/git-intelligence" },
+            { label: "Analysis commands", slug: "capabilities/analysis-commands" },
             { label: "Document search", slug: "capabilities/document-search" },
             { label: "Semantic code search", slug: "capabilities/code-search" },
           ],
@@ -168,11 +179,38 @@ export default defineConfig({
             { label: "MCP tools", slug: "reference/mcp-tools" },
             { label: "CLI", slug: "reference/cli" },
             { label: "Configuration", slug: "reference/configuration" },
+            { label: "Environment variables", slug: "reference/environment" },
+            { label: "Cargo features", slug: "reference/cargo-features" },
+            { label: "Deployment", slug: "reference/deployment" },
+            { label: "Embedding basemind-engine", slug: "reference/embedding" },
             { label: "Architecture", slug: "reference/architecture" },
             { label: "Performance", slug: "reference/performance" },
             { label: "Memory and resources", slug: "reference/memory" },
             { label: "Observability", slug: "reference/observability" },
             { label: "Evaluation", slug: "reference/evaluation" },
+          ],
+        },
+        {
+          label: "Manual",
+          collapsed: true,
+          items: [
+            { label: "Overview", slug: "manual" },
+            { label: "Code navigation", slug: "manual/code" },
+            { label: "Reference resolution", slug: "manual/resolution" },
+            { label: "Git history", slug: "manual/git" },
+            { label: "Document search", slug: "manual/documents" },
+            { label: "Agent messaging", slug: "manual/agents" },
+            { label: "Indexing and freshness", slug: "manual/indexing" },
+            { label: "Paging and budgets", slug: "manual/paging" },
+            { label: "Tool call budgets", slug: "manual/tool-call-budgets" },
+            { label: "Using the CLI from a script", slug: "manual/cli" },
+            { label: "Setup", slug: "manual/setup" },
+            { label: "Exit codes", slug: "manual/exit-codes" },
+            { label: "Troubleshooting", slug: "manual/troubleshooting" },
+            { label: "Tracing spans", slug: "manual/tracing" },
+            { label: "Profiling a scan", slug: "manual/profiling" },
+            { label: "Chrome trace file", slug: "manual/trace-file" },
+            { label: "Worktree seeding", slug: "manual/worktree-seed" },
           ],
         },
       ],

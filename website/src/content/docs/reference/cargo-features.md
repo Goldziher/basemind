@@ -1,0 +1,60 @@
+---
+title: Cargo features
+description: Every Cargo feature of the basemind and basemind-engine crates, what it adds, what it implies and whether the full feature enables it.
+---
+
+Default features are off: `cargo install basemind --locked` builds the code map and the git tools
+only. Prebuilt downloads (GitHub releases, Homebrew, npm, pip) are built with `full`. This page lists
+every feature of the `basemind` crate and of `basemind-engine`; the
+[configuration reference](/reference/configuration/#cargo-features) shows the install commands.
+
+## The `basemind` crate
+
+"In `full`" means `--features full` turns the feature on, directly or through another feature.
+
+| Feature | Implies | Adds | In `full` |
+|---|---|---|---|
+| `documents` | `intelligence`, `tokenizer` | Document search over local files: PDF text layers, Office formats, spreadsheets, email, HTML, XML (SVG text included), Markdown/MDX and notebooks, with chunking, language detection, quality scoring, keyword extraction, extractive summaries, embeddings and the cross-encoder reranker. No OCR and no named-entity recognition. | yes |
+| `documents-ocr` | `documents` | Tesseract OCR for raster images and PDFs with no text layer. It compiles leptonica and tesseract from source with cmake. | yes |
+| `documents-heic` | `documents-ocr` | HEIC and HEIF photos, decoded through libheif (with libde265) and then OCR'd like any raster image. Links the system libheif dynamically; needs libheif 1.19 or newer. | yes |
+| `documents-ner` | `documents` | ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`. | yes |
+| `documents-ocr-paddle` | `documents-ocr` | PaddleOCR as an extra OCR stage. Source builds only; not in the published binaries. | no |
+| `code-search` | `intelligence` | Hybrid code search over indexed chunks: vector, BM25 and exact-symbol lanes (`code_search`, `basemind code chunk`, `basemind code context` seeds). | yes |
+| `memory` | `intelligence` | Shared memory notes (`memory_save`, `memory_search`). | yes |
+| `comms` | none | Agent-to-agent comms: threads, per-agent inboxes and the `agent_post`, `agent_inbox` and `agent_threads` tools, the `basemind agent` and `workspace` commands, and the daemon's HTTP front-end. | yes |
+| `code-intel` | `code-intel-js`, `code-intel-stack`, `code-intel-python` | Precise, import-resolved references for JavaScript and TypeScript (oxc) and for Python and Java (stack graphs). See [Reference resolution](/manual/resolution/). | yes |
+| `code-intel-js` | none | Scope- and import-resolved JavaScript and TypeScript `code_refs` (oxc). | yes, through `code-intel` |
+| `code-intel-stack` | none | Stack-graph resolution of Python and Java references. | yes, through `code-intel` |
+| `code-intel-python` | `code-intel-stack` | Python import resolution through the ty module resolver: `src` layout, namespace and stub-only packages, and a project nested in a monorepo. Adds salsa and ruff's parser to the binary. | yes, through `code-intel` |
+| `intelligence` | none | The shared vector-store and embedding dependencies (xberg, LanceDB). Enabled by `documents`, `code-search` and `memory`; there is rarely a reason to name it. | yes, through the features above |
+| `tokenizer` | none | The o200k token counter behind `basemind admin tokens` and the savings estimate, without the vector-store dependencies. Enabled by `documents`. | yes, through `documents` |
+| `profiling` | none | `BASEMIND_TRACE=<path>` writes the engine's spans as a Chrome trace for Perfetto. Records span names, timing and thread names only. A diagnostic, never part of `full`. See [Chrome trace file](/manual/trace-file/). | no |
+| `otel` | none | OpenTelemetry export of the engine's spans and a small metric set, over OTLP HTTP/protobuf or a JSON Lines file. A build without it contains no OpenTelemetry code. Never part of `full`. See [Observability](/reference/observability/). | no |
+| `system-allocator` | none | The system allocator instead of mimalloc, for leak checking only. Never shipped. | no |
+| `test-support` | none | Helpers that the tests of dependent crates use. Not for production builds. | no |
+| `full` | see the "In `full`" column | `documents`, `documents-ocr`, `documents-heic`, `documents-ner`, `memory`, `comms`, `code-intel` and `code-search`. | not applicable |
+
+`documents` alone includes neither OCR nor NER. Without `documents-ocr`, raster images are not indexed
+as documents and a PDF with no text layer is indexed with no text, with a warning naming the file and
+the feature. Without `documents-ner`, a `docs_search` call with `entity` returns an error naming the
+feature. Without `code-search`, `code_search` is not served.
+
+## The `basemind-engine` crate
+
+The engine has the same retrieval, document and code-intel features under the same names, with the
+same implications, so an embedder selects exactly what it needs. See
+[Embedding basemind-engine](/reference/embedding/).
+
+| Feature | Adds |
+|---|---|
+| `documents`, `documents-ocr`, `documents-ocr-paddle`, `documents-heic`, `documents-ner` | Text extraction from PDFs, Office files, email, HTML and images, as above. |
+| `code-search` | Semantic search over code chunks: embeddings and a vector store. |
+| `memory` | The shared memory notes store. |
+| `code-intel`, `code-intel-js`, `code-intel-stack`, `code-intel-python` | Import-resolved navigation. |
+| `intelligence`, `tokenizer` | The shared retrieval and token-counting dependencies. |
+| `comms` | The daemon-hosted code paths: the shared outline cache and the scan queue. The daemon itself lives in the `basemind` crate. |
+| `unstable-internals` | Shows the engine's internal modules in the documentation and in semver checks. They carry no compatibility promise; the supported surface is `basemind_engine::api`. The `basemind` crate enables it. |
+| `test-support` | Helpers that tests of dependent crates use. |
+
+The engine never depends on `rmcp`, `clap` or `hyper`, and it has no `full`, `otel`, `profiling` or
+`system-allocator` feature.
