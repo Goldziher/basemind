@@ -54,6 +54,7 @@ fn read_notice(ws: &Workspace) -> Option<&'static str> {
             limit: None,
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             metrics: None,
         })
         .expect("outline");

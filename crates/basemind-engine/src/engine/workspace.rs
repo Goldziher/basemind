@@ -78,6 +78,10 @@ pub struct Workspace {
     /// against a stale generation can be detected and reported back as
     /// `cursor_invalidated = true`.
     pub(crate) cache_generation: AtomicU32,
+    /// Every `symbol_id`'s places, built once per `cache_generation`
+    /// ([`crate::engine::symbol_id_cache::SymbolIdCache`]): resolving one id otherwise reads every
+    /// indexed outline on each call.
+    pub(crate) symbol_ids: crate::engine::symbol_id_cache::SymbolIdCache,
     /// Moves with `cache_generation` when the index may have changed (rescan, view watcher, daemon
     /// refresh), but not when the map of the index the server opened is published (the boot warm,
     /// the lazy build). Lists that never come from the empty boot placeholder stamp their cursors
@@ -382,6 +386,7 @@ impl Workspace {
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
+            symbol_ids: Default::default(),
             index_generation: AtomicU32::new(1),
             ranked: Default::default(),
             import_graph: Default::default(),
@@ -471,6 +476,13 @@ impl Workspace {
     /// Read the store: a snapshot for a hosted workspace, else the lock's read side, waiting while a
     /// scan holds it. A hosted snapshot stays valid for as long as the caller holds it, whatever is
     /// published meanwhile.
+    /// Files whose precise resolver gave up in the last scan, per reason, with the first few paths;
+    /// `None` when none did or the index predates the summary. Read from the scan's status sidecar,
+    /// so it costs one small file read rather than a pass over every resolution blob.
+    pub fn resolution_degraded(&self) -> Option<crate::intel::degraded::DegradedResolution> {
+        crate::intel::degraded::from_store(&self.store_read())
+    }
+
     pub fn store_read(&self) -> StoreRead<'_> {
         match &self.store {
             StoreSlot::Local(lock) => StoreRead::Local(lock.read()),

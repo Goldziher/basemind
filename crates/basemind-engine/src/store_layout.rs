@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::data_root::DataRoot;
 use crate::hashing;
 use crate::store_blob::write_bytes_atomic;
+use crate::store_status_resolution::write_status_sidecar_with_resolution;
 
 pub const INDEX_FILE: &str = "index.msgpack";
 pub const BLOBS_DIR: &str = "blobs";
@@ -349,6 +350,10 @@ pub struct StatusSidecar {
     /// Candidate files the partial scan had enumerated.
     #[serde(default)]
     pub progress_total: Option<usize>,
+    /// Files whose precise resolution engine gave up on the last scan, per reason, with the first
+    /// few paths. Absent when none did, or when the index predates this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
 fn default_true() -> bool {
@@ -447,8 +452,8 @@ pub fn status_sidecar_path(basemind_dir: &Path) -> PathBuf {
 /// Count content-addressed filemap blobs (`*.fm.msgpack`) in `blobs_dir`, flat or bucketed — the same population the
 /// MCP `status` tool reports as `blob_count`. Returns `0` when the directory is absent or unreadable;
 /// the count is advisory, never load-bearing.
-pub fn count_fm_blobs(blobs_dir: &Path) -> usize {
-    crate::store_blob_layout::blob_files(blobs_dir).map_or(0, |files| {
+pub fn count_fm_blobs(namespace: &Path) -> usize {
+    crate::store_blob_layout::blob_files(namespace).map_or(0, |files| {
         files
             .iter()
             .filter(|path| {
@@ -463,26 +468,11 @@ pub fn count_fm_blobs(blobs_dir: &Path) -> usize {
 /// Best-effort atomic write of the `status.json` sidecar into `basemind_dir`. `scanned_unix` is set
 /// to now. Errors are swallowed deliberately, mirroring [`ensure_workspace_marker`] — a failed
 /// sidecar write must never fail a scan, and a stale/absent sidecar only degrades the statusline.
+/// The degraded-resolution summary the last scan recorded is kept; a finished scan overwrites it
+/// through [`crate::store_status_resolution::write_status_sidecar_with_resolution`].
 pub fn write_status_sidecar(basemind_dir: &Path, file_count: usize, blob_count: usize, health: &ScanHealth) {
-    let scanned_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let sidecar = StatusSidecar {
-        schema_ver: STATUS_SIDECAR_SCHEMA_VER,
-        file_count,
-        blob_count,
-        scanned_unix,
-        resolve_complete: health.resolve_complete,
-        partial: health.partial.is_some(),
-        partial_reason: health.partial.as_ref().map(|p| p.reason.clone()),
-        progress_done: health.partial.as_ref().map(|p| p.done),
-        progress_total: health.partial.as_ref().map(|p| p.total),
-    };
-    let Ok(bytes) = serde_json::to_vec(&sidecar) else {
-        return;
-    };
-    let _ = write_bytes_atomic(status_sidecar_path(basemind_dir), &bytes);
+    let resolution = read_status_sidecar(basemind_dir).and_then(|sidecar| sidecar.resolution_degraded);
+    write_status_sidecar_with_resolution(basemind_dir, file_count, blob_count, health, resolution.as_ref());
 }
 
 /// Read the `status.json` sidecar. `None` when it is absent, unparsable, or carries an unrecognized
@@ -932,6 +922,7 @@ mod status_sidecar_tests {
             partial_reason: None,
             progress_done: None,
             progress_total: None,
+            resolution_degraded: None,
         })
         .expect("serialize");
         std::fs::write(status_sidecar_path(dir.path()), bytes).expect("write");

@@ -12,29 +12,28 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeRefsParams {
-    /// Name called, implemented or defined; for `importers`, whole segments of the import path. For
-    /// `callers`, a `symbol_id` (32 hex characters, as `code_outline` lists it) pins the one definition
-    /// it names, as `path` and `line` do.
+    /// Name called, implemented or defined; for `importers`, import-path segments. A `symbol_id`
+    /// pins that definition.
     #[serde(default)]
     pub name: Option<String>,
-    /// What to list (default `callers`). `definition` takes no `limit`, `cursor` or `max_tokens`.
+    /// What to list (default `callers`); `definition` takes no `limit`, `cursor` or `max_tokens`.
     #[serde(default)]
     #[schemars(extend("enum" = ["callers", "implementations", "importers", "definition", "cycles"]))]
     pub relation: Option<String>,
-    /// `callers`: the file defining `name`, to pin it. `definition`: the reference's file. `importers`/`cycles`: that file (no `name`).
+    /// `callers`: the file defining `name`, to pin it; `definition`: the reference's file;
+    /// `importers`/`cycles`: that file alone.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Needs `path`. `callers`: a 1-based line inside the definition. `definition`: the reference's line.
+    /// Needs `path`: a 1-based line inside the definition (`callers`) or of the reference (`definition`).
     #[serde(default)]
     pub line: Option<u32>,
-    /// `definition` only: 1-based column (default: where `name` is).
+    /// `definition`: 1-based column (default: where `name` is).
     #[serde(default)]
     pub column: Option<u32>,
-    /// `importers`+`path`: hops (default 1, max 5); `deeper`: more beyond.
+    /// `importers`+`path`: hops (default 1, max 5).
     #[serde(default)]
     pub depth: Option<u32>,
-    /// `exact` (default): the name or a path ending in it; `substring`: names holding it. Not with
-    /// `importers`/`definition`.
+    /// `exact` (default) or `substring` name matching; not with `importers`/`definition`.
     #[serde(default, rename = "match")]
     #[schemars(extend("enum" = ["exact", "substring"]))]
     pub match_mode: Option<String>,
@@ -47,10 +46,13 @@ pub struct CodeRefsParams {
     /// Default 6000.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// `utf8` (default) or `utf16` columns.
+    #[serde(default)]
+    pub encoding: super::code::Encoding,
     /// `callers` only: keep these resolutions, comma-separated.
     #[serde(default)]
     pub resolution: Option<String>,
-    /// `callers` only: files changed since rev's merge base (empty: HEAD), A..B or A...B; main...HEAD+importers adds importers.
+    /// `callers`: files changed since a merge base (empty: HEAD), `A..B or A...B`; `main...HEAD+importers` adds importers.
     #[serde(default)]
     pub changed: Option<String>,
 }
@@ -447,6 +449,10 @@ pub struct FindReferencesResponse {
     /// The call sites under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -499,6 +505,10 @@ pub struct FindCallersResponse {
     /// The call sites under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -539,19 +549,29 @@ pub struct DefinitionLocation {
     pub path: RelPath,
     /// 1-based.
     pub line: u32,
-    /// 0-based byte column.
+    /// 1-based.
     pub column: u32,
     /// The definition identifier text, when the engine recorded its span (empty otherwise).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The definition's stable `symbol_id`; absent when the resolved byte is no indexed symbol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole definition, from its first decorator or attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct GotoDefinitionResponse {
     /// Echo of the queried file.
     pub path: RelPath,
-    /// Normalized 1-based line / 0-based byte column of the queried position.
+    /// 1-based line of the queried position.
     pub line: u32,
+    /// 1-based column of the queried position, in `encoding`'s unit.
     pub column: u32,
     /// The resolved definition, or absent when the position holds no resolved binding
     /// (module-global, unresolved name, or a language without resolution coverage).
@@ -569,6 +589,10 @@ pub struct GotoDefinitionResponse {
     /// absent, since the path alone cannot tell which service answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambiguous: Vec<DefinitionLocation>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -617,6 +641,14 @@ pub struct FindImplementationsResponse {
     /// The implementations under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ImplementationHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
+    /// Why some implementations may be missing: the index's precise resolver gave up on those
+    /// files, with the count per reason and the first few paths. Absent when none degraded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -641,6 +673,16 @@ pub struct ImplementationHit {
     /// Byte column from the start of the line: 0-based here, written 1-based as `column`, and only
     /// when another implementation is on the same line.
     pub start_col: u32,
+    /// The implementing type's stable `symbol_id`, as `code_outline` lists it; absent when the
+    /// outline does not position the declaration.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole declaration, from its first decorator or attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
     /// The file changed since it was indexed, so `line` is where the declaration was when it was
     /// scanned.
     pub stale: bool,
@@ -680,6 +722,15 @@ impl crate::engine::by_path::Located for ImplementationHit {
         map.serialize_entry("impl_type", &self.impl_type)?;
         if !self.trait_name.is_empty() {
             map.serialize_entry("trait_name", &self.trait_name)?;
+        }
+        if let Some(symbol_id) = &self.symbol_id {
+            map.serialize_entry("symbol_id", symbol_id)?;
+        }
+        if let Some(qualified_name) = &self.qualified_name {
+            map.serialize_entry("qualified_name", qualified_name)?;
+        }
+        if let Some(span) = &self.span {
+            map.serialize_entry("span", span)?;
         }
         if self.stale {
             map.serialize_entry("stale", &true)?;
@@ -722,6 +773,9 @@ mod tests {
             impl_type: "S".to_string(),
             start_row: 4,
             start_col: 0,
+            symbol_id: None,
+            qualified_name: None,
+            span: None,
             stale: false,
         };
         assert_eq!(
@@ -763,6 +817,9 @@ mod tests {
             impl_type: "S".to_string(),
             start_row: 0,
             start_col: 0,
+            symbol_id: None,
+            qualified_name: None,
+            span: None,
             stale: false,
         };
         assert_eq!(

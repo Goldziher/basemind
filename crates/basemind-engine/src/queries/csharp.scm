@@ -15,6 +15,10 @@
 (method_declaration
   name: (identifier) @symbol.name) @symbol.method
 
+;; A function declared in another function's body.
+(local_function_statement
+  name: (identifier) @symbol.name) @symbol.function
+
 (namespace_declaration
   name: (identifier) @symbol.name) @symbol.module
 

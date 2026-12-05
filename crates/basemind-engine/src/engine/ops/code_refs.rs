@@ -9,6 +9,7 @@ use crate::engine::call_control::CallControl;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::files::IndexedFiles;
+use crate::engine::positions::utf16_column;
 use crate::engine::refs::calls::{index_for_refs, run_find_callers, run_find_references};
 use crate::engine::refs::graph::{GraphPage, run_cycles, run_graph_importers};
 use crate::engine::refs::impls::run_find_implementations;
@@ -16,11 +17,15 @@ use crate::engine::refs::intel::run_goto_definition;
 use crate::engine::refs::matching::Matching;
 use crate::engine::refs::routes::{Endpoint, run_route_definition};
 use crate::engine::stale::flag_listed;
+use crate::engine::types::code::{Encoding, SymbolSpan};
 use crate::engine::types::refs::{
-    CodeRefsParams, CodeRefsResult, DependentsResponse, FindCallersParams, FindCallersResponse,
-    FindImplementationsParams, FindReferencesParams, GotoDefinitionParams, ResolutionFilter,
+    CodeRefsParams, CodeRefsResult, DefinitionLocation, DependentsResponse, FindCallersParams, FindCallersResponse,
+    FindImplementationsParams, FindReferencesParams, GotoDefinitionParams, ImplementationHit, ReferenceHit,
+    ResolutionFilter,
 };
 use crate::engine::workspace::Workspace;
+use crate::extract::{FileMapL1, Symbol};
+use crate::path::RelPath;
 
 /// What `code_refs` lists about a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +87,20 @@ impl Workspace {
     }
 }
 
-/// Replace a `symbol_id` given as the `name` of relation `callers` by the definition's name, file and
-/// line, the pin `path` and `line` give. An id beside `path` or `line` is refused: it already pins.
-fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams) -> Result<(), EngineError> {
+/// Replace a `symbol_id` given as the `name` of relation `callers` by the definition's name and its
+/// `path`/`line` pin. An id beside either is refused: it already pins. Relation `implementations`
+/// refuses an id: the index lists implementations by trait name alone, which same-named traits
+/// share, so it cannot narrow an id to one definition.
+fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams, relation: Relation) -> Result<(), EngineError> {
     let Some(id) = p.name.as_deref().filter(|name| super::impact::is_symbol_id(name)) else {
         return Ok(());
     };
+    if relation == Relation::Implementations {
+        return Err(EngineError::invalid_argument(format!(
+            "`code_refs`: relation `implementations` takes the trait's name, not a `symbol_id`; the index lists \
+             implementations by trait name, which same-named traits share; {REFS_SHAPES}"
+        )));
+    }
     if p.path.is_some() || p.line.is_some() {
         return Err(EngineError::invalid_argument(format!(
             "`code_refs`: a `symbol_id` pins one definition; drop `path` and `line`; {REFS_SHAPES}"
@@ -102,9 +115,10 @@ fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams) -> Result<(), EngineErr
 
 fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Result<CodeRefsResult, EngineError> {
     let relation = Relation::parse(p.relation.as_deref())?;
-    if relation == Relation::Callers {
-        pin_symbol_id(ws, &mut p)?;
+    if matches!(relation, Relation::Callers | Relation::Implementations) {
+        pin_symbol_id(ws, &mut p, relation)?;
     }
+    let encoding = p.encoding;
     let substring = Matching::parse(p.match_mode.as_deref())? == Matching::Substring;
     let shape_error = |problem: &str| EngineError::invalid_argument(format!("`code_refs`: {problem}; {REFS_SHAPES}"));
     if relation != Relation::Definition && p.column.is_some() {
@@ -168,7 +182,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
         return Err(shape_error(&format!("relation `{}` needs `name`", relation.as_str())));
     };
     control.check()?;
-    match relation {
+    let mut answer = match relation {
         Relation::Callers => {
             // Resolved before the map cache or the store lock is taken: `+importers` builds the
             // import graph under the store read lock.
@@ -214,6 +228,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
             )
             .map(|mut implementations| {
                 flag_listed(ws, &cache, &mut implementations.hits);
+                implementations.resolution_note = ws.resolution_degraded().map(|summary| summary.note());
                 CodeRefsResult::Implementations(implementations)
             })
         }
@@ -241,23 +256,26 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
                         "an HTTP call (`METHOD /path` name) is picked by `line` and `name`; drop `column`",
                     ));
                 }
-                return run_route_definition(ws, path, line, &call).map(CodeRefsResult::Definition);
+                run_route_definition(ws, path, line, &call).map(CodeRefsResult::Definition)
+            } else {
+                let column = match p.column {
+                    Some(0) => return Err(shape_error("`column` is 1-based")),
+                    Some(column) => Some(column - 1),
+                    None => None,
+                };
+                let reference = GotoDefinitionParams {
+                    path,
+                    line,
+                    column,
+                    name,
+                };
+                run_goto_definition(ws, reference).map(CodeRefsResult::Definition)
             }
-            let column = match p.column {
-                Some(0) => return Err(shape_error("`column` is 1-based")),
-                Some(column) => Some(column - 1),
-                None => None,
-            };
-            let reference = GotoDefinitionParams {
-                path,
-                line,
-                column,
-                name,
-            };
-            run_goto_definition(ws, reference).map(CodeRefsResult::Definition)
         }
         Relation::Cycles => unreachable!("answered above"),
-    }
+    }?;
+    finish_answer(ws, encoding, &mut answer);
+    Ok(answer)
 }
 
 /// The arguments of relation `callers`: the call sites of a name, or with `path` the callers of the
@@ -332,6 +350,244 @@ fn run_call_sites(
         _ => unreachable!("relation `callers` answers call sites"),
     }
     Ok(answer)
+}
+
+/// Fill `symbol_id`, `qualified_name` and `span` on the rows that name a definition, then write every
+/// column the answer carries in `encoding`'s unit.
+fn finish_answer(ws: &Workspace, encoding: Encoding, answer: &mut CodeRefsResult) {
+    enrich_rows(ws, answer);
+    if encoding != Encoding::Utf8 {
+        encode_columns(ws, answer);
+    }
+}
+
+/// Add the stable identity to the definition rows that were resolved from a byte offset: the
+/// `definition` a reference binds to, and the implementation declarations of a trait.
+fn enrich_rows(ws: &Workspace, answer: &mut CodeRefsResult) {
+    match answer {
+        CodeRefsResult::Definition(response) => {
+            if let Some(location) = response.definition.as_mut() {
+                enrich_location(ws, location);
+            }
+            for location in &mut response.ambiguous {
+                enrich_location(ws, location);
+            }
+        }
+        CodeRefsResult::Implementations(response) => {
+            for hit in &mut response.hits {
+                enrich_implementation(ws, hit);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The outline of `path` as the index holds it.
+fn outline_of(ws: &Workspace, path: &RelPath) -> Option<std::sync::Arc<FileMapL1>> {
+    let store = ws.store_read();
+    let cache = ws.cache.load_full();
+    crate::engine::freshness::indexed_outline(&store, &cache, path).map(|(_, l1)| l1)
+}
+
+/// The index in `symbols` of the definition that holds `line` and is named `name`, innermost first.
+fn symbol_holding(symbols: &[Symbol], line: u32, name: &str) -> Option<usize> {
+    let holds = |symbol: &Symbol| {
+        if symbol.scope.has_span() {
+            (symbol.scope.span_start_row + 1..=symbol.scope.end_row + 1).contains(&line)
+        } else {
+            symbol.start_row + 1 == line
+        }
+    };
+    let narrowest = |filter: &dyn Fn(&Symbol) -> bool| {
+        symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| filter(symbol))
+            .min_by_key(|(_, symbol)| symbol.end_byte.saturating_sub(symbol.start_byte))
+            .map(|(at, _)| at)
+    };
+    // Only a definition whose name matches: a reference to a function-local binding resolves to
+    // the enclosing function's identifier, which is not the definition the reference names.
+    narrowest(&|symbol| holds(symbol) && symbol.name == name)
+        .or_else(|| narrowest(&|symbol| symbol.start_row + 1 == line && symbol.name == name))
+}
+
+fn enrich_location(ws: &Workspace, location: &mut DefinitionLocation) {
+    let Some(l1) = outline_of(ws, &location.path) else {
+        return;
+    };
+    let Some(at) = symbol_holding(&l1.symbols, location.line, &location.name) else {
+        return;
+    };
+    let symbol = &l1.symbols[at];
+    let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
+    location.symbol_id = ids.get(at).cloned();
+    location.qualified_name = symbol.scope.qualified_name.clone();
+    location.span = symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope));
+}
+
+fn enrich_implementation(ws: &Workspace, hit: &mut ImplementationHit) {
+    let Some(l1) = outline_of(ws, &hit.path) else {
+        return;
+    };
+    let at = l1
+        .symbols
+        .iter()
+        .position(|symbol| symbol.name == hit.impl_type && symbol.start_row + 1 == hit.start_row)
+        .or_else(|| {
+            l1.symbols
+                .iter()
+                .position(|symbol| symbol.start_row + 1 == hit.start_row)
+        });
+    let Some(at) = at else {
+        return;
+    };
+    let symbol = &l1.symbols[at];
+    let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
+    hit.symbol_id = ids.get(at).cloned();
+    hit.qualified_name = symbol.scope.qualified_name.clone();
+    hit.span = symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope));
+}
+
+/// The bytes of the indexed files an answer's rows name, read once per file and only when they still
+/// hold the indexed content: a row whose file changed keeps its byte column, which is all the index
+/// still knows about it, and `stale` makes the answer say so.
+struct Sources<'a> {
+    ws: &'a Workspace,
+    loaded: ahash::AHashMap<RelPath, Option<Vec<u8>>>,
+    stale: bool,
+}
+
+impl<'a> Sources<'a> {
+    fn new(ws: &'a Workspace) -> Self {
+        Self {
+            ws,
+            loaded: ahash::AHashMap::new(),
+            stale: false,
+        }
+    }
+
+    fn source(&mut self, path: &RelPath) -> Option<&[u8]> {
+        if !self.loaded.contains_key(path) {
+            let loaded = read_indexed_source(self.ws, path);
+            if loaded.is_none() {
+                self.stale = true;
+            }
+            self.loaded.insert(path.clone(), loaded);
+        }
+        self.loaded.get(path).and_then(Option::as_deref)
+    }
+}
+
+fn read_indexed_source(ws: &Workspace, path: &RelPath) -> Option<Vec<u8>> {
+    let store = ws.store_read();
+    let entry = store.lookup(path)?;
+    let file = IndexedFiles::of(ws).indexed_path(path)?;
+    let live = crate::engine::freshness::load(&file, entry.into(), ws.config.scan.max_file_bytes).ok()?;
+    live.fresh.then_some(live.bytes)
+}
+
+/// What an answer says when `encoding` could not reach a row: the file changed since the scan, so the
+/// index's byte column is all there is.
+const STALE_ENCODING_NOTE: &str = "`encoding` did not apply to rows in files edited since the scan; those rows keep \
+     their byte column";
+
+/// Write every column of `answer` in UTF-16 code units.
+fn encode_columns(ws: &Workspace, answer: &mut CodeRefsResult) {
+    let mut sources = Sources::new(ws);
+    match answer {
+        CodeRefsResult::References(response) => encode_hits(&mut sources, &mut response.hits),
+        CodeRefsResult::Callers(response) => {
+            encode_definition_view(&mut sources, &mut response.definition);
+            encode_hits(&mut sources, &mut response.hits);
+        }
+        CodeRefsResult::Implementations(response) => {
+            for hit in &mut response.hits {
+                if hit.start_row != 0
+                    && let Some(source) = sources.source(&hit.path)
+                {
+                    hit.start_col = utf16_column(source, hit.start_row - 1, hit.start_col);
+                }
+                if let Some(span) = hit.span.as_mut() {
+                    encode_span(&mut sources, &hit.path, span);
+                }
+            }
+        }
+        CodeRefsResult::Definition(response) => {
+            if let Some(source) = sources.source(&response.path) {
+                response.column = utf16_column(
+                    source,
+                    response.line.saturating_sub(1),
+                    response.column.saturating_sub(1),
+                ) + 1;
+            }
+            if let Some(location) = response.definition.as_mut() {
+                encode_location(&mut sources, location);
+            }
+            for location in &mut response.ambiguous {
+                encode_location(&mut sources, location);
+            }
+        }
+        _ => {}
+    }
+    if sources.stale {
+        match answer {
+            CodeRefsResult::References(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Callers(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Implementations(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Definition(response) => response.notes.push(STALE_ENCODING_NOTE),
+            _ => {}
+        }
+    }
+}
+
+fn encode_hits(sources: &mut Sources<'_>, hits: &mut [ReferenceHit]) {
+    for hit in hits {
+        if hit.line == 0 {
+            continue;
+        }
+        if let Some(source) = sources.source(&hit.path) {
+            hit.column = utf16_column(source, hit.line - 1, hit.column);
+        }
+    }
+}
+
+fn encode_definition_view(sources: &mut Sources<'_>, definition: &mut crate::engine::types::refs::DefinitionView) {
+    if let Some(source) = sources.source(&definition.path) {
+        definition.column = utf16_column(
+            source,
+            definition.line.saturating_sub(1),
+            definition.column.saturating_sub(1),
+        ) + 1;
+    }
+    if let Some(span) = definition.span.as_mut() {
+        encode_span(sources, &definition.path, span);
+    }
+}
+
+fn encode_location(sources: &mut Sources<'_>, location: &mut DefinitionLocation) {
+    if let Some(source) = sources.source(&location.path) {
+        location.column = utf16_column(
+            source,
+            location.line.saturating_sub(1),
+            location.column.saturating_sub(1),
+        ) + 1;
+    }
+    if let Some(span) = location.span.as_mut() {
+        encode_span(sources, &location.path, span);
+    }
+}
+
+fn encode_span(sources: &mut Sources<'_>, path: &RelPath, span: &mut SymbolSpan) {
+    let Some(source) = sources.source(path) else {
+        return;
+    };
+    span.start_col = utf16_column(
+        source,
+        span.start_line.saturating_sub(1),
+        span.start_col.saturating_sub(1),
+    ) + 1;
+    span.end_col = utf16_column(source, span.end_line.saturating_sub(1), span.end_col.saturating_sub(1)) + 1;
 }
 
 /// Body of the `callers` mode: the name scan and the resolved-reference join over this session's

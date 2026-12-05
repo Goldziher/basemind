@@ -193,6 +193,8 @@ pub mod store_blob_backend;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_codec;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod store_blob_complete;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_layout;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_presence;
@@ -238,6 +240,7 @@ pub mod store_lock_backend;
 pub mod store_pending;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_seed;
+pub(crate) mod store_status_resolution;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod sysres;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

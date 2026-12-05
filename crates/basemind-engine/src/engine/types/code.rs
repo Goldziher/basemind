@@ -8,6 +8,20 @@ use crate::engine::error::EngineError;
 use crate::extract::SymbolKind;
 use crate::path::RelPath;
 
+/// How a column counts in an answer that carries one. `utf8` is the default: a column is a byte
+/// offset within its line, which indexes the source. `utf16` counts UTF-16 code units, as the
+/// Language Server Protocol and most editors do.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+// Inlined, not $ref'd into $defs: a $ref is rejected by the Anthropic input_schema subset, which
+// silently drops the ENTIRE tool registry (GH #50). ~keep
+#[schemars(inline)]
+#[serde(rename_all = "lowercase")]
+pub enum Encoding {
+    #[default]
+    Utf8,
+    Utf16,
+}
+
 /// Arguments of `code_outline`.
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +37,9 @@ pub struct CodeOutlineParams {
     /// Default 6000.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// `utf8` (default) or `utf16` columns.
+    #[serde(default)]
+    pub encoding: Encoding,
     /// Add `{lines, params, max_nesting, cyclomatic}` to each function-like symbol. Accepted on the
     /// wire, kept out of the advertised schema; the CLI sets it with `--metrics`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +110,10 @@ pub struct OutlineSymbol {
     /// A test: marked by an attribute or annotation, or named as its runner expects.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub is_test: bool,
+    /// Part of the file's public surface: `pub` in Rust, a name without a leading `_` in Python,
+    /// `export` in JavaScript and TypeScript, a capitalised name in Go, `public` in Java and C#.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub exported: bool,
     /// The symbol's complexity, on a function-like symbol when the outline was asked for `metrics`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<OutlineMetrics>,
@@ -122,9 +143,9 @@ impl From<crate::extract::SymbolMetrics> for OutlineMetrics {
     }
 }
 
-/// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes and `end_col` is
-/// the column just past the last byte.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+/// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes unless the call
+/// asked for `utf16`, and `end_col` is the column just past the last byte.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct SymbolSpan {
     pub start_line: u32,
     pub start_col: u32,
@@ -140,6 +161,19 @@ impl From<&crate::extract::SymbolScope> for SymbolSpan {
             end_line: scope.end_row + 1,
             end_col: scope.end_col + 1,
         }
+    }
+}
+
+impl SymbolSpan {
+    /// The span with its columns in `encoding`'s unit, read from the file's own bytes.
+    pub(crate) fn at(scope: &crate::extract::SymbolScope, source: &[u8], encoding: Encoding) -> Self {
+        let mut span = Self::from(scope);
+        if encoding == Encoding::Utf16 {
+            let to = crate::engine::positions::utf16_column;
+            span.start_col = to(source, scope.span_start_row, scope.span_start_col) + 1;
+            span.end_col = to(source, scope.end_row, scope.end_col) + 1;
+        }
+        span
     }
 }
 

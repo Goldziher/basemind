@@ -453,6 +453,14 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
     })
 }
 
+/// The working-tree definition a symbol history was pinned to, as the answer reports it.
+#[derive(Default, Clone)]
+struct PinnedIdentity {
+    symbol_id: Option<String>,
+    qualified_name: Option<String>,
+    span: Option<crate::engine::types::code::SymbolSpan>,
+}
+
 /// The `symbol_history` operation: tree-sitter × git — the commits where a named symbol's
 /// body fingerprint actually changed (or where it was introduced / removed).
 ///
@@ -466,6 +474,7 @@ pub(super) fn run_symbol_history(
 ) -> Result<SymbolHistoryResponse, EngineError> {
     let repo = require_git_repo(ws)?;
     let kind = params.kind.as_deref().map(parse_kind).transpose()?;
+    let encoding = params.encoding;
     let limit = params.limit.unwrap_or(20).min(100) as usize;
     let lang = detect_lang(ws, &params.path)
         .ok_or_else(|| EngineError::invalid_argument(format!("unsupported language: {}", params.path)))?;
@@ -481,6 +490,7 @@ pub(super) fn run_symbol_history(
     // longer defines: its history is still there to read, and only a name no inspected commit
     // defines either is a mistake in the call.
     let mut absent_now: Option<EngineError> = None;
+    let mut identity = PinnedIdentity::default();
     let (occurrence, signature) = match working_tree_outline(ws, "git_log", &params.path, lang)? {
         Some((l1, source)) => {
             let defined_now = l1
@@ -504,6 +514,7 @@ pub(super) fn run_symbol_history(
                         .filter(|s| s.name == params.name && kind.is_none_or(|wanted| s.kind == wanted))
                         .collect();
                     let key = signature_key(&l1.symbols, &same_name, picked.symbol);
+                    identity = identity_of(&l1, picked.symbol, encoding, source.as_slice());
                     (picked.occurrence, Some(key))
                 }
                 Err(error) if !defined_now && params.line.is_none() => {
@@ -523,6 +534,9 @@ pub(super) fn run_symbol_history(
     let invalidated = || {
         Ok(SymbolHistoryResponse {
             kind: kind.map(|k| kind_to_str(k).to_string()),
+            symbol_id: identity.symbol_id.clone(),
+            qualified_name: identity.qualified_name.clone(),
+            span: identity.span.clone(),
             commits_inspected: None,
             history: Vec::new(),
             unmatched: None,
@@ -654,6 +668,9 @@ pub(super) fn run_symbol_history(
     };
     Ok(SymbolHistoryResponse {
         kind: kind.map(|k| kind_to_str(k).to_string()),
+        symbol_id: identity.symbol_id,
+        qualified_name: identity.qualified_name,
+        span: identity.span,
         commits_inspected: next_offset.map(|_| u32::try_from(inspected).unwrap_or(u32::MAX)),
         history: page,
         unmatched,
@@ -666,6 +683,28 @@ pub(super) fn run_symbol_history(
         }),
         cursor_invalidated: false,
     })
+}
+
+/// The identity of the picked working-tree definition: its stable id, qualified name and full span,
+/// as `code_outline` reports them.
+fn identity_of(
+    l1: &crate::extract::FileMapL1,
+    symbol: &crate::extract::Symbol,
+    encoding: crate::engine::types::code::Encoding,
+    source: &[u8],
+) -> PinnedIdentity {
+    let Some(at) = l1.symbols.iter().position(|candidate| std::ptr::eq(candidate, symbol)) else {
+        return PinnedIdentity::default();
+    };
+    let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
+    PinnedIdentity {
+        symbol_id: ids.get(at).cloned(),
+        qualified_name: symbol.scope.qualified_name.clone(),
+        span: symbol
+            .scope
+            .has_span()
+            .then(|| crate::engine::types::code::SymbolSpan::at(&symbol.scope, source, encoding)),
+    }
 }
 
 /// A working-tree file's outline and the bytes its spans lie over.

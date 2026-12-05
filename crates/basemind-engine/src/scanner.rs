@@ -379,6 +379,10 @@ pub struct ScanReport {
     /// How the resolve phase of a working-tree pass ran (`skipped`, `incremental`, or `wholesale`
     /// with its reason); `None` for a pass that did not reach the phase or has another source.
     pub resolve_mode: Option<crate::intel::resolve_state::ResolveMode>,
+    /// Files whose precise resolution engine gave up on this pass, per reason, with the first few
+    /// paths. Absent when none did or the pass ran no working-tree resolve. The scan summary prints
+    /// it, and `index_status` reads the same summary from the status sidecar.
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
 /// Cooperative cancellation token for a scan.
@@ -830,7 +834,15 @@ pub(crate) fn scan_with_observer_capped(
             #[cfg(feature = "code-intel-stack")]
             crate::intel::resolve::report_stack_stats();
         }
-        finish_resolve(store, resolved)?;
+        // The summary is computed once, here, from the facts the pass just committed; every reader
+        // takes it from the status sidecar instead of reopening each file's resolution blob.
+        let resolution_degraded = if resolved {
+            crate::intel::degraded::sweep(store)
+        } else {
+            None
+        };
+        report.resolution_degraded = resolution_degraded.clone();
+        finish_resolve(store, resolved, resolution_degraded.as_ref())?;
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);

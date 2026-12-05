@@ -196,29 +196,42 @@ fn names_of(map: &FileMapL1) -> Vec<&str> {
 }
 
 #[test]
-fn python_function_locals_are_not_symbols() {
+fn python_local_bindings_are_dropped_and_nested_definitions_kept() {
     let src = b"LIMIT = 3\n\nclass A:\n    field = 1\n    def m(self):\n        inner = 2\n        return inner\n\ndef f():\n    local = 1\n    def nested():\n        pass\n    return local\n";
     let map = extract_l1("python", src).expect("extract");
     let names = names_of(&map);
     for want in ["LIMIT", "A", "field", "m", "f"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    for bad in ["inner", "local", "nested"] {
+    for bad in ["inner", "local"] {
         assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
     }
+    let nested = map
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "nested")
+        .expect("a nested def is a definition");
+    let f = map.symbols.iter().position(|symbol| symbol.name == "f").expect("f");
+    assert_eq!(nested.scope.container, Some(f as u32), "nested sits under f");
 }
 
 #[test]
-fn javascript_function_locals_are_not_symbols() {
+fn javascript_local_bindings_are_dropped_and_nested_definitions_kept() {
     let src = b"const TOP = 1;\nfunction f() { const a = 1; function g() {} const h = () => 1; return a; }\nclass C { m() { const b = 2; return b; } }\nconst arrow = () => { const c = 3; return c; };\n";
     let map = extract_l1("javascript", src).expect("extract");
     let names = names_of(&map);
     for want in ["TOP", "f", "C", "m", "arrow"] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
-    for bad in ["a", "g", "h", "b", "c"] {
+    for bad in ["a", "b", "c"] {
         assert!(!names.contains(&bad), "{bad} must be excluded: {names:?}");
     }
+    for kept in ["g", "h"] {
+        assert!(names.contains(&kept), "a nested function is a definition: {names:?}");
+    }
+    let f = map.symbols.iter().position(|symbol| symbol.name == "f").expect("f");
+    let g = map.symbols.iter().position(|symbol| symbol.name == "g").expect("g");
+    assert_eq!(map.symbols[g].scope.container, Some(f as u32), "g sits under f");
 }
 
 #[test]
@@ -304,4 +317,232 @@ fn const_signatures_keep_the_name_and_cap_length() {
         "{}",
         sig("BIG")
     );
+}
+
+#[test]
+fn a_nested_definition_is_kept_as_its_container_s_child() {
+    let cases: &[(&str, &str, &str, &str)] = &[
+        ("rust", "fn outer() { fn inner() {} }", "outer", "inner"),
+        (
+            "python",
+            "def outer():\n    def inner():\n        pass\n",
+            "outer",
+            "inner",
+        ),
+        (
+            "javascript",
+            "function outer() { function inner() {} }",
+            "outer",
+            "inner",
+        ),
+        (
+            "typescript",
+            "function outer(): void { function inner(): void {} }",
+            "outer",
+            "inner",
+        ),
+        (
+            "tsx",
+            "function outer() { function inner() {} return null; }",
+            "outer",
+            "inner",
+        ),
+        ("java", "class O { void outer() { class Inner { } } }", "outer", "Inner"),
+        ("c", "void outer(void) { struct Inner { int x; }; }", "outer", "Inner"),
+        ("cpp", "void outer() { class Inner { void m(); }; }", "outer", "Inner"),
+        (
+            "csharp",
+            "class O { void Outer() { void Inner() { } } }",
+            "Outer",
+            "Inner",
+        ),
+        (
+            "go",
+            "package p\nfunc outer() { type Inner struct{} }\n",
+            "outer",
+            "Inner",
+        ),
+        (
+            "starlark",
+            "def outer():\n    def inner():\n        pass\n",
+            "outer",
+            "inner",
+        ),
+        ("bash", "outer() { inner() { :; }; }", "outer", "inner"),
+    ];
+    for (lang, source, outer, inner) in cases {
+        let map = extract_l1(lang, source.as_bytes()).unwrap_or_else(|error| panic!("{lang}: {error}"));
+        let at = |name: &str| {
+            map.symbols
+                .iter()
+                .position(|symbol| symbol.name == name)
+                .unwrap_or_else(|| panic!("{lang}: `{name}` missing from {:?}", names_of(&map)))
+        };
+        let (outer_at, inner_at) = (at(outer), at(inner));
+        assert_eq!(
+            map.symbols[inner_at].scope.container,
+            Some(outer_at as u32),
+            "{lang}: `{inner}` must sit under `{outer}`"
+        );
+        assert!(
+            !map.symbols[inner_at].scope.exported,
+            "{lang}: a nested definition is not exported"
+        );
+    }
+}
+
+#[test]
+fn exported_follows_each_language_s_visibility() {
+    let cases: &[(&str, &str, &str, bool)] = &[
+        ("rust", "pub fn open() {}\nfn closed() {}\n", "open", true),
+        ("rust", "pub fn open() {}\nfn closed() {}\n", "closed", false),
+        ("rust", "pub(crate) fn inside() {}\n", "inside", false),
+        (
+            "python",
+            "def open():\n    pass\n\ndef _closed():\n    pass\n",
+            "open",
+            true,
+        ),
+        (
+            "python",
+            "def open():\n    pass\n\ndef _closed():\n    pass\n",
+            "_closed",
+            false,
+        ),
+        (
+            "javascript",
+            "export function open() {}\nfunction closed() {}\n",
+            "open",
+            true,
+        ),
+        (
+            "javascript",
+            "export function open() {}\nfunction closed() {}\n",
+            "closed",
+            false,
+        ),
+        ("typescript", "export class Open {}\nclass Closed {}\n", "Open", true),
+        ("typescript", "export class Open {}\nclass Closed {}\n", "Closed", false),
+        ("go", "package p\n\nfunc Open() {}\nfunc closed() {}\n", "Open", true),
+        ("go", "package p\n\nfunc Open() {}\nfunc closed() {}\n", "closed", false),
+        (
+            "java",
+            "public class O { public void open() {} void closed() {} }",
+            "open",
+            true,
+        ),
+        (
+            "java",
+            "public class O { public void open() {} void closed() {} }",
+            "closed",
+            false,
+        ),
+        (
+            "csharp",
+            "public class O { public void Open() {} void Closed() {} }",
+            "Open",
+            true,
+        ),
+        (
+            "csharp",
+            "public class O { public void Open() {} void Closed() {} }",
+            "Closed",
+            false,
+        ),
+        (
+            "c",
+            "static int hidden(void) { return 1; }\nint open(void) { return 2; }\n",
+            "hidden",
+            false,
+        ),
+        (
+            "c",
+            "static int hidden(void) { return 1; }\nint open(void) { return 2; }\n",
+            "open",
+            true,
+        ),
+        (
+            "cpp",
+            "static int hidden() { return 1; }\nint open() { return 2; }\n",
+            "hidden",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "p",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "q",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "r",
+            true,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "x",
+            false,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "y",
+            false,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "z",
+            true,
+        ),
+        ("typescript", "const foo = 1;\nexport { foo };\n", "foo", true),
+        ("typescript", "function f() {}\nexport default f;\n", "f", true),
+        ("typescript", "const foo = 1;\nexport { foo as bar };\n", "foo", true),
+    ];
+    for (lang, source, name, want) in cases {
+        let map = extract_l1(lang, source.as_bytes()).unwrap_or_else(|error| panic!("{lang}: {error}"));
+        let symbol = map
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == *name)
+            .unwrap_or_else(|| panic!("{lang}: `{name}` missing from {:?}", names_of(&map)));
+        assert_eq!(symbol.scope.exported, *want, "{lang}: `{name}`");
+    }
+}
+
+/// A message nested in another is kept, under the outer message's container.
+#[test]
+fn a_nested_proto_message_sits_under_its_outer_message() {
+    let map = extract_l1("proto", b"message Outer {\n  message Inner { int32 x = 1; }\n}\n").expect("extract");
+    let at = |name: &str| {
+        map.symbols
+            .iter()
+            .position(|symbol| symbol.name == name)
+            .unwrap_or_else(|| panic!("`{name}` missing from {:?}", names_of(&map)))
+    };
+    assert_eq!(
+        map.symbols[at("Inner")].scope.container,
+        Some(at("Outer") as u32),
+        "{:?}",
+        names_of(&map)
+    );
+}
+
+/// HCL and SCSS grammars allow nested blocks, but their queries index top-level declarations only,
+/// so there is no nested definition to assert. Proto nests and is covered above.
+#[test]
+fn hcl_and_scss_index_top_level_declarations_only() {
+    let hcl = extract_l1("hcl", b"resource \"a\" \"b\" {\n  nested {\n    x = 1\n  }\n}\n").expect("hcl");
+    assert_eq!(names_of(&hcl), ["b"], "a nested HCL block is not indexed");
+
+    let scss = extract_l1("scss", b"%outer {\n  .inner { color: red; }\n}\n").expect("scss");
+    assert_eq!(names_of(&scss), ["%outer"], "a nested SCSS rule set is not indexed");
 }

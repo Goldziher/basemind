@@ -19,6 +19,7 @@ use crate::engine::types::git::{
 };
 use crate::engine::types::symbol_diff::SymbolDiffParams;
 
+use super::choices::EncodingChoice;
 use super::render::{Emit, emit};
 use super::{resolve_path, run_tool};
 
@@ -74,6 +75,9 @@ pub enum GitCmd {
         /// Token budget for the returned list; overflow is dropped and flagged `budgeted`.
         #[arg(long)]
         max_tokens: Option<u32>,
+        /// Count columns in UTF-8 bytes (default) or UTF-16 code units.
+        #[arg(long, value_enum)]
+        encoding: Option<EncodingChoice>,
         /// Also list the files each commit changed (recent and directory lists).
         #[arg(long)]
         files: bool,
@@ -350,6 +354,7 @@ fn log() -> GitLogParams {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         files: false,
         hash_mode: None,
     }
@@ -370,6 +375,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             limit,
             cursor,
             max_tokens,
+            encoding,
             files,
             hash_mode,
         } => {
@@ -385,6 +391,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 limit,
                 cursor: cursor.map(Cursor),
                 max_tokens,
+                encoding: encoding.map_or_default(|encoding| encoding.encoding()),
                 files,
                 hash_mode: hash_mode.map(HashModeArg::wire),
             };

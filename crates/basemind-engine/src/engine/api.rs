@@ -70,6 +70,9 @@ macro_rules! operations {
 
         /// The answer of one engine operation: the result type the operation's method returns.
         /// Serialized, it is that result's own JSON, as the tool answers it.
+        // A response may carry a wide answer (the status) beside small ones; boxing it would change
+        // how a host destructures this public, serialization-only enum for no wire gain.
+        #[allow(clippy::large_enum_variant)]
         #[derive(Debug, Serialize)]
         #[serde(untagged)]
         #[non_exhaustive]
