@@ -520,10 +520,12 @@ When to use: looking for the files where frequent change meets size, the likelie
 
 Returns: per file, the commits and authors in the `--since` window (default `90d`), lines,
 symbols, the longest function and importers, listing files with two or more of these in the top
-10% of the files changed in the window. Raw numbers, no score.
+10% of the files changed in the window. Raw numbers, no score. The window ends at HEAD's commit
+time unless `--until YYYY-MM-DD` or `--rev <revision>` ends it earlier.
 
 Example:
   basemind git hotspots --since 30d
+  basemind git hotspots --since 30d --rev v1.0.0
 
 Next: `basemind code explain <path>` on a hotspot.";
 

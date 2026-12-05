@@ -22,11 +22,12 @@ use ahash::{AHashMap, AHashSet};
 
 use super::deadcode_files::{
     FILE_LANGUAGES, FileFacts, Judged, PackageCaps, cap_by_package, conventional_entry, crate_modules, is_test_data,
-    manifest_entries, manifest_prefixes, named_by_module_string, nearest, surface_files, unreachable,
+    manifest_entries, manifest_prefixes, named_by_module_string, nearest, surface_files, test_role_entry, unreachable,
 };
 use super::deadcode_resolved::ResolvedUses;
 use super::deadcode_symbols::{Candidate, Judge, Names, SYMBOL_LANGUAGES, ScanFile, candidates_of, judge, text_pass};
 use super::graph_report::{coverage, notes};
+use crate::config::PathRoles;
 use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Sweep};
@@ -195,6 +196,7 @@ impl Workspace {
         let (configured, unmatched) =
             configured_entries(&self.config.analysis.entry_points, files.iter().map(|(path, _)| *path))?;
         let html = html_entries(&self.root, &packages.npm, &index_of);
+        let roles = PathRoles::from_scan(&self.config.scan);
         // The names a manifest target calls by spelling: `pkg.cli:run` names `run` in `pkg/cli.py`.
         let target_symbols: AHashSet<(&RelPath, &str)> = manifests
             .iter()
@@ -316,6 +318,8 @@ impl Workspace {
                         Some("listed in `[analysis] entry_points`")
                     } else if html.contains(path) {
                         Some("a `<script>` of its package's `index.html`")
+                    } else if let Some(reason) = test_role_entry(&roles, &path_str) {
+                        Some(reason)
                     } else {
                         let facts = scan.facts.get(path);
                         conventional_entry(&path_str, &meta.language, facts.unwrap_or(&FileFacts::default())).or_else(

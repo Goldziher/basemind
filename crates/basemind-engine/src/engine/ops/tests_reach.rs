@@ -113,6 +113,42 @@ fn route_of(path: &RelPath, impact: &ImpactResponse) -> (&'static str, &'static 
         .unwrap_or(("import", "imported"))
 }
 
+/// The file stem of `path`: its name up to the first dot, lower case.
+fn stem_of(path: &RelPath) -> String {
+    let text = path.to_str_lossy();
+    let name = text.rsplit('/').next().unwrap_or(&text);
+    name.split('.').next().unwrap_or(name).to_lowercase()
+}
+
+/// The stem a test file's name is built on: `test_foo`, `foo_test`, `foo_tests`, `foo_spec`,
+/// `footest` and `foo` (of `foo.test.ts`) all name `foo`.
+fn tested_stem(test: &RelPath) -> String {
+    let stem = stem_of(test);
+    let stem = stem.strip_prefix("test_").unwrap_or(&stem);
+    ["_tests", "_test", "_spec", "tests", "test"]
+        .iter()
+        .find_map(|suffix| stem.strip_suffix(suffix).filter(|rest| !rest.is_empty()))
+        .unwrap_or(stem)
+        .trim_end_matches('_')
+        .to_string()
+}
+
+/// The evidence that ties the test file `path` to the targets of `impact`.
+fn evidence_of(path: &RelPath, impact: &ImpactResponse) -> Vec<&'static str> {
+    let mut evidence = Vec::new();
+    if impact.affected.iter().any(|hit| &hit.path == path) {
+        evidence.push("import");
+    }
+    if impact.callers.iter().any(|caller| &caller.path == path) {
+        evidence.push("name_call");
+    }
+    let tested = tested_stem(path);
+    if impact.targets.iter().any(|target| stem_of(target) == tested) {
+        evidence.push("name_convention");
+    }
+    evidence
+}
+
 /// The test files among the impacted files of `impact`, nearest first, with their route and run hint.
 fn tests_of(impact: ImpactResponse, js: JsRunner) -> TestsResponse {
     let tests: Vec<TestHit> = impact
@@ -127,6 +163,7 @@ fn tests_of(impact: ImpactResponse, js: JsRunner) -> TestsResponse {
                 depth: step.depth,
                 reached_by,
                 grade,
+                evidence: evidence_of(&step.path, &impact),
                 framework: hint.as_ref().map(|(framework, _)| *framework),
                 run: hint.map(|(_, command)| command),
             }

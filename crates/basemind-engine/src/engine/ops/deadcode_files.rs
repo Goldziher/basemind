@@ -5,6 +5,7 @@
 use ahash::{AHashMap, AHashSet};
 
 use super::deadcode_rust::HiddenModules;
+use crate::config::{PathRoles, Role};
 use crate::engine::import_graph::{Direction, ImportGraph, NodeId, Tiers};
 use crate::engine::manifests::{Ecosystem, Manifest, TargetKind, parent_dir};
 use crate::engine::types::deadcode::{DeadFile, Tier};
@@ -27,18 +28,10 @@ pub(super) struct FileFacts {
     pub rust: HiddenModules,
 }
 
-/// Directory names whose files are run, loaded as data or collected by a tool rather than imported.
+/// Directory names whose files are run or collected by a tool rather than imported. Test
+/// directories are not listed here: the `test` path role (`[scan] test_globs`, `[scan.roles]`) is
+/// the one list of test paths, and `code deadcode` reads it.
 const ENTRY_DIRS: &[&str] = &[
-    "test",
-    "tests",
-    "__tests__",
-    "spec",
-    "e2e",
-    "testdata",
-    "test-data",
-    "fixtures",
-    "__fixtures__",
-    "__mocks__",
     "examples",
     "example",
     "benches",
@@ -121,6 +114,14 @@ pub(super) fn java_test_file(path: &str) -> bool {
 /// The languages whose files the reachability walk judges: those whose imports name files.
 pub(super) const FILE_LANGUAGES: &[&str] = &["rust", "go", "python", "javascript", "typescript", "tsx", "java"];
 
+/// Why `path` is an entry point because it is a test: the `test` path role (`[scan] test_globs`
+/// and `[scan.roles]`), the one classifier of test paths.
+pub(super) fn test_role_entry(roles: &PathRoles, path: &str) -> Option<&'static str> {
+    roles
+        .has(path, Role::Test)
+        .then_some("a test path (`[scan] test_globs`, `[scan.roles] test`)")
+}
+
 /// Why `path` is an entry point by its language's conventions, or `None`.
 pub(super) fn conventional_entry(path: &str, language: &str, facts: &FileFacts) -> Option<&'static str> {
     let (dirs, name) = match path.rsplit_once('/') {
@@ -128,7 +129,7 @@ pub(super) fn conventional_entry(path: &str, language: &str, facts: &FileFacts) 
         None => ("", path),
     };
     if dirs.split('/').any(|dir| ENTRY_DIRS.contains(&dir)) {
-        return Some("under a test, fixture, example, benchmark or script directory");
+        return Some("under an example, benchmark or script directory");
     }
     if name.starts_with('.') || dirs.split('/').any(|dir| dir.starts_with('.')) {
         return Some("under a dot directory or a dot file: a tool loads it by name");

@@ -45,10 +45,11 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
   separate symbols. Definitions nested inside function bodies are still left out of the outline. The index also records
   `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
-  counted from syntax-tree node kinds by one table shared by all languages. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
+  counted from syntax-tree node kinds by a table per language (Rust, Python and Starlark, Go, Java, JavaScript, TypeScript and TSX, C and C++, C#, shell); any other language reads a generic table of the kinds grammars commonly share, which counts the branch and loop kinds that grammar happens to use. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
   function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
-- One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
+- One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
+- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer carries its `symbol_id`, `qualified_name` and `span`.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a
@@ -278,7 +279,10 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   import graph and the call sites `code impact` walks, five levels unless `--depth` says less. A test is a file
   whose path or name marks one (a `tests` directory, `test_x`, `x_test`, `x.spec`). Each carries its
   route (`import` or `call`), the grade of the weakest edge on it (`imported`, `same_file`,
-  `path_match` or `name_only`; only the first two are proven), its framework and a command that runs
+  `path_match` or `name_only`; only the first two are proven), the `evidence` that ties it to the
+  target (`import`: a resolved import route; `name_call`: a call site naming the target;
+  `name_convention`: the file is named after the target's file, as `foo_test.rs`, `test_foo.py`,
+  `foo.test.ts` and `FooTest.java` are for `foo`), its framework and a command that runs
   it, and `run` lists the distinct commands. Frameworks are cargo, pytest, go, rspec and, for
   JavaScript and TypeScript, vitest or jest as the root `package.json` names them.
 - `basemind code untested` lists the symbols of production files that no test file reaches through

@@ -2,7 +2,9 @@
 //! over synthetic inputs, and the whole report over a scanned Rust crate.
 
 use super::*;
-use crate::engine::ops::deadcode_files::{FileFacts, Judged, conventional_entry, is_test_data, unreachable};
+use crate::engine::ops::deadcode_files::{
+    FileFacts, Judged, conventional_entry, is_test_data, test_role_entry, unreachable,
+};
 use crate::engine::ops::deadcode_rust::{Container, attributes_for_test};
 use crate::engine::ops::deadcode_symbols::{JAVA_VISIBLE, Local, PUB, container_for_test, entry_name, facts_of};
 use crate::engine::ops::graph_report::tests::{I, T, graph_of};
@@ -30,7 +32,8 @@ fn entry_conventions_follow_each_language() {
     assert!(conventional_entry("web/vite.config.ts", "typescript", &none).is_some());
     assert!(conventional_entry("web/app/users/page.tsx", "tsx", &none).is_some());
     assert!(conventional_entry("web/src/util.ts", "typescript", &none).is_none());
-    assert!(conventional_entry("tests/fixtures/repo/src/x.rs", "rust", &none).is_some());
+    assert!(conventional_entry("examples/demo/src/x.rs", "rust", &none).is_some());
+    assert!(conventional_entry("tests/fixtures/repo/src/x.rs", "rust", &none).is_none());
     assert!(conventional_entry("src/x.rs", "rust", &none).is_none());
     let java = facts_of("java", b"class A { public static void main(String[] a) {} }");
     assert!(conventional_entry("src/main/java/A.java", "java", &java).is_some());
@@ -662,4 +665,22 @@ mod scanned {
         assert_eq!(one.symbols.as_ref().unwrap()[0].tier, Tier::High, "most sure first");
         assert!(one.omitted["symbols"] >= 2);
     }
+}
+
+#[test]
+fn a_path_the_test_role_marks_is_an_entry_point() {
+    use crate::config::v1::ScanConfig;
+    use crate::config::{PathRoles, RolesConfig};
+    let default = PathRoles::from_scan(&ScanConfig::default());
+    assert!(test_role_entry(&default, "tests/helpers/mod.rs").is_some());
+    assert!(test_role_entry(&default, "qa/helpers.rs").is_none());
+    let configured = PathRoles::from_scan(&ScanConfig {
+        roles: RolesConfig {
+            test: vec!["qa/**".to_string()],
+            ..RolesConfig::default()
+        },
+        ..ScanConfig::default()
+    });
+    assert!(test_role_entry(&configured, "qa/helpers.rs").is_some());
+    assert!(test_role_entry(&configured, "src/lib.rs").is_none());
 }

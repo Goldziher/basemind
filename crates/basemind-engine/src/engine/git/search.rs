@@ -267,7 +267,7 @@ fn parse_bound(name: &str, value: &str, now: i64, end_of_day: bool) -> Result<i6
 
 /// `YYYY-MM-DD` as the Unix seconds of that day's first second in UTC, or `None` for anything else,
 /// including a day the month does not have.
-fn parse_date(text: &str) -> Option<i64> {
+pub(super) fn parse_date(text: &str) -> Option<i64> {
     let mut parts = text.split('-');
     let (year, month, day) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() || year.len() != 4 || month.len() != 2 || day.len() != 2 {

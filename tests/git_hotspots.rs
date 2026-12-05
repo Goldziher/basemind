@@ -253,6 +253,34 @@ fn hotspots_rank_the_files_where_change_and_size_coincide() {
     assert!(stderr.contains("`90d`, `12w` or `1y`"), "{stderr}");
 }
 
+#[test]
+fn the_window_can_end_at_a_revision_or_a_day_instead_of_head() {
+    let dir = build_and_scan();
+    let root = dir.path();
+
+    let at_head = json(&hotspots(root, &["--since", "30d", "--rev", "HEAD"]));
+    assert_eq!(at_head["window_end"], HEAD_TIME, "{at_head}");
+    assert_eq!(at_head["commits"], 17, "{at_head}");
+
+    // 2020-01-01 is before every commit of the fixture: the window ends at that day's last second.
+    let early = json(&hotspots(root, &["--since", "30d", "--until", "2020-01-01"]));
+    assert_eq!(early["window_end"], 1_577_923_199, "{early}");
+    assert_eq!(early["commits"], 0, "{early}");
+    assert!(
+        early["notes"].as_array().is_some_and(|notes| notes
+            .iter()
+            .any(|note| note.as_str().unwrap().contains("window ends before HEAD"))),
+        "{early}"
+    );
+
+    let both = hotspots(root, &["--rev", "HEAD", "--until", "2020-01-01"]);
+    assert!(!both.status.success());
+    assert!(String::from_utf8_lossy(&both.stderr).contains("`until` or `rev`"));
+    let bad = hotspots(root, &["--until", "yesterday"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("`2026-01-31`"));
+}
+
 /// Run `git args` in `root` with `stdin` piped in; its trimmed stdout.
 fn git_out(root: &Path, args: &[&str], stdin: &[u8]) -> String {
     use std::io::Write;

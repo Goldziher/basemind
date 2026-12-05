@@ -237,9 +237,16 @@ pub enum GitCmd {
     /// measured (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_HOTSPOTS)]
     Hotspots {
-        /// Window ending at HEAD's commit time: `<N>d`, `<N>w` or `<N>y` (default `90d`).
+        /// Window length: `<N>d`, `<N>w` or `<N>y` (default `90d`). It ends at HEAD's commit time
+        /// unless `--until` or `--rev` moves it.
         #[arg(long)]
         since: Option<String>,
+        /// End the window at the end of this UTC day (`YYYY-MM-DD`) instead of at HEAD's commit time.
+        #[arg(long)]
+        until: Option<String>,
+        /// End the window at the commit time of this revision instead of HEAD's.
+        #[arg(long)]
+        rev: Option<String>,
         /// Only files at this path or under this directory.
         #[arg(long)]
         path: Option<String>,
@@ -593,9 +600,17 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 })
                 .await,
         ),
-        GitCmd::Hotspots { since, path, limit } => {
+        GitCmd::Hotspots {
+            since,
+            until,
+            rev,
+            path,
+            limit,
+        } => {
             let p = HotspotsParams {
                 since,
+                until,
+                rev,
                 path: path.map(|path| resolve_path(tools, &path)),
                 limit,
             };
