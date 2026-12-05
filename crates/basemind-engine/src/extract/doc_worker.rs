@@ -50,6 +50,13 @@ pub(crate) struct Request {
 /// What a worker answers.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Response {
+    /// The first frame of a worker's life: the ceilings it really applied to itself, read back from
+    /// the platform. The parent classifies a death against these, so a ceiling the platform refused
+    /// (macOS and a finite `RLIMIT_AS`) can never turn a parser abort into a memory-limit kill.
+    Ready {
+        /// The ceilings the worker is really running under.
+        applied: WorkerLimits,
+    },
     /// The document, chunked, without vectors.
     Extracted(Box<Extracted>),
     /// The extraction failed in the worker.
@@ -146,9 +153,18 @@ pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
     while let Some(frame) = read_frame(&mut input).context("read an extraction request")? {
         let request: Request = decode(&frame).context("decode an extraction request")?;
         // The limits are the same on every request from a pool; apply them once, before the worker
-        // reads anything it was asked to parse. The guard lives for the whole loop, because a
-        // Windows job object releases its ceilings when its handle closes.
-        applied.get_or_insert_with(|| AppliedLimits::apply(request.limits));
+        // reads anything it was asked to parse, and tell the parent which ones the platform really
+        // accepted. The guard lives for the whole loop, because a Windows job object releases its
+        // ceilings when its handle closes.
+        if applied.is_none() {
+            let guard = AppliedLimits::apply(request.limits);
+            let ready = encode(&Response::Ready {
+                applied: guard.applied(),
+            })
+            .context("encode the limits the worker applied")?;
+            write_frame(&mut output, &ready).context("write the limits the worker applied")?;
+            applied = Some(guard);
+        }
         inject_fault(&request.path);
         let response = match extract_unembedded(&request.path, request.mime_type.as_deref(), &request.config) {
             Ok(extracted) => Response::Extracted(Box::new(extracted)),
@@ -197,7 +213,8 @@ fn inject_fault(path: &Path) {
 }
 
 /// The signal a Unix `RLIMIT_CPU` sends when the soft ceiling is reached. Elsewhere the fault stands
-/// in as an abort, which the parent treats as a limit kill whenever a limit is armed.
+/// in as an abort, which the parent reports as `worker_crashed`: only a signal plus resource usage
+/// near a ceiling the worker applied is a limit kill.
 #[cfg(all(feature = "test-support", unix))]
 fn raise_cpu_limit() -> ! {
     // SAFETY: `raise` only delivers a signal to the calling process; `SIGXCPU`'s default action is
@@ -333,6 +350,11 @@ mod tests {
         serve(Cursor::new(frames(&[&request, &request])), &mut output).expect("serve");
 
         let mut answers = Cursor::new(output);
+        let ready: Response = decode(&read_frame(&mut answers).expect("read").expect("a ready frame")).expect("decode");
+        assert!(
+            matches!(ready, Response::Ready { applied } if applied == WorkerLimits::default()),
+            "{ready:?}"
+        );
         for _ in 0..2 {
             let frame = read_frame(&mut answers).expect("read").expect("an answer per request");
             let response: Response = decode(&frame).expect("decode");

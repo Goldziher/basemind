@@ -87,7 +87,9 @@ worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS, 0 disables the
   worker notes it at debug level and runs without it. A worker ended by a ceiling is reported failed as
   `worker_limit` (the `ExtractError::DocWorkerLimit` variant names `memory`, `cpu`, or `resource`
   where Windows can only report that a job-object ceiling ended it), and the scan continues with a
-  fresh worker.
+  fresh worker. The parent classifies the death against the ceilings the worker itself reported
+  applying and the peak memory/CPU it used, so a parser that aborts far below a ceiling stays
+  `worker_crashed`; a document tombstoned by a limit is not retried until it or the limits change.
 - **Worker memory is part of the footprint.** The footprint the admission gates sample adds each
   live worker's resident set, so workers slow admission under `[resources] max_footprint_mb` like any
   other lane. On Linux under an enforced cgroup limit the cgroup reading already charges the children

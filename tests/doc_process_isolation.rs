@@ -254,3 +254,32 @@ fn a_scan_finishes_after_a_document_hits_a_worker_limit() {
     assert!(store.lookup_doc("first.md").is_some());
     assert!(store.lookup_doc("second.txt").is_some());
 }
+
+/// Finding #3: a document a worker limit killed is deterministically over the limit, so it is
+/// tombstoned: the next scan skips it instead of re-burning the whole ceiling.
+#[cfg(unix)]
+#[test]
+fn a_document_killed_by_a_worker_limit_is_not_retried_by_the_next_scan() {
+    isolated();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("limit.md"),
+        "# Limit\n\nTakes the worker past its CPU ceiling.\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("first.md"), "# First\n\nA normal document.\n").unwrap();
+
+    let first = scan_once(dir.path());
+    assert_eq!(first.stats.extract_failed, 1, "the first scan pays the limit once");
+    assert_eq!(first.stats.docs_tombstoned, 0);
+
+    let second = scan_once(dir.path());
+    assert_eq!(
+        second.stats.extract_failed, 0,
+        "the tombstoned document must not be extracted again"
+    );
+    assert_eq!(
+        second.stats.docs_tombstoned, 1,
+        "the limit-hit document is skipped as tombstoned"
+    );
+}

@@ -19,7 +19,9 @@
 //!
 //! A worker that hits a limit dies; the parent sees the signal (or the job-object exit code) and
 //! reports the document as [`crate::extract::ExtractError::DocWorkerLimit`], then continues with a
-//! fresh worker. Unlike the rest of this tier's settings, these are operator-only: a repository's
+//! fresh worker. The worker reads its ceilings back from the platform after setting them and reports
+//! them in its first frame: a ceiling the platform refused is not one the parent can blame a death
+//! on. Unlike the rest of this tier's settings, these are operator-only: a repository's
 //! `basemind.toml` cannot set them (see `config::trust::OPERATOR_DOCUMENT_KEYS`).
 
 use serde::{Deserialize, Serialize};
@@ -56,9 +58,13 @@ impl WorkerLimits {
 }
 
 /// The guard a worker holds for its lifetime. On Unix it is a marker (a limit cannot be released); on
-/// Windows it owns the job object, without which the kernel drops the limits.
-#[derive(Debug, Default)]
+/// Windows it owns the job object, without which the kernel drops the limits. Either way it carries
+/// the ceilings the platform really accepted, which is what the parent classifies a death against:
+/// a ceiling this platform refused is not one a death can be blamed on.
+#[derive(Debug)]
 pub(crate) struct AppliedLimits {
+    /// The ceilings that are really in force, read back from the platform after applying them.
+    applied: WorkerLimits,
     #[cfg(windows)]
     job: Option<std::ptr::NonNull<core::ffi::c_void>>,
 }
@@ -70,13 +76,18 @@ impl AppliedLimits {
     pub(crate) fn apply(limits: WorkerLimits) -> Self {
         #[cfg(unix)]
         {
-            limits.apply_unix();
-            Self::default()
+            let outcome = limits.apply_unix();
+            log_unix(limits, &outcome);
+            Self {
+                applied: outcome.applied,
+            }
         }
         #[cfg(windows)]
         {
+            let job = limits.apply_windows();
             Self {
-                job: limits.apply_windows(),
+                applied: if job.is_some() { limits } else { WorkerLimits::default() },
+                job,
             }
         }
         #[cfg(not(any(unix, windows)))]
@@ -84,49 +95,92 @@ impl AppliedLimits {
             if limits.is_armed() {
                 tracing::warn!("document-extraction worker limits are not implemented on this platform");
             }
-            Self::default()
+            Self {
+                applied: WorkerLimits::default(),
+            }
         }
+    }
+
+    /// The ceilings this process is really running under, as the platform reports them. `None` for a
+    /// ceiling the platform refused (macOS and a finite `RLIMIT_AS`, a job object that could not be
+    /// configured).
+    pub(crate) fn applied(&self) -> WorkerLimits {
+        self.applied
+    }
+}
+
+/// What `setrlimit` accepted, and the failure for each ceiling it did not. Returned rather than
+/// logged so the probe test can call this in a forked child without touching the tracing locks.
+#[cfg(unix)]
+#[derive(Default)]
+struct UnixOutcome {
+    applied: WorkerLimits,
+    memory_error: Option<std::io::Error>,
+    cpu_error: Option<std::io::Error>,
+}
+
+/// Report the ceilings `apply_unix` could not set.
+#[cfg(unix)]
+fn log_unix(requested: WorkerLimits, outcome: &UnixOutcome) {
+    if let Some(error) = &outcome.memory_error {
+        if error.raw_os_error() == Some(libc::EINVAL) {
+            // macOS rejects a finite address-space limit; the platform does not implement it.
+            tracing::debug!(
+                limit_mb = requested.memory_bytes.unwrap_or(0) / BYTES_PER_MB,
+                "this platform does not support a per-process address-space limit; the worker runs without one"
+            );
+        } else {
+            tracing::warn!(
+                limit_mb = requested.memory_bytes.unwrap_or(0) / BYTES_PER_MB,
+                %error,
+                "could not apply the document-extraction worker memory limit; the worker runs without it"
+            );
+        }
+    }
+    if let Some(error) = &outcome.cpu_error {
+        tracing::warn!(
+            limit_secs = requested.cpu_secs.unwrap_or(0),
+            %error,
+            "could not apply the document-extraction worker CPU limit; the worker runs without it"
+        );
     }
 }
 
 #[cfg(unix)]
 impl WorkerLimits {
-    fn apply_unix(self) {
+    /// Set each ceiling and read back what the kernel accepted, so `applied` reflects reality rather
+    /// than the request. No logging, so the probe test can run it in a forked child.
+    fn apply_unix(self) -> UnixOutcome {
+        let mut outcome = UnixOutcome::default();
         if let Some(bytes) = self.memory_bytes {
             let rlim = rlimit_for(bytes);
             // SAFETY: `setrlimit` reads a `rlimit` of the size the kernel expects; both fields are
             // plain integers, and the call has no other precondition.
-            let rc = unsafe { libc::setrlimit(libc::RLIMIT_AS, &raw const rlim) };
-            if rc != 0 {
-                let error = std::io::Error::last_os_error();
-                if error.raw_os_error() == Some(libc::EINVAL) {
-                    // macOS rejects a finite address-space limit; the platform does not implement it.
-                    tracing::debug!(
-                        limit_mb = bytes / BYTES_PER_MB,
-                        "this platform does not support a per-process address-space limit; the worker runs without one"
-                    );
-                } else {
-                    tracing::warn!(
-                        limit_mb = bytes / BYTES_PER_MB,
-                        %error,
-                        "could not apply the document-extraction worker memory limit; the worker runs without it"
-                    );
-                }
+            if unsafe { libc::setrlimit(libc::RLIMIT_AS, &raw const rlim) } == 0 {
+                outcome.applied.memory_bytes = current_limit(libc::RLIMIT_AS);
+            } else {
+                outcome.memory_error = Some(std::io::Error::last_os_error());
             }
         }
         if let Some(secs) = self.cpu_secs {
             let rlim = rlimit_for(secs);
             // SAFETY: see the memory limit above.
-            let rc = unsafe { libc::setrlimit(libc::RLIMIT_CPU, &raw const rlim) };
-            if rc != 0 {
-                tracing::warn!(
-                    limit_secs = secs,
-                    error = %std::io::Error::last_os_error(),
-                    "could not apply the document-extraction worker CPU limit; the worker runs without it"
-                );
+            if unsafe { libc::setrlimit(libc::RLIMIT_CPU, &raw const rlim) } == 0 {
+                outcome.applied.cpu_secs = current_limit(libc::RLIMIT_CPU);
+            } else {
+                outcome.cpu_error = Some(std::io::Error::last_os_error());
             }
         }
+        outcome
     }
+}
+
+/// The current soft ceiling of `resource`, or `None` when the platform will not report it.
+#[cfg(unix)]
+fn current_limit(resource: libc::c_int) -> Option<u64> {
+    // SAFETY: `getrlimit` fills a `rlimit` of the size the kernel expects; it is plain integers.
+    let mut rlim: libc::rlimit = unsafe { std::mem::zeroed() };
+    (unsafe { libc::getrlimit(resource, &mut rlim) } == 0).then_some(rlim.rlim_cur as u64)
 }
 
 /// The `rlimit` carrying `value` in both fields.
@@ -284,6 +338,63 @@ mod tests {
         let rlim = rlimit_for(4096 * BYTES_PER_MB);
         assert_eq!(rlim.rlim_cur, 4096 * BYTES_PER_MB as libc::rlim_t);
         assert_eq!(rlim.rlim_max, rlim.rlim_cur);
+    }
+
+    /// Run `probe` in a forked child and return its exit code. The child must only take direct
+    /// syscalls: the test harness is multi-threaded, so allocating or logging after `fork` can
+    /// deadlock on a lock another thread held at the fork.
+    #[cfg(unix)]
+    fn in_forked_child(probe: impl FnOnce() -> bool) -> i32 {
+        // SAFETY: `fork` has no precondition; the child makes no allocation before `_exit`.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "fork: {}", std::io::Error::last_os_error());
+        if pid == 0 {
+            let ok = probe();
+            // SAFETY: `_exit` terminates without running destructors or taking locks.
+            unsafe { libc::_exit(if ok { 0 } else { 1 }) };
+        }
+        let mut status = 0;
+        let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert_eq!(waited, pid, "waitpid: {}", std::io::Error::last_os_error());
+        assert!(libc::WIFEXITED(status), "the probe child did not exit normally");
+        libc::WEXITSTATUS(status)
+    }
+
+    /// Finding #1/#5: the CPU ceiling is really set, and `applied` reports what the kernel accepted
+    /// rather than what was asked for.
+    #[cfg(unix)]
+    #[test]
+    fn the_cpu_ceiling_is_applied_and_read_back() {
+        let requested = 7_u64;
+        let code = in_forked_child(|| {
+            let applied = WorkerLimits {
+                memory_bytes: None,
+                cpu_secs: Some(requested),
+            }
+            .apply_unix()
+            .applied;
+            applied.cpu_secs == Some(requested)
+        });
+        assert_eq!(code, 0, "the kernel must report the CPU ceiling the worker set");
+    }
+
+    /// Finding #2: macOS refuses a finite `RLIMIT_AS` with `EINVAL`; the worker must report no memory
+    /// ceiling so the parent cannot blame a later abort on one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_refused_address_space_ceiling_is_not_reported_as_applied() {
+        let code = in_forked_child(|| {
+            let applied = WorkerLimits {
+                memory_bytes: Some(64 * BYTES_PER_MB),
+                cpu_secs: None,
+            }
+            .apply_unix();
+            applied.memory_error.is_some() && applied.applied.memory_bytes.is_none()
+        });
+        assert_eq!(
+            code, 0,
+            "macOS refuses RLIMIT_AS and the worker must report no memory ceiling"
+        );
     }
 
     #[test]

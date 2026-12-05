@@ -48,7 +48,7 @@ pub(crate) fn resident_bytes() -> Option<u64> {
 }
 
 /// [`resident_bytes`] over `reader`, for tests that must not touch a real process.
-fn resident_bytes_with(reader: impl Fn(u32) -> Option<u64>) -> Option<u64> {
+pub(crate) fn resident_bytes_with(reader: impl Fn(u32) -> Option<u64>) -> Option<u64> {
     let pids = WORKERS.read().unwrap_or_else(PoisonError::into_inner);
     let mut total: Option<u64> = None;
     for pid in pids.iter().copied() {
