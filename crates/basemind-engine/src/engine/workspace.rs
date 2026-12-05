@@ -78,6 +78,10 @@ pub struct Workspace {
     /// against a stale generation can be detected and reported back as
     /// `cursor_invalidated = true`.
     pub(crate) cache_generation: AtomicU32,
+    /// Every `symbol_id`'s places, built once per `cache_generation`
+    /// ([`crate::engine::symbol_id_cache::SymbolIdCache`]): resolving one id otherwise reads every
+    /// indexed outline on each call.
+    pub(crate) symbol_ids: crate::engine::symbol_id_cache::SymbolIdCache,
     /// Moves with `cache_generation` when the index may have changed (rescan, view watcher, daemon
     /// refresh), but not when the map of the index the server opened is published (the boot warm,
     /// the lazy build). Lists that never come from the empty boot placeholder stamp their cursors
@@ -382,6 +386,7 @@ impl Workspace {
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
+            symbol_ids: Default::default(),
             index_generation: AtomicU32::new(1),
             ranked: Default::default(),
             import_graph: Default::default(),

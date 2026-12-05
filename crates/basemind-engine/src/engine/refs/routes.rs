@@ -451,6 +451,7 @@ pub(crate) fn run_route_definition(
             .then(|| "no indexed route matches this call's method and path".to_string()),
         resolution: (!matched.is_empty()).then_some(Resolution::PathMatch),
         ambiguous,
+        notes: Vec::new(),
     })
 }
 

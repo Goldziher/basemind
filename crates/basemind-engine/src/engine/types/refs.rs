@@ -449,6 +449,10 @@ pub struct FindReferencesResponse {
     /// The call sites under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -501,6 +505,10 @@ pub struct FindCallersResponse {
     /// The call sites under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -581,6 +589,10 @@ pub struct GotoDefinitionResponse {
     /// absent, since the path alone cannot tell which service answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambiguous: Vec<DefinitionLocation>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -629,6 +641,10 @@ pub struct FindImplementationsResponse {
     /// The implementations under the file each is in.
     #[serde(serialize_with = "crate::engine::by_path::serialize")]
     pub hits: Vec<ImplementationHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<&'static str>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
     #[serde(skip_serializing_if = "Option::is_none")]

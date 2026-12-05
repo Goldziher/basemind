@@ -646,6 +646,23 @@ mod scanned {
     }
 
     #[test]
+    fn a_symbol_id_resolution_is_cached_until_the_index_changes() {
+        let (_dir, ws) = two_renders();
+        let id = id_of(&ws, "src/f.rs", 1);
+        assert_eq!(ws.symbol_ids.builds(), 0, "nothing is built before an id is used");
+        resolve_symbol_id(&ws, "code impact", &id).expect("first resolution");
+        resolve_symbol_id(&ws, "code impact", &id).expect("second resolution");
+        assert_eq!(
+            ws.symbol_ids.builds(),
+            1,
+            "a second resolution reuses the generation's map"
+        );
+        ws.note_index_changed();
+        resolve_symbol_id(&ws, "code impact", &id).expect("third resolution");
+        assert_eq!(ws.symbol_ids.builds(), 2, "an index change invalidates the cached map");
+    }
+
+    #[test]
     fn a_symbol_id_pins_the_same_definition_as_its_path_and_line() {
         let (_dir, ws) = two_renders();
         let by_id = ws

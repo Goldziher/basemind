@@ -348,6 +348,8 @@ fn a_nested_definition_is_kept_as_its_container_s_child() {
             "inner",
         ),
         ("java", "class O { void outer() { class Inner { } } }", "outer", "Inner"),
+        ("c", "void outer(void) { struct Inner { int x; }; }", "outer", "Inner"),
+        ("cpp", "void outer() { class Inner { void m(); }; }", "outer", "Inner"),
         (
             "csharp",
             "class O { void Outer() { void Inner() { } } }",
@@ -447,6 +449,63 @@ fn exported_follows_each_language_s_visibility() {
             "Closed",
             false,
         ),
+        (
+            "c",
+            "static int hidden(void) { return 1; }\nint open(void) { return 2; }\n",
+            "hidden",
+            false,
+        ),
+        (
+            "c",
+            "static int hidden(void) { return 1; }\nint open(void) { return 2; }\n",
+            "open",
+            true,
+        ),
+        (
+            "cpp",
+            "static int hidden() { return 1; }\nint open() { return 2; }\n",
+            "hidden",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "p",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "q",
+            false,
+        ),
+        (
+            "cpp",
+            "class C { private: void p() {} protected: void q() {} public: void r() {} };\n",
+            "r",
+            true,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "x",
+            false,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "y",
+            false,
+        ),
+        (
+            "typescript",
+            "class C { private x = 1; protected y = 2; z = 3; }\n",
+            "z",
+            true,
+        ),
+        ("typescript", "const foo = 1;\nexport { foo };\n", "foo", true),
+        ("typescript", "function f() {}\nexport default f;\n", "f", true),
+        ("typescript", "const foo = 1;\nexport { foo as bar };\n", "foo", true),
     ];
     for (lang, source, name, want) in cases {
         let map = extract_l1(lang, source.as_bytes()).unwrap_or_else(|error| panic!("{lang}: {error}"));
@@ -457,4 +516,33 @@ fn exported_follows_each_language_s_visibility() {
             .unwrap_or_else(|| panic!("{lang}: `{name}` missing from {:?}", names_of(&map)));
         assert_eq!(symbol.scope.exported, *want, "{lang}: `{name}`");
     }
+}
+
+/// A message nested in another is kept, under the outer message's container.
+#[test]
+fn a_nested_proto_message_sits_under_its_outer_message() {
+    let map = extract_l1("proto", b"message Outer {\n  message Inner { int32 x = 1; }\n}\n").expect("extract");
+    let at = |name: &str| {
+        map.symbols
+            .iter()
+            .position(|symbol| symbol.name == name)
+            .unwrap_or_else(|| panic!("`{name}` missing from {:?}", names_of(&map)))
+    };
+    assert_eq!(
+        map.symbols[at("Inner")].scope.container,
+        Some(at("Outer") as u32),
+        "{:?}",
+        names_of(&map)
+    );
+}
+
+/// HCL and SCSS grammars allow nested blocks, but their queries index top-level declarations only,
+/// so there is no nested definition to assert. Proto nests and is covered above.
+#[test]
+fn hcl_and_scss_index_top_level_declarations_only() {
+    let hcl = extract_l1("hcl", b"resource \"a\" \"b\" {\n  nested {\n    x = 1\n  }\n}\n").expect("hcl");
+    assert_eq!(names_of(&hcl), ["b"], "a nested HCL block is not indexed");
+
+    let scss = extract_l1("scss", b"%outer {\n  .inner { color: red; }\n}\n").expect("scss");
+    assert_eq!(names_of(&scss), ["%outer"], "a nested SCSS rule set is not indexed");
 }

@@ -562,8 +562,9 @@ def caller():
     text = \"é\"; return helper(text) + helper(text)
 ";
 
-/// A trait and one implementation of it, to pin an `implementations` query by `symbol_id`.
-const TRAITS_RS: &str = "\
+/// Two files defining a trait with the same name, each implemented in its own file. The index keys
+/// implementations by trait name alone, so nothing tells the two traits apart.
+const TRAIT_A_RS: &str = "\
 pub trait Draw {
     fn draw(&self);
 }
@@ -571,6 +572,18 @@ pub trait Draw {
 pub struct Circle;
 
 impl Draw for Circle {
+    fn draw(&self) {}
+}
+";
+
+const TRAIT_B_RS: &str = "\
+pub trait Draw {
+    fn draw(&self);
+}
+
+pub struct Square;
+
+impl Draw for Square {
     fn draw(&self) {}
 }
 ";
@@ -635,31 +648,39 @@ async fn a_symbol_id_pins_the_same_definition_as_path_and_line() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn implementations_accepts_a_trait_symbol_id() {
-    let (_dir, client) = started_with(&[("src/traits.rs", TRAITS_RS)]).await;
-    let outline = call(&client, "code_outline", json!({ "path": "src/traits.rs" })).await;
-    let id = outline_symbol(&outline, "Draw")["symbol_id"]
-        .as_str()
-        .expect("Draw's id");
-
+async fn implementations_takes_the_trait_name_and_refuses_a_symbol_id() {
+    let (_dir, client) = started_with(&[("src/trait_a.rs", TRAIT_A_RS), ("src/trait_b.rs", TRAIT_B_RS)]).await;
     let by_name = call(
         &client,
         "code_refs",
         json!({ "name": "Draw", "relation": "implementations" }),
     )
     .await;
-    let by_id = call(
+    let impls: Vec<&str> = by_name["hits"]
+        .as_object()
+        .expect("hits by path")
+        .values()
+        .filter_map(|rows| rows.as_array())
+        .flatten()
+        .filter_map(|row| row["impl_type"].as_str())
+        .collect();
+    assert_eq!(impls, ["Circle", "Square"], "the trait name matches both: {by_name}");
+
+    let outline = call(&client, "code_outline", json!({ "path": "src/trait_a.rs" })).await;
+    let id = outline_symbol(&outline, "Draw")["symbol_id"]
+        .as_str()
+        .expect("Draw's id");
+    let refused = call_err(
         &client,
         "code_refs",
         json!({ "name": id, "relation": "implementations" }),
     )
     .await;
-    assert_eq!(by_id["hits"], by_name["hits"], "{by_id}");
-    let hit = &by_id["hits"]["src/traits.rs"][0];
-    assert_eq!(hit["impl_type"], "Circle", "{by_id}");
+    assert!(refused.contains("takes the trait's name"), "{refused}");
+    assert!(refused.contains("symbol_id"), "{refused}");
     assert!(
-        hit["symbol_id"].as_str().is_some_and(|id| id.len() == 32),
-        "an implementation row carries the implementing definition's id: {by_id}"
+        refused.contains("{name, relation:\"implementations\"}"),
+        "the refusal names the accepted shape: {refused}"
     );
 }
 
@@ -679,6 +700,56 @@ async fn git_log_symbol_rows_carry_and_accept_a_symbol_id() {
     assert!(
         beside_a_path.contains("a `symbol_id` pins one definition and its file"),
         "{beside_a_path}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn utf16_leaves_a_stale_row_s_byte_column_and_says_so() {
+    let (dir, client) = started_with(&[("src/multi.py", MULTIBYTE_PY)]).await;
+    let column = |answer: &serde_json::Value| answer["hits"]["src/multi.py"][0]["column"].as_u64();
+
+    let fresh = call(&client, "code_refs", json!({ "name": "helper" })).await;
+    let byte_column = column(&fresh).expect("a call site in the fresh file");
+
+    let path = dir.path().join("src/multi.py");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("# edited since the scan\n{source}")).unwrap();
+
+    let stale = call(&client, "code_refs", json!({ "name": "helper", "encoding": "utf16" })).await;
+    assert_eq!(
+        column(&stale),
+        Some(byte_column),
+        "a stale row keeps its byte column rather than converting from bytes it does not have: {stale}"
+    );
+    let notes = stale["notes"]
+        .as_array()
+        .expect("notes")
+        .iter()
+        .filter_map(|note| note.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        notes.contains("encoding"),
+        "the answer says encoding did not apply: {stale}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_log_utf16_span_counts_units_where_utf8_counts_bytes() {
+    let (_dir, client) = started_with(&[("src/cafe.py", "def café(): pass\n")]).await;
+    let by_bytes = call(&client, "git_log", json!({ "path": "src/cafe.py", "symbol": "café" })).await;
+    let by_units = call(
+        &client,
+        "git_log",
+        json!({ "path": "src/cafe.py", "symbol": "café", "encoding": "utf16" }),
+    )
+    .await;
+    assert_eq!(by_units["symbol_id"], by_bytes["symbol_id"], "{by_units}");
+    assert_eq!(by_units["span"]["start_col"], 1, "{by_units}");
+    assert_eq!(
+        by_units["span"]["end_col"].as_u64().unwrap() + 1,
+        by_bytes["span"]["end_col"].as_u64().unwrap(),
+        "`é` is two bytes and one code unit: {by_bytes} vs {by_units}"
     );
 }
 

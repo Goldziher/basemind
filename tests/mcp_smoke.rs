@@ -3806,20 +3806,19 @@ async fn symbol_identity_is_wired_through_the_symbol_tools() {
             .await
             .expect("implementations"),
     );
-    let by_symbol_id = decode_text(
-        &service
-            .call_tool(call_params(
-                "code_refs",
-                json!({ "name": trait_id, "relation": "implementations" }),
-            ))
-            .await
-            .expect("implementations by symbol_id"),
-    );
-    assert_eq!(by_symbol_id["hits"], by_name["hits"], "{by_symbol_id}");
     assert!(
-        by_symbol_id["hits"]["a.rs"][0]["symbol_id"].is_string(),
-        "an implementation carries the implementing definition's id: {by_symbol_id}"
+        by_name["hits"]["a.rs"][0]["symbol_id"].is_string(),
+        "an implementation carries the implementing definition's id: {by_name}"
     );
+    let refused = service
+        .call_tool(call_params(
+            "code_refs",
+            json!({ "name": trait_id, "relation": "implementations" }),
+        ))
+        .await
+        .expect("implementations by symbol_id");
+    let refused = error_text(&refused);
+    assert!(refused.contains("takes the trait's name"), "{refused}");
 
     let history = decode_text(
         &service

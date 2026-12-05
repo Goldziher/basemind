@@ -96,6 +96,7 @@ pub(crate) fn run_goto_definition(
         resolution_note,
         resolution: None,
         ambiguous: Vec::new(),
+        notes: Vec::new(),
     })
 }
 

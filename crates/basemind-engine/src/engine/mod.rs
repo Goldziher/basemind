@@ -58,6 +58,7 @@ pub mod scan;
 pub mod scan_queue;
 pub mod scope;
 pub mod stale;
+pub(crate) mod symbol_id_cache;
 pub mod telemetry;
 pub mod term_index;
 pub mod timing;

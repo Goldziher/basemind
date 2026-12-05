@@ -87,13 +87,20 @@ impl Workspace {
     }
 }
 
-/// Replace a `symbol_id` given as the `name` of relation `callers` or `implementations` by the
-/// definition's name. For `callers` it also sets the `path` and `line` pin. An id beside either is
-/// refused: it already pins.
+/// Replace a `symbol_id` given as the `name` of relation `callers` by the definition's name and its
+/// `path`/`line` pin. An id beside either is refused: it already pins. Relation `implementations`
+/// refuses an id: the index lists implementations by trait name alone, which same-named traits
+/// share, so it cannot narrow an id to one definition.
 fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams, relation: Relation) -> Result<(), EngineError> {
     let Some(id) = p.name.as_deref().filter(|name| super::impact::is_symbol_id(name)) else {
         return Ok(());
     };
+    if relation == Relation::Implementations {
+        return Err(EngineError::invalid_argument(format!(
+            "`code_refs`: relation `implementations` takes the trait's name, not a `symbol_id`; the index lists \
+             implementations by trait name, which same-named traits share; {REFS_SHAPES}"
+        )));
+    }
     if p.path.is_some() || p.line.is_some() {
         return Err(EngineError::invalid_argument(format!(
             "`code_refs`: a `symbol_id` pins one definition; drop `path` and `line`; {REFS_SHAPES}"
@@ -101,10 +108,8 @@ fn pin_symbol_id(ws: &Workspace, p: &mut CodeRefsParams, relation: Relation) -> 
     }
     let (name, pin) = super::impact::resolve_symbol_id(ws, "code_refs", id)?;
     p.name = Some(name);
-    if relation == Relation::Callers {
-        p.path = Some(pin.path);
-        p.line = pin.line;
-    }
+    p.path = Some(pin.path);
+    p.line = pin.line;
     Ok(())
 }
 
@@ -445,10 +450,11 @@ fn enrich_implementation(ws: &Workspace, hit: &mut ImplementationHit) {
 
 /// The bytes of the indexed files an answer's rows name, read once per file and only when they still
 /// hold the indexed content: a row whose file changed keeps its byte column, which is all the index
-/// still knows about it.
+/// still knows about it, and `stale` makes the answer say so.
 struct Sources<'a> {
     ws: &'a Workspace,
     loaded: ahash::AHashMap<RelPath, Option<Vec<u8>>>,
+    stale: bool,
 }
 
 impl<'a> Sources<'a> {
@@ -456,12 +462,16 @@ impl<'a> Sources<'a> {
         Self {
             ws,
             loaded: ahash::AHashMap::new(),
+            stale: false,
         }
     }
 
     fn source(&mut self, path: &RelPath) -> Option<&[u8]> {
         if !self.loaded.contains_key(path) {
             let loaded = read_indexed_source(self.ws, path);
+            if loaded.is_none() {
+                self.stale = true;
+            }
             self.loaded.insert(path.clone(), loaded);
         }
         self.loaded.get(path).and_then(Option::as_deref)
@@ -475,6 +485,11 @@ fn read_indexed_source(ws: &Workspace, path: &RelPath) -> Option<Vec<u8>> {
     let live = crate::engine::freshness::load(&file, entry.into(), ws.config.scan.max_file_bytes).ok()?;
     live.fresh.then_some(live.bytes)
 }
+
+/// What an answer says when `encoding` could not reach a row: the file changed since the scan, so the
+/// index's byte column is all there is.
+const STALE_ENCODING_NOTE: &str = "`encoding` did not apply to rows in files edited since the scan; those rows keep \
+     their byte column";
 
 /// Write every column of `answer` in UTF-16 code units.
 fn encode_columns(ws: &Workspace, answer: &mut CodeRefsResult) {
@@ -513,6 +528,15 @@ fn encode_columns(ws: &Workspace, answer: &mut CodeRefsResult) {
             }
         }
         _ => {}
+    }
+    if sources.stale {
+        match answer {
+            CodeRefsResult::References(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Callers(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Implementations(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::Definition(response) => response.notes.push(STALE_ENCODING_NOTE),
+            _ => {}
+        }
     }
 }
 

@@ -84,6 +84,7 @@ pub(crate) fn run_find_implementations(
         limit_clamped,
         hits,
         next_cursor,
+        notes: Vec::new(),
         notice: notice(),
     })
 }

@@ -57,8 +57,8 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` or `implementations` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
-- `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`.
+- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. Relation `implementations` takes the trait's name, not a `symbol_id`: the index lists implementations by trait name, which same-named traits share. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`.
+- `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`. A `code_refs` row whose file changed since the scan keeps its byte column, because the index holds no unit offsets for it, and the answer's `notes` says so.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a
@@ -169,8 +169,8 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
   row's `holder` gives the file, name, first line, kind and `symbol_id` of the definition holding the site;
   `--symbol <symbol_id>` pins that one definition, so the next hop is the same query as the `--symbol-path`
-  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over
-  them); two identical definitions in different files share an id, which is refused with each place, and the
+  and `--symbol-line` form (a `symbol_id` is resolved from a map of the indexed outlines, built once per
+  index generation and reused until the index changes); two identical definitions in different files share an id, which is refused with each place, and the
   name with `--symbol-path` and `--symbol-line` picks one.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`

@@ -109,6 +109,8 @@ pub(super) fn run_combined(
     // Read once per file: a JS/TS definition is a test when a `describe`/`it`/`test` call in the
     // same file names it as its callback.
     let js_callbacks = super::test_marker::JsTestCallbacks::collect(lang, root, source);
+    // Read once per file: `export { foo }` names a declaration written outside the statement.
+    let js_exports = super::visibility::JsExportedNames::collect(lang, root, source);
     let dropped = super::query_walk::for_each_match(q, root, source, |m| {
         let class = m
             .captures()
@@ -117,7 +119,7 @@ pub(super) fn run_combined(
             .find(|class| !matches!(class, CaptureClass::Other));
         match class {
             Some(CaptureClass::Symbol) => {
-                if let Some(sym) = build_symbol(q, m, root, source, lang, &js_callbacks) {
+                if let Some(sym) = build_symbol(q, m, root, source, lang, &js_callbacks, &js_exports) {
                     symbols.push(sym);
                 }
             }
@@ -194,6 +196,7 @@ fn build_symbol(
     source: &[u8],
     lang: LangId,
     js_callbacks: &super::test_marker::JsTestCallbacks,
+    js_exports: &super::visibility::JsExportedNames,
 ) -> Option<Symbol> {
     let mut name: Option<String> = None;
     let mut name_node: Option<Node> = None;
@@ -239,7 +242,9 @@ fn build_symbol(
             kind = Some(captured);
             let begin = after_attributes(node);
             start_byte = begin.start_byte() as u32;
-            end_byte = node.end_byte() as u32;
+            // A C or C++ function tag is its declarator, which ends at the parameter list; the
+            // definition holding the body is what contains nested definitions and spans the code.
+            end_byte = definition_body_node(node).end_byte() as u32;
             let p = begin.start_position();
             start_row = p.row as u32;
             start_col = p.column as u32;
@@ -279,8 +284,15 @@ fn build_symbol(
             signature.as_deref().unwrap_or_default(),
             js_callbacks,
         );
-        scope.exported =
-            super::visibility::is_exported(lang, node, source, name, kind.unwrap_or(SymbolKind::Unknown), nested);
+        scope.exported = super::visibility::is_exported(
+            lang,
+            node,
+            source,
+            name,
+            kind.unwrap_or(SymbolKind::Unknown),
+            nested,
+            js_exports,
+        );
     }
 
     if lang == "sql" {
@@ -324,7 +336,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         .parent()
         .filter(|parent| parent.kind() == "decorated_definition")
         .unwrap_or(node);
-    let (start, end) = (first.start_position(), node.end_position());
+    let (start, end) = (first.start_position(), definition_body_node(node).end_position());
     SymbolScope {
         container: None,
         qualified_name: None,
