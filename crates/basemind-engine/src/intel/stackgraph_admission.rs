@@ -15,6 +15,11 @@
 //! - The weight is an estimate, and a small pathological file can cost far more than it weighs while
 //!   freed pages linger in each worker's heap. So every build weighs at least [`MIN_WEIGHT_BYTES`],
 //!   which caps concurrency at about the budget divided by that floor however small the files are.
+//! - The weight still cannot see what a build really costs (a pathological small file up to its
+//!   step and phase caps, plus pages freed into a worker's heap that have not been collected). So
+//!   once a footprint ceiling is set, a build is also held back while the process's measured
+//!   footprint is at or over it, and re-checks as memory falls. A build is still always admitted
+//!   when nothing else is held, so the gate cannot stall the scan.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -47,6 +52,24 @@ pub(super) const MIN_WEIGHT_BYTES: usize = 256 << 20;
 /// large files (100-200 KB) hold 1-2 GB, about 10 KB per byte; the estimate is deliberately a little
 /// under that because the step, path and phase caps bound the pathological tail.
 pub(super) const BYTES_PER_SOURCE_BYTE: usize = 8 * 1024;
+
+/// Numerator and denominator of the share of the footprint ceiling above which new builds wait:
+/// two thirds leaves the rest as headroom for the builds already running and for the stages that
+/// follow, whose peak the gate does not see.
+const CEILING_SHARE: (u64, u64) = (2, 3);
+
+/// How often a waiter re-reads the footprint while it is the only thing holding a build back:
+/// freed pages lower the reading without releasing a permit, so nothing would wake it otherwise.
+const RECHECK: Duration = Duration::from_millis(50);
+
+/// The footprint, in bytes, above which a build waits for a footprint ceiling of `limit_mb` MiB;
+/// `0` (no gate) when no ceiling is known.
+pub(super) fn admit_ceiling_for_footprint_mb(limit_mb: u64) -> u64 {
+    limit_mb
+        .saturating_mul(1 << 20)
+        .saturating_mul(CEILING_SHARE.0)
+        / CEILING_SHARE.1
+}
 
 /// The budget for a footprint ceiling of `limit_mb` MiB, between [`MIN_BUDGET_BYTES`] and
 /// [`MAX_BUDGET_BYTES`]; `0` (no ceiling known) is the default.
@@ -81,6 +104,10 @@ pub(super) struct Admission {
     state: Mutex<State>,
     freed: Condvar,
     waited_nanos: AtomicU64,
+    /// Measured footprint in bytes at or above which new builds wait; `0` disables the gate.
+    ceiling: AtomicU64,
+    /// Reads the process footprint; `None` means unknown, which admits.
+    footprint: fn() -> Option<u64>,
 }
 
 /// Weight held against an [`Admission`] until dropped.
@@ -109,6 +136,11 @@ impl Drop for Permit<'_> {
 impl Admission {
     /// An admission holding at most `budget` bytes of weight at once.
     pub(super) const fn new(budget: usize) -> Self {
+        Self::with_footprint_reader(budget, crate::sysres::phys_footprint)
+    }
+
+    /// [`Admission::new`] reading the footprint through `footprint`, so a test can drive it.
+    pub(super) const fn with_footprint_reader(budget: usize, footprint: fn() -> Option<u64>) -> Self {
         Self {
             budget: AtomicUsize::new(budget),
             state: Mutex::new(State {
@@ -118,7 +150,20 @@ impl Admission {
             }),
             freed: Condvar::new(),
             waited_nanos: AtomicU64::new(0),
+            ceiling: AtomicU64::new(0),
+            footprint,
         }
+    }
+
+    /// Hold new builds back while the measured footprint is at or over `bytes` (`0` disables).
+    pub(super) fn set_footprint_ceiling(&self, bytes: u64) {
+        self.ceiling.store(bytes, Relaxed);
+        self.freed.notify_all();
+    }
+
+    /// Weight currently held, in bytes.
+    pub(super) fn in_use(&self) -> usize {
+        self.lock().used
     }
 
     /// Replace the budget. Permits already held keep their weight.
@@ -145,10 +190,28 @@ impl Admission {
         weight.clamp(1, self.budget().max(1))
     }
 
+    /// Whether the measured footprint leaves room for another build.
+    fn under_ceiling(&self) -> bool {
+        let ceiling = self.ceiling.load(Relaxed);
+        ceiling == 0 || (self.footprint)().is_none_or(|used| used < ceiling)
+    }
+
     /// Whether `weight` may be admitted beside what is held: always when nothing is held, else when
-    /// it fits the budget.
+    /// it fits the budget and the footprint is under the ceiling.
     fn fits(&self, state: &State, weight: usize) -> bool {
-        state.used == 0 || state.used.saturating_add(weight) <= self.budget()
+        state.used == 0 || (state.used.saturating_add(weight) <= self.budget() && self.under_ceiling())
+    }
+
+    /// Park until a permit drops or, with a footprint gate set, until it is time to read the
+    /// footprint again.
+    fn park<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        if self.ceiling.load(Relaxed) == 0 {
+            return self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        self.freed
+            .wait_timeout(state, RECHECK)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
     }
 
     /// Block until `weight` fits, in arrival order, and hold it until the permit drops.
@@ -160,7 +223,7 @@ impl Admission {
         let mut parked_since: Option<Instant> = None;
         while state.serving != ticket || !self.fits(&state, weight) {
             parked_since.get_or_insert_with(Instant::now);
-            state = self.freed.wait(state).unwrap_or_else(PoisonError::into_inner);
+            state = self.park(state);
         }
         state.used += weight;
         state.serving += 1;
