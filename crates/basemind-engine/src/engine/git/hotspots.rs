@@ -199,6 +199,36 @@ pub(super) fn window_of(ws: &Workspace, span: i64, keep_files: bool) -> Result<W
     window_ending(ws, span, keep_files, true, WindowEnd::Head)
 }
 
+/// The commits of the window read from the git-history index alone, when the index holds `head` as
+/// an ordered tip. `None` when it does not: a live walk is not history the index can answer for, so
+/// a caller that needs history as evidence does not claim it. `end` is the window's last second.
+/// `follow_renames` names each commit's files by the newest path in the window, at one file-stats
+/// read per commit; it applies only when `keep_files` is set.
+pub(super) fn indexed_window(
+    ws: &Workspace,
+    head: &str,
+    end: i64,
+    span: i64,
+    keep_files: bool,
+    follow_renames: bool,
+) -> Option<Window> {
+    let repo = ws.repo.as_deref()?;
+    let index = git_history_if_fresh(ws, head)?;
+    let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
+    let mut window = collect_window(
+        |skip, take| index.recent_commits(skip, take, true),
+        committed,
+        end,
+        span,
+        INDEXED_COMMIT_CAP,
+        keep_files,
+    );
+    if keep_files && follow_renames {
+        window.follow_renames(|sha| index.file_stats_of(sha));
+    }
+    Some(window)
+}
+
 /// Where a window ends.
 pub(super) enum WindowEnd<'a> {
     /// At HEAD's commit time.
@@ -236,18 +266,7 @@ pub(super) fn window_ending(
         }
     };
     let committed = |commit: &CommitInfo| repo.commit_time(&commit.sha);
-    if let Some(index) = git_history_if_fresh(ws, &head) {
-        let mut window = collect_window(
-            |skip, take| index.recent_commits(skip, take, true),
-            committed,
-            end,
-            span,
-            INDEXED_COMMIT_CAP,
-            keep_files,
-        );
-        if keep_files && follow_renames {
-            window.follow_renames(|sha| index.file_stats_of(sha));
-        }
+    if let Some(window) = indexed_window(ws, &head, end, span, keep_files, follow_renames) {
         return Ok(window);
     }
     let log = ws

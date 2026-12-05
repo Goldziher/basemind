@@ -63,6 +63,25 @@ fn crate_with_a_cycle() -> tempfile::TempDir {
     dir
 }
 
+/// `add` in `src/lib.rs` with the integration test that imports and calls it.
+fn crate_with_a_test() -> tempfile::TempDir {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    );
+    write(root, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+    write(
+        root,
+        "tests/reach.rs",
+        "use fixture::add;\n\n#[test]\nfn adds() {\n    assert_eq!(add(1, 2), 3);\n}\n",
+    );
+    commit_and_scan(root);
+    dir
+}
+
 fn basemind(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_basemind"))
         .arg("--root")
@@ -368,4 +387,25 @@ fn a_malformed_request_exits_with_a_usage_error() {
     assert!(String::from_utf8_lossy(&no_target.stderr).contains("exactly one target"));
     let too_deep = basemind(root, &["code", "impact", "src/c.rs", "--depth", "9"]);
     assert_eq!(too_deep.status.code(), Some(2));
+}
+
+#[test]
+fn tests_accepts_a_symbol_and_names_the_evidence_that_ties_its_test() {
+    let dir = crate_with_a_test();
+    let root = dir.path();
+    for args in [&["code", "tests", "add"][..], &["code", "tests", "--symbol", "add"][..]] {
+        let answer = json(root, args);
+        assert_eq!(answer["target"], "symbol", "{args:?}: {answer}");
+        assert_eq!(answer["targets"][0], "src/lib.rs", "{args:?}: {answer}");
+        assert_eq!(answer["tests"][0]["path"], "tests/reach.rs", "{args:?}: {answer}");
+        let evidence = answer["tests"][0]["evidence"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{args:?}: {answer}"));
+        for want in ["import", "name_call"] {
+            assert!(
+                evidence.contains(&Value::from(want)),
+                "{want} missing from {args:?}: {answer}"
+            );
+        }
+    }
 }
