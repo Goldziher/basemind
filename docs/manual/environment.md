@@ -145,6 +145,8 @@ threads, so a scan of many unchanged files does not spend its system time on per
 | `BASEMIND_GREP_BLOOM` | on | CLI, daemon | False makes `code_grep` read every file instead of skipping those its trigram filter rules out. |
 | `BASEMIND_DOCUMENTS_ISOLATE` | `thread` | CLI, daemon | `process` runs document extraction in worker processes, so a parser crash costs one document; `thread` runs it in this process. Operator-only: a repository's `[documents] isolate` is ignored. Unset: `[documents] isolate` in the user settings file. Any other value is an error. See `basemind manual documents`. |
 | `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
+| `BASEMIND_DOCUMENT_WORKER_MEMORY_MB` | `4096` | CLI, daemon | Address-space ceiling of one extraction worker, in MiB (`0` disables it). Applied as `RLIMIT_AS` on Unix; macOS rejects a finite limit and runs the worker without one; Windows uses a job object's process-memory limit. Unset: `[documents] worker_memory_mb` in the user settings file. Operator-only: the value in a repository's `basemind.toml` is ignored. A worker ended by the ceiling fails one document (`worker_limit`) and the scan continues. |
+| `BASEMIND_DOCUMENT_WORKER_CPU_SECS` | `600` | CLI, daemon | CPU seconds one extraction worker may consume (`0` disables it). Applied as `RLIMIT_CPU` on Unix; Windows uses a job object's per-process user-time limit. Unset: `[documents] worker_cpu_secs` in the user settings file. Operator-only, and a worker ended by the ceiling fails one document (`worker_limit`). |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -228,6 +230,8 @@ budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
 [documents]
 isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
 workers = 4           # as BASEMIND_DOCUMENT_WORKERS
+worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB; 0 disables the ceiling
+worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS; 0 disables the ceiling
 
 [ocr]
 tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR

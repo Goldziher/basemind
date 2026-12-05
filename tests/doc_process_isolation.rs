@@ -33,7 +33,7 @@ fn isolated() {
         });
         // SAFETY: every test of this binary calls `isolated` first and this runs once, before any of
         // them reads the environment; the workers inherit it when they are spawned afterwards.
-        unsafe { std::env::set_var(TEST_FAULT_ENV, "crash.md:abort,hang.md:hang") };
+        unsafe { std::env::set_var(TEST_FAULT_ENV, "crash.md:abort,hang.md:hang,limit.md:cpu_limit") };
     });
 }
 
@@ -138,6 +138,34 @@ fn a_worker_that_aborts_fails_its_document_and_is_replaced() {
     }
 }
 
+/// The worker's CPU ceiling is applied by the worker itself, and the signal the kernel sends when it
+/// is reached is reported as a typed limit failure rather than a crash (issue #721).
+#[cfg(unix)]
+#[test]
+fn a_worker_killed_by_its_cpu_limit_is_a_typed_failure_and_is_replaced() {
+    isolated();
+    let dir = tempfile::tempdir().unwrap();
+    let limit = dir.path().join("limit.md");
+    let fine = dir.path().join("fine.md");
+    fs::write(
+        &limit,
+        "# Limit\n\nThis document takes the worker past its CPU ceiling.\n",
+    )
+    .unwrap();
+    fs::write(&fine, "# Fine\n\nThis one extracts.\n").unwrap();
+    let config = doc_config(DocIsolation::Process);
+
+    for _ in 0..3 {
+        let error = extract_doc(&limit, Some("text/markdown"), &config).expect_err("the worker is killed");
+        assert!(
+            matches!(error, ExtractError::DocWorkerLimit { limit: "cpu", .. }),
+            "got {error:?}"
+        );
+        let doc = extract_doc(&fine, Some("text/markdown"), &config).expect("a fresh worker serves the next document");
+        assert!(doc.content.contains("This one extracts."));
+    }
+}
+
 #[test]
 fn a_worker_that_never_answers_is_killed_at_the_limit() {
     isolated();
@@ -198,6 +226,31 @@ fn a_scan_survives_a_document_that_aborts_its_worker() {
     assert_eq!(report.stats.docs_indexed, 2, "the rest of the scan completes");
     let store = Store::open(dir.path(), basemind::store::VIEW_WORKING).unwrap();
     assert!(store.lookup_doc("crash.md").is_none());
+    assert!(store.lookup_doc("first.md").is_some());
+    assert!(store.lookup_doc("second.txt").is_some());
+}
+
+/// Acceptance for #721: a document whose worker hits a limit is skipped as a failure, and the scan
+/// finishes with the documents around it indexed.
+#[cfg(unix)]
+#[test]
+fn a_scan_finishes_after_a_document_hits_a_worker_limit() {
+    isolated();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("limit.md"),
+        "# Limit\n\nTakes the worker past its CPU ceiling.\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("first.md"), "# First\n\nA normal document.\n").unwrap();
+    fs::write(dir.path().join("second.txt"), "Another normal document.\n").unwrap();
+
+    let report = scan_once(dir.path());
+
+    assert_eq!(report.stats.extract_failed, 1, "only the limited document fails");
+    assert_eq!(report.stats.docs_indexed, 2, "the rest of the scan completes");
+    let store = Store::open(dir.path(), basemind::store::VIEW_WORKING).unwrap();
+    assert!(store.lookup_doc("limit.md").is_none());
     assert!(store.lookup_doc("first.md").is_some());
     assert!(store.lookup_doc("second.txt").is_some());
 }

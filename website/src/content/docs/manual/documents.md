@@ -65,14 +65,16 @@ processes instead:
 ```toml
 # settings.toml, the user settings file (see basemind manual environment)
 [documents]
-isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE
-workers = 4           # as BASEMIND_DOCUMENT_WORKERS, the default
+isolate = "process"       # as BASEMIND_DOCUMENTS_ISOLATE
+workers = 4               # as BASEMIND_DOCUMENT_WORKERS, the default
+worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB, 0 disables the ceiling
+worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS, 0 disables the ceiling
 ```
 
 `index_status` reports the mode as `document_isolation`.
 
-- **Only the operator sets it.** A `[documents] isolate` or `workers` in a repository's
-  `basemind.toml` is ignored with a warning.
+- **Only the operator sets it.** A `[documents] isolate`, `workers`, `worker_memory_mb` or
+  `worker_cpu_secs` in a repository's `basemind.toml` is ignored with a warning.
 - **What runs in a worker.** Parsing the document, chunking it and applying
   `max_chunks_per_document`: the hidden `extract-worker` command of the same binary, a pool
   of up to `workers` processes started on demand and replaced after 256 documents. Embedding stays in
@@ -82,18 +84,28 @@ workers = 4           # as BASEMIND_DOCUMENT_WORKERS, the default
   does not answer within twice the extraction timeout plus five seconds is killed and its file
   reported failed (`worker_timeout`). A worker that reports its own timeout is killed as well, which
   ends the thread it abandoned; that file is tombstoned as in `thread` mode.
+- **Each worker has memory and CPU ceilings.** The worker applies `worker_memory_mb` as `RLIMIT_AS`
+  and `worker_cpu_secs` as `RLIMIT_CPU` to itself before it reads a document; on Windows it joins a
+  job object with a per-process memory limit and a per-process user-time limit instead. Defaults are
+  4 GiB and 600 seconds, and `0` disables either ceiling. macOS does not implement a finite
+  `RLIMIT_AS` (`setrlimit` returns `EINVAL`), so the memory ceiling is Linux/BSD-only there and the
+  worker notes it at debug level and runs without it. A worker ended by a ceiling is reported failed as
+  `worker_limit` (the `ExtractError::DocWorkerLimit` variant names `memory`, `cpu`, or `resource`
+  where Windows can only report that a job-object ceiling ended it), and the scan continues with a
+  fresh worker.
+- **Worker memory is part of the footprint.** The footprint the admission gates sample adds each
+  live worker's resident set, so workers slow admission under `[resources] max_footprint_mb` like any
+  other lane. On Linux under an enforced cgroup limit the cgroup reading already charges the children
+  and is used as it is.
 - **A library embedding the engine** names the `basemind` binary in `EngineConfig.doc_isolation`'s
-  `program`; by default the worker is the running executable.
+  `program`; by default the worker is the running executable. The same `doc_isolation` field carries
+  the two ceilings.
 
 What this does not cover:
 
 - **It is not a sandbox.** A worker has the user's privileges, environment and filesystem and network
   access. It contains faults, not an attacker: a parser bug that gives code execution does so as the
   user.
-- **No resource limits.** A worker's memory and CPU are not capped, and the footprint gate reads the
-  scanning process only, so a worker that allocates without bound is not stopped by
-  `max_footprint_mb`. Limits and per-platform sandboxes are not implemented; the design notes under
-  [Planned hardening](#planned-hardening) say what they would be.
 - **Code files are parsed in the scanning process.** Tree-sitter grammars (loaded as shared
   libraries) run in-process in both modes. For untrusted code, turn the document and OCR tiers off
   or run the whole scan in a container.
@@ -103,13 +115,8 @@ What this does not cover:
 
 ### Planned hardening
 
-Two follow-ups are designed and not built. Neither changes the isolation mode's contract above.
+One follow-up is designed and not built. It does not change the isolation mode's contract above.
 
-- **Resource limits and footprint accounting.** On Unix a worker sets `RLIMIT_AS` and `RLIMIT_CPU`
-  before it reads a document, with values taken from `[resources]`. On Windows each worker joins a
-  job object with a per-process memory limit and a CPU time limit. A worker that passes a limit is
-  killed and its file reported failed, as for `worker_crashed`. The workers' resident memory is
-  added to the memory gate's footprint reading, so admission and `max_footprint_mb` see it.
 - **Per-platform sandboxes.** Linux: Landlock, allowing read access to the input and the model
   directory only, plus a seccomp deny list for sockets, process creation and `ptrace`; a kernel
   without Landlock runs the worker unsandboxed with a logged notice. macOS: a deny-default profile

@@ -183,6 +183,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("watch_health", Core),
     ("watcher", Root),
     ("wire", Core),
+    ("worker_footprint", Core),
     ("workspace_id", Core),
 ];
 

@@ -120,6 +120,16 @@ impl DocIsolation {
 /// Worker processes a scan starts at most, unless the operator sets another count.
 pub const DEFAULT_DOC_WORKERS: usize = 4;
 
+/// Address space (Unix) or committed memory (Windows) one extraction worker may use, in MiB, unless
+/// the operator sets another ceiling. Four GiB is generous for one document — the `[resources]`
+/// auto floor for the whole scan is two — while still bounding a parser that runs away.
+pub const DEFAULT_DOC_WORKER_MEMORY_MB: u64 = 4096;
+
+/// CPU seconds one extraction worker may consume, unless the operator sets another ceiling. Ten
+/// minutes is five times the default `extraction_timeout_secs`, so a normal document is never cut off
+/// by it.
+pub const DEFAULT_DOC_WORKER_CPU_SECS: u64 = 600;
+
 /// The operator's choice of document-extraction isolation. Only the operator makes it: a
 /// repository's own `basemind.toml` can neither pick `process` nor weaken it back to `thread`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +144,14 @@ pub struct DocIsolationPolicy {
     /// The program that runs as a worker, invoked with `extract-worker`. `None` is this
     /// executable; a program embedding the engine names the `basemind` binary here.
     pub program: Option<PathBuf>,
+    /// Memory ceiling of one worker in MiB (`BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, else
+    /// `[documents] worker_memory_mb`); `0` disables it. Applied as `RLIMIT_AS` on Unix and a job
+    /// object's process-memory limit on Windows.
+    pub worker_memory_mb: u64,
+    /// CPU seconds one worker may consume (`BASEMIND_DOCUMENT_WORKER_CPU_SECS`, else
+    /// `[documents] worker_cpu_secs`); `0` disables it. Applied as `RLIMIT_CPU` on Unix and a job
+    /// object's per-process user-time limit on Windows.
+    pub worker_cpu_secs: u64,
 }
 
 impl Default for DocIsolationPolicy {
@@ -142,6 +160,8 @@ impl Default for DocIsolationPolicy {
             mode: DocIsolation::Thread,
             workers: DEFAULT_DOC_WORKERS,
             program: None,
+            worker_memory_mb: DEFAULT_DOC_WORKER_MEMORY_MB,
+            worker_cpu_secs: DEFAULT_DOC_WORKER_CPU_SECS,
         }
     }
 }
