@@ -695,7 +695,11 @@ fn a_read_side_open_of_another_preset_refuses_and_writes_nothing() {
 fn a_read_side_open_of_a_missing_store_creates_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("lance");
-    assert!(LanceStore::open_existing(&store, 8, "balanced").is_err());
+    let refused = LanceStore::open_existing(&store, 8, "balanced").err().expect("no store");
+    assert!(
+        matches!(refused, crate::scan_retrieval::RetrievalError::Store(_)),
+        "{refused:?}"
+    );
     assert!(!store.exists());
 }
 

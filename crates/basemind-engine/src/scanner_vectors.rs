@@ -32,8 +32,7 @@ impl VectorStore for LanceVectors {
     fn open(&self, store: &mut Store, config: &Config) -> Result<(), RetrievalError> {
         let preset = &config.documents.embedding_preset;
         crate::embeddings::known_preset_dimension(preset)?;
-        let embedder = SharedEmbedder::load(preset, 0, config.resources.embed_batch_size)
-            .map_err(|error| RetrievalError::ModelLoad(RetrievalError::boxed(&error)))?;
+        let embedder = SharedEmbedder::load(preset, 0, config.resources.embed_batch_size)?;
         store
             .lance_or_open(embedder.dim(), preset)
             .map(|_| ())

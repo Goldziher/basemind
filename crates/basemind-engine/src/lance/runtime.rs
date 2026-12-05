@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use crate::config::MAX_ABANDONED_EXTRACTIONS;
+use crate::scan_retrieval::RetrievalError;
 
 /// How long an idle blocking thread lingers before it exits; threads are created on demand, so a
 /// pool's ceiling costs nothing until it is used.
@@ -45,7 +46,11 @@ fn worker_threads() -> usize {
 
 /// The document-extraction runtime, or why it could not be built (thread exhaustion). The failure is
 /// kept, so every later caller fails fast the same way instead of retrying the build.
-pub fn extraction() -> Result<&'static Runtime, String> {
+///
+/// # Errors
+///
+/// [`RetrievalError::Runtime`] when the runtime could not be built.
+pub fn extraction() -> Result<&'static Runtime, RetrievalError> {
     static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -61,7 +66,7 @@ pub fn extraction() -> Result<&'static Runtime, String> {
                 .map_err(|e| format!("build the extraction runtime: {e}"))
         })
         .as_ref()
-        .map_err(Clone::clone)
+        .map_err(|reason| RetrievalError::Runtime(reason.clone()))
 }
 
 /// A runtime for one vector store, owned by it and shut down when it is dropped: the tasks lance

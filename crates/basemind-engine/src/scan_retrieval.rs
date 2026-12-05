@@ -32,7 +32,7 @@ use crate::store::Store;
 /// A failure of the retrieval side, told apart by what the caller can do about it. The scan only
 /// logs it; a host that embeds the engine reads [`RetrievalError::retryable`] to decide whether to
 /// call again. A wrapped cause keeps its whole chain in its message, so log the error with `%`.
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(feature = "intelligence")]
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RetrievalError {
@@ -49,12 +49,16 @@ pub enum RetrievalError {
     /// The vector store failed.
     #[error("vector store: {0}")]
     Store(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// A runtime the retrieval side needs could not be built (thread exhaustion). Retrying the same
+    /// call does not help.
+    #[error("runtime unavailable: {0}")]
+    Runtime(String),
     /// The caller cancelled the operation before it finished.
     #[error("cancelled")]
     Cancelled,
 }
 
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(feature = "intelligence")]
 impl RetrievalError {
     /// Whether the same call, unchanged, can succeed later: an embedding call that failed or was
     /// cancelled, as against a model that is missing or will not load and a store that is failing.
