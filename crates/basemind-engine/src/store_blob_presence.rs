@@ -103,6 +103,11 @@ impl BlobPresence {
         }
     }
 
+    /// [`Self::note_written`] for a blob named by its content hash rather than its full path.
+    pub fn note_written_hex(&self, hash_hex: &str, suffix: &str) {
+        self.note_written(&blob_path(&self.dir, hash_hex, suffix));
+    }
+
     /// Forget every listing: the next check of each directory lists it again.
     pub fn invalidate(&self) {
         self.listings

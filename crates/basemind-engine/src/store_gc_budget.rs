@@ -515,15 +515,15 @@ pub fn enforce_cache_budget(data: &DataRoot, budget: CacheBudget) -> Result<Evic
 #[cfg(test)]
 pub(crate) fn enforce_cache_budget_in(
     workspaces_dir: &Path,
-    blobs_dir: &Path,
+    namespace: &Path,
     budget_bytes: u64,
     hot_floor: Duration,
     grace: Duration,
 ) -> Result<EvictReport, GcError> {
     enforce_cache_budget_at(
         workspaces_dir,
-        blobs_dir,
-        blobs_dir,
+        namespace,
+        namespace,
         crate::extract::SCHEMA_VER,
         |_| budget_bytes,
         &EvictionRules {
@@ -539,13 +539,13 @@ pub(crate) fn enforce_cache_budget_in(
 /// can free: the workspaces except those holding a newer basemind's view, and everything under
 /// `blobs_root` except the namespaces of a blob schema newer than `schema` (see
 /// [`cache_footprint`]). Blobs an eviction orphans are reclaimed
-/// in `blobs_dir`, the namespace the evicted workspaces of this version referenced. `budget` maps
+/// in `namespace`, the namespace the evicted workspaces of this version referenced. `budget` maps
 /// the bytes the cache occupies ([`occupied_bytes`]), a newer basemind's workspaces and blob
 /// namespaces included since they occupy the same disk, to the budget of the pass.
 pub(crate) fn enforce_cache_budget_at(
     workspaces_dir: &Path,
     blobs_root: &Path,
-    blobs_dir: &Path,
+    namespace: &Path,
     schema: u16,
     budget: impl FnOnce(u64) -> u64,
     rules: &EvictionRules<'_>,
@@ -618,7 +618,7 @@ pub(crate) fn enforce_cache_budget_at(
             report.group_bytes_freed += group_bytes;
         }
         let probed = SystemTime::now();
-        let reclaimed = gc_global_blobs_in(workspaces_dir, blobs_dir, orphan_grace(workspaces_dir, probed))?;
+        let reclaimed = gc_global_blobs_in(workspaces_dir, namespace, orphan_grace(workspaces_dir, probed))?;
         report.blobs_removed += reclaimed.removed;
         report.blob_bytes_freed += reclaimed.bytes_freed;
         report.total_bytes_after = cache_footprint(workspaces_dir, blobs_root, schema, &newer)?;

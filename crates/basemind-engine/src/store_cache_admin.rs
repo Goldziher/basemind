@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+use crate::hashing;
 use crate::store::{VIEWS_DIR, read_index, wipe_blobs_in};
+use crate::store_blob_backend::{BlobItem, BlobStore, BlobStrayKind, BlobTier, FsBlobStore};
 use crate::store_gc::{GcError, blob_stem, collect_referenced_hashes, read_dir};
 use crate::store_gc_namespaces::namespace_schema;
 
@@ -372,7 +374,7 @@ pub fn cache_stats(data: &crate::data_root::DataRoot, basemind_dir: &Path) -> Re
 /// tests pass a per-test temp dir so they neither read the machine-global blob store nor race
 /// each other on it.
 pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Result<CacheStats, GcError> {
-    let blobs_dir = &blobs.current();
+    let namespace = blobs.current();
     let referenced = match collect_referenced_hashes(basemind_dir) {
         Ok(set) => Some(set),
         Err(e) => {
@@ -388,27 +390,30 @@ pub(crate) fn cache_stats_in(basemind_dir: &Path, blobs: &BlobStorePaths) -> Res
 
     let mut blob_count = 0usize;
     let mut orphan_blob_count = 0usize;
-    for path in crate::store_blob_layout::blob_files(blobs_dir).map_err(|source| GcError::Io {
-        path: blobs_dir.to_path_buf(),
-        source,
-    })? {
-        let Some(file_name) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| blob_stem(n).is_some())
-        else {
-            continue;
+    for item in FsBlobStore::new(&namespace).items() {
+        // A twin of a blob in place is one more blob file under the namespace, and the count has
+        // always included it; only the sweep reaps it.
+        let (tier, hash) = match item.map_err(GcError::Store)? {
+            BlobItem::Blob(entry) => (entry.tier, entry.hash),
+            BlobItem::Stray(stray) if stray.kind == BlobStrayKind::DisplacedTwin => {
+                match BlobTier::parse_file_name(&stray.name) {
+                    Some(found) => found,
+                    None => continue,
+                }
+            }
+            BlobItem::Stray(_) => continue,
         };
         blob_count += 1;
+        let hash_hex = hashing::hex_buf(&hash);
         if let Some(referenced) = &referenced
-            && !referenced.keeps(file_name)
+            && !referenced.keeps_tier(tier, hashing::hex_str(&hash_hex))
         {
             orphan_blob_count += 1;
         }
     }
 
     let blobs_bytes = dir_size(&blobs.root)?;
-    let blobs_current_bytes = dir_size(blobs_dir)?;
+    let blobs_current_bytes = dir_size(&namespace)?;
     let memory_dir = crate::store::read_workspace_marker(basemind_dir)
         .map(|marker| crate::store_layout::repo_group_dir(&marker.root));
     let memory_vectors_bytes = match &memory_dir {

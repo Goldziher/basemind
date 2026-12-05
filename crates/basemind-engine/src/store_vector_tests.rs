@@ -87,8 +87,8 @@ fn the_status_sidecar_counts_this_workspaces_distinct_contents() {
     std::fs::write(root.join("b.rs"), b"pub fn same() {}\n").expect("write");
     std::fs::write(root.join("c.rs"), b"pub fn other() {}\n").expect("write");
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
-    std::fs::create_dir_all(&store.blobs_dir).expect("mk blobs");
-    std::fs::write(store.blobs_dir.join(format!("{}.fm.msgpack", "f".repeat(64))), b"x")
+    std::fs::create_dir_all(store.blobs_dir()).expect("mk blobs");
+    std::fs::write(store.blobs_dir().join(format!("{}.fm.msgpack", "f".repeat(64))), b"x")
         .expect("another workspace's blob");
 
     rescan(root, &mut store).expect("scan");

@@ -452,8 +452,8 @@ pub fn status_sidecar_path(basemind_dir: &Path) -> PathBuf {
 /// Count content-addressed filemap blobs (`*.fm.msgpack`) in `blobs_dir`, flat or bucketed — the same population the
 /// MCP `status` tool reports as `blob_count`. Returns `0` when the directory is absent or unreadable;
 /// the count is advisory, never load-bearing.
-pub fn count_fm_blobs(blobs_dir: &Path) -> usize {
-    crate::store_blob_layout::blob_files(blobs_dir).map_or(0, |files| {
+pub fn count_fm_blobs(namespace: &Path) -> usize {
+    crate::store_blob_layout::blob_files(namespace).map_or(0, |files| {
         files
             .iter()
             .filter(|path| {

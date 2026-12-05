@@ -50,7 +50,9 @@ pub use crate::source_tree::{GitTreeSource, MemTreeSource, SourceEntry, SourceEr
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
 #[cfg(feature = "test-support")]
 pub use crate::store_blob_backend::MemoryBlobStore;
-pub use crate::store_blob_backend::{BlobEntry, BlobStore, BlobTier, FsBlobStore, SharedBlobStore};
+pub use crate::store_blob_backend::{
+    BlobEntry, BlobItem, BlobStore, BlobStray, BlobStrayKind, BlobTier, FsBlobStore, SharedBlobStore,
+};
 pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
 #[cfg(any(feature = "documents", feature = "code-search"))]
 pub use crate::vector_backend::{

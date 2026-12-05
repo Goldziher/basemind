@@ -326,6 +326,11 @@ pub struct Store {
     /// machine, so byte-identical files across repositories/worktrees are extracted + embedded
     /// exactly once. Per-workspace state (views, LanceDB, lock) lives under [`Store::basemind_dir`].
     /// See [`global_blobs_dir`].
+    ///
+    /// Deprecated in favour of [`Store::blobs_dir`] and [`Store::blob_store`]: blobs are read and
+    /// written through the store, so the field is only the namespace label the default filesystem
+    /// store uses. Nothing in this workspace reads it; it stays public for embedders that do.
+    #[deprecated(note = "use Store::blobs_dir() or Store::blob_store()")]
     pub blobs_dir: PathBuf,
     /// The blob store every blob read goes through: the filesystem store over
     /// [`Store::blobs_dir`] unless the host supplied one ([`Store::with_blob_store`]).
@@ -453,6 +458,7 @@ impl Store {
     /// [`Store::open_with_identity`] taking the workspace lock through `lock`: acquired once at open,
     /// again only when a read-only store is upgraded for a scan, and released when the store drops. A
     /// lock that refuses fails the open with the store-busy error ([`StoreError::Locked`]).
+    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
     pub fn open_with_lock(
         root: &Path,
         view: &str,
@@ -470,8 +476,8 @@ impl Store {
         // but still unlocked, delete them, and leave `flush()` writing into a directory that no
         // longer exists. ~keep
         let held = lock.acquire(&basemind_dir, holder)?;
-        let blobs_dir = data_root.global_blobs_dir();
-        ensure_dir(&blobs_dir)?;
+        let namespace = data_root.global_blobs_dir();
+        ensure_dir(&namespace)?;
         let blobs_shared = true;
         ensure_dir(&basemind_dir.join(VIEWS_DIR))?;
         migrate_legacy_index_into_views(&basemind_dir)?;
@@ -509,10 +515,10 @@ impl Store {
             root: root.to_path_buf(),
             identity,
             basemind_dir,
-            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
-            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&namespace),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(namespace.clone())),
             blobs_injected: false,
-            blobs_dir,
+            blobs_dir: namespace,
             data_root,
             blobs_shared,
             view_dir,
@@ -554,7 +560,7 @@ impl Store {
     /// the lock file. ~keep
     pub fn ensure_dirs(&self) -> Result<(), StoreError> {
         ensure_dir(&self.basemind_dir)?;
-        ensure_dir(&self.blobs_dir)?;
+        ensure_dir(self.blobs_dir())?;
         ensure_dir(&self.basemind_dir.join(VIEWS_DIR))?;
         ensure_dir(&self.view_dir)?;
         Ok(())
@@ -608,6 +614,7 @@ impl Store {
     /// `None` for never (see [`Store::open_read_only`] vs [`Store::open_read_only_no_index`]).
     /// `held_view` allows the index of another view to open while this process holds the workspace
     /// write lock, for [`Store::open_held_view`] alone.
+    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
     pub(crate) fn open_read_only_inner(
         root: &Path,
         view: &str,
@@ -621,7 +628,7 @@ impl Store {
             let _ = migrate_legacy_index_into_views(&basemind_dir);
             ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         }
-        let blobs_dir = data_root.global_blobs_dir();
+        let namespace = data_root.global_blobs_dir();
         let blobs_shared = true;
         let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
         if view != VIEW_WORKING && !view_dir.join(INDEX_FILE).exists() {
@@ -671,10 +678,10 @@ impl Store {
             root: root.to_path_buf(),
             identity,
             basemind_dir,
-            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
-            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&namespace),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(namespace.clone())),
             blobs_injected: false,
-            blobs_dir,
+            blobs_dir: namespace,
             data_root,
             blobs_shared,
             view_dir,
@@ -940,15 +947,15 @@ fn ensure_dir(p: &Path) -> Result<(), StoreError> {
 /// workspace — the daemon (Track E) owns per-workspace-safe reference-counted GC. NOT called on a
 /// schema bump: `Store::open` refreshes blobs durably in place (re-extract overwrites stale blobs;
 /// orphans are reclaimed by `store_gc::run_gc`) rather than destroying the cache.
-pub(crate) fn wipe_blobs_in(blobs_dir: &Path) -> Result<(), StoreError> {
-    let _forget = crate::store_blob_presence::InvalidateOnDrop(blobs_dir);
-    if blobs_dir.exists() {
-        std::fs::remove_dir_all(blobs_dir).map_err(|source| StoreError::Io {
-            path: blobs_dir.to_path_buf(),
+pub(crate) fn wipe_blobs_in(namespace: &Path) -> Result<(), StoreError> {
+    let _forget = crate::store_blob_presence::InvalidateOnDrop(namespace);
+    if namespace.exists() {
+        std::fs::remove_dir_all(namespace).map_err(|source| StoreError::Io {
+            path: namespace.to_path_buf(),
             source,
         })?;
-        std::fs::create_dir_all(blobs_dir).map_err(|source| StoreError::Io {
-            path: blobs_dir.to_path_buf(),
+        std::fs::create_dir_all(namespace).map_err(|source| StoreError::Io {
+            path: namespace.to_path_buf(),
             source,
         })?;
     }
