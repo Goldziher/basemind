@@ -1,0 +1,18 @@
+syntax = "proto2";
+package acme.legacy;
+
+message Item {}
+
+message Search {
+  optional group Result = 1 {
+    optional Item hit = 1;
+//           ^ defined: 4
+    optional Result again = 2;
+//           ^ defined: 7
+  }
+  optional Result first = 2;
+//         ^ defined: 7
+  repeated Search.Result all = 3;
+//         ^ defined: 6
+//                ^ defined: 7
+}
