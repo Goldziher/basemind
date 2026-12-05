@@ -303,3 +303,8 @@ fn hcl_fixtures_resolve_as_asserted() {
 fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
     run_fixtures("terraform", "hcl", 10);
 }
+
+#[test]
+fn go_fixtures_resolve_as_asserted() {
+    run_language("go", 6);
+}

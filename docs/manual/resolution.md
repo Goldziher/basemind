@@ -39,7 +39,8 @@ the rows per grade, before any filter.
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
-  across files through imports; every other language gets tree-sitter scope binding.
+  across files through imports; every other language gets tree-sitter scope binding, apart from
+  the within-file stack-graphs rules below.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -63,6 +64,18 @@ the rows per grade, before any filter.
   binds `logs`, not `id`) and `module.m.output` stay unresolved. A `module` block's relative
   `source` is a file edge to the files of that directory, but no edge links two files of one
   module directory, so a declaration in a sibling `.tf` file is not found.
+- **Go.** Stack-graphs rules bind within one file: functions, constants, variables, type
+  declarations and aliases, struct fields, interface methods, generic type parameters, parameters,
+  results, receivers and locals, with block, `if`, `for`, `switch` and closure scoping. A method
+  binds through its receiver type, so `v.Method`, `v.field`, `T{field: x}` and a field or method
+  promoted from an embedded struct or interface resolve through a variable, parameter, field or
+  receiver whose declared type (or `x := T{}` literal) is a type of the file. An import binds its
+  alias, or the last path element (without a `/vN` suffix, up to the first `.` or `-`), so
+  `alias.Name` reaches the import; dot and blank imports bind nothing. Calls and indexing are not
+  typed, so `x := f()` and `a[i].b` stay unresolved. The rules see one file: a package spans the
+  files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
+  the imported package directory) links those files, but a name declared in another file or package
+  stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,

@@ -56,11 +56,13 @@ const BASH_TSG: &str = include_str!("tsg/bash.tsg");
 const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 /// The HCL and Terraform name-binding rules, shared by the `hcl` and `terraform` grammars.
 const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
+/// The Go name-binding rules.
+const GO_TSG: &str = include_str!("tsg/go.tsg");
 
 /// True for the languages this engine has a `.tsg` ruleset for. Callers dispatch to
 /// [`resolve_stackgraph`] only when this returns true.
 pub fn has_tsg_ruleset(lang: LangId) -> bool {
-    matches!(lang, "python" | "java" | "bash" | "csharp" | "hcl" | "terraform")
+    matches!(lang, "python" | "java" | "bash" | "csharp" | "hcl" | "terraform" | "go")
 }
 
 /// The raw `.tsg` source for a supported language, with grammar-drift adaptations applied.
@@ -76,6 +78,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "bash" => Some(normalize_newlines(BASH_TSG)),
         "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
+        "go" => Some(normalize_newlines(GO_TSG)),
         _ => None,
     }
 }
