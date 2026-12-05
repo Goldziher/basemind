@@ -212,6 +212,88 @@ fn impact_walks_from_a_file_a_symbol_and_the_uncommitted_change() {
     assert_eq!(nothing_imports_d["affected_files"], 0, "{nothing_imports_d}");
 }
 
+/// A committed base with `gone` called from product and test files, its revision view scanned, and
+/// a head commit that removes it. Returns the base commit's sha.
+fn base_and_head_with_a_removed_function() -> (tempfile::TempDir, String) {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    );
+    write(root, "src/lib.rs", "mod a;\nmod b;\nmod b_tests;\n");
+    write(root, "src/a.rs", "pub fn gone() {}\npub fn kept() -> u32 { 1 }\n");
+    write(root, "src/b.rs", "use crate::a::gone;\npub fn caller() { gone(); }\n");
+    write(root, "src/b_tests.rs", "use crate::a::gone;\nfn it() { gone(); }\n");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = String::from_utf8_lossy(
+        &basemind::testing::git_command()
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .expect("git rev-parse")
+            .stdout,
+    )
+    .trim()
+    .to_string();
+    let scanned = basemind(root, &["scan", "--quiet", "--rev", &base]);
+    assert!(scanned.status.success(), "{}", String::from_utf8_lossy(&scanned.stderr));
+    write(root, "src/a.rs", "pub fn kept() -> u32 { 2 }\n");
+    commit_and_scan(root);
+    (dir, base)
+}
+
+#[test]
+fn impact_symbols_reads_dependents_from_the_index_of_each_revision() {
+    let (dir, base) = base_and_head_with_a_removed_function();
+    let root = dir.path();
+    let report = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    let symbols = report["changes"]["symbols"].as_array().expect("changed symbols");
+
+    let gone = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "gone")
+        .expect("gone is removed");
+    assert_eq!(gone["change"], "removed", "{gone}");
+    let dependents = &gone["dependents"];
+    assert_eq!(dependents["side"], "base", "{dependents}");
+    assert_eq!(dependents["revision"], base, "{dependents}");
+    assert_eq!(dependents["callers"][0]["path"], "src/b.rs", "{dependents}");
+    assert_eq!(dependents["callers"][0]["line"], 2, "{dependents}");
+    assert_eq!(dependents["tests"][0], "src/b_tests.rs", "{dependents}");
+
+    let kept = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "kept")
+        .expect("kept changed");
+    let dependents = &kept["dependents"];
+    assert_eq!(dependents["side"], "head", "{dependents}");
+    assert!(
+        dependents["importers"].as_array().is_some_and(|list| !list.is_empty()),
+        "{dependents}"
+    );
+
+    // A dirty work tree changes neither the dependents nor their revision.
+    write(
+        root,
+        "src/b.rs",
+        "// shifted\n\nuse crate::a::gone;\npub fn caller() { gone(); }\n",
+    );
+    let dirty = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    assert_eq!(
+        dirty["changes"]["symbols"], report["changes"]["symbols"],
+        "dependents and revisions are the index's"
+    );
+    assert!(
+        dirty["changes"]["notes"].as_array().is_some_and(|notes| notes
+            .iter()
+            .any(|note| note.as_str().is_some_and(|note| note.contains("working tree is dirty")))),
+        "{dirty}"
+    );
+}
+
 #[test]
 fn impact_buckets_orders_and_gates_on_the_impacted_file_count() {
     let dir = crate_with_a_cycle();
