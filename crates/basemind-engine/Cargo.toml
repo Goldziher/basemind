@@ -65,6 +65,7 @@ tokenizer = ["dep:xberg", "xberg/chunking-tokenizers"]
 # rasterisation, wordperfect, hwp, iwork and diff, none of which basemind reaches. HEIC is the
 # `documents-heic` tier.
 documents = [
+  "dep:sha2",
   "intelligence",
   "tokenizer",
   "xberg/pdf",
@@ -178,6 +179,8 @@ salsa = { version = "0.28.7", default-features = false, features = ["macros"], o
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# Hashes an operator-supplied tessdata file against its pin (`extract/doc_tessdata.rs`).
+sha2 = { version = "0.10", optional = true }
 stack-graphs = { package = "basemind-stack-graphs", version = "0.14.3", path = "../stack-graphs", optional = true }
 streaming-iterator = "0.1"
 strsim = "0.11"

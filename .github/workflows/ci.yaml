@@ -315,6 +315,11 @@ jobs:
         shell: bash
         run: bash tests/deploy_manual_smoke.sh target/debug/basemind
 
+      - name: Deployment manual container image
+        if: runner.os == 'Linux' && matrix.features == ''
+        shell: bash
+        run: bash tests/deploy_manual_container_smoke.sh target/debug/basemind
+
       - name: Disk usage after the tests
         if: always()
         shell: bash
