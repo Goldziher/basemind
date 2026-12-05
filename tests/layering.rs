@@ -169,6 +169,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("store_lock", Core),
     ("store_lock_backend", Core),
     ("store_pending", Core),
+    ("store_seed", Core),
     ("sysres", Core),
     ("testing", Root),
     ("textmatch", Core),

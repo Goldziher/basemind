@@ -148,3 +148,10 @@ load and are far above an idle machine's; only the byte columns are a usable ref
 
 The resolve share is timed from outside the crate by polling the scan's phase breadcrumb every
 0.5 ms, because the scan report carries no phase timings.
+
+## Second worktree and the seed
+
+`worktree_seed.py` times the cold scan of a second linked worktree with `[scan] seed_worktree_map`
+off and on, plus the warm rescan that is the floor a seed could reach. It runs a built `basemind`
+binary against a real checkout in an isolated data home; see `basemind manual worktree-seed` for the
+numbers to gather and the decision rule.

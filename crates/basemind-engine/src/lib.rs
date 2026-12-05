@@ -231,6 +231,8 @@ pub mod store_lock_backend;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_pending;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod store_seed;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod sysres;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod textmatch;

@@ -518,6 +518,9 @@ pub fn scan_with_observer(
     let phase_peaks = crate::scan_phase_peaks::PhasePeaks::default();
     let _memory_log = crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone());
     let unlisted = preflight(store)?;
+    if matches!(source, ScanSource::WorkingTree) {
+        crate::store_seed::report_plan(store, root, config);
+    }
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
