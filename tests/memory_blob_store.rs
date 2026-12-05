@@ -121,3 +121,36 @@ fn a_gc_sweep_over_the_injected_store_reclaims_only_the_orphan() {
         "the referenced blob survives"
     );
 }
+
+/// The chunk sidecar's stamp is read back through the injected store, so an unchanged file's
+/// second scan knows its chunks and embeddings are current instead of re-chunking it every pass.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_second_scan_over_the_injected_store_keeps_the_chunk_stamp() {
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::write(root.join("app.rs"), RS).expect("write source");
+    let memory = Arc::new(MemoryBlobStore::new());
+    let mut store = Store::open(root, VIEW_WORKING)
+        .expect("open store")
+        .with_blob_store(memory.clone());
+    let config = ConfigV1::with_defaults();
+    for _ in 0..2 {
+        scan(
+            root,
+            &mut store,
+            &config,
+            ScanSource::WorkingTree,
+            EmbedMode::Deferred,
+            basemind::retrieval_wiring::backend(),
+        )
+        .expect("scan");
+    }
+
+    let entry = store.lookup("app.rs").expect("app.rs indexed");
+    assert!(
+        entry.chunk_stamp.is_some(),
+        "the chunk sidecar written to the injected store must be peeked back"
+    );
+}

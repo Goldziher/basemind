@@ -876,4 +876,34 @@ mod tests {
             source: std::io::Error::from(std::io::ErrorKind::Interrupted),
         }));
     }
+
+    /// A cache built from a store that holds an injected blob store reads the outline from it, not
+    /// from the filesystem namespace beside it. The daemon's read stack takes this path, so a host
+    /// store must serve it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_cache_over_an_injected_store_reads_its_blobs() {
+        use crate::store_blob_backend::BlobStore as _;
+
+        crate::store::init_isolated_cache();
+        let root = tempfile::tempdir().unwrap();
+        let memory = Arc::new(crate::store_blob_backend::MemoryBlobStore::default());
+        let store = crate::store::Store::open(root.path(), crate::store::VIEW_WORKING)
+            .unwrap()
+            .with_blob_store(memory.clone());
+        let l1 = l1_with("injected", 8);
+        let bytes = crate::store_blob::frame_filemap(&l1, None).unwrap();
+        let hash = crate::hashing::hash_bytes(&bytes);
+        let hash_hex = crate::hashing::hex(&hash);
+        memory
+            .put(crate::store_blob_backend::BlobTier::FileMap, &hash, &bytes)
+            .unwrap();
+
+        let cache = L1Cache::from_store(&store, 0);
+        let loaded = cache
+            .load(&hash_hex, crate::extract::EXTRACT_EPOCH)
+            .expect("the injected blob is read");
+        assert_eq!(loaded.symbols[0].name, "injected");
+        assert!(cache.misses() >= 1, "the read missed the empty cache and took the blob");
+    }
 }

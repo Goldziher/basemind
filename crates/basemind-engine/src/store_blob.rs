@@ -385,51 +385,10 @@ thread_local! {
     static CHUNK_PEEK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(feature = "code-search")]
-fn read_counted(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<()> {
-    use std::io::Read;
-    #[cfg(test)]
+#[cfg(all(feature = "code-search", test))]
+/// A chunk header read happened, so a test can prove how many a peek costs.
+pub(crate) fn note_chunk_peek_read() {
     CHUNK_PEEK_READS.with(|reads| reads.set(reads.get() + 1));
-    file.read_exact(buf)
-}
-
-/// Read only a chunk sidecar's header from disk: the fixed header (28 or 30 bytes by kind), then the
-/// model name and digest region it describes, never the compressed payload. `Ok(None)` when the file
-/// is missing. Blobs that are not envelopes (legacy raw msgpack) are returned whole, since they have
-/// no header to stop at.
-#[cfg(feature = "code-search")]
-fn read_chunk_header_prefix(path: &Path) -> Result<Option<(Vec<u8>, usize, bool)>, StoreError> {
-    use std::io::Read;
-    let io_err = |source| StoreError::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let mut file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io_err(e)),
-    };
-    let total_len = usize::try_from(file.metadata().map_err(io_err)?.len()).map_err(|_| corrupt_blob(path))?;
-    // One read takes the header, the model name and the digest for any realistic model name; a
-    // longer one costs a second.
-    let mut head = vec![0u8; CHUNK_PEEK_READ_LEN.min(total_len)];
-    read_counted(&mut file, &mut head).map_err(io_err)?;
-    let Some(prefix) = envelope_prefix(path, &head)? else {
-        // Legacy raw blob: no envelope, so read the rest and decode it whole.
-        file.read_to_end(&mut head).map_err(io_err)?;
-        return Ok(Some((head, total_len, false)));
-    };
-    let header_len = chunk_header_len(prefix.kind).ok_or_else(|| corrupt_blob(path))?;
-    let model_len = read_u16(path, &head, 18)? as usize;
-    let want = (header_len + model_len + crate::config::rules::DIGEST_LEN).min(total_len);
-    let have = head.len();
-    if want > have {
-        head.resize(want, 0);
-        read_counted(&mut file, &mut head[have..]).map_err(io_err)?;
-    } else {
-        head.truncate(want);
-    }
-    Ok(Some((head, total_len, true)))
 }
 
 #[cfg(feature = "code-search")]
@@ -960,18 +919,14 @@ impl Store {
     /// `embed_state_satisfied` unchanged-file fast path.
     #[cfg(feature = "code-search")]
     pub fn peek_chunk_state(&self, hash_hex: &str) -> Result<Option<crate::chunk::CodeChunkBlobPeek>, StoreError> {
-        let placed = crate::store_blob_layout::blob_path(self.blobs_dir(), hash_hex, CHUNK_SUFFIX);
-        let (path, header) = match read_chunk_header_prefix(&placed)? {
-            Some(header) => (placed, header),
-            None => {
-                let located = self.blob_path_chunk_hex(hash_hex);
-                match read_chunk_header_prefix(&located)? {
-                    Some(header) => (located, header),
-                    None => return Ok(None),
-                }
-            }
+        let Some(hash) = crate::hashing::from_hex(hash_hex) else {
+            return Ok(None);
         };
-        let (bytes, total_len, enveloped) = header;
+        // Only a label for a decode error: the bytes come from the store, so an injected one works.
+        let path = self.blob_path_chunk_hex(hash_hex);
+        let Some((bytes, total_len, enveloped)) = self.chunk_header_prefix(&hash, &path)? else {
+            return Ok(None);
+        };
         let peek = if enveloped {
             public_chunk_peek(chunk_header(&path, &bytes, total_len)?.peek)
         } else {
@@ -979,6 +934,39 @@ impl Store {
         };
         check_schema(peek.schema_ver)?;
         Ok(Some(peek))
+    }
+
+    /// The envelope header of the chunk blob `hash`: its leading bytes, full length and whether it
+    /// carries an envelope. Read through the injected store, so a host store answers the peek too.
+    #[cfg(feature = "code-search")]
+    fn chunk_header_prefix(
+        &self,
+        hash: &crate::hashing::Hash,
+        path: &std::path::Path,
+    ) -> Result<Option<(Vec<u8>, usize, bool)>, StoreError> {
+        let Some((head, total_len)) = self.blobs.read_prefix(BlobTier::Chunk, hash, CHUNK_PEEK_READ_LEN)? else {
+            return Ok(None);
+        };
+        let Some(prefix) = envelope_prefix(path, &head)? else {
+            // Legacy raw blob: no envelope, so read it whole and decode the payload.
+            let Some(bytes) = self.blobs.get(BlobTier::Chunk, hash)? else {
+                return Ok(None);
+            };
+            return Ok(Some((bytes, total_len, false)));
+        };
+        if !crate::store_blob_complete::chunk_prefix_complete(&head, total_len) {
+            return Ok(None);
+        }
+        let header_len = chunk_header_len(prefix.kind).ok_or_else(|| corrupt_blob(path))?;
+        let model_len = read_u16(path, &head, 18)? as usize;
+        let want = (header_len + model_len + crate::config::rules::DIGEST_LEN).min(total_len);
+        if want > head.len() {
+            let Some((grown, _)) = self.blobs.read_prefix(BlobTier::Chunk, hash, want)? else {
+                return Ok(None);
+            };
+            return Ok(Some((grown, total_len, true)));
+        }
+        Ok(Some((head[..want].to_vec(), total_len, true)))
     }
 }
 

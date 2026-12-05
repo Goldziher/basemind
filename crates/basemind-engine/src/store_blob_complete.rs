@@ -75,6 +75,28 @@ fn chunk_bytes_complete(kind: u8, bytes: &[u8]) -> bool {
     bytes.len() == legacy_end || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(bytes.len())
 }
 
+/// Whether a chunk envelope's leading bytes describe a blob of `total_len`: the prefix a header read
+/// returns cannot be measured against its own length, only against the file's. `head` must hold the
+/// envelope prefix and the fields `chunk_bytes_complete` reads (32 bytes).
+#[cfg(feature = "code-search")]
+pub(crate) fn chunk_prefix_complete(head: &[u8], total_len: usize) -> bool {
+    let Some(&kind) = head.get(5) else {
+        return false;
+    };
+    let header = if kind == 4 {
+        EPOCH_CHUNK_HEADER_LEN
+    } else {
+        CHUNK_HEADER_LEN
+    };
+    let (Some(stored), Some(model_len)) = (u32_at(head, 12), u16_at(head, 18)) else {
+        return false;
+    };
+    let Some(legacy_end) = header.checked_add(model_len).and_then(|end| end.checked_add(stored)) else {
+        return false;
+    };
+    total_len == legacy_end || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(total_len)
+}
+
 /// A build without the chunk writer has no chunk envelope to describe; leave the bytes to the
 /// decoder.
 #[cfg(not(feature = "code-search"))]

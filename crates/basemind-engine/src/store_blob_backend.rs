@@ -115,6 +115,17 @@ pub trait BlobStore: Send + Sync + std::fmt::Debug {
     /// returns the prefix of a blob an interrupted `put` left behind.
     fn get(&self, tier: BlobTier, hash: &Hash) -> Result<Option<Vec<u8>>, StoreError>;
 
+    /// Up to `max` leading bytes of the blob under `hash` in `tier`, with the blob's full length, or
+    /// `None` when it is absent. The default reads the whole blob and truncates; a store that can
+    /// read a prefix overrides it, so a header peek does not decode a payload it will not use.
+    fn read_prefix(&self, tier: BlobTier, hash: &Hash, max: usize) -> Result<Option<(Vec<u8>, usize)>, StoreError> {
+        Ok(self.get(tier, hash)?.map(|mut bytes| {
+            let total = bytes.len();
+            bytes.truncate(max.min(total));
+            (bytes, total)
+        }))
+    }
+
     /// Store `bytes` under `hash` in `tier`. Idempotent; replaces differing bytes whole. A `get`
     /// sees the old bytes or the new, never a prefix.
     ///
@@ -174,23 +185,34 @@ impl FsBlobStore {
 
     /// The [`BlobItem`] `path` names, `None` for a file deleted since the directory was read.
     fn item(&self, path: PathBuf) -> Option<Result<BlobItem, StoreError>> {
-        let name = path.file_name()?.to_str()?.to_string();
+        let name = path.file_name()?.to_str()?;
         if name.ends_with(".tmp") {
-            return self.stray(&path, name, BlobStrayKind::Temp);
+            return self.stray(&path, name.to_string(), BlobStrayKind::Temp);
         }
-        let Some((tier, hash)) = BlobTier::parse_file_name(&name) else {
-            let kind = if is_legacy_blob_name(&name) {
+        let Some((tier, hash)) = BlobTier::parse_file_name(name) else {
+            let kind = if is_legacy_blob_name(name) {
                 BlobStrayKind::Legacy
             } else {
                 BlobStrayKind::Unknown
             };
-            return self.stray(&path, name, kind);
+            return self.stray(&path, name.to_string(), kind);
         };
         let stem = &name[..name.len() - tier.suffix().len()];
-        let placed = blob_path(&self.dir, stem, tier.suffix());
-        if path != placed && placed.is_file() {
+        // Whether this file is where the current layout puts a blob, without building its path for
+        // every blob the sweep visits. Any other placement is the twin of one that is in place.
+        let sharded = crate::store_blob_layout::uses_sharded_layout();
+        let placed_here = match path.parent() {
+            Some(parent) if parent == self.dir => !sharded,
+            Some(parent) => {
+                sharded
+                    && parent.parent() == Some(self.dir.as_path())
+                    && parent.file_name().and_then(|name| name.to_str()) == stem.get(..2)
+            }
+            None => false,
+        };
+        if !placed_here && blob_path(&self.dir, stem, tier.suffix()).is_file() {
             // A copy of a blob that is in place, left by a release of the other layout.
-            return self.stray(&path, name, BlobStrayKind::DisplacedTwin);
+            return self.stray(&path, name.to_string(), BlobStrayKind::DisplacedTwin);
         }
         entry(&path).map(move |entry| {
             entry.map(|(size, touched)| {
@@ -264,6 +286,28 @@ fn io_error(path: PathBuf, source: std::io::Error) -> StoreError {
     StoreError::Io { path, source }
 }
 
+/// Up to `max` leading bytes of `path`, with the file's full length, or `None` when it is absent.
+fn read_prefix_bytes(path: &Path, max: usize) -> Result<Option<(Vec<u8>, usize)>, StoreError> {
+    use std::io::Read as _;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(io_error(path.to_path_buf(), source)),
+    };
+    let total = file
+        .metadata()
+        .map_err(|source| io_error(path.to_path_buf(), source))?
+        .len();
+    let total = usize::try_from(total).map_err(|_| crate::store_blob_codec::corrupt_blob(path))?;
+    let mut head = Vec::with_capacity(max.min(total));
+    file.take(max as u64)
+        .read_to_end(&mut head)
+        .map_err(|source| io_error(path.to_path_buf(), source))?;
+    #[cfg(all(feature = "code-search", test))]
+    crate::store_blob::note_chunk_peek_read();
+    Ok(Some((head, total)))
+}
+
 impl BlobStore for FsBlobStore {
     fn get(&self, tier: BlobTier, hash: &Hash) -> Result<Option<Vec<u8>>, StoreError> {
         let hash_hex = hex(hash);
@@ -277,6 +321,19 @@ impl BlobStore for FsBlobStore {
             Some(bytes) if blob_bytes_complete(&bytes) => Ok(Some(bytes)),
             Some(_) | None => Ok(None),
         }
+    }
+
+    fn read_prefix(&self, tier: BlobTier, hash: &Hash, max: usize) -> Result<Option<(Vec<u8>, usize)>, StoreError> {
+        let hash_hex = hex(hash);
+        for path in [
+            blob_path(&self.dir, &hash_hex, tier.suffix()),
+            locate_blob(&self.dir, &hash_hex, tier.suffix()),
+        ] {
+            if let Some(found) = read_prefix_bytes(&path, max)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     fn put(&self, tier: BlobTier, hash: &Hash, bytes: &[u8]) -> Result<(), StoreError> {

@@ -88,6 +88,13 @@ pub(crate) fn blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathB
     current_layout().path(blobs_dir, hash_hex, suffix)
 }
 
+/// Whether this binary's namespace layout is sharded (`<dir>/<shard>/<name>`) rather than flat
+/// (`<dir>/<name>`). The filesystem listing uses it to tell a blob in place from a twin a release
+/// of the other layout left behind without building each blob's path.
+pub(crate) fn uses_sharded_layout() -> bool {
+    matches!(current_layout(), Layout::Sharded)
+}
+
 /// The namespace directory of blob schema `schema` under a blob store root: `v<schema>`.
 pub(crate) fn namespace_dir(blobs_root: &Path, schema: u16) -> PathBuf {
     blobs_root.join(format!("v{schema}"))
