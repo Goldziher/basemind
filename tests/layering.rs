@@ -141,6 +141,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_named", Core),
     ("scanner_policy", Core),
     ("scanner_read", Core),
+    ("scanner_sink", Core),
     ("scanner_source", Core),
     ("scanner_stamp", Core),
     ("scanner_vectors", Retrieval),
@@ -216,6 +217,11 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     // into the engine crate (#559); its tokio runtimes are part of that debt.
     "crates/basemind-engine/src/embeddings.rs -> engine::pools",
     "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
+    // The events-sink tests build an engine and open workspaces through it (#758).
+    "crates/basemind-engine/src/events_tests.rs -> engine [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::handle [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace_open [test]",
     "crates/basemind-engine/src/engine/pools.rs -> extern tokio",
     "crates/basemind-engine/src/lance/runtime.rs -> engine::pools",
     "crates/basemind-engine/src/memory_probe.rs -> engine::pools",

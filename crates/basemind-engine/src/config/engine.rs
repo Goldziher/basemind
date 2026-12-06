@@ -55,6 +55,10 @@ pub struct EngineConfig {
     pub daemon_caps: super::daemon::DaemonCaps,
     /// How many heavy and medium MCP calls a server runs at once, and how long one waits for a slot.
     pub admission: super::daemon::AdmissionLimits,
+    /// Bounds of the daemon's pool of hot workspaces: how many stay open, how many keep a read
+    /// stack and for how long, and how many scans and read-stack builds run at once
+    /// (`BASEMIND_WARM_READ_STACKS` for the warm-stack cap; the rest are the documented defaults).
+    pub pool: crate::pool_config::PoolConfig,
     /// Package caches outside the repository that `[documents.dependencies]` reads from.
     pub dependency_homes: DependencyHomes,
     /// Where document extraction runs: on a thread of this process, or in worker processes.
@@ -85,6 +89,7 @@ impl Default for EngineConfig {
             resolve_warm: true,
             daemon_caps: super::daemon::DaemonCaps::default(),
             admission: super::daemon::AdmissionLimits::default(),
+            pool: crate::pool_config::PoolConfig::default(),
             dependency_homes: DependencyHomes::default(),
             doc_isolation: DocIsolationPolicy::default(),
             ocr: OcrPolicy::default(),

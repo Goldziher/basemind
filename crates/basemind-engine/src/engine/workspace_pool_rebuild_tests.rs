@@ -2,10 +2,11 @@
 //! rebuild.
 
 use super::*;
+use crate::index::view::IndexView;
 
 /// Drop the group index of `root`, leaving `index.msgpack` intact: the state a partition revision
 /// bump leaves behind (an empty, recreated index over a populated file map).
-fn wipe_fjall(root: &Path) {
+fn wipe_fjall(root: &std::path::Path) {
     let dir = crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(root));
     std::fs::remove_dir_all(dir).expect("remove fjall dir");
 }
@@ -13,7 +14,7 @@ fn wipe_fjall(root: &Path) {
 #[test]
 fn a_workspace_opened_over_a_wiped_index_is_marked_and_rebuilt_by_the_next_rescan() {
     store::init_isolated_cache();
-    let ws = workspace_with_sources();
+    let ws = super::tests::workspace_with_sources();
     {
         let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
         pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
@@ -24,7 +25,7 @@ fn a_workspace_opened_over_a_wiped_index_is_marked_and_rebuilt_by_the_next_resca
     let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
     let entry = pool.get_or_open(ws.path()).expect("open");
     assert!(
-        entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire),
+        entry.rebuild_pending(),
         "an empty index over a populated file map must be queued for a full rebuild"
     );
     let status = store::read_status_sidecar(&entry.store.lock().expect("store").basemind_dir).expect("sidecar");
@@ -40,7 +41,7 @@ fn a_workspace_opened_over_a_wiped_index_is_marked_and_rebuilt_by_the_next_resca
         .expect("rescan");
     assert!(!cancelled);
     assert_eq!(stats.updated, 2, "both files are re-extracted into the empty index");
-    assert!(!entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!entry.rebuild_pending());
     let repopulated = pool
         .with_workspace(ws.path(), |s| {
             !s.index_db.as_ref().expect("index").view().symbols_index_is_empty() && !s.index_rebuild_needed
@@ -52,7 +53,7 @@ fn a_workspace_opened_over_a_wiped_index_is_marked_and_rebuilt_by_the_next_resca
 #[test]
 fn a_populated_workspace_with_an_intact_index_is_not_queued_for_rebuild() {
     store::init_isolated_cache();
-    let ws = workspace_with_sources();
+    let ws = super::tests::workspace_with_sources();
     {
         let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
         pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
@@ -60,5 +61,5 @@ fn a_populated_workspace_with_an_intact_index_is_not_queued_for_rebuild() {
     }
     let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
     let entry = pool.get_or_open(ws.path()).expect("open");
-    assert!(!entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire));
+    assert!(!entry.rebuild_pending());
 }
