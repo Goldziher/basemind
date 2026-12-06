@@ -86,6 +86,17 @@ pub(crate) fn matches_index(stamp: IndexedStamp<'_>, file: &Path, bytes: &[u8]) 
     crate::hashing::hex_str(&hash) == stamp.hash_hex
 }
 
+/// An indexed file whose bytes have already been read from the view's own tree: fresh when they are
+/// the content the index holds, which a revision and a source tree are by construction unless the
+/// tree changed since the scan.
+pub(crate) fn indexed_bytes(stamp: IndexedStamp<'_>, bytes: Vec<u8>) -> Live {
+    let fresh = bytes.len() as u64 == stamp.size_bytes && {
+        let hash = crate::hashing::hex_buf(&crate::hashing::hash_bytes(&bytes));
+        crate::hashing::hex_str(&hash) == stamp.hash_hex
+    };
+    Live { bytes, fresh }
+}
+
 /// An indexed file as it is on disk now.
 pub struct Live {
     pub bytes: Vec<u8>,

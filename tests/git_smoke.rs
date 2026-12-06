@@ -45,13 +45,13 @@ fn scan_staged_uses_index_blobs_not_working_tree() {
 
     fs::write(root.join("a.rs"), b"pub fn broken( {\n").unwrap();
 
-    let repo = Repo::discover(root).expect("repo discover");
+    let repo = std::sync::Arc::new(Repo::discover(root).expect("repo discover"));
     let mut store = Store::open(root, VIEW_STAGED).unwrap();
     let report = scan(
         root,
         &mut store,
         &cfg,
-        ScanSource::Staged(&repo),
+        ScanSource::Staged(repo.clone()),
         basemind::scanner::EmbedMode::Inline,
         basemind::retrieval_wiring::backend(),
     )
@@ -86,7 +86,7 @@ fn scan_rev_at_head_matches_clean_working_tree() {
     let wt_entry = wt_store.lookup("a.rs").expect("a.rs in WT view").clone();
     drop(wt_store);
 
-    let repo = Repo::discover(root).unwrap();
+    let repo = std::sync::Arc::new(Repo::discover(root).unwrap());
     let head_sha = repo.resolve_rev("HEAD").unwrap();
     let rev_view = format!("rev-{}", &head_sha[..7]);
     let mut rev_store = Store::open(root, &rev_view).unwrap();
@@ -95,7 +95,7 @@ fn scan_rev_at_head_matches_clean_working_tree() {
         &mut rev_store,
         &cfg,
         ScanSource::Rev {
-            repo: &repo,
+            repo: repo.clone(),
             sha: head_sha,
         },
         basemind::scanner::EmbedMode::Inline,
@@ -117,7 +117,7 @@ fn views_live_in_separate_subdirs_under_workspace_cache() {
     run(root, &["add", "a.rs"]);
     run(root, &["commit", "-qm", "init"]);
 
-    let repo = Repo::discover(root).unwrap();
+    let repo = std::sync::Arc::new(Repo::discover(root).unwrap());
 
     let mut working = Store::open(root, VIEW_WORKING).unwrap();
     scan(
@@ -136,7 +136,7 @@ fn views_live_in_separate_subdirs_under_workspace_cache() {
         root,
         &mut staged,
         &cfg,
-        ScanSource::Staged(&repo),
+        ScanSource::Staged(repo.clone()),
         basemind::scanner::EmbedMode::Inline,
         basemind::retrieval_wiring::backend(),
     )
@@ -406,7 +406,7 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
     fs::write(root.join("a.rs"), b"pub fn clean_one() {}\n").unwrap();
     run(root, &["add", "a.rs"]);
     run(root, &["commit", "-qm", "init"]);
-    let repo = Repo::discover(root).unwrap();
+    let repo = std::sync::Arc::new(Repo::discover(root).unwrap());
     let head_sha = repo.resolve_rev("HEAD").unwrap();
     let rev_view = format!("rev-{}", &head_sha[..7]);
 
@@ -431,7 +431,7 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
         root,
         &mut staged,
         &cfg,
-        ScanSource::Staged(&repo),
+        ScanSource::Staged(repo.clone()),
         basemind::scanner::EmbedMode::Inline,
         basemind::retrieval_wiring::backend(),
     )
@@ -446,7 +446,7 @@ fn staged_and_rev_scans_do_not_sweep_grep_bloom_rows() {
         &mut rev,
         &cfg,
         ScanSource::Rev {
-            repo: &repo,
+            repo: repo.clone(),
             sha: head_sha,
         },
         basemind::scanner::EmbedMode::Inline,
@@ -475,7 +475,7 @@ fn a_commit_missing_from_the_object_store_fails_the_history_walk() {
     let middle = String::from_utf8(middle.stdout).unwrap().trim().to_string();
     fs::remove_file(root.join(".git/objects").join(&middle[..2]).join(&middle[2..])).expect("a loose commit");
 
-    let repo = Repo::discover(root).expect("repo discover");
+    let repo = std::sync::Arc::new(Repo::discover(root).expect("repo discover"));
     let head = repo.resolve_rev("HEAD").expect("HEAD");
     assert!(repo.log_paths(10, false).is_err(), "the recent-commits walk");
     assert!(repo.log_for_path("a.rs", 10).is_err(), "a file's history");
@@ -498,7 +498,7 @@ fn a_root_commit_lists_its_files_and_no_directory() {
     run(root, &["add", "-A"]);
     run(root, &["commit", "-qm", "init"]);
 
-    let repo = Repo::discover(root).expect("repo discover");
+    let repo = std::sync::Arc::new(Repo::discover(root).expect("repo discover"));
     let head = repo.resolve_rev("HEAD").unwrap();
     let files: Vec<String> = repo
         .commit_files_uncached(&head)

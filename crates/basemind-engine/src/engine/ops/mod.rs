@@ -81,6 +81,8 @@ pub mod overview;
 #[cfg(test)]
 mod rev_view_read_tests;
 mod signature_check;
+#[cfg(test)]
+mod source_tree_read_tests;
 mod task_context;
 #[cfg(feature = "code-search")]
 mod task_context_pack;

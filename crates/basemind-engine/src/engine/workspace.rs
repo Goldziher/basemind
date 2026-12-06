@@ -49,6 +49,10 @@ pub struct Workspace {
     /// All git-aware tools (`working_tree_status`, `recent_changes`, …) check this and
     /// return an MCP error if `None`.
     pub repo: Option<Arc<crate::git::Repo>>,
+    /// The tree this workspace's files are read through, when its index does not describe the
+    /// working tree (a staged index, a commit, a host-built tree). Set by
+    /// [`Workspace::with_source_tree`]; `None` reads the working tree as before.
+    source_tree: Option<Arc<dyn crate::source_tree::SourceTree>>,
     /// Sha-keyed cache for commit-files diffs, log walks, and blame results.
     pub git_cache: Arc<crate::git_cache::GitCache>,
     /// Precomputed git-history index (posting lists `path → [commit]`). `Some` only on a writable
@@ -382,6 +386,7 @@ impl Workspace {
             identity,
             cache: ArcSwap::from(cache),
             repo,
+            source_tree: None,
             git_cache,
             git_history,
             outline_cache,
@@ -445,6 +450,21 @@ fn outlines_of<'a>(
 }
 
 impl Workspace {
+    /// Read this workspace's files through `tree` instead of the working tree: the view's index
+    /// describes the tree's bytes, so `code_read`, `code_grep` and `code_outline` answer from it even
+    /// when the directory at `root` holds something else. A revision view reads its commit without
+    /// this; it is for a workspace scanned from a custom source.
+    #[must_use]
+    pub fn with_source_tree(mut self, tree: Arc<dyn crate::source_tree::SourceTree>) -> Self {
+        self.source_tree = Some(tree);
+        self
+    }
+
+    /// The tree this workspace's files are read through, when one stands behind the index.
+    pub(crate) fn source_tree(&self) -> Option<&Arc<dyn crate::source_tree::SourceTree>> {
+        self.source_tree.as_ref()
+    }
+
     /// The pool this workspace's import graph is shared through with the host's other workspaces,
     /// when the host shares any.
     pub(crate) fn shared_graphs(&self) -> Option<&crate::engine::content_pools::GraphPool> {

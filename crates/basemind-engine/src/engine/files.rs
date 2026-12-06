@@ -3,6 +3,7 @@
 //! file the index names goes through here, so each refusal reads the same from every tool.
 
 use crate::engine::error::EngineError;
+use crate::engine::rev_source::ContentSource;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
 
@@ -25,7 +26,7 @@ pub struct IndexedFiles<'a> {
     pub max_file_bytes: u64,
     /// The revision a revision view indexes. Its files are read from that commit's git objects, not
     /// from `root`.
-    pub(crate) rev: Option<&'a crate::engine::rev_source::RevSource>,
+    pub(crate) content: Option<&'a ContentSource>,
 }
 
 /// Why `IndexedFiles::file` did not name a file to read.
@@ -43,18 +44,18 @@ impl<'a> IndexedFiles<'a> {
             root: &ws.root,
             follow_symlinks: ws.config.scan.follow_symlinks,
             max_file_bytes: ws.config.scan.max_file_bytes,
-            rev: None,
+            content: None,
         }
     }
 
     /// These files as read from `rev`, when a revision view stands behind them.
-    pub(crate) fn at_rev(self, rev: Option<&'a crate::engine::rev_source::RevSource>) -> Self {
-        Self { rev, ..self }
+    pub(crate) fn at_content(self, content: Option<&'a ContentSource>) -> Self {
+        Self { content, ..self }
     }
 
     /// The revision these files are read from, when a revision view stands behind them.
-    pub(crate) fn revision(&self) -> Option<&'a crate::engine::rev_source::RevSource> {
-        self.rev
+    pub(crate) fn content(&self) -> Option<&'a ContentSource> {
+        self.content
     }
 
     /// A root whose scan did not follow symlinks.
@@ -64,7 +65,7 @@ impl<'a> IndexedFiles<'a> {
             root,
             follow_symlinks: false,
             max_file_bytes: u64::MAX,
-            rev: None,
+            content: None,
         }
     }
 
@@ -121,8 +122,8 @@ impl<'a> Sweep<'a> {
     }
 
     /// The revision the swept view indexes, when it is a revision view.
-    pub(crate) fn rev(&self) -> Option<&'a crate::engine::rev_source::RevSource> {
-        self.files.rev
+    pub(crate) fn content(&self) -> Option<&'a ContentSource> {
+        self.files.content
     }
 
     /// `scan.max_file_bytes` of the swept index.

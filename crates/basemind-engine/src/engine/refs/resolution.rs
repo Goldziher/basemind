@@ -39,8 +39,8 @@ impl<'a> UseSources<'a> {
     /// file was edited since the scan or cannot be read: the offset then names nothing.
     fn names(&mut self, path: &RelPath, start: u32, callee: &str) -> bool {
         let (files, cache) = (self.files, self.cache);
-        let bytes = self.read.entry(path.clone()).or_insert_with(|| match files.revision() {
-            Some(rev) => rev.read(path).ok(),
+        let bytes = self.read.entry(path.clone()).or_insert_with(|| match files.content() {
+            Some(content) => content.read(path).ok(),
             None => {
                 let meta = cache.meta(path)?;
                 let file = files.indexed_path(path)?;

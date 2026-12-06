@@ -4,10 +4,9 @@
 //! `process_file` is the unit of work `scanner::scan` / `scan_paths` fan out over: detect the
 //! language, short-circuit an unchanged file (mtime+size, then content hash), read the bytes from
 //! the active [`ScanSource`], classify (binary / too large), extract or reuse the L1+L2
-//! blobs, stage the Fjall index upsert, and (feature-gated) chunk / embed. The reader helpers
-//! (`read_working_tree` / `read_via_git`), the classifiers ([`looks_binary`]), the
-//! unchanged-file gates, and the `WorkerIndexBatch` accumulator are all in service of that one
-//! pipeline and change with it.
+//! blobs, stage the Fjall index upsert, and (feature-gated) chunk / embed. The reader helpers, the
+//! classifiers ([`looks_binary`]), the unchanged-file gates and the `WorkerIndexBatch` accumulator
+//! all serve that one pipeline and change with it.
 //!
 //! Carved out of `scanner.rs` (which was over the 1000-line module cap): what stays there is the
 //! *orchestration* — candidate enumeration, the stale-entry purge, `apply_outcomes`, and the
@@ -15,7 +14,6 @@
 //! `scanner.rs` re-exports [`looks_binary`], so its callers are unaffected.
 
 use std::path::Path;
-use std::time::SystemTime;
 
 use rayon::prelude::*;
 
@@ -105,7 +103,7 @@ pub(crate) fn run_candidates(
     root: &Path,
     filters: &Filters,
     store: &Store,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     config: &Config,
     scope: &str,
     embed: EmbedMode,
@@ -118,6 +116,9 @@ pub(crate) fn run_candidates(
         n => n.min(pool.current_num_threads()),
     };
     let cap = filters.cap.clone();
+    // One control for the whole chunk: a tripped scan token stops a tree read between files.
+    let control = crate::call_control::CallControl::new().with_cancel(cancel.clone());
+    let tree = source.tree();
     pool.install(crate::spans::carry(|| {
         claim_each(
             candidates,
@@ -142,7 +143,19 @@ pub(crate) fn run_candidates(
                 // One file whose extraction panics is reported failed and keeps its prior rows ~keep
                 // (`keeps_prior_entry`); unwinding would fail this scan and every later one. ~keep
                 let result = crate::scanner_lanes::contain_panic(|| {
-                    process_file(root, rel, filters, store, source, config, scope, batch, embed)
+                    process_file(
+                        root,
+                        rel,
+                        filters,
+                        store,
+                        source,
+                        tree.as_deref(),
+                        &control,
+                        config,
+                        scope,
+                        batch,
+                        embed,
+                    )
                 })
                 .unwrap_or_else(|reason| {
                     tracing::warn!(rel, %reason, "extraction panicked; the file is reported failed");
@@ -282,7 +295,9 @@ fn process_file(
     rel: &str,
     filters: &Filters,
     store: &Store,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
+    tree: Option<&dyn crate::source_tree::SourceTree>,
+    control: &crate::call_control::CallControl,
     config: &Config,
     scope: &str,
     index_batch: &mut WorkerIndexBatch<'_>,
@@ -329,92 +344,14 @@ fn process_file(
     };
 
     if matches!(source, ScanSource::WorkingTree)
-        && let Some(existing) = store.lookup(rel)
-        && existing.mtime != 0
-        && existing.language == lang
-        && existing.extract_epoch >= extract::EXTRACT_EPOCH
-        && existing.content_key.is_some()
-        && let Ok(meta) = std::fs::metadata(root.join(rel))
+        && let Some(result) = unchanged_file(root, rel, filters, store, config, lang, embed, index_batch)
     {
-        // The cap outranks the unchanged shortcut: lowering `max_file_bytes` must evict an already
-        // indexed file that is now too large, not keep reporting it `Unchanged`.
-        if meta.len() > filters.max_file_bytes {
-            return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size: meta.len() });
-        }
-        let mtime = mtime_nanos(&meta);
-        let stamp_moved = mtime != existing.mtime;
-        // A fresh checkout stamps every file anew; the checkout's index vouching for the recorded
-        // blob id stands in for the stamp.
-        if meta.len() == existing.size_bytes
-            && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
-            && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
-            && let Some(learned) = embed_state(
-                store,
-                config,
-                filters,
-                rel,
-                &existing.hash_hex,
-                embed,
-                existing.chunk_stamp.as_ref(),
-            )
-            .learned_if_satisfied()
-        {
-            // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
-            // here rather than leaving the file a permanent grep candidate.
-            index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
-            let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
-            if stamp_moved || learned.is_some() {
-                // Record the new stamp so the next pass, and grep's live-file guard, trust it, and
-                // the sidecar's state so the next pass does not open it.
-                result.upsert = Some(FileEntry {
-                    mtime: if stamp_moved {
-                        settled_mtime(mtime, now_nanos())
-                    } else {
-                        existing.mtime
-                    },
-                    chunk_stamp: learned.or(existing.chunk_stamp),
-                    ..existing.clone()
-                });
-            }
-            return result;
-        }
+        return result;
     }
 
-    let (bytes, size_bytes, mtime) = match source {
-        ScanSource::WorkingTree => {
-            match read_working_tree(root, rel, filters.max_file_bytes, config.scan.follow_symlinks) {
-                Ok(triple) => triple,
-                Err(status) => {
-                    return FileResult::bare(rel.to_string(), status);
-                }
-            }
-        }
-        ScanSource::Staged(repo) => match read_via_git(filters.max_file_bytes, repo.read_blob_staged(rel)) {
-            Ok(triple) => triple,
-            Err(status) => {
-                return FileResult::bare(rel.to_string(), status);
-            }
-        },
-        ScanSource::Rev { repo, sha } => match read_via_git(filters.max_file_bytes, repo.read_blob_at_rev(sha, rel)) {
-            Ok(triple) => triple,
-            Err(status) => {
-                return FileResult::bare(rel.to_string(), status);
-            }
-        },
-        ScanSource::Custom(tree) => {
-            let blob = match tree.read(&RelPath::from(rel), filters.max_file_bytes) {
-                Err(crate::source_tree::SourceError::TooLarge { size }) => {
-                    return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size });
-                }
-                other => other,
-            };
-            match read_via_git(filters.max_file_bytes, blob) {
-                Ok(triple) => triple,
-                Err(status) => {
-                    return FileResult::bare(rel.to_string(), status);
-                }
-            }
-        }
+    let (bytes, size_bytes, mtime) = match read_candidate(root, rel, filters, config, tree, control) {
+        Ok(triple) => triple,
+        Err(status) => return FileResult::bare(rel.to_string(), status),
     };
 
     if looks_binary(&bytes) {
@@ -626,44 +563,10 @@ fn process_file(
     }
 }
 
-/// File mtime as nanoseconds since the Unix epoch (0 when unavailable). Nanosecond resolution — not
-/// seconds — so the mtime+size fast-path in `process_file` is effectively race-free: a same-size edit
-/// would have to reproduce the exact nanosecond mtime to be missed. The value is only ever compared
-/// against a previously-stored one (never displayed), so the unit is a pure internal detail. `i64`
-/// nanos overflow in year 2262; saturate rather than wrap.
-pub fn mtime_nanos(metadata: &std::fs::Metadata) -> i64 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
-/// How close to the clock a file's mtime may be before the filesystem's timestamp granularity can
-/// no longer tell a later edit from the content just read.
-pub(crate) const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
-
-/// The wall clock as nanoseconds since the Unix epoch, saturating like [`mtime_nanos`].
-pub(crate) fn now_nanos() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
-}
-
-/// The mtime to record for bytes read when the clock said `now_ns`: `mtime_ns` itself when it is far
-/// enough from `now_ns`, else 0. An edit landing in the same timestamp tick as the read could keep
-/// both size and mtime, so the grep bloom guard (which holds a live file to its indexed
-/// `(size, mtime)`) must not trust such a stamp; 0 is the "unknown" stamp it never trusts. The next
-/// scan re-reads the file, finds the same hash and restamps it once it has settled.
-pub(crate) fn settled_mtime(mtime_ns: i64, now_ns: i64) -> i64 {
-    if mtime_ns.abs_diff(now_ns) < RACY_WINDOW_NANOS {
-        0
-    } else {
-        mtime_ns
-    }
-}
+#[cfg(test)]
+pub(crate) use crate::scanner_stamp::RACY_WINDOW_NANOS;
+pub use crate::scanner_stamp::mtime_nanos;
+pub(crate) use crate::scanner_stamp::{now_nanos, settled_mtime};
 
 /// Every path [`read_working_tree`] was asked to open, so a test can assert a file was never read.
 #[cfg(test)]
@@ -738,25 +641,136 @@ pub(crate) fn read_working_tree(
     Ok((bytes, size, mtime))
 }
 
-fn read_via_git(
-    max_file_bytes: u64,
-    blob: Result<Option<Vec<u8>>, impl std::fmt::Display>,
-) -> Result<(Vec<u8>, u64, i64), FileStatus> {
-    let blob = blob.map_err(|e| FileStatus::ReadFailed {
-        kind: std::io::ErrorKind::Other,
-        msg: e.to_string(),
-    })?;
-    let bytes = blob.ok_or(FileStatus::ReadFailed {
-        kind: std::io::ErrorKind::NotFound,
-        msg: "blob not present in this git source".to_string(),
-    })?;
-    if bytes.len() as u64 > max_file_bytes {
-        return Err(FileStatus::SkippedTooLarge {
-            size: bytes.len() as u64,
-        });
+/// The unchanged shortcut of a working-tree pass: a file whose recorded stamp, language and
+/// extraction sidecars all still describe it is confirmed without reading its bytes. `None` sends
+/// the file down the read-and-extract path.
+#[allow(clippy::too_many_arguments)]
+fn unchanged_file(
+    root: &Path,
+    rel: &str,
+    filters: &Filters,
+    store: &Store,
+    config: &Config,
+    lang: crate::lang::LangId,
+    embed: EmbedMode,
+    index_batch: &mut WorkerIndexBatch<'_>,
+) -> Option<FileResult> {
+    let existing = store.lookup(rel)?;
+    if existing.mtime != 0
+        && existing.language == lang
+        && existing.extract_epoch >= extract::EXTRACT_EPOCH
+        && existing.content_key.is_some()
+        && let Ok(meta) = std::fs::metadata(root.join(rel))
+    {
+        // The cap outranks the unchanged shortcut: lowering `max_file_bytes` must evict an already
+        // indexed file that is now too large, not keep reporting it `Unchanged`.
+        if meta.len() > filters.max_file_bytes {
+            return Some(FileResult::bare(
+                rel.to_string(),
+                FileStatus::SkippedTooLarge { size: meta.len() },
+            ));
+        }
+        let mtime = mtime_nanos(&meta);
+        let stamp_moved = mtime != existing.mtime;
+        // A fresh checkout stamps every file anew; the checkout's index vouching for the recorded
+        // blob id stands in for the stamp.
+        if meta.len() == existing.size_bytes
+            && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
+            && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
+            && let Some(learned) = embed_state(
+                store,
+                config,
+                filters,
+                rel,
+                &existing.hash_hex,
+                embed,
+                existing.chunk_stamp.as_ref(),
+            )
+            .learned_if_satisfied()
+        {
+            // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
+            // here rather than leaving the file a permanent grep candidate.
+            index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
+            let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
+            if stamp_moved || learned.is_some() {
+                // Record the new stamp so the next pass, and grep's live-file guard, trust it, and
+                // the sidecar's state so the next pass does not open it.
+                result.upsert = Some(FileEntry {
+                    mtime: if stamp_moved {
+                        settled_mtime(mtime, now_nanos())
+                    } else {
+                        existing.mtime
+                    },
+                    chunk_stamp: learned.or(existing.chunk_stamp),
+                    ..existing.clone()
+                });
+            }
+            return Some(result);
+        }
     }
-    let size = bytes.len() as u64;
-    Ok((bytes, size, 0))
+    None
+}
+
+/// One candidate's bytes, size and mtime, from the source tree or from the working tree when the
+/// source walks it. The refusals are the file statuses the scan counts.
+#[allow(clippy::too_many_arguments)]
+fn read_candidate(
+    root: &Path,
+    rel: &str,
+    filters: &Filters,
+    config: &Config,
+    tree: Option<&dyn crate::source_tree::SourceTree>,
+    control: &crate::call_control::CallControl,
+) -> Result<(Vec<u8>, u64, i64), FileStatus> {
+    match tree {
+        Some(tree) => read_tree(tree, &RelPath::from(rel), filters.max_file_bytes, control),
+        None => match crate::source_tree::WorkTreeSource::read_stamped(
+            root,
+            rel,
+            filters.max_file_bytes,
+            config.scan.follow_symlinks,
+        ) {
+            Ok(Some(triple)) => Ok(triple),
+            Ok(None) => Err(FileStatus::ReadFailed {
+                kind: std::io::ErrorKind::NotFound,
+                msg: "the file is gone".to_string(),
+            }),
+            Err(crate::source_tree::SourceError::TooLarge { size }) => Err(FileStatus::SkippedTooLarge { size }),
+            Err(error) => Err(FileStatus::ReadFailed {
+                kind: std::io::ErrorKind::Other,
+                msg: error.to_string(),
+            }),
+        },
+    }
+}
+
+/// One file's bytes through a [`SourceTree`](crate::source_tree::SourceTree), with the size cap and
+/// the tree's refusals reported as a file status.
+fn read_tree(
+    tree: &dyn crate::source_tree::SourceTree,
+    rel: &RelPath,
+    max_file_bytes: u64,
+    control: &crate::call_control::CallControl,
+) -> Result<(Vec<u8>, u64, i64), FileStatus> {
+    match tree.read(rel, max_file_bytes, control) {
+        Ok(Some(bytes)) => {
+            let size = bytes.len() as u64;
+            Ok((bytes, size, 0))
+        }
+        Ok(None) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::NotFound,
+            msg: "blob not present in this source tree".to_string(),
+        }),
+        Err(crate::source_tree::SourceError::TooLarge { size }) => Err(FileStatus::SkippedTooLarge { size }),
+        Err(crate::source_tree::SourceError::Cancelled) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::Interrupted,
+            msg: "the scan was cancelled".to_string(),
+        }),
+        Err(error) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::Other,
+            msg: error.to_string(),
+        }),
+    }
 }
 
 fn format_extract_err(e: &ExtractError) -> String {
