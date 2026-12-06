@@ -26,8 +26,9 @@
 //! - a second rescan is a no-op and the blob set stops changing;
 //! - the git history, a memory note and an agents thread the old release wrote are still answered;
 //! - opening the upgraded data with the old binary again fails safe: it holds exactly the paths it
-//!   held before and still answers `code symbols` from its blobs, and a re-upgrade converges (a
-//!   second scan updates nothing, blob accounting holds).
+//!   held before and still answers `code symbols` from its blobs (a release whose blob schema this
+//!   build kept reads the same map instead of being refused), and a re-upgrade converges (a second
+//!   scan updates nothing, blob accounting holds).
 //!
 //! A second test leaves the newest old release's daemon running through the upgrade, as a plugin
 //! update does, and checks that the new build's blob GC leaves the blobs that release reads while
@@ -525,6 +526,11 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
 
     env.ok(old, &["scan"], &[]);
     populate_old_stores(&env, old);
+    // The format the old release wrote its file map in, as this build reads it. It decides whether
+    // the upgrade rewrites the map (and so whether the old release is cut off from it): the release
+    // minor does not, now that the blob format is a constant of its own.
+    let plan = env.json(new, &["upgrade", "--plan"]);
+    let old_map_older = plan["groups"][0]["workspaces"][0]["views"][0]["older_schema"].is_u64();
     let before = env.code_paths(old);
     for name in NON_CODE {
         assert_eq!(
@@ -611,13 +617,40 @@ fn upgrade_from(old: &Path) -> (bool, u32) {
     assert!(!second.contains("cleanup:"), "nothing left to reclaim:\n{second}");
     assert_eq!(env.blob_names(), blobs_after_first, "the blob set stops changing");
 
+    // --- the upgraded data plans no rebuild ------------------------------------------------------
+    // Every store now holds this build's format, so the next open keeps it: a release minor is not
+    // a format, and only a bumped constant rebuilds its store.
+    let plan = env.json(new, &["upgrade", "--plan"]);
+    for store in plan["stores"].as_array().expect("stores") {
+        assert_ne!(
+            store["rebuild"],
+            Value::Bool(true),
+            "{}: {} would rebuild after the upgrade: {plan}",
+            old.display(),
+            store["store"]
+        );
+    }
+    for group in plan["groups"].as_array().expect("groups") {
+        for workspace in group["workspaces"].as_array().expect("workspaces") {
+            for view in workspace["views"].as_array().expect("views") {
+                assert_eq!(
+                    view["action"].as_str(),
+                    Some("keep"),
+                    "{}: a view would not be kept after the upgrade: {plan}",
+                    old.display()
+                );
+            }
+        }
+    }
+
     // --- downgrade fails safe: the old release reads the upgraded data back to its own shape -----
     for bin in [old, new] {
         let _ = env.run(bin, &["comms", "stop"], &[]);
     }
-    if minor >= FIRST_REFUSING_MINOR && minor < current_minor() {
+    if minor >= FIRST_REFUSING_MINOR && old_map_older {
         // A release that refuses a newer store is cut off from the file map the upgrade rewrote,
-        // and says so; it never wipes it. Its own group index is not what refuses it.
+        // and says so; it never wipes it. Its own group index is not what refuses it. A release
+        // whose blob format is this build's keeps reading the same map, so it is not refused.
         let refused = env.run(old, &["scan"], &[]);
         let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
         assert!(

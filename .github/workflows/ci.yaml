@@ -804,11 +804,11 @@ jobs:
       ref: ${{ github.sha }}
       version: ${{ needs.release-version.outputs.version }}
 
-  # ~keep The upgrade users hit is across a release that bumps a persisted format (index wipe, new
-  # ~keep blob namespace) or the protocol generation, which the release procedure moves with the minor, but the
-  # ~keep tree carries the released minor until the release commit. This job runs the real bump
-  # ~keep procedure in its own checkout, never committed, then the upgrade test against the last
-  # ~keep release, which must now be of an older minor.
+  # ~keep A release minor is not a format: the bump procedure must leave every persisted format
+  # ~keep constant and EXTRACT_EPOCH alone, which this job asserts before it upgrades from the last
+  # ~keep release. The tree carries the released minor until the release commit, so the bump runs in
+  # ~keep its own checkout, never committed; the releases upgraded from must then be of an older
+  # ~keep minor, so the release boundary itself is what the upgrade test crosses.
   upgrade-next-minor:
     name: upgrade test across the next minor
     if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref == 'refs/heads/main')
@@ -833,6 +833,15 @@ jobs:
           key: upgrade-next-minor
           cache-on-failure: true
           cache-directories: ~/.cache/ort.pyke.io
+      - name: Record the persisted formats
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            grep -E 'pub const (BLOB_FORMAT|INDEX_FORMAT|GIT_CACHE_FORMAT|GIT_HISTORY_FORMAT):' crates/basemind-engine/src/version.rs
+            grep -E 'pub const EXTRACT_EPOCH:' crates/basemind-engine/src/extract/mod.rs
+          } > "$RUNNER_TEMP/formats.before"
+          cat "$RUNNER_TEMP/formats.before"
       - name: Bump the tree to the next minor with the release procedure
         shell: bash
         run: |
@@ -843,6 +852,15 @@ jobs:
           next="${major}.$((${rest%%.*} + 1)).0"
           AI_RULEZ=ai-rulez scripts/release-bump.sh "$next"
           grep -n 'pub const RELEASE_MINOR' crates/basemind-engine/src/version.rs
+      - name: The bump changed no persisted format
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            grep -E 'pub const (BLOB_FORMAT|INDEX_FORMAT|GIT_CACHE_FORMAT|GIT_HISTORY_FORMAT):' crates/basemind-engine/src/version.rs
+            grep -E 'pub const EXTRACT_EPOCH:' crates/basemind-engine/src/extract/mod.rs
+          } > "$RUNNER_TEMP/formats.after"
+          diff -u "$RUNNER_TEMP/formats.before" "$RUNNER_TEMP/formats.after"
       - name: Fetch the releases to upgrade from
         shell: bash
         run: |

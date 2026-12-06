@@ -23,6 +23,7 @@ pub const BATCH_MAX_DOCS: usize = 256;
 pub const BATCH_MAX_ROWS: usize = 4_096;
 /// Keys per delete predicate: a host batch can name thousands of chunks, and one unbounded
 /// `IN (...)` grows the SQL text and the planner with it.
+#[cfg(feature = "code-search")]
 const SQL_KEYS_PER_STATEMENT: usize = 2_000;
 
 /// Auto-maintenance: prune a table's old versions every this many commits...
