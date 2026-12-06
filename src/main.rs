@@ -472,7 +472,9 @@ fn run() -> Result<()> {
 
     let no_color = cli.no_color;
     let start = match cli.root.clone() {
-        Some(p) => p.canonicalize().unwrap_or(p),
+        Some(p) => p.canonicalize().map_err(|error| {
+            basemind::cli::exit::CliExit::usage(format!("--root {}: no such directory ({error})", p.display()))
+        })?,
         None => std::env::current_dir().context("read the current directory (pass --root to name the repository)")?,
     };
     let root = basemind::config::discover_root_with_basemind(&start);
