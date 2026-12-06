@@ -134,3 +134,53 @@ fn a_file_over_the_stack_graph_cap_reports_node_cap_in_the_scan_summary() {
     let sidecar = crate::store::read_status_sidecar(&store.basemind_dir).expect("sidecar");
     assert_eq!(sidecar.resolution_degraded, Some(degraded));
 }
+
+/// A scoped pass updates the reasons of the paths it touched only: the untouched file's reason is
+/// carried from the recorded map, not re-read. The witness is the deleted resolution blob — a full
+/// sweep could not report a file whose facts it cannot open.
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn a_scoped_pass_reads_only_the_paths_it_touched() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("big.py"), over_cap_python()).expect("big.py");
+    std::fs::write(dir.path().join("small.py"), "def small():\n    return 1\n").expect("small.py");
+    let mut store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING).expect("store");
+    let report = crate::scanner::scan(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        crate::scanner::ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Inline,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan");
+    assert_eq!(
+        report.resolution_degraded.expect("node_cap recorded").files,
+        1,
+        "the over-cap file degraded"
+    );
+
+    // The untouched file's facts are gone; only the recorded map can still name it.
+    let big = RelPath::from("big.py");
+    let hash = store.index.files.get(&big).expect("big.py indexed").hash_hex.clone();
+    std::fs::remove_file(store.blob_path_rref_hex(&hash)).expect("drop the untouched facts");
+
+    std::fs::write(dir.path().join("small.py"), "def small():\n    return 2\n").expect("edit");
+    let changed = crate::scanner::scan_named_paths_with_observer(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        &[dir.path().join("small.py")],
+        crate::scanner::EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a changed named rescan");
+
+    let degraded = changed.resolution_degraded.expect("the carried reason");
+    assert_eq!(degraded.files, 1);
+    assert_eq!(degraded.examples[0].path, big);
+    assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
+}

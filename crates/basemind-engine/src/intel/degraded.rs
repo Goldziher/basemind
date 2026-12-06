@@ -12,6 +12,7 @@
 //! (in path order) show which files to look at.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -104,13 +105,34 @@ pub fn from_store(store: &Store) -> Option<DegradedResolution> {
     crate::store::read_status_sidecar(&store.basemind_dir)?.resolution_degraded
 }
 
+/// Where the per-path half of the summary lives: the reasons a scoped pass merges rather than
+/// re-deriving by reopening every resolution blob. Absent on an index written before this file
+/// existed, which sends the first scoped pass through a full [`sweep`].
+const FILES_FILE: &str = "resolution-degraded.msgpack";
+
+fn files_path(store: &Store) -> PathBuf {
+    store.basemind_dir.join(FILES_FILE)
+}
+
+fn read_files(store: &Store) -> Option<BTreeMap<RelPath, String>> {
+    let bytes = std::fs::read(files_path(store)).ok()?;
+    rmp_serde::from_slice(&bytes).ok()
+}
+
+fn write_files(store: &Store, files: &BTreeMap<RelPath, String>) {
+    let Ok(bytes) = rmp_serde::to_vec(files) else {
+        return;
+    };
+    let _ = crate::store_blob::write_bytes_atomic(files_path(store), &bytes);
+}
+
 /// Read every indexed file's resolution facts and summarise the files a precise engine gave up on.
 /// `None` when none degraded. Files of a language with no resolver carry no facts to blame.
 ///
-/// Runs once at the end of a scan, never on a read path: the status sidecar then answers every
+/// Runs once at the end of a full scan, never on a read path: the status sidecar then answers every
 /// reader. A blob that cannot be read is skipped, like the resolver's own best-effort contract.
 pub fn sweep(store: &Store) -> Option<DegradedResolution> {
-    let mut degraded: Vec<(RelPath, String)> = Vec::new();
+    let mut degraded: BTreeMap<RelPath, String> = BTreeMap::new();
     let mut supported: ahash::AHashMap<&str, bool> = ahash::AHashMap::new();
     for (path, entry) in &store.index.files {
         let language = entry.language.as_str();
@@ -126,9 +148,42 @@ pub fn sweep(store: &Store) -> Option<DegradedResolution> {
         let Some(reason) = facts.degraded_reason else {
             continue;
         };
-        degraded.push((path.clone(), reason.as_str().to_string()));
+        degraded.insert(path.clone(), reason.as_str().to_string());
     }
-    DegradedResolution::from_files(degraded)
+    write_files(store, &degraded);
+    DegradedResolution::from_files(degraded.into_iter().collect())
+}
+
+/// [`sweep`] for a scoped pass: reload the reasons of the files the pass did not touch and read only
+/// `paths` (the changed, removed and probed ones), so the cost follows the pass rather than the
+/// corpus. Falls back to a full [`sweep`] when no map was recorded yet.
+pub fn sweep_paths(store: &Store, paths: &[String]) -> Option<DegradedResolution> {
+    let Some(mut files) = read_files(store) else {
+        return sweep(store);
+    };
+    let mut supported: ahash::AHashMap<String, bool> = ahash::AHashMap::new();
+    for path in paths {
+        let rel = RelPath::from(path.as_str());
+        files.remove(&rel);
+        let Some(entry) = store.index.files.get(&rel) else {
+            continue;
+        };
+        let language = entry.language.as_str();
+        let supported = *supported
+            .entry(language.to_string())
+            .or_insert_with(|| crate::intel::resolve::supports(language));
+        if !supported {
+            continue;
+        }
+        let Ok(Some(facts)) = store.read_resolved_by_hex(&entry.hash_hex) else {
+            continue;
+        };
+        if let Some(reason) = facts.degraded_reason {
+            files.insert(rel, reason.as_str().to_string());
+        }
+    }
+    write_files(store, &files);
+    DegradedResolution::from_files(files.into_iter().collect())
 }
 
 /// Python source just over the stack-graph size cap, so the precise engine gives up with

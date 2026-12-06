@@ -378,3 +378,51 @@ fn a_base_rewritten_by_a_release_without_the_log_is_read_without_the_stale_log()
     );
     assert!(after.files.get(bstr::BStr::new("beta.rs")).is_none());
 }
+
+/// An unchanged named file is not rewritten: no file-map bytes and no new blob, so the resolve,
+/// degraded and vector lanes have nothing to do.
+#[test]
+fn rescanning_an_unchanged_named_file_writes_nothing() {
+    init_isolated_cache();
+    let repo = one_file_repo();
+    let root = repo.path();
+    git_ok(root, &["add", "."]);
+    git_ok(root, &["commit", "-q", "-m", "init"]);
+    let mut store = Store::open(root, VIEW_WORKING).expect("store");
+    full_scan(root, &mut store);
+
+    let report = crate::scanner::scan_named_paths_with_observer(
+        root,
+        &mut store,
+        &ConfigV1::with_defaults(),
+        &[root.join("alpha.rs")],
+        EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("an unchanged named rescan");
+
+    assert_eq!(report.stats.updated, 0, "{:?}", report.stats);
+    assert_eq!(report.stats.removed, 0, "{:?}", report.stats);
+    assert_eq!(
+        report.file_map_bytes_written, 0,
+        "an unchanged file must not rewrite the file map"
+    );
+
+    // The pass left no half-open state behind: the next real edit is picked up.
+    std::fs::write(root.join("alpha.rs"), b"pub fn alpha() -> u32 { 2 }\n").expect("edit");
+    let changed = crate::scanner::scan_named_paths_with_observer(
+        root,
+        &mut store,
+        &ConfigV1::with_defaults(),
+        &[root.join("alpha.rs")],
+        EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a changed named rescan");
+    assert_eq!(changed.stats.updated, 1, "{:?}", changed.stats);
+    assert!(changed.file_map_bytes_written > 0, "the edit is published");
+}

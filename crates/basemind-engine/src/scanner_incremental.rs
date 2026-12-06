@@ -149,6 +149,39 @@ pub fn scan_named_paths_with_observer_with_sink(
     )
 }
 
+/// Whether a named pass left the index exactly as it found it.
+fn changed_nothing(stats: &crate::scanner::ScanStats, removed: &[String], doc_removed: &[String]) -> bool {
+    if stats.updated > 0 || !removed.is_empty() {
+        return false;
+    }
+    #[cfg(feature = "documents")]
+    {
+        stats.docs_indexed == 0 && doc_removed.is_empty()
+    }
+    #[cfg(not(feature = "documents"))]
+    {
+        let _ = doc_removed;
+        true
+    }
+}
+
+/// End a pass that touched nothing before the resolve, degraded, vector, BM25 and lance lanes: those
+/// lanes are what made an unchanged named file cost seconds and scale with the corpus rather than
+/// with the path. No file map is written and no generation is sealed, so there is nothing to
+/// publish.
+fn finish_unchanged_pass(
+    store: &mut Store,
+    config: &Config,
+    bm25_pass: crate::scanner_flush::Bm25PassOpt,
+) -> Result<ScanReport, ScanError> {
+    crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, false);
+    crate::scanner_integrity::finish_index_writes(store);
+    Ok(ScanReport {
+        file_map_bytes_written: 0,
+        ..ScanReport::default()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scan_paths_inner(
     root: &Path,
@@ -189,6 +222,8 @@ fn scan_paths_inner(
     let mut other: Vec<String> = Vec::new();
     #[cfg(feature = "documents")]
     let mut doc_removed: Vec<String> = Vec::new();
+    #[cfg(not(feature = "documents"))]
+    let doc_removed: Vec<String> = Vec::new();
     for abs in paths {
         let rel = match abs.strip_prefix(root) {
             Ok(p) => {
@@ -317,6 +352,10 @@ fn scan_paths_inner(
         doc_removed.dedup();
     }
 
+    if changed_nothing(&report.stats, &removed, &doc_removed) {
+        return finish_unchanged_pass(store, config, bm25_pass);
+    }
+
     retired.extend(
         removed
             .iter()
@@ -372,8 +411,10 @@ fn scan_paths_inner(
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;
+    // The changed, removed and probed paths: what the resolve lane rebuilds and the only files
+    // whose degraded reason a scoped pass can have changed.
+    let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
     run_optional_lane(LANE_RESOLVE, || {
-        let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
             // The resolve pass builds its admission gate on this pool worker. ~keep
             let _scope = crate::engine::pools::enter(&resolve_pools);
@@ -405,7 +446,7 @@ fn scan_paths_inner(
     // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
     // keeps the summary the last completed one recorded rather than clearing it.
     if resolved {
-        let resolution_degraded = crate::intel::degraded::sweep(store);
+        let resolution_degraded = crate::intel::degraded::sweep_paths(store, &covered);
         report.resolution_degraded = resolution_degraded.clone();
         store.write_status_resolution(resolution_degraded.as_ref());
     }
