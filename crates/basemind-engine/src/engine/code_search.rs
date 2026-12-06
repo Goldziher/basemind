@@ -465,24 +465,19 @@ fn semantic_hits(
     let lance = ws
         .lance_store()
         .map_err(|unavailable| unavailable.refusal("code_search", meanwhile))?;
-    // A change scope narrows the candidates to its contents, which are the view's own; a view
-    // larger than the pre-filter leaves its list unnamed and the caller's hydration drops a hit no
-    // live file holds.
-    let view_contents;
-    let live: Option<&[String]> = match scope {
-        Some(scope) => Some(scope.hashes.as_slice()),
-        None => {
-            view_contents = ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER);
-            view_contents.as_deref()
-        }
-    };
-    let Some(live) = live else {
+    // A change scope narrows the candidates to its contents; a view larger than the pre-filter
+    // leaves its list unnamed and the caller's hydration drops a hit no live file holds.
+    let view_contents = scope
+        .is_none()
+        .then(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER))
+        .flatten();
+    let Some(live) = vector_live(scope, view_contents) else {
         let hits_raw = lance
             .search_code_chunks(embedding, limit, None)
             .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))?;
         return Ok(semantic_seeds(hits_raw));
     };
-    let hits_raw = knn_within(live, limit, |chunk, fetch| {
+    let hits_raw = knn_within(live.as_ref(), limit, |chunk, fetch| {
         lance
             .search_code_chunks(embedding.clone(), fetch, Some(chunk))
             .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))
@@ -504,9 +499,25 @@ fn query_embedding(ws: &Workspace, query: &str, near: Option<&NearScope>) -> Res
     Ok(crate::search::near::combined(query, &target))
 }
 
+/// The contents a vector query names to the store: a change scope's own, else the view's live
+/// contents when the view fits [`crate::lance::CODE_LIVE_PREFILTER`]. `None` leaves the query
+/// unnamed, and the caller's hydration then drops a hit no live file holds.
+fn vector_live<'a>(
+    scope: Option<&'a ScopeContents>,
+    view_contents: Option<Vec<String>>,
+) -> Option<std::borrow::Cow<'a, [String]>> {
+    match scope {
+        Some(scope) => Some(std::borrow::Cow::Borrowed(scope.hashes.as_slice())),
+        None => view_contents.map(std::borrow::Cow::Owned),
+    }
+}
+
 /// KNN over `contents` in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks, merged best-first and
 /// cut to `limit`: the union of each chunk's top `limit` holds the true top `limit` of the whole
 /// set, so a scope larger than one vector query can name still ranks within itself.
+///
+/// Each merge sorts, deduplicates by chunk id and truncates to `limit`, so the window stays at most
+/// two pages however many chunks the scope spans instead of retaining every chunk's page.
 fn knn_within(
     contents: &[String],
     limit: usize,
@@ -518,11 +529,12 @@ fn knn_within(
     let mut hits: Vec<CodeChunkHit> = Vec::new();
     for chunk in contents.chunks(crate::lance::CODE_LIVE_PREFILTER) {
         hits.extend(search(chunk, limit)?);
+        hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        // A store that returns a row twice must not take two page slots; chunk contents are
+        // disjoint, so an id repeats only across a repeated response.
+        hits.dedup_by(|a, b| a.chunk_id == b.chunk_id);
+        hits.truncate(limit);
     }
-    hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
-    let mut seen: AHashSet<String> = AHashSet::with_capacity(hits.len());
-    hits.retain(|hit| seen.insert(hit.chunk_id.clone()));
-    hits.truncate(limit);
     Ok(hits)
 }
 

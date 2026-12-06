@@ -1,6 +1,6 @@
-//! `code_search`'s `near` target and `snippet_lines`: a real index ranks the target's file first
-//! and says why, a scope over one vector pre-filter chunk still finds its best chunk, and snippets
-//! are charged to the token budget.
+//! `code_search`'s `near` target and `snippet_lines`: a real index boosts the target's file to the
+//! top of a small field and says why, a scope over one vector pre-filter chunk still finds its best
+//! chunk, and snippets are charged to the token budget.
 
 use std::cell::Cell;
 
@@ -157,6 +157,35 @@ fn a_scope_over_the_vector_prefilter_limit_still_returns_its_best_chunk() {
     assert_eq!(calls.get(), 2, "{} contents over the pre-filter", contents.len());
     assert_eq!(hits[0].chunk_id, best);
     assert_eq!(hits.len(), 3, "each chunk's top `limit` merges to one page");
+}
+
+/// A file edited since the scan has no window a snippet can honestly cite: the indexed line span
+/// no longer describes the live bytes, so the hit keeps its pointer and gets no `snippet`.
+#[test]
+fn an_edited_file_gets_no_snippet() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("edited.rs");
+    std::fs::write(&path, "// needle\npub fn needle() {\n    // padding\n}\n").unwrap();
+    let ws = workspace(dir.path());
+    std::fs::write(
+        &path,
+        "// needle\npub fn needle() {\n    // padding\n    let added_later = 1;\n}\n",
+    )
+    .unwrap();
+
+    let mut snippets = params("needle");
+    snippets.snippet_lines = Some(20);
+    let page = ws.code_search(snippets, &|| false).expect("ranked");
+    assert!(
+        page.ranking.hits.iter().any(|hit| hit.path == "edited.rs"),
+        "the index still finds the hit: {:?}",
+        page.ranking.hits
+    );
+    assert!(
+        page.ranking.hits.iter().all(|hit| hit.snippet.is_none()),
+        "an edited file's span is not laid over the live bytes: {:?}",
+        page.ranking.hits
+    );
 }
 
 #[test]

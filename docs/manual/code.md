@@ -83,14 +83,16 @@ symbol or span you need. Paths are repository-relative with forward slashes.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
   lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
   `code-search` feature; without it the call is an error naming the feature.
-- `basemind code search --near-path <path> --near-symbol <name>` (or `--near-line <n>`) ranks the
-  target's own file first and the files importing it directly next. In the vector lane the query
+- `basemind code search --near-path <path> --near-symbol <name>` (or `--near-line <n>`) boosts
+  the target's own file by five rank positions and the files importing it directly by two; they
+  move up that many places, they are not forced to the top. In the vector lane the query
   embedding is pulled half way toward the target's signature and doc (or the covering symbol's),
-  and after every other stage the same-file hits move up five rank positions and direct-importer
-  hits two, each carrying `evidence: {near: {reason, boost}}` (`same_file` / `direct_importer`).
-  Nothing is dropped. `--snippet-lines <n>` (default 0) adds up to `n` source lines from each hit's
+  and the boost runs after every other stage, each boosted hit carrying
+  `evidence: {near: {reason, boost}}` (`same_file` / `direct_importer`). Nothing is dropped.
+  `--snippet-lines <n>` (default 0, clamped to 40) adds up to `n` source lines from each hit's
   first line as `snippet`, read from the working tree and counted against `--max-tokens`, so a
-  small budget keeps fewer hits. Both are engine and CLI parameters; the MCP `code_search` tool
+  small budget keeps fewer hits; a file edited since the scan gets no snippet, since the indexed
+  line span no longer describes it. Both are engine and CLI parameters; the MCP `code_search` tool
   does not advertise them because its schema sits at the `tools/list` byte ceiling (a call passing
   them is refused as an unknown argument).
 - `[code_search.signal_rerank] enabled = true` (off by default) reorders the fused hits by pure

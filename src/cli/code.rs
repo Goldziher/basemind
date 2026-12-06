@@ -158,7 +158,8 @@ pub enum CodeCmd {
         /// Symbol in `--near-path` to rank near.
         #[arg(long)]
         near_symbol: Option<String>,
-        /// Source lines of context per hit (default 0: pointers only), charged to `--max-tokens`.
+        /// Source lines of context per hit (default 0: pointers only; at most 40), charged to
+        /// `--max-tokens`; a file edited since the scan gets none.
         #[arg(long)]
         snippet_lines: Option<u32>,
     },

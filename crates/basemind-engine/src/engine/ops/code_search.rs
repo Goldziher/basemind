@@ -248,14 +248,23 @@ mod enabled {
     }
 
     /// The lines of the indexed file at `path`, read from the working tree and bounded by the scan's
-    /// size limit; `None` when it cannot be read.
+    /// size limit. `None` when it cannot be read, or when it no longer holds the indexed content:
+    /// a hit's `line_start` belongs to the scanned bytes, so a file edited since the scan has no
+    /// window a snippet could honestly cite.
     fn read_lines(ws: &Workspace, path: &str) -> Option<Vec<String>> {
         let rel = RelPath::from(path);
         let store = ws.store_read();
+        let entry = store.lookup(&rel)?;
         let file = crate::engine::files::indexed_file(ws, &store, "code_search", &rel).ok()?;
-        let bytes = crate::engine::freshness::read_bounded(&file, ws.config.scan.max_file_bytes)
-            .ok()
-            .flatten()?;
-        Some(String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect())
+        let live = crate::engine::freshness::load(&file, entry.into(), ws.config.scan.max_file_bytes).ok()?;
+        if !live.fresh {
+            return None;
+        }
+        Some(
+            String::from_utf8_lossy(&live.bytes)
+                .lines()
+                .map(str::to_string)
+                .collect(),
+        )
     }
 }
