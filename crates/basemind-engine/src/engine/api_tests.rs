@@ -538,3 +538,48 @@ fn index_rescan_with_empty_paths_is_rejected_not_a_full_scan() {
     assert!(error.to_string().contains("`paths` is empty"), "{error}");
     assert!(matches!(error, EngineError::InvalidArgument(_)), "{error:?}");
 }
+
+/// A Go call through another package's import is not a caller of this package's definition: the
+/// pinned callers answer grades it `elsewhere` rather than `name_only`.
+#[test]
+fn a_go_call_through_another_packages_import_is_graded_elsewhere() {
+    use crate::engine::types::refs::{CodeRefsParams, CodeRefsResult, Resolution};
+    use crate::path::RelPath;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+    let status = crate::testing::git_command()
+        .args(["init", "--quiet"])
+        .current_dir(&root)
+        .status()
+        .expect("git init");
+    assert!(status.success(), "git init");
+    std::fs::create_dir_all(root.join("a")).expect("a");
+    std::fs::create_dir_all(root.join("b")).expect("b");
+    std::fs::write(root.join("a/a.go"), b"package a\n\nfunc New() {}\n").expect("a.go");
+    std::fs::write(root.join("b/b.go"), b"package b\n\nfunc New() {}\n").expect("b.go");
+    std::fs::write(
+        root.join("main.go"),
+        b"package main\n\nimport \"x/b\"\n\nfunc main() { b.New() }\n",
+    )
+    .expect("main.go");
+    let ws = workspace(&root);
+    ws.rescan_own(crate::engine::types::index::IndexRescanParams { paths: None })
+        .expect("rescan");
+
+    let params = CodeRefsParams {
+        name: Some("New".to_string()),
+        relation: Some("callers".to_string()),
+        path: Some(RelPath::from("a/a.go")),
+        ..serde_json::from_value(json!({})).expect("defaults")
+    };
+    let CodeRefsResult::Callers(answer) = ws.code_refs(params).expect("callers") else {
+        panic!("callers answer");
+    };
+    let row = answer
+        .hits
+        .iter()
+        .find(|hit| hit.path == RelPath::from("main.go"))
+        .expect("the qualified call is listed, graded");
+    assert_eq!(row.resolution, Resolution::Elsewhere, "{row:?}");
+}
