@@ -102,6 +102,12 @@ pub struct GraphCoverage {
     /// Indexed languages with no import resolver: their files take no part in the count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_resolver: Vec<String>,
+    /// Indexed languages whose files carry no import row.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_imports: Vec<String>,
+    /// Files the graph read no import of.
+    #[serde(default, skip_serializing_if = "super::is_zero")]
+    pub skipped_files: usize,
     /// `false` while the import resolution of the last scan is incomplete: counts may be low.
     pub complete: bool,
 }

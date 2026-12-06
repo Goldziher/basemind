@@ -388,6 +388,7 @@ fn scan_paths_inner(
                     },
                     precise,
                     config.resources.max_footprint_mb,
+                    &config.code_intel.ruby_load_paths,
                     events,
                 )
             })

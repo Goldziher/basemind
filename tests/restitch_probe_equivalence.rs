@@ -543,3 +543,26 @@ mod go {
         });
     }
 }
+
+mod namespaces {
+    use super::*;
+
+    /// A namespace index records the declaring file's directory as the importer's probe, so a file
+    /// added to the namespace reaches the importer. Recording the file itself would match no probe
+    /// and leave the importer's edges to the namespace's older file set.
+    #[test]
+    fn a_file_added_to_a_declared_namespace_restiches_the_importer() {
+        assert_incremental_equals_full(&Case {
+            before: &[
+                ("src/Shape.cs", "namespace Acme.Shapes { public class Shape {} }\n"),
+                ("src/App.cs", "using Acme.Shapes;\npublic class App {}\n"),
+            ],
+            edits: &[Edit::Write(
+                "src/Extra.cs",
+                "namespace Acme.Shapes { public class Extra {} }\n",
+            )],
+            grammar_probe: "src/App.cs",
+            expect: &[],
+        });
+    }
+}

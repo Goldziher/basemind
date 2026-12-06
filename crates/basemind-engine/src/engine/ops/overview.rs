@@ -131,13 +131,19 @@ impl Workspace {
             let graph = crate::engine::import_graph::import_graph(self)?;
             let (files, total) = most_imported(&graph, limit);
             cut("most_imported", total);
+            let known = graph.coverage();
             let coverage = GraphCoverage {
-                no_resolver: graph
-                    .coverage()
+                no_resolver: known
                     .without_resolver()
                     .filter(|language| !crate::lang::is_non_code(language))
                     .map(str::to_owned)
                     .collect(),
+                no_imports: known
+                    .no_imports()
+                    .filter(|language| !crate::lang::is_non_code(language))
+                    .map(str::to_owned)
+                    .collect(),
+                skipped_files: known.skipped_files(),
                 complete: graph.probes_complete(),
             };
             (Some(files), Some(coverage))

@@ -72,6 +72,11 @@ pub struct Store {
     /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
     /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
     pub index_source: Option<IndexSource>,
+    /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
+    /// kept for one scan generation so an incremental pass does not re-read every outline of a
+    /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).
+    #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+    pub(crate) namespace_cache: crate::intel::module_namespaces::NamespaceCache,
     /// LanceDB-backed vector store. Lazy-opened on first document insert so a
     /// vanilla code-only scan doesn't pay the LanceDB startup cost.
     #[cfg(feature = "intelligence")]
@@ -165,6 +170,11 @@ pub struct Store {
     /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
     /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
     pub(crate) index_source: Option<IndexSource>,
+    /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
+    /// kept for one scan generation so an incremental pass does not re-read every outline of a
+    /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).
+    #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+    pub(crate) namespace_cache: crate::intel::module_namespaces::NamespaceCache,
     /// LanceDB-backed vector store. Lazy-opened on first document insert so a
     /// vanilla code-only scan doesn't pay the LanceDB startup cost.
     #[cfg(feature = "intelligence")]

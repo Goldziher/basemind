@@ -136,7 +136,7 @@ mod scanned {
         let cycle = &report.cycles[0];
         assert_eq!(cycle.files, [RelPath::from("src/a.rs"), RelPath::from("src/b.rs")]);
         assert_eq!(cycle.chain, "src/a.rs:1 -> src/b.rs:1 -> src/a.rs");
-        assert_eq!(cycle.note, Some(RUST_CYCLE_NOTE));
+        assert_eq!(cycle.note, Some(RUST_CYCLE_NOTE.to_string()));
         assert!(
             report
                 .coverage
