@@ -268,7 +268,7 @@ src/
 │                             comms_daemon.rs is `basemind comms` — daemon lifecycle only
 │                             (daemon/start/stop/status/doctor)
 │                             choices.rs holds the clap value enums, exit.rs the exit-code
-│                             contract (0/1/2/3/4/130), interrupt.rs the Ctrl-C scan cancel,
+│                             contract (0/1/2/3/4/5/130), interrupt.rs the Ctrl-C scan cancel,
 │                             context.rs the one-shot server (daemon-forwarding when one is up)
 ├── doctor_cli.rs, lang_cli.rs, comms_cli.rs — `doctor`, `lang`, and `comms`/`daemon`/`statusline`
 │                             entry points in the binary crate

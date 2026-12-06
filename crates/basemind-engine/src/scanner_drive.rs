@@ -571,7 +571,9 @@ where
                     ceiling_hit.set(true);
                     drive.cancel.cancel();
                 }
-                if drive.cancel.is_cancelled() || index_db.as_ref().is_some_and(crate::index::IndexDb::has_fatal_fault)
+                if drive.cancel.is_cancelled()
+                    || index_db.as_ref().is_some_and(crate::index::IndexDb::has_fatal_fault)
+                    || drive.filters.cap.as_ref().is_some_and(|cap| cap.is_hit())
                 {
                     return None;
                 }

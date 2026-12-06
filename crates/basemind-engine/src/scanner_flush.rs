@@ -42,6 +42,14 @@ pub(crate) fn flush_vector_lanes(
     requeue: usize,
 ) -> Result<(), crate::store::StoreError> {
     owe_rows_that_may_be_lost(store, filters)?;
+    // The vector stores are the first thing a workspace byte cap leaves out (ADR-0061): the paths
+    // stay owed, so a pass with room again writes their rows.
+    if let Some(cap) = &filters.cap
+        && !cap.may_write_vectors(&store.basemind_dir)
+    {
+        tracing::warn!("workspace byte cap reached; this pass leaves its vector rows owed");
+        return store.pending_vectors.persist(&store.view_dir);
+    }
     let mut budget = requeue;
     if owes_beyond(store, &doc_batches, &code_batches) && vector_store_opens(store, config, filters) {
         requeue_pending_docs(store, config, filters, scope, &mut doc_batches, &mut budget);

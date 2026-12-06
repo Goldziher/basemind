@@ -42,7 +42,7 @@ const INDEX_COMMIT_BATCH: usize = 256;
 /// signal once per 256 files per worker let an entry-dense scan race past fjall asking it to
 /// stall; a byte-bounded batch samples it an order of magnitude more often, and bounds the
 /// journal write burst to the same budget.
-const INDEX_COMMIT_BATCH_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const INDEX_COMMIT_BATCH_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Ceiling on staged-but-uncommitted index bytes summed across *every* live worker.
 ///
@@ -153,6 +153,9 @@ pub struct WorkerIndexBatch<'a> {
     /// The file being staged lost rows (a failed upsert, or a failed commit of a batch holding some
     /// of them) before its result was pushed, so [`Self::push_result`] must disown it.
     lost_in_flight: bool,
+    /// The pass's workspace byte cap, when one is set: every file boundary charges the index rows it
+    /// staged (ADR-0061). `None` off, the default, so nothing is charged.
+    cap: Option<std::sync::Arc<crate::scanner_cap::ScanCap>>,
 }
 
 /// Withdraw `result`'s claim that its file is indexed: its rows did not reach the index, so the file
@@ -170,8 +173,8 @@ fn disown(result: &mut FileResult) {
 }
 
 impl<'a> WorkerIndexBatch<'a> {
-    pub(crate) fn new(store: &'a Store) -> Self {
-        Self::with_budget(store.index_db.as_ref(), INDEX_COMMIT_BATCH_BYTES, &SCAN_STAGED_BYTES)
+    pub(crate) fn new(store: &'a Store, cap: Option<std::sync::Arc<crate::scanner_cap::ScanCap>>) -> Self {
+        Self::with_budget(store.index_db.as_ref(), INDEX_COMMIT_BATCH_BYTES, &SCAN_STAGED_BYTES).with_cap(cap)
     }
 
     fn with_budget(index: Option<&'a IndexDb>, byte_budget: u64, ledger: &'static StagedByteLedger) -> Self {
@@ -185,7 +188,14 @@ impl<'a> WorkerIndexBatch<'a> {
             results: Vec::new(),
             settled: 0,
             lost_in_flight: false,
+            cap: None,
         }
+    }
+
+    /// Report this worker's staged index rows to the pass's workspace byte cap (ADR-0061).
+    fn with_cap(mut self, cap: Option<std::sync::Arc<crate::scanner_cap::ScanCap>>) -> Self {
+        self.cap = cap;
+        self
     }
 
     /// Stage one file's symbols / calls (under `content`) / imports into the current batch,
@@ -305,8 +315,12 @@ impl<'a> WorkerIndexBatch<'a> {
     /// Called only at whole-file staging boundaries, so a commit never splits one upsert.
     fn commit_if_full(&mut self) {
         let staged_bytes = self.writer.as_ref().map_or(0, IndexWriter::staged_bytes);
-        self.ledger.charge(staged_bytes.saturating_sub(self.reported_bytes));
+        let delta = staged_bytes.saturating_sub(self.reported_bytes);
+        self.ledger.charge(delta);
         self.reported_bytes = staged_bytes;
+        if let Some(cap) = &self.cap {
+            cap.charge_index(delta);
+        }
         let ceiling_hit = self.ledger.over_ceiling() && staged_bytes >= CEILING_MIN_COMMIT_BYTES;
         if self.staged >= INDEX_COMMIT_BATCH || staged_bytes >= self.byte_budget || ceiling_hit {
             self.commit();

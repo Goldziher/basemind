@@ -132,6 +132,8 @@ pub mod scanner;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_candidates;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_cap;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_checkout;
 #[cfg(feature = "code-search")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
