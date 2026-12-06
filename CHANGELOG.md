@@ -175,6 +175,7 @@ Observability and hardening:
 
 ### Fixed
 
+- `basemind serve` answers a stdin line that is not valid UTF-8 or not JSON with `-32700 Parse error` (`id: null`) and a line over 16 MiB with `-32600` (the id read from its first 8 KiB, else `null`), and keeps serving; an invalid byte no longer ends the MCP session, and an over-long line is discarded as it is read rather than buffered. Blank lines are skipped (#789)
 - A `tools/call` (or `prompts/get`, `resources/read`, `completion/complete`, a list request) with malformed params is answered `-32602 Invalid params` naming the bad field, not `-32601 Method not found`; a method MCP does not define still gets `-32601` (#792)
 - `code_search` refuses an empty or blank `query` with `invalid_argument` on every lane (CLI exit 2), as `code_grep`, `docs_search` and `memory_search` do, instead of returning an empty success (#791)
 - `memory_save` and `memory put` refuse an empty, blank or NUL-bearing key with `invalid_argument` instead of storing a note under `""` (#790)
