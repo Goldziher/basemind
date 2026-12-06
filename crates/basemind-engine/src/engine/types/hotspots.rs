@@ -29,6 +29,15 @@ pub struct HotspotsParams {
     /// files the window touched. The two modes answer different row shapes.
     #[serde(default)]
     pub granularity: Option<String>,
+    /// What ranks the rows: `commits` (the default) or `lines`, the lines the window's commits
+    /// added and removed. File rows only.
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// A mailmap file, repo-relative, folding the emails one person committed under onto the email
+    /// that person is known by in `ownership` and `authors`. File rows only. Absent, every commit
+    /// email stands alone.
+    #[serde(default)]
+    pub mailmap: Option<RelPath>,
 }
 
 /// The smallest value in each signal's top slice; absent when no file has the signal.
@@ -68,6 +77,10 @@ pub struct HotspotRow {
     pub signals: Vec<&'static str>,
     /// Commits in the window that touched the file.
     pub commits: u32,
+    /// Lines the window's commits added to the file plus lines they removed, counted against a
+    /// commit's first parent; a binary file, a file over the diff size ceiling and a repository's
+    /// first commit count zero. A file moved inside the window counts its earlier commits here.
+    pub lines_changed: u32,
     /// Distinct author emails (the name when a commit has none) among those commits.
     pub authors: u32,
     pub lines: u32,
@@ -181,5 +194,9 @@ pub struct HotspotsResponse {
     /// Signals that were not measured everywhere, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// True when the git-history index could not answer for HEAD and the window was walked live:
+    /// slower, and counting nothing beyond the live walk's cap. The counts are still real.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     pub elapsed_us: u64,
 }

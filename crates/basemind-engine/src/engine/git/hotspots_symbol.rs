@@ -116,7 +116,7 @@ pub(super) fn run_symbol_hotspots(
     let repo = require_git_repo(ws)?;
     // Renames are not followed: a file moved in the window keeps its earlier commits under the
     // path it had then, so its symbol churn covers the commits at its current path only.
-    let window = window_ending(ws, span, true, false, end)?;
+    let window = window_ending(ws, span, true, false, false, end)?;
     let mut history: AHashMap<RelPath, Vec<(String, String)>> = AHashMap::new();
     for (((_, files), sha), author) in window
         .commit_files
@@ -199,6 +199,7 @@ pub(super) fn run_symbol_hotspots(
         truncated: truncated_reason.is_some(),
         truncated_reason,
         notes,
+        partial: window.partial,
         elapsed_us: elapsed_us(started),
     })
 }
