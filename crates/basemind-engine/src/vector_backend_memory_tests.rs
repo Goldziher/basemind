@@ -318,3 +318,19 @@ fn a_memory_delete_honours_the_filter_that_names_its_namespace() {
         "the matching filter deletes it"
     );
 }
+
+/// The write histories a host reads are bounded: a long-lived backend must not retain every key it
+/// ever wrote.
+#[test]
+fn the_write_history_is_bounded() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    for index in 0..=super::HISTORY_CAP {
+        let name = format!("k{index}");
+        backend
+            .upsert(&ns, Collection::Code, RowBatch(vec![row(&name, [1.0, 0.0], "x")]))
+            .unwrap();
+    }
+    assert_eq!(backend.upserted().len(), super::HISTORY_CAP);
+    assert_eq!(backend.upserted().last().map(|(_, key)| key.0.as_str()), Some("k4096"));
+}

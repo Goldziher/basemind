@@ -425,13 +425,18 @@ pub fn rank_backend(
             Ok((exact, mut capped)) => {
                 let mut hits = exact;
                 let mut fuzzy_ran = false;
-                if hits.len() < LEXICAL_FUZZY_BELOW
-                    && let Ok((wider, wider_capped)) = run(true)
-                    && wider.len() > hits.len()
-                {
-                    hits = wider;
-                    capped = wider_capped;
-                    fuzzy_ran = true;
+                if hits.len() < LEXICAL_FUZZY_BELOW {
+                    match run(true) {
+                        Ok((wider, wider_capped)) if wider.len() > hits.len() => {
+                            hits = wider;
+                            capped = wider_capped;
+                            fuzzy_ran = true;
+                        }
+                        Ok(_) => {}
+                        Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+                        // The exact lane already answered; a fuzzy rerun that failed is not fatal.
+                        Err(LaneError::Failed(_)) => {}
+                    }
                 }
                 if capped {
                     ranking.truncated_reason = Some("liveness_depth".to_string());

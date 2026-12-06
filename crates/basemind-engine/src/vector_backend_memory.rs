@@ -13,6 +13,20 @@ use crate::vector_backend::{
 
 type Rows = BTreeMap<RowKey, VectorRow>;
 
+/// The most `(collection, key)` entries `deleted`/`upserted` retain: the histories are for a host
+/// that echoes its writes and for the parity tests, not an unbounded audit log.
+const HISTORY_CAP: usize = 4_096;
+
+/// Append to a history, dropping the oldest entries past [`HISTORY_CAP`].
+fn record(history: &Mutex<Vec<(Collection, RowKey)>>, entries: impl IntoIterator<Item = (Collection, RowKey)>) {
+    let mut held = history.lock().unwrap_or_else(PoisonError::into_inner);
+    held.extend(entries);
+    if held.len() > HISTORY_CAP {
+        let excess = held.len() - HISTORY_CAP;
+        held.drain(..excess);
+    }
+}
+
 /// Rows held in memory, one table per namespace and collection.
 #[derive(Debug, Default)]
 pub struct MemoryBackend {
@@ -124,8 +138,7 @@ impl VectorBackend for MemoryBackend {
                 table.insert(row.key.clone(), row);
             }
         });
-        let mut written = self.upserted.lock().unwrap_or_else(PoisonError::into_inner);
-        written.extend(keys.into_iter().map(|key| (collection, key)));
+        record(&self.upserted, keys.into_iter().map(|key| (collection, key)));
         Ok(())
     }
 
@@ -164,8 +177,7 @@ impl VectorBackend for MemoryBackend {
                 }
             }
         });
-        let mut deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
-        deleted.extend(keys.iter().map(|key| (collection, key.clone())));
+        record(&self.deleted, keys.iter().map(|key| (collection, key.clone())));
         Ok(())
     }
 

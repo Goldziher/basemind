@@ -564,12 +564,15 @@ impl BackendDocuments {
     /// The namespace the host's document rows live in, resolved by the one rule the code lane and
     /// every query share.
     fn namespace(&self, store: &Store, config: &Config) -> Option<VectorNamespace> {
-        let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (embedder, partition) = {
+            let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (Arc::clone(&wiring.embedder), wiring.partition.clone())
+        };
         crate::scan_retrieval::backend_vectors::host_namespace(
             store,
             config,
-            wiring.embedder.as_ref(),
-            wiring.partition.as_deref(),
+            embedder.as_ref(),
+            partition.as_deref(),
         )
         .ok()
     }

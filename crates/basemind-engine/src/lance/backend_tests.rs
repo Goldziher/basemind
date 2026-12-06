@@ -413,3 +413,114 @@ fn a_wrong_dimension_upsert_leaves_the_rows_already_written() {
         .unwrap();
     assert_eq!(keys(&hits), ["content:0"], "the written row survived");
 }
+
+/// A memory delete locates its namespace from the row's whole identity: a delete with no filter (a
+/// sweep) must still find the row, and must not touch a same-key note of another scope.
+#[test]
+fn a_memory_delete_without_a_filter_finds_the_namespace_in_the_key() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    let identity = |scope: &str| crate::vector_backend::memory_row_key(scope, "group", "", "note-a");
+    let row = |scope: &str, vector: [f32; 4]| VectorRow {
+        parent: Some(scope.to_string()),
+        updated_at: Some(7),
+        visibility: Some("group".to_string()),
+        owner: Some(String::new()),
+        ..VectorRow::new(identity(scope).0, vector.to_vec())
+    };
+    backend
+        .upsert(
+            &ns,
+            Collection::Memory,
+            RowBatch(vec![row("scope", [1.0, 0.0, 0.0, 0.0]), row("another-scope", [0.0, 1.0, 0.0, 0.0])]),
+        )
+        .unwrap();
+
+    backend
+        .delete(&ns, Collection::Memory, &[identity("scope")], &Filter::default())
+        .expect("delete without a filter");
+
+    let filter = Filter {
+        scope: Some("scope".to_string()),
+        visibility: Some("group".to_string()),
+        owner: Some(String::new()),
+        ..Filter::default()
+    };
+    assert!(
+        backend
+            .nearest(&ns, Collection::Memory, &[1.0, 0.0, 0.0, 0.0], &filter, 5)
+            .unwrap()
+            .is_empty(),
+        "the row named by the identity is gone"
+    );
+    let other = Filter {
+        scope: Some("another-scope".to_string()),
+        ..filter
+    };
+    assert_eq!(
+        backend
+            .nearest(&ns, Collection::Memory, &[0.0, 1.0, 0.0, 0.0], &other, 5)
+            .unwrap()
+            .len(),
+        1,
+        "the same-key note of another scope stays"
+    );
+}
+
+/// A memory clear honours every field the filter sets: naming one visibility must not widen to the
+/// whole scope and delete another tier's rows.
+#[test]
+fn a_memory_clear_honours_every_field_the_filter_sets() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    let row = |visibility: &str, owner: &str, vector: [f32; 4]| VectorRow {
+        parent: Some("scope".to_string()),
+        updated_at: Some(7),
+        visibility: Some(visibility.to_string()),
+        owner: Some(owner.to_string()),
+        ..VectorRow::new(crate::vector_backend::memory_row_key("scope", visibility, owner, "n1").0, vector.to_vec())
+    };
+    backend
+        .upsert(
+            &ns,
+            Collection::Memory,
+            RowBatch(vec![
+                row("group", "", [1.0, 0.0, 0.0, 0.0]),
+                row("individual", "alice", [0.0, 1.0, 0.0, 0.0]),
+            ]),
+        )
+        .unwrap();
+
+    backend
+        .clear(
+            &ns,
+            Collection::Memory,
+            &Filter {
+                scope: Some("scope".to_string()),
+                visibility: Some("group".to_string()),
+                ..Filter::default()
+            },
+        )
+        .expect("clear the group tier");
+
+    let individual = Filter {
+        scope: Some("scope".to_string()),
+        visibility: Some("individual".to_string()),
+        owner: Some("alice".to_string()),
+        ..Filter::default()
+    };
+    assert_eq!(
+        backend
+            .nearest(&ns, Collection::Memory, &[0.0, 1.0, 0.0, 0.0], &individual, 5)
+            .unwrap()
+            .len(),
+        1,
+        "the individual tier's row survived a clear that named the group tier"
+    );
+}

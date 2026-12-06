@@ -63,8 +63,13 @@ impl BackendVectors {
     /// The one namespace rule the scan's writes and sweeps share with every query.
     #[cfg(feature = "code-search")]
     fn namespace(&self, store: &Store, config: &Config) -> Result<VectorNamespace, RetrievalError> {
-        let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        host_namespace(store, config, wiring.embedder.as_ref(), wiring.partition.as_deref())
+        // Clone under the lock and call the embedder after dropping it: a host embedder may load or
+        // re-enter, and must not block every scan worker behind this mutex.
+        let (embedder, partition) = {
+            let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (Arc::clone(&wiring.embedder), wiring.partition.clone())
+        };
+        host_namespace(store, config, embedder.as_ref(), partition.as_deref())
     }
 }
 

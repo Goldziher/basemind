@@ -194,10 +194,9 @@ impl LanceBackend {
     /// The `(scope, visibility, owner)` a memory row key names ([`crate::vector_backend::memory_row_key`]),
     /// or the namespace's group tier when the key is not an identity.
     fn memory_namespace<'a>(&'a self, ns: &'a VectorNamespace, key: &'a str) -> (&'a str, &'a str, &'a str) {
-        let mut parts = key.splitn(4, '\u{1}');
-        match (parts.next(), parts.next(), parts.next(), parts.next()) {
-            (Some(scope), Some(visibility), Some(owner), Some(_)) => (scope, visibility, owner),
-            _ => (ns.partition.as_str(), "group", ""),
+        match crate::vector_backend::memory_identity(key) {
+            Some((scope, visibility, owner, _)) => (scope, visibility, owner),
+            None => (ns.partition.as_str(), "group", ""),
         }
     }
 
@@ -450,19 +449,31 @@ impl VectorBackend for LanceBackend {
                 let Some(store) = self.memory_store(ns, false)? else {
                     return Ok(());
                 };
-                // A memory row lives in its (scope, visibility, owner) namespace; the filter names it,
-                // the same one a nearest query passes.
-                let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
-                let visibility = filter.visibility.as_deref().unwrap_or("group");
-                let owner = filter.owner.as_deref().unwrap_or("");
-                let keys: Vec<String> = keys
-                    .iter()
-                    .map(|key| crate::vector_backend::memory_note_key(key).to_string())
-                    .collect();
-                let note_keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-                store
-                    .delete_memory_keys(scope, visibility, owner, &note_keys, None)
-                    .map(|_| ())
+                // A memory row lives in the (scope, visibility, owner) its identity names; a delete
+                // without a filter (a sweep) must still address that namespace, so the key decides
+                // it and the filter is the fallback for a bare key.
+                let mut by_namespace: ahash::AHashMap<(String, String, String), Vec<String>> = ahash::AHashMap::new();
+                for key in keys {
+                    let (scope, visibility, owner) = match crate::vector_backend::memory_identity(&key.0) {
+                        Some((scope, visibility, owner, _)) => {
+                            (scope.to_string(), visibility.to_string(), owner.to_string())
+                        }
+                        None => (
+                            filter.scope.clone().unwrap_or_else(|| ns.partition.clone()),
+                            filter.visibility.clone().unwrap_or_else(|| "group".to_string()),
+                            filter.owner.clone().unwrap_or_default(),
+                        ),
+                    };
+                    by_namespace
+                        .entry((scope, visibility, owner))
+                        .or_default()
+                        .push(crate::vector_backend::memory_note_key(key).to_string());
+                }
+                for ((scope, visibility, owner), notes) in by_namespace {
+                    let note_keys: Vec<&str> = notes.iter().map(String::as_str).collect();
+                    store.delete_memory_keys(&scope, &visibility, &owner, &note_keys, None)?;
+                }
+                Ok(())
             }
         }
     }
@@ -572,15 +583,41 @@ impl VectorBackend for LanceBackend {
         self.check(ns)?;
         match collection {
             Collection::Memory => {
+                // The fields the memory table can express; the rest have no memory meaning, and
+                // widening to the scope would delete rows the caller did not name.
+                if filter.keys.is_some()
+                    || filter.parents.is_some()
+                    || filter.mime_type.is_some()
+                    || filter.mime_group.is_some()
+                    || filter.entity_category.is_some()
+                {
+                    return Err(RetrievalError::Store(
+                        "clearing memory rows by keys, parents, mime or entity is not supported".into(),
+                    ));
+                }
                 let Some(store) = self.memory_store(ns, false)? else {
                     return Ok(());
                 };
-                let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
-                match (filter.visibility.as_deref(), filter.owner.as_deref()) {
-                    (Some(visibility), Some(owner)) => store.clear_memory_namespace(scope, visibility, owner),
-                    _ => store.clear_memory_scope(scope),
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(scope) = filter.scope.as_deref() {
+                    parts.push(format!("scope = '{}'", super::escape_sql_literal(scope)));
                 }
-                .map(|_| ())
+                if let Some(visibility) = filter.visibility.as_deref() {
+                    parts.push(format!("visibility = '{}'", super::escape_sql_literal(visibility)));
+                }
+                if let Some(owner) = filter.owner.as_deref() {
+                    parts.push(format!("agent_id = '{}'", super::escape_sql_literal(owner)));
+                }
+                if !filter.tags.is_empty() {
+                    let list: Vec<String> = filter
+                        .tags
+                        .iter()
+                        .map(|tag| format!("'{}'", super::escape_sql_literal(tag)))
+                        .collect();
+                    parts.push(format!("array_has_any(tags, [{}])", list.join(", ")));
+                }
+                let predicate = if parts.is_empty() { "true".to_string() } else { parts.join(" AND ") };
+                store.clear_memory_where(&predicate).map(|_| ())
             }
             Collection::Code | Collection::Documents => Err(RetrievalError::Store(
                 format!("clearing {collection:?} rows is not supported").into(),

@@ -36,7 +36,9 @@ pub enum Collection {
     /// hash, and a row's own key is its chunk id, which is what [`VectorBackend::nearest`] names.
     Code,
     /// Document chunks, keyed by document (`doc_key`) and chunk: a row's key is its
-    /// [`doc_row_key`](crate::vector_backend::doc_row_key), its parent the document key.
+    /// [`doc_row_key`](crate::vector_backend::doc_row_key), its parent the document key. The first
+    /// write of a document carries its complete chunk set (it is what sets the metadata row);
+    /// later batches may replace individual chunks, which leave that metadata alone.
     Documents,
     /// Memory notes.
     Memory,
@@ -61,7 +63,14 @@ pub fn memory_row_key(scope: &str, visibility: &str, owner: &str, key: &str) -> 
 /// it is not an identity ([`memory_row_key`] was not used).
 #[must_use]
 pub fn memory_note_key(key: &RowKey) -> &str {
-    key.0.splitn(4, '\u{1}').nth(3).unwrap_or(&key.0)
+    memory_identity(&key.0).map_or(&key.0, |(_, _, _, note)| note)
+}
+
+/// The `(scope, visibility, owner, note key)` a memory row key names, when it is an identity.
+#[must_use]
+pub fn memory_identity(key: &str) -> Option<(&str, &str, &str, &str)> {
+    let mut parts = key.splitn(4, '\u{1}');
+    Some((parts.next()?, parts.next()?, parts.next()?, parts.next()?))
 }
 
 /// The key of a document chunk row: its document key and chunk ordinal, joined with the unit
