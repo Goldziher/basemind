@@ -149,6 +149,63 @@ pub fn scan_named_paths_with_observer_with_sink(
     )
 }
 
+/// Whether a named pass left the index exactly as it found it.
+fn changed_nothing(
+    stats: &crate::scanner::ScanStats,
+    removed: &[String],
+    doc_removed: &[String],
+    other: &[String],
+) -> bool {
+    if stats.updated > 0 || !removed.is_empty() || !other.is_empty() {
+        return false;
+    }
+    #[cfg(feature = "documents")]
+    {
+        // `docs_indexed` covers the degraded and text-fallback subsets. An extraction failure is
+        // gated too: a document that timed out or hit the worker limit writes a tombstone that
+        // only a file-map flush persists, and `doc_timeouts` is one arm of `extract_failed`.
+        stats.docs_indexed == 0 && stats.extract_failed == 0 && doc_removed.is_empty()
+    }
+    #[cfg(not(feature = "documents"))]
+    {
+        let _ = doc_removed;
+        true
+    }
+}
+
+/// End a pass that touched nothing before the resolve, degraded, vector, BM25 and lance lanes: those
+/// lanes are what made an unchanged named file cost seconds and scale with the corpus rather than
+/// with the path. No file map is written and no generation is sealed, so there is nothing to
+/// publish. The rows pass it opened is closed without a flush, which is safe precisely because it
+/// staged nothing, and the dirty mark it set is cleared when no earlier pass owed a resolve.
+fn finish_unchanged_pass(
+    store: &mut Store,
+    config: &Config,
+    bm25_pass: crate::scanner_flush::Bm25PassOpt,
+    stats: crate::scanner::ScanStats,
+    resolve_was_owed: bool,
+    cancelled: bool,
+) -> Result<ScanReport, ScanError> {
+    if let Some(db) = store.index_db.as_ref() {
+        if let Err(error) = db.end_empty_rows_pass() {
+            tracing::warn!(%error, "rows pass: could not record the empty pass ended");
+        }
+        if !resolve_was_owed
+            && let Err(error) = db.set_resolve_dirty(false)
+        {
+            tracing::warn!(%error, "resolve pass: could not clear the owed mark");
+        }
+    }
+    crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, false);
+    crate::scanner_integrity::finish_index_writes(store);
+    Ok(ScanReport {
+        stats,
+        cancelled,
+        file_map_bytes_written: 0,
+        ..ScanReport::default()
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn scan_paths_inner(
     root: &Path,
@@ -189,6 +246,8 @@ fn scan_paths_inner(
     let mut other: Vec<String> = Vec::new();
     #[cfg(feature = "documents")]
     let mut doc_removed: Vec<String> = Vec::new();
+    #[cfg(not(feature = "documents"))]
+    let doc_removed: Vec<String> = Vec::new();
     for abs in paths {
         let rel = match abs.strip_prefix(root) {
             Ok(p) => {
@@ -317,6 +376,17 @@ fn scan_paths_inner(
         doc_removed.dedup();
     }
 
+    if changed_nothing(&report.stats, &removed, &doc_removed, &other) {
+        return finish_unchanged_pass(
+            store,
+            config,
+            bm25_pass,
+            report.stats,
+            resolve_was_owed,
+            cancel.is_cancelled(),
+        );
+    }
+
     retired.extend(
         removed
             .iter()
@@ -372,8 +442,10 @@ fn scan_paths_inner(
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;
+    // The changed, removed and probed paths: what the resolve lane rebuilds and the only files
+    // whose degraded reason a scoped pass can have changed.
+    let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
     run_optional_lane(LANE_RESOLVE, || {
-        let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
             // The resolve pass builds its admission gate on this pool worker. ~keep
             let _scope = crate::engine::pools::enter(&resolve_pools);
@@ -405,7 +477,7 @@ fn scan_paths_inner(
     // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
     // keeps the summary the last completed one recorded rather than clearing it.
     if resolved {
-        let resolution_degraded = crate::intel::degraded::sweep(store);
+        let resolution_degraded = crate::intel::degraded::sweep_paths(store, &covered);
         report.resolution_degraded = resolution_degraded.clone();
         store.write_status_resolution(resolution_degraded.as_ref());
     }
