@@ -848,6 +848,25 @@ impl Repo {
         Ok(commit_files(&local, id).unwrap_or_default())
     }
 
+    /// The path `rel` had before `commit_sha` renamed it, or `None` when that commit did not
+    /// rename it into `rel`. The parent comparison is the rename-aware tree diff, so this is what
+    /// symbol history follows back across a file rename; an ordinary change costs one tree-entry
+    /// lookup and no diff.
+    pub fn renamed_from(
+        &self,
+        commit_sha: &str,
+        rel: &crate::path::RelPath,
+    ) -> Result<Option<crate::path::RelPath>, GitError> {
+        let local = self.local();
+        let Some(id) = local.rev_parse_single(commit_sha).ok().map(|id| id.detach()) else {
+            return Err(GitError::RevParse {
+                rev: commit_sha.to_string(),
+                msg: "does not resolve to a commit".to_string(),
+            });
+        };
+        Ok(commit::renamed_from(&local, id, rel.as_bytes()))
+    }
+
     /// Repo overview: workdir, HEAD sha (short + long), and branch name. Safe on an unborn
     /// HEAD (fresh `git init`, no commit): `head_sha` is `None` while `branch` still resolves.
     /// Staged status is intentionally omitted — this is a cheap identity snapshot; use

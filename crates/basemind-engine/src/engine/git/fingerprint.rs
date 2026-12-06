@@ -84,8 +84,19 @@ pub(super) fn symbol_fingerprint(
     let sym = signature
         .and_then(|key| crate::engine::pick::nth_with_signature(symbols, same_name.clone(), occurrence, key))
         .or_else(|| crate::engine::pick::nth_occurrence(symbols, same_name, occurrence))?;
-    let s = sym.start_byte as usize;
-    let e = (sym.end_byte as usize).min(entry.source.len());
+    symbol_body_fingerprint(entry, sym, lang, mode)
+}
+
+/// The fingerprint of one chosen definition, in `mode`. Symbol history compares it between
+/// revisions; the move detector compares it between two files of one commit.
+pub(super) fn symbol_body_fingerprint(
+    entry: &OutlineEntry,
+    symbol: &crate::extract::Symbol,
+    lang: LangId,
+    mode: HashMode,
+) -> Option<Vec<u8>> {
+    let s = symbol.start_byte as usize;
+    let e = (symbol.end_byte as usize).min(entry.source.len());
     if s >= e {
         return None;
     }
@@ -309,6 +320,31 @@ mod tests {
             symbol_fingerprint(&old_entry, "new", None, 1, None, "rust", HashMode::Normalized),
             None,
             "by order alone the definition is not found"
+        );
+    }
+
+    #[test]
+    fn a_container_tells_two_same_signature_methods_apart() {
+        let old = "impl A {\n    fn new() -> u32 { 1 }\n}\nimpl B {\n    fn new() -> u32 { 2 }\n}\n";
+        let inserted =
+            "impl A {\n    fn newer() {}\n    fn new() -> u32 { 1 }\n}\nimpl B {\n    fn new() -> u32 { 2 }\n}\n";
+        let old_entry = entry(old);
+        let symbols = &old_entry.map.symbols;
+        let candidates: Vec<&crate::extract::Symbol> = symbols.iter().filter(|s| s.name == "new").collect();
+        let key = crate::engine::pick::signature_key(symbols, &candidates, candidates[1]);
+        assert_eq!(key.container.as_deref(), Some("B"), "the second `new` is B's");
+        assert_eq!(
+            symbol_fingerprint(&old_entry, "new", None, 1, Some(&key), "rust", HashMode::Normalized),
+            symbol_fingerprint(
+                &entry(inserted),
+                "new",
+                None,
+                1,
+                Some(&key),
+                "rust",
+                HashMode::Normalized
+            ),
+            "the same key names B's `new` after a definition is inserted above A's"
         );
     }
 

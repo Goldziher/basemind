@@ -83,6 +83,10 @@ pub enum GitCmd {
         /// With `--symbol`: how a body change is detected.
         #[arg(long, value_enum)]
         hash_mode: Option<HashModeArg>,
+        /// With `--symbol`: follow a definition moved to another file in one commit, not just a
+        /// file renamed under it.
+        #[arg(long)]
+        follow_moves: bool,
     },
     /// Who last changed each line of a file, a 1-based line span, or one symbol.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME)]
@@ -195,6 +199,9 @@ pub enum GitCmd {
         /// How a body change is detected.
         #[arg(long, value_enum)]
         hash_mode: Option<HashModeArg>,
+        /// Follow a definition moved to another file in one commit, not just a file renamed under it.
+        #[arg(long)]
+        follow_moves: bool,
     },
     /// Blame for one symbol's line span. Shorthand for `blame <path> --symbol <name>`.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME_SYMBOL)]
@@ -367,6 +374,7 @@ fn log() -> GitLogParams {
         encoding: Default::default(),
         files: false,
         hash_mode: None,
+        follow_moves: false,
     }
 }
 
@@ -388,6 +396,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             encoding,
             files,
             hash_mode,
+            follow_moves,
         } => {
             let p = GitLogParams {
                 path: path.map(|path| resolve_path(tools, &path)),
@@ -404,6 +413,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 encoding: encoding.map_or_default(|encoding| encoding.encoding()),
                 files,
                 hash_mode: hash_mode.map(HashModeArg::wire),
+                follow_moves,
             };
             ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
@@ -472,6 +482,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             limit,
             cursor,
             hash_mode,
+            follow_moves,
         } => {
             let p = GitLogParams {
                 path: Some(resolve_path(tools, &path)),
@@ -480,6 +491,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 limit,
                 cursor: cursor.map(Cursor),
                 hash_mode: hash_mode.map(HashModeArg::wire),
+                follow_moves,
                 ..log()
             };
             ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
