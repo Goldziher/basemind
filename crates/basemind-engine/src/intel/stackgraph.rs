@@ -1,12 +1,12 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash or C# file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
 //!
 //! The Python and Java `.tsg` rulesets are the ones tree-sitter-stack-graphs ships upstream; the
-//! Bash and C# rulesets are written for basemind and resolve within one file. They are
+//! other rulesets are written for basemind and resolve within one file. They are
 //! compiled into a `StackGraphLanguage` **once per language** and cached, because parsing +
 //! validating the DSL is expensive relative to per-file work.
 //!

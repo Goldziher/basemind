@@ -18,7 +18,8 @@ the end.
 ## stack-graphs name-binding rules (`.tsg`)
 
 Tree-sitter-graph (`.tsg`) name-resolution rule files driving basemind's precise, scope- and
-import-aware navigation for Python and Java, and single-file name binding for Bash and C#.
+import-aware navigation for Python and Java, and single-file name binding for Bash, C#, HCL and
+Terraform, Go, Starlark and Protocol Buffers.
 
 - **Source**: <https://github.com/github/stack-graphs> (archived, read-only)
 - **Upstream paths**:
@@ -53,8 +54,8 @@ import-aware navigation for Python and Java, and single-file name binding for Ba
   - an assignment now carries an `.output` flowing from its right side, so a chained assignment
     (`a = b = c`, which nests) no longer references an undefined `.output` on the inner assignment.
 
-- `src/intel/tsg/bash.tsg` and `src/intel/tsg/csharp.tsg` are written for basemind against the
-  pinned grammars. They reuse the global declarations and attribute shorthand block that the
+- `src/intel/tsg/bash.tsg`, `csharp.tsg`, `hcl.tsg`, `go.tsg`, `starlark.tsg` and `proto.tsg` are
+  written for basemind against the pinned grammars. They reuse the global declarations and attribute shorthand block that the
   stack-graphs rule files and tsg_indexer share, and are credited as such in their headers.
 
 ### tsg_indexer test fixtures
