@@ -56,6 +56,10 @@ fn cursor_at(offset: usize) -> Cursor {
     Cursor::encode_fjall(&(offset as u64).to_be_bytes())
 }
 
+#[cfg(test)]
+#[path = "callers_page_tests.rs"]
+mod tests;
+
 /// One page of pinned callers.
 pub(crate) struct RankedCallers {
     /// The page's rows, grouped by file.
