@@ -340,7 +340,7 @@ impl Deadline {
         if self.timed_out.load(Relaxed) {
             return true;
         }
-        if poll % CLOCK_POLL_EVERY != 0 {
+        if !poll.is_multiple_of(CLOCK_POLL_EVERY) {
             return false;
         }
         let spent = self.start.elapsed() > self.limit;

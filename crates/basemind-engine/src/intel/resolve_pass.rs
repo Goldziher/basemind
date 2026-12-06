@@ -128,11 +128,16 @@ struct FileSnapshot {
 /// Returns whether every index commit succeeded: only then may the caller record the pass as
 /// complete. A fatal commit failure (disk full, poisoned handle) also latches on `index_db`, which
 /// the scan polls to abort.
+#[cfg_attr(
+    not(any(feature = "code-intel-js", feature = "code-intel-stack")),
+    allow(unused_variables, reason = "only the module stitch reads the Ruby load paths")
+)]
 pub(crate) fn resolve_pass(
     root: &Path,
     store: &Store,
     precise: bool,
     footprint: MaxFootprint,
+    ruby_load_paths: &[String],
     events: &crate::events::Sink,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -172,7 +177,7 @@ pub(crate) fn resolve_pass(
         drop(files);
         crate::allocator::release_unused_memory();
         stage_memory::record("chunks_released", None);
-        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules);
+        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules, ruby_load_paths);
         #[cfg(feature = "code-intel-stack")]
         crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
@@ -212,12 +217,17 @@ pub(crate) fn probed_only(view: &dyn IndexView, candidates: Vec<String>) -> Vec<
 ///
 /// Returns whether every index commit succeeded. A caller that records the pass as complete must
 /// check it.
+#[cfg_attr(
+    not(any(feature = "code-intel-js", feature = "code-intel-stack")),
+    allow(unused_variables, reason = "only the module stitch reads the Ruby load paths")
+)]
 pub(crate) fn resolve_pass_incremental(
     root: &Path,
     store: &Store,
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
+    ruby_load_paths: &[String],
     events: &crate::events::Sink,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -226,11 +236,11 @@ pub(crate) fn resolve_pass_incremental(
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     if !index_db.view().import_probes_complete() {
         tracing::info!("resolve pass: import-probe index not built yet — running the wholesale pass once");
-        return resolve_pass(root, store, precise, footprint, events);
+        return resolve_pass(root, store, precise, footprint, ruby_load_paths, events);
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    return resolve_with_probe_view(root, store, delta, precise, footprint, events, &index_db.view()).0;
+    return resolve_with_probe_view(root, store, delta, precise, footprint, ruby_load_paths, events, &index_db.view()).0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -245,12 +255,14 @@ pub(crate) fn resolve_pass_incremental(
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[allow(clippy::too_many_arguments, reason = "the probe view and the resolver settings the stitch reads")]
 pub(crate) fn resolve_with_probe_view(
     root: &Path,
     store: &Store,
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
+    ruby_load_paths: &[String],
     events: &crate::events::Sink,
     probe_view: &dyn crate::index::view::IndexView,
 ) -> (bool, Vec<String>) {
@@ -279,7 +291,7 @@ pub(crate) fn resolve_with_probe_view(
             harvest_cross_file_facts(facts, &mut importers);
         },
     );
-    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules);
+    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules, ruby_load_paths);
     (complete, affected)
 }
 
@@ -292,6 +304,7 @@ fn stitch_in_span(
     index_db: &IndexDb,
     importers: ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
     modules: &[String],
+    ruby_load_paths: &[String],
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
     let resident = crate::intel::xfile::resident_heap_bytes(&importers);
@@ -304,7 +317,7 @@ fn stitch_in_span(
     // before the module stitch builds its own caches on top of them.
     crate::allocator::release_unused_memory();
     stage_memory::record("xfile_released", None);
-    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules);
+    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules, ruby_load_paths);
     stage_memory::record("module_stitch_done", None);
     cross_file & module_edges
 }

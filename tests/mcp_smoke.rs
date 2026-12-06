@@ -3626,6 +3626,45 @@ async fn changed_with_importers_names_the_languages_without_a_resolver() {
     service.cancel().await.expect("shut down");
 }
 
+/// #574: a language whose files carry no import row has unknown importers too: `+importers` names
+/// it and does not error, rather than answering as if nothing imports the change.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_with_importers_names_a_language_with_no_import_rows() {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("Alone.kt"), b"class Alone\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "init"]);
+    std::fs::write(root.join("Alone.kt"), b"class Alone\nclass Other\n").unwrap();
+    run_scan(root);
+    let service = spawn_serve(root).await;
+    let result = service
+        .call_tool(call_params("find_files", json!({ "changed": "HEAD+importers" })))
+        .await
+        .expect("find_files");
+    let body = decode_text(&result);
+    assert_ne!(result.is_error, Some(true), "{body}");
+    assert_eq!(body["scope_importers_unknown"], json!(["kotlin"]), "{body}");
+    let importers = service
+        .call_tool(call_params(
+            "code_refs",
+            json!({ "relation": "importers", "path": "Alone.kt" }),
+        ))
+        .await
+        .expect("code_refs");
+    let importers = decode_text(&importers);
+    let coverage = importers["coverage"].as_str().unwrap_or_default();
+    assert!(
+        coverage.contains("no import rows for kotlin"),
+        "the importer answer names the language: {importers}"
+    );
+    service.cancel().await.expect("shut down");
+}
+
 /// #126: HTTP calls with literal URLs are linked to the routes they reach by method and normalized
 /// path (ADR-0048). A route's callers are graded `path_match`, `ambiguous` when two services expose
 /// the path; a client call's `definition` is its route, or the tied routes.

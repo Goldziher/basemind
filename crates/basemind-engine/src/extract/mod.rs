@@ -199,7 +199,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   kept as its container's child instead of dropped with the function's local bindings.
 /// - 27: Kotlin, PHP, Ruby, Scala and Swift gain override queries: call sites, constructor
 ///   invocations, implementations and, where the grammar has one, imports.
-pub const EXTRACT_EPOCH: u16 = 27;
+/// - 28: a Kotlin file records its `package` header as the module symbol the namespace resolvers read.
+pub const EXTRACT_EPOCH: u16 = 28;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

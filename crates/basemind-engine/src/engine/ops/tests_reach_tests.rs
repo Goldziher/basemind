@@ -363,10 +363,10 @@ mod scanned {
     }
 
     fn tests_for_symbol(ws: &Workspace, symbol: &str) -> TestsResponse {
-        ws.code_tests(ImpactParams {
+        ws.code_tests(CodeTestsParams(ImpactParams {
             symbol: Some(symbol.to_string()),
             ..ImpactParams::default()
-        })
+        }))
         .expect("tests")
     }
 
@@ -382,7 +382,7 @@ mod scanned {
         assert_eq!(response.test_files, 1);
         let hit = &response.tests[0];
         assert_eq!(hit.path, RelPath::from("tests/reach.rs"));
-        assert_eq!((hit.reached_by, hit.grade), ("import", "imported"));
+        assert_eq!((hit.reached_by.as_str(), hit.grade.as_str()), ("import", "imported"));
         assert_eq!(hit.evidence, ["import", "name_call"]);
         assert!(
             response.notes.iter().any(|note| note.contains("co_change")),
@@ -465,10 +465,10 @@ mod scanned {
         rust_crate(dir.path());
         let ws = scanned_workspace(dir.path(), false);
         let response = ws
-            .code_tests(ImpactParams {
+            .code_tests(CodeTestsParams(ImpactParams {
                 path: Some(RelPath::from("src/c.rs")),
                 ..ImpactParams::default()
-            })
+            }))
             .expect("tests");
         assert_eq!(response.target, "file");
         assert!(response.tests.is_empty());

@@ -19,13 +19,22 @@ pub mod model;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_go;
+/// C#, Kotlin and Scala import resolution over a namespace-to-files index of the L1 rows.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_namespaces;
+/// PHP `use` resolution: PSR-4 roots from `composer.json`, then the namespace index.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_php;
 /// Protocol Buffers import resolution (`import "a/b.proto"` → the file under a source root).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_proto;
-/// File-level module resolution for Rust and Go: each importer's file-edge and probe rows, written
-/// from its L1 outline with no binding join.
+/// File-level module resolution for every language whose imports name files: each importer's
+/// file-edge and probe rows, written from its L1 outline with no binding join.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_resolver;
+/// Ruby `require_relative` and `require` resolution.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_ruby;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;
@@ -38,6 +47,9 @@ pub(crate) mod module_shell;
 /// Starlark `load()` label resolution (`//pkg:file.bzl` → the file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_starlark;
+/// Swift `import Foo` resolution to the files of the SwiftPM target `Foo`.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_swift;
 /// Terraform and HCL module `source` resolution (a relative directory → the module's files).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
