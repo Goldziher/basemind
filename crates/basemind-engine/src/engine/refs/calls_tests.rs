@@ -5,17 +5,17 @@ use crate::scanner::{ScanSource, scan};
 use crate::store::{Store, VIEW_WORKING};
 
 /// An answer as JSON: the body an MCP client reads.
-fn decode(response: &impl serde::Serialize) -> serde_json::Value {
+pub(super) fn decode(response: &impl serde::Serialize) -> serde_json::Value {
     serde_json::to_value(response).expect("the answer serializes")
 }
 
 /// The index a writer session reads: its own open fjall index.
-fn local_index(store: &Store) -> crate::index::view::StandaloneView<crate::index::IndexDb> {
+pub(super) fn local_index(store: &Store) -> crate::index::view::StandaloneView<crate::index::IndexDb> {
     crate::index::view::StandaloneView(store.index_db.clone().expect("a writer store opens the fjall index"))
 }
 
 /// Scan `root` and return the store plus its map cache.
-fn scan_fixture(root: &std::path::Path) -> (Store, crate::engine::MapCache) {
+pub(super) fn scan_fixture(root: &std::path::Path) -> (Store, crate::engine::MapCache) {
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
     scan(
         root,

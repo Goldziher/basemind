@@ -92,3 +92,35 @@ fn java_static_and_wildcard_imports_keep_their_dotted_name_and_raw_text() {
         [("a.b.Foo", false), ("a.b.C.m", true), ("a.b.C", true), ("a.b", false)]
     );
 }
+
+/// `extends` names a superclass, which is an inheritance edge as an `implements` entry is: a plain,
+/// a generic, a qualified and a qualified generic base each give the subtype an implementation of
+/// the base's last segment.
+#[test]
+fn a_java_class_extending_a_superclass_is_an_implementation() {
+    let src = "package p;\n\
+               class Plain extends Base {}\n\
+               class Generic extends Base<String> {}\n\
+               class Qualified extends pkg.Base {}\n\
+               class QualifiedGeneric extends pkg.Base<String> {}\n\
+               class Both extends Base implements Runnable {}\n\
+               class Nothing {}\n";
+    let l1 = super::l1::extract_l1("java", src.as_bytes()).expect("l1");
+    let mut edges: Vec<(&str, &str)> = l1
+        .implementations
+        .iter()
+        .map(|imp| (imp.impl_type.as_str(), imp.trait_name.as_str()))
+        .collect();
+    edges.sort_unstable();
+    assert_eq!(
+        edges,
+        [
+            ("Both", "Base"),
+            ("Both", "Runnable"),
+            ("Generic", "Base"),
+            ("Plain", "Base"),
+            ("Qualified", "Base"),
+            ("QualifiedGeneric", "Base"),
+        ]
+    );
+}
