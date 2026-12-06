@@ -25,7 +25,7 @@ pub mod task_context;
 pub mod telemetry;
 pub mod tests_reach;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::engine::Lifecycle;
 
@@ -34,7 +34,7 @@ use crate::engine::Lifecycle;
 /// startup warmup or a from-scratch index build is never misread as "no matches".
 ///
 /// [`Ready`]: crate::engine::Lifecycle::Ready
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct LifecycleNotice {
     /// Machine-readable state tag: `"warming_up"`, `"building_index"`, `"rescanning"`, `"index_rebuilding"`, or `"watch_degraded"`.
     pub state: &'static str,
@@ -43,6 +43,42 @@ pub struct LifecycleNotice {
     /// `true` when the caller should retry shortly for complete results (warming / building), `false`
     /// when the current result is usable but may be a moment stale (rescanning).
     pub retry: bool,
+}
+
+/// The notice's wire form, read back: its `state` is the only field the constructed notice does not
+/// derive from itself, so a parsed notice is rebuilt from it and the message and retry flag follow.
+#[derive(Deserialize)]
+struct LifecycleNoticeWire {
+    state: String,
+}
+
+impl<'de> Deserialize<'de> for LifecycleNotice {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let wire = LifecycleNoticeWire::deserialize(deserializer)?;
+        let notice = match wire.state.as_str() {
+            "warming_up" => LifecycleNotice::for_state(Lifecycle::WarmingUp),
+            "building_index" => LifecycleNotice::for_state(Lifecycle::BuildingIndex),
+            "rescanning" => LifecycleNotice::for_state(Lifecycle::Rescanning),
+            "empty_index" => Some(LifecycleNotice::empty_index()),
+            "watch_degraded" => Some(LifecycleNotice::watch_degraded()),
+            "index_rebuilding" => Some(LifecycleNotice::index_rebuilding()),
+            other => {
+                return Err(D::Error::unknown_variant(
+                    other,
+                    &[
+                        "warming_up",
+                        "building_index",
+                        "rescanning",
+                        "empty_index",
+                        "watch_degraded",
+                        "index_rebuilding",
+                    ],
+                ));
+            }
+        };
+        notice.ok_or_else(|| D::Error::custom("a state with no notice"))
+    }
 }
 
 impl LifecycleNotice {

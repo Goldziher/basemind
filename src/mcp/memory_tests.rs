@@ -79,9 +79,7 @@ async fn an_individual_note_survives_a_server_restart() {
         tags: None,
         visibility: Some(Visibility::Individual),
     };
-    super::adapter::call_unpaged(&first, save)
-        .await
-        .unwrap();
+    super::adapter::call_unpaged(&first, save).await.unwrap();
     drop(first);
 
     // An earlier server over the same root releases its index lock a moment after it is dropped.

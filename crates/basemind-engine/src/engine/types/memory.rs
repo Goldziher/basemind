@@ -17,7 +17,7 @@ use crate::engine::cursor::Cursor;
 pub use crate::config::Visibility;
 
 /// Arguments of `memory_save`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemorySaveParams {
     /// Stable identifier, e.g. `decision/auth-tokens`.
@@ -32,7 +32,7 @@ pub struct MemorySaveParams {
 }
 
 /// Arguments of `memory_search`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemorySearchToolParams {
     /// Search by meaning. At most one of `query`, `key`, `prefix`; none lists every note.
@@ -61,7 +61,7 @@ pub struct MemorySearchToolParams {
 /// absence of the note asked for, or a listing. Every variant is an object: MCP types
 /// `structuredContent` as one, so a missing note is never `null`.
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum MemorySearchAnswer {
     Search(MemorySearchResponse),
@@ -72,7 +72,7 @@ pub enum MemorySearchAnswer {
 
 /// `memory_search {key}` for a key no note has.
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct MemoryMissing {
     pub key: String,
     /// Always `false`: no note has this key in the tier read.
@@ -80,7 +80,7 @@ pub struct MemoryMissing {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryPutParams {
     pub key: String,
     pub value: String,
@@ -97,7 +97,7 @@ pub struct MemoryPutParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryPutResponse {
     pub key: String,
     pub created_at: i64,
@@ -105,12 +105,12 @@ pub struct MemoryPutResponse {
     /// Whether the note has a vector row, i.e. whether `memory_search` by `query` can find it.
     pub embedded: bool,
     /// Why a saved note is not `embedded`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryGetParams {
     pub key: String,
     /// Memory tier: `group` (shared, default) or `individual` (per-agent).
@@ -119,7 +119,7 @@ pub struct MemoryGetParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, PartialEq, Deserialize, schemars::JsonSchema)]
 pub struct MemoryEntry {
     pub key: String,
     pub value: String,
@@ -129,7 +129,7 @@ pub struct MemoryEntry {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryListParams {
     #[serde(default)]
     pub prefix: Option<String>,
@@ -148,16 +148,16 @@ pub struct MemoryListParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryListResponse {
     /// Notes matching the listing. A lower bound when `truncated`.
     pub total: usize,
     /// True when counting stopped at the scan cap, so `total` is a lower bound. A page cut at
     /// `limit` is paging (`next_cursor` alone), not truncation.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     /// True when the requested `limit` exceeded the maximum of 1000 and was lowered to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -165,7 +165,7 @@ pub struct MemoryListResponse {
     pub entries: Vec<MemoryEntry>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// Server-side handler latency in microseconds — the tool body's own execution (index / vector
     /// search + response construction), excluding MCP transport, argument
@@ -177,7 +177,7 @@ pub struct MemoryListResponse {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemorySearchParams {
     pub query: String,
     #[serde(default)]
@@ -192,7 +192,7 @@ pub struct MemorySearchParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemorySearchHit {
     pub key: String,
     pub value: String,
@@ -201,16 +201,16 @@ pub struct MemorySearchHit {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemorySearchResponse {
     pub query: String,
     pub hits: Vec<MemorySearchHit>,
     /// True when no model could embed the query and the notes were matched by its words instead.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lexical: bool,
     /// Set while the vector index is behind the saved notes (the hits may be incomplete), when
     /// hits past the relevance floor were left out, and when the search fell back to words.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
     /// Server-side handler latency in microseconds — the tool body's own execution (index / vector
     /// search + response construction), excluding MCP transport, argument
@@ -221,7 +221,7 @@ pub struct MemorySearchResponse {
     pub elapsed_us: u64,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryDeleteParams {
     pub key: String,
     /// Memory tier: `group` (shared, default) or `individual` (per-agent).
@@ -230,7 +230,7 @@ pub struct MemoryDeleteParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryDeleteResponse {
     pub deleted: bool,
     /// Vector stores that could not be purged of the note's rows; the delete can be run again to
@@ -239,12 +239,12 @@ pub struct MemoryDeleteResponse {
 }
 
 /// `basemind memory clear`: every note of the repository group. No arguments.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryClearParams {}
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryClearResponse {
     /// Notes removed, of every tier and owner.
     pub notes_removed: usize,
@@ -260,7 +260,7 @@ pub struct MemoryClearResponse {
 pub const TRANSFER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// `basemind memory export`: the notes of one tier of this repository's current scope.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryExportParams {
     /// Only notes whose key starts with this.
@@ -275,7 +275,7 @@ pub struct MemoryExportParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MemoryExportResponse {
     /// The export file's text: JSON lines, a header line then one note per line, ordered by key.
     pub content: String,
@@ -297,7 +297,7 @@ pub enum ImportPolicy {
 }
 
 /// `basemind memory import`: merge the notes of an export file into one tier of this repository.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryImportParams {
     /// The export file's text.
@@ -314,7 +314,7 @@ pub struct MemoryImportParams {
 }
 
 #[cfg(feature = "memory")]
-#[derive(Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct MemoryImportResponse {
     /// Notes in the file.
     pub total: usize,
@@ -398,7 +398,7 @@ mod tests {
     use super::*;
 
     /// A pre-W10 `MemoryRecord` carried only these four fields.
-    #[derive(Serialize)]
+    #[derive(Serialize, PartialEq)]
     struct LegacyMemoryRecord {
         value: String,
         tags: Vec<String>,

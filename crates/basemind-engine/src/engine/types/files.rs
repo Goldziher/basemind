@@ -9,7 +9,7 @@ use crate::path::RelPath;
 use crate::path_filter::PathFilter;
 
 /// Arguments of `find_files`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FindFilesToolParams {
     /// Fuzzy fragment of a file name or path; omit to list.
@@ -140,11 +140,11 @@ pub struct FindFilesParams {
 }
 
 /// Response of `find_files`: a fuzzy search ranked best first, or a listing in path order.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FilesResponse {
     /// Files that match, from this page on. Written only beside a `next_cursor`, which continues
     /// past this page: a page without one lists every match.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     /// True when the caller's requested `limit` exceeded the hard cap (`LIST_LIMIT_MAX`) and
     /// was clamped down to it.
@@ -158,11 +158,11 @@ pub struct FilesResponse {
     #[schemars(with = "serde_json::Value")]
     pub files: FileList,
     /// Opaque cursor to pass back on the next call when more results are available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// True when the caller passed a `cursor` minted against a different in-RAM snapshot
     /// (a rescan happened between calls). The caller must restart pagination from the top.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cursor_invalidated: bool,
     /// Lifecycle notice when the server isn't fully ready (warming/building/rescanning); absent when
     /// ready. Lets a caller tell "index still loading — retry" from a genuine empty result.
@@ -180,7 +180,7 @@ pub struct FilesResponse {
 
 /// A `find_files` page: a list of paths, or with `min_lines` (`sized`) a map from each path to its
 /// line count, the way `wc -l` pairs them, empty or not.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct FileList {
     pub rows: Vec<FileHit>,
     pub sized: bool,
@@ -213,7 +213,7 @@ impl Serialize for FileList {
 }
 
 /// One `find_files` row: a path, or with `min_lines` the path and its size.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum FileHit {
     Path(RelPath),
@@ -244,7 +244,7 @@ impl ListedFile {
 
 /// A code file and its size as indexed: a `find_files` row under `min_lines`, and a row of
 /// `index_status`'s `large_files`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct SizedFile {
     pub path: RelPath,
     /// Lines as scanned: every `\n` ends one, and a final unterminated line counts.

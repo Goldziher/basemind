@@ -11,7 +11,7 @@ use crate::engine::manifests::{Manifest, Target};
 use crate::path::RelPath;
 
 /// Arguments of `overview`.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct OverviewParams {
     /// Comma-separated sections to report; all when absent.
@@ -23,48 +23,48 @@ pub struct OverviewParams {
 }
 
 /// Answer of `overview`. Every section is absent when not asked for.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct OverviewResponse {
     /// Indexed code files, their lines and bytes.
     pub files: usize,
     pub lines: u64,
     pub bytes: u64,
     /// Per language, most lines first.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub languages: Option<Vec<LanguageRow>>,
     /// Top-level directories (`.` for files at the root), most lines first.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Vec<DirectoryRow>>,
     /// Build manifests, by path, without their targets (see `entry_points`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifests: Option<Vec<Manifest>>,
     /// The targets the manifests declare, except tests, benchmarks and examples.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_points: Option<Vec<EntryPoint>>,
     /// Tests, benchmarks and examples the manifests declare, counted per kind.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_points_counted: Option<BTreeMap<&'static str, usize>>,
     /// The longest code files.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub largest: Option<Vec<SizedFile>>,
     /// The files most other files import, over the runtime import graph (ADR-0047 decision 4).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub most_imported: Option<Vec<ImportedFile>>,
     /// What the import graph behind `most_imported` covers.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import_graph: Option<GraphCoverage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routes: Option<Routes>,
     /// The dominant case of file names and of each symbol kind's names, per language.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub naming: Option<Vec<NamingRow>>,
     /// The latest commits; absent outside a git repository.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recent: Option<Vec<RecentCommit>>,
     /// Rows `limit` left out, per section.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted: BTreeMap<&'static str, usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     #[serde(default)]
     pub elapsed_us: u64,
@@ -88,7 +88,7 @@ pub struct DirectoryRow {
 }
 
 /// One target, with the manifest declaring it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct EntryPoint {
     pub manifest: RelPath,
     #[serde(flatten)]
@@ -96,29 +96,29 @@ pub struct EntryPoint {
 }
 
 /// What the import graph covers.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct GraphCoverage {
     /// Indexed languages with no import resolver: their files take no part in the count.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub no_resolver: Vec<String>,
     /// `false` while the import resolution of the last scan is incomplete: counts may be low.
     pub complete: bool,
 }
 
 /// A file and how many files import it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ImportedFile {
     pub path: RelPath,
     pub importers: usize,
 }
 
 /// HTTP route definitions extracted from the code (ADR-0048).
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, PartialEq)]
 pub struct Routes {
     pub count: usize,
     pub files: usize,
     /// Routes per HTTP method.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub methods: BTreeMap<String, usize>,
 }
 
@@ -127,10 +127,10 @@ pub struct Routes {
 pub struct NamingRow {
     pub language: String,
     /// File names, without their extension.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<CaseShare>,
     /// Per symbol kind.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub symbols: BTreeMap<&'static str, CaseShare>,
 }
 
@@ -143,7 +143,7 @@ pub struct CaseShare {
     pub names: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct RecentCommit {
     pub sha: String,
     pub summary: String,

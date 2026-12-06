@@ -33,10 +33,19 @@ fn workspace(root: &Path) -> Workspace {
 /// An operation's answer as the comparison reads it: its JSON without the top-level `elapsed_us`
 /// each call measures for itself, or its error text. `index_status` carries more timings, so only
 /// its file count is compared.
-fn settled(name: &str, answer: Result<Value, EngineError>) -> Result<Value, String> {
-    let mut value = answer.map_err(|error| error.to_string())?;
+fn settled(name: &str, root: &Path, answer: Result<Value, EngineError>) -> Result<Value, String> {
+    let mut value = answer
+        .map_err(|error| error.to_string())
+        .map_err(|message| message.replace(&root.display().to_string(), "<root>"))?;
     if name == "index_status" {
         return Ok(value["file_count"].clone());
+    }
+    // A save stamps the wall clock, which two calls cannot share.
+    if name == "memory_save"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("created_at");
+        object.remove("updated_at");
     }
     if let Some(object) = value.as_object_mut() {
         object.remove("elapsed_us");
@@ -54,6 +63,7 @@ fn direct<P: DeserializeOwned, R: Serialize>(
     let params: P = serde_json::from_value(params.clone()).expect("params of the table row");
     settled(
         name,
+        &ws.root,
         op(ws, params).map(|answer| serde_json::to_value(answer).expect("answer serializes")),
     )
 }
@@ -64,6 +74,7 @@ fn through_call(ws: &Workspace, name: &str, params: &Value) -> Result<Value, Str
     assert_eq!(request.name(), name);
     settled(
         name,
+        &ws.root,
         ws.call(request, &CallControl::none())
             .map(|response| serde_json::to_value(response).expect("response serializes")),
     )
@@ -91,6 +102,7 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             let params: CodeGrepParams = serde_json::from_value(p.clone()).expect("params");
             settled(
                 n,
+                &ws.root,
                 ws.code_grep_until(params, &|| false)
                     .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
             )
@@ -99,6 +111,7 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             let params: CodeSearchParams = serde_json::from_value(p.clone()).expect("params");
             settled(
                 n,
+                &ws.root,
                 ws.code_search(params, &|| false)
                     .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
             )
@@ -113,6 +126,7 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             let params: DocsSearchParams = serde_json::from_value(p.clone()).expect("params");
             settled(
                 n,
+                &ws.root,
                 ws.docs_search(params, &|| false)
                     .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
             )
@@ -194,6 +208,7 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             let params: GetChunkParams = serde_json::from_value(p.clone()).expect("params");
             settled(
                 n,
+                &ws.root,
                 ws.code_chunk(params)
                     .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
             )
@@ -215,14 +230,30 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
 
 #[test]
 fn every_operation_answers_as_its_method_does() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let ws = workspace(dir.path());
+    // The reads share one empty workspace. A call that writes (memory, the rescan) gets a fresh
+    // pair, so neither side sees the other's change; their root paths are normalized, since a
+    // refused-root error names the directory.
+    let shared_dir = tempfile::tempdir().expect("tempdir");
+    let shared = workspace(shared_dir.path());
     for (name, params, call_direct) in table() {
-        assert_eq!(
-            through_call(&ws, name, &params),
-            call_direct(&ws, name, &params),
-            "{name}"
+        let mutating = matches!(
+            name,
+            "index_rescan" | "memory_save" | "memory_delete" | "memory_clear" | "memory_export" | "memory_import"
         );
+        let (through, direct) = if mutating {
+            let call_dir = tempfile::tempdir().expect("tempdir");
+            let direct_dir = tempfile::tempdir().expect("tempdir");
+            (
+                through_call(&workspace(call_dir.path()), name, &params),
+                call_direct(&workspace(direct_dir.path()), name, &params),
+            )
+        } else {
+            (
+                through_call(&shared, name, &params),
+                call_direct(&shared, name, &params),
+            )
+        };
+        assert_eq!(through, direct, "{name}");
     }
 }
 
@@ -243,6 +274,75 @@ fn a_request_serializes_with_the_name_of_its_operation_and_a_response_reports_it
             assert_eq!(response.name(), name);
         }
     }
+}
+
+#[test]
+fn every_request_round_trips_through_serde() {
+    for (name, params, _) in table() {
+        let request: Request =
+            serde_json::from_value(json!({ "op": name, "params": params })).expect("the table row is a request");
+        let wire = serde_json::to_value(&request).expect("serializes");
+        let back: Request = serde_json::from_value(wire.clone()).expect("its own wire form is a request");
+        assert_eq!(serde_json::to_value(&back).expect("serializes"), wire, "{name}");
+    }
+}
+
+/// Round-trip an answer through its own wire form: the JSON `Serialize` writes reads back into the
+/// same type, and writes the same JSON again.
+fn round_trip<T: Serialize + DeserializeOwned>(value: &T) -> Value {
+    let wire = serde_json::to_value(value).expect("the answer serializes");
+    let back: T = serde_json::from_value(wire.clone()).expect("the answer's own wire form reads back");
+    assert_eq!(serde_json::to_value(&back).expect("serializes again"), wire);
+    wire
+}
+
+/// Every operation that answers on an empty fixture either round-trips through its own wire form or
+/// keeps a rendered wire form ([`Response`] variants whose `Serialize` writes rows or a map, such as
+/// `code_grep`'s `{"<file>": {"<symbol>": ["<line>: <text>"]}}`), which no field-shaped
+/// `Deserialize` can read. `index_status` and `index_rescan` always answer, so the check cannot
+/// pass by finding nothing.
+#[test]
+fn every_answer_whose_wire_form_is_its_fields_round_trips() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A git repository is an accepted workspace root, so `index_rescan` answers too.
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .expect("git in PATH");
+    assert!(status.success(), "git init");
+    let ws = workspace(dir.path());
+    let mut checked = 0;
+    for (name, params, _) in table() {
+        let request: Request =
+            serde_json::from_value(json!({ "op": name, "params": params })).expect("the table row is a request");
+        let Ok(response) = ws.call(request, &CallControl::none()) else {
+            continue;
+        };
+        let wire = match response {
+            Response::IndexStatus(answer) => round_trip(&answer),
+            Response::IndexRescan(answer) => round_trip(&answer),
+            #[cfg(feature = "code-search")]
+            Response::CodeChunk(answer) => round_trip(&answer),
+            #[cfg(feature = "memory")]
+            Response::MemorySave(answer) => round_trip(&answer),
+            #[cfg(feature = "memory")]
+            Response::MemoryDelete(answer) => round_trip(&answer),
+            #[cfg(feature = "memory")]
+            Response::MemoryClear(answer) => round_trip(&answer),
+            #[cfg(feature = "memory")]
+            Response::MemoryExport(answer) => round_trip(&answer),
+            #[cfg(feature = "memory")]
+            Response::MemoryImport(answer) => round_trip(&answer),
+            _ => continue,
+        };
+        assert!(wire.is_object() || wire.is_array(), "{name}");
+        checked += 1;
+    }
+    assert!(
+        checked >= 2,
+        "index_status and index_rescan answer on an empty fixture, so at least two answers round-trip: {checked}"
+    );
 }
 
 #[test]

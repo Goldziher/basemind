@@ -10,7 +10,7 @@ use crate::path::RelPath;
 pub(crate) const GREP_CONTEXT_MAX: u32 = 10;
 
 /// Arguments of `code_grep`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeGrepParams {
     /// Text to find, not empty; a literal unless `regex` is true.
@@ -41,7 +41,7 @@ pub struct CodeGrepParams {
     pub changed: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct WorkspaceGrepParams {
     /// Rust regex syntax (`regex` crate). Required.
     pub pattern: String,
@@ -77,7 +77,7 @@ pub struct WorkspaceGrepParams {
 
 /// One `code_grep` hit. Written under its file and the symbol enclosing it (`serialize_rows`), as
 /// the line `git grep -n` prints: `"<line>: <text>"`.
-#[derive(Debug, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, schemars::JsonSchema)]
 pub struct GrepHit {
     /// The file the hit is in: the key the hit is listed under, not a field of its own.
     pub path: RelPath,
@@ -268,7 +268,7 @@ impl Serialize for GroupMap<'_> {
 }
 
 /// The hits of a `code_grep` page, one row per matching line, written by `serialize_rows`.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct GrepHits(pub(crate) Vec<GrepHit>);
 
 impl GrepHits {
@@ -308,13 +308,13 @@ pub enum GrepTruncation {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SkippedBreakdown {
     /// Gone since the scan, or now leading out of the repository.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub unavailable: usize,
     /// Grown past `scan.max_file_bytes`.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub too_large: usize,
     /// Present, but opening or reading it failed (permission denied, an I/O error).
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub unreadable: usize,
 }
 
@@ -337,12 +337,12 @@ impl std::ops::AddAssign for SkippedBreakdown {
     }
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct WorkspaceGrepResponse {
     /// Hit count from the cursor position on, not just the returned page: exact over the scanned
     /// corpus, or the count over the files read so far when `total_is_partial`. Written only beside
     /// a `next_cursor`: a page without one lists every hit.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
     /// True when the sweep stopped reading once the files read held more than `limit` hits, or at its
     /// time budget, so
@@ -353,7 +353,7 @@ pub struct WorkspaceGrepResponse {
     /// True when the byte or time budget left files unread, so `total` does not cover them. Never true
     /// because `limit` cut the page or because the sweep stopped once the page was full. Absent when
     /// false.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `byte_budget` or `time_budget` whenever `truncated` is true. There is no `omitted`: the matches
     /// in the unread files were never counted. `next_cursor` continues with those files.
@@ -370,10 +370,10 @@ pub struct WorkspaceGrepResponse {
     pub hits: GrepHits,
     /// Files edited since the scan whose hits were read from disk as they are now; their rows are
     /// listed under `""`, since the indexed outline no longer places them. Absent when none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<RelPath>,
     /// Opaque cursor to pass back on the next call when more results are available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// Files this call could not search: gone, unreadable, or leading out of the repository.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -383,7 +383,7 @@ pub struct WorkspaceGrepResponse {
     pub skipped_reasons: SkippedBreakdown,
     /// True when the caller passed a `cursor` minted against a different in-RAM snapshot
     /// (a rescan happened between calls). The caller must restart pagination from the top.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cursor_invalidated: bool,
     /// Lifecycle notice when the server isn't fully ready (warming/building/rescanning); absent when
     /// ready. Lets a caller tell "index still loading — retry" from a genuine empty result.

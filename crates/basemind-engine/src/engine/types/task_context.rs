@@ -7,7 +7,7 @@ use super::LifecycleNotice;
 use crate::path::RelPath;
 
 /// Arguments of `code context`.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct TaskContextParams {
     /// The task, in plain words: what the code to find does or what is to be changed. May be empty
@@ -59,36 +59,36 @@ pub enum Role {
 }
 
 /// One definition of the working set.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ContextItem {
     pub path: RelPath,
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub symbol: String,
     /// 1-based first line; 0 for a callee, whose file is known but not its line.
     pub line: u32,
     pub role: Role,
     pub fidelity: Fidelity,
     /// How the call site that brought a caller in was resolved (`code_refs` grades).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<&'static str>,
     /// The signature or body, per `fidelity`; absent for a pointer and in an `estimate`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }
 
 /// The working set of a task.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct TaskContextResponse {
     pub task: String,
     /// Hash of the pack's items; pass it back as `if_none_match`. Absent while the index is not
     /// settled, so an incomplete pack is never reported unchanged, and in an `estimate`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
     /// `if_none_match` matched: the pack the caller holds is current, and `items` is empty.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unchanged: bool,
     /// The sizes are estimates: nothing was read.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub estimate: bool,
     /// What the pack was built from and what it holds.
     pub coverage: String,
@@ -97,22 +97,22 @@ pub struct TaskContextResponse {
     /// The budget the pack was packed to.
     pub token_budget: u32,
     /// An item got less fidelity than it ranked for, or was left out, to stay in the budget.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `token_budget` whenever `truncated` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     /// Items left out of the pack to stay in the budget.
-    #[serde(skip_serializing_if = "super::is_zero")]
+    #[serde(default, skip_serializing_if = "super::is_zero")]
     pub omitted: usize,
     pub items: Vec<ContextItem>,
     /// What a step could not see: a lane that did not run, a caller list or a body that could not
     /// be read.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

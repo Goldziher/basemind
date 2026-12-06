@@ -28,15 +28,15 @@ pub struct TestHit {
     /// `foo`). `co_change` appears only when the git-history index answers for HEAD.
     pub evidence: Vec<&'static str>,
     /// The test framework the file's language and the repository's manifests point to.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<&'static str>,
     /// A command that runs this file.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
 }
 
 /// The answer of `basemind code tests`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct TestsResponse {
     /// What named the target: `file`, `symbol` or `diff`.
     pub target: &'static str,
@@ -48,17 +48,17 @@ pub struct TestsResponse {
     pub run: Vec<String>,
     /// More files lay beyond the walk's bound.
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     pub coverage: GraphCoverage,
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
 
 /// `basemind code untested`: the symbols no test file reaches through the import graph.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct UntestedParams {
     /// Only symbols in a file at this path or under this directory.
@@ -82,7 +82,7 @@ pub struct UntestedSymbol {
 }
 
 /// The answer of `basemind code untested`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct UntestedResponse {
     /// Production files a test file reaches by imports.
     pub tested_files: usize,
@@ -95,7 +95,7 @@ pub struct UntestedResponse {
     pub truncated: bool,
     pub coverage: GraphCoverage,
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

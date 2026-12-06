@@ -9,7 +9,7 @@ use crate::path::RelPath;
 
 /// `basemind code impact`: the files that depend on a file, on the files defining a symbol, or on
 /// the files a change touches. Exactly one of `path`, `symbol` and `diff` names the target.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ImpactParams {
     /// A repository-relative file.
@@ -60,7 +60,7 @@ pub struct ImpactHit {
     /// The file one hop nearer the targets through which it was reached.
     pub via: RelPath,
     /// The file is part of an import cycle.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_cycle: bool,
 }
 
@@ -95,10 +95,10 @@ pub struct ImpactCaller {
     /// Call hops from the target: 1 for a direct caller.
     pub depth: u8,
     /// The callable definition holding the site; absent for a site outside any (module level).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// The same holder with its file, first line and kind; absent as `symbol` is.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder: Option<ImpactHolder>,
     /// The definition the site calls: the target at depth 1, else the `symbol` one hop nearer.
     pub calls: String,
@@ -119,7 +119,7 @@ pub struct ImpactCallee {
     /// The name called.
     pub name: String,
     /// The file defining it, when the resolution facts bind the call to a definition.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<RelPath>,
     /// `same_file` or `imported` when `path` is set, else `name_only`.
     pub resolution: &'static str,
@@ -172,52 +172,52 @@ pub struct ImpactStep {
 }
 
 /// The answer of `basemind code impact`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct ImpactResponse {
     /// `file`, `symbol` or `diff`.
     pub target: &'static str,
     /// The files the walk started from, in path order.
     pub targets: Vec<RelPath>,
     /// The definitions of a symbol target.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub definitions: Vec<ImpactDefinition>,
     /// A symbol name has more definitions than the walk reads: the targets are the first ones.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub targets_truncated: bool,
     /// Files the change touches, indexed or not: `0` means nothing changed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope_files: Option<usize>,
     /// Targets that are part of an import cycle.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets_in_cycles: Vec<RelPath>,
     /// Targets no resolved import reaches or leaves: the graph knows nothing of them.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_in_graph: Vec<RelPath>,
     pub depth: u8,
     /// Files reached, by depth and then path.
     pub affected_files: usize,
     pub affected: Vec<ImpactHit>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `depth` (files lie deeper) or `scan_cap` (more files than the walk reports).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     /// Symbol target: the call sites of its definitions, transitively to `depth` over proven
     /// edges, by depth then path and line. A `name_only` row is listed and never followed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callers: Vec<ImpactCaller>,
     /// `depth` (callers lie deeper), `limit` (more callers than are listed) or `scan_cap` (more
     /// definitions to look up than the walk examines).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callers_truncated_reason: Option<&'static str>,
     /// The files the targets import, transitively to `depth`, by depth and then path.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<ImpactHit>,
     /// `depth` or `scan_cap`, as for `truncated_reason`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies_truncated_reason: Option<&'static str>,
     /// Symbol target: the calls its definitions' bodies make, each graded like a caller.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<ImpactCallee>,
     /// The files impacted, targets excluded: the importers reached and the files holding a call
     /// site, each counted once. `--fail-above` compares against it.
@@ -228,20 +228,20 @@ pub struct ImpactResponse {
     /// before configuration before tests before external code within a depth.
     pub order: Vec<ImpactStep>,
     /// `--symbols`: the symbols the change touches.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<crate::engine::types::change_impact::ChangeImpact>,
     pub coverage: GraphCoverage,
     /// What the graph cannot see that bears on this answer.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
 
 /// `basemind code cycles`: the import cycles, or with `check_from` and `check_to` whether a new
 /// import would close one.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CyclesParams {
     /// Only cycles with a file at this path or under this directory.
@@ -279,49 +279,49 @@ pub struct CycleRow {
     /// Every file of the component, in path order.
     pub files: Vec<RelPath>,
     /// What a cycle means in the language of its files.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<&'static str>,
 }
 
 /// The import cycle list.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct CyclesList {
     /// Cycles reported, smallest first.
     pub cycle_count: usize,
     /// Files in the reported cycles.
     pub files_in_cycles: usize,
     /// Cycles left out by `max_size`.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub over_max_size: usize,
     pub cycles: Vec<CycleRow>,
     pub coverage: GraphCoverage,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
 
 /// Whether importing `to` from `from` would close a cycle.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct CycleCheck {
     pub from: RelPath,
     pub to: RelPath,
     pub would_close_cycle: bool,
     /// The existing chain from `to` back to `from` that the new import would close, as
     /// `to.rs:3 -> mid.rs:8 -> from.rs`; absent when there is none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closing_chain: Option<String>,
     pub coverage: GraphCoverage,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
 
 /// The answer of `basemind code cycles`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum CyclesResponse {
     List(CyclesList),
@@ -339,11 +339,11 @@ pub struct GraphCoverage {
     /// Per language with a resolver, what it resolved.
     pub languages: Vec<LanguageCoverageRow>,
     /// Indexed languages with no resolver: their imports are not in the graph.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without_resolver: Vec<String>,
     /// Files whose precise resolver gave up, per reason, with the first few paths. Absent when none
     /// did, so a healthy index keeps its previous answer shape.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
@@ -355,9 +355,9 @@ pub struct LanguageCoverageRow {
     /// Files the resolver read an import of.
     pub importers: u32,
     pub edges: u32,
-    #[serde(skip_serializing_if = "is_zero_u32")]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub type_only_edges: u32,
-    #[serde(skip_serializing_if = "is_zero_u32")]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub module_decl_edges: u32,
     /// Imports of modules outside the repository.
     pub external: u32,

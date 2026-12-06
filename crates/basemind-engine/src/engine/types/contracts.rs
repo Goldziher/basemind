@@ -18,7 +18,7 @@ pub const LIMIT_MAX: u32 = 10_000;
 /// `basemind code contracts`: the gRPC services a repository provides and the generated-stub clients
 /// that consume them, linked by canonical contract id (`grpc::pkg.Svc/Method`), and the message
 /// topics its code produces to and consumes from (`topic::<name>`).
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ContractsParams {
     /// List only the findings: providers with no consumer, consumers with no provider and ambiguous
@@ -59,7 +59,7 @@ pub struct OrphanProvider {
     pub provider: ContractSite,
     /// Files that construct a stub of the service without calling this method: a stub handed to
     /// other code reaches the method out of sight.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stub_files: Vec<RelPath>,
 }
 
@@ -140,33 +140,33 @@ pub struct ContractCounts {
 }
 
 /// The answer of `basemind code contracts`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct ContractsResponse {
     pub counts: ContractCounts,
     /// Matched contracts; absent under `check`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub links: Option<Vec<ContractLink>>,
     pub orphan_providers: Vec<OrphanProvider>,
     pub orphan_consumers: Vec<OrphanConsumer>,
     pub ambiguous: Vec<AmbiguousConsumer>,
     /// Matched message topics; absent under `check`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic_links: Option<Vec<TopicLink>>,
     /// Topics produced to and never consumed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orphan_topic_producers: Vec<OrphanTopic>,
     /// Topics consumed from and never produced to.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orphan_topic_consumers: Vec<OrphanTopic>,
     /// Wildcard subscriptions, each with the produced topics it matches.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambiguous_topics: Vec<AmbiguousTopic>,
     /// Findings per kind that `limit` left out.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted: BTreeMap<&'static str, usize>,
     /// What the analysis cannot see.
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

@@ -9,7 +9,7 @@ use super::graph::ImpactDefinition;
 use crate::path::RelPath;
 
 /// `basemind code safe-delete`: what deleting a symbol would break.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SafeDeleteParams {
     /// The symbol name: every indexed definition of it is checked.
@@ -17,7 +17,7 @@ pub struct SafeDeleteParams {
 }
 
 /// `basemind code rename-plan`: the edits a rename needs.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RenamePlanParams {
     /// The symbol name to rename.
@@ -33,7 +33,7 @@ pub struct ChangeSite {
     /// 1-based line of the call site.
     pub line: u32,
     /// The callable holding the site; absent at module level.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// How the site was established: `same_file`, `imported`, `path_match` or `name_only`.
     pub resolution: &'static str,
@@ -53,7 +53,7 @@ pub enum DeleteVerdict {
 }
 
 /// The answer of `basemind code safe-delete`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct SafeDeleteResponse {
     pub symbol: String,
     pub verdict: DeleteVerdict,
@@ -68,12 +68,12 @@ pub struct SafeDeleteResponse {
     /// Sites that only share the name: reported, never counted as breakage.
     pub unverified: Vec<ChangeSite>,
     /// `limit` or `scan_cap` when more call sites exist than were read.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     /// What the analysis could not see that bears on this answer.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
@@ -98,7 +98,7 @@ pub struct RenameEdit {
 }
 
 /// The answer of `basemind code rename-plan`: an edit list, never applied.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct RenamePlanResponse {
     pub symbol: String,
     pub new_name: String,
@@ -110,17 +110,17 @@ pub struct RenamePlanResponse {
     pub collisions: Vec<ImpactDefinition>,
     /// No unverified site, no cut list, no notice: the edit list is the whole rename.
     pub complete: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }
 
 /// `basemind code signature-check`: what a new signature would break.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SignatureCheckParams {
     /// The symbol name: every indexed definition of it is compared with the new signature.
@@ -152,14 +152,14 @@ pub struct SignatureDefinition {
     pub line: u32,
     pub kind: &'static str,
     /// The indexed signature; absent when the outline records none.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
     /// The indexed signature differs from the new one (whitespace aside).
     pub changed: bool,
 }
 
 /// The answer of `basemind code signature-check`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct SignatureCheckResponse {
     pub symbol: String,
     pub new_signature: String,
@@ -174,11 +174,11 @@ pub struct SignatureCheckResponse {
     /// Sites that only share the name: reported, never counted as breakage.
     pub unverified: Vec<ChangeSite>,
     /// `limit` or `scan_cap` when more call sites exist than were read.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

@@ -12,7 +12,7 @@ use crate::path::RelPath;
 
 /// `basemind code deadcode`: files no entry point reaches, symbols nothing names, and imports that
 /// resolve to nothing, each with a confidence tier and its reason.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct DeadcodeParams {
     /// Only findings in a file at this path or under this directory.
@@ -100,7 +100,7 @@ pub struct DeadImport {
     pub path: RelPath,
     /// 1-based line of the first occurrence of the specifier, when the file still holds its
     /// indexed content.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
     pub specifier: String,
     pub language: String,
@@ -116,23 +116,23 @@ pub struct DeadcodeCoverage {
     /// The kinds of finding analysed for this language (`files`, `symbols`, `imports`).
     pub analysed: Vec<&'static str>,
     /// What the analysis of this language cannot see.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
 /// The answer of `basemind code deadcode`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct DeadcodeResponse {
     /// Findings per kind and tier, after the `path`, `kind` and `tier` filters and before `limit`.
     pub counts: BTreeMap<&'static str, TierCounts>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<DeadFile>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbols: Option<Vec<DeadSymbol>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imports: Option<Vec<DeadImport>>,
     /// Findings per kind that `limit` left out.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub omitted: BTreeMap<&'static str, usize>,
     /// Files the manifests' targets, `[analysis] entry_points` and the `<script>`s of a package's
     /// `index.html` name. The walk also starts from each language's conventional entries (tests,
@@ -142,19 +142,19 @@ pub struct DeadcodeResponse {
     pub coverage: Vec<DeadcodeCoverage>,
     /// The indexed code languages whose definitions are not judged: a `symbols` finding says
     /// nothing about them, and their absence from the findings is not evidence of use.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub symbols_not_judged: Vec<String>,
     /// What the import graph knows.
     pub graph: GraphCoverage,
     /// What the analysis cannot see that bears on this answer.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// Why a requested kind could not be judged in full (the index is not ready, the resolve pass
     /// is unfinished, no resolver, unreadable files). `--fail-on-dead-code` fails on any of them
     /// rather than pass on a report that examined nothing.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incomplete: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

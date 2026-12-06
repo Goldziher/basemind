@@ -7,7 +7,7 @@ use super::LifecycleNotice;
 use crate::path::RelPath;
 
 /// `basemind code path`: how one definition reaches another through resolved call edges.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PathParams {
     /// The definition the route starts at: a symbol name (`name`, `Type::name`) or `path:line`.
@@ -37,7 +37,7 @@ pub struct PathStep {
     pub node: PathNode,
     /// The grade of the call edge from the previous step (`same_file` or `imported`); absent on the
     /// first step.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<&'static str>,
 }
 
@@ -64,7 +64,7 @@ pub struct PathBoundary {
     /// The unfollowed callee (`from` side) or caller (`to` side).
     pub name: String,
     /// The call site, when the index records it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<PathSite>,
     /// Whether the other side holds a definition of this name: following the call would very
     /// likely close the route.
@@ -94,25 +94,25 @@ pub struct PathUnreachable {
 }
 
 /// The answer of `basemind code path`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct PathResponse {
     pub from: PathNode,
     pub to: PathNode,
     pub reachable: bool,
     /// The shortest routes, up to `routes` of them; empty when none was found.
     pub routes: Vec<PathRoute>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unreachable: Option<PathUnreachable>,
     /// The search stopped at a bound, so a missing route or a missing shorter one is not proven:
     /// `depth` (`max_depth` calls) or `scan_cap` (definitions examined) or `limit` (a definition has
     /// more call sites than were read).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated_reason: Option<&'static str>,
     /// Definitions whose calls or callers were read.
     pub examined: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     pub elapsed_us: u64,
 }

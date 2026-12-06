@@ -46,7 +46,7 @@ pub struct ChangedFile {
     /// `added`, `deleted`, `modified` or `renamed`.
     pub status: &'static str,
     /// The path at the base revision, for a renamed file.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_path: Option<RelPath>,
 }
 
@@ -66,16 +66,16 @@ pub struct SymbolDependents {
     /// The commit of the index these dependents were read from.
     pub revision: String,
     /// Direct call sites of the symbol in that revision, by file and line.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callers: Vec<DependentCaller>,
     /// Files importing the file that defines the symbol, one import hop away.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub importers: Vec<RelPath>,
     /// Caller and importer files carrying the `test` path role.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<RelPath>,
     /// A dependents list stopped at its cap.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
 
@@ -84,7 +84,7 @@ pub struct SymbolDependents {
 pub struct ChangedSymbol {
     pub path: RelPath,
     /// The file's path at the base revision, when it was renamed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_path: Option<RelPath>,
     pub name: String,
     pub kind: &'static str,
@@ -92,21 +92,21 @@ pub struct ChangedSymbol {
     /// change; read from the head side, or from the base side for a removed symbol.
     pub symbol_id: String,
     /// The qualified name of the symbol holding this one, absent at the top level of a file.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
     pub change: SymbolChangeKind,
     /// The symbol's lines at the base; absent for an added symbol.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_span: Option<LineSpan>,
     /// The symbol's lines at the head; absent for a removed symbol.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_span: Option<LineSpan>,
     /// The diff hunks that overlap either span.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hunks: Vec<HunkRange>,
     /// The files that call or import the symbol, read from the index that holds its revision; absent
     /// when no index for that revision is available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependents: Option<SymbolDependents>,
 }
 
@@ -122,11 +122,11 @@ pub struct ChangeImpact {
     pub files: Vec<ChangedFile>,
     pub symbols: Vec<ChangedSymbol>,
     /// Extensions of changed files whose language has no outline: their symbols are not listed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unresolved_languages: Vec<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// Files whose symbols could not be compared, and why.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }
