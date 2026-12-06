@@ -31,8 +31,9 @@
 ;; import bind nothing. Names of another package and of another file of the same package are not in
 ;; this graph; the file import graph links those files.
 ;;
-;; Binding is flow-insensitive and does not shadow: a name declared in two nested scopes resolves to
-;; both. Values are not typed beyond what the declaration says, so `x := f()` and `a[i].b` stay
+;; Binding is flow-insensitive: a declaration is visible from the whole of its scope, even before the
+;; statement that makes it. A declaration shadows the same name of an enclosing scope (a scope's edge
+;; to its own declarations has a higher precedence than its edge to the scope around it). Values are not typed beyond what the declaration says, so `x := f()` and `a[i].b` stay
 ;; unresolved, and `_` binds like any other name.
 ;; ================================================================================================
 
@@ -104,7 +105,43 @@ inherit .methods
     (type_spec)
     (type_alias)
   ] @inner) @parent {
-  edge @inner.scope -> @parent.scope
+  if (not (eq (node-type @parent) "statement_list")) {
+    edge @inner.scope -> @parent.scope
+  }
+}
+
+; Statements of a block run in order: a name a statement declares is visible to the statements after
+; it and not to itself or the ones before. Each statement has `.seq`, where its own names are looked
+; up, and `.out`, which holds what it declares and continues to `.seq`; the next statement's `.seq`
+; continues from the `.out` before it. A statement that opens a scope of its own (a block, `if`,
+; `for` or `switch`) enters the sequence through that scope.
+(statement_list (_) @stmt) {
+  node @stmt.seq
+  node @stmt.out
+  edge @stmt.out -> @stmt.seq
+  if (or (eq (node-type @stmt) "block")
+         (eq (node-type @stmt) "if_statement")
+         (eq (node-type @stmt) "for_statement")
+         (eq (node-type @stmt) "expression_switch_statement")
+         (eq (node-type @stmt) "type_switch_statement")) {
+    edge @stmt.scope -> @stmt.seq
+  }
+  if (not (or (eq (node-type @stmt) "block")
+              (eq (node-type @stmt) "if_statement")
+              (eq (node-type @stmt) "for_statement")
+              (eq (node-type @stmt) "expression_switch_statement")
+              (eq (node-type @stmt) "type_switch_statement"))) {
+    node @stmt.scope
+    edge @stmt.scope -> @stmt.seq
+  }
+}
+
+(_ (statement_list . (_) @first)) @owner {
+  edge @first.seq -> @owner.scope
+}
+
+(statement_list (_) @previous . (_) @next) {
+  edge @next.seq -> @previous.out
 }
 
 [
@@ -124,20 +161,41 @@ inherit .methods
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Type definitions and methods
 
-; A type is a definition of its name in the scope around its declaration. Behind it a `.` step
+; A type is a definition of its name (entered into its scope below). Behind it a `.` step
 ; leads to its members.
 (type_declaration
   [
     (type_spec name: (type_identifier) @name) @spec
     (type_alias name: (type_identifier) @name) @spec
-  ]) @declaration {
+  ]) {
   node @name.def
   node @name.dot
   attr (@name.def) node_definition = @name
   attr (@name.dot) pop_symbol = "."
-  edge @declaration.scope -> @name.def
   edge @name.def -> @name.dot
   edge @name.dot -> @spec.members
+}
+
+; A package-level type enters the file scope, a type declared in a block the scope of that block.
+(source_file
+  (type_declaration
+    [
+      (type_spec name: (type_identifier) @name)
+      (type_alias name: (type_identifier) @name)
+    ])) @file {
+  edge @file.scope -> @name.def
+  attr (@file.scope -> @name.def) precedence = 1
+}
+
+(_
+  (statement_list
+    (type_declaration
+      [
+        (type_spec name: (type_identifier) @name)
+        (type_alias name: (type_identifier) @name)
+      ]))) @owner {
+  edge @owner.scope -> @name.def
+  attr (@owner.scope -> @name.def) precedence = 1
 }
 
 ; The members of a type continue into the methods declared with it as receiver.
@@ -191,6 +249,7 @@ inherit .methods
   node @name.def
   attr (@name.def) node_definition = @name
   edge @method.scope -> @name.def
+  attr (@method.scope -> @name.def) precedence = 1
 }
 
 ; `type A = B` promotes the members of B.
@@ -281,6 +340,7 @@ inherit .methods
   node @alias.def
   attr (@alias.def) node_definition = @alias
   edge @spec.scope -> @alias.def
+  attr (@spec.scope -> @alias.def) precedence = 1
 }
 
 ; `import "path"` binds the last element of the path, without a `/vN` major-version suffix.
@@ -293,6 +353,7 @@ inherit .methods
       node bound
       attr (bound) type = "pop_symbol", symbol = $1, is_definition, source_node = @path
       edge @spec.scope -> bound
+      attr (@spec.scope -> bound) precedence = 1
     }
   }
 }
@@ -304,6 +365,7 @@ inherit .methods
   node @name.def
   attr (@name.def) node_definition = @name
   edge @file.scope -> @name.def
+  attr (@file.scope -> @name.def) precedence = 1
 }
 
 ; Parameters, receivers and named results of a function, method or function literal.
@@ -314,6 +376,7 @@ inherit .methods
     node @name.def
     attr (@name.def) node_definition = @name
     edge @owner.scope -> @name.def
+    attr (@owner.scope -> @name.def) precedence = 1
   }
 }
 
@@ -324,6 +387,7 @@ inherit .methods
     node @name.def
     attr (@name.def) node_definition = @name
     edge @owner.scope -> @name.def
+    attr (@owner.scope -> @name.def) precedence = 1
   }
 }
 
@@ -350,19 +414,46 @@ inherit .methods
   }
 }
 
-; `x := ...`, `for k, v := range ...`, `switch v := x.(type)`, `case v := <-ch`, `var x ...` and
-; `const x ...`: the name enters the scope it is written in.
+; `x := ...`, `var x ...` and `const x ...` in a block: the name enters the statement's `.out`, so
+; the statement's own right-hand side and the statements before it do not see it.
+(statement_list (short_var_declaration left: (expression_list (identifier) @name)) @stmt) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @stmt.out -> @name.def
+  attr (@stmt.out -> @name.def) precedence = 1
+}
+
+(statement_list
+  [
+    (var_declaration (var_spec name: (identifier) @name))
+    (var_declaration (var_spec_list (var_spec name: (identifier) @name)))
+    (const_declaration (const_spec name: (identifier) @name))
+  ] @stmt) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @stmt.out -> @name.def
+  attr (@stmt.out -> @name.def) precedence = 1
+}
+
+; The names an `if`, `for` or `switch` header declares, `for k, v := range ...`,
+; `switch v := x.(type)`, `case v := <-ch` and the package-level `var` and `const`: the name enters
+; the scope it is written in.
 [
-  (short_var_declaration left: (expression_list (identifier) @name))
+  (if_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
+  (for_clause initializer: (short_var_declaration left: (expression_list (identifier) @name)))
+  (expression_switch_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
+  (type_switch_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
   (range_clause left: (expression_list (identifier) @name))
   (type_switch_statement alias: (expression_list (identifier) @name))
   (receive_statement left: (expression_list (identifier) @name))
-  (var_spec name: (identifier) @name)
-  (const_spec name: (identifier) @name)
+  (source_file (var_declaration (var_spec name: (identifier) @name)))
+  (source_file (var_declaration (var_spec_list (var_spec name: (identifier) @name))))
+  (source_file (const_declaration (const_spec name: (identifier) @name)))
 ] {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; `var x T` leads on to T.
@@ -413,6 +504,7 @@ inherit .methods
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 (type_parameter_declaration name: (identifier) @name type: (type_constraint (type_identifier) @type)) {

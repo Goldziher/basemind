@@ -32,6 +32,7 @@ use std::sync::{Arc, LazyLock};
 
 use stack_graphs::arena::Handle;
 use stack_graphs::graph::{Node, StackGraph};
+use stack_graphs::partial::PartialPath;
 use stack_graphs::stitching::{DatabaseCandidates, ForwardPartialPathStitcher, StitcherConfig};
 use tree_sitter_graph::Variables;
 use tree_sitter_stack_graphs::StackGraphLanguage;
@@ -431,8 +432,7 @@ fn stitch_file(
 
     let references: Vec<Handle<Node>> = graph.iter_nodes().filter(|h| graph[*h].is_reference()).collect();
 
-    let mut edges: Vec<ResolvedEdge> = Vec::new();
-    let mut seen: ahash::AHashSet<(u32, u32, u32, u32)> = ahash::AHashSet::new();
+    let mut found: Vec<PartialPath> = Vec::new();
     ForwardPartialPathStitcher::find_all_complete_partial_paths(
         &mut DatabaseCandidates::new(graph, partials, db),
         references,
@@ -440,24 +440,9 @@ fn stitch_file(
         &deadline,
         |g, _ps, path| {
             deadline.note_path();
-            let use_node = path.start_node;
-            let def_node = path.end_node;
-            if !g[def_node].is_definition() || !g[def_node].is_in_file(file) {
-                return;
-            }
-            if !g[use_node].is_in_file(file) {
-                return;
-            }
-            if let (Some((us, ue)), Some((ds, de))) = (span_bytes(g, use_node), span_bytes(g, def_node)) {
-                let key = (us, ue, ds, de);
-                if seen.insert(key) {
-                    edges.push(ResolvedEdge {
-                        use_start: us,
-                        use_end: ue,
-                        def_start: ds,
-                        def_end: de,
-                    });
-                }
+            let (use_node, def_node) = (path.start_node, path.end_node);
+            if g[def_node].is_definition() && g[def_node].is_in_file(file) && g[use_node].is_in_file(file) {
+                found.push(path.clone());
             }
         },
     )
@@ -467,6 +452,30 @@ fn stitch_file(
             deadline.summary()
         ))
     })?;
+
+    // A path whose reference has another path that shadows it (an inner declaration over an outer
+    // one, a local over a field) is not a binding: keep only the paths nothing shadows.
+    found.sort_by_key(|path| path.start_node);
+    let mut edges: Vec<ResolvedEdge> = Vec::new();
+    let mut seen: ahash::AHashSet<(u32, u32, u32, u32)> = ahash::AHashSet::new();
+    for group in found.chunk_by(|a, b| a.start_node == b.start_node) {
+        for path in group {
+            if group.iter().any(|other| other.shadows(partials, path)) {
+                continue;
+            }
+            if let (Some((us, ue)), Some((ds, de))) =
+                (span_bytes(graph, path.start_node), span_bytes(graph, path.end_node))
+                && seen.insert((us, ue, ds, de))
+            {
+                edges.push(ResolvedEdge {
+                    use_start: us,
+                    use_end: ue,
+                    def_start: ds,
+                    def_end: de,
+                });
+            }
+        }
+    }
     edges.sort_by_key(|edge| edge.use_start);
 
     tracing::debug!(

@@ -247,6 +247,8 @@ inherit .class_member_attr_scope
 inherit .class_parent_scope
 inherit .class_self_scope
 inherit .class_super_scope
+inherit .def_scope
+inherit .fn_visible
 inherit .function_returns
 inherit .global
 inherit .global_dot
@@ -361,6 +363,8 @@ inherit .parent_module
   node @mod.class_super_scope
   node @mod.function_returns
   node @mod.local_scope
+  node @mod.def_scope
+  node @mod.fn_visible
 }
 
 ;;
@@ -656,6 +660,13 @@ inherit .parent_module
 {
   edge @stmt.after_scope -> @stmt.before_scope
   let @stmt.local_scope = @stmt.before_scope
+  ; An assignment's targets are bound once its value is evaluated: `x = f(x)` reads the earlier `x`.
+  if (eq (node-type @stmt) "assignment") {
+    let @stmt.def_scope = @stmt.after_scope
+  }
+  if (not (eq (node-type @stmt) "assignment")) {
+    let @stmt.def_scope = @stmt.before_scope
+  }
 }
 
 [
@@ -666,9 +677,38 @@ inherit .parent_module
   edge @stmt.before_scope -> @block.before_scope
 }
 
-(function_definition (block) @block)
+; A function body sees the scope its definition sits in, except that a method body does not see the
+; names of its class body, only the scopes around the class.
+(function_definition (block) @block) @func
 {
-  edge @block.before_scope -> @block.local_scope
+  edge @block.before_scope -> @func.fn_visible
+}
+
+(module (_) @stmt) {
+  let @stmt.fn_visible = @stmt.before_scope
+}
+
+(_ (block (_) @stmt)) @owner {
+  if (eq (node-type @owner) "class_definition") {
+    let @stmt.fn_visible = @stmt.class_parent_scope
+  }
+  if (not (eq (node-type @owner) "class_definition")) {
+    let @stmt.fn_visible = @stmt.before_scope
+  }
+}
+
+; A comprehension has a scope of its own for the names its `for` clauses bind.
+(_
+  [
+    (list_comprehension)
+    (set_comprehension)
+    (dictionary_comprehension)
+    (generator_expression)
+  ] @comp) @parent
+{
+  node @comp.local_scope
+  edge @comp.local_scope -> @parent.local_scope
+  let @comp.def_scope = @comp.local_scope
 }
 
 [
@@ -788,6 +828,7 @@ inherit .parent_module
 
   edge @func.call -> return_value
   edge @body.before_scope -> @params.after_scope
+  attr (@body.before_scope -> @params.after_scope) precedence = 1
   edge @body.before_scope -> drop_scope
   edge drop_scope -> @func.bottom
   attr (drop_scope) type = "drop_scopes"
@@ -998,6 +1039,7 @@ inherit .parent_module
   ;;      uniform treatment of lambdas and function definitions.
   node @body.before_scope
   let @body.local_scope = @body.before_scope
+  let @body.def_scope = @body.before_scope
   edge @body.input -> @body.before_scope
 
   edge @lam.output -> @lam.call
@@ -1229,8 +1271,8 @@ inherit .parent_module
   attr (@name.def) node_definition = @name
   edge @pattern.output -> @pattern.local_scope
   edge @pattern.output -> @pattern.class_parent_scope
-  edge @pattern.local_scope -> @pattern.input
-  attr (@pattern.local_scope -> @pattern.input) precedence = 1
+  edge @pattern.def_scope -> @pattern.input
+  attr (@pattern.def_scope -> @pattern.input) precedence = 1
   attr (@pattern.input) node_definition = @name
   attr (@pattern.output) push_node = @name
 
