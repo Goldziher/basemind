@@ -201,6 +201,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   invocations, implementations and, where the grammar has one, imports.
 /// - 28: a Kotlin file records its `package` header as the module symbol the namespace resolvers read.
 /// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
+/// - 30: a Java `implements` or interface `extends` list records a generic, a qualified and a generic
+///   qualified interface as an inheritance edge, not only a bare name.
 pub const EXTRACT_EPOCH: u16 = 30;
 
 #[derive(Debug, Error)]

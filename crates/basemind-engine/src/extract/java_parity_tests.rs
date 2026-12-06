@@ -1,6 +1,7 @@
 //! Java's override `src/queries/java.scm` replaces the adapted TSLP `tags.scm` for every section
-//! (ADR-0048), so it must keep everything the fallback extracted: its calls and implementations match
-//! the fallback exactly, and its symbols are a superset, adding the declarations the fallback missed.
+//! (ADR-0048), so it must keep everything the fallback extracted: its calls match the fallback
+//! exactly, and its symbols and implementations are a superset, adding the declarations and the
+//! generic or qualified interface lists the fallback missed.
 
 use tree_sitter::{Query, Tree};
 
@@ -110,7 +111,8 @@ fn a_java_generic_or_qualified_implements_list_is_an_implementation() {
                class QualGeneric implements other.Handler<String> {}\n\
                interface Sub extends Handler<String> {}\n\
                enum E implements Handler<String> { E; }\n\
-               record R() implements Handler<String> {}\n";
+               record R() implements Handler<String> {}\n\
+               class Mix implements Handler<String>, other.Qualified {}\n";
     let l1 = super::l1::extract_l1("java", src.as_bytes()).expect("l1");
     let mut edges: Vec<(&str, &str)> = l1
         .implementations
@@ -123,6 +125,8 @@ fn a_java_generic_or_qualified_implements_list_is_an_implementation() {
         [
             ("E", "Handler"),
             ("Impl", "Handler"),
+            ("Mix", "Handler"),
+            ("Mix", "Qualified"),
             ("Qual", "Handler"),
             ("QualGeneric", "Handler"),
             ("R", "Handler"),

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Java `implements` and `extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so indexed Java files are re-extracted once (#840)
+- Java `implements` and interface-`extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so every indexed file is re-extracted once (#840)
 
 ### Changed
 

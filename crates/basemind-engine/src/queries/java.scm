@@ -1,7 +1,9 @@
 ;; Java. An override replaces the TSLP `tags.scm` fallback for every section. The method-call and
-;; implementations patterns below are the adapted upstream `tags.scm` patterns, unchanged, the calls
-;; section adds constructor and method-reference uses, and the symbols section extends them with
-;; the declarations the fallback missed; the parity test in `src/extract/java_parity_tests.rs` holds the override to everything the fallback extracted.
+;; bare-name implementations patterns below are the adapted upstream `tags.scm` patterns, unchanged;
+;; the calls section adds constructor and method-reference uses, the implementations section adds
+;; generic and qualified interface lists and every superclass shape, and the symbols section extends
+;; them with the declarations the fallback missed. The parity test in
+;; `src/extract/java_parity_tests.rs` holds the override to everything the fallback extracted.
 
 ;; section: symbols
 
