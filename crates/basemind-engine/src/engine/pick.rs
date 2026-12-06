@@ -38,7 +38,7 @@ pub(crate) fn is_nested(symbols: &[Symbol], symbol: &Symbol) -> bool {
 }
 
 /// [`Picked::occurrence`] of `picked` among `candidates`, the same-named definitions of `symbols`.
-fn occurrence_of(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) -> usize {
+pub(crate) fn occurrence_of(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) -> usize {
     let nested = is_nested(symbols, picked);
     let index = candidates
         .iter()
@@ -48,14 +48,18 @@ fn occurrence_of(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) ->
     if nested { index | NESTED_OCCURRENCE } else { index }
 }
 
-/// A definition's identity beyond its position: its signature, whitespace runs collapsed, and its
-/// position among the same-named definitions of that nesting with that signature. `git_log` follows
-/// a symbol through history by it, so a definition inserted, removed or reordered among same-named
-/// ones with other signatures (overloads, same-named methods of other types) does not change which
+/// A definition's identity beyond its position: its signature, whitespace runs collapsed, the
+/// qualified name of its container, and its position among the same-named definitions of that
+/// nesting and container with that signature. `git_log` follows a symbol through history by it, so a
+/// definition inserted, removed or reordered among same-named ones with other signatures (overloads,
+/// same-named methods of other types, same-signature methods of two containers) does not change which
 /// one is followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignatureKey {
     pub signature: String,
+    /// The container's qualified name (`None` at file level): two same-signature methods of
+    /// different types are told apart by it, not by their order.
+    pub container: Option<String>,
     pub position: usize,
 }
 
@@ -68,20 +72,38 @@ fn signature_text(symbol: &Symbol) -> String {
         .unwrap_or_default()
 }
 
+/// The qualified name of `symbol`'s container, or `None` at file level or when the outline predates
+/// scopes.
+fn container_of(symbols: &[Symbol], symbol: &Symbol) -> Option<String> {
+    let container = symbols.get(symbol.scope.container? as usize)?;
+    container
+        .scope
+        .qualified_name
+        .clone()
+        .or_else(|| Some(container.name.clone()))
+}
+
 /// The [`SignatureKey`] of `picked` among `candidates`, the same-named definitions of `symbols`.
 pub(crate) fn signature_key(symbols: &[Symbol], candidates: &[&Symbol], picked: &Symbol) -> SignatureKey {
     let nested = is_nested(symbols, picked);
     let signature = signature_text(picked);
+    let container = container_of(symbols, picked);
     let position = candidates
         .iter()
-        .filter(|c| is_nested(symbols, c) == nested && signature_text(c) == signature)
+        .filter(|c| {
+            is_nested(symbols, c) == nested && signature_text(c) == signature && container_of(symbols, c) == container
+        })
         .position(|c| std::ptr::eq(*c, picked))
         .unwrap_or(0);
-    SignatureKey { signature, position }
+    SignatureKey {
+        signature,
+        container,
+        position,
+    }
 }
 
 /// The definition `key` names among the same-named definitions of `symbols` that nest as
-/// `occurrence` does; `None` when no definition has that signature.
+/// `occurrence` does; `None` when no definition has that signature and container.
 pub(crate) fn nth_with_signature<'a>(
     symbols: &'a [Symbol],
     same_name: impl Iterator<Item = &'a Symbol>,
@@ -90,7 +112,11 @@ pub(crate) fn nth_with_signature<'a>(
 ) -> Option<&'a Symbol> {
     let nested = occurrence & NESTED_OCCURRENCE != 0;
     same_name
-        .filter(|s| is_nested(symbols, s) == nested && signature_text(s) == key.signature)
+        .filter(|s| {
+            is_nested(symbols, s) == nested
+                && signature_text(s) == key.signature
+                && container_of(symbols, s) == key.container
+        })
         .nth(key.position)
 }
 

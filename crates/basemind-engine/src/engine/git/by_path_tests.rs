@@ -218,6 +218,7 @@ fn log(path: Option<&str>, symbol: Option<&str>, cursor: Option<Cursor>) -> GitL
         encoding: Default::default(),
         files: true,
         hash_mode: None,
+        follow_moves: false,
     }
 }
 
