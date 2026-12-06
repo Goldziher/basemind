@@ -135,6 +135,7 @@ fn driven_file_map(max_queued_op_bytes: usize) -> (BTreeMap<String, (String, u64
         scope: &scope,
         embed: EmbedMode::Deferred,
         cancel: &cancel,
+        events: Default::default(),
         warmer: None,
     };
     let pool = scanner_pool(config.resources.scan_threads).expect("pool");

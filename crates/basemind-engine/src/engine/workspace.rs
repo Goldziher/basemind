@@ -74,6 +74,10 @@ pub struct Workspace {
     /// [`Engine::equip`](crate::engine::Engine). Absent for a workspace built without an engine, and
     /// then every read falls back to the process default (ADR-0050 decision 7).
     pools: std::sync::OnceLock<Arc<crate::engine::pools::EnginePools>>,
+    /// The events sink of the engine this workspace opened under, set once by
+    /// [`Engine::equip`](crate::engine::Engine). Absent for a workspace built without an engine, and
+    /// then every event goes to the process default.
+    events: std::sync::OnceLock<crate::events::Sink>,
     /// The host's outline caches shared between its read stacks, for a daemon-hosted workspace;
     /// `None` gives every map a cache of its own ([`Workspace::outlines`]).
     shared_outlines: Option<Arc<crate::engine::l1_shared::SharedOutlines>>,
@@ -393,6 +397,7 @@ impl Workspace {
             lang_rules: std::sync::OnceLock::new(),
             config,
             pools: std::sync::OnceLock::new(),
+            events: std::sync::OnceLock::new(),
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
@@ -497,6 +502,18 @@ impl Workspace {
     /// The pools and memory probe this workspace runs under: its engine's, else the process default.
     pub(crate) fn pools(&self) -> Arc<crate::engine::pools::EnginePools> {
         self.pools.get().map_or_else(Arc::default, Arc::clone)
+    }
+
+    /// Take `sink` as this workspace's events sink. The engine calls this once at open; a later call
+    /// changes nothing, so a process default installed afterwards does not replace it.
+    pub(crate) fn set_events(&self, sink: crate::events::Sink) {
+        let _ = self.events.set(sink);
+    }
+
+    /// The events sink this workspace's scans and gates report to: its engine's, else the process
+    /// default at emit time.
+    pub(crate) fn events(&self) -> crate::events::Sink {
+        self.events.get().cloned().unwrap_or_default()
     }
 
     /// What a `max_tokens` budget estimates a list item's cost by: the host's, or bytes / 4.

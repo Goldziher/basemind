@@ -149,17 +149,20 @@ pub struct PhaseSpan {
     /// The workspace the phases belong to, for the [`crate::events`] they report; none for a holder
     /// made by `default`, which reports nothing.
     workspace: Option<crate::workspace_id::WorkspaceId>,
+    /// The engine's sink, or the process default when the scan runs outside an engine.
+    events: crate::events::Sink,
     phase: Option<String>,
 }
 
 impl PhaseSpan {
-    /// A holder for a scan of the workspace `workspace`: each phase it enters and leaves is also
-    /// reported to the [`crate::events`] sink as a
+    /// A holder for a scan of the workspace `workspace` reporting to `events`: each phase it enters
+    /// and leaves is also reported to that sink as a
     /// [`ScanPhase`](crate::events::EngineEvent::ScanPhase) event.
-    pub fn for_workspace(workspace: &crate::workspace_id::WorkspaceId) -> Self {
+    pub fn for_workspace(workspace: &crate::workspace_id::WorkspaceId, events: crate::events::Sink) -> Self {
         Self {
             current: None,
             workspace: Some(workspace.clone()),
+            events,
             phase: None,
         }
     }
@@ -183,7 +186,7 @@ impl PhaseSpan {
         let Some(workspace) = &self.workspace else {
             return;
         };
-        crate::events::emit(|| crate::events::EngineEvent::ScanPhase {
+        crate::events::Sink::emit(&self.events, || crate::events::EngineEvent::ScanPhase {
             workspace: workspace.clone(),
             phase: phase.to_string(),
             state,

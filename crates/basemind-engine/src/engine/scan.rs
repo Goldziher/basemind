@@ -208,13 +208,15 @@ impl Workspace {
         let _embed_pass =
             (matches!(embed, EmbedMode::Inline) && scoped_paths.is_none()).then(crate::embeddings::begin_embed_pass);
         let (root, config) = (&self.root, &self.config);
+        let events = self.events();
         let report = if let Some(paths) = scoped_paths {
             let scan = if named {
-                crate::scanner::scan_named_paths_with_observer
+                crate::scanner::scan_named_paths_with_observer_with_sink
             } else {
-                crate::scanner::scan_paths_with_observer
+                crate::scanner::scan_paths_with_observer_with_sink
             };
             scan(
+                &events,
                 root,
                 &mut store,
                 config,
@@ -225,7 +227,8 @@ impl Workspace {
                 crate::retrieval_wiring::backend(),
             )
         } else {
-            crate::scanner::scan_with_observer(
+            crate::scanner::scan_with_observer_with_sink(
+                &events,
                 root,
                 &mut store,
                 config,
