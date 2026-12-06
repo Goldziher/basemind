@@ -171,10 +171,13 @@ impl VectorBackend for MemoryBackend {
                     }
                 }
             }
+            // A code sweep names content hashes, which are the rows' parent, not their chunk ids.
             Collection::Code => {
-                for key in keys {
-                    table.remove(key);
-                }
+                let dying: ahash::AHashSet<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                table.retain(|key, row| {
+                    !dying.contains(key.0.as_str())
+                        && !row.parent.as_deref().is_some_and(|parent| dying.contains(parent))
+                });
             }
         });
         record(&self.deleted, keys.iter().map(|key| (collection, key.clone())));

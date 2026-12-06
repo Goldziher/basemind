@@ -269,12 +269,10 @@ pub(crate) fn backend_purge_group(ws: &Workspace) -> PurgeOutcome {
     let cleared = (|| -> Result<(), String> {
         let backend = ws.vector_backend().map_err(|error| error.to_string())?;
         let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
-        let filter = Filter {
-            scope: Some(ws.scope.clone()),
-            ..Filter::default()
-        };
+        // The whole namespace, as the local purge clears its whole table: notes filed under an
+        // older scope are still this group's.
         backend
-            .clear(&ns, Collection::Memory, &filter)
+            .clear(&ns, Collection::Memory, &Filter::default())
             .map_err(|error| error.to_string())
     })();
     match cleared {

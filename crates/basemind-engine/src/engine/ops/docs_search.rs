@@ -173,9 +173,10 @@ mod enabled {
 /// matching the local lane's `array_has_any`. No filter passes every document.
 fn keywords_match(keywords: &[crate::extract::doc::DocKeyword], wanted: &[String]) -> bool {
     wanted.is_empty()
-        || keywords
-            .iter()
-            .any(|keyword| wanted.iter().any(|want| keyword.text.eq_ignore_ascii_case(want)))
+        || keywords.iter().any(|keyword| {
+            let have = keyword.text.to_lowercase();
+            wanted.iter().any(|want| have == want.to_lowercase())
+        })
 }
 
 impl Workspace {

@@ -332,10 +332,17 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::clear_core(&idx)?
         };
+        // A workspace that used this build's own stores before a host backend still holds their
+        // rows, and the host purge cannot reach them: purge both, whatever the current backend.
+        let local = vectors::purge_every_vector_row(self);
         let purge = if self.uses_local_backend() {
-            vectors::purge_every_vector_row(self)
+            local
         } else {
-            vectors_backend::backend_purge_group(self)
+            let host = vectors_backend::backend_purge_group(self);
+            vectors::PurgeOutcome {
+                purged: local.purged + host.purged,
+                failed: local.failed + host.failed,
+            }
         };
         vectors::forget_backfill_marks(self);
         Ok(MemoryClearResponse {
@@ -353,10 +360,15 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::delete_core(&idx, &self.scope, vis_byte, owner, &params.key)?
         };
+        let local = vectors::purge_vector_rows(self, params.visibility, owner, &params.key);
         let purge = if self.uses_local_backend() {
-            vectors::purge_vector_rows(self, params.visibility, owner, &params.key)
+            local
         } else {
-            vectors_backend::backend_purge_note(self, params.visibility, owner, &params.key)
+            let host = vectors_backend::backend_purge_note(self, params.visibility, owner, &params.key);
+            vectors::PurgeOutcome {
+                purged: local.purged + host.purged,
+                failed: local.failed + host.failed,
+            }
         };
         Ok(MemoryDeleteResponse {
             deleted,

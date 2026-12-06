@@ -84,7 +84,7 @@ pub fn doc_row_key(doc_key: &str, ordinal: u32) -> RowKey {
 /// The `(document key, chunk ordinal)` a [`doc_row_key`] names.
 #[must_use]
 pub fn doc_row_key_parts(key: &RowKey) -> Option<(&str, u32)> {
-    let (doc, ordinal) = key.0.split_once('\u{1}')?;
+    let (doc, ordinal) = key.0.rsplit_once('\u{1}')?;
     Some((doc, ordinal.parse().ok()?))
 }
 
