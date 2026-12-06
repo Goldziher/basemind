@@ -26,7 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `git log --query` and `--author` return the exact matches alone and fall back to typo-tolerant matches only when nothing matches exactly, and a term of digits (a pull request number, the number of a ticket key) is never approximated, so `--query 130103` no longer lists `130101` and `130133` (#778)
 - `git diff FILE --structural` text output lists the added and removed symbols by name and kind instead of one empty `@@ -0,0 +0,0 @@` hunk per symbol, and a pure-add or pure-delete hunk prints `+` / `-` markers on its lines (#780)
 
-
 ### Added
 
 Embedding basemind as a library (`basemind-engine`):
@@ -192,7 +191,6 @@ Observability and hardening:
 - Java: `class Child extends Base`, `extends Base<T>`, `extends pkg.Base` and `extends pkg.Base<T>` are implementations of `Base`, and an empty `code_refs --relation implementations` answer for a name defined nowhere in the index carries a note that implementations of external bases are matched by textual name only (#766)
 - `code_refs` callers of a pinned definition apply the `resolution` filter before the page is cut: the first page holds the matching rows, no page is empty while rows remain, and `total` counts the rows the filter admits (#767)
 - `code_refs` callers of a pinned definition are ranked (`same_file`, `imported`, `path_match`, `name_unique`, `scope_resolved`, `name_only`, `elsewhere`, then path and line) and paged by offset over up to 10000 collected call sites: page 1 is a prefix of a longer page, the proven callers come first, and `total` is the same on every page. `resolution_counts` counts every collected row before the filter, not only the page (#768)
-- A CLI query with a `--root` that does not exist exits 2 naming the path, and one whose root is neither a git repository, a directory with a `basemind.toml`, nor an already indexed workspace is refused with the root-guard guidance (exit 2), in-process and through the daemon alike; neither leaves a workspace directory behind (#788)
 - `basemind serve` answers a stdin line that is not valid UTF-8 or not JSON with `-32700 Parse error` (`id: null`) and a line over 16 MiB with `-32600` (the id read from its first 8 KiB, else `null`), and keeps serving; an invalid byte no longer ends the MCP session, and an over-long line is discarded as it is read rather than buffered. Blank lines are skipped (#789)
 - A `tools/call` (or `prompts/get`, `resources/read`, `completion/complete`, a list request) with malformed params is answered `-32602 Invalid params` naming the bad field, not `-32601 Method not found`; a method MCP does not define still gets `-32601` (#792)
 - `code_search` refuses an empty or blank `query` with `invalid_argument` on every lane (CLI exit 2), as `code_grep`, `docs_search` and `memory_search` do, instead of returning an empty success (#791)

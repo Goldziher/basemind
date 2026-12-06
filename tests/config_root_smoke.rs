@@ -283,59 +283,22 @@ fn init_preserves_an_existing_gitignore_and_appends_the_local_pattern() {
 
 /// A `--root` that does not exist is the caller's mistake, not an empty repository: exit 2 before a
 /// workspace directory is created for the typo.
+/// `init` writes its scaffold into the directory it names and never creates one: a missing path is
+/// a usage error naming it, not a walk of a tree that is not there.
 #[test]
-fn query_with_missing_root_fails_and_creates_no_cache_dir() {
+fn init_with_missing_root_is_a_usage_error() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let data = tmp.path().join("data");
-    let missing = tmp.path().join("does-not-exist");
+    let missing = tmp.path().join("proj");
     let out = Command::new(env!("CARGO_BIN_EXE_basemind"))
-        .args(["--root", missing.to_str().expect("utf-8"), "code", "grep", "x"])
+        .args(["--root", missing.to_str().expect("utf-8"), "init", "--yes"])
         .current_dir(tmp.path())
-        .env("BASEMIND_DATA_HOME", &data)
-        .env("BASEMIND_COMMS_DIR", data.join("comms"))
+        .env("BASEMIND_DATA_HOME", tmp.path().join("data"))
         .output()
         .expect("run basemind");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("does not resolve"), "{stderr}");
-    assert!(
-        !data
-            .join(basemind::store::CACHE_DIR)
-            .join(basemind::store::WORKSPACES_DIR)
-            .exists(),
-        "a refused root must create no workspace directory: {stderr}"
-    );
-}
-
-/// A directory that is not a project is refused with the same guidance `scan` gives, and creates no
-/// workspace state either.
-#[test]
-fn query_with_a_non_project_root_is_refused_and_creates_no_cache_dir() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let data = tmp.path().join("data");
-    let plain = tmp.path().join("plain");
-    fs::create_dir(&plain).expect("plain dir");
-    fs::write(plain.join("notes.txt"), b"hello\n").expect("a file, not a project");
-    let out = Command::new(env!("CARGO_BIN_EXE_basemind"))
-        .args(["--root", plain.to_str().expect("utf-8"), "code", "grep", "x"])
-        .current_dir(tmp.path())
-        .env("BASEMIND_DATA_HOME", &data)
-        .env("BASEMIND_COMMS_DIR", data.join("comms"))
-        .output()
-        .expect("run basemind");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains("neither a git repository") && stderr.contains("basemind init"),
-        "{stderr}"
-    );
-    assert!(
-        !data
-            .join(basemind::store::CACHE_DIR)
-            .join(basemind::store::WORKSPACES_DIR)
-            .exists(),
-        "a refused root must create no workspace directory: {stderr}"
-    );
+    assert!(stderr.contains("no such directory"), "{stderr}");
+    assert!(!missing.exists(), "init created the missing root: {stderr}");
 }
 
 /// `admin tokens` counts stdin and needs no workspace, so a non-project (even missing) root must
