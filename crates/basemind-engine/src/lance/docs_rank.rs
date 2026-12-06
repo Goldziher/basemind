@@ -353,11 +353,11 @@ pub fn rank_backend(
         ..Filter::default()
     };
     let to_hit = |hit: crate::vector_backend::VectorHit| -> Option<DocChunkHit> {
-        let (doc, ord) = hit.key.0.split_once('\u{1}')?;
+        let (doc, ord) = crate::vector_backend::doc_row_key_parts(&hit.key)?;
         if !allowed.contains(doc) {
             return None;
         }
-        resolve(doc, ord.parse().ok()?)
+        resolve(doc, ord)
     };
 
     let mut lanes: Vec<(&'static str, Vec<DocChunkHit>)> = Vec::new();

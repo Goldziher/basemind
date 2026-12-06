@@ -188,7 +188,7 @@ impl LanceBackend {
     /// The key a document row is written and found under: its document key and chunk ordinal.
     #[cfg(feature = "documents")]
     fn doc_hit_key(hit: &crate::lance::docs_schema::DocChunkHit) -> RowKey {
-        RowKey(format!("{}\u{1}{}", hit.doc_key, hit.chunk_ord))
+        crate::vector_backend::doc_row_key(&hit.doc_key, hit.chunk_ord)
     }
 
     /// The `(scope, visibility, owner)` a memory row key names ([`crate::vector_backend::memory_row_key`]),
@@ -560,6 +560,31 @@ impl VectorBackend for LanceBackend {
             }
             // Only the memory table records the write a row was embedded from.
             Collection::Code | Collection::Documents => Ok(AHashMap::new()),
+        }
+    }
+
+    fn clear(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        filter: &Filter,
+    ) -> Result<(), RetrievalError> {
+        self.check(ns)?;
+        match collection {
+            Collection::Memory => {
+                let Some(store) = self.memory_store(ns, false)? else {
+                    return Ok(());
+                };
+                let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
+                match (filter.visibility.as_deref(), filter.owner.as_deref()) {
+                    (Some(visibility), Some(owner)) => store.clear_memory_namespace(scope, visibility, owner),
+                    _ => store.clear_memory_scope(scope),
+                }
+                .map(|_| ())
+            }
+            Collection::Code | Collection::Documents => Err(RetrievalError::Store(
+                format!("clearing {collection:?} rows is not supported").into(),
+            )),
         }
     }
 

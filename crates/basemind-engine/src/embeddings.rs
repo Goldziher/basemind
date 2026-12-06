@@ -231,6 +231,16 @@ impl crate::scan_retrieval::Embedder for ScanEmbedder {
             .with_batch_tokens(spec.batch_tokens)
             .embed_batch(texts)
     }
+
+    fn embed_query(
+        &self,
+        spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+        query: &str,
+    ) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
+        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
+            .with_batch_tokens(spec.batch_tokens)
+            .embed_query(query)
+    }
 }
 
 /// Loaded, ready-to-query embedding engine. `Clone` is cheap (config is stack-only).

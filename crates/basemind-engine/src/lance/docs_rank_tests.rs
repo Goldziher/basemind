@@ -83,6 +83,15 @@ impl crate::vector_backend::VectorBackend for Recording {
         self.inner.stamps(ns, collection, keys)
     }
 
+    fn clear(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        filter: &crate::vector_backend::Filter,
+    ) -> Result<(), crate::scan_retrieval::RetrievalError> {
+        self.inner.clear(ns, collection, filter)
+    }
+
     fn nearest(
         &self,
         ns: &crate::vector_backend::VectorNamespace,

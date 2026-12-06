@@ -273,3 +273,48 @@ fn a_query_is_split_on_the_same_boundaries_as_a_row() {
         assert_eq!(keys(&punctuated), ["note"], "fuzzy={fuzzy}");
     }
 }
+
+/// A memory delete is located by its key and by the filter's scope, visibility and owner: a call
+/// naming another tier must not remove this row, and one naming it must.
+#[test]
+fn a_memory_delete_honours_the_filter_that_names_its_namespace() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let row = VectorRow {
+        parent: Some("scope".to_string()),
+        visibility: Some("individual".to_string()),
+        owner: Some("alice".to_string()),
+        ..VectorRow::new("n1", vec![1.0, 0.0])
+    };
+    backend
+        .upsert(&ns, Collection::Memory, RowBatch(vec![row]))
+        .unwrap();
+    let group = Filter {
+        scope: Some("scope".to_string()),
+        visibility: Some("group".to_string()),
+        owner: Some(String::new()),
+        ..Filter::default()
+    };
+
+    backend
+        .delete(&ns, Collection::Memory, &[key("n1")], &group)
+        .expect("delete");
+    assert_eq!(
+        backend.present(&ns, Collection::Memory, &[key("n1")]).unwrap().len(),
+        1,
+        "a delete naming another tier leaves this row"
+    );
+
+    let individual = Filter {
+        visibility: Some("individual".to_string()),
+        owner: Some("alice".to_string()),
+        ..group
+    };
+    backend
+        .delete(&ns, Collection::Memory, &[key("n1")], &individual)
+        .expect("delete");
+    assert!(
+        backend.present(&ns, Collection::Memory, &[key("n1")]).unwrap().is_empty(),
+        "the matching filter deletes it"
+    );
+}

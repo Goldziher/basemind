@@ -404,9 +404,11 @@ impl DocStore {
         .map_err(|error| RetrievalError::store(&error))
     }
 
-    /// Write the rows of `docs`, replacing only the chunk rows whose `(doc_key, chunk_ord)` pair is
-    /// in `docs` (and each document row, which the batch replaces whole): an upsert of one chunk of
-    /// a document leaves that document's other chunks in place.
+    /// Write the rows of `docs`. The chunk rows whose `(doc_key, chunk_ord)` pair is in `docs` are
+    /// replaced and a document's other chunks are left in place, so an upsert of one chunk is a
+    /// row-level update. A batch carries a document's complete chunk set when its chunk count
+    /// equals the document's stored `n_chunks` (or the document is new): only then is its metadata
+    /// row (title, keywords, chunk count) replaced too. A partial batch keeps the stored metadata.
     ///
     /// # Errors
     ///
@@ -417,18 +419,36 @@ impl DocStore {
         }
         let _shared = self.gate.read();
         let keys: Vec<String> = docs.iter().map(|doc| doc.doc_key.clone()).collect();
-        let pairs = chunk_pairs_predicate(docs);
+        // The stored metadata says whether this batch is the whole document: a batch of fewer
+        // chunks than the document holds is a row-level update and must not rewrite its title,
+        // keywords or chunk count with the ones synthesized from the batch.
+        let existing: ahash::AHashMap<String, DocMeta> = self
+            .documents(&keys)?
+            .into_iter()
+            .map(|meta| (meta.doc_key.clone(), meta))
+            .collect();
+        let whole: Vec<DocRows> = docs
+            .iter()
+            .filter(|doc| {
+                existing
+                    .get(&doc.doc_key)
+                    .is_none_or(|meta| usize::try_from(meta.n_chunks).ok() == Some(doc.chunks.len()))
+            })
+            .cloned()
+            .collect();
+        let whole_keys: Vec<String> = whole.iter().map(|doc| doc.doc_key.clone()).collect();
         let dim = self.lance.dim();
         self.block_on(async {
             // The document rows go first: a key is never present without its chunk rows.
             let meta = self.table(DOCS_TABLE).await?;
-            if meta
-                .count_rows(None)
-                .await
-                .with_context(|| format!("count {DOCS_TABLE}"))?
-                > 0
+            if !whole_keys.is_empty()
+                && meta
+                    .count_rows(None)
+                    .await
+                    .with_context(|| format!("count {DOCS_TABLE}"))?
+                    > 0
             {
-                for part in keys.chunks(KEYS_PER_STATEMENT) {
+                for part in whole_keys.chunks(KEYS_PER_STATEMENT) {
                     let list: Vec<String> = part
                         .iter()
                         .map(|key| format!("'{}'", escape_sql_literal(key)))
@@ -439,23 +459,24 @@ impl DocStore {
                     self.lance.after_commit(&meta, DOCS_TABLE).await;
                 }
             }
-            if !pairs.is_empty() {
+            if docs.iter().any(|doc| !doc.chunks.is_empty()) {
                 let chunks = self.table(DOC_CHUNKS_TABLE).await?;
-                if chunks
+                let populated = chunks
                     .count_rows(None)
                     .await
                     .with_context(|| format!("count {DOC_CHUNKS_TABLE}"))?
-                    > 0
-                {
+                    > 0;
+                for group in docs.chunks(KEYS_PER_STATEMENT) {
+                    let pairs = chunk_pairs_predicate(group);
+                    if pairs.is_empty() || !populated {
+                        continue;
+                    }
                     chunks
                         .delete(&pairs)
                         .await
                         .context("delete doc_chunks rows")?;
                     self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
                 }
-            }
-            if docs.iter().any(|doc| !doc.chunks.is_empty()) {
-                let chunks = self.table(DOC_CHUNKS_TABLE).await?;
                 chunks
                     .add(chunks_batch(dim, docs)?)
                     .execute()
@@ -463,11 +484,13 @@ impl DocStore {
                     .context("insert doc_chunks rows")?;
                 self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
             }
-            meta.add(super::docs_schema::docs_batch(docs)?)
-                .execute()
-                .await
-                .context("insert docs rows")?;
-            self.lance.after_commit(&meta, DOCS_TABLE).await;
+            if !whole.is_empty() {
+                meta.add(super::docs_schema::docs_batch(&whole)?)
+                    .execute()
+                    .await
+                    .context("insert docs rows")?;
+                self.lance.after_commit(&meta, DOCS_TABLE).await;
+            }
             Ok(())
         })
         .map_err(|error| RetrievalError::store(&error))

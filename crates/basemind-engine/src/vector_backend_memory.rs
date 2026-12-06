@@ -134,7 +134,7 @@ impl VectorBackend for MemoryBackend {
         ns: &VectorNamespace,
         collection: Collection,
         keys: &[RowKey],
-        _filter: &Filter,
+        filter: &Filter,
     ) -> Result<(), RetrievalError> {
         self.with_rows(ns, collection, |table| match collection {
             // A document's key names its chunks' parent, not their row keys: dropping the document
@@ -149,7 +149,16 @@ impl VectorBackend for MemoryBackend {
                             .is_some_and(|parent| dying.contains(parent))
                 });
             }
-            Collection::Code | Collection::Memory => {
+            // A memory row is located by its whole identity and by the filter's scope,
+            // visibility and owner: a call that names another tier must not remove this row.
+            Collection::Memory => {
+                for key in keys {
+                    if table.get(key).is_some_and(|row| filter.matches(row)) {
+                        table.remove(key);
+                    }
+                }
+            }
+            Collection::Code => {
                 for key in keys {
                     table.remove(key);
                 }
@@ -199,6 +208,11 @@ impl VectorBackend for MemoryBackend {
                 })
                 .collect()
         }))
+    }
+
+    fn clear(&self, ns: &VectorNamespace, collection: Collection, filter: &Filter) -> Result<(), RetrievalError> {
+        self.with_rows(ns, collection, |table| table.retain(|_, row| !filter.matches(row)));
+        Ok(())
     }
 
     fn nearest(

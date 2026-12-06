@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::config::ConfigV1;
-use crate::engine::types::memory::{MemoryPutParams, MemorySearchAnswer, MemorySearchToolParams, Visibility};
+use crate::engine::types::memory::{
+    MemoryDeleteParams, MemoryPutParams, MemorySearchAnswer, MemorySearchToolParams, Visibility,
+};
 use crate::engine::types::search::{CodeSearchParams, DocsSearchParams};
 use crate::engine::workspace::{OpenOptions, Workspace};
 use crate::scan_retrieval::{Embedder, EmbedderSpec, Retrieval, RetrievalError};
@@ -369,11 +371,71 @@ fn a_document_whose_first_host_embedding_failed_is_written_by_the_next_scan() {
         second.stats.docs_indexed, second.stats.reused_doc_extraction,
         "the second pass recovered from the stored blob, without re-extracting"
     );
+    let entry = store.lookup_doc("guide.md").expect("tracked");
+    assert!(
+        entry.embedded && entry.embed_attempted,
+        "the recovered document is recorded as settled: a later scan reuses it and pays nothing"
+    );
     let workspace = serve(store, root.path(), &config, &working);
     let docs = workspace
         .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
         .expect("docs_search answers after recovery");
     assert!(!docs.page.hits.is_empty(), "the recovered rows answer");
+}
+
+/// A partition set after `backend()` still names the namespace the scan writes: the builder order
+/// must not split the writes from the searches.
+#[test]
+fn a_partition_set_after_the_backend_names_the_namespace_the_scan_writes() {
+    crate::store::init_isolated_cache();
+    let root = fixture("partition");
+    let backend = Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    }));
+    let retrieval = Retrieval::none()
+        .embedder(Arc::new(Fixed))
+        .backend(backend.clone())
+        .partition("host-partition".to_string());
+    let workspace = scan_into(root.path(), &retrieval, &config());
+    let ns = workspace.vector_namespace().expect("namespace");
+    assert_eq!(ns.partition, "host-partition");
+    assert!(
+        !backend.rows(&ns, Collection::Code).is_empty(),
+        "the scan's code rows landed in the partition it names"
+    );
+}
+
+/// Deleting a note and clearing the group reach the host backend: the local purge walks
+/// `memory.lance/` directories that a host does not have.
+#[test]
+fn a_host_backend_drops_a_deleted_note_and_clears_the_group() {
+    let (_root, workspace, backend) = host();
+    let ns = workspace.vector_namespace().expect("namespace");
+    for key in ["kept", "gone"] {
+        workspace
+            .memory_put(MemoryPutParams {
+                key: key.to_string(),
+                value: "retry a failed upload".to_string(),
+                tags: None,
+                embed: true,
+                visibility: Visibility::Group,
+            })
+            .expect("save");
+    }
+    let rows = || backend.rows(&ns, Collection::Memory).len();
+    assert_eq!(rows(), 2, "both notes wrote a row");
+
+    workspace
+        .memory_delete_note(MemoryDeleteParams {
+            key: "gone".to_string(),
+            visibility: Visibility::Group,
+        })
+        .expect("delete");
+    assert_eq!(rows(), 1, "the deleted note's row went");
+
+    workspace.memory_clear_group().expect("clear");
+    assert_eq!(rows(), 0, "the clear removed every row");
 }
 
 /// With `[documents] embed = false` the host writes no document rows, and `docs_search` names the

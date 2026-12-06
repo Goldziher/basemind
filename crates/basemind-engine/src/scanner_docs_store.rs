@@ -520,31 +520,56 @@ pub(crate) fn strip_unwanted_vectors(store: &Store, config: &Config, filters: &F
 pub(crate) struct BackendDocuments {
     inner: DocumentLane,
     backend: Arc<dyn VectorBackend>,
-    embedder: Arc<dyn Embedder>,
-    partition: Option<String>,
+    /// The embedder and partition, shared with the retrieval so a builder call after the backend
+    /// still reaches this lane.
+    wiring: Arc<std::sync::Mutex<crate::scan_retrieval::HostWiring>>,
 }
 
 #[cfg(feature = "code-search")]
 impl BackendDocuments {
     /// The document lane of `backend`, embedding through `embedder` under `partition` (or the
     /// repository group).
+    #[cfg(test)]
     pub(crate) fn new(backend: Arc<dyn VectorBackend>, embedder: Arc<dyn Embedder>, partition: Option<String>) -> Self {
+        Self::with_wiring(
+            backend,
+            Arc::new(std::sync::Mutex::new(crate::scan_retrieval::HostWiring {
+                embedder,
+                partition,
+            })),
+        )
+    }
+
+    /// The document lane of `backend`, sharing the retrieval's live wiring.
+    pub(crate) fn with_wiring(
+        backend: Arc<dyn VectorBackend>,
+        wiring: Arc<std::sync::Mutex<crate::scan_retrieval::HostWiring>>,
+    ) -> Self {
         Self {
             inner: DocumentLane,
             backend,
-            embedder,
-            partition,
+            wiring,
         }
+    }
+
+    /// The host embedder this lane writes and probes with.
+    fn host_embedder(&self) -> Arc<dyn Embedder> {
+        self.wiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .embedder
+            .clone()
     }
 
     /// The namespace the host's document rows live in, resolved by the one rule the code lane and
     /// every query share.
     fn namespace(&self, store: &Store, config: &Config) -> Option<VectorNamespace> {
+        let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::scan_retrieval::backend_vectors::host_namespace(
             store,
             config,
-            self.embedder.as_ref(),
-            self.partition.as_deref(),
+            wiring.embedder.as_ref(),
+            wiring.partition.as_deref(),
         )
         .ok()
     }
@@ -604,7 +629,7 @@ impl BackendDocuments {
     fn rows_of(&self, config: &Config, key: &str, rows: DocRows) -> Option<RowBatch> {
         let spec = EmbedderSpec::from_config(config);
         let texts: Vec<&str> = rows.chunks.iter().map(|chunk| chunk.text.as_str()).collect();
-        let embeddings = self.embedder.embed_batch(&spec, &texts).ok()?;
+        let embeddings = self.host_embedder().embed_batch(&spec, &texts).ok()?;
         if embeddings.len() != rows.chunks.len() {
             return None;
         }
@@ -615,7 +640,7 @@ impl BackendDocuments {
             .into_iter()
             .zip(embeddings)
             .map(|(chunk, vector)| VectorRow {
-                key: RowKey(format!("{key}\u{1}{}", chunk.chunk_ord)),
+                key: crate::vector_backend::doc_row_key(key, chunk.chunk_ord),
                 parent: Some(key.to_string()),
                 ordinal: chunk.chunk_ord,
                 vector,
@@ -692,7 +717,7 @@ impl DocumentSink for BackendDocuments {
             return result;
         }
         let spec = EmbedderSpec::from_config(config);
-        let Ok(dim) = self.embedder.dim(&spec) else {
+        let Ok(dim) = self.host_embedder().dim(&spec) else {
             // A host embedder that cannot name its dimension cannot vector this document. Mark the
             // attempt so the unchanged fast path does not re-extract it on every later pass.
             if let Some(entry) = result.doc_upsert.as_mut() {
@@ -729,7 +754,7 @@ impl DocumentSink for BackendDocuments {
         // Probe the host embedder, not the local xberg model: the host lane embeds chunk text
         // itself at flush, so only this backend's model can say whether a document can pay its
         // vectors now.
-        self.embedder
+        self.host_embedder()
             .dim(&EmbedderSpec::from_config(config))
             .is_ok_and(|dim| dim > 0)
     }

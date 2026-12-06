@@ -98,7 +98,7 @@ mod enabled {
     /// context come from the same blob store the scan persisted.
     struct HostPage<'a> {
         store: &'a crate::store::Store,
-        blobs: ahash::AHashMap<String, String>,
+        blobs: ahash::AHashMap<String, (String, String)>,
         cache: std::cell::RefCell<ahash::AHashMap<String, Option<FileMapDoc>>>,
     }
 
@@ -111,7 +111,7 @@ mod enabled {
                 .map(|entry| {
                     (
                         crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest),
-                        entry.hash_hex.clone(),
+                        (entry.hash_hex.clone(), entry.config_digest.clone()),
                     )
                 })
                 .collect();
@@ -126,10 +126,15 @@ mod enabled {
             if let Some(cached) = self.cache.borrow().get(key) {
                 return cached.clone();
             }
-            let loaded = self
-                .blobs
-                .get(key)
-                .and_then(|hash| self.store.read_doc_by_hex(hash).ok().flatten());
+            // The blob is content-addressed and shared, so another workspace may have rewritten
+            // it under other chunk settings: the digest in the key must match the blob's.
+            let loaded = self.blobs.get(key).and_then(|(hash, digest)| {
+                self.store
+                    .read_doc_by_hex(hash)
+                    .ok()
+                    .flatten()
+                    .filter(|doc| doc.config_digest == *digest)
+            });
             self.cache.borrow_mut().insert(key.to_string(), loaded.clone());
             loaded
         }
@@ -164,7 +169,16 @@ mod enabled {
         }
     }
 
-    impl Workspace {
+    /// Whether a document's keywords carry any one of `wanted` (the argument's "any one matches"),
+/// matching the local lane's `array_has_any`. No filter passes every document.
+fn keywords_match(keywords: &[crate::extract::doc::DocKeyword], wanted: &[String]) -> bool {
+    wanted.is_empty()
+        || keywords
+            .iter()
+            .any(|keyword| wanted.iter().any(|want| keyword.text.eq_ignore_ascii_case(want)))
+}
+
+impl Workspace {
         /// `docs_search`: the ranking of the query (computed once per index generation and kept),
         /// and the page of it the cursor points at. Stops with [`EngineError::Cancelled`] once
         /// `cancelled` says so, between the ranking's steps and before the page is read: it runs on a
@@ -244,6 +258,20 @@ mod enabled {
                     .map(|page| page as &dyn crate::lance::docs_page::PageDocs)
             };
             let mut page = crate::lance::docs_page::page(page_docs, ranking, paging);
+            // A host backend holds vectors, not text: with embeddings off the scan wrote no
+            // document rows, so the lanes that did run had nothing to read. Say so instead of
+            // letting the empty page read as "no match".
+            if !self.uses_local_documents() && !self.config.documents.embed {
+                page.notice = Some(match page.notice.take() {
+                    Some(existing) => format!(
+                        "{existing}; document embeddings are off (`[documents] embed = false`), so a host \
+                         document backend wrote no document rows to search"
+                    ),
+                    None => "document embeddings are off (`[documents] embed = false`), so a host document \
+                             backend wrote no document rows to search"
+                        .to_string(),
+                });
+            }
             if let Some(reason) = refusal.filter(|_| page.hits.is_empty()) {
                 return Err(EngineError::invalid_argument(format!("`docs_search`: {reason}")));
             }
@@ -348,16 +376,18 @@ mod enabled {
             let ns = self.vector_namespace()?;
             let store = self.store_read();
             let live = LiveDocs::of_store(&store, filters.path.as_ref());
-            // One `doc_key -> blob hash` map for the whole ranking: a hit key is looked up here,
-            // never by scanning every document entry.
-            let blobs: ahash::AHashMap<String, String> = store
+            // One `doc_key -> (blob hash, extraction digest)` map for the whole ranking: a hit key
+            // is looked up here, never by scanning every document entry. The digest is checked
+            // against the blob's, so a blob another workspace rewrote under other chunk settings
+            // is not served as this key's text.
+            let blobs: ahash::AHashMap<String, (String, String)> = store
                 .index
                 .doc_files
                 .values()
                 .map(|entry| {
                     (
                         crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest),
-                        entry.hash_hex.clone(),
+                        (entry.hash_hex.clone(), entry.config_digest.clone()),
                     )
                 })
                 .collect();
@@ -366,19 +396,19 @@ mod enabled {
             let resolve = |doc_key: &str, ord: u32| -> Option<crate::lance::docs_schema::DocChunkHit> {
                 let mut cache = cache.borrow_mut();
                 let doc = cache.entry(doc_key.to_string()).or_insert_with(|| {
-                    blobs
-                        .get(doc_key)
-                        .and_then(|hash| store.read_doc_by_hex(hash).ok().flatten())
+                    let (hash, digest) = blobs.get(doc_key)?;
+                    store
+                        .read_doc_by_hex(hash)
+                        .ok()
+                        .flatten()
+                        .filter(|doc| doc.config_digest == *digest)
                 });
                 let doc = doc.as_ref()?;
-                // The local ranker keeps only documents whose extracted keywords include every
-                // requested one; the host holds no keyword column, so the blob's are read here.
-                if !filters.keywords.is_empty() {
-                    let keywords: Vec<String> =
-                        doc.keywords.iter().map(|keyword| keyword.text.to_ascii_lowercase()).collect();
-                    if !filters.keywords.iter().all(|wanted| keywords.contains(wanted)) {
-                        return None;
-                    }
+                // The local lane's rule (`array_has_any`): a document matches when it carries any
+                // one of the requested keywords. The host holds no keyword column, so the blob's
+                // are checked here.
+                if !keywords_match(&doc.keywords, &filters.keywords) {
+                    return None;
                 }
                 chunk_hit(doc_key, doc, ord)
             };
@@ -388,11 +418,7 @@ mod enabled {
                 let retrieval = self.retrieval();
                 let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
                 let embedder = std::sync::Arc::clone(&retrieval.embedder);
-                move |text: &str| -> Result<Vec<f32>, RetrievalError> {
-                    embedder
-                        .embed_batch(&spec, &[text])
-                        .map(|mut vectors| vectors.pop().unwrap_or_default())
-                }
+                move |text: &str| -> Result<Vec<f32>, RetrievalError> { embedder.embed_query(&spec, text) }
             };
             #[cfg(feature = "code-search")]
             let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> = if self.config.documents.embed {
@@ -431,6 +457,27 @@ mod enabled {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// The argument says "any one matches", as the local lane's `array_has_any` does: a
+        /// document carrying one requested keyword passes a two-keyword filter.
+        #[test]
+        fn a_host_document_matches_any_one_requested_keyword() {
+            use crate::extract::doc::DocKeyword;
+
+            let keyword = |text: &str| DocKeyword {
+                text: text.to_string(),
+                score: 1.0,
+                algorithm: "yake".to_string(),
+            };
+            let document = [keyword("Alpha")];
+            assert!(keywords_match(&document, &[]), "no filter passes every document");
+            assert!(keywords_match(&document, &["alpha".to_string()]));
+            assert!(
+                keywords_match(&document, &["beta".to_string(), "ALPHA".to_string()]),
+                "one match is enough"
+            );
+            assert!(!keywords_match(&document, &["beta".to_string()]));
+        }
 
         /// A failed embedder load used to be wrapped whole, so the lane message repeated
         /// `model unavailable:`. The reason is built once and named once.

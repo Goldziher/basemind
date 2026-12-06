@@ -257,7 +257,13 @@ fn requeue_pending_code(
                 tracing::warn!(rel = %rel_path, %error, "chunk sidecar damaged; the file is extracted again and its rows stay owed");
                 damaged.push(rel_path.into_owned());
             }
-            Ok(_) => settled.push(rel_path.into_owned()),
+            // No sidecar (or a torn prefix the blob store refuses): the file map still names a
+            // chunk blob that is gone, so settling would leave the file without rows for good.
+            Ok(None) => {
+                tracing::warn!(rel = %rel_path, "chunk sidecar missing; the file is extracted again and its rows stay owed");
+                damaged.push(rel_path.into_owned());
+            }
+            Ok(Some(_)) => settled.push(rel_path.into_owned()),
         }
     }
     drop(queued);

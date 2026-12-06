@@ -128,6 +128,17 @@ pub trait Embedder: Send + Sync {
 
     /// One vector per text, in order.
     fn embed_batch(&self, spec: &EmbedderSpec<'_>, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError>;
+
+    /// One query vector, with whatever query-side preparation `spec`'s model needs (a prefix, an
+    /// instruction). A host whose model needs none can leave the default, which embeds the text as
+    /// a batch of one. Without this a query would be embedded as a passage and lose the prefix the
+    /// stored rows were written with.
+    fn embed_query(&self, spec: &EmbedderSpec<'_>, query: &str) -> Result<Vec<f32>, RetrievalError> {
+        self.embed_batch(spec, &[query])?
+            .into_iter()
+            .next()
+            .ok_or_else(|| RetrievalError::ModelUnavailable("the embedder returned no vector".to_string()))
+    }
 }
 
 /// The vector store a scan writes chunk rows to. Each method logs its own failures where the
@@ -270,6 +281,15 @@ pub trait DocumentSink: Send + Sync {
     fn purge_unembedded(&self, store: &mut Store, config: &Config, filters: &Filters, scope: &str) -> bool;
 }
 
+/// The embedder and partition a host backend's scan writers use. The adapters share it with
+/// [`Retrieval`], so a call to `embedder` or `partition` after `backend` still reaches them: the
+/// order of the builder calls cannot split the scan's writes from its searches.
+#[cfg(feature = "code-search")]
+pub(crate) struct HostWiring {
+    pub(crate) embedder: std::sync::Arc<dyn Embedder>,
+    pub(crate) partition: Option<String>,
+}
+
 /// The retrieval implementations a scan runs with, passed to every scan entry point and held by the
 /// engine. Build one with [`Retrieval::none`] and the `embedder`, `vectors` and `documents`
 /// builders, or take this build's with [`Retrieval::local`]. Cloning shares the implementations.
@@ -288,6 +308,10 @@ pub struct Retrieval {
     /// which it can only build once it knows the workspace's repository group.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) local_backend: bool,
+    /// The embedder and partition the host scan writers share with this retrieval, so a builder
+    /// call after `backend` still reaches them.
+    #[cfg(feature = "code-search")]
+    pub(crate) wiring: std::sync::Arc<std::sync::Mutex<HostWiring>>,
     /// Whether document search reads this build's own document lane. A host backend only replaces
     /// it in a build with `code-search`, so a documents-only build keeps the local lane (and its
     /// Lance directory) even when a host backend is installed; host document vectors need
@@ -302,11 +326,16 @@ pub struct Retrieval {
 }
 
 impl Retrieval {
-    /// Use `embedder` for code chunks.
+    /// Use `embedder` for code chunks. The host scan writers share it, so this may be called
+    /// before or after [`Retrieval::backend`](crate::scan_retrieval::Retrieval::backend).
     #[cfg(feature = "code-search")]
     #[must_use]
     pub fn embedder(mut self, embedder: std::sync::Arc<dyn Embedder>) -> Self {
-        self.embedder = embedder;
+        self.embedder = std::sync::Arc::clone(&embedder);
+        self.wiring
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .embedder = embedder;
         self
     }
 
@@ -328,11 +357,20 @@ impl Retrieval {
 
     /// Live this retrieval's vectors in `partition` (`VectorNamespace::partition`) instead of the
     /// workspace's repository group. A host that names its own partition vectorises into it: the
-    /// scan's writes, its sweeps and every query then address the same namespace.
+    /// scan's writes, its sweeps and every query then address the same namespace. The host scan
+    /// writers share it, so this may be called before or after [`Retrieval::backend`](crate::scan_retrieval::Retrieval::backend).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     #[must_use]
     pub fn partition(mut self, partition: impl Into<String>) -> Self {
         self.partition = Some(partition.into());
+        #[cfg(feature = "code-search")]
+        {
+            self.wiring
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .partition
+                .clone_from(&self.partition);
+        }
         self
     }
 
@@ -368,6 +406,10 @@ impl Retrieval {
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) fn mark_local(mut self) -> Self {
         self.local_backend = true;
+        #[cfg(feature = "documents")]
+        {
+            self.documents_local = true;
+        }
         self
     }
 }

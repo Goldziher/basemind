@@ -189,6 +189,33 @@ impl LanceStore {
             .map_err(|error| RetrievalError::store(&error))
     }
 
+    /// Delete and purge every memory row of `scope`, of every tier and owner: the host backend's
+    /// counterpart of [`Self::purge_all_memory`], which this scope's notes belong to.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be deleted or the table cannot be purged.
+    pub fn clear_memory_scope(&self, scope: &str) -> Result<u64, RetrievalError> {
+        let predicate = format!("scope = '{}'", escape_sql_literal(scope));
+        self.purge_memory_where(&predicate)
+            .map_err(|error| RetrievalError::store(&error))
+    }
+
+    /// Delete and purge every memory row of one `(scope, visibility, agent_id)` namespace.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be deleted or the table cannot be purged.
+    pub fn clear_memory_namespace(
+        &self,
+        scope: &str,
+        visibility: &str,
+        agent_id: &str,
+    ) -> Result<u64, RetrievalError> {
+        self.purge_memory_where(&memory_namespace_predicate(scope, visibility, agent_id))
+            .map_err(|error| RetrievalError::store(&error))
+    }
+
     fn purge_memory_where(&self, predicate: &str) -> Result<u64> {
         self.inner.rt().block_on(async {
             let table = self.memory_table().await?;

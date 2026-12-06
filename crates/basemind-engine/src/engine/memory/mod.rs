@@ -332,7 +332,11 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::clear_core(&idx)?
         };
-        let purge = vectors::purge_every_vector_row(self);
+        let purge = if self.uses_local_backend() {
+            vectors::purge_every_vector_row(self)
+        } else {
+            vectors_backend::backend_purge_group(self)
+        };
         vectors::forget_backfill_marks(self);
         Ok(MemoryClearResponse {
             notes_removed,
@@ -349,7 +353,11 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::delete_core(&idx, &self.scope, vis_byte, owner, &params.key)?
         };
-        let purge = vectors::purge_vector_rows(self, params.visibility, owner, &params.key);
+        let purge = if self.uses_local_backend() {
+            vectors::purge_vector_rows(self, params.visibility, owner, &params.key)
+        } else {
+            vectors_backend::backend_purge_note(self, params.visibility, owner, &params.key)
+        };
         Ok(MemoryDeleteResponse {
             deleted,
             vector_stores_failed: purge.failed,

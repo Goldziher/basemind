@@ -35,7 +35,8 @@ pub enum Collection {
     /// Code chunks, written and swept by content (`cck`): a [`VectorRow::parent`] is the content
     /// hash, and a row's own key is its chunk id, which is what [`VectorBackend::nearest`] names.
     Code,
-    /// Document chunks, keyed by document (`doc_key`) and chunk.
+    /// Document chunks, keyed by document (`doc_key`) and chunk: a row's key is its
+    /// [`doc_row_key`](crate::vector_backend::doc_row_key), its parent the document key.
     Documents,
     /// Memory notes.
     Memory,
@@ -61,6 +62,21 @@ pub fn memory_row_key(scope: &str, visibility: &str, owner: &str, key: &str) -> 
 #[must_use]
 pub fn memory_note_key(key: &RowKey) -> &str {
     key.0.splitn(4, '\u{1}').nth(3).unwrap_or(&key.0)
+}
+
+/// The key of a document chunk row: its document key and chunk ordinal, joined with the unit
+/// separator. [`doc_row_key_parts`] reverses it; every writer and reader of [`Collection::Documents`]
+/// uses this shape, so a host must too.
+#[must_use]
+pub fn doc_row_key(doc_key: &str, ordinal: u32) -> RowKey {
+    RowKey(format!("{doc_key}\u{1}{ordinal}"))
+}
+
+/// The `(document key, chunk ordinal)` a [`doc_row_key`] names.
+#[must_use]
+pub fn doc_row_key_parts(key: &RowKey) -> Option<(&str, u32)> {
+    let (doc, ordinal) = key.0.split_once('\u{1}')?;
+    Some((doc, ordinal.parse().ok()?))
 }
 
 /// A set of row keys.
@@ -215,6 +231,11 @@ pub trait VectorBackend: Send + Sync {
         collection: Collection,
         keys: &[RowKey],
     ) -> Result<AHashMap<RowKey, i64>, RetrievalError>;
+
+    /// Remove every row of `collection` passing `filter`. The memory clear uses it: a host owns its
+    /// rows, so there is no directory to purge. A backend that cannot clear a collection fails
+    /// rather than answering success.
+    fn clear(&self, ns: &VectorNamespace, collection: Collection, filter: &Filter) -> Result<(), RetrievalError>;
 
     /// The `k` rows passing `filter` whose vectors are nearest `query`, best first.
     fn nearest(

@@ -14,8 +14,8 @@ use super::lance_visibility;
 use super::ops::WireMemoryEntry;
 use super::vectors::{
     BACKFILL_BATCH, BACKFILL_NOTES_PER_CALL, BACKFILL_PAGE, BACKFILL_TIME_BUDGET, CATCHING_UP, Claim, FETCH_SLACK,
-    MEMORY_SEARCH_MEANWHILE, Progress, RunningMark, UNRELATED_DISTANCE, claim_backfill, current_keys, decidable,
-    level_ttl, rows_owed, truth_join, unrelated_notice, whole_notes,
+    MEMORY_SEARCH_MEANWHILE, Progress, PurgeOutcome, RunningMark, UNRELATED_DISTANCE, claim_backfill, current_keys,
+    decidable, level_ttl, rows_owed, truth_join, unrelated_notice, whole_notes,
 };
 #[cfg(test)]
 use super::vectors::test_hooks;
@@ -247,6 +247,41 @@ fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEn
                 }
             }
             embedded
+        }
+    }
+}
+
+/// Remove a deleted note's row through the host backend, as the purge outcome the response
+/// reports.
+pub(crate) fn backend_purge_note(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) -> PurgeOutcome {
+    match backend_delete_note(ws, visibility, owner, key) {
+        Ok(()) => PurgeOutcome { purged: 1, failed: 0 },
+        Err(error) => {
+            tracing::warn!(%key, %error, "the note's row was not removed");
+            PurgeOutcome { purged: 0, failed: 1 }
+        }
+    }
+}
+
+/// Clear every row of the group's memory namespace through the host backend: a host owns its rows,
+/// so there is no directory to purge, and the group's scope covers every tier and owner.
+pub(crate) fn backend_purge_group(ws: &Workspace) -> PurgeOutcome {
+    let cleared = (|| -> Result<(), String> {
+        let backend = ws.vector_backend().map_err(|error| error.to_string())?;
+        let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
+        let filter = Filter {
+            scope: Some(ws.scope.clone()),
+            ..Filter::default()
+        };
+        backend
+            .clear(&ns, Collection::Memory, &filter)
+            .map_err(|error| error.to_string())
+    })();
+    match cleared {
+        Ok(()) => PurgeOutcome { purged: 1, failed: 0 },
+        Err(error) => {
+            tracing::warn!(%error, "the host backend did not clear the group's memory rows");
+            PurgeOutcome { purged: 0, failed: 1 }
         }
     }
 }

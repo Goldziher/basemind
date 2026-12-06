@@ -21,6 +21,9 @@ use crate::scan_retrieval::RetrievalError;
 pub const BATCH_MAX_DOCS: usize = 256;
 /// Row cap per commit pair; bounds the Arrow batch (rows x dim x 4 B) held in RAM.
 pub const BATCH_MAX_ROWS: usize = 4_096;
+/// Keys per delete predicate: a host batch can name thousands of chunks, and one unbounded
+/// `IN (...)` grows the SQL text and the planner with it.
+const SQL_KEYS_PER_STATEMENT: usize = 2_000;
 
 /// Auto-maintenance: prune a table's old versions every this many commits...
 const AUTO_PRUNE_EVERY: u64 = 32;
@@ -86,7 +89,8 @@ impl LanceStore {
     #[cfg(feature = "code-search")]
     pub fn replace_code_chunks_many(&self, items: Vec<(String, Vec<super::CodeRow>)>) -> Result<(), RetrievalError> {
         let hashes: Vec<String> = items.iter().map(|(hash, _)| hash.clone()).collect();
-        self.write_code_chunks(items, super::content_in(&hashes))
+        let predicates: Vec<String> = hashes.chunks(SQL_KEYS_PER_STATEMENT).map(super::content_in).collect();
+        self.write_code_chunks(items, predicates)
     }
 
     /// Write the rows of many contents, replacing only the rows whose `chunk_id` is in `items`: an
@@ -101,15 +105,16 @@ impl LanceStore {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|row| row.chunk_id.clone()))
             .collect();
-        self.write_code_chunks(items, super::chunk_in(&ids))
+        let predicates: Vec<String> = ids.chunks(SQL_KEYS_PER_STATEMENT).map(super::chunk_in).collect();
+        self.write_code_chunks(items, predicates)
     }
 
-    /// Delete `predicate`'s rows and append `items`, one commit pair.
+    /// Delete each predicate's rows and append `items`, one commit per delete.
     #[cfg(feature = "code-search")]
     fn write_code_chunks(
         &self,
         items: Vec<(String, Vec<super::CodeRow>)>,
-        predicate: String,
+        predicates: Vec<String>,
     ) -> Result<(), RetrievalError> {
         if items.is_empty() {
             return Ok(());
@@ -133,11 +138,13 @@ impl LanceStore {
                     .with_context(|| format!("count {table_name} rows"))?
                     > 0
                 {
-                    table
-                        .delete(&predicate)
-                        .await
-                        .with_context(|| format!("delete {} contents from {table_name}", items.len()))?;
-                    self.after_commit(&table, table_name).await;
+                    for predicate in predicates {
+                        table
+                            .delete(&predicate)
+                            .await
+                            .with_context(|| format!("delete {} contents from {table_name}", items.len()))?;
+                        self.after_commit(&table, table_name).await;
+                    }
                 }
                 let flat: Vec<super::CodeRow> = items.into_iter().flat_map(|(_, rows)| rows).collect();
                 if flat.is_empty() {

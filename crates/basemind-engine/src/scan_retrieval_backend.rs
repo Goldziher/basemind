@@ -19,23 +19,38 @@ use crate::vector_backend::{VectorBackend, VectorNamespace};
 pub struct BackendVectors {
     backend: Arc<dyn VectorBackend>,
     /// The embedding model the rows are written with, and the one the queries embed through. Its
-    /// `model_id` and `dim` are the namespace's, so writes and searches address the same rows.
+    /// `model_id` and `dim` are the namespace's, so writes and searches address the same rows. It
+    /// is shared with the retrieval, so a builder call after the backend still reaches it.
     #[cfg(feature = "code-search")]
-    embedder: Arc<dyn Embedder>,
+    wiring: Arc<std::sync::Mutex<crate::scan_retrieval::HostWiring>>,
     /// The caller's partition (`Retrieval::partition`), `None` for the repository group.
+    #[cfg(not(feature = "code-search"))]
     partition: Option<String>,
 }
 
 impl BackendVectors {
     /// The scan side of `backend`, writing rows under `embedder`'s namespace.
     #[cfg(feature = "code-search")]
+    #[cfg(test)]
     #[must_use]
     pub fn new(backend: Arc<dyn VectorBackend>, embedder: Arc<dyn Embedder>, partition: Option<String>) -> Self {
-        Self {
+        Self::with_wiring(
             backend,
-            embedder,
-            partition,
-        }
+            Arc::new(std::sync::Mutex::new(crate::scan_retrieval::HostWiring {
+                embedder,
+                partition,
+            })),
+        )
+    }
+
+    /// The scan side of `backend`, sharing the retrieval's live wiring.
+    #[cfg(feature = "code-search")]
+    #[must_use]
+    pub(crate) fn with_wiring(
+        backend: Arc<dyn VectorBackend>,
+        wiring: Arc<std::sync::Mutex<crate::scan_retrieval::HostWiring>>,
+    ) -> Self {
+        Self { backend, wiring }
     }
 
     /// The scan side of `backend` in a build without code rows.
@@ -48,7 +63,8 @@ impl BackendVectors {
     /// The one namespace rule the scan's writes and sweeps share with every query.
     #[cfg(feature = "code-search")]
     fn namespace(&self, store: &Store, config: &Config) -> Result<VectorNamespace, RetrievalError> {
-        host_namespace(store, config, self.embedder.as_ref(), self.partition.as_deref())
+        let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_namespace(store, config, wiring.embedder.as_ref(), wiring.partition.as_deref())
     }
 }
 

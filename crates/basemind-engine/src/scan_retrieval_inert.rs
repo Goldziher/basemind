@@ -36,6 +36,11 @@ impl Retrieval {
             backend: std::sync::Arc::new(Inert),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             local_backend: false,
+            #[cfg(feature = "code-search")]
+            wiring: std::sync::Arc::new(std::sync::Mutex::new(super::HostWiring {
+                embedder: std::sync::Arc::new(Inert),
+                partition: None,
+            })),
             #[cfg(feature = "documents")]
             documents_local: true,
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
@@ -213,6 +218,15 @@ impl crate::vector_backend::VectorBackend for Inert {
         _keys: &[crate::vector_backend::RowKey],
     ) -> Result<ahash::AHashMap<crate::vector_backend::RowKey, i64>, RetrievalError> {
         Ok(ahash::AHashMap::new())
+    }
+
+    fn clear(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _filter: &crate::vector_backend::Filter,
+    ) -> Result<(), RetrievalError> {
+        Ok(())
     }
 
     fn nearest(

@@ -356,6 +356,17 @@ fn a_document_upsert_replaces_only_its_own_chunk_rows() {
         ["doc\u{1}0", "doc\u{1}1"],
         "chunk 0 took the new one"
     );
+    // A batch naming fewer chunks than the document holds is a row-level update: the metadata row
+    // (its title, keywords and chunk count) is not rewritten from the batch.
+    let store = crate::lance::docs::DocStore::shared_existing(&group_store_dir_of(&group, "fixed", 4), 4, "fixed")
+        .expect("open the store")
+        .expect("the store exists");
+    let meta = store.documents(&["doc".to_string()]).expect("document metadata");
+    assert_eq!(meta.len(), 1);
+    assert_eq!(
+        meta[0].n_chunks, 2,
+        "a partial batch leaves the document's chunk count alone"
+    );
 }
 
 /// A wrong-dimension row is refused before the write starts, so the rows already stored survive.

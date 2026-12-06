@@ -109,11 +109,17 @@ impl Workspace {
         if !self.uses_local_backend() {
             let retrieval = self.retrieval();
             let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
-            let embedded = retrieval.embedder.embed_batch(&spec, &[text]).map_err(embed_error)?;
-            return embedded
-                .into_iter()
-                .next()
-                .ok_or_else(|| EngineError::internal("the host embedder returned no vector".to_string()));
+            // A query keeps the preset's query-side preparation: `embed_batch` alone embeds it as
+            // a passage and loses the prefix the stored rows were written with.
+            let embedded = if query {
+                retrieval.embedder.embed_query(&spec, text).map_err(embed_error)?
+            } else {
+                retrieval.embedder.embed_batch(&spec, &[text]).map_err(embed_error)?
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| EngineError::internal("the host embedder returned no vector".to_string()))?
+            };
+            return Ok(embedded);
         }
         let embedder = self
             .shared_embedder()
@@ -175,10 +181,7 @@ impl Workspace {
     /// model and dimension the configured preset produces.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) fn vector_namespace(&self) -> Result<crate::vector_backend::VectorNamespace, EngineError> {
-        #[cfg(feature = "code-search")]
         let host = !self.uses_local_backend();
-        #[cfg(not(feature = "code-search"))]
-        let host = false;
         let (model, dim) = if !host {
             let embedder = self
                 .shared_embedder()
@@ -194,8 +197,19 @@ impl Workspace {
                     .map_err(|error| EngineError::unavailable(error.to_string()))?;
                 (embedder.model_id(&spec), dim)
             }
+            // Without `code-search` there is no host `Embedder`: this build's own model writes the
+            // rows, and the identity is its model key, which is what `ScanEmbedder::model_id`
+            // returns in a build that has the feature. A preset name alone would not round-trip.
             #[cfg(not(feature = "code-search"))]
-            unreachable!("no host backend without the code-search feature")
+            {
+                let embedder = self
+                    .shared_embedder()
+                    .map_err(|error| EngineError::unavailable(error.to_string()))?;
+                (
+                    crate::embeddings::model_key(&self.config.documents.embedding_preset).into_owned(),
+                    embedder.dim(),
+                )
+            }
         };
         Ok(crate::vector_backend::VectorNamespace {
             partition: self
