@@ -225,7 +225,11 @@ pub fn render_summary(w: &mut impl Write, stats: &ScanStats, verbosity: Verbosit
         warn = pair("warn", stats.updated_with_warnings, style_warn),
         unchanged = pair("unchanged", stats.skipped_unchanged, Style::new()),
         failed = pair("failed", stats.read_failed + stats.extract_failed, style_fail),
-        skipped = pair("skipped", stats.skipped_too_large + stats.skipped_no_lang, Style::new(),),
+        skipped = pair(
+            "skipped",
+            stats.skipped_too_large + stats.skipped_no_lang + stats.skipped_binary,
+            Style::new(),
+        ),
         removed = pair("removed", stats.removed, style_warn),
     );
     let _ = writeln!(w, "{line}");
@@ -708,6 +712,27 @@ mod tests {
                 reused: false,
             },
         )
+    }
+
+    #[test]
+    fn scan_summary_counts_binary_skips() {
+        let stats = ScanStats {
+            skipped_binary: 3,
+            ..ScanStats::default()
+        };
+        let mut out = Vec::new();
+        render_summary(&mut out, &stats, Verbosity::Default);
+        let mut plain = String::new();
+        let mut in_escape = false;
+        for c in String::from_utf8(out).expect("utf8").chars() {
+            match (in_escape, c) {
+                (_, '\u{1b}') => in_escape = true,
+                (true, 'm') => in_escape = false,
+                (false, c) => plain.push(c),
+                (true, _) => {}
+            }
+        }
+        assert!(plain.contains("skipped 3"), "{plain}");
     }
 
     #[test]

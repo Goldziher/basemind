@@ -193,7 +193,12 @@ pub(crate) fn not_indexed_in(
     tool: &str,
     path: &RelPath,
 ) -> EngineError {
-    not_indexed_because(root, tool, path, index_facts(store, path))
+    let mut facts = index_facts(store, path);
+    if !facts.empty && !facts.is_document && !facts.blob_lost {
+        let config = crate::config::load(root).unwrap_or_else(|_| crate::config::default_for_root(root));
+        facts.skip = crate::engine::skip_reason::skip_reason(root, &config, path);
+    }
+    not_indexed_because(root, tool, path, facts)
 }
 
 /// What the file map says about a path the code map could not serve.
@@ -205,6 +210,8 @@ struct IndexFacts {
     is_document: bool,
     /// The path is in the file map, yet its extraction blob is absent or cannot be read.
     blob_lost: bool,
+    /// The scan rule that leaves the file out, when one does.
+    skip: Option<String>,
 }
 
 fn index_facts(store: &crate::store::Store, path: &RelPath) -> IndexFacts {
@@ -215,6 +222,7 @@ fn index_facts(store: &crate::store::Store, path: &RelPath) -> IndexFacts {
         empty: store.index.files.is_empty() && store.index.doc_files.is_empty(),
         is_document: store.lookup_doc(path).is_some(),
         blob_lost,
+        skip: None,
     }
 }
 
@@ -238,6 +246,11 @@ fn not_indexed_because(root: &std::path::Path, tool: &str, path: &RelPath, facts
         format!(
             "`{tool}`: `{path}` is indexed, but its cache entry is missing or damaged. Run \
              `index_rescan {{\"paths\":[\"{path}\"]}}` to rebuild it and retry."
+        )
+    } else if let Some(reason) = facts.skip.filter(|_| on_disk.as_ref().is_ok_and(|file| file.is_file())) {
+        format!(
+            "`{tool}`: `{path}` exists but is not indexed: it {reason}. `index_rescan` cannot change that: change \
+             that rule in `basemind.toml` first."
         )
     } else if on_disk.is_ok_and(|file| file.is_file()) {
         format!(
@@ -289,6 +302,20 @@ mod tests {
              text in it with `code_grep`, search it by meaning with `docs_search`, or read a line span with \
              `code_read`."
         );
+    }
+
+    #[test]
+    fn a_skipped_file_names_its_rule_and_does_not_advise_a_rescan() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.py"), b"x = 1\n").expect("write");
+        let facts = IndexFacts {
+            skip: Some("matches the `scan.exclude` pattern `gen`".to_string()),
+            ..IndexFacts::default()
+        };
+        let message = not_indexed_because(dir.path(), "code_outline", &RelPath::from("a.py"), facts).to_string();
+        assert!(message.contains("it matches the `scan.exclude` pattern `gen`"), "{message}");
+        assert!(message.contains("`index_rescan` cannot change that"), "{message}");
+        assert!(!message.contains("Run `index_rescan"), "{message}");
     }
 
     /// `code_grep` does not search PDFs or Office files, so their guidance names `docs_search` alone.

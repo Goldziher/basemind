@@ -77,6 +77,7 @@ impl RescanResponse {
             elapsed_ms,
             root,
             phases: stats.phases,
+            not_indexed: Vec::new(),
         }
     }
 }
@@ -323,12 +324,28 @@ impl Workspace {
         let root = self.root.display().to_string();
         progress.started();
         let whole_tree = scoped_paths.is_none();
+        let named = scoped_paths.clone().unwrap_or_default();
         let stats = scan(self, scoped_paths)?;
         if whole_tree {
             self.watch_health.note_rescanned();
         }
         progress.finished(stats.scanned);
-        Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
+        let mut response = RescanResponse::new(stats, started.elapsed().as_millis(), root);
+        response.not_indexed = self.skipped_among(&named);
+        Ok(response)
+    }
+
+    /// The files of `named` that a scan skips, each with the rule that does.
+    fn skipped_among(&self, named: &[PathBuf]) -> Vec<String> {
+        named
+            .iter()
+            .filter_map(|abs| {
+                let text = abs.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/");
+                let rel = crate::path::RelPath::from(text);
+                let reason = crate::engine::skip_reason::skip_reason(&self.root, &self.config, &rel)?;
+                Some(format!("{rel}: it {reason}"))
+            })
+            .collect()
     }
 
     /// `index_rescan` in this workspace's own store, reporting no progress: the shape
