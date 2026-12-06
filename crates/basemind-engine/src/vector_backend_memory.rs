@@ -122,9 +122,23 @@ impl VectorBackend for MemoryBackend {
         keys: &[RowKey],
         _filter: &Filter,
     ) -> Result<(), RetrievalError> {
-        self.with_rows(ns, collection, |table| {
-            for key in keys {
-                table.remove(key);
+        self.with_rows(ns, collection, |table| match collection {
+            // A document's key names its chunks' parent, not their row keys: dropping the document
+            // drops every chunk row that names it (the Lance document store deletes the same way).
+            Collection::Documents => {
+                let dying: ahash::AHashSet<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                table.retain(|key, row| {
+                    !dying.contains(key.0.as_str())
+                        && !row
+                            .parent
+                            .as_deref()
+                            .is_some_and(|parent| dying.contains(parent))
+                });
+            }
+            Collection::Code | Collection::Memory => {
+                for key in keys {
+                    table.remove(key);
+                }
             }
         });
         let mut deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
@@ -133,18 +147,25 @@ impl VectorBackend for MemoryBackend {
     }
 
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError> {
-        Ok(self.with_rows(ns, collection, |table| {
-            keys.iter()
-                .filter(|key| match collection {
-                    // A document is held under its doc key, which is its chunks' parent, not their
-                    // row key (the Lance document store answers the same question this way).
-                    Collection::Documents => table
-                        .values()
-                        .any(|row| row.parent.as_deref() == Some(key.0.as_str())),
-                    Collection::Code | Collection::Memory => table.contains_key(*key),
-                })
+        Ok(self.with_rows(ns, collection, |table| match collection {
+            // A document is held under its doc key, which is its chunks' parent, not their row key
+            // (the Lance document store answers the same question this way). One pass over the rows,
+            // so asking about every live document stays linear in the scan.
+            Collection::Documents => {
+                let parents: ahash::AHashSet<&str> = table
+                    .values()
+                    .filter_map(|row| row.parent.as_deref())
+                    .collect();
+                keys.iter()
+                    .filter(|key| parents.contains(key.0.as_str()))
+                    .cloned()
+                    .collect()
+            }
+            Collection::Code | Collection::Memory => keys
+                .iter()
+                .filter(|key| table.contains_key(*key))
                 .cloned()
-                .collect()
+                .collect(),
         }))
     }
 

@@ -629,3 +629,59 @@ fn a_purge_without_a_host_namespace_reports_failure() {
         "an unknown namespace is a purge that did not apply"
     );
 }
+
+/// A document that leaves the view's doc map has its host rows swept; the local lane deletes the
+/// same set, and a query would otherwise filter them out but never remove them.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_dropped_document_is_swept_from_the_host_backend() {
+    struct Fixed;
+
+    impl crate::scan_retrieval::Embedder for Fixed {
+        fn dim(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+            Ok(4)
+        }
+
+        fn model_id(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+            "fixed".to_string()
+        }
+
+        fn embed_batch(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+            texts: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+            Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+        }
+    }
+
+    let (_tmp, mut store, config, filters) = setup();
+    let hex = track(&mut store, &blob("swept", true), &["swept.md"]);
+    let backend = std::sync::Arc::new(crate::vector_backend_memory::MemoryBackend::new());
+    let embedder = std::sync::Arc::new(Fixed);
+    let sink = BackendDocuments::new(backend.clone(), embedder.clone(), None);
+    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&store, &config, embedder.as_ref(), None)
+        .expect("namespace");
+    let key = doc_key(&hex, "digest");
+
+    sink.flush(&mut store, &config, &filters, Vec::new(), crate::scanner_flush::REQUEUE_ALL);
+    assert_eq!(
+        backend
+            .present(&ns, Collection::Documents, &[RowKey(key.clone())])
+            .expect("present")
+            .len(),
+        1,
+        "the flush wrote the document's rows"
+    );
+
+    store.index.doc_files.clear();
+    store.dropped_doc_keys.push(key.clone());
+    sink.flush(&mut store, &config, &filters, Vec::new(), 0);
+    assert!(
+        backend
+            .present(&ns, Collection::Documents, &[RowKey(key)])
+            .expect("present")
+            .is_empty(),
+        "a dropped document's rows are swept"
+    );
+}

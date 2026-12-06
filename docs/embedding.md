@@ -154,7 +154,10 @@ What remains local-only: the default `LanceBackend` maps its namespaces to the t
 the engine has always kept, so the on-disk layout is unchanged, and its namespace partition must be
 the repository group. The code and document BM25/full-text indexes and the memory `memory.lance/`
 tables are LanceDB's; a host backend without a lexical lane serves only the vector lane. `maintain`
-and the store-ownership bookkeeping are no-ops for a host backend; a host owns its maintenance.
+and the store-ownership bookkeeping are no-ops for a host backend; a host owns its maintenance. A
+scan sweeps the rows of a document only once it saw that document's key drop (a removed file, a
+changed content, a document that stopped being embed-eligible), because the trait cannot enumerate a
+backend's rows; a host whose store outlives those keys collects them itself.
 
 ## Pools and gates
 

@@ -298,7 +298,6 @@ pub(crate) fn sync_document_rows(
         .flat_map(|key| live[key].paths.iter().cloned())
         .collect();
     drop(queued);
-    let mut blobless: Vec<String> = Vec::new();
     let mut damaged: Vec<String> = Vec::new();
     let mut pending: Vec<DocRows> = Vec::new();
     let mut pending_paths: Vec<String> = Vec::new();
@@ -352,14 +351,13 @@ pub(crate) fn sync_document_rows(
                     flush(&mut pending, &mut pending_paths, &mut rows);
                 }
             }
-            // No blob: the entry's next extraction writes one; nothing to build rows from now, so
-            // nothing is owed until then.
+            // No blob for a live entry: the blob store refuses a torn prefix (an interrupted put)
+            // and reports it as absent, and a collected one leaves the same hole. The entry is
+            // dropped so the next pass extracts the file again instead of trusting a blob that is
+            // not there.
             Ok(None) => {
-                tracing::debug!(
-                    key,
-                    "no blob for a live document; its rows wait for its next extraction"
-                );
-                blobless.extend(doc.paths.iter().cloned());
+                tracing::debug!(key, "no blob for a live document; the file is extracted again");
+                damaged.extend(doc.paths.iter().cloned());
             }
             Err(crate::store::StoreError::Io { source, .. }) => {
                 tracing::warn!(key, error = %source, "reading a document blob failed; its rows stay owed");
@@ -374,7 +372,6 @@ pub(crate) fn sync_document_rows(
     }
     flush(&mut pending, &mut pending_paths, &mut rows);
     drop(flush);
-    settled.append(&mut blobless);
     // An owed path the view no longer tracks has no rows to come.
     let tracked: AHashSet<&str> = live
         .values()
@@ -625,6 +622,39 @@ impl BackendDocuments {
         }
     }
 
+    /// Sweep the rows of the documents that left this view's doc map, except those the view still
+    /// names and those another view of the group holds.
+    fn sweep_dropped(
+        &self,
+        store: &Store,
+        config: &Config,
+        dropped: Vec<String>,
+        own_names: impl Fn(&str) -> bool,
+    ) {
+        let mut keys: Vec<RowKey> = dropped
+            .into_iter()
+            .filter(|key| !own_names(key))
+            .map(RowKey)
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let live = match store.group_live_doc_keys() {
+            Ok(live) => live,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "the group's live documents are unknown; no document rows are deleted"
+                );
+                return;
+            }
+        };
+        keys.retain(|key| !live.contains(&key.0));
+        keys.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        keys.dedup();
+        let _ = self.sweep(store, config, keys);
+    }
+
     /// The rows of one document, embedded with the host embedder.
     fn rows_of(&self, config: &Config, key: &str, rows: DocRows) -> Option<RowBatch> {
         let spec = EmbedderSpec::from_config(config);
@@ -768,6 +798,10 @@ impl DocumentSink for BackendDocuments {
             return 0;
         };
         let live = live_docs(store, config, filters);
+        // A document that left the doc tier has no rows to keep unless another view of the group
+        // still names it; the local lane sweeps the same set. A host backend cannot be listed, so
+        // a full pass sweeps only the keys it saw drop.
+        self.sweep_dropped(store, config, dropped, |key| live.contains_key(key));
         let keys: Vec<String> = live.keys().cloned().collect();
         if ns.dim == 0 {
             // No host vectors: no document row can be written. Settle every tracked path and the
@@ -858,8 +892,12 @@ impl DocumentSink for BackendDocuments {
                         Err(error) => tracing::warn!(key, %error, "the host backend did not store the document rows"),
                     }
                 }
-                // No blob: the entry's next extraction writes one; nothing to build rows from now.
-                Ok(None) => settled.extend(doc.paths.iter().cloned()),
+                // No blob for a live entry (a torn prefix the blob store refuses, or a collected
+                // blob): the entry is dropped so the next pass extracts the file again.
+                Ok(None) => {
+                    tracing::debug!(key, "no blob for a live document; the file is extracted again");
+                    damaged.extend(doc.paths.iter().cloned());
+                }
                 Err(crate::store::StoreError::Io { source, .. }) => {
                     tracing::warn!(key, error = %source, "reading a document blob failed; its rows stay owed");
                 }
