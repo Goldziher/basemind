@@ -61,7 +61,7 @@ pub struct MemorySearchToolParams {
 /// absence of the note asked for, or a listing. Every variant is an object: MCP types
 /// `structuredContent` as one, so a missing note is never `null`.
 #[cfg(feature = "memory")]
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum MemorySearchAnswer {
     Search(MemorySearchResponse),

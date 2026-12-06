@@ -269,6 +269,9 @@ pub(crate) fn embed_note(
     updated_at: i64,
 ) -> Result<(), String> {
     let embedding = ws.embed_passage(&params.value).map_err(|error| error.to_string())?;
+    if !ws.uses_local_backend() {
+        return backend_upsert_note(ws, params, owner, tags, updated_at, embedding);
+    }
     let lance = memory_lance_store(ws).map_err(|error| error.to_string())?;
     let row = MemoryRow {
         scope: ws.scope.clone(),
@@ -283,10 +286,46 @@ pub(crate) fn embed_note(
     on_store(&lance, "upsert_memory", move |lance| lance.upsert_memory(row)).map_err(|error| error.to_string())
 }
 
+/// Embed a saved note and upsert its vector row through the host's backend.
+fn backend_upsert_note(
+    ws: &Workspace,
+    params: &MemoryPutParams,
+    owner: &str,
+    tags: Vec<String>,
+    updated_at: i64,
+    embedding: Vec<f32>,
+) -> Result<(), String> {
+    let backend = ws.vector_backend().map_err(|error| error.to_string())?;
+    let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
+    let row = crate::vector_backend::VectorRow {
+        key: crate::vector_backend::RowKey(params.key.clone()),
+        parent: Some(ws.scope.clone()),
+        updated_at: Some(updated_at),
+        vector: embedding,
+        visibility: Some(lance_visibility(params.visibility).to_string()),
+        owner: Some(owner.to_string()),
+        tags,
+        ..crate::vector_backend::VectorRow::default()
+    };
+    backend
+        .upsert(
+            &ns,
+            crate::vector_backend::Collection::Memory,
+            crate::vector_backend::RowBatch(vec![row]),
+        )
+        .map_err(|error| format!("the vector backend did not store the note: {error}"))
+}
+
 /// Best-effort removal of one note's vector row from the configured model's store. The fjall
 /// record is the source of truth; a row that cannot be removed is logged, never an error, and the
 /// join keeps it from being served.
 pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) {
+    if !ws.uses_local_backend() {
+        if let Err(error) = backend_delete_note(ws, key) {
+            tracing::warn!(%key, %error, "the note's vector row was not removed");
+        }
+        return;
+    }
     let Some(lance) = memory_lance_store_if_any(ws) else {
         return;
     };
@@ -297,6 +336,19 @@ pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &
     if let Err(error) = deleted {
         tracing::warn!(%key, %error, "the note's vector row was not removed");
     }
+}
+
+/// Remove a note's row through the host's backend, named by its key.
+fn backend_delete_note(ws: &Workspace, key: &str) -> Result<(), String> {
+    let backend = ws.vector_backend().map_err(|error| error.to_string())?;
+    let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
+    backend
+        .delete(
+            &ns,
+            crate::vector_backend::Collection::Memory,
+            &[crate::vector_backend::RowKey(key.to_string())],
+        )
+        .map_err(|error| error.to_string())
 }
 
 /// How many of the repo group's vector stores a purge reached.
@@ -742,6 +794,9 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
         Err(error @ EngineError::InvalidArgument(_)) => return Err(error),
         Err(error) => return super::lexical::search(ws, params, &error.to_string(), started),
     };
+    if !ws.uses_local_backend() {
+        return backend_search(ws, params, embedding, started);
+    }
     let lance =
         memory_lance_store(ws).map_err(|unavailable| unavailable.refusal("memory_search", MEMORY_SEARCH_MEANWHILE))?;
     let catching_up = backfill_step(ws, params.visibility, vis_byte, owner);
@@ -808,6 +863,78 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
         hits,
         lexical: false,
         notice: (!notices.is_empty()).then(|| notices.join(". ")),
+        elapsed_us: elapsed_us(started),
+    })
+}
+
+/// `memory_search` by meaning through the workspace's host backend: the nearest note keys, joined
+/// against the notes exactly as the local lane is. The backend's rows are the save path's
+/// ([`embed_note`]), so the stamps a backend row reports settle it; a row without one is settled by
+/// the note's own stamp.
+fn backend_search(
+    ws: &Workspace,
+    params: MemorySearchParams,
+    embedding: Vec<f32>,
+    started: Instant,
+) -> Result<MemorySearchResponse, EngineError> {
+    let limit = params.limit.unwrap_or(10).min(100) as usize;
+    let (vis_byte, owner) = ws.memory_namespace(params.visibility);
+    let backend = ws.vector_backend()?;
+    let ns = ws.vector_namespace()?;
+    let filter = crate::vector_backend::Filter {
+        scope: Some(ws.scope.clone()),
+        visibility: Some(lance_visibility(params.visibility).to_string()),
+        owner: Some(owner.to_string()),
+        tags: params.tags.clone(),
+        ..crate::vector_backend::Filter::default()
+    };
+    let fetch = limit.saturating_mul(2).saturating_add(FETCH_SLACK);
+    let hits = backend
+        .nearest(
+            &ns,
+            crate::vector_backend::Collection::Memory,
+            &embedding,
+            &filter,
+            fetch,
+        )
+        .map_err(|error| {
+            EngineError::unavailable(format!(
+                "`memory_search`: the vector backend failed ({error}){}",
+                MEMORY_SEARCH_MEANWHILE
+                    .map(|meanwhile| format!(" {meanwhile}"))
+                    .unwrap_or_default()
+            ))
+        })?;
+    let keys: Vec<String> = hits.iter().map(|hit| hit.key.0.clone()).collect();
+    let read = ws.memory_stamps_wire(vis_byte, owner, &keys)?;
+    let stamps: AHashMap<String, Option<i64>> = keys.iter().cloned().zip(read).collect();
+    let raw: Vec<MemoryHit> = hits
+        .into_iter()
+        .map(|hit| MemoryHit {
+            updated_at: hit
+                .updated_at
+                .or_else(|| stamps.get(&hit.key.0).copied().flatten())
+                .unwrap_or(i64::MIN),
+            key: hit.key.0,
+            distance: 1.0 - hit.score,
+        })
+        .collect();
+    let current = current_keys(&raw, &stamps);
+    let mut notes: AHashMap<String, Option<WireMemoryEntry>> = AHashMap::new();
+    let unread: Vec<String> = current.iter().take(limit).cloned().collect();
+    let read = ws.memory_get_many_wire(vis_byte, owner, unread.clone())?;
+    notes.extend(unread.into_iter().zip(read));
+    let joined = truth_join(decidable(&raw, &stamps, &notes), &notes, &params.tags, limit);
+    let (hits, unrelated): (Vec<MemorySearchHit>, Vec<MemorySearchHit>) = joined
+        .hits
+        .into_iter()
+        .partition(|hit| hit.distance <= UNRELATED_DISTANCE);
+    let notice = (!unrelated.is_empty()).then(|| unrelated_notice(unrelated.len()));
+    Ok(MemorySearchResponse {
+        query: params.query,
+        hits,
+        lexical: false,
+        notice,
         elapsed_us: elapsed_us(started),
     })
 }

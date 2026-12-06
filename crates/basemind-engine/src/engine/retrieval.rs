@@ -10,7 +10,7 @@
 use std::sync::{Arc, PoisonError};
 
 use super::Workspace;
-#[cfg(any(feature = "memory", feature = "code-search"))]
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 use super::error::EngineError;
 use crate::embeddings::SharedEmbedder;
 
@@ -83,6 +83,16 @@ impl Workspace {
     #[cfg(any(feature = "memory", feature = "code-search"))]
     fn embed_with(&self, text: &str, query: bool) -> Result<Vec<f32>, EngineError> {
         require_text(text, query)?;
+        #[cfg(feature = "code-search")]
+        if !self.uses_local_backend() {
+            let retrieval = self.retrieval();
+            let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
+            let embedded = retrieval.embedder.embed_batch(&spec, &[text]).map_err(embed_error)?;
+            return embedded
+                .into_iter()
+                .next()
+                .ok_or_else(|| EngineError::internal("the host embedder returned no vector".to_string()));
+        }
         let embedder = self
             .shared_embedder()
             .map_err(|error| EngineError::unavailable(error.to_string()))?;
@@ -94,28 +104,74 @@ impl Workspace {
         embedded.map_err(embed_error)
     }
 
-    /// The repository group's code-chunk vector store, opened on first use. It is shared by every
-    /// worktree of the group ([`crate::lance::code_store_dir`]), so a search reads only the contents
-    /// this workspace's file map names. Only a writer (holding the workspace lock) creates or
-    /// rebuilds it; any other open reads a matching one ([`crate::lance::LanceStore::open_existing`]).
-    #[cfg(feature = "code-search")]
-    pub(crate) fn lance_store(&self) -> Result<Arc<crate::lance::LanceStore>, super::lance_cell::Unavailable> {
-        self.lance.get_or_open(|| {
-            let embedder = self.shared_embedder().map_err(|e| format!("embedder init: {e}"))?;
-            let (dim, model) = (embedder.dim(), embedder.model());
-            let (dir, writer) = {
-                let store = self.store_read();
-                (
-                    crate::lance::code_store_dir_of(&store.identity.group, model, dim),
-                    store.holds_writer_lock(),
-                )
-            };
-            let opened = if writer {
-                crate::lance::LanceStore::open(&dir, dim, model)
-            } else {
-                crate::lance::LanceStore::open_existing(&dir, dim, model)
-            };
-            opened.map(Arc::new).map_err(|e| format!("open LanceStore: {e}"))
+    /// Take `retrieval` as this workspace's retrieval stack: the engine calls this once at open.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn set_retrieval(&self, retrieval: crate::scan_retrieval::Retrieval) {
+        let _ = self.retrieval.set(retrieval);
+    }
+
+    /// This workspace's retrieval stack: its engine's, else this build's.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn retrieval(&self) -> crate::scan_retrieval::Retrieval {
+        self.retrieval
+            .get_or_init(crate::scan_retrieval::Retrieval::local)
+            .clone()
+    }
+
+    /// The vector store every search and scan write goes through: the host's when its retrieval
+    /// stack names one, else this build's LanceDB backend over the workspace's repository group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn vector_backend(&self) -> Result<Arc<dyn crate::vector_backend::VectorBackend>, EngineError> {
+        if let Some(backend) = self.vector_backend.get() {
+            return Ok(Arc::clone(backend));
+        }
+        let backend = match self.retrieval().host_backend() {
+            Some(backend) => backend,
+            None => Arc::new(crate::lance::backend::LanceBackend::for_group(
+                self.identity.group.clone(),
+                self.config.documents.embedding_preset.clone(),
+            )),
+        } as Arc<dyn crate::vector_backend::VectorBackend>;
+        Ok(Arc::clone(self.vector_backend.get_or_init(|| backend)))
+    }
+
+    /// Whether this workspace answers its searches and writes its scan rows through this build's
+    /// own LanceDB stores.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn uses_local_backend(&self) -> bool {
+        self.retrieval().uses_local_backend()
+    }
+
+    /// The namespace the workspace's vectors live in: its repository group, and the embedding
+    /// model and dimension the configured preset produces.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn vector_namespace(&self) -> Result<crate::vector_backend::VectorNamespace, EngineError> {
+        #[cfg(feature = "code-search")]
+        let host = !self.uses_local_backend();
+        #[cfg(not(feature = "code-search"))]
+        let host = false;
+        let (model, dim) = if !host {
+            let embedder = self
+                .shared_embedder()
+                .map_err(|error| EngineError::unavailable(error.to_string()))?;
+            (embedder.model().to_string(), embedder.dim())
+        } else {
+            #[cfg(feature = "code-search")]
+            {
+                let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
+                let embedder = &self.retrieval().embedder;
+                let dim = embedder
+                    .dim(&spec)
+                    .map_err(|error| EngineError::unavailable(error.to_string()))?;
+                (embedder.model_id(&spec), dim)
+            }
+            #[cfg(not(feature = "code-search"))]
+            unreachable!("no host backend without the code-search feature")
+        };
+        Ok(crate::vector_backend::VectorNamespace {
+            partition: self.identity.group.as_str().to_string(),
+            model: crate::vector_backend::ModelId(model),
+            dim,
         })
     }
 }

@@ -17,7 +17,6 @@ use super::types::refs::{CodeRefsParams, CodeRefsResult};
 use super::types::search::{CodeSearchHit, CodeSearchRanking, HitEvidence, LaneUnavailable};
 use super::{EngineError, Workspace};
 use crate::embeddings::RerankControl;
-use crate::lance::CodeChunkHit;
 use crate::path::RelPath;
 use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
@@ -462,27 +461,7 @@ fn semantic_hits(
     meanwhile: Option<&str>,
 ) -> Result<Vec<CodeSearchHit>, EngineError> {
     let embedding = query_embedding(ws, query, near)?;
-    let lance = ws
-        .lance_store()
-        .map_err(|unavailable| unavailable.refusal("code_search", meanwhile))?;
-    // A change scope narrows the candidates to its contents; a view larger than the pre-filter
-    // leaves its list unnamed and the caller's hydration drops a hit no live file holds.
-    let view_contents = scope
-        .is_none()
-        .then(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER))
-        .flatten();
-    let Some(live) = vector_live(scope, view_contents) else {
-        let hits_raw = lance
-            .search_code_chunks(embedding, limit, None)
-            .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))?;
-        return Ok(semantic_seeds(hits_raw));
-    };
-    let hits_raw = knn_within(live.as_ref(), limit, |chunk, fetch| {
-        lance
-            .search_code_chunks(embedding.clone(), fetch, Some(chunk))
-            .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))
-    })?;
-    Ok(semantic_seeds(hits_raw))
+    backend_hits(ws, embedding, limit, scope, meanwhile)
 }
 
 /// The query's vector, pulled [`crate::search::near::TARGET_WEIGHT`] of the way toward `near`'s
@@ -517,16 +496,18 @@ fn vector_live<'a>(
 /// set, so a scope larger than one vector query can name still ranks within itself.
 ///
 /// Each merge sorts, deduplicates by chunk id and truncates to `limit`, so the window stays at most
-/// two pages however many chunks the scope spans instead of retaining every chunk's page.
+/// two pages however many chunks the scope spans instead of retaining every chunk's page. The
+/// backend's own lane cuts the same way ([`backend_hits`]); the tests drive this one directly.
+#[cfg_attr(not(test), allow(dead_code, reason = "the lane under test drives it directly"))]
 fn knn_within(
     contents: &[String],
     limit: usize,
-    mut search: impl FnMut(&[String], usize) -> Result<Vec<CodeChunkHit>, EngineError>,
-) -> Result<Vec<CodeChunkHit>, EngineError> {
+    mut search: impl FnMut(&[String], usize) -> Result<Vec<crate::lance::CodeChunkHit>, EngineError>,
+) -> Result<Vec<crate::lance::CodeChunkHit>, EngineError> {
     if contents.is_empty() || limit == 0 {
         return Ok(Vec::new());
     }
-    let mut hits: Vec<CodeChunkHit> = Vec::new();
+    let mut hits: Vec<crate::lance::CodeChunkHit> = Vec::new();
     for chunk in contents.chunks(crate::lance::CODE_LIVE_PREFILTER) {
         hits.extend(search(chunk, limit)?);
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
@@ -540,14 +521,73 @@ fn knn_within(
 
 /// Pointer seeds for the vector lane's rows. A row's own path and metadata are not used: the chunk
 /// and its live paths are resolved by `hydrate_hits`, like every other lane's.
-fn semantic_seeds(hits: Vec<CodeChunkHit>) -> Vec<CodeSearchHit> {
+fn semantic_seeds(hits: Vec<crate::vector_backend::VectorHit>) -> Vec<CodeSearchHit> {
     hits.into_iter()
         .map(|hit| {
-            let mut seed = seed(hit.chunk_id);
-            seed.distance = Some(hit.distance);
+            let mut seed = seed(hit.key.0);
+            // The backend's score is higher-is-better; the local lane's L2 distance is its
+            // negation.
+            seed.distance = Some(-hit.score);
             seed
         })
         .collect()
+}
+
+/// The vector lane through the workspace's [`crate::vector_backend::VectorBackend`]: the rows are
+/// keyed by chunk id, so the hydration that follows is the local store's. The live-content
+/// pre-filter is the filter's parents, named below [`crate::lance::CODE_LIVE_PREFILTER`] and left
+/// to hydration above it, exactly as the local lane does.
+fn backend_hits(
+    ws: &Workspace,
+    embedding: Vec<f32>,
+    limit: usize,
+    scope: Option<&ScopeContents>,
+    meanwhile: Option<&str>,
+) -> Result<Vec<CodeSearchHit>, EngineError> {
+    let refused = |error: crate::scan_retrieval::RetrievalError| {
+        let mut message = format!("`code_search`: the vector backend failed ({error})");
+        if let Some(meanwhile) = meanwhile {
+            message.push(' ');
+            message.push_str(meanwhile);
+        }
+        EngineError::unavailable(message)
+    };
+    let backend = ws.vector_backend()?;
+    let ns = ws.vector_namespace()?;
+    let view_contents = scope
+        .is_none()
+        .then(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER))
+        .flatten();
+    let Some(live) = vector_live(scope, view_contents) else {
+        let hits = backend
+            .nearest(
+                &ns,
+                crate::vector_backend::Collection::Code,
+                &embedding,
+                &crate::vector_backend::Filter::default(),
+                limit,
+            )
+            .map_err(refused)?;
+        return Ok(semantic_seeds(hits));
+    };
+    // A scope larger than one vector query can name is ranked in [`crate::lance::CODE_LIVE_PREFILTER`]
+    // sized chunks and merged best-first, exactly as the local lane does.
+    let mut hits: Vec<crate::vector_backend::VectorHit> = Vec::new();
+    for chunk in live.chunks(crate::lance::CODE_LIVE_PREFILTER) {
+        let filter = crate::vector_backend::Filter {
+            parents: Some(chunk.iter().cloned().map(crate::vector_backend::RowKey).collect()),
+            ..crate::vector_backend::Filter::default()
+        };
+        hits.extend(
+            backend
+                .nearest(&ns, crate::vector_backend::Collection::Code, &embedding, &filter, limit)
+                .map_err(refused)?,
+        );
+        hits.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
+        hits.dedup_by(|a, b| a.key == b.key);
+        hits.truncate(limit);
+    }
+    Ok(semantic_seeds(hits))
 }
 
 /// Keyword lane: native BM25 over the Fjall index, hydrating each ranked `chunk_id` into a pointer.

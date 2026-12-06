@@ -18,6 +18,8 @@ impl Retrieval {
         let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
         #[cfg(feature = "documents")]
         let retrieval = retrieval.documents(std::sync::Arc::new(crate::scanner_docs_lane::DocumentLane));
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = retrieval.mark_local();
         retrieval
     }
 }

@@ -137,7 +137,7 @@ pub struct DocsRanking {
 }
 
 /// One page of a ranking, as `docs_search` answers it.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocsPage {
     pub query: String,
     pub hits: Vec<DocHit>,

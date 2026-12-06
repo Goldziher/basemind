@@ -3,20 +3,21 @@
 //! document lane, and a host builds its own bundle from it. A test of what the real stack does
 //! lives with it, in the retrieval layer.
 
-#[cfg(any(feature = "documents", feature = "code-search"))]
 #[cfg(feature = "documents")]
 use std::path::Path;
 
 use super::Retrieval;
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+use super::RetrievalError;
 #[cfg(any(feature = "documents", feature = "code-search"))]
-use super::{RetrievalError, VectorStore};
+use super::VectorStore;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 use crate::config::Config;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 use crate::store::Store;
 
 /// The seams of a build without a retrieval stack.
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 struct Inert;
 
 impl Retrieval {
@@ -31,6 +32,10 @@ impl Retrieval {
             vectors: std::sync::Arc::new(Inert),
             #[cfg(feature = "documents")]
             documents: std::sync::Arc::new(Inert),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            backend: std::sync::Arc::new(Inert),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            local_backend: false,
         }
     }
 }
@@ -153,5 +158,73 @@ impl super::DocumentSink for Inert {
         _scope: &str,
     ) -> bool {
         true
+    }
+}
+
+/// No vector store: every search finds nothing, and a write is accepted and dropped.
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+impl crate::vector_backend::VectorBackend for Inert {
+    fn capabilities(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+    ) -> Result<crate::vector_backend::VectorCapabilities, RetrievalError> {
+        Ok(crate::vector_backend::VectorCapabilities {
+            lexical: false,
+            host_collected: true,
+        })
+    }
+
+    fn upsert(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _rows: crate::vector_backend::RowBatch,
+    ) -> Result<(), RetrievalError> {
+        Ok(())
+    }
+
+    fn delete(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _keys: &[crate::vector_backend::RowKey],
+    ) -> Result<(), RetrievalError> {
+        Ok(())
+    }
+
+    fn present(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _keys: &[crate::vector_backend::RowKey],
+    ) -> Result<crate::vector_backend::KeySet, RetrievalError> {
+        Ok(crate::vector_backend::KeySet::default())
+    }
+
+    fn nearest(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _query: &[f32],
+        _filter: &crate::vector_backend::Filter,
+        _k: usize,
+    ) -> Result<Vec<crate::vector_backend::VectorHit>, RetrievalError> {
+        Ok(Vec::new())
+    }
+
+    fn lexical(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _text: &str,
+        _filter: &crate::vector_backend::Filter,
+        _k: usize,
+        _fuzzy: bool,
+    ) -> Result<Vec<crate::vector_backend::VectorHit>, RetrievalError> {
+        Ok(Vec::new())
+    }
+
+    fn maintain(&self, _ns: &crate::vector_backend::VectorNamespace) -> Result<(), RetrievalError> {
+        Ok(())
     }
 }

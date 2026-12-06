@@ -144,7 +144,7 @@ mod enabled {
                 token_budget,
                 budgeted: omitted > 0 || downgraded,
                 truncated: omitted > 0,
-                truncated_reason: (omitted > 0).then_some(BUDGET_REASON),
+                truncated_reason: (omitted > 0).then_some(BUDGET_REASON.to_string()),
                 omitted,
                 items: if unchanged { Vec::new() } else { items },
                 notes,
@@ -259,7 +259,7 @@ mod enabled {
                         line,
                         role: Role::Caller,
                         fidelity: Fidelity::Pointer,
-                        resolution: Some(hit.resolution.as_str()),
+                        resolution: Some(hit.resolution.as_str().to_string()),
                         text: None,
                     };
                     Some((grade(hit.resolution), related(caller, Fidelity::Signature)))
@@ -551,7 +551,7 @@ mod enabled {
             let view = |name: &str, line: u32| SearchHitView {
                 path: RelPath::from("src/a.rs"),
                 line,
-                kind: "function",
+                kind: "function".to_string(),
                 name: name.to_string(),
                 signature: None,
                 stale: false,

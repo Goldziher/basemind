@@ -960,7 +960,7 @@ fn classify_status_item(item: &gix::status::Item, out: &mut WorkingTreeStatus) {
     use gix::status::Item;
     match item {
         Item::IndexWorktree(iw) => classify_index_worktree(iw, out),
-        Item::TreeIndex(ti) => classify_tree_index(ti, out),
+        Item::TreeIndex(ti) => status::classify_tree_index(ti, out),
     }
 }
 
@@ -980,32 +980,6 @@ fn classify_index_worktree(item: &gix::status::index_worktree::Item, out: &mut W
             out.modified
                 .push(crate::path::RelPath::from(dirwalk_entry.rela_path.as_slice()));
             let _ = source;
-        }
-    }
-}
-
-fn classify_tree_index(change: &gix::diff::index::Change, out: &mut WorkingTreeStatus) {
-    use gix::diff::index::Change as C;
-    match change {
-        C::Addition { location, .. } => {
-            if let Some(p) = decode_path(location) {
-                out.staged_added.push(p);
-            }
-        }
-        C::Deletion { location, .. } => {
-            if let Some(p) = decode_path(location) {
-                out.staged_deleted.push(p);
-            }
-        }
-        C::Modification { location, .. } => {
-            if let Some(p) = decode_path(location) {
-                out.staged_modified.push(p);
-            }
-        }
-        C::Rewrite { location, .. } => {
-            if let Some(p) = decode_path(location) {
-                out.staged_modified.push(p);
-            }
         }
     }
 }

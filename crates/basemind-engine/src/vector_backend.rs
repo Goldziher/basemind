@@ -30,7 +30,8 @@ pub struct VectorNamespace {
 /// One of the three vector collections of a namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Collection {
-    /// Code chunks, keyed by content (`cck`).
+    /// Code chunks, written and swept by content (`cck`): a [`VectorRow::parent`] is the content
+    /// hash, and a row's own key is its chunk id, which is what [`VectorBackend::nearest`] names.
     Code,
     /// Document chunks, keyed by document (`doc_key`) and chunk.
     Documents,
@@ -38,8 +39,8 @@ pub enum Collection {
     Memory,
 }
 
-/// The content key of a row: writes are idempotent by key, so two hosts that embed the same
-/// content converge.
+/// The key of a row within its parent ([`VectorRow::parent`]): writes are idempotent by key, so two
+/// hosts that embed the same content converge.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct RowKey(pub String);
 
@@ -50,12 +51,21 @@ pub type KeySet = HashSet<RowKey>;
 /// tests.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VectorRow {
-    /// The row's content key.
+    /// The row's key within its parent: a code chunk's id, a document chunk's key and ordinal, or a
+    /// memory note's key.
     pub key: RowKey,
+    /// The key of the thing the row belongs to, when that is not the row itself: a code chunk's
+    /// content hash, a document chunk's document key, a memory row's scope. `Filter::parents`
+    /// selects on it.
+    pub parent: Option<String>,
+    /// The row's position inside its parent (a document chunk's ordinal); `0` when it has none.
+    pub ordinal: u32,
     /// The embedding, of the namespace's `dim`.
     pub vector: Vec<f32>,
     /// The text the lexical lane matches; empty for a row with none.
     pub text: String,
+    /// Microseconds since the epoch of the write a memory row was embedded from.
+    pub updated_at: Option<i64>,
     /// The document's MIME type.
     pub mime_type: Option<String>,
     /// The MIME group of the document ("pdf", "office", ...).
@@ -92,6 +102,10 @@ pub struct RowBatch(pub Vec<VectorRow>);
 pub struct Filter {
     /// Only these rows (the live-content pre-filter); `None` leaves the rows unrestricted.
     pub keys: Option<KeySet>,
+    /// Only the rows whose [`VectorRow::parent`] is in this set; `None` leaves them unrestricted.
+    pub parents: Option<KeySet>,
+    /// A memory note's scope, which is the row's [`VectorRow::parent`].
+    pub scope: Option<String>,
     /// The document's MIME type.
     pub mime_type: Option<String>,
     /// The document's MIME group.
@@ -111,6 +125,12 @@ impl Filter {
     #[must_use]
     pub fn matches(&self, row: &VectorRow) -> bool {
         self.keys.as_ref().is_none_or(|keys| keys.contains(&row.key))
+            && self.parents.as_ref().is_none_or(|parents| {
+                row.parent
+                    .as_ref()
+                    .is_some_and(|parent| parents.contains(&RowKey(parent.clone())))
+            })
+            && (self.scope.is_none() || self.scope == row.parent)
             && (self.mime_type.is_none() || self.mime_type == row.mime_type)
             && (self.mime_group.is_none() || self.mime_group == row.mime_group)
             && self
@@ -126,10 +146,13 @@ impl Filter {
 /// A row a query found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorHit {
-    /// The row's key.
+    /// The row's locator: a code chunk's id, a document chunk's key and ordinal, or a memory note's
+    /// key.
     pub key: RowKey,
     /// How well it matched; higher is better in both lanes.
     pub score: f32,
+    /// The write a memory row was embedded from, when the row carries one.
+    pub updated_at: Option<i64>,
 }
 
 /// What a backend offers for a namespace.

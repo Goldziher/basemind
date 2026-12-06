@@ -34,7 +34,7 @@ mod enabled {
     use crate::engine::workspace::Workspace;
     use crate::lance::docs::DocStore;
     use crate::lance::docs_rank::{DocsRequest, DocsSearchError, Filters, LiveDocs, RankInputs, RerankSettings};
-    use crate::lance::docs_types::DocsRanking;
+    use crate::lance::docs_types::{DocLaneUnavailable, DocsRanking};
     use crate::scan_retrieval::RetrievalError;
 
     fn tool_error(error: DocsSearchError) -> EngineError {
@@ -97,7 +97,11 @@ mod enabled {
                 "keywords": &filters.keywords,
                 "path": &request.path,
             });
-            let store = self.docs_store()?;
+            let store = if self.uses_local_backend() {
+                self.docs_store()?
+            } else {
+                None
+            };
             let ranking = ranked_retrieval(
                 &self.ranked,
                 "docs_search",
@@ -167,6 +171,9 @@ mod enabled {
             store: Option<&DocStore>,
             cancelled: &dyn Fn() -> bool,
         ) -> Result<DocsRanking, EngineError> {
+            if !self.uses_local_backend() {
+                return self.rank_docs_host(request);
+            }
             let (live, owed) = {
                 let index = self.store_read();
                 (
@@ -202,6 +209,42 @@ mod enabled {
                 rerank,
             };
             crate::lance::docs_rank::rank_until(&request.query, filters, inputs, cancelled).map_err(tool_error)
+        }
+
+        /// Rank a document query on a workspace whose vectors live in a host backend. The
+        /// document store ranks chunk text, which a host backend does not return, so neither lane
+        /// can run: the answer names both in `lanes_unavailable` instead of ranking nothing and
+        /// reading as "no match".
+        fn rank_docs_host(&self, request: &DocsRequest) -> Result<DocsRanking, EngineError> {
+            let mut ranking = DocsRanking {
+                query: request.query.clone(),
+                ..DocsRanking::default()
+            };
+            let backend = self.vector_backend()?;
+            let ns = self.vector_namespace()?;
+            let caps = backend
+                .capabilities(&ns)
+                .map_err(|error| EngineError::internal(format!("`docs_search`: backend capabilities: {error}")))?;
+            ranking.lanes_unavailable.push(DocLaneUnavailable {
+                lane: "vector".to_string(),
+                reason: "the host vector backend does not provide the document chunk text this \
+                         ranking reads; document rows are written by the document lane"
+                    .to_string(),
+            });
+            if !caps.lexical {
+                ranking.lanes_unavailable.push(DocLaneUnavailable {
+                    lane: "lexical".to_string(),
+                    reason: "the host vector backend reports no lexical lane, and the index holds no \
+                             document BM25 postings"
+                        .to_string(),
+                });
+            }
+            ranking.notice = Some(
+                "this workspace searches documents through a host vector backend: the document lanes are \
+                 unavailable, so this is not an empty result set"
+                    .to_string(),
+            );
+            Ok(ranking)
         }
     }
 

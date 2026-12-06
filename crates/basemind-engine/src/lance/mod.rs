@@ -11,6 +11,8 @@
 //! MCP server (multi-thread tokio) can share the same sync API surface without each callsite
 //! worrying about runtime context.
 
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+pub mod backend;
 mod batch;
 #[cfg(feature = "documents")]
 pub mod docs;

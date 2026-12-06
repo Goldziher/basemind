@@ -121,9 +121,6 @@ pub struct Workspace {
         allow(dead_code, reason = "read only by memory notes, which this build lacks")
     )]
     pub scope: String,
-    /// LanceDB vector store. Lazy-init on first memory/document/code-search call.
-    #[cfg(feature = "code-search")]
-    pub lance: crate::engine::lance_cell::LanceCell,
     /// Owner of this workspace's `individual` memory notes, which is the same at every server start
     /// ([`OpenOptions::memory_owner`]).
     #[cfg(feature = "memory")]
@@ -143,6 +140,14 @@ pub struct Workspace {
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
+    /// this build's ([`crate::retrieval_wiring::backend`]).
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) retrieval: std::sync::OnceLock<crate::scan_retrieval::Retrieval>,
+    /// The vector store the searches and scan writes go through, resolved once from the retrieval
+    /// stack and the workspace's repository group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -406,10 +411,12 @@ impl Workspace {
             ranked: Default::default(),
             import_graph: Default::default(),
             scope,
-            #[cfg(feature = "code-search")]
-            lance: Default::default(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            retrieval: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            vector_backend: std::sync::OnceLock::new(),
             #[cfg(any(feature = "documents", feature = "code-search"))]
             reranker: std::sync::OnceLock::new(),
             token_estimate: std::sync::OnceLock::new(),
@@ -492,8 +499,6 @@ impl Workspace {
     /// engine calls this once at open; a later call changes nothing.
     pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
         if self.pools.set(Arc::clone(&pools)).is_ok() {
-            #[cfg(feature = "code-search")]
-            self.lance.set_pools(pools.clone());
             #[cfg(feature = "memory")]
             self.memory_lance.set_pools(pools);
         }

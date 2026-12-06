@@ -288,7 +288,7 @@ impl Workspace {
         Ok(MemoryListResponse {
             total: page.total as usize,
             truncated,
-            truncated_reason: truncated.then_some("scan_cap"),
+            truncated_reason: truncated.then_some("scan_cap".to_string()),
             limit_clamped,
             entries: page.entries.into_iter().map(wire_to_entry).collect(),
             next_cursor: page.next_cursor.as_deref().map(Cursor::encode_fjall),

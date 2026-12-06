@@ -257,10 +257,10 @@ pub mod textmatch;
 pub mod thread_pool;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod upgrade_plan;
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod vector_backend;
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod vector_backend_memory;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

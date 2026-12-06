@@ -281,6 +281,13 @@ pub struct Retrieval {
     pub(crate) vectors: std::sync::Arc<dyn VectorStore>,
     #[cfg(feature = "documents")]
     pub(crate) documents: std::sync::Arc<dyn DocumentSink>,
+    /// The vector store behind the engine's searches, in place of the build's own (LanceDB) one.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) backend: std::sync::Arc<dyn crate::vector_backend::VectorBackend>,
+    /// Whether the engine takes this build's own backend (`crate::lance::backend::LanceBackend`),
+    /// which it can only build once it knows the workspace's repository group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) local_backend: bool,
 }
 
 impl Retrieval {
@@ -307,6 +314,41 @@ impl Retrieval {
         self.documents = documents;
         self
     }
+
+    /// Run the engine's vector searches and writes through `backend` instead of this build's
+    /// LanceDB stores. A host that supplies one keeps its vectors wherever it likes; the engine
+    /// then creates no `code-lance/`, `lance/` or `memory.lance/` directory.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub fn backend(mut self, backend: std::sync::Arc<dyn crate::vector_backend::VectorBackend>) -> Self {
+        #[cfg(feature = "code-search")]
+        {
+            self.vectors = std::sync::Arc::new(backend_vectors::BackendVectors::new(std::sync::Arc::clone(&backend)));
+        }
+        self.backend = backend;
+        self.local_backend = false;
+        self
+    }
+
+    /// Whether the engine should build its own backend for the workspace's group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub(crate) fn uses_local_backend(&self) -> bool {
+        self.local_backend
+    }
+
+    /// The host's backend, when it supplied one.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn host_backend(&self) -> Option<std::sync::Arc<dyn crate::vector_backend::VectorBackend>> {
+        (!self.local_backend).then(|| std::sync::Arc::clone(&self.backend))
+    }
+
+    /// Take this build's own backend, built by the engine once it knows the workspace's group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn mark_local(mut self) -> Self {
+        self.local_backend = true;
+        self
+    }
 }
 
 impl std::fmt::Debug for Retrieval {
@@ -315,8 +357,15 @@ impl std::fmt::Debug for Retrieval {
     }
 }
 
+#[cfg(feature = "code-search")]
+#[path = "scan_retrieval_backend.rs"]
+mod backend_vectors;
 #[path = "scan_retrieval_inert.rs"]
 mod inert;
+
+#[cfg(all(test, feature = "code-search"))]
+#[path = "scan_retrieval_backend_tests.rs"]
+mod backend_tests;
 
 #[cfg(all(test, feature = "code-search"))]
 #[path = "scan_retrieval_tests.rs"]

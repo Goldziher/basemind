@@ -141,6 +141,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_named", Core),
     ("scanner_policy", Core),
     ("scanner_read", Core),
+    ("scanner_sink", Core),
     ("scanner_source", Core),
     ("scanner_stamp", Core),
     ("scanner_vectors", Retrieval),
@@ -217,6 +218,12 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/embeddings.rs -> engine::pools",
     "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
     "crates/basemind-engine/src/engine/pools.rs -> extern tokio",
+    // The events tests drive an engine, which the harness predates; the edge clears when the
+    // event sink's test support stops naming the engine modules.
+    "crates/basemind-engine/src/events_tests.rs -> engine [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::handle [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace_open [test]",
     "crates/basemind-engine/src/lance/runtime.rs -> engine::pools",
     "crates/basemind-engine/src/memory_probe.rs -> engine::pools",
     "crates/basemind-engine/src/scanner.rs -> engine::pools",

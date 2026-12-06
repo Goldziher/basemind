@@ -151,6 +151,7 @@ impl VectorBackend for MemoryBackend {
                 .map(|row| VectorHit {
                     key: row.key.clone(),
                     score: cosine(query, &row.vector),
+                    updated_at: row.updated_at,
                 })
                 .collect();
             ranked(scored, k)
@@ -179,6 +180,7 @@ impl VectorBackend for MemoryBackend {
                     (matched > 0).then(|| VectorHit {
                         key: row.key.clone(),
                         score: f32::from(u16::try_from(matched).unwrap_or(u16::MAX)),
+                        updated_at: row.updated_at,
                     })
                 })
                 .collect();
