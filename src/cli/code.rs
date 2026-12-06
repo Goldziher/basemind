@@ -12,7 +12,6 @@ use anyhow::Result;
 use clap::Subcommand;
 
 use super::context::CliContext;
-use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::code::{CodeOutlineParams, CodeReadParams, CodeSymbolsParams};
 use crate::engine::types::files::FindFilesToolParams;
@@ -149,6 +148,19 @@ pub enum CodeCmd {
         /// changes), in `A..B` or in `A...B`; append `+importers` to add the files importing them.
         #[arg(long)]
         changed: Option<String>,
+        /// Rank hits near a definition in this file (with `--near-symbol` or `--near-line`).
+        #[arg(long, value_name = "PATH")]
+        near_path: Option<String>,
+        /// 1-based line in `--near-path`; with `--near-symbol`, a line inside the definition meant.
+        #[arg(long)]
+        near_line: Option<u32>,
+        /// Symbol in `--near-path` to rank near.
+        #[arg(long)]
+        near_symbol: Option<String>,
+        /// Source lines of context per hit (default 0: pointers only; at most 40), charged to
+        /// `--max-tokens`; a file edited since the scan gets none.
+        #[arg(long)]
+        snippet_lines: Option<u32>,
     },
     /// Usages of a name: call sites (default), implementations, importers, or the definition a
     /// reference binds to; or a file's importers (`--relation importers --path`) and the import
@@ -348,7 +360,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         encoding: encoding.map_or_default(|encoding| encoding.encoding()),
                         metrics: metrics.then_some(true),
                     },
-                    async |s, p| s.op(p, Workspace::code_outline).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -378,7 +390,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         max_tokens,
                         changed,
                     },
-                    async |s, p| s.op(p, Workspace::code_symbols).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -400,7 +412,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         line,
                         end_line,
                     },
-                    async |s, p| s.op_unpaged(p, Workspace::code_read).await,
+                    async |s, p| s.op_unpaged(p).await,
                 )
                 .await,
         ),
@@ -430,7 +442,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         max_tokens,
                         changed,
                     },
-                    async |s, p| s.op(p, Workspace::code_grep).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -443,6 +455,10 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             cursor,
             max_tokens,
             changed,
+            near_path,
+            near_line,
+            near_symbol,
+            snippet_lines,
         } => (
             "code_search",
             tools
@@ -457,8 +473,12 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         cursor: cursor.map(Cursor),
                         max_tokens,
                         changed,
+                        near_path: near_path.map(crate::path::RelPath::from),
+                        near_line,
+                        near_symbol,
+                        snippet_lines,
                     },
-                    async |s, p| s.code_search(p).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -494,9 +514,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             };
             (
                 "code_refs",
-                tools
-                    .call("code_refs", refs, async |s, p| s.op(p, Workspace::code_refs).await)
-                    .await,
+                tools.call("code_refs", refs, async |s, p| s.op(p).await).await,
             )
         }
         CodeCmd::Callers {
@@ -519,9 +537,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             };
             (
                 "code_refs",
-                tools
-                    .call("code_refs", refs, async |s, p| s.op(p, Workspace::code_refs).await)
-                    .await,
+                tools.call("code_refs", refs, async |s, p| s.op(p).await).await,
             )
         }
         CodeCmd::Implementations {
@@ -540,9 +556,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             };
             (
                 "code_refs",
-                tools
-                    .call("code_refs", refs, async |s, p| s.op(p, Workspace::code_refs).await)
-                    .await,
+                tools.call("code_refs", refs, async |s, p| s.op(p).await).await,
             )
         }
         CodeCmd::Dependents {
@@ -559,9 +573,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             };
             (
                 "code_refs",
-                tools
-                    .call("code_refs", refs, async |s, p| s.op(p, Workspace::code_refs).await)
-                    .await,
+                tools.call("code_refs", refs, async |s, p| s.op(p).await).await,
             )
         }
         CodeCmd::Definition {
@@ -578,9 +590,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             };
             (
                 "code_refs",
-                tools
-                    .call("code_refs", refs, async |s, p| s.op(p, Workspace::code_refs).await)
-                    .await,
+                tools.call("code_refs", refs, async |s, p| s.op(p).await).await,
             )
         }
         CodeCmd::Find {
@@ -609,7 +619,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         changed,
                         indexed: indexed.map(IndexedChoice::filter),
                     },
-                    async |s, p| s.op(p, Workspace::find_files).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -635,7 +645,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         changed: None,
                         indexed: None,
                     },
-                    async |s, p| s.op(p, Workspace::find_files).await,
+                    async |s, p| s.op(p).await,
                 )
                 .await,
         ),
@@ -653,7 +663,7 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         chunk_id,
                         byte_start,
                     },
-                    async |s, p| s.cli_op("code_chunk", p, Workspace::code_chunk).await,
+                    async |s, p| s.cli_request(p).await,
                 )
                 .await,
         ),

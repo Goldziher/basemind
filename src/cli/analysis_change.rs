@@ -6,7 +6,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams, SignatureCheckParams};
 
 use super::super::context::CliContext;
@@ -43,11 +42,7 @@ pub struct RenamePlanArgs {
 
 pub(super) async fn safe_delete(tools: &CliContext, args: SafeDeleteArgs) -> Result<CallToolResult, McpError> {
     let p = SafeDeleteParams { symbol: args.symbol };
-    tools
-        .call(SAFE_DELETE, p, async |s, p| {
-            s.cli_op(SAFE_DELETE, p, Workspace::code_safe_delete).await
-        })
-        .await
+    tools.call(SAFE_DELETE, p, async |s, p| s.cli_request(p).await).await
 }
 
 pub(super) async fn rename_plan(tools: &CliContext, args: RenamePlanArgs) -> Result<CallToolResult, McpError> {
@@ -55,11 +50,7 @@ pub(super) async fn rename_plan(tools: &CliContext, args: RenamePlanArgs) -> Res
         symbol: args.symbol,
         new_name: args.new_name,
     };
-    tools
-        .call(RENAME_PLAN, p, async |s, p| {
-            s.cli_op(RENAME_PLAN, p, Workspace::code_rename_plan).await
-        })
-        .await
+    tools.call(RENAME_PLAN, p, async |s, p| s.cli_request(p).await).await
 }
 
 pub(super) async fn signature_check(tools: &CliContext, args: SignatureCheckArgs) -> Result<CallToolResult, McpError> {
@@ -68,8 +59,6 @@ pub(super) async fn signature_check(tools: &CliContext, args: SignatureCheckArgs
         new_signature: args.new_signature,
     };
     tools
-        .call(SIGNATURE_CHECK, p, async |s, p| {
-            s.cli_op(SIGNATURE_CHECK, p, Workspace::code_signature_check).await
-        })
+        .call(SIGNATURE_CHECK, p, async |s, p| s.cli_request(p).await)
         .await
 }

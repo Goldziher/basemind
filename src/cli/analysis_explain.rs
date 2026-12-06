@@ -5,7 +5,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::explain::ExplainParams;
 
 use super::super::context::CliContext;
@@ -43,11 +42,7 @@ pub(super) async fn call(tools: &CliContext, args: ExplainArgs) -> Result<CallTo
         no_code: args.no_code,
         max_tokens: args.max_tokens,
     };
-    tools
-        .call("code_explain", p, async |s, p| {
-            s.cli_op("code_explain", p, Workspace::code_explain).await
-        })
-        .await
+    tools.call("code_explain", p, async |s, p| s.cli_request(p).await).await
 }
 
 /// `target` with a file part made repository-relative (an absolute path, `./`, `..` inside the

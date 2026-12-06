@@ -23,10 +23,13 @@ mod stats;
 mod status;
 mod status_cache;
 mod tracked;
+mod tree_entries;
 mod worktree;
 use commit::{build_commit_info, commit_files, decode_path};
 pub use diff::{DIFF_SIDE_MAX_BYTES, FileDiff};
-pub use provider::{BlameOpts, GitProvider, TreeEntry};
+#[cfg(test)]
+pub(crate) use provider::GitProvider;
+pub use provider::{BlameOpts, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use stats::FileStat;
 pub use tracked::TrackedFiles;

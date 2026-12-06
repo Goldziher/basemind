@@ -89,7 +89,7 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
         too_large: diff.too_large,
         lossy_text: diff.lossy_text,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         omitted: total_hunks - hunks.len(),
         hunks,
     })
@@ -423,7 +423,7 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
         hunks: BlameHunks(page.hunks),
         budgeted: page.budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: page.next_cursor,
         elapsed_us: elapsed_us(started),
     })
@@ -511,7 +511,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
         hunks: BlameHunks(page.hunks),
         budgeted: page.budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: page.next_cursor,
         elapsed_us: elapsed_us(started),
     })

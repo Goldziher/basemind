@@ -16,7 +16,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::path::RelPath;
 
@@ -36,7 +36,7 @@ pub(crate) const GO_HEAD_BYTES: usize = 4096;
 pub(crate) const GO_FILES_READ_MAX: usize = 20_000;
 
 /// The build system a manifest belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ecosystem {
     Cargo,
@@ -59,7 +59,7 @@ pub(crate) const MANIFEST_NAMES: &[(&str, Ecosystem)] = &[
 ];
 
 /// What a build starts from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
     /// A library root: Cargo `[lib]` or `src/lib.rs`.
@@ -85,7 +85,7 @@ pub enum TargetKind {
 }
 
 /// One target of a manifest.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct Target {
     pub kind: TargetKind,
     /// The target's own name, when the manifest gives or implies one.
@@ -101,7 +101,7 @@ pub struct Target {
 }
 
 /// Dependencies one manifest declares, by tier.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DependencyCounts {
     /// Runtime dependencies (Go: direct requirements).
     pub runtime: usize,
@@ -121,7 +121,7 @@ fn is_zero(n: &usize) -> bool {
 }
 
 /// What one manifest declares.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Manifest {
     pub path: RelPath,
     pub ecosystem: Ecosystem,

@@ -6,7 +6,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::path::PathParams;
 
 use super::super::context::CliContext;
@@ -33,9 +32,5 @@ pub(super) async fn call(tools: &CliContext, args: PathArgs) -> Result<CallToolR
         routes: args.routes,
         max_depth: args.max_depth,
     };
-    tools
-        .call("code_path", p, async |s, p| {
-            s.cli_op("code_path", p, Workspace::code_path).await
-        })
-        .await
+    tools.call("code_path", p, async |s, p| s.cli_request(p).await).await
 }

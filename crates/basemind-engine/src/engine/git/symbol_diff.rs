@@ -120,7 +120,7 @@ fn run_symbol_diff(ws: &Workspace, p: SymbolDiffParams) -> Result<SymbolDiffResp
             spent += serde_json::to_string(&change).map_or(0, |text| text.len() / BYTES_PER_TOKEN + 1);
             if spent > budget {
                 response.truncated = true;
-                response.truncated_reason = Some("max_tokens");
+                response.truncated_reason = Some(("max_tokens").to_string());
                 return Ok(response);
             }
             response.changes.push(change);
@@ -317,8 +317,8 @@ fn diff_outlines(
                 .zip(new)
                 .filter(|(o, n)| o.symbol.name != n.symbol.name)
                 .map(|(o, _)| o.symbol.name.clone()),
-            kind: kind_to_str(named.symbol.kind),
-            change,
+            kind: (kind_to_str(named.symbol.kind)).to_string(),
+            change: (change).to_string(),
             old_span: old.map(View::span),
             new_span: new.map(View::span),
         }

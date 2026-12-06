@@ -26,7 +26,7 @@ fn caller(path: &str, depth: u8, resolution: &'static str) -> ImpactCaller {
         symbol: None,
         holder: None,
         calls: "target".to_string(),
-        resolution,
+        resolution: (resolution).to_string(),
         proven: matches!(resolution, "same_file" | "imported"),
     }
 }
@@ -42,7 +42,7 @@ fn step(path: &str, depth: u8) -> ImpactStep {
 /// An impact answer for the target `src/lib.rs` holding the given routes and order of work.
 fn impact(affected: Vec<ImpactHit>, callers: Vec<ImpactCaller>, order: Vec<ImpactStep>) -> ImpactResponse {
     ImpactResponse {
-        target: "file",
+        target: ("file").to_string(),
         targets: vec![RelPath::from("src/lib.rs")],
         definitions: Vec::new(),
         targets_truncated: false,
@@ -53,7 +53,7 @@ fn impact(affected: Vec<ImpactHit>, callers: Vec<ImpactCaller>, order: Vec<Impac
         affected_files: affected.len(),
         affected,
         truncated: true,
-        truncated_reason: Some("depth"),
+        truncated_reason: Some(("depth").to_string()),
         callers,
         callers_truncated_reason: None,
         dependencies: Vec::new(),
@@ -145,10 +145,13 @@ fn a_test_carries_the_grade_of_its_best_route() {
     let mut with_import = answer;
     with_import.affected.push(hit("tests/both.rs", 1, "src/lib.rs"));
     let route = |path: &str| route_of(&RelPath::from(path), &with_import);
-    assert_eq!(route("tests/by_import.rs"), ("import", "imported"));
-    assert_eq!(route("tests/by_call.rs"), ("call", "name_only"));
-    assert_eq!(route("tests/mixed.rs"), ("call", "same_file"));
-    assert_eq!(route("tests/both.rs"), ("import", "imported"));
+    assert_eq!(
+        route("tests/by_import.rs"),
+        ("import".to_string(), "imported".to_string())
+    );
+    assert_eq!(route("tests/by_call.rs"), ("call".to_string(), "name_only".to_string()));
+    assert_eq!(route("tests/mixed.rs"), ("call".to_string(), "same_file".to_string()));
+    assert_eq!(route("tests/both.rs"), ("import".to_string(), "imported".to_string()));
 }
 
 #[test]
@@ -170,17 +173,39 @@ fn only_test_files_past_the_target_are_listed_with_distinct_run_commands() {
         ],
     );
     let response = tests_of(answer, JsRunner::Vitest, None);
-    let rows: Vec<(String, u8, &str, &str)> = response
+    let rows: Vec<(String, u8, String, String)> = response
         .tests
         .iter()
-        .map(|test| (test.path.to_string(), test.depth, test.reached_by, test.grade))
+        .map(|test| {
+            (
+                test.path.to_string(),
+                test.depth,
+                test.reached_by.clone(),
+                test.grade.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         rows,
         [
-            ("web/c.test.ts".to_string(), 1, "call", "name_only"),
-            ("tests/a.rs".to_string(), 2, "import", "imported"),
-            ("tests/b.rs".to_string(), 2, "import", "imported"),
+            (
+                "web/c.test.ts".to_string(),
+                1,
+                "call".to_string(),
+                "name_only".to_string()
+            ),
+            (
+                "tests/a.rs".to_string(),
+                2,
+                "import".to_string(),
+                "imported".to_string()
+            ),
+            (
+                "tests/b.rs".to_string(),
+                2,
+                "import".to_string(),
+                "imported".to_string()
+            ),
         ]
     );
     assert_eq!(response.test_files, 3);
@@ -192,9 +217,12 @@ fn only_test_files_past_the_target_are_listed_with_distinct_run_commands() {
             "cargo test --test b"
         ]
     );
-    assert_eq!(response.tests[0].framework, Some("vitest"));
+    assert_eq!(response.tests[0].framework, Some("vitest".to_string()));
     assert_eq!(response.targets, [RelPath::from("src/lib.rs")]);
-    assert_eq!((response.truncated, response.truncated_reason), (true, Some("depth")));
+    assert_eq!(
+        (response.truncated, response.truncated_reason),
+        (true, Some("depth".to_string()))
+    );
     assert_eq!(response.notes, ["a note"]);
 }
 
@@ -203,11 +231,11 @@ fn a_stopped_caller_walk_makes_the_test_list_truncated() {
     let mut answer = impact(Vec::new(), Vec::new(), Vec::new());
     answer.truncated = false;
     answer.truncated_reason = None;
-    answer.callers_truncated_reason = Some("scan_cap");
+    answer.callers_truncated_reason = Some(("scan_cap").to_string());
     let response = tests_of(answer, JsRunner::Npm, None);
     assert_eq!(
         (response.truncated, response.truncated_reason),
-        (true, Some("scan_cap"))
+        (true, Some("scan_cap".to_string()))
     );
 }
 
@@ -483,7 +511,7 @@ fn a_test_file_names_its_evidence_and_the_stem_it_is_named_after() {
         ],
     );
     let response = tests_of(answer, JsRunner::Npm, None);
-    let evidence: Vec<(String, Vec<&str>)> = response
+    let evidence: Vec<(String, Vec<String>)> = response
         .tests
         .iter()
         .map(|test| (test.path.to_string(), test.evidence.clone()))
@@ -493,10 +521,14 @@ fn a_test_file_names_its_evidence_and_the_stem_it_is_named_after() {
         [
             (
                 "tests/lib_test.rs".to_string(),
-                vec!["import", "name_call", "name_convention"]
+                vec![
+                    "import".to_string(),
+                    "name_call".to_string(),
+                    "name_convention".to_string()
+                ]
             ),
-            ("tests/other.rs".to_string(), vec!["import"]),
-            ("tests/named.rs".to_string(), vec!["name_call"]),
+            ("tests/other.rs".to_string(), vec!["import".to_string()]),
+            ("tests/named.rs".to_string(), vec!["name_call".to_string()]),
         ]
     );
 }

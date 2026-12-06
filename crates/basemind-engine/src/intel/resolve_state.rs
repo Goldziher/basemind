@@ -529,6 +529,7 @@ fn indexed_paths(store: &Store) -> AHashSet<String> {
 /// Run the resolve phase of a working-tree scan in the mode [`decide`] picks, and record the state
 /// it leaves when it completed. `before` is the file map as the scan found it and `named` the
 /// [`named_configs`] of its candidate walk; `max_moved` is `[scan] incremental_resolve_max`. Returns whether the pass completed, and the mode.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_for_scan(
     root: &Path,
     store: &Store,
@@ -537,6 +538,7 @@ pub(crate) fn resolve_for_scan(
     before: &IndexedSnapshot,
     named: NamedConfigs,
     max_moved: usize,
+    events: &crate::events::Sink,
 ) -> (bool, ResolveMode) {
     let Some(index_db) = store.index_db.as_ref() else {
         return (true, ResolveMode::Skipped);
@@ -588,8 +590,9 @@ pub(crate) fn resolve_for_scan(
             },
             precise,
             footprint,
+            events,
         ),
-        _ => resolve_pass(root, store, precise, footprint),
+        _ => resolve_pass(root, store, precise, footprint, events),
     };
     let observed = recording.finish();
     if complete {

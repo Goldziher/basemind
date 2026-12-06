@@ -18,18 +18,18 @@ fn caller(path: &str, line: u32, resolution: &'static str, depth: u8) -> ImpactC
         symbol: None,
         holder: None,
         calls: "f".to_string(),
-        resolution,
+        resolution: (resolution).to_string(),
         proven: matches!(resolution, "same_file" | "imported"),
     }
 }
 
 fn response(callers: Vec<ImpactCaller>) -> ImpactResponse {
     ImpactResponse {
-        target: "symbol",
+        target: ("symbol").to_string(),
         targets: vec![RelPath::from("src/f.rs")],
         definitions: vec![ImpactDefinition {
             path: RelPath::from("src/f.rs"),
-            kind: "function",
+            kind: ("function").to_string(),
             line: 4,
         }],
         targets_truncated: false,
@@ -106,11 +106,11 @@ fn deeper_callers_do_not_count_against_a_delete() {
 #[test]
 fn a_cut_list_a_notice_or_a_pending_resolve_pass_is_never_safe() {
     let mut cut = response(Vec::new());
-    cut.callers_truncated_reason = Some("limit");
+    cut.callers_truncated_reason = Some(("limit").to_string());
     let cut = delete_of(cut);
     assert_eq!(
         (cut.verdict, cut.truncated_reason),
-        (DeleteVerdict::Unverified, Some("limit"))
+        (DeleteVerdict::Unverified, Some("limit".to_string()))
     );
 
     let mut stale = response(Vec::new());
@@ -122,7 +122,7 @@ fn a_cut_list_a_notice_or_a_pending_resolve_pass_is_never_safe() {
     assert_eq!(delete_of(pending).verdict, DeleteVerdict::Unverified);
 
     let mut deeper = response(Vec::new());
-    deeper.callers_truncated_reason = Some("depth");
+    deeper.callers_truncated_reason = Some(("depth").to_string());
     assert_eq!(delete_of(deeper).verdict, DeleteVerdict::Safe);
 }
 

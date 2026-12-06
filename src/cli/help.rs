@@ -32,7 +32,8 @@ background` line counts the commits that pass indexes (history tools walk git un
 an append of new commits runs before the scan returns. With a daemon running, a working-tree scan
 is forwarded to it; a scan never starts a daemon.
 A release that bumps a persisted format constant rebuilds that store on its first scan; the release
-minor alone rebuilds nothing.
+minor alone rebuilds nothing. `--workspace-id` / `--group-id` scan into the workspace those ids
+name instead of the one derived from `--root`.
 
 Example:
   basemind scan
@@ -46,6 +47,7 @@ index without starting one.
 
 Returns: the same summary line as `scan`, for the given paths only or, with none, for the whole
 working tree, skipping unchanged files. With a daemon running, the rescan is forwarded to it.
+`--workspace-id` / `--group-id` rescan the workspace those ids name instead of the root-derived one.
 
 Example:
   basemind rescan src/store.rs
@@ -335,13 +337,15 @@ Next: `basemind scan` in each workspace once the new binary is installed.";
 
 /// `basemind index export`.
 pub const INDEX_EXPORT: &str = "\
-When to use: you seed a CI job, a container image or an air-gapped install with the blobs an
-expensive first scan produced.
+When to use: you seed a CI job, a container image or an air-gapped install with an index an expensive
+first scan produced, so its first scan reports every file unchanged.
 
-Returns: how many blobs the archive holds and their bytes. The archive is a tar with a manifest
-that stamps the format versions and lists each blob with its size and digest. It carries the blobs
-of this release's namespace only; the index and vectors are not part of it yet. An existing file at
-the destination is replaced whole.
+Returns: how many blobs and index entries the archive holds and their bytes. The archive is a tar
+with a manifest that stamps the format versions, the workspace and group ids, the view, the
+embedding model key and every entry's size and digest. It carries the workspace's group index, its
+view's file map and the blobs those maps reference, plus the group's vector stores unless
+`--no-vectors` is given. An existing file at the destination is replaced whole. `--workspace-id` and
+`--group-id` export under another id; `--root` and `--view` select the workspace.
 
 Example:
   basemind index export seed.tar
@@ -352,15 +356,17 @@ Next: `basemind index import seed.tar` in the data home to seed.";
 pub const INDEX_IMPORT: &str = "\
 When to use: you seed an empty data home with the archive of `basemind index export`.
 
-Returns: how many blobs were placed and how many the data home already held. The archive is
-untrusted input: a format mismatch is refused naming both versions, an entry path outside the
-archive, a blob whose content differs from the manifest or that is no blob of this release, and an
-archive over `--max-bytes` are refused. Nothing is placed until every blob has passed.
+Returns: how many blobs and index entries were placed and how many blobs the data home already held.
+The archive is untrusted input: a format mismatch is refused naming both versions, an entry path
+outside the archive, an entry whose content differs from the manifest, a blob that is no blob of
+this release, and an archive over `--max-bytes` are refused. An archive whose vectors were built
+with another embedding model is refused unless `--no-vectors` leaves them out. Nothing is placed
+until every entry has passed, and a target workspace or group that already holds data is refused.
 
 Example:
   basemind index import seed.tar
 
-Next: `basemind scan` to index the repository; its blobs are already in place.";
+Next: `basemind scan`; its first pass reports every file unchanged.";
 
 /// `basemind admin repo`.
 pub const ADMIN_REPO: &str = "\

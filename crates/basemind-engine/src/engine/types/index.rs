@@ -9,12 +9,12 @@ use super::files::SizedFile;
 use crate::path::RelPath;
 
 /// Arguments of `index_status`: none.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IndexStatusParams {}
 
 /// Arguments of `index_rescan`.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IndexRescanParams {
     /// Repo-relative files or directories to re-index (default: the whole workspace).
@@ -23,7 +23,7 @@ pub struct IndexRescanParams {
 }
 
 /// Response of `index_status`.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct StatusResponse {
     pub file_count: usize,
     /// Count of content-addressed blob files in `.basemind/blobs/` (one `.fm.msgpack` per
@@ -128,7 +128,7 @@ pub struct StatusResponse {
     /// of `total` commits stored, and `eta_secs`, the seconds the running build has left at its own
     /// rate. Until it finishes the history tools answer from the live walk. Absent when no build is
     /// owed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_history_build: Option<crate::git_history::progress::HistoryBuildStatus>,
     pub total_size_bytes: u64,
     pub languages: BTreeMap<String, usize>,
@@ -168,7 +168,7 @@ pub struct StatusResponse {
     /// reported regardless of `scan.skip_submodules` — lets clients see the boundary the
     /// scanner respects (or didn't, when the knob is disabled). Empty for repos with no
     /// submodules and for non-repo serves.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub submodules: Vec<RelPath>,
     /// Dependencies `[documents.dependencies]` names whose documentation the last full scan did
     /// not index, each with its reason (`not_installed`, `not_granted`, `escapes_root`,
@@ -218,7 +218,7 @@ pub struct StatusResponse {
 /// The workspace's index and vector bytes against the operator's per-workspace caps
 /// (`BASEMIND_WORKSPACE_MAX_INDEX_MB` / `BASEMIND_WORKSPACE_MAX_VECTOR_MB`; ADR-0061). Absent when
 /// no cap is set, so an uncapped report is unchanged.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct WorkspaceCapStatus {
     /// Bytes of the workspace's views and its repository group's code index.
     pub index_bytes: u64,
@@ -235,7 +235,7 @@ pub struct WorkspaceCapStatus {
 }
 
 /// What a cut-short full scan left out, from the workspace's status sidecar.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct PartialScanStatus {
     /// Why the pass stopped: `cancelled`, `footprint ceiling`, `purge failed: …`, or the workspace
     /// byte cap and the setting that raises it.
@@ -254,7 +254,7 @@ pub struct PartialScanStatus {
 
 /// The outline cache a read stack reads through. When `shared`, the bytes are one daemon-wide pool
 /// that every worktree of the host charges together, not this stack's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct OutlineCacheStatus {
     /// Whether several read stacks share this cache.
     pub shared: bool,
@@ -272,7 +272,7 @@ pub struct OutlineCacheStatus {
 /// `docs_search`) and `medium` (whole-corpus reads: `code_grep`, the import-graph relations of
 /// `code_refs`, the CLI's import-graph analyses) each have their own slots. A call that finds every
 /// slot of its class taken waits up to `queue_wait_ms` and is then answered `server_busy`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct AdmissionStatus {
     pub heavy: LaneStatus,
     pub medium: LaneStatus,
@@ -296,7 +296,7 @@ impl AdmissionStatus {
 }
 
 /// One work class's slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct LaneStatus {
     /// Calls of the class that may run at once.
     pub limit: usize,
@@ -307,7 +307,7 @@ pub struct LaneStatus {
 }
 
 /// The `watches` block of `index_status`.
-#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct WatchStatus {
     /// Watches the watcher holds, one per watched directory.
     pub held: usize,
@@ -326,7 +326,7 @@ pub struct WatchStatus {
 
 /// The code files of at least `threshold_lines` lines: how many there are and the largest of them.
 /// `find_files` with `min_lines` lists them all.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct LargeFiles {
     pub threshold_lines: u32,
     pub count: usize,
@@ -335,7 +335,7 @@ pub struct LargeFiles {
 }
 
 /// The `queued_scan` block of `index_status`.
-#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct QueuedScan {
     /// Watcher batches merged into the waiting pass.
     pub batches: usize,
@@ -369,7 +369,7 @@ impl From<&crate::scan_phase_peaks::PhasePeak> for ScanPhase {
 }
 
 /// Response of `index_rescan`.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RescanResponse {
     pub scanned: usize,
     pub updated: usize,

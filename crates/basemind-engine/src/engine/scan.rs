@@ -76,7 +76,8 @@ impl Workspace {
         embed: EmbedMode,
         named: bool,
     ) -> Result<ScanReport, EngineError> {
-        let _span = crate::spans::op_in_view("rescan", &self.root, crate::store::VIEW_WORKING).entered();
+        let _span =
+            crate::spans::op_in_view_of("rescan", &self.identity.workspace, crate::store::VIEW_WORKING).entered();
         if self.read_only {
             return Err(EngineError::unavailable(
                 "this basemind serve is read-only: another serve process holds the write lock for \
@@ -95,7 +96,7 @@ impl Workspace {
         // resolved path. This workspace's store, `MapCache` and any scoped paths were all built from
         // that exact spelling, so swapping in a differently-spelled-but-equal root here would make
         // `strip_prefix` miss every scoped path. Resolution belongs where the root is first chosen.
-        crate::config::root_guard::workspace_root_verdict(&self.root).map_err(|refusal| {
+        crate::config::root_guard::workspace_root_verdict_at(&self.root, &self.cache_dir()).map_err(|refusal| {
             EngineError::unavailable(crate::config::root_guard::refusal_message(&self.root, refusal))
         })?;
 
@@ -134,7 +135,8 @@ impl Workspace {
     /// then pays whatever the batches could not reach (a dependency's documentation, an extra root,
     /// a document added since) and settles the progress record.
     pub fn resume_embedding(&self) -> Result<ScanReport, EngineError> {
-        let _op = crate::spans::op_in_view("resume_embedding", &self.root, crate::store::VIEW_WORKING).entered();
+        let _op = crate::spans::op_in_view_of("resume_embedding", &self.identity.workspace, crate::store::VIEW_WORKING)
+            .entered();
         let _span = crate::spans::embed_pass().entered();
         #[cfg(feature = "documents")]
         self.embed_owed_documents(RESUME_BATCH_DOCUMENTS, &mut |_| {})?;
@@ -161,11 +163,7 @@ impl Workspace {
             return Ok(());
         }
         let embedded = std::sync::atomic::AtomicUsize::new(0);
-        let reporter = crate::embed_progress::EmbedReporter::begin(
-            crate::store_layout::workspace_cache_dir(&self.root),
-            owed.len(),
-            &embedded,
-        );
+        let reporter = crate::embed_progress::EmbedReporter::begin(self.cache_dir(), owed.len(), &embedded);
         for batch in owed.chunks(batch_documents.max(1)) {
             self.rescan(Some(batch.to_vec()), EmbedMode::Inline, false)?;
             let still_owed: std::collections::HashSet<PathBuf> =
@@ -193,6 +191,10 @@ impl Workspace {
                 "a daemon-hosted workspace scans through the daemon's pool, not in this process".to_string(),
             ));
         };
+        // The pass, its workers and its extraction bridge read the engine's pools and memory probe
+        // through this scope (ADR-0050 decision 7). ~keep
+        let pools = self.pools();
+        let _pools = crate::engine::pools::enter(&pools);
         // The store may have been opened via `Store::open_read_only` (the CLI / MCP query path),
         // which never creates `view_dir` on disk. On a workspace's first-ever scan that directory
         // is still missing here, and `flush()` would fail with ENOENT writing `index.msgpack.tmp`.
@@ -206,13 +208,15 @@ impl Workspace {
         let _embed_pass =
             (matches!(embed, EmbedMode::Inline) && scoped_paths.is_none()).then(crate::embeddings::begin_embed_pass);
         let (root, config) = (&self.root, &self.config);
+        let events = self.events();
         let report = if let Some(paths) = scoped_paths {
             let scan = if named {
-                crate::scanner::scan_named_paths_with_observer
+                crate::scanner::scan_named_paths_with_observer_with_sink
             } else {
-                crate::scanner::scan_paths_with_observer
+                crate::scanner::scan_paths_with_observer_with_sink
             };
             scan(
+                &events,
                 root,
                 &mut store,
                 config,
@@ -223,7 +227,8 @@ impl Workspace {
                 crate::retrieval_wiring::backend(),
             )
         } else {
-            crate::scanner::scan_with_observer(
+            crate::scanner::scan_with_observer_with_sink(
+                &events,
                 root,
                 &mut store,
                 config,

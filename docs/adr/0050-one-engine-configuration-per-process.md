@@ -80,6 +80,23 @@ Some state below the root layer is process-wide by nature and cannot belong to o
    parses hold up every search, and a dropped store's spawned lance tasks would keep its file
    handles open on a runtime that outlives it.
 
+   An engine owns the widths it builds. `EngineBuilder::scan_threads`, `embed_threads`,
+   `extract_threads` and `store_blocking_threads` are plain integers: the engine builds its scan and
+   embedding rayon pools, its extraction runtime and the blocking cap of every vector store it
+   opens, so two engines of one process may run scans side by side with different `bm-scan-N`
+   counts and neither waits on the other's pool. Dropping an engine drops only what it built; a
+   store still owns its runtime. The process default lives in the lazy statics of
+   `scanner_file::scanner_pool`, `embeddings::embed_pool`, `lance::runtime::process_extraction` and
+   `lance::runtime::STORE_BLOCKING_THREADS`: an engine that configures no width reads those, and a
+   direct `scanner::scan` (the CLI's one-shot path) is unchanged.
+
+   A per-engine rayon pool is preferred to one shared pool with a per-engine concurrency permit: a
+   permit caps how many jobs run at once, not how many worker threads exist or how large their
+   stacks are, so it cannot make an engine's `bm-scan-N` count match its configuration, and it could
+   not let one engine scan on two workers while another scans on four. The stack cost is virtual —
+   rayon reserves a worker's stack lazily, and the pool is built on the engine's first scan — so an
+   idle engine pays nothing for its width.
+
 8. **`Engine::builder` makes a self-contained engine.** `Engine::new` and decisions 1 and 2 describe
    the process default. `Engine::builder().config(..).build()` returns an engine that owns its
    configuration and installs nothing, so engines on different data homes coexist in one process.

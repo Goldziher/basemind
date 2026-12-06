@@ -25,7 +25,7 @@
         "end_byte": 27
       }
     ],
-    "extract_epoch": 26
+    "extract_epoch": 27
   },
   "provenance": {
     "revision": {
@@ -35,7 +35,7 @@
     "builder": {
       "version": "0.0.0",
       "format": 34,
-      "extract_epoch": 26,
+      "extract_epoch": 27,
       "code_digest": "code",
       "doc_digest": "doc",
       "embedding_model": "model"

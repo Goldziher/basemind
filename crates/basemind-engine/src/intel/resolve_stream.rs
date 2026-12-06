@@ -129,6 +129,12 @@ struct Worker {
     root: PathBuf,
     precise: bool,
     footprint: MaxFootprint,
+    /// The engine's memory probe, captured on the scan thread; a warm-up thread starts outside the
+    /// engine's scope and builds its gate over this (ADR-0050 decision 7).
+    probe: std::sync::Arc<dyn crate::memory_probe::MemoryProbe>,
+    /// The engine's events sink, captured beside the probe for the same reason: a warm-up thread's
+    /// admission gate reports to the engine that opened the scan.
+    events: crate::events::Sink,
     blobs: ResolvedBlobHandle,
     shared: Arc<Shared>,
     in_flight: InFlightBudget,
@@ -154,6 +160,7 @@ impl ResolveWarmer {
         footprint: MaxFootprint,
         scan_workers: usize,
         cancel: &ScanCancel,
+        events: &crate::events::Sink,
     ) -> Option<Self> {
         Self::start_with(
             root,
@@ -162,11 +169,13 @@ impl ResolveWarmer {
             footprint,
             scan_workers,
             cancel,
+            events,
             WarmLimits::DEFAULT,
         )
     }
 
     /// [`start`](Self::start) under explicit `limits`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_with(
         root: &Path,
         store: &Store,
@@ -174,6 +183,7 @@ impl ResolveWarmer {
         footprint: MaxFootprint,
         scan_workers: usize,
         cancel: &ScanCancel,
+        events: &crate::events::Sink,
         limits: WarmLimits,
     ) -> Option<Self> {
         if !cfg!(any(feature = "code-intel-js", feature = "code-intel-stack")) || store.index_db.is_none() {
@@ -184,7 +194,8 @@ impl ResolveWarmer {
             return None;
         }
         #[cfg(feature = "code-intel-stack")]
-        crate::intel::resolve::configure_stack_budget(FootprintGate::new(footprint).limit_mb());
+        crate::intel::resolve::configure_stack_budget(crate::memory_probe::scan_gate(footprint).limit_mb());
+        let probe = crate::memory_probe::current_probe();
         let (queue, receiver) = sync_channel(WARM_QUEUE_DESCRIPTORS);
         let receiver = Arc::new(Mutex::new(receiver));
         let shared = Arc::new(Shared::default());
@@ -192,6 +203,8 @@ impl ResolveWarmer {
             root: root.to_path_buf(),
             precise,
             footprint,
+            probe,
+            events: events.clone(),
             blobs: store.resolved_blob_handle(),
             shared: shared.clone(),
             in_flight: InFlightBudget::new(limits.in_flight_bytes),
@@ -298,7 +311,8 @@ impl Worker {
     /// Take jobs until the queue is closed and empty.
     fn run(&self, receiver: &Mutex<Receiver<Job>>) {
         let _in_scan = self.parent.clone().entered();
-        let gate = FootprintGate::new(self.footprint);
+        let gate = crate::memory_probe::footprint_gate(self.footprint, std::sync::Arc::clone(&self.probe))
+            .with_events(self.events.clone());
         let rss_ceiling = warm_rss_ceiling_bytes(gate.limit_mb());
         loop {
             let next = receiver.lock().recv();

@@ -439,7 +439,7 @@ fn run_status(ws: &Workspace, within: Option<RelPath>) -> Result<WorkingTreeStat
         untracked,
         path: within,
         truncated: omitted > 0,
-        truncated_reason: (omitted > 0).then_some("path_cap"),
+        truncated_reason: (omitted > 0).then_some(("path_cap").to_string()),
         omitted,
         is_clean: !any,
     })
@@ -614,7 +614,7 @@ fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChang
         files_more,
         budgeted,
         truncated,
-        truncated_reason: truncated.then_some("shallow_clone"),
+        truncated_reason: truncated.then_some(("shallow_clone").to_string()),
         next_cursor,
         cursor_invalidated: false,
     })
@@ -693,7 +693,7 @@ fn touching_response(
         commits: page,
         budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: next_offset.map(|offset| {
             let carried = if matched { MATCHED_EARLIER } else { 0 };
             crate::engine::cursor::Cursor::encode_in_memory(offset as u64 | carried, snapshot)

@@ -200,7 +200,7 @@ impl Walk<'_> {
                         summary: commit.summary.clone(),
                         author: commit.author.clone(),
                         author_time_unix: commit.author_time_unix,
-                        change,
+                        change: change.to_string(),
                     },
                 ));
             }
@@ -560,7 +560,7 @@ pub(super) fn run_symbol_history(
         notes: walk.notes,
         budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: truncated_reason.map(str::to_string),
         next_cursor: next.map(|(segment, offset)| {
             let carried = if defined { MATCHED_EARLIER } else { 0 };
             crate::engine::cursor::Cursor::encode_in_memory_at(

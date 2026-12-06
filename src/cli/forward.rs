@@ -31,8 +31,10 @@ pub(crate) struct DaemonSession {
 
 impl DaemonSession {
     /// Open a CLI relay session for the working view of `root` and initialize it. A daemon that
-    /// declines, or one too old to take a CLI session, is an error naming what to do.
-    pub(crate) async fn open(root: &Path) -> Result<Self> {
+    /// declines, or one too old to take a CLI session, is an error naming what to do. The ids are
+    /// the caller's, when it named a workspace and group; the daemon derives them from `root`
+    /// otherwise.
+    pub(crate) async fn open(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>) -> Result<Self> {
         let paths = crate::comms::singleton::resolve_paths().context("resolve comms paths")?;
         let identity =
             crate::comms::v2::identity::resolve_for_root(root).context("resolve this command's agent identity")?;
@@ -42,6 +44,8 @@ impl DaemonSession {
         let hello = RelayHello {
             relay_proto_ver: relay::RELAY_PROTO_VER,
             root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
+            workspace_id: workspace_id.map(str::to_string),
+            group_id: group_id.map(str::to_string),
             view: crate::store::VIEW_WORKING.to_string(),
             principal: identity.principal.clone(),
             host: std::env::var(crate::comms::v2::identity::HOST_ENV)

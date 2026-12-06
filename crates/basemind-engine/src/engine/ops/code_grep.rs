@@ -15,7 +15,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::{IndexedFiles, Sweep};
 use crate::engine::filters::{Filters, parse_path};
 use crate::engine::grep_text::{LINE_TEXT_MAX, annotate_symbols, clip_line, line_text};
-use crate::engine::rev_source::{RevReadError, RevSource};
+use crate::engine::rev_source::{ContentSource, RevReadError};
 use crate::engine::types::LifecycleNotice;
 use crate::engine::types::grep::{
     CodeGrepParams, GREP_CONTEXT_MAX, GrepHit, GrepHits, GrepTruncation, SkippedBreakdown, WorkspaceGrepParams,
@@ -209,8 +209,8 @@ fn workspace_grep(
     let (scanned, byte_budget_hit) = apply_byte_budget(window);
 
     let root = ws.root.as_path();
-    let rev = RevSource::of(ws, "code_grep")?;
-    let files = IndexedFiles::of(ws).at_rev(rev.as_ref());
+    let content = ContentSource::of(ws, "code_grep")?;
+    let files = IndexedFiles::of(ws).at_content(content.as_ref());
     let paths: Vec<&RelPath> = scanned.iter().map(|(path, _)| *path).collect();
     // Documents have no bloom row: they sit after the code files and are always read.
     let code_files = scanned.partition_point(|(_, meta)| !meta.hash_hex.is_empty());
@@ -218,7 +218,7 @@ fn workspace_grep(
     // after a change for as long as the scan takes. Without the view the sweep reads every file, which
     // is always correct, so a busy store only costs the prefilter.
     // A revision view's blooms describe its commit, which the working tree at `root` need not match.
-    let index = (bloom_prefilter_enabled() && rev.is_none())
+    let index = (bloom_prefilter_enabled() && content.is_none())
         .then(|| ws.try_store_read().ok().and_then(|store| store.read_index_view()))
         .flatten();
     // Files the per-file trigram blooms prove cannot match are never opened. They keep their slot in
@@ -341,10 +341,11 @@ fn truncation_of(byte_budget_hit: bool, timed_out: bool) -> Option<GrepTruncatio
 /// The notice of a sweep the time budget stopped.
 fn time_budget_notice() -> LifecycleNotice {
     LifecycleNotice {
-        state: "time_budget",
-        message: "The search hit its time budget and stopped before reading every file. These are the \
+        state: ("time_budget").to_string(),
+        message: ("The search hit its time budget and stopped before reading every file. These are the \
                   matches in the files read so far: pass `next_cursor` to continue, or narrow with \
-                  `path` or `language`.",
+                  `path` or `language`.")
+            .to_string(),
         retry: false,
     }
 }
@@ -470,8 +471,8 @@ fn count_all(
             if cancelled() || skip.is_some_and(|s| s.get(i).copied().unwrap_or(false)) {
                 return Ok(0);
             }
-            match sweep.rev() {
-                Some(rev) => with_rev_bytes(rev, path, |bytes| count_matches(bytes, re, literal)),
+            match sweep.content() {
+                Some(content) => with_content_bytes(content, path, |bytes| count_matches(bytes, re, literal)),
                 None => with_indexed_bytes(sweep.path(path), sweep.max_file_bytes(), |bytes| {
                     count_matches(bytes, re, literal)
                 }),
@@ -573,16 +574,17 @@ fn with_indexed_bytes<R>(
     })
 }
 
-/// [`with_indexed_bytes`] for a file of a revision view: its blob is read from the commit's git
-/// objects. A path absent from the revision, an oversized blob and a failed read are skipped and
-/// counted as the working-tree reads are.
-fn with_rev_bytes<R>(rev: &RevSource, path: &RelPath, f: impl FnOnce(&[u8]) -> R) -> Result<R, SkipReason> {
-    match rev.read(path) {
+/// [`with_indexed_bytes`] for a file of a view that does not read the working tree: a revision's
+/// blob or a host tree's bytes. A path absent from the view, an oversized blob, a cancelled read and
+/// a failed read are skipped and counted as the working-tree reads are.
+fn with_content_bytes<R>(content: &ContentSource, path: &RelPath, f: impl FnOnce(&[u8]) -> R) -> Result<R, SkipReason> {
+    match content.read(path) {
         Ok(bytes) => Ok(f(&bytes)),
         Err(RevReadError::Absent) => Err(SkipReason::Unavailable),
         Err(RevReadError::TooLarge) => Err(SkipReason::TooLarge),
+        Err(RevReadError::Cancelled) => Err(SkipReason::Unreadable),
         Err(RevReadError::Unreadable(error)) => {
-            tracing::debug!(%path, %error, "workspace_grep: skipping unreadable revision blob");
+            tracing::debug!(%path, %error, "workspace_grep: skipping unreadable source-tree blob");
             Err(SkipReason::Unreadable)
         }
     }
@@ -775,8 +777,8 @@ fn materialize(
                 let source = crate::source_text::as_text(bytes);
                 collect_hits(path, &source, fresh, re, sel, context, skip_files + sel.file_idx)
             };
-            match files.rev {
-                Some(rev) => with_rev_bytes(rev, path, |bytes| hits_of(bytes, true)),
+            match files.content {
+                Some(content) => with_content_bytes(content, path, |bytes| hits_of(bytes, true)),
                 None => {
                     let file = files.indexed_path(path);
                     with_indexed_bytes(file.clone(), files.max_file_bytes, |bytes| {

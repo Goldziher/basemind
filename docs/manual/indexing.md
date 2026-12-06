@@ -175,13 +175,24 @@ watch a tree with one recursive watch and have no such limit; `watches` is absen
 ## Indexing a tree that is not on disk
 
 A library host can scan files that are not in a directory. `scanner::ScanSource::Custom` takes an
-`Arc<dyn source_tree::SourceTree>`: `list` returns each file's path and size, `read` returns one
-file's bytes (or `None`). `MemTreeSource` holds the files in memory and `GitTreeSource` reads one
-commit of a git repository, bare or not, from the object database with no checkout. The scan hashes
-the bytes it reads, so a custom source produces the same file map as a working-tree scan of the same
-files. The scan's `root` still names the workspace the index is stored under; the files are never
-read from it. A custom scan does not resolve imports (the resolver reads the file system), exactly
-like a `--rev` scan. `ScanSource` is `#[non_exhaustive]`, so a `match` over it needs a wildcard arm.
+`Arc<dyn source_tree::SourceTree>`: `list(&CallControl)` returns each file's path and size, and
+`read(&RelPath, max, &CallControl)` returns one file's bytes (or `None`), refusing a file over `max`
+before reading it. `MemTreeSource` holds the files in memory; `GitTreeSource` reads one commit of a
+git repository, bare or not, from the object database with no checkout; `StagedTree` reads the git
+index; `WorkTreeSource` reads a checkout. The scan hashes the bytes it reads, so every source
+produces the same file map for the same files.
+
+The scan's `root` still names the workspace the index is stored under. A tree whose
+`SourceTree::root` is `None` (a bare commit, an in-memory tree) has no directory on disk, so the
+scan skips the workspace root guard, dependency documentation, the `status.json` sidecar and the
+scan breadcrumbs; a custom scan also does not resolve imports (the resolver reads the file system),
+exactly like a `--rev` scan. `ScanSource` is `#[non_exhaustive]`, so a `match` over it needs a
+wildcard arm.
+
+`Workspace::with_source_tree` binds a workspace to the tree its index was built from:
+`code_read`, `code_grep` and `code_outline` then answer from that tree's bytes even when the
+directory at the workspace root holds something else, as `code_read` and `code_grep` already do for
+a `rev-<sha>` view.
 
 ## Notices
 

@@ -105,6 +105,13 @@ pub enum CommsRequest {
     Rescan {
         /// Canonical workspace root (worktree root).
         root: std::path::PathBuf,
+        /// The caller-supplied workspace id to scan under, naming its cache directory and lock;
+        /// derived from `root` when absent. `#[serde(default)]` keeps older front-ends compatible.
+        #[serde(default)]
+        workspace_id: Option<String>,
+        /// The caller-supplied group id, naming the scanned workspace's group index.
+        #[serde(default)]
+        group_id: Option<String>,
         /// Restrict to these paths (incremental). `None`/empty or `full` → full working-tree scan.
         #[serde(default)]
         paths: Option<Vec<std::path::PathBuf>>,

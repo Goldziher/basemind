@@ -127,6 +127,11 @@ pub trait RescanProgress {
     fn finished(&mut self, _scanned: usize) {}
 }
 
+/// A rescan that reports no progress: the library's [`Workspace::rescan_own`] shape.
+struct NoRescanProgress;
+
+impl RescanProgress for NoRescanProgress {}
+
 /// The installed document-extraction isolation, as `index_status` reports it.
 fn document_isolation() -> Option<String> {
     Some(crate::config::engine::with(|engine| {
@@ -158,7 +163,7 @@ impl Workspace {
         let notice = self.lifecycle_notice();
         let watches = watch_status(&self.watch_health, crate::watch_health::max_user_watches);
         let watch_degraded = self.watch_health.is_degraded();
-        let cache_dir = self.workspace_cache_dir();
+        let cache_dir = self.cache_dir();
         let scan_progress = crate::scan_evidence::live_progress(&cache_dir);
         let embeddings = crate::embed_progress::status(&cache_dir, crate::embed_progress::now_unix_ms());
         let git_history_build = crate::git_history::progress::status(
@@ -199,9 +204,9 @@ impl Workspace {
                 roles: BTreeMap::new(),
                 large_files: None,
                 most_imported: Vec::new(),
-                cache_dir: self.cache_dir(),
+                cache_dir: self.cache_dir().display().to_string(),
                 workspace_id: self.identity.workspace.to_string(),
-                workspace_caps: workspace_cap_status(&self.workspace_cache_dir()),
+                workspace_caps: workspace_cap_status(&self.cache_dir()),
                 partial_scan: None,
                 group_id: self.identity.group.to_string(),
                 last_root: self.last_root(),
@@ -238,7 +243,7 @@ impl Workspace {
         let rescan_needed = store.rescan_owed();
         let note = index_note(rescan_needed, file_count, blob_count);
         let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
-        let cache_dir_path = self.workspace_cache_dir();
+        let cache_dir_path = self.cache_dir();
         Ok(StatusResponse {
             file_count,
             blob_count,
@@ -271,7 +276,7 @@ impl Workspace {
             ),
             large_files: Some(large_files),
             most_imported,
-            cache_dir: self.cache_dir(),
+            cache_dir: self.cache_dir().display().to_string(),
             workspace_id: self.identity.workspace.to_string(),
             group_id: self.identity.group.to_string(),
             last_root: self.last_root(),
@@ -326,6 +331,13 @@ impl Workspace {
         Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
     }
 
+    /// `index_rescan` in this workspace's own store, reporting no progress: the shape
+    /// [`Workspace::call`](Self::call) runs. A host that streams progress calls
+    /// [`index_rescan`](Self::index_rescan) with its own [`RescanProgress`].
+    pub fn rescan_own(&self, p: IndexRescanParams) -> Result<RescanResponse, EngineError> {
+        self.index_rescan(p, &mut NoRescanProgress, Self::rescan_own_store)
+    }
+
     /// The scan of [`index_rescan`](Self::index_rescan) in this workspace's own store: an embedding
     /// pass, with the named targets' blobs validated.
     pub fn rescan_own_store(&self, scoped_paths: Option<Vec<PathBuf>>) -> Result<RescanStats, EngineError> {
@@ -333,18 +345,9 @@ impl Workspace {
         Ok(RescanStats::from(&report))
     }
 
-    /// Where basemind keeps this workspace's index, views and caches.
-    fn cache_dir(&self) -> String {
-        self.workspace_cache_dir().display().to_string()
-    }
-
-    fn workspace_cache_dir(&self) -> PathBuf {
-        crate::data_root::DataRoot::current().workspace_cache_dir_of(&self.identity.workspace)
-    }
-
     /// The root the workspace's identity was last opened at, from its marker.
     fn last_root(&self) -> Option<String> {
-        crate::store::read_workspace_marker(&self.workspace_cache_dir()).map(|marker| marker.root.display().to_string())
+        crate::store::read_workspace_marker(&self.cache_dir()).map(|marker| marker.root.display().to_string())
     }
 
     fn config_stamp(&self) -> String {
@@ -790,7 +793,7 @@ mod tests {
 
         ws.watch_health.clear();
         assert!(degraded(&ws), "the watcher exited");
-        assert_eq!(notice(&ws), Some("watch_degraded"));
+        assert_eq!(notice(&ws), Some("watch_degraded".to_string()));
 
         let scan = |_: &Workspace, _: Option<Vec<std::path::PathBuf>>| -> Result<RescanStats, EngineError> {
             Ok(RescanStats::default())
@@ -824,7 +827,7 @@ mod tests {
         assert!(ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
         assert_eq!(
             ws.watch_degraded_notice().map(|notice| notice.state),
-            Some("watch_degraded")
+            Some("watch_degraded".to_string())
         );
         ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| {
             Ok(RescanStats::default())
@@ -845,11 +848,11 @@ mod tests {
         };
 
         let mark = ws.mark_rescan();
-        assert_eq!(state(&ws).0, Some("rescanning"), "a pass holds the mark");
+        assert_eq!(state(&ws).0, Some("rescanning".to_string()), "a pass holds the mark");
 
         drop(mark);
         let (notice, progress) = state(&ws);
-        assert_ne!(notice, Some("rescanning"), "no pass holds the mark");
+        assert_ne!(notice.as_deref(), Some("rescanning"), "no pass holds the mark");
         assert_eq!(progress, None, "no scan runs, so there is nothing to report");
     }
 

@@ -32,7 +32,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
     let root = dir.path().to_path_buf();
     let root = root.as_path();
     commit(root, &[(FILE, V1.as_bytes())], "v1");
-    let repo = crate::git::Repo::discover(root).expect("repo");
+    let repo = Arc::new(crate::git::Repo::discover(root).expect("repo"));
     let sha = repo.resolve_rev("HEAD").expect("head");
     let mut store = Store::open(root, &view_name_for_rev(&sha[..7])).expect("open the rev view");
     scan(
@@ -40,7 +40,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
         &mut store,
         &Config::with_defaults(),
         ScanSource::Rev {
-            repo: &repo,
+            repo: repo.clone(),
             sha: sha.clone(),
         },
         EmbedMode::Deferred,
@@ -51,7 +51,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
         Since::Edited => std::fs::write(root.join(FILE), V2).expect("edit"),
         Since::Deleted => std::fs::remove_file(root.join(FILE)).expect("delete"),
     }
-    let workspace = workspace(store, root, Some(Arc::new(repo)));
+    let workspace = workspace(store, root, Some(repo));
     (dir, workspace)
 }
 

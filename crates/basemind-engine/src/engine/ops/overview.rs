@@ -164,14 +164,15 @@ impl Workspace {
             layout,
             manifests,
             entry_points,
-            entry_points_counted,
+            entry_points_counted: (entry_points_counted)
+                .map(|m| m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
             largest,
             most_imported,
             import_graph,
             routes,
             naming,
             recent,
-            omitted,
+            omitted: (omitted).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             notice: self.lifecycle_notice(),
             elapsed_us: elapsed_us(started),
         })
@@ -458,7 +459,10 @@ impl LanguageTally {
         NamingRow {
             language: language.to_owned(),
             files: share(&self.files),
-            symbols: kinds.into_iter().collect(),
+            symbols: kinds
+                .into_iter()
+                .map(|(kind, share)| (kind.to_string(), share))
+                .collect(),
         }
     }
 }
@@ -476,7 +480,7 @@ fn share(cases: &BTreeMap<&'static str, usize>) -> Option<CaseShare> {
             _ => Some((case, *n)),
         })?;
     Some(CaseShare {
-        case,
+        case: (case).to_string(),
         percent: u8::try_from(top * 100 / names).unwrap_or(100),
         names,
     })

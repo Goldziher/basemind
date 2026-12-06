@@ -788,9 +788,12 @@ mod tests {
         let hash = "d".repeat(64);
         let path = crate::store_blob_layout::blob_path(&blobs, &hash, ".fm.msgpack");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut torn = crate::store_blob::frame_filemap(&l1_with("a", 64), None).unwrap();
-        torn.truncate(torn.len() / 2);
-        std::fs::write(&path, torn).unwrap();
+        // A whole envelope with an unknown codec: the store serves the bytes (the length is
+        // intact) and the decode refuses them, which is the damage the cache repairs. A truncated
+        // prefix is refused by the store itself and never reaches this path.
+        let mut damaged = crate::store_blob::frame_filemap(&l1_with("a", 64), None).unwrap();
+        damaged[4] = 0;
+        std::fs::write(&path, damaged).unwrap();
         let cache = L1Cache::new(blobs, 0);
 
         assert!(cache.load(&hash, 0).is_none());

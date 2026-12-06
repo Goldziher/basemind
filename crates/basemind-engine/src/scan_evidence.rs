@@ -65,7 +65,7 @@ pub struct ScanInflight {
 }
 
 /// A running scan's progress, as counts from its breadcrumb.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct ScanProgress {
     /// The phase the scan is in: `starting`, `candidates`, `extract`, `purge`, `flush`, `resolve`
     /// or `lanes`.

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::path::RelPath;
 
 /// Arguments of `basemind git cochange` (CLI-only, ADR-0047).
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CochangeParams {
     /// The file whose co-changing files are listed.
@@ -29,7 +29,7 @@ pub struct CochangeParams {
 }
 
 /// One file that changed in the same commits as the target.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
 pub struct CochangeRow {
     pub path: RelPath,
     /// Commits that touched both this file and the target.
@@ -45,7 +45,7 @@ pub struct CochangeRow {
 
 /// The answer of `basemind git cochange`. Coupling is a count of commits, not a dependency: two
 /// files can change together with no import between them, and an import need not change together.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct CochangeResponse {
     pub path: RelPath,
     /// The window as asked (`90d`).
@@ -63,11 +63,11 @@ pub struct CochangeResponse {
     pub total: u32,
     pub files: Vec<CochangeRow>,
     /// Set when the commit walk stopped before the window's start.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     pub elapsed_us: u64,
 }

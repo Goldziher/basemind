@@ -20,7 +20,7 @@ fn scan_with_free(root: &std::path::Path, store: &mut Store, free: u64) -> Resul
 fn scan_source_with_free(
     root: &std::path::Path,
     store: &mut Store,
-    source: ScanSource<'_>,
+    source: ScanSource,
     free: u64,
 ) -> Result<ScanReport, ScanError> {
     disk_space::fake_free_bytes(Some(free));
@@ -143,15 +143,15 @@ fn a_git_backed_scan_is_charged_its_blob_sizes_not_the_working_tree() {
     git(root, &["commit", "-qm", "init"]);
     std::fs::remove_file(root.join("beta.rs")).expect("remove beta from the working tree");
     std::fs::write(root.join("alpha.rs"), [ALPHA, GAMMA].concat()).expect("grow alpha on disk");
-    let repo = crate::git::Repo::discover(root).expect("repo");
+    let repo = std::sync::Arc::new(crate::git::Repo::discover(root).expect("repo"));
     let head = repo.resolve_rev("HEAD").expect("head");
 
     let sources = [
-        (VIEW_STAGED.to_string(), ScanSource::Staged(&repo)),
+        (VIEW_STAGED.to_string(), ScanSource::Staged(repo.clone())),
         (
             view_name_for_rev(&head[..7]),
             ScanSource::Rev {
-                repo: &repo,
+                repo: repo.clone(),
                 sha: head.clone(),
             },
         ),
@@ -198,7 +198,7 @@ fn a_conflicted_path_is_charged_the_stage_a_staged_scan_reads() {
         !merge.status.success(),
         "both sides changed x.rs, so the merge conflicts"
     );
-    let repo = crate::git::Repo::discover(root).expect("repo");
+    let repo = std::sync::Arc::new(crate::git::Repo::discover(root).expect("repo"));
 
     let read = repo.read_blob_staged("x.rs").expect("read").expect("x.rs is staged");
     assert_eq!(read, BETA, "a staged read takes the merge base");

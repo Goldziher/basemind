@@ -23,6 +23,8 @@ pub mod backpressure;
 pub mod blob_gc_gate;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod boot_identity;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod call_control;
 #[cfg(feature = "code-search")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk;
@@ -157,6 +159,8 @@ pub mod scanner_filter;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_flush;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod scanner_gate;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_hold;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_incremental;
@@ -174,6 +178,10 @@ pub mod scanner_named;
 pub mod scanner_policy;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_read;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_sink;
+mod scanner_source;
+mod scanner_stamp;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_vectors;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

@@ -55,7 +55,7 @@ fn the_walk_reports_each_file_once_at_its_depth_and_marks_cycles() {
     let graph = chain_graph();
     let one = answer(&graph, targets(&["leaf"]), WalkLimits::new(None), Tiers::RUNTIME);
     assert_eq!(rows(&one), [("mid".to_string(), 1, "leaf".to_string(), false)]);
-    assert_eq!((one.truncated, one.truncated_reason), (true, Some("depth")));
+    assert_eq!((one.truncated, one.truncated_reason), (true, Some("depth".to_string())));
 
     let deep = answer(
         &graph,
@@ -91,7 +91,7 @@ fn the_walk_reports_each_file_once_at_its_depth_and_marks_cycles() {
     );
     assert_eq!(down.dependencies_truncated_reason, None);
     let shallow = answer(&graph, targets(&["top"]), WalkLimits::new(None), Tiers::RUNTIME);
-    assert_eq!(shallow.dependencies_truncated_reason, Some("depth"));
+    assert_eq!(shallow.dependencies_truncated_reason, Some("depth".to_string()));
 
     let from_cycle = answer(&graph, targets(&["q"]), WalkLimits::new(None), Tiers::RUNTIME);
     assert_eq!(from_cycle.targets_in_cycles, [RelPath::from("q")]);

@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 use crate::config::Config;
 use crate::config::list_only::{ListKind, ListedEntry};
 use crate::config::root_guard::{self, RootRefusal};
+use crate::path::RelPath;
 use crate::scanner::{ScanCancel, ScanError, ScanSource};
 use crate::scanner_filter::{Filters, ignore_walk_builder};
 
@@ -447,6 +448,10 @@ pub struct Candidates {
     pub keys: Vec<String>,
     /// List-only files and their stat data; empty for a staged or revision scan, which has no stat.
     pub listed: Vec<(String, ListedEntry)>,
+    /// Size by path of every tree entry the candidate listing saw; empty for a working-tree walk,
+    /// which sizes on disk. A tree-backed scan passes this to the space check so its tree is listed
+    /// once, not once for candidates and again for sizes.
+    pub(crate) sizes: AHashMap<RelPath, u64>,
 }
 
 /// Enumerate the working tree's candidate files.
@@ -494,6 +499,7 @@ pub(crate) fn walk_candidates(
         return Ok(Candidates {
             keys: budget.into_keys(),
             listed: Vec::new(),
+            sizes: AHashMap::new(),
         });
     }
     if !budget.over_cap && !budget.over_walk && !cancel.is_cancelled() {
@@ -503,6 +509,7 @@ pub(crate) fn walk_candidates(
         return Ok(Candidates {
             keys: budget.into_keys(),
             listed: Vec::new(),
+            sizes: AHashMap::new(),
         });
     }
     let listed = std::mem::take(&mut budget.listed);
@@ -513,7 +520,11 @@ pub(crate) fn walk_candidates(
             "scan candidate set is very large; check .gitignore / [scan] exclude globs for generated or vendored trees"
         );
     }
-    Ok(Candidates { keys: out, listed })
+    Ok(Candidates {
+        keys: out,
+        listed,
+        sizes: AHashMap::new(),
+    })
 }
 
 /// Walk each configured `scan.extra_roots` directory and append its files to `budget`, keyed by
@@ -688,24 +699,39 @@ pub(crate) fn candidates_for_source(
     root: &Path,
     config: &Config,
     filters: &Filters,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     cancel: &ScanCancel,
 ) -> Result<Candidates, ScanError> {
-    let (raw, listed) = match source {
+    let (raw, listed, sizes) = match source {
         ScanSource::WorkingTree => {
             let walked = walk_candidates(root, config, filters, cancel)?;
-            (walked.keys, walked.listed)
+            (walked.keys, walked.listed, AHashMap::new())
         }
-        ScanSource::Staged(repo) => (repo.list_paths_staged()?, Vec::new()),
-        ScanSource::Rev { repo, sha } => (repo.list_paths_rev(sha)?, Vec::new()),
-        ScanSource::Custom(tree) => (
-            tree.list()
-                .map_err(|error| ScanError::Source(error.to_string()))?
-                .into_iter()
-                .filter_map(|entry| entry.path.as_str().map(str::to_string))
-                .collect(),
-            Vec::new(),
-        ),
+        _ => {
+            let control = crate::call_control::CallControl::new().with_cancel(cancel.clone());
+            let tree = source
+                .tree()
+                .ok_or_else(|| ScanError::Source("the scan source lists no tree".to_string()))?;
+            let entries = tree
+                .list(&control)
+                .map_err(|error| ScanError::Source(error.to_string()))?;
+            let mut paths = Vec::with_capacity(entries.len());
+            let mut sizes = AHashMap::with_capacity(entries.len());
+            for entry in entries {
+                // A tree the host supplies is untrusted input: an absolute, empty or `..` path would
+                // otherwise reach `IndexedFiles::indexed_path`, which reads an absolute key as a
+                // trusted extra-root file. Only a plain relative path inside the tree is a candidate.
+                if crate::path::lexical_file(Path::new("."), &entry.path).is_err() {
+                    continue;
+                }
+                let Some(path) = entry.path.as_str() else {
+                    continue;
+                };
+                paths.push(path.to_string());
+                sizes.insert(entry.path, entry.size);
+            }
+            (paths, Vec::new(), sizes)
+        }
     };
     let mut keys: Vec<String> = match source {
         ScanSource::WorkingTree => {
@@ -721,7 +747,7 @@ pub(crate) fn candidates_for_source(
     };
     keys.sort();
     keys.dedup();
-    Ok(Candidates { keys, listed })
+    Ok(Candidates { keys, listed, sizes })
 }
 
 #[cfg(test)]

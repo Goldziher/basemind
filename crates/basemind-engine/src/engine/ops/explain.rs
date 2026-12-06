@@ -324,10 +324,10 @@ fn listed_cut(
     reason: &'static str,
 ) {
     briefing.response.truncated_sections.push(TruncatedSection {
-        section,
+        section: (section).to_string(),
         shown,
         total,
-        reason,
+        reason: (reason).to_string(),
         next: briefing.next.get(section).cloned().unwrap_or_default(),
     });
 }
@@ -477,15 +477,15 @@ fn collapse(briefing: &mut Briefing, budget: u64, whole: u64, sections: Option<&
         args["sections"] = json!(sections);
     }
     let kept = ExplainResponse {
-        target: response.target,
+        target: response.target.clone(),
         definition: response.definition.take(),
         path: response.path.take(),
         language: response.language.take(),
         truncated_sections: vec![TruncatedSection {
-            section: "all",
+            section: ("all").to_string(),
             shown: 0,
             total: None,
-            reason: "budget",
+            reason: ("budget").to_string(),
             next: call("code_explain", args),
         }],
         ..ExplainResponse::default()
@@ -506,14 +506,14 @@ fn mark(briefing: &mut Briefing, section: &'static str, shown: usize, total: Opt
     let sections = &mut briefing.response.truncated_sections;
     if let Some(cut) = sections.iter_mut().find(|cut| cut.section == section) {
         cut.shown = shown;
-        cut.reason = "budget";
+        cut.reason = ("budget").to_string();
         return;
     }
     sections.push(TruncatedSection {
-        section,
+        section: (section).to_string(),
         shown,
         total,
-        reason: "budget",
+        reason: ("budget").to_string(),
         next: briefing.next.get(section).cloned().unwrap_or_default(),
     });
 }

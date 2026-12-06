@@ -40,7 +40,7 @@ pub struct EmbedRecord {
 }
 
 /// The `embeddings` block of `index_status`: how far the background embedding pass has got.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct EmbeddingsStatus {
     /// Documents whose vectors have been written.
     pub done: usize,

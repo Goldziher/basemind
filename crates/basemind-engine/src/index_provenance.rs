@@ -205,7 +205,7 @@ pub fn revision_at(root: &Path) -> Option<Revision> {
 }
 
 /// Record on `store`'s index that a whole pass over `source` has just finished under `config`.
-pub(crate) fn record_scan(store: &mut Store, root: &Path, config: &Config, source: &ScanSource<'_>) {
+pub(crate) fn record_scan(store: &mut Store, root: &Path, config: &Config, source: &ScanSource) {
     let revision = match source {
         ScanSource::WorkingTree => revision_at(root),
         ScanSource::Rev { repo, sha } => Some(commit_revision(repo, sha)),

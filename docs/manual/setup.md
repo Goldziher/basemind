@@ -69,8 +69,8 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 | `basemind models list` | The embedding presets, reranker presets, tokenizer and OCR trained data this build can download. |
 | `basemind models prefetch` | Download models into the model cache ahead of use (`--embedding`, `--reranker`, `--tokenizer`, `--ocr`; no flag fetches a default configuration's). |
 | `basemind upgrade --plan` | Before a format-bump rebuild: per group and workspace, what is rebuilt, the bytes freed and needed, and a scan estimate. Writes nothing. |
-| `basemind index export <dest>` | Write the blobs of this data home to a tar that seeds another: a CI job, a container image or an air-gapped install. Carries the blob namespace of this release only; the index and vectors are not in it yet. |
-| `basemind index import <src>` | Read such a tar into this data home. A format mismatch is refused naming both versions, every blob is checked against the manifest and for an entry path outside the archive before any is placed, and `--max-bytes` bounds what is read. The first scan then finds the blobs in place. |
+| `basemind index export <dest>` | Write one workspace's group index, view file map and the blobs they reference to a tar that seeds another data home: a CI job, a container image or an air-gapped install. Vectors are included by default (`--no-vectors` leaves them out); `--workspace-id` / `--group-id` export under another id. |
+| `basemind index import <src>` | Read such a tar into this data home and attach it to the target root (or `--workspace-id` / `--group-id`). A format mismatch is refused naming both versions, every entry is checked against the manifest and for a path outside the archive before anything is renamed into place, `--max-bytes` bounds what is read, and vectors of another embedding model need `--no-vectors`. The first scan then reports every file unchanged. |
 
 ## Admin and reports
 

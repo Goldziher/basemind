@@ -1,14 +1,17 @@
-//! The bytes of a revision view: a view named `rev-<sha>` indexes the blobs of that commit, so the
-//! tools that lay an indexed fact over file content read the content from the commit's git objects,
-//! never from the working tree, which holds whatever is checked out now.
+//! The bytes of a view whose index does not describe the working tree: a revision view indexes a
+//! commit's blobs, and a workspace over a [`SourceTree`](crate::source_tree::SourceTree) indexes the
+//! tree's bytes. The tools that lay an indexed fact over file content read it from there, never from
+//! the working tree, which holds whatever is checked out now.
 
 use std::sync::Arc;
 
+use crate::engine::call_control::CallControl;
 use crate::engine::error::EngineError;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
+use crate::source_tree::{SourceError, SourceTree};
 
-/// Why a revision's blob could not be read.
+/// Why a view's content could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RevReadError {
     /// The path is not in the revision's tree (added later, or renamed or deleted since).
@@ -17,6 +20,8 @@ pub(crate) enum RevReadError {
     TooLarge,
     /// The object database failed to produce the blob.
     Unreadable(String),
+    /// The call was cancelled before the tree read it.
+    Cancelled,
 }
 
 /// A commit whose blobs stand behind a revision view's index.
@@ -97,14 +102,75 @@ impl RevSource {
                 RevReadError::Unreadable(error) => {
                     format!("`{tool}`: `{path}` at revision {short} could not be read from git: {error}")
                 }
+                RevReadError::Cancelled => format!("`{tool}`: the call was cancelled before `{path}` was read"),
             };
             EngineError::invalid_argument(message)
         })
     }
 }
 
-impl RevSource {
-    /// `Ok` when the revision view's `store` indexes `path`, else the refusal naming the revision.
+/// Where an indexed view's file content comes from when the working tree does not hold it: a
+/// revision's git objects, or a [`SourceTree`] the workspace was opened over.
+pub(crate) enum ContentSource {
+    /// A `rev-<sha>` view's commit.
+    Rev(RevSource),
+    /// The tree the workspace was built over (a staged index, a commit, memory).
+    Tree { tree: Arc<dyn SourceTree>, max_bytes: u64 },
+}
+
+impl ContentSource {
+    /// The content source behind `ws`, or `None` when the working tree holds the indexed bytes.
+    pub(crate) fn of(ws: &Workspace, tool: &str) -> Result<Option<Self>, EngineError> {
+        if let Some(rev) = RevSource::of(ws, tool)? {
+            return Ok(Some(Self::Rev(rev)));
+        }
+        Ok(ws.source_tree().map(|tree| Self::Tree {
+            tree: tree.clone(),
+            max_bytes: ws.config.scan.max_file_bytes,
+        }))
+    }
+
+    /// The content of `path`, refused past `scan.max_file_bytes`.
+    pub(crate) fn read(&self, path: &RelPath) -> Result<Vec<u8>, RevReadError> {
+        match self {
+            Self::Rev(rev) => rev.read(path),
+            Self::Tree { tree, max_bytes } => match tree.read(path, *max_bytes, &CallControl::new()) {
+                Ok(Some(bytes)) => Ok(bytes),
+                Ok(None) => Err(RevReadError::Absent),
+                Err(SourceError::TooLarge { .. }) => Err(RevReadError::TooLarge),
+                Err(SourceError::Cancelled) => Err(RevReadError::Cancelled),
+                Err(SourceError::Other(error)) => Err(RevReadError::Unreadable(error)),
+            },
+        }
+    }
+
+    /// [`read`](Self::read) with its refusal phrased as the next call to make.
+    pub(crate) fn load(&self, tool: &str, path: &RelPath) -> Result<Vec<u8>, EngineError> {
+        match self {
+            Self::Rev(rev) => rev.load(tool, path),
+            Self::Tree { max_bytes, .. } => self.read(path).map_err(|reason| {
+                let message = match reason {
+                    RevReadError::Absent => format!(
+                        "`{tool}`: `{path}` is not in the source tree this workspace indexes. Locate the file as \
+                         it is named there with `find_files {{\"query\":\"…\"}}` in this view."
+                    ),
+                    RevReadError::TooLarge => format!(
+                        "`{tool}`: `{path}` in the source tree is larger than {max_bytes} bytes \
+                         (`scan.max_file_bytes`) and is not read whole."
+                    ),
+                    RevReadError::Unreadable(error) => {
+                        format!("`{tool}`: `{path}` could not be read from the source tree: {error}")
+                    }
+                    RevReadError::Cancelled => {
+                        format!("`{tool}`: the call was cancelled before `{path}` was read")
+                    }
+                };
+                EngineError::invalid_argument(message)
+            }),
+        }
+    }
+
+    /// `Ok` when the view's `store` indexes `path`, else the refusal naming the revision or tree.
     pub(crate) fn require_indexed(
         &self,
         store: &crate::store::Store,
@@ -114,11 +180,18 @@ impl RevSource {
         if store.lookup(path).is_some() || store.lookup_doc(path).is_some() {
             return Ok(());
         }
-        Err(EngineError::invalid_argument(format!(
-            "`{tool}`: `{path}` is not indexed in revision {}. Locate the file as it is named there with \
-             `find_files {{\"query\":\"…\"}}` in this view.",
-            self.short()
-        )))
+        let message = match self {
+            Self::Rev(rev) => format!(
+                "`{tool}`: `{path}` is not indexed in revision {}. Locate the file as it is named there with \
+                 `find_files {{\"query\":\"…\"}}` in this view.",
+                rev.short()
+            ),
+            Self::Tree { .. } => format!(
+                "`{tool}`: `{path}` is not indexed in this workspace's source tree. Locate the file as it is \
+                 named there with `find_files {{\"query\":\"…\"}}` in this view."
+            ),
+        };
+        Err(EngineError::invalid_argument(message))
     }
 }
 

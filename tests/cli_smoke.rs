@@ -350,3 +350,124 @@ fn a_removed_working_directory_is_an_error_not_a_panic() {
         "{stderr}"
     );
 }
+
+/// A caller-supplied workspace and group id name the workspace a CLI command opens: `status`
+/// reports the ids and the id's cache directory rather than the root-derived one, so the default
+/// workspace the scan wrote is a different index. Without the flags the root-derived key is
+/// unchanged.
+#[test]
+fn a_caller_supplied_id_names_the_workspace_a_cli_command_opens() {
+    let dir = build_and_scan();
+    let root = dir.path();
+    let (stdout, ok) = run(
+        root,
+        &[
+            "--workspace-id",
+            "issued-ws",
+            "--group-id",
+            "issued-group",
+            "--json",
+            "status",
+        ],
+    );
+    assert!(ok, "status under an id exited non-zero; stdout: {stdout}");
+    let named: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| panic!("status not JSON: {e}\n{stdout}"));
+    assert_eq!(named["workspace_id"], "issued-ws");
+    assert_eq!(named["group_id"], "issued-group");
+    let cache_dir = named["cache_dir"].as_str().expect("cache_dir");
+    assert!(
+        cache_dir.ends_with("/workspaces/issued-ws"),
+        "the command opened the id's cache directory: {cache_dir}"
+    );
+
+    let (default_stdout, ok) = run(root, &["--json", "status"]);
+    assert!(ok, "default status exited non-zero; stdout: {default_stdout}");
+    let default: Value = serde_json::from_str(default_stdout.trim())
+        .unwrap_or_else(|e| panic!("status not JSON: {e}\n{default_stdout}"));
+    assert_ne!(
+        default["cache_dir"], named["cache_dir"],
+        "the root-derived workspace and the id workspace are disjoint"
+    );
+    assert!(
+        default["file_count"].as_u64().is_some_and(|count| count > 0),
+        "the scan wrote the root-derived workspace: {default}"
+    );
+    assert_eq!(named["file_count"], 0, "the id workspace holds no index of its own yet");
+}
+
+/// `basemind scan` under a caller-supplied id opens and writes that workspace, not the
+/// root-derived one: a second pass with the same id finds the files unchanged, and a default
+/// `status` still sees an empty workspace of its own.
+#[test]
+fn a_scan_under_a_caller_supplied_id_indexes_that_workspace_only() {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("a.rs"), b"pub fn imported_alpha() {}\n").unwrap();
+    std::fs::write(root.join("b.rs"), b"pub fn imported_beta() {}\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "init"]);
+    // Age the sources out of the scanner's racy-mtime window so the second pass is a clean skip.
+    for name in ["a.rs", "b.rs"] {
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(name))
+            .and_then(|file| file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)))
+            .expect("age source");
+    }
+
+    // The background embed worker would open the same store in another process; keep the
+    // assertions about the scan itself deterministic.
+    let scan = |extra: &[&str]| {
+        let mut full = vec![
+            "--root",
+            root.to_str().unwrap(),
+            "--workspace-id",
+            "imported-ws",
+            "--group-id",
+        ];
+        full.push("imported-group");
+        full.push("--json");
+        full.extend_from_slice(extra);
+        Command::new(bin())
+            .args(&full)
+            .env("BASEMIND_EMBED_BACKGROUND", "false")
+            .output()
+            .expect("run basemind scan")
+    };
+    let first = scan(&["scan"]);
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    let first: Value = serde_json::from_slice(&first.stdout).expect("scan JSON");
+    assert_eq!(first["updated"], 2, "{first}");
+
+    let cache = basemind::store::workspace_cache_dir_of(
+        &basemind::workspace_id::WorkspaceId::new("imported-ws").expect("workspace id"),
+    );
+    assert!(
+        cache.join("views/working/index.msgpack").is_file(),
+        "the scan wrote the id's cache: {}",
+        cache.display()
+    );
+
+    let second = scan(&["scan"]);
+    assert!(second.status.success(), "{}", String::from_utf8_lossy(&second.stderr));
+    let second: Value = serde_json::from_slice(&second.stdout).expect("scan JSON");
+    assert_eq!(second["updated"], 0, "the same id serves the revisit: {second}");
+    assert_eq!(second["skipped_unchanged"], 2, "{second}");
+
+    let default_cache = basemind::store::workspace_cache_dir(root);
+    assert_ne!(default_cache, cache);
+    let (status, ok) = run(root, &["--json", "status"]);
+    assert!(ok, "default status exited non-zero; stdout: {status}");
+    let status: Value = serde_json::from_str(status.trim()).expect("status JSON");
+    assert_eq!(status["workspace_id"], basemind::store::workspace_key(root));
+    assert_eq!(status["file_count"], 0, "no default scan ran: {status}");
+
+    let (named, ok) = run(root, &["--workspace-id", "imported-ws", "--json", "status"]);
+    assert!(ok, "id status exited non-zero; stdout: {named}");
+    let named: Value = serde_json::from_str(named.trim()).expect("status JSON");
+    assert_eq!(named["workspace_id"], "imported-ws");
+    assert!(named["file_count"].as_u64().is_some_and(|count| count > 0), "{named}");
+}

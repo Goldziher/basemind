@@ -372,7 +372,7 @@ fn a_language_without_the_symbol_pass_is_listed_as_not_judged() {
     let row = |language: &str, analysed: Vec<&'static str>| DeadcodeCoverage {
         language: language.to_string(),
         files: 1,
-        analysed,
+        analysed: (analysed).iter().map(|s| s.to_string()).collect(),
         note: None,
     };
     let rows = [

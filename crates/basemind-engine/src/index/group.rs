@@ -153,6 +153,50 @@ pub(super) fn view_record(workspace_key: &str, view: &str) -> Vec<u8> {
     key
 }
 
+/// Attach the view record of an imported group database to `(new_workspace, new_view)`, keeping the
+/// view id its rows live under. Called on the staged copy before it is renamed into place, so an
+/// import that names another workspace id still opens the rows the file map claims.
+pub(crate) fn rebind_imported_view(
+    group_db_dir: &Path,
+    old_workspace: &str,
+    old_view: &str,
+    new_workspace: &str,
+    new_view: &str,
+) -> Result<u32, IndexError> {
+    let fresh = super::IndexDb::open_without_memory(group_db_dir)?;
+    let meta = fresh.keyspace(Part::Meta).raw();
+    let old_key = view_record(old_workspace, old_view);
+    let id = meta
+        .get(&old_key)?
+        .as_deref()
+        .and_then(read_u32)
+        .ok_or_else(|| IndexError::Io {
+            path: group_db_dir.to_path_buf(),
+            source: std::io::Error::other(format!(
+                "the group index holds no view record for `{old_workspace}/{old_view}`"
+            )),
+        })?;
+    if old_workspace == new_workspace && old_view == new_view {
+        return Ok(id);
+    }
+    let new_key = view_record(new_workspace, new_view);
+    if let Some(existing) = meta.get(&new_key)?
+        && read_u32(&existing) != Some(id)
+    {
+        return Err(IndexError::Io {
+            path: group_db_dir.to_path_buf(),
+            source: std::io::Error::other(format!(
+                "the group index already holds a different view id for `{new_workspace}/{new_view}`"
+            )),
+        });
+    }
+    let mut batch = fresh.db.batch().durability(Some(PersistMode::SyncAll));
+    batch.insert(meta, &new_key, id.to_be_bytes());
+    batch.remove(meta, &old_key);
+    batch.commit()?;
+    Ok(id)
+}
+
 fn read_u32(bytes: &[u8]) -> Option<u32> {
     <[u8; 4]>::try_from(bytes).ok().map(u32::from_be_bytes)
 }

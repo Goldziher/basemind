@@ -44,6 +44,13 @@ directory exists.
   that supply the same one share one group index and one memory store.
 - `index_status` reports `workspace_id`, `group_id` and `last_root`.
 
+The daemon and the CLI reach the same identities: `basemind serve` and the tool subcommands take
+`--workspace-id`/`--group-id`, including `scan`/`rescan` and the detached `embed-worker`; a relay
+session and a forwarded scan carry them in their hello / `Rescan` request, and the daemon's workspace
+pool keys its hot map by the workspace id, so two workspaces at one root under different ids are two
+entries with disjoint cache directories and locks. A command without them opens the root-derived
+workspace, unchanged. The git-history index still keys by path.
+
 ## The write lock
 
 A workspace store holds an exclusive write lock, by default an advisory `flock` on its cache

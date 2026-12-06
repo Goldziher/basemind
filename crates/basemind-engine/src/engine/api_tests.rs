@@ -6,6 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::engine::types::grep::CodeGrepParams;
+use crate::engine::types::search::{CodeSearchParams, DocsSearchParams, GetChunkParams};
 
 fn workspace(root: &Path) -> Workspace {
     crate::store::init_isolated_cache();
@@ -31,10 +33,27 @@ fn workspace(root: &Path) -> Workspace {
 /// An operation's answer as the comparison reads it: its JSON without the top-level `elapsed_us`
 /// each call measures for itself, or its error text. `index_status` carries more timings, so only
 /// its file count is compared.
-fn settled(name: &str, answer: Result<Value, EngineError>) -> Result<Value, String> {
-    let mut value = answer.map_err(|error| error.to_string())?;
+fn settled(name: &str, root: &Path, answer: Result<Value, EngineError>) -> Result<Value, String> {
+    let mut value = answer
+        .map_err(|error| error.to_string())
+        .map_err(|message| message.replace(&root.display().to_string(), "<root>"))?;
     if name == "index_status" {
         return Ok(value["file_count"].clone());
+    }
+    // A save stamps the wall clock, which two calls cannot share.
+    if name == "memory_save"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("created_at");
+        object.remove("updated_at");
+    }
+    // A rescan reports the workspace root it ran on and how long it took; two calls against two
+    // directories cannot share either, and a refused root is already normalized above.
+    if name == "index_rescan"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("root");
+        object.remove("elapsed_ms");
     }
     if let Some(object) = value.as_object_mut() {
         object.remove("elapsed_us");
@@ -52,6 +71,7 @@ fn direct<P: DeserializeOwned, R: Serialize>(
     let params: P = serde_json::from_value(params.clone()).expect("params of the table row");
     settled(
         name,
+        &ws.root,
         op(ws, params).map(|answer| serde_json::to_value(answer).expect("answer serializes")),
     )
 }
@@ -62,6 +82,7 @@ fn through_call(ws: &Workspace, name: &str, params: &Value) -> Result<Value, Str
     assert_eq!(request.name(), name);
     settled(
         name,
+        &ws.root,
         ws.call(request, &CallControl::none())
             .map(|response| serde_json::to_value(response).expect("response serializes")),
     )
@@ -86,10 +107,63 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             direct(ws, n, p, Workspace::code_symbols)
         }),
         row("code_grep", json!({"pattern": "fn"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::code_grep)
+            let params: CodeGrepParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                &ws.root,
+                ws.code_grep_until(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
+        }),
+        row("code_search", json!({"query": "main"}), |ws, n, p| {
+            let params: CodeSearchParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                &ws.root,
+                ws.code_search(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
         }),
         row("code_refs", json!({"name": "main"}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_refs)
+        }),
+        row("find_files", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::find_files)
+        }),
+        row("docs_search", json!({"query": "readme"}), |ws, n, p| {
+            let params: DocsSearchParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                &ws.root,
+                ws.docs_search(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
+        }),
+        row("git_log", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_log)),
+        row("git_blame", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_blame)
+        }),
+        row("git_diff", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_diff)),
+        row("memory_save", json!({"key": "k", "value": "v"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_save)
+        }),
+        row("memory_search", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_search)
+        }),
+        row("index_status", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::index_status)
+        }),
+        row("index_rescan", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::rescan_own)
+        }),
+        row("git_churn", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_churn)
+        }),
+        row("git_hotspots", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_hotspots)
+        }),
+        row("git_by_path", json!({"pattern": "src"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_by_path)
         }),
         row("code_cycles", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_cycles)
@@ -106,40 +180,91 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
         row("code_migration_check", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_migration_check)
         }),
-        row("find_files", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::find_files)
+        row("code_path", json!({"from": "a", "to": "b"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_path)
+        }),
+        row("code_contracts", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_contracts)
+        }),
+        row("code_safe_delete", json!({"symbol": "main"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_safe_delete)
+        }),
+        row(
+            "code_rename_plan",
+            json!({"symbol": "main", "new_name": "entry"}),
+            |ws, n, p| direct(ws, n, p, Workspace::code_rename_plan),
+        ),
+        row(
+            "code_signature_check",
+            json!({"symbol": "main", "new_signature": "fn main()"}),
+            |ws, n, p| direct(ws, n, p, Workspace::code_signature_check),
+        ),
+        row("code_context", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::task_context)
+        }),
+        row("code_tests", json!({"symbol": "main"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_tests)
+        }),
+        row("code_untested", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_untested)
+        }),
+        row("git_symbol_diff", json!({"base": "HEAD"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::symbol_diff)
+        }),
+        row("git_cochange", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_cochange)
         }),
         row("overview", json!({}), |ws, n, p| direct(ws, n, p, Workspace::overview)),
-        row("index_status", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::index_status)
+        row("code_chunk", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            let params: GetChunkParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                &ws.root,
+                ws.code_chunk(params)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
         }),
-        row("git_log", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_log)),
-        row("git_blame", json!({"path": "src/lib.rs"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_blame)
+        row("memory_delete", json!({"key": "k"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_delete)
         }),
-        row("git_diff", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_diff)),
-        row("git_churn", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_churn)
+        row("memory_clear", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_clear)
         }),
-        row("git_hotspots", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_hotspots)
+        row("memory_export", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_export)
         }),
-        row("git_by_path", json!({"pattern": "src"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_by_path)
+        row("memory_import", json!({"content": ""}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_import)
         }),
     ]
 }
 
 #[test]
 fn every_operation_answers_as_its_method_does() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let ws = workspace(dir.path());
+    // The reads share one empty workspace. A call that writes (memory, the rescan) gets a fresh
+    // pair, so neither side sees the other's change; their root paths are normalized, since a
+    // refused-root error names the directory.
+    let shared_dir = tempfile::tempdir().expect("tempdir");
+    let shared = workspace(shared_dir.path());
     for (name, params, call_direct) in table() {
-        assert_eq!(
-            through_call(&ws, name, &params),
-            call_direct(&ws, name, &params),
-            "{name}"
+        let mutating = matches!(
+            name,
+            "index_rescan" | "memory_save" | "memory_delete" | "memory_clear" | "memory_export" | "memory_import"
         );
+        let (through, direct) = if mutating {
+            let call_dir = tempfile::tempdir().expect("tempdir");
+            let direct_dir = tempfile::tempdir().expect("tempdir");
+            (
+                through_call(&workspace(call_dir.path()), name, &params),
+                call_direct(&workspace(direct_dir.path()), name, &params),
+            )
+        } else {
+            (
+                through_call(&shared, name, &params),
+                call_direct(&shared, name, &params),
+            )
+        };
+        assert_eq!(through, direct, "{name}");
     }
 }
 
@@ -160,6 +285,192 @@ fn a_request_serializes_with_the_name_of_its_operation_and_a_response_reports_it
             assert_eq!(response.name(), name);
         }
     }
+}
+
+#[test]
+fn every_request_round_trips_through_serde() {
+    for (name, params, _) in table() {
+        let request: Request =
+            serde_json::from_value(json!({ "op": name, "params": params })).expect("the table row is a request");
+        let wire = serde_json::to_value(&request).expect("serializes");
+        let back: Request = serde_json::from_value(wire.clone()).expect("its own wire form is a request");
+        assert_eq!(serde_json::to_value(&back).expect("serializes"), wire, "{name}");
+    }
+}
+
+/// Answers whose `Serialize` writes rendered rows, not the answer's own fields: the wire form keeps
+/// less than the typed answer does (a row shows its line and text, not the byte offset behind them),
+/// so reading it back cannot rebuild the same value. Their wire form is still round-tripped; only the
+/// typed comparison is skipped. Naming them here is the allowlist: a new rendered answer must be
+/// added with its reason, and a name that is not an operation fails the test.
+const RENDERED_ROWS: &[(&str, &str)] = &[
+    ("code_symbols", "`results` are `<path>:<line>: <signature>` rows"),
+    ("code_grep", "`hits` is a file -> symbol -> rendered row map"),
+    ("code_refs", "`hits` are path-grouped call-site maps"),
+    ("code_search", "the page flattens the ranking's fields into one object"),
+    ("docs_search", "the page flattens the document search's page object"),
+    ("git_log", "commit and symbol-history rows are rendered strings"),
+    ("git_blame", "`hunks` are rendered rows under a per-sha commit map"),
+    ("git_by_path", "commit rows are rendered objects"),
+    ("code_explain", "`callers` is a path-grouped map"),
+];
+
+/// How an answer was checked: through its typed value, or only through its wire form.
+#[derive(Debug, PartialEq, Eq)]
+enum Checked {
+    Typed,
+    Wire,
+}
+
+/// Round-trip an answer through its own wire form: the JSON `Serialize` writes reads back into the
+/// same type, and writes the same JSON again.
+fn round_trip_wire<T: Serialize + DeserializeOwned>(name: &str, value: &T) -> Checked {
+    let wire = serde_json::to_value(value).expect("the answer serializes");
+    let back: T = serde_json::from_value(wire.clone()).unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(
+        serde_json::to_value(&back).expect("serializes again"),
+        wire,
+        "{name}: the answer does not round-trip through its wire form"
+    );
+    Checked::Wire
+}
+
+/// [`round_trip_wire`], and the typed answer must also compare equal to the one that was written.
+fn round_trip_typed<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str, value: &T) -> Checked {
+    round_trip_wire(name, value);
+    let wire = serde_json::to_value(value).expect("the answer serializes");
+    let back: T = serde_json::from_value(wire).expect("the answer reads back");
+    assert_eq!(&back, value, "{name}: the typed answer changed on the way back");
+    Checked::Typed
+}
+
+/// The typed round-trip for a field-shaped answer, or the wire-only one for a rendered answer.
+/// Matching every [`Response`] variant means a new operation cannot be added without deciding.
+fn round_trip(name: &str, response: &Response) -> Checked {
+    match response {
+        Response::CodeOutline(answer) => round_trip_typed(name, answer),
+        Response::CodeRead(answer) => round_trip_typed(name, answer),
+        Response::CodeSymbols(answer) => round_trip_wire(name, answer),
+        Response::CodeGrep(answer) => round_trip_wire(name, answer),
+        #[cfg(feature = "code-search")]
+        Response::CodeSearch(answer) => round_trip_wire(name, answer),
+        #[cfg(not(feature = "code-search"))]
+        Response::CodeSearch(answer) => round_trip_typed(name, answer),
+        Response::CodeRefs(answer) => round_trip_wire(name, answer),
+        Response::FindFiles(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "documents")]
+        Response::DocsSearch(answer) => round_trip_wire(name, answer),
+        #[cfg(not(feature = "documents"))]
+        Response::DocsSearch(answer) => round_trip_typed(name, answer),
+        Response::GitLog(answer) => round_trip_wire(name, answer),
+        Response::GitBlame(answer) => round_trip_wire(name, answer),
+        Response::GitDiff(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemorySave(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemorySave(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemorySearch(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemorySearch(answer) => round_trip_typed(name, answer),
+        Response::IndexStatus(answer) => round_trip_typed(name, answer),
+        Response::IndexRescan(answer) => round_trip_typed(name, answer),
+        Response::GitChurn(answer) => round_trip_typed(name, answer),
+        Response::GitHotspots(answer) => round_trip_typed(name, answer),
+        Response::GitByPath(answer) => round_trip_wire(name, answer),
+        Response::CodeCycles(answer) => round_trip_typed(name, answer),
+        Response::CodeDeadcode(answer) => round_trip_typed(name, answer),
+        Response::CodeExplain(answer) => round_trip_wire(name, answer),
+        Response::CodeImpact(answer) => round_trip_typed(name, answer),
+        Response::CodeMigrationCheck(answer) => round_trip_typed(name, answer),
+        Response::CodePath(answer) => round_trip_typed(name, answer),
+        Response::CodeContracts(answer) => round_trip_typed(name, answer),
+        Response::CodeSafeDelete(answer) => round_trip_typed(name, answer),
+        Response::CodeRenamePlan(answer) => round_trip_typed(name, answer),
+        Response::CodeSignatureCheck(answer) => round_trip_typed(name, answer),
+        Response::CodeContext(answer) => round_trip_typed(name, answer),
+        Response::CodeTests(answer) => round_trip_typed(name, answer),
+        Response::CodeUntested(answer) => round_trip_typed(name, answer),
+        Response::GitSymbolDiff(answer) => round_trip_typed(name, answer),
+        Response::GitCochange(answer) => round_trip_typed(name, answer),
+        Response::Overview(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "code-search")]
+        Response::CodeChunk(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "code-search"))]
+        Response::CodeChunk(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryDelete(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryDelete(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryClear(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryClear(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryExport(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryExport(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryImport(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryImport(answer) => round_trip_typed(name, answer),
+    }
+}
+
+/// Every operation answers on an empty fixture either through its typed value or, for a rendered
+/// answer in [`RENDERED_ROWS`], at least through its wire form. `index_status` and `index_rescan`
+/// always answer, so the check cannot pass by finding nothing.
+#[test]
+fn every_answer_reads_back_from_its_wire_form() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A git repository is an accepted workspace root, so `index_rescan` answers too.
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status()
+        .expect("git in PATH");
+    assert!(status.success(), "git init");
+    let ws = workspace(dir.path());
+    let rows = table();
+    let names: Vec<&str> = rows.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(names, Request::NAMES);
+    for (name, reason) in RENDERED_ROWS {
+        assert!(
+            Request::NAMES.contains(name),
+            "`{name}` is in RENDERED_ROWS but not an operation; drop the entry"
+        );
+        assert!(!reason.is_empty(), "`{name}`: say why its answer is rendered");
+    }
+
+    let mut checked = 0;
+    for &name in Request::NAMES {
+        let (_, params, _) = rows
+            .iter()
+            .find(|(row, _, _)| *row == name)
+            .expect("a table row per operation");
+        let request: Request = serde_json::from_value(json!({ "op": name, "params": params })).expect("a request");
+        let Ok(response) = ws.call(request, &CallControl::none()) else {
+            // Not every operation answers on an empty fixture; the two that always do are asserted
+            // below, so this cannot hide a table whose every row errors.
+            continue;
+        };
+        let wire = serde_json::to_value(&response).expect("the answer serializes");
+        // `Response`'s wire form is the answer alone, so its untagged reader cannot name the
+        // operation; the typed per-variant check below is what asserts identity.
+        serde_json::from_value::<Response>(wire.clone())
+            .unwrap_or_else(|error| panic!("{name}: Response does not read the answer back: {error}"));
+        let rendered = RENDERED_ROWS.iter().any(|(rendered, _)| *rendered == name);
+        assert_eq!(
+            round_trip(name, &response),
+            if rendered { Checked::Wire } else { Checked::Typed },
+            "{name}: rendered-row answers are wire-checked, field-shaped ones typed"
+        );
+        checked += 1;
+    }
+    assert!(
+        checked >= 2,
+        "index_status and index_rescan answer on an empty fixture, so at least two answers read back: {checked}"
+    );
 }
 
 #[test]

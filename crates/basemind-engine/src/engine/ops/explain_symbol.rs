@@ -44,7 +44,7 @@ pub(super) fn briefing(ws: &Workspace, chosen: Chosen, asked: &Asked<'_>) -> Res
     let doc = l2.as_ref().and_then(|l2| doc_above(&l2.docs, symbol, &loaded.bytes));
     let mut briefing = Briefing {
         response: ExplainResponse {
-            target: "symbol",
+            target: ("symbol").to_string(),
             notes,
             ..ExplainResponse::default()
         },
@@ -156,7 +156,7 @@ pub(super) fn briefing(ws: &Workspace, chosen: Chosen, asked: &Asked<'_>) -> Res
     briefing.response.definition = Some(ExplainDefinition {
         path,
         name,
-        kind: kind_to_str(symbol.kind),
+        kind: (kind_to_str(symbol.kind)).to_string(),
         line,
         end_line,
         signature: symbol.signature.clone(),
@@ -233,7 +233,7 @@ fn callers(ws: &Workspace, briefing: &mut Briefing, path: &RelPath, name: &str, 
     let (total, truncated, truncated_reason, budgeted) = (
         answer.total as usize,
         answer.truncated,
-        answer.truncated_reason,
+        answer.truncated_reason.clone(),
         answer.budgeted,
     );
     let (resolved, note) = (answer.resolved_total, answer.resolution_note.clone());
@@ -253,7 +253,7 @@ fn callers(ws: &Workspace, briefing: &mut Briefing, path: &RelPath, name: &str, 
     if truncated {
         briefing.response.notes.push(format!(
             "callers: the scan stopped early ({}), so `callers_total` is a lower bound",
-            truncated_reason.unwrap_or("cap")
+            truncated_reason.unwrap_or(("cap").to_string())
         ));
     }
     if total > rows.len() || truncated {
@@ -263,7 +263,7 @@ fn callers(ws: &Workspace, briefing: &mut Briefing, path: &RelPath, name: &str, 
     let response = &mut briefing.response;
     response.callers_total = Some(total);
     response.callers_resolved = resolved.map(u64::from);
-    response.callers_resolution_default = Some(default.as_str());
+    response.callers_resolution_default = Some((default.as_str()).to_string());
     if let Some(note) = note {
         response.notes.push(format!("callers: {note}"));
     }

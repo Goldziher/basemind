@@ -566,7 +566,7 @@ pub(super) fn facts_of(language: &str, bytes: &[u8]) -> FileFacts {
             });
             facts.module_strings = module_strings(bytes);
         }
-        // `static void main(`, `static public void main(` and a Java 21 instance `void main(`.
+        // `static void main(`, `static public void main(` and a Java 21 instance `void main(`. ~keep
         "java" => facts.java_main = memmem::find(bytes, b"void main(").is_some(),
         _ => {}
     }
@@ -745,7 +745,7 @@ pub(super) fn judge(
         path: path.clone(),
         line: candidate.line,
         name: name.to_string(),
-        kind: kind_to_str(candidate.kind),
+        kind: (kind_to_str(candidate.kind)).to_string(),
         language: candidate.language.to_string(),
         tier,
         reason,

@@ -92,7 +92,7 @@ fn the_dominant_case_needs_enough_names_and_reports_its_share() {
     assert_eq!(
         share(&cases),
         Some(CaseShare {
-            case: "snake_case",
+            case: ("snake_case").to_string(),
             percent: 75,
             names: 4
         })

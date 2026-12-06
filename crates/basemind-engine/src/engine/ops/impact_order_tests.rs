@@ -23,7 +23,7 @@ fn caller(path: &str, depth: u8) -> ImpactCaller {
         symbol: None,
         holder: None,
         calls: "f".to_string(),
-        resolution: "imported",
+        resolution: ("imported").to_string(),
         proven: true,
     }
 }

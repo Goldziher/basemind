@@ -136,7 +136,7 @@ impl Writer {
     #[cfg(all(feature = "comms", any(unix, windows)))]
     fn catch_up_moot(&self) -> bool {
         if let Some(pool) = &self.pool {
-            let key = crate::store::workspace_key(&self.ws.root);
+            let key = self.ws.identity.workspace.as_str();
             return pool.scan_cancel().is_cancelled() || !pool.accessed().iter().any(|hot| hot.key == key);
         }
         false
@@ -154,14 +154,15 @@ impl Writer {
         #[cfg(all(feature = "comms", any(unix, windows)))]
         if let Some(pool) = &self.pool {
             let embed = matches!(embed, EmbedMode::Inline);
+            let target = crate::workspace_target::WorkspaceTarget::of(&self.ws);
             let (stats, cancelled) = pool
-                .hosted_rescan(&self.ws.root, None, false, embed, false)
+                .hosted_rescan(&target, None, false, embed, false)
                 .map_err(|error| super::daemon_forward::pool_error("host rescan", error))?;
             if cancelled {
                 return Ok(None);
             }
             let store = pool
-                .read_store(&self.ws.root)
+                .read_store(&target)
                 .map_err(|error| super::daemon_forward::pool_error("reopen read-only store", error))?;
             if let Some(cache) = self.ws.publish_store_if_changed(store) {
                 warm_terms(&cache);
@@ -293,8 +294,7 @@ pub(super) fn spawn_catch_up(state: Arc<ServerState>, warm_first: bool) {
         };
         // The pass that just ended left the debt of every document still owed its vectors, as it
         // does for one a killed process left: either way the embedding pass runs again.
-        let owes_vectors =
-            !cancelled && crate::embed_progress::read(&crate::store::workspace_cache_dir(&writer.ws.root)).is_some();
+        let owes_vectors = !cancelled && crate::embed_progress::read(&embed_cache_dir(&writer.ws.identity)).is_some();
         if changed || owes_vectors {
             spawn_scan_logged(writer.hosted(), "catch-up embedding pass task panicked", move || {
                 let _pin = pin;
@@ -321,11 +321,18 @@ pub(super) fn spawn_catch_up(state: Arc<ServerState>, warm_first: bool) {
     }
 }
 
+/// The directory the workspace's embedding progress record and owed vectors live in, as its
+/// identity names it: an id workspace's record is in its own cache directory, never the
+/// root-derived one, so the boot-time resume and the catch-up gate must read that one.
+fn embed_cache_dir(identity: &crate::workspace_id::StoreIdentity) -> std::path::PathBuf {
+    crate::store::workspace_cache_dir_of(&identity.workspace)
+}
+
 /// Boot-time resume of an embedding pass a killed process left unfinished: the documents its scan
 /// indexed by text and left owing vectors are embedded in the background, the keyword lane serving
 /// them meanwhile. A no-op unless [`crate::embed_progress::resume_due`] finds a record nothing writes.
 pub(super) fn spawn_embedding_resume(state: Arc<ServerState>) {
-    if !crate::embed_progress::resume_due(&crate::store::workspace_cache_dir(&state.shared.root)) {
+    if !crate::embed_progress::resume_due(&embed_cache_dir(&state.shared.identity)) {
         return;
     }
     tracing::info!("an earlier embedding pass was interrupted; resuming it in the background");
@@ -605,7 +612,12 @@ pub(super) fn janitor_pass(
 /// One serve-watcher pass over a batch's `paths`, or over the whole tree for `None`, counted in the
 /// workspace's lifecycle while it runs, and logged.
 fn watcher_pass(writer: &Writer, paths: Option<Vec<std::path::PathBuf>>) {
-    let _span = crate::spans::op_in_view("watch_rescan", &writer.ws.root, crate::store::VIEW_WORKING).entered();
+    let _span = crate::spans::op_in_view_of(
+        "watch_rescan",
+        &writer.ws.identity.workspace,
+        crate::store::VIEW_WORKING,
+    )
+    .entered();
     let rescanning = writer.ws.mark_rescan();
     let outcome = match paths {
         None => writer.tree_pass(EmbedMode::Inline),
@@ -787,4 +799,39 @@ pub(super) fn spawn_view_watcher(state: Arc<ServerState>) -> WatcherGuard {
         })
         .ok();
     guard
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The embedding record is read from the workspace the identity names. Before this, both the
+    /// boot-time resume and the catch-up gate read the root-derived directory, so an id workspace
+    /// whose embedding pass was killed was never resumed and its catch-up skipped the vector pass.
+    #[test]
+    fn the_embed_progress_record_is_read_from_the_workspace_the_identity_names() {
+        crate::store::init_isolated_cache();
+        let root = std::path::Path::new("/no/such/repo");
+        let named = crate::workspace_id::StoreIdentity::resolve(
+            root,
+            Some(crate::workspace_id::WorkspaceId::new("named-ws").expect("workspace id")),
+            None,
+        );
+        assert_eq!(
+            embed_cache_dir(&named),
+            crate::store::workspace_cache_dir_of(&named.workspace)
+        );
+        assert_ne!(
+            embed_cache_dir(&named),
+            crate::store::workspace_cache_dir(root),
+            "an id workspace's record is not the root-derived workspace's"
+        );
+
+        let derived = crate::workspace_id::StoreIdentity::from_root(root);
+        assert_eq!(
+            embed_cache_dir(&derived),
+            crate::store::workspace_cache_dir(root),
+            "no id keeps the record exactly where it has always been"
+        );
+    }
 }

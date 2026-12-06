@@ -64,7 +64,7 @@ fn a_symbol_needs_two_signals_in_their_top_slice() {
     let (_, rows) = rank_symbols(vec![seed("a.rs", "flat", flat), seed("b.rs", "tangled", tangled)]);
     let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
     assert_eq!(names, ["tangled"]);
-    let signals: Vec<&str> = rows[0].signals.clone();
+    let signals: Vec<&str> = rows[0].signals.iter().map(String::as_str).collect();
     assert!(signals.contains(&"commits"), "{signals:?}");
     assert!(signals.contains(&"max_nesting"), "{signals:?}");
     assert_eq!(rows[0].percentiles.commits, 100);
@@ -138,10 +138,10 @@ fn the_triple_names_the_answer_of_one_file_across_the_wire() {
     let row = SymbolHotspotRow {
         path: RelPath::from("src/lib.rs"),
         name: "f".to_string(),
-        kind: "function",
+        kind: ("function").to_string(),
         line: 3,
         end_line: 9,
-        signals: vec!["commits", "cyclomatic"],
+        signals: vec!["commits".to_string(), "cyclomatic".to_string()],
         commits: 4,
         authors: 2,
         lines: 7,

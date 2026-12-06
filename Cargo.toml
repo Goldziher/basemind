@@ -237,6 +237,7 @@ proc-macro2 = "1"
 proptest = "1"
 rmcp = { version = "3.12", features = ["client", "transport-async-rw", "transport-child-process"] }
 syn = { version = "3", features = ["full", "visit"] }
+tar = "0.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
 # ~keep Not `workspace = true`: the vendored crates inherit the workspace lints and must stay byte-identical

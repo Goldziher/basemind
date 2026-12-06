@@ -46,7 +46,7 @@ fn site(caller: &ImpactCaller) -> ChangeSite {
         path: caller.path.clone(),
         line: caller.line,
         symbol: caller.symbol.clone(),
-        resolution: caller.resolution,
+        resolution: caller.resolution.clone(),
     }
 }
 
@@ -70,8 +70,11 @@ pub(super) fn sort_sites(callers: &[ImpactCaller], roles: &PathRoles) -> Sites {
 
 /// Why the call-site list stops short of every site, when it does. A cut past the depth read is
 /// no cut: only direct callers matter to a delete or a rename.
-pub(super) fn cut_short(response: &ImpactResponse) -> Option<&'static str> {
-    response.callers_truncated_reason.filter(|reason| *reason != "depth")
+pub(super) fn cut_short(response: &ImpactResponse) -> Option<&str> {
+    response
+        .callers_truncated_reason
+        .as_deref()
+        .filter(|reason| *reason != "depth")
 }
 
 /// Whether the answer can be trusted as the whole truth: no cut, no lifecycle notice, no pending
@@ -97,7 +100,7 @@ fn delete_answer(symbol: String, response: ImpactResponse, roles: &PathRoles, el
     SafeDeleteResponse {
         symbol,
         verdict: verdict(&sites, trustworthy(&response)),
-        truncated_reason: cut_short(&response),
+        truncated_reason: (cut_short(&response)).map(str::to_string),
         definitions: response.definitions,
         callers: sites.production,
         test_callers: sites.tests,
@@ -115,7 +118,7 @@ fn edits_of(response: &ImpactResponse, sites: &Sites) -> Vec<RenameEdit> {
         path: definition.path.clone(),
         line: definition.line,
         role: EditRole::Definition,
-        resolution: DEFINITION,
+        resolution: (DEFINITION).to_string(),
     });
     let calls = sites
         .production
@@ -126,7 +129,7 @@ fn edits_of(response: &ImpactResponse, sites: &Sites) -> Vec<RenameEdit> {
             path: row.path.clone(),
             line: row.line,
             role: EditRole::Call,
-            resolution: row.resolution,
+            resolution: row.resolution.clone(),
         });
     let mut edits: Vec<RenameEdit> = definitions.chain(calls).collect();
     edits.sort_by(|a, b| (&a.path, a.line, a.role as u8).cmp(&(&b.path, b.line, b.role as u8)));
@@ -202,7 +205,7 @@ impl Workspace {
         let collisions = self.collisions_in(&edits, &p.new_name)?;
         let imports_unlisted = reaches_through_imports(&edits);
         let complete = trustworthy(&response) && sites.unverified.is_empty() && !imports_unlisted;
-        let truncated_reason = cut_short(&response);
+        let truncated_reason = cut_short(&response).map(str::to_string);
         let mut notes = response.notes;
         if imports_unlisted {
             notes.push(IMPORTS_NOT_LISTED.to_string());

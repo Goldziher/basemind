@@ -113,7 +113,7 @@ fn named(response: &crate::engine::types::symbol_diff::SymbolDiffResponse) -> Ve
     response
         .changes
         .iter()
-        .map(|change| (change.name.as_str(), change.change))
+        .map(|change| (change.name.as_str(), change.change.as_str()))
         .collect()
 }
 
@@ -235,7 +235,7 @@ fn a_path_narrows_the_diff_and_a_small_budget_truncates_it() {
         })
         .expect("symbol_diff");
     assert!(cut.truncated);
-    assert_eq!(cut.truncated_reason, Some("max_tokens"));
+    assert_eq!(cut.truncated_reason, Some("max_tokens".to_string()));
     assert!(
         cut.changes.is_empty(),
         "a change over the budget is dropped, the first included"

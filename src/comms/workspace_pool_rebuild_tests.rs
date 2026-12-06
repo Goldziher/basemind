@@ -6,7 +6,7 @@ use super::*;
 /// Drop the group index of `root`, leaving `index.msgpack` intact: the state a partition revision
 /// bump leaves behind (an empty, recreated index over a populated file map).
 fn wipe_fjall(root: &Path) {
-    let dir = crate::store_layout::group_index_dir(root).join(crate::index::INDEX_DIR);
+    let dir = crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(root));
     std::fs::remove_dir_all(dir).expect("remove fjall dir");
 }
 

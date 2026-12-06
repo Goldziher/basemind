@@ -40,11 +40,14 @@ pub mod map_cache;
 pub mod memory;
 pub mod migration_history;
 pub mod migration_rules;
+#[cfg(feature = "code-search")]
+pub(crate) mod near;
 pub mod ops;
 pub mod outline_cache;
 pub mod paged_map;
 pub mod paging;
 pub mod pick;
+pub(crate) mod pools;
 pub mod positions;
 pub mod ranges;
 pub mod ranked;

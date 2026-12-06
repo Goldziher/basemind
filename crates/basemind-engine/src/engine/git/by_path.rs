@@ -148,7 +148,7 @@ pub(super) fn by_path(ws: &Workspace, tool: &str, params: FindCommitsByPathParam
             total_commits,
             unmatched: None,
             truncated: window_edge,
-            truncated_reason: window_edge.then_some(SPAN_LIMIT),
+            truncated_reason: window_edge.then_some((SPAN_LIMIT).to_string()),
             commits: hits,
             files,
             files_more,

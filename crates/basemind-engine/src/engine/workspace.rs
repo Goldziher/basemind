@@ -49,6 +49,10 @@ pub struct Workspace {
     /// All git-aware tools (`working_tree_status`, `recent_changes`, …) check this and
     /// return an MCP error if `None`.
     pub repo: Option<Arc<crate::git::Repo>>,
+    /// The tree this workspace's files are read through, when its index does not describe the
+    /// working tree (a staged index, a commit, a host-built tree). Set by
+    /// [`Workspace::with_source_tree`]; `None` reads the working tree as before.
+    source_tree: Option<Arc<dyn crate::source_tree::SourceTree>>,
     /// Sha-keyed cache for commit-files diffs, log walks, and blame results.
     pub git_cache: Arc<crate::git_cache::GitCache>,
     /// Precomputed git-history index (posting lists `path → [commit]`). `Some` only on a writable
@@ -66,6 +70,14 @@ pub struct Workspace {
     /// Held on the server so the `rescan` MCP tool can re-run a scan in-process
     /// without re-reading `basemind.toml`.
     pub config: Arc<crate::config::Config>,
+    /// The pools, runtimes and memory probe of the engine this workspace opened under, set once by
+    /// [`Engine::equip`](crate::engine::Engine). Absent for a workspace built without an engine, and
+    /// then every read falls back to the process default (ADR-0050 decision 7).
+    pools: std::sync::OnceLock<Arc<crate::engine::pools::EnginePools>>,
+    /// The events sink of the engine this workspace opened under, set once by
+    /// [`Engine::equip`](crate::engine::Engine). Absent for a workspace built without an engine, and
+    /// then every event goes to the process default.
+    events: std::sync::OnceLock<crate::events::Sink>,
     /// The host's outline caches shared between its read stacks, for a daemon-hosted workspace;
     /// `None` gives every map a cache of its own ([`Workspace::outlines`]).
     shared_outlines: Option<Arc<crate::engine::l1_shared::SharedOutlines>>,
@@ -378,11 +390,14 @@ impl Workspace {
             identity,
             cache: ArcSwap::from(cache),
             repo,
+            source_tree: None,
             git_cache,
             git_history,
             outline_cache,
             lang_rules: std::sync::OnceLock::new(),
             config,
+            pools: std::sync::OnceLock::new(),
+            events: std::sync::OnceLock::new(),
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
@@ -440,6 +455,21 @@ fn outlines_of<'a>(
 }
 
 impl Workspace {
+    /// Read this workspace's files through `tree` instead of the working tree: the view's index
+    /// describes the tree's bytes, so `code_read`, `code_grep` and `code_outline` answer from it even
+    /// when the directory at `root` holds something else. A revision view reads its commit without
+    /// this; it is for a workspace scanned from a custom source.
+    #[must_use]
+    pub fn with_source_tree(mut self, tree: Arc<dyn crate::source_tree::SourceTree>) -> Self {
+        self.source_tree = Some(tree);
+        self
+    }
+
+    /// The tree this workspace's files are read through, when one stands behind the index.
+    pub(crate) fn source_tree(&self) -> Option<&Arc<dyn crate::source_tree::SourceTree>> {
+        self.source_tree.as_ref()
+    }
+
     /// The pool this workspace's import graph is shared through with the host's other workspaces,
     /// when the host shares any.
     pub(crate) fn shared_graphs(&self) -> Option<&crate::engine::content_pools::GraphPool> {
@@ -456,6 +486,35 @@ impl Workspace {
     /// `false` when one was already set.
     pub fn set_token_estimate(&self, estimate: Arc<dyn crate::engine::tokens::TokenEstimate>) -> bool {
         self.token_estimate.set(estimate).is_ok()
+    }
+
+    /// Take `pools` as this workspace's pool scope, and hand them to the vector stores it opens. The
+    /// engine calls this once at open; a later call changes nothing.
+    pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
+        if self.pools.set(Arc::clone(&pools)).is_ok() {
+            #[cfg(feature = "code-search")]
+            self.lance.set_pools(pools.clone());
+            #[cfg(feature = "memory")]
+            self.memory_lance.set_pools(pools);
+        }
+    }
+
+    /// The pools and memory probe this workspace runs under: its engine's, else the process default.
+    pub(crate) fn pools(&self) -> Arc<crate::engine::pools::EnginePools> {
+        self.pools.get().map_or_else(Arc::default, Arc::clone)
+    }
+
+    /// Take `sink` as this workspace's events sink, returning false when it already had one. The
+    /// engine calls this once at open; a later call changes nothing, so a process default installed
+    /// afterwards does not replace it.
+    pub(crate) fn set_events(&self, sink: crate::events::Sink) -> bool {
+        self.events.set(sink).is_ok()
+    }
+
+    /// The events sink this workspace's scans and gates report to: its engine's, else the process
+    /// default at emit time.
+    pub(crate) fn events(&self) -> crate::events::Sink {
+        self.events.get().cloned().unwrap_or_default()
     }
 
     /// What a `max_tokens` budget estimates a list item's cost by: the host's, or bytes / 4.
@@ -601,12 +660,18 @@ impl Workspace {
         )
     }
 
+    /// Where basemind keeps this workspace's index, views and caches: the directory its
+    /// [`identity`](Self::identity) names, not one derived from the root again.
+    pub(crate) fn cache_dir(&self) -> PathBuf {
+        crate::data_root::DataRoot::current().workspace_cache_dir_of(&self.identity.workspace)
+    }
+
     /// The `index_rebuilding` notice while the workspace's `status.json` records a partial scan or an
     /// uncommitted resolve pass. The daemon marks it when it opens a workspace whose fjall index was
     /// wiped or is empty over a populated file map, and a session that does not own the writer store
     /// (daemon-hosted) cannot see that any other way.
     fn index_rebuilding_notice(&self) -> Option<LifecycleNotice> {
-        let status = crate::store::read_status_sidecar(&crate::store::workspace_cache_dir(&self.root));
+        let status = crate::store::read_status_sidecar(&self.cache_dir());
         LifecycleNotice::for_scan_status(status.as_ref())
     }
 

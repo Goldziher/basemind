@@ -1,11 +1,12 @@
-//! The read surface of git history as a trait, with the gix repository as its default
-//! implementation.
+//! The read surface of git history as a crate-private trait: a seam for tests that need a
+//! deterministic history, not an extension point.
 //!
-//! A library user whose history lives somewhere other than a gix repository (a precomputed commit
-//! graph, an alternative object store) implements [`GitProvider`] and answers the history questions
-//! from it. The trait names no gix type: revisions and commits are hex strings, as everywhere else
-//! in this module.
+//! There is one real implementation, [`Repo`], and no consumer routes through the trait: the git
+//! operations, the history-index builder and `ChangeScope` call `Repo` directly, and a second real
+//! provider is not planned. The trait stays crate-private so a test can supply a small history;
+//! making it public would promise an extension point nothing exercises.
 
+#[cfg(test)]
 use super::{BlameResult, ChangeKind, CommitInfo, GitError, Repo, WorkingTreeStatus};
 use crate::path::RelPath;
 
@@ -31,7 +32,10 @@ pub struct BlameOpts {
 ///
 /// [`resolve_rev`]: GitProvider::resolve_rev
 /// [`status`]: GitProvider::status
-pub trait GitProvider: Send + Sync {
+#[cfg(test)]
+// A test seam: the tests use the subset of the surface they need, so not every method is read.
+#[allow(dead_code)]
+pub(crate) trait GitProvider: Send + Sync {
     /// Resolve a rev-spec (`HEAD`, a branch, a partial id) to a full commit id.
     fn resolve_rev(&self, rev: &str) -> Result<String, GitError>;
 
@@ -61,6 +65,7 @@ pub trait GitProvider: Send + Sync {
     fn status(&self) -> Option<WorkingTreeStatus>;
 }
 
+#[cfg(test)]
 impl GitProvider for Repo {
     fn resolve_rev(&self, rev: &str) -> Result<String, GitError> {
         Repo::resolve_rev(self, rev)

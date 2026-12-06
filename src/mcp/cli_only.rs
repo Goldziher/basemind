@@ -7,7 +7,6 @@ use rmcp::model::{CallToolResult, JsonObject};
 use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
-use crate::engine::Workspace;
 use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams, SignatureCheckParams};
 use crate::engine::types::contracts::ContractsParams;
 use crate::engine::types::deadcode::DeadcodeParams;
@@ -21,7 +20,7 @@ use crate::engine::types::path::PathParams;
 use crate::engine::types::search::GetChunkParams;
 use crate::engine::types::symbol_diff::SymbolDiffParams;
 use crate::engine::types::task_context::TaskContextParams;
-use crate::engine::types::tests_reach::UntestedParams;
+use crate::engine::types::tests_reach::{CodeTestsParams, UntestedParams};
 
 /// The CLI-only commands (`git churn`, `git by-path`, `git cochange`, `git symbol-diff`, `code chunk`, `memory delete|clear|export|import`, and the
 /// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain`, `code path`, `code tests`, `code untested` and `overview`), which ADR-0018 keeps
@@ -71,11 +70,11 @@ impl BasemindServer {
         debug_assert!(self.cli && CLI_ONLY.contains(&name));
         match name {
             "git_churn" => match params::<HotFilesParams>(name, arguments) {
-                Ok(p) => self.cli_op("git_churn", p, Workspace::git_churn).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "git_by_path" => match params::<FindCommitsByPathParams>(name, arguments) {
-                Ok(p) => self.cli_op("git_by_path", p, Workspace::git_by_path).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_chunk" => match params::<GetChunkParams>(name, arguments) {
@@ -91,85 +90,79 @@ impl BasemindServer {
                 Err(error) => Err(error),
             },
             "memory_export" => match params::<MemoryExportParams>(name, arguments) {
-                Ok(p) => self.cli_op("memory_export", p, Workspace::memory_export).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "memory_import" => match params::<MemoryImportParams>(name, arguments) {
-                Ok(p) => self.cli_op("memory_import", p, Workspace::memory_import).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_impact" => match params::<ImpactParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_impact", p, Workspace::code_impact).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_cycles" => match params::<CyclesParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_cycles", p, Workspace::code_cycles).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "overview" => match params::<OverviewParams>(name, arguments) {
-                Ok(p) => self.cli_op("overview", p, Workspace::overview).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "git_hotspots" => match params::<HotspotsParams>(name, arguments) {
-                Ok(p) => self.cli_op("git_hotspots", p, Workspace::git_hotspots).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "git_symbol_diff" => match params::<SymbolDiffParams>(name, arguments) {
-                Ok(p) => self.cli_op("git_symbol_diff", p, Workspace::symbol_diff).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "git_cochange" => match params::<CochangeParams>(name, arguments) {
-                Ok(p) => self.cli_op("git_cochange", p, Workspace::git_cochange).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_migration_check" => match params::<MigrationCheckParams>(name, arguments) {
-                Ok(p) => {
-                    self.cli_op("code_migration_check", p, Workspace::code_migration_check)
-                        .await
-                }
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_explain" => match params::<ExplainParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_explain", p, Workspace::code_explain).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_tests" => match params::<ImpactParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_tests", p, Workspace::code_tests).await,
+                Ok(p) => self.cli_request(CodeTestsParams(p)).await,
                 Err(error) => Err(error),
             },
             "code_untested" => match params::<UntestedParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_untested", p, Workspace::code_untested).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_contracts" => match params::<ContractsParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_contracts", p, Workspace::code_contracts).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_deadcode" => match params::<DeadcodeParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_deadcode", p, Workspace::code_deadcode).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_safe_delete" => match params::<SafeDeleteParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_safe_delete", p, Workspace::code_safe_delete).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_rename_plan" => match params::<RenamePlanParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_rename_plan", p, Workspace::code_rename_plan).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_signature_check" => match params::<SignatureCheckParams>(name, arguments) {
-                Ok(p) => {
-                    self.cli_op("code_signature_check", p, Workspace::code_signature_check)
-                        .await
-                }
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_context" => match params::<TaskContextParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_context", p, Workspace::task_context).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             "code_path" => match params::<PathParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_path", p, Workspace::code_path).await,
+                Ok(p) => self.cli_request(p).await,
                 Err(error) => Err(error),
             },
             _ => Err(McpError::invalid_params(

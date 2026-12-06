@@ -308,7 +308,12 @@ fn a_file_is_reported_when_two_signals_coincide_sorted_by_how_many() {
     assert_eq!((thresholds.symbols, thresholds.importers), (None, None));
     let got: Vec<(&str, Vec<&str>)> = rows
         .iter()
-        .map(|row| (row.path.as_str().unwrap(), row.signals.clone()))
+        .map(|row| {
+            (
+                row.path.as_str().unwrap(),
+                row.signals.iter().map(String::as_str).collect(),
+            )
+        })
         .collect();
     assert_eq!(
         got,

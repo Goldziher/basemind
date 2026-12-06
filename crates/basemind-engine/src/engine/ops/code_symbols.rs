@@ -215,7 +215,7 @@ fn search_symbols(
                     SearchHitView {
                         path: candidate.path.clone(),
                         line: symbol.start_row + 1,
-                        kind: kind_to_str(symbol.kind),
+                        kind: (kind_to_str(symbol.kind)).to_string(),
                         name: symbol.name.clone(),
                         signature: symbol.signature.clone(),
                         stale: false,
@@ -247,7 +247,7 @@ fn search_symbols(
     Ok(SearchResponse {
         total: next_cursor.is_some().then_some(total),
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((SCAN_CAP).to_string()),
         budgeted: budget.budgeted,
         limit_clamped,
         results,

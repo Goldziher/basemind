@@ -34,7 +34,7 @@ impl Workspace {
             config.resources.embed_batch_size,
             config.resources.onnx_provider,
         )
-        .map(Arc::new)?;
+        .map(|embedder| Arc::new(embedder.with_pools(self.pools())))?;
         Ok(Arc::clone(self.embedder.get_or_init(|| loaded)))
     }
 
@@ -69,6 +69,12 @@ impl Workspace {
     /// Embed a passage to be found later (a memory note): no query prefix.
     #[cfg(feature = "memory")]
     pub(crate) fn embed_passage(&self, text: &str) -> Result<Vec<f32>, EngineError> {
+        self.embed_with(text, false)
+    }
+
+    /// Embed a code-search `near` target's signature and doc as a passage, without a query prefix.
+    #[cfg(feature = "code-search")]
+    pub(crate) fn embed_target(&self, text: &str) -> Result<Vec<f32>, EngineError> {
         self.embed_with(text, false)
     }
 

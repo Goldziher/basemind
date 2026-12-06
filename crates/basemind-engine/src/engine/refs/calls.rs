@@ -116,7 +116,7 @@ pub(crate) fn run_find_references(
         resolution_counts: finished.counts,
         total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((SCAN_CAP).to_string()),
         budgeted: finished.page.budgeted,
         limit_clamped,
         hits: finished.page.hits,
@@ -178,8 +178,8 @@ pub(crate) fn run_find_callers(
     let (entry, l1) = freshness::indexed_outline(store, cache, &params.path).ok_or_else(not_indexed)?;
     // The outline's spans and the resolution facts below are offsets into the indexed bytes. A
     // revision view reads them from the commit's git objects, never from the working tree.
-    let source = match files.revision() {
-        Some(rev) => rev.load("code_refs", &params.path)?,
+    let source = match files.content() {
+        Some(content) => content.load("code_refs", &params.path)?,
         None => {
             let file = files.file(store, &params.path).map_err(|refusal| match refusal {
                 Unreadable::NotIndexed => not_indexed(),
@@ -210,7 +210,7 @@ pub(crate) fn run_find_callers(
     let definition = DefinitionView {
         path: params.path.clone(),
         name: symbol.name.clone(),
-        kind: kind_to_str(symbol.kind),
+        kind: (kind_to_str(symbol.kind)).to_string(),
         line: symbol.start_row + 1,
         column: symbol.start_col + 1,
         symbol_id,
@@ -302,7 +302,7 @@ pub(crate) fn run_find_callers(
         resolved_total,
         total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((SCAN_CAP).to_string()),
         budgeted: finished.page.budgeted,
         limit_clamped,
         hits: finished.page.hits,

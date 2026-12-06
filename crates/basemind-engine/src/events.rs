@@ -9,10 +9,15 @@
 //! engine's local-only telemetry stance is unchanged. No event carries a file path, a symbol name
 //! or query text.
 //!
-//! The sink is process-wide ([`set_events`]): the engine emits from threads that hold no handle to
-//! a workspace. Each event that belongs to a workspace names it by its [`WorkspaceId`] (by default
-//! the [`crate::store_layout::workspace_key`] of its root, which is also the `workspace` field of
-//! the spans), so a host with several repositories scanning at once tells them apart.
+//! A host gives an engine its own sink through
+//! [`EngineBuilder::events`](crate::engine::EngineBuilder::events), and every workspace, scan and
+//! gate opened under that engine reports to it. The sink a builder installs takes precedence over
+//! the process default [`set_events`] installs; an engine built without one (and every path outside
+//! an engine) reads the process default per event, so a host that installs one process-wide still
+//! hears from it, including when that happens after the engine was built. Each event that belongs
+//! to a workspace names it by its [`WorkspaceId`] (by default the
+//! [`crate::store_layout::workspace_key`] of its root, which is also the `workspace` field of the
+//! spans), so a host with several repositories scanning at once tells them apart.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -93,11 +98,47 @@ pub enum EngineEvent {
     Gc { reclaimed_bytes: u64, removed: u64 },
 }
 
+/// The sink an engine hands the work it opens: its own when
+/// [`EngineBuilder::events`](crate::engine::EngineBuilder::events) set one, else the process
+/// default, consulted per event. Cloning is one `Arc` clone, so a scan carries it to every worker
+/// once instead of reading the process registry on the hot path.
+#[derive(Clone, Default)]
+pub struct Sink(Option<Arc<dyn EngineEvents>>);
+
+impl Sink {
+    /// The sink `sink`, which no process default replaces.
+    pub fn fixed(sink: Arc<dyn EngineEvents>) -> Self {
+        Self(Some(sink))
+    }
+
+    /// The process default, read every time an event is emitted until a builder sink replaces it.
+    pub fn process_default() -> Self {
+        Self(None)
+    }
+
+    /// Whether an event would reach a sink.
+    pub fn is_listening(&self) -> bool {
+        self.0.is_some() || is_listening()
+    }
+
+    /// Deliver the event `make` builds to this sink, building nothing when it hears nothing.
+    pub fn emit(&self, make: impl FnOnce() -> EngineEvent) {
+        if let Some(sink) = &self.0 {
+            sink.on_event(&make());
+        } else {
+            emit(make);
+        }
+    }
+}
+
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static SINK: RwLock<Option<Arc<dyn EngineEvents>>> = RwLock::new(None);
 
-/// Send the engine's events to `sink`, replacing the previous one. The previous sink is dropped
-/// after the registry lock is released, so its destructor may call back into this module.
+/// Send the engine's events to `sink` as this process's default, replacing the previous one. An
+/// engine built with its own sink through
+/// [`EngineBuilder::events`](crate::engine::EngineBuilder::events) keeps that one: the builder's
+/// sink wins over the process default. The previous sink is dropped after the registry lock is
+/// released, so its destructor may call back into this module.
 pub fn set_events(sink: Arc<dyn EngineEvents>) {
     let previous = SINK.write().unwrap_or_else(PoisonError::into_inner).replace(sink);
     drop(previous);

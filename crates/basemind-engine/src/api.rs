@@ -7,7 +7,10 @@
 //! # Embedding the engine
 //!
 //! 1. Install the process-wide configuration once with [`Engine::new`], over an [`EngineConfig`] that
-//!    names the [`DataRoot`] the caches live under.
+//!    names the [`DataRoot`] the caches live under. [`EngineBuilder`] builds a self-contained engine
+//!    instead, and its `scan_threads`, `embed_threads`, `extract_threads` and
+//!    `store_blocking_threads` size the pools that engine owns; without one the process's lazy
+//!    defaults apply (ADR-0050 decision 7).
 //! 2. Scan a repository into a [`Store`] with [`scan`], from a [`ScanSource`], with the [`Retrieval`]
 //!    backend the build provides ([`retrieval_wiring::backend`]).
 //! 3. Open a [`Workspace`] over the store and the repository root.
@@ -34,7 +37,7 @@ pub use crate::engine::tokens::{BytesPerFour, TokenEstimate};
 pub use crate::engine::workspace::{ConfigSource, OpenOptions, WorkspaceSpec};
 pub use crate::engine::{Engine, EngineBuilder, EngineError, Workspace, types};
 pub use crate::events::{DegradedFileReason, EngineEvent, EngineEvents, ScanPhaseState, clear_events, set_events};
-pub use crate::git::{BlameOpts, GitProvider, TreeEntry};
+pub use crate::git::{BlameOpts, TreeEntry};
 pub use crate::git_cache::GitCache;
 pub use crate::memory_probe::{MemoryProbe, SysresProbe};
 pub use crate::path::RelPath;
@@ -46,7 +49,9 @@ pub use crate::scan_retrieval::RetrievalError;
 #[cfg(feature = "code-search")]
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
-pub use crate::source_tree::{GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree};
+pub use crate::source_tree::{
+    GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree, StagedTree, WorkTreeSource,
+};
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
 #[cfg(feature = "test-support")]
 pub use crate::store_blob_backend::MemoryBlobStore;
