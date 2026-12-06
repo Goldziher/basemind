@@ -21,6 +21,7 @@ pub struct MigrationCheckParams {
 
 /// The report of `code_migration_check`: one entry per migration checked.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MigrationCheckResponse {
     pub migrations: Vec<MigrationReport>,
     /// Lifecycle notice when the index is not fully ready; absent when it is.

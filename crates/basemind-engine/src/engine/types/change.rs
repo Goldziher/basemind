@@ -54,6 +54,7 @@ pub enum DeleteVerdict {
 
 /// The answer of `basemind code safe-delete`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct SafeDeleteResponse {
     pub symbol: String,
     pub verdict: DeleteVerdict,
@@ -99,6 +100,7 @@ pub struct RenameEdit {
 
 /// The answer of `basemind code rename-plan`: an edit list, never applied.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct RenamePlanResponse {
     pub symbol: String,
     pub new_name: String,
@@ -160,6 +162,7 @@ pub struct SignatureDefinition {
 
 /// The answer of `basemind code signature-check`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct SignatureCheckResponse {
     pub symbol: String,
     pub new_signature: String,

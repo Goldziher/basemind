@@ -145,6 +145,7 @@ pub struct GotoDefinitionParams {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct DependentsResponse {
     /// Importing files, across every page. Written only beside a `next_cursor`: a page without one
     /// lists every importer.
@@ -165,6 +166,7 @@ pub struct DependentsResponse {
 /// Answer of `code_refs` `importers` with `path`: the files that reach it over the resolved
 /// file-level import graph (ADR-0047 decision 5), nearest first.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct GraphImportersResponse {
     /// Importing files within `depth`, across every page. Written only beside a `next_cursor`: a
     /// page without one lists every importer.
@@ -217,6 +219,7 @@ pub struct ImportCycle {
 /// Answer of `code_refs` `cycles`: the import cycles, smallest first, or with `path` the one
 /// holding that file.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct CyclesResponse {
     /// Cycles across every page.
     pub total: usize,
@@ -422,6 +425,7 @@ fn default_is_implied(default: &Option<Resolution>) -> bool {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindReferencesResponse {
     /// The most common `resolution` on the page; a row leaves its own out when it is this one.
     /// Unwritten when it is `name_only`.
@@ -475,6 +479,7 @@ pub struct FindReferencesResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindCallersResponse {
     /// The definition the callers were pinned to.
     pub definition: DefinitionView,
@@ -572,6 +577,7 @@ pub struct DefinitionLocation {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct GotoDefinitionResponse {
     /// Echo of the queried file.
     pub path: RelPath,
@@ -627,6 +633,7 @@ pub struct FindImplementationsParams {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindImplementationsResponse {
     /// Matches across every page. A lower bound when `truncated`; an upper bound when a daemon that
     /// predates exact matching answered, whose substring hits are dropped page by page.

@@ -173,6 +173,7 @@ pub struct ImpactStep {
 
 /// The answer of `basemind code impact`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct ImpactResponse {
     /// `file`, `symbol` or `diff`.
     pub target: String,

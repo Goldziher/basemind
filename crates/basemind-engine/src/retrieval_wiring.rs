@@ -1,7 +1,7 @@
 //! Binds the scan's retrieval seams (`crate::scan_retrieval`) to the implementations this build
 //! compiles in. It belongs to the engine layer (ADR-0023): the engine is what chooses whether an
 //! embedding application gets the document and vector stack. Every scan entry point takes the
-//! binding as an argument, and the engine and the binaries pass [`Retrieval::local`], so no core
+//! binding as an argument, and the engine and the binaries pass [`Retrieval::local`](crate::scan_retrieval::Retrieval::local), so no core
 //! module reaches the retrieval layer to pick an implementation.
 
 use crate::scan_retrieval::Retrieval;
@@ -24,7 +24,7 @@ impl Retrieval {
     }
 }
 
-/// [`Retrieval::local`], under the name the scan entry points have always been passed it by.
+/// [`Retrieval::local`](crate::scan_retrieval::Retrieval::local), under the name the scan entry points have always been passed it by.
 #[must_use]
 pub fn backend() -> Retrieval {
     Retrieval::local()

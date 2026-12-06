@@ -78,6 +78,7 @@ pub struct ContextItem {
 
 /// The working set of a task.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct TaskContextResponse {
     pub task: String,
     /// Hash of the pack's items; pass it back as `if_none_match`. Absent while the index is not

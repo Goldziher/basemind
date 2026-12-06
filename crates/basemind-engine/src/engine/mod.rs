@@ -76,6 +76,8 @@ pub mod workspace;
 mod workspace_open;
 #[cfg(test)]
 mod workspace_open_tests;
+pub mod workspace_pool;
+pub mod workspace_target;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;

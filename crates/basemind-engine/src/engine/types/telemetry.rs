@@ -14,7 +14,8 @@ pub struct TelemetrySummaryParams {
     pub tool: Option<String>,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct TelemetrySummaryResponse {
     pub window: String,
     pub total_calls: usize,
@@ -31,21 +32,21 @@ pub struct TelemetrySummaryResponse {
     pub savings_note: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ToolCallCount {
     pub tool: String,
     pub calls: usize,
     pub est_tokens_saved: u64,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct BaselineCount {
     pub baseline: String,
     pub calls: usize,
     pub est_tokens_saved: u64,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RecentCallView {
     pub ts_micros: i64,
     pub tool: String,

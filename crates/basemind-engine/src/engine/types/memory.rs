@@ -98,6 +98,7 @@ pub struct MemoryPutParams {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryPutResponse {
     pub key: String,
     pub created_at: i64,
@@ -149,6 +150,7 @@ pub struct MemoryListParams {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryListResponse {
     /// Notes matching the listing. A lower bound when `truncated`.
     pub total: usize,
@@ -202,6 +204,7 @@ pub struct MemorySearchHit {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemorySearchResponse {
     pub query: String,
     pub hits: Vec<MemorySearchHit>,
@@ -231,6 +234,7 @@ pub struct MemoryDeleteParams {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryDeleteResponse {
     pub deleted: bool,
     /// Vector stores that could not be purged of the note's rows; the delete can be run again to
@@ -245,6 +249,7 @@ pub struct MemoryClearParams {}
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryClearResponse {
     /// Notes removed, of every tier and owner.
     pub notes_removed: usize,
@@ -276,6 +281,7 @@ pub struct MemoryExportParams {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryExportResponse {
     /// The export file's text: JSON lines, a header line then one note per line, ordered by key.
     pub content: String,
@@ -315,6 +321,7 @@ pub struct MemoryImportParams {
 
 #[cfg(feature = "memory")]
 #[derive(Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MemoryImportResponse {
     /// Notes in the file.
     pub total: usize,

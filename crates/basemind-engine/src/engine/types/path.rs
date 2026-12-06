@@ -95,6 +95,7 @@ pub struct PathUnreachable {
 
 /// The answer of `basemind code path`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct PathResponse {
     pub from: PathNode,
     pub to: PathNode,

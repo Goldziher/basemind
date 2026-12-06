@@ -54,6 +54,7 @@ pub struct SymbolChange {
 
 /// The answer of `basemind git symbol-diff`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct SymbolDiffResponse {
     /// The older revision, resolved to a commit.
     pub base: String,
