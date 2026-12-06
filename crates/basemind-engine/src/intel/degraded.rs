@@ -111,7 +111,9 @@ pub fn from_store(store: &Store) -> Option<DegradedResolution> {
 const FILES_FILE: &str = "resolution-degraded.msgpack";
 
 fn files_path(store: &Store) -> PathBuf {
-    store.basemind_dir.join(FILES_FILE)
+    // Inside the view, like the file map it describes: a wipe of the view takes it along instead
+    // of leaving reasons for a corpus that no longer exists.
+    store.view_dir.join(FILES_FILE)
 }
 
 fn read_files(store: &Store) -> Option<BTreeMap<RelPath, String>> {
@@ -182,6 +184,9 @@ pub fn sweep_paths(store: &Store, paths: &[String]) -> Option<DegradedResolution
             files.insert(rel, reason.as_str().to_string());
         }
     }
+    // A file the index no longer holds cannot be degraded: drop an entry a full scan that never
+    // finished its resolve left behind.
+    files.retain(|path, _| store.index.files.contains_key(path));
     write_files(store, &files);
     DegradedResolution::from_files(files.into_iter().collect())
 }

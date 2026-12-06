@@ -405,10 +405,17 @@ fn rescanning_an_unchanged_named_file_writes_nothing() {
 
     assert_eq!(report.stats.updated, 0, "{:?}", report.stats);
     assert_eq!(report.stats.removed, 0, "{:?}", report.stats);
+    assert_eq!(report.stats.scanned, 1, "the path was examined: {:?}", report.stats);
     assert_eq!(
         report.file_map_bytes_written, 0,
         "an unchanged file must not rewrite the file map"
     );
+    let db = store.index_db.as_ref().expect("an index handle");
+    assert!(
+        !db.rows_may_be_unlisted().expect("rows marker"),
+        "the empty pass is recorded as ended, so the next pass need not purge the corpus"
+    );
+    assert!(!db.resolve_dirty(), "nothing changed, so no resolve is owed");
 
     // The pass left no half-open state behind: the next real edit is picked up.
     std::fs::write(root.join("alpha.rs"), b"pub fn alpha() -> u32 { 2 }\n").expect("edit");

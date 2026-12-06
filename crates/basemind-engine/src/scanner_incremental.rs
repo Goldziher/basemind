@@ -150,13 +150,20 @@ pub fn scan_named_paths_with_observer_with_sink(
 }
 
 /// Whether a named pass left the index exactly as it found it.
-fn changed_nothing(stats: &crate::scanner::ScanStats, removed: &[String], doc_removed: &[String]) -> bool {
-    if stats.updated > 0 || !removed.is_empty() {
+fn changed_nothing(
+    stats: &crate::scanner::ScanStats,
+    removed: &[String],
+    doc_removed: &[String],
+    other: &[String],
+) -> bool {
+    if stats.updated > 0 || !removed.is_empty() || !other.is_empty() {
         return false;
     }
     #[cfg(feature = "documents")]
     {
-        stats.docs_indexed == 0 && doc_removed.is_empty()
+        // `docs_indexed` covers the degraded and text-fallback subsets; a timed-out document
+        // writes a tombstone.
+        stats.docs_indexed == 0 && stats.doc_timeouts == 0 && doc_removed.is_empty()
     }
     #[cfg(not(feature = "documents"))]
     {
@@ -168,15 +175,31 @@ fn changed_nothing(stats: &crate::scanner::ScanStats, removed: &[String], doc_re
 /// End a pass that touched nothing before the resolve, degraded, vector, BM25 and lance lanes: those
 /// lanes are what made an unchanged named file cost seconds and scale with the corpus rather than
 /// with the path. No file map is written and no generation is sealed, so there is nothing to
-/// publish.
+/// publish. The rows pass it opened is closed without a flush, which is safe precisely because it
+/// staged nothing, and the dirty mark it set is cleared when no earlier pass owed a resolve.
 fn finish_unchanged_pass(
     store: &mut Store,
     config: &Config,
     bm25_pass: crate::scanner_flush::Bm25PassOpt,
+    stats: crate::scanner::ScanStats,
+    resolve_was_owed: bool,
+    cancelled: bool,
 ) -> Result<ScanReport, ScanError> {
+    if let Some(db) = store.index_db.as_ref() {
+        if let Err(error) = db.end_empty_rows_pass() {
+            tracing::warn!(%error, "rows pass: could not record the empty pass ended");
+        }
+        if !resolve_was_owed
+            && let Err(error) = db.set_resolve_dirty(false)
+        {
+            tracing::warn!(%error, "resolve pass: could not clear the owed mark");
+        }
+    }
     crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, false);
     crate::scanner_integrity::finish_index_writes(store);
     Ok(ScanReport {
+        stats,
+        cancelled,
         file_map_bytes_written: 0,
         ..ScanReport::default()
     })
@@ -352,8 +375,15 @@ fn scan_paths_inner(
         doc_removed.dedup();
     }
 
-    if changed_nothing(&report.stats, &removed, &doc_removed) {
-        return finish_unchanged_pass(store, config, bm25_pass);
+    if changed_nothing(&report.stats, &removed, &doc_removed, &other) {
+        return finish_unchanged_pass(
+            store,
+            config,
+            bm25_pass,
+            report.stats,
+            resolve_was_owed,
+            cancel.is_cancelled(),
+        );
     }
 
     retired.extend(

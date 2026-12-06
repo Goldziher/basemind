@@ -183,4 +183,36 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     assert_eq!(degraded.files, 1);
     assert_eq!(degraded.examples[0].path, big);
     assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
+
+    // A touched path that starts degrading is recorded, and a removed one is dropped.
+    std::fs::write(dir.path().join("also.py"), over_cap_python()).expect("also.py");
+    crate::scanner::scan_named_paths_with_observer(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        &[dir.path().join("also.py")],
+        crate::scanner::EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a rescan of a new over-cap file");
+    let both = crate::intel::degraded::from_store(&store).expect("two degraded files");
+    assert_eq!(both.files, 2, "{both:?}");
+
+    std::fs::remove_file(dir.path().join("big.py")).expect("remove big.py");
+    crate::scanner::scan_named_paths_with_observer(
+        dir.path(),
+        &mut store,
+        &crate::config::Config::with_defaults(),
+        &[dir.path().join("big.py")],
+        crate::scanner::EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a rescan of a removed file");
+    let after = crate::intel::degraded::from_store(&store).expect("one degraded file");
+    assert_eq!(after.files, 1, "{after:?}");
+    assert_eq!(after.examples[0].path, RelPath::from("also.py"));
 }
