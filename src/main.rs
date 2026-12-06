@@ -195,8 +195,8 @@ enum Cmd {
     /// the daemon.
     #[command(subcommand)]
     Cache(basemind::cli::admin::CacheCmd),
-    /// Carry the blob store to another data home: `export` writes an archive, `import` reads one. Runs
-    /// in this process, offline.
+    /// Carry a workspace's index, file map and blobs to another data home: `export` writes an archive,
+    /// `import` reads one. Runs in this process, offline.
     #[command(subcommand)]
     Index(basemind::cli::index::IndexCmd),
     /// Before a release-minor rebuild: `--plan` prints, per repository group and workspace, what
@@ -564,7 +564,7 @@ fn run() -> Result<()> {
             agents_policy.as_deref(),
         ),
         Cmd::Cache(action) => basemind::cli::run_cache(&root, action, json),
-        Cmd::Index(cmd) => basemind::cli::index::run(&cmd, json, &mut std::io::stdout().lock()),
+        Cmd::Index(cmd) => basemind::cli::index::run(&cmd, &root, &view, json, &mut std::io::stdout().lock()),
         Cmd::Upgrade(args) => basemind::cli::upgrade::run(&args, json, &mut std::io::stdout().lock()),
         Cmd::Models(action) => basemind::cli::models::run(action, json, &mut std::io::stdout().lock()),
         Cmd::Sessions(args) => basemind::cli::sessions::run(&root, json, &args),
