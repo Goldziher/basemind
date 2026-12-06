@@ -219,7 +219,13 @@ inherit .methods
     (generic_type type: (type_identifier) @type)
     (pointer_type (generic_type type: (type_identifier) @type))
   ]) {
-  edge @name.def -> @type.ref
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
 }
 
 ; Embedded fields: the field is named after its type, and the members of the type are promoted.
@@ -236,7 +242,13 @@ inherit .methods
   attr (@type.def) node_definition = @type
   attr (@type.promoted) push_symbol = "."
   edge @type.members -> @type.def
-  edge @type.def -> @type.ref
+  node @type.lead_pop
+  node @type.lead_push
+  attr (@type.lead_pop) pop_symbol = "."
+  attr (@type.lead_push) push_symbol = "."
+  edge @type.def -> @type.lead_pop
+  edge @type.lead_pop -> @type.lead_push
+  edge @type.lead_push -> @type.ref
   edge @type.members -> @type.promoted
   edge @type.promoted -> @type.ref
 }
@@ -328,7 +340,13 @@ inherit .methods
   if (or (eq (node-type @owner) "function_declaration")
          (eq (node-type @owner) "method_declaration")
          (eq (node-type @owner) "func_literal")) {
-    edge @name.def -> @type.ref
+    node @name.lead_pop
+    node @name.lead_push
+    attr (@name.lead_pop) pop_symbol = "."
+    attr (@name.lead_push) push_symbol = "."
+    edge @name.def -> @name.lead_pop
+    edge @name.lead_pop -> @name.lead_push
+    edge @name.lead_push -> @type.ref
   }
 }
 
@@ -356,7 +374,13 @@ inherit .methods
     (generic_type type: (type_identifier) @type)
     (pointer_type (generic_type type: (type_identifier) @type))
   ]) {
-  edge @name.def -> @type.ref
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
 }
 
 ; `x := T{...}` and `x := &T{...}` lead on to T.
@@ -375,7 +399,13 @@ inherit .methods
         operand: (composite_literal type: [(type_identifier) @type (generic_type type: (type_identifier) @type)]))
       .))
 ] {
-  edge @name.def -> @type.ref
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
 }
 
 ; Type parameters of a function or a type, bound by their constraint.
@@ -386,7 +416,13 @@ inherit .methods
 }
 
 (type_parameter_declaration name: (identifier) @name type: (type_constraint (type_identifier) @type)) {
-  edge @name.def -> @type.ref
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
 }
 
 ;;;;;;;;;;;;;;;;;;;;;;

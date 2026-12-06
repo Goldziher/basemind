@@ -304,7 +304,7 @@ pub(crate) fn parent_dir(rel: &str) -> &str {
 /// `rel` resolved against the directory `dir` with its `.` and `..` components folded away, or
 /// `None` when it is absolute, empty, or climbs out of the repository root.
 pub(crate) fn join_normalized(dir: &str, rel: &str) -> Option<String> {
-    if rel.starts_with('/') {
+    if rel.starts_with('/') || rel.split('/').all(|part| matches!(part, "" | ".")) {
         return None;
     }
     let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
