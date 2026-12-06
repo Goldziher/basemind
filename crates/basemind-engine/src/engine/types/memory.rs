@@ -20,7 +20,7 @@ pub use crate::config::Visibility;
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MemorySaveParams {
-    /// Stable identifier, e.g. `decision/auth-tokens`.
+    /// Stable identifier; not blank and NUL-free, e.g. `decision/auth-tokens`.
     pub key: String,
     /// The note.
     pub value: String,

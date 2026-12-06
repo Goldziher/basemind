@@ -277,6 +277,25 @@ fn memory_put_in_a_never_scanned_workspace_says_to_scan() {
     );
 }
 
+/// A key no reader could name is the caller's argument, refused before any note is written (#790).
+#[test]
+fn memory_put_refuses_an_empty_key() {
+    if !cfg!(feature = "memory") {
+        return;
+    }
+    let env = Env::new();
+    assert_eq!(code(&env.run(&["scan", "--quiet"])), 0);
+    for key in ["", "   "] {
+        let refused = env.run(&["memory", "put", key, "a note"]);
+        assert_eq!(code(&refused), 2, "{key:?}: {}", text(&refused));
+        assert!(
+            text(&refused).contains("must not be empty"),
+            "{key:?}: {}",
+            text(&refused)
+        );
+    }
+}
+
 /// With no daemon up, `memory clear` refuses busy while another process holds the index, names the
 /// fix, and leaves the notes.
 #[test]
