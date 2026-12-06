@@ -400,8 +400,8 @@ fn ranked_chunk(doc: &str, ord: u32, text: &str) -> RankedChunk {
             section: Some(vec!["Guide".to_string(), format!("Part {ord}")]),
             line_start: Some(ord * 10 + 1),
             line_end: Some(ord * 10 + 9),
-            byte_start: ord * 100,
-            byte_end: ord * 100 + 120,
+            byte_start: Some(ord * 100),
+            byte_end: Some(ord * 100 + 120),
             headings: Vec::new(),
         },
         text: text.to_string(),
@@ -509,4 +509,37 @@ fn no_reranker_keeps_the_fused_docs_order_and_reports_the_skip() {
     assert_eq!(order, vec![0, 1, 2]);
     assert!(!ranking.rerank.ran);
     assert!(ranking.rerank.reason.is_some_and(|reason| reason.contains("skipped")));
+}
+
+fn chunk_hit(mime: &str, line_start: Option<u32>) -> DocChunkHit {
+    DocChunkHit {
+        doc_key: "doc".to_string(),
+        chunk_ord: 0,
+        mime_type: mime.to_string(),
+        chunk_kind: String::new(),
+        page_start: None,
+        page_end: None,
+        section: None,
+        line_start,
+        line_end: line_start,
+        byte_start: 10,
+        byte_end: 20,
+        text: String::new(),
+    }
+}
+
+#[test]
+fn a_cite_has_byte_offsets_only_for_a_text_source_whose_lines_were_found() {
+    let cases = [
+        ("text/markdown", Some(3), Some(10)),
+        ("text/plain", Some(3), Some(10)),
+        ("text/markdown", None, None),
+        ("application/pdf", None, None),
+        ("application/x-ipynb+json", Some(3), None),
+    ];
+    for (mime, line, expected) in cases {
+        let cite = cite_of(&chunk_hit(mime, line));
+        assert_eq!(cite.byte_start, expected, "{mime} {line:?}");
+        assert_eq!(cite.byte_end, expected.map(|_| 20), "{mime} {line:?}");
+    }
 }

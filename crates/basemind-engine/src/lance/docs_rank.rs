@@ -715,6 +715,9 @@ fn chunk_id(hit: &DocChunkHit) -> String {
 
 /// The citation of one stored chunk.
 pub fn cite_of(hit: &DocChunkHit) -> DocCite {
+    // Offsets index the file only for a text source whose lines were located; any other chunk's
+    // offsets index text the extractor produced, which a reader cannot seek to.
+    let in_source = matches!(super::docs::mime_group(&hit.mime_type), "markdown" | "text") && hit.line_start.is_some();
     DocCite {
         page_start: hit.page_start,
         page_end: hit.page_end,
@@ -725,8 +728,8 @@ pub fn cite_of(hit: &DocChunkHit) -> DocCite {
             .map(|s| s.split(SECTION_SEPARATOR).map(str::to_string).collect()),
         line_start: hit.line_start,
         line_end: hit.line_end,
-        byte_start: hit.byte_start,
-        byte_end: hit.byte_end,
+        byte_start: in_source.then_some(hit.byte_start),
+        byte_end: in_source.then_some(hit.byte_end),
         headings: Vec::new(),
     }
 }

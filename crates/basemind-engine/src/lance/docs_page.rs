@@ -134,7 +134,7 @@ fn union(cites: impl Iterator<Item = DocCite>) -> DocCite {
                 acc.page_end = acc.page_end.max(cite.page_end);
                 acc.line_start = min_opt(acc.line_start, cite.line_start);
                 acc.line_end = acc.line_end.max(cite.line_end);
-                acc.byte_start = acc.byte_start.min(cite.byte_start);
+                acc.byte_start = min_opt(acc.byte_start, cite.byte_start);
                 acc.byte_end = acc.byte_end.max(cite.byte_end);
                 acc
             }

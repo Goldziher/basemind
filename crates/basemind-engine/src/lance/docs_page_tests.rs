@@ -14,8 +14,8 @@ fn ranked(doc: &str, ord: u32, text: &str) -> RankedChunk {
             section: Some(vec!["Guide".to_string(), format!("Part {ord}")]),
             line_start: Some(ord * 10 + 1),
             line_end: Some(ord * 10 + 9),
-            byte_start: ord * 100,
-            byte_end: ord * 100 + 120,
+            byte_start: Some(ord * 100),
+            byte_end: Some(ord * 100 + 120),
             headings: Vec::new(),
         },
         text: text.to_string(),
@@ -39,7 +39,7 @@ fn adjacent_chunks_of_one_document_become_one_hit_at_the_best_rank() {
     assert_eq!(hit.text, "three\nfour");
     assert_eq!((hit.chunk.ord, hit.chunk.ord_end, hit.chunk.of), (3, 4, Some(9)));
     assert_eq!((hit.cite.line_start, hit.cite.line_end), (Some(31), Some(49)));
-    assert_eq!((hit.cite.byte_start, hit.cite.byte_end), (300, 520));
+    assert_eq!((hit.cite.byte_start, hit.cite.byte_end), (Some(300), Some(520)));
     assert_eq!(hit.cite.section, Some(vec!["Guide".to_string(), "Part 3".to_string()]));
     assert_eq!(hit.path, "a.md");
     assert_eq!(hit.also_at, vec!["copy/a.md".to_string()]);
