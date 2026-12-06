@@ -64,6 +64,11 @@ pub enum Disk {
 /// Judge `path` against its index entry. A file whose size and timestamp are the indexed ones is
 /// fresh on one `stat`, as the scanner judges it; any other file is read and hashed.
 pub(crate) fn disk(ws: &Workspace, cache: &MapCache, path: &RelPath) -> Disk {
+    // A staged or revision view indexes bytes the working tree does not hold: what the working tree
+    // has now says nothing about whether the view's entry is current.
+    if ws.store_read().view != crate::store::VIEW_WORKING || ws.source_tree().is_some() {
+        return Disk::Fresh;
+    }
     let Some(meta) = cache.meta(path) else {
         return Disk::Fresh;
     };

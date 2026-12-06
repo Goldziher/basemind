@@ -197,3 +197,40 @@ fn an_embedder_that_fails_leaves_the_chunks_without_vectors() {
     );
     assert!(chunks.iter().all(|c| c.embedding.len() == 2));
 }
+
+fn input_at(content: &str, text: &str) -> ChunkInput<'static> {
+    let start = content.find(text).expect("text in content");
+    ChunkInput {
+        text: text.to_string(),
+        byte_start: start,
+        byte_end: start + text.len(),
+        kind: String::new(),
+        pages: None,
+        section: Vec::new(),
+        heading_context: None,
+    }
+}
+
+#[test]
+fn build_chunks_byte_span_slices_source_text_for_markdown() {
+    let source = "# Title\n\nSome *emphasis* &amp; an entity, a [link](https://example.com) and a\nwrapped\nparagraph \
+                  about running the tests.\n\n## Running tests\n\nRun the test suite with the runner.\n";
+    let content = "# Title\n\nSome emphasis & an entity, a link and a wrapped paragraph about running the tests.\n\n\
+                   ## Running tests\n\nRun the test suite with the runner.\n";
+    let second = "## Running tests\n\nRun the test suite with the runner.";
+    let inputs = vec![input_at(content, "# Title"), input_at(content, second)];
+    let (chunks, _) = build_chunks(content, "text/markdown", Some(source), inputs, false);
+    let slice = |chunk: &super::super::DocChunk| &source[chunk.byte_start as usize..chunk.byte_end as usize];
+    assert_eq!(slice(&chunks[0]), "# Title");
+    assert_eq!(slice(&chunks[1]), second);
+    assert_eq!(chunks[1].line_start, Some(7));
+    assert_eq!(chunks[1].line_end, Some(9));
+}
+
+#[test]
+fn a_source_the_extractor_left_alone_keeps_its_offsets() {
+    let source = "alpha line\nbeta line\ngamma line\n";
+    let inputs = vec![input_at(source, "beta line")];
+    let (chunks, _) = build_chunks(source, "text/plain", Some(source), inputs, false);
+    assert_eq!((chunks[0].byte_start, chunks[0].byte_end), (11, 20));
+}

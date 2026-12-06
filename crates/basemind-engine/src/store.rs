@@ -44,9 +44,10 @@ pub use crate::store_layout::{
     BLOBS_DIR, CACHE_DIR, DATA_HOME_ENV, INDEX_FILE, LOCK_FILE, LOCK_META_FILE, MEMORY_STORE_DIR, PartialScan,
     REPOS_DIR, STATUS_SIDECAR_FILE, STATUS_SIDECAR_SCHEMA_VER, ScanHealth, StatusSidecar, VIEW_STAGED, VIEW_WORKING,
     VIEWS_DIR, WORKSPACE_MARKER_FILE, WORKSPACES_DIR, WorkspaceMarker, count_fm_blobs, ensure_workspace_marker,
-    ensure_workspace_marker_for, global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker,
-    repo_group_dir, repo_group_key, status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir,
-    workspace_cache_dir_of, workspace_key, write_status_sidecar,
+    ensure_workspace_marker_for, global_blobs_dir, is_known_view, memory_store_dir, read_status_sidecar,
+    read_workspace_marker, repo_group_dir, repo_group_key, scan_command_for_view, status_sidecar_path,
+    update_status_health, view_name_for_rev, workspace_cache_dir, workspace_cache_dir_of, workspace_key,
+    write_status_sidecar,
 };
 pub use crate::store_lock_backend::SharedLock;
 pub use crate::workspace_id::StoreIdentity;
@@ -108,8 +109,8 @@ pub enum StoreError {
     #[error("inverted index error: {0}")]
     Index(#[from] IndexError),
     #[error(
-        "view {view:?} has not been scanned; run `basemind scan --view {view}` \
-         (or omit --view to use the working view)"
+        "view {view:?} has not been scanned; run `{}` (or omit --view to use the working view)",
+        crate::store_layout::scan_command_for_view(view)
     )]
     ViewNotScanned { view: String },
 }

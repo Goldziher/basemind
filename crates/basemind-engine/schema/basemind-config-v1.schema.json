@@ -21,8 +21,7 @@
           "**/.git/**",
           "**/bazel-out/**",
           "**/bazel-bin/**",
-          "**/bazel-testlogs/**",
-          "**/bazel-*/**"
+          "**/bazel-testlogs/**"
         ],
         "floor_allow": [],
         "respect_gitignore": true,
@@ -585,8 +584,7 @@
             "**/.git/**",
             "**/bazel-out/**",
             "**/bazel-bin/**",
-            "**/bazel-testlogs/**",
-            "**/bazel-*/**"
+            "**/bazel-testlogs/**"
           ]
         },
         "floor_allow": {
@@ -786,7 +784,7 @@
           ]
         },
         "follow_symlinks": {
-          "description": "Follow symlinks during the walk. Ignored (forced `false`) when set by the repository's own\n`basemind.toml` unless the operator sets `BASEMIND_ALLOW_FOLLOW_SYMLINKS=1`. Default `false` — symlinks are a common way to escape the\nrepo (Bazel's `bazel-*` convenience symlinks point into an external output tree), and\nfollowing them can balloon the scan or pull in unrelated files. Set `true` for repos that\ndeliberately symlink real source into place; the exclude floor still prunes `bazel-*` so a\nsymlinked Bazel tree does not leak in. This governs `extra_roots` too: those walks used to\nfollow links unconditionally, which let a link inside a directory named by the *repository's\nown* config reach anywhere on the filesystem.",
+          "description": "Follow symlinks during the walk. Ignored (forced `false`) when set by the repository's own\n`basemind.toml` unless the operator sets `BASEMIND_ALLOW_FOLLOW_SYMLINKS=1`. Default `false` — symlinks are a common way to escape the\nrepo (Bazel's `bazel-*` convenience symlinks point into an external output tree), and\nfollowing them can balloon the scan or pull in unrelated files. Set `true` for repos that\ndeliberately symlink real source into place; the directory walk still drops a `bazel-*` symlink so a\nsymlinked Bazel tree does not leak in. This governs `extra_roots` too: those walks used to\nfollow links unconditionally, which let a link inside a directory named by the *repository's\nown* config reach anywhere on the filesystem.",
           "type": "boolean",
           "default": false
         },

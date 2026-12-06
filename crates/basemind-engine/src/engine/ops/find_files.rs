@@ -135,6 +135,10 @@ fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<
     if !repo.origin_is_workdir() {
         return (Arc::default(), 0);
     }
+    let view = ws.store_read().view.clone();
+    if let Some(short) = view.strip_prefix("rev-") {
+        return unindexed_in_revision(cache, repo, short);
+    }
     let mut held = ws.tracked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let fresh = repo.tracked_files_since(held.tracked.checksum.as_ref());
     match fresh {
@@ -153,6 +157,28 @@ fn unindexed_tracked(ws: &Workspace, cache: &MapCache, generation: u32) -> (Arc<
     held.generation = generation;
     held.unindexed = Arc::new(unindexed);
     (Arc::clone(&held.unindexed), stamp(&held.tracked))
+}
+
+/// [`unindexed_tracked`] for a revision view: the files of the revision's own tree, not of today's git
+/// index, that the view holds nowhere. The stamp is the start of the commit id.
+fn unindexed_in_revision(cache: &MapCache, repo: &crate::git::Repo, short: &str) -> (Arc<Vec<RelPath>>, u32) {
+    let Ok(sha) = repo.resolve_rev(short) else {
+        return (Arc::default(), 0);
+    };
+    let Ok(paths) = repo.list_paths_rev(&sha) else {
+        return (Arc::default(), 0);
+    };
+    let mut unindexed: Vec<RelPath> = paths
+        .into_iter()
+        .map(RelPath::from)
+        .filter(|path| !cache.contains(path) && !cache.contains_doc(path) && cache.listed_entry(path).is_none())
+        .collect();
+    unindexed.sort();
+    let stamp = sha
+        .get(..8)
+        .and_then(|head| u32::from_str_radix(head, 16).ok())
+        .unwrap_or(0);
+    (Arc::new(unindexed), stamp)
 }
 
 /// The first four bytes of the git index checksum; `0` when the index has none.

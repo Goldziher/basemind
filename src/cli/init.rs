@@ -54,7 +54,7 @@ pub(crate) const INIT_SCAFFOLD_TOML: &str = r##"# basemind configuration — htt
 # glob characters (`src`, `docs/api`) matches that path and everything beneath it, like .gitignore.
 # include = ["**/*"]
 # Extra exclude globs, ADDED ON TOP of the always-on floor (node_modules, target, dist, build, out,
-# vendor, coverage, venv, .venv, __pycache__, .git, .basemind, bazel-*, .idea, .DS_Store, …). Same
+# vendor, coverage, venv, .venv, __pycache__, .git, .basemind, bazel-out, .idea, .DS_Store, …). Same
 # syntax as include: `generated` excludes every directory of that name; exclude beats include.
 # The floor also drops credentials and key material so no secret becomes searchable: .env and
 # .env.* (which includes .env.example), .aws, .ssh, .gnupg, .npmrc, .pypirc, .netrc,

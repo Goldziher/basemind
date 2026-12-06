@@ -401,4 +401,8 @@ pub struct RescanResponse {
     /// ran in another process that did not report them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phases: Vec<ScanPhase>,
+    /// Files named in `paths` that the scan rules leave out of the index, each as
+    /// `"<path>: <the rule that skips it>"`. A rescan cannot change these; change the rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_indexed: Vec<String>,
 }

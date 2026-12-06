@@ -45,11 +45,15 @@ pub(super) fn writer_rescan(
             "host rescan cancelled: the daemon is draining; retry against the next daemon",
         ));
     }
-    let store = pool
-        .read_store(&target)
-        .map_err(|error| pool_error("reopen read-only store", error))?;
-    if let Some(cache) = ws.publish_store(store) {
-        super::background::warm_terms(&cache);
+    // A pass that changed nothing leaves the served map as it is: re-reading the index and
+    // publishing it would bump the generations, which invalidates every cursor and cached graph.
+    if changed_the_index(&stats) {
+        let store = pool
+            .read_store(&target)
+            .map_err(|error| pool_error("reopen read-only store", error))?;
+        if let Some(cache) = ws.publish_store(store) {
+            super::background::warm_terms(&cache);
+        }
     }
     Ok(RescanStats {
         scanned: stats.scanned,
@@ -61,6 +65,11 @@ pub(super) fn writer_rescan(
         removed: stats.removed,
         ..RescanStats::default()
     })
+}
+
+/// Whether a host rescan that reported `stats` wrote anything the served map must pick up.
+fn changed_the_index(stats: &crate::scanner::ScanStats) -> bool {
+    stats.updated + stats.removed + stats.docs_indexed + stats.tier_migrated > 0
 }
 
 /// A failed pool call as the caller reads it, after `context: `: a store or scan failure is worded as
@@ -112,6 +121,32 @@ mod tests {
             poisoned.to_string(),
             format!("host rescan: a write to the code index failed, so it takes no more writes: {repair}")
         );
+    }
+
+    #[test]
+    fn an_unchanged_rescan_does_not_republish_the_map_and_bump_the_cache_generation() {
+        let unchanged = crate::scanner::ScanStats {
+            scanned: 3,
+            skipped_unchanged: 3,
+            ..crate::scanner::ScanStats::default()
+        };
+        assert!(!changed_the_index(&unchanged));
+        for changed in [
+            crate::scanner::ScanStats {
+                updated: 1,
+                ..unchanged
+            },
+            crate::scanner::ScanStats {
+                removed: 1,
+                ..unchanged
+            },
+            crate::scanner::ScanStats {
+                docs_indexed: 1,
+                ..unchanged
+            },
+        ] {
+            assert!(changed_the_index(&changed), "{changed:?}");
+        }
     }
 
     #[test]
