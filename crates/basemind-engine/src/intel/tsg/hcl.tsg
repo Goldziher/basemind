@@ -80,13 +80,13 @@ inherit .self_attrs
   node @holder.scope
 }
 
-(block . (identifier) @kind (#eq? @kind "dynamic")) @block {
+(block . (identifier) @_kind (#eq? @_kind "dynamic")) @block {
   node @block.scope
 }
 
 (config_file
   (body
-    (block . (identifier) @kind (#any-of? @kind "resource" "data" "module")) @block)) {
+    (block . (identifier) @_kind (#any-of? @_kind "resource" "data" "module")) @block)) {
   node @block.self_attrs
 }
 
@@ -101,7 +101,7 @@ inherit .self_attrs
 }
 
 (_
-  (block . (identifier) @kind (#eq? @kind "dynamic")) @inner) @parent {
+  (block . (identifier) @_kind (#eq? @_kind "dynamic")) @inner) @parent {
   edge @inner.scope -> @parent.scope
 }
 
@@ -112,9 +112,9 @@ inherit .self_attrs
 (config_file
   (body
     (block
-      . (identifier) @kind
+      . (identifier) @_kind
       . [(string_lit (template_literal) @name) (identifier) @name]
-      (#eq? @kind "variable")))) {
+      (#eq? @_kind "variable")))) {
   node @name.ns
   node @name.dot
   node @name.def
@@ -149,9 +149,9 @@ inherit .self_attrs
 (config_file
   (body
     (block
-      . (identifier) @kind
+      . (identifier) @_kind
       (body (attribute . (identifier) @name))
-      (#eq? @kind "locals")))) {
+      (#eq? @_kind "locals")))) {
   node @name.ns
   node @name.dot
   node @name.def
@@ -167,10 +167,10 @@ inherit .self_attrs
 (config_file
   (body
     (block
-      . (identifier) @kind
+      . (identifier) @_kind
       . [(string_lit (template_literal) @label) (identifier) @label]
       . [(string_lit (template_literal) @name) (identifier) @name]
-      (#eq? @kind "resource")))) {
+      (#eq? @_kind "resource")))) {
   node @name.ns
   node @name.dot
   node @name.def
@@ -186,10 +186,10 @@ inherit .self_attrs
 (config_file
   (body
     (block
-      . (identifier) @kind
+      . (identifier) @_kind
       . [(string_lit (template_literal) @label) (identifier) @label]
       . [(string_lit (template_literal) @name) (identifier) @name]
-      (#eq? @kind "data")))) {
+      (#eq? @_kind "data")))) {
   node @name.ns
   node @name.dot
   node @name.label_ns
@@ -211,9 +211,9 @@ inherit .self_attrs
 (config_file
   (body
     (block
-      . (identifier) @kind
+      . (identifier) @_kind
       (body (attribute . (identifier) @name))
-      (#any-of? @kind "resource" "data" "module")) @block)) {
+      (#any-of? @_kind "resource" "data" "module")) @block)) {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @block.self_attrs -> @name.def
@@ -235,9 +235,9 @@ inherit .self_attrs
 
 ; `dynamic "x" {}` makes `x` the iterator of its `content`.
 (block
-  . (identifier) @kind
+  . (identifier) @_kind
   . [(string_lit (template_literal) @name) (identifier) @name]
-  (#eq? @kind "dynamic")) @block {
+  (#eq? @_kind "dynamic")) @block {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @block.scope -> @name.def
@@ -288,9 +288,9 @@ inherit .self_attrs
 
 ; `self.x` is an attribute of the enclosing block.
 (_
-  (variable_expr (identifier) @root)
+  (variable_expr (identifier) @_root)
   . (get_attr (identifier) @name)
-  (#eq? @root "self")) {
+  (#eq? @_root "self")) {
   node @name.ref
   attr (@name.ref) node_reference = @name
   edge @name.ref -> @name.self_attrs
@@ -298,9 +298,9 @@ inherit .self_attrs
 
 ; `each.key` and `each.value` come from the `for_each` of the enclosing block.
 (_
-  (variable_expr (identifier) @root)
+  (variable_expr (identifier) @_root)
   . (get_attr (identifier) @name)
-  (#eq? @root "each")
+  (#eq? @_root "each")
   (#any-of? @name "key" "value")) {
   node @name.ref
   attr (@name.ref) symbol_reference = "for_each", source_node = @name
@@ -309,9 +309,9 @@ inherit .self_attrs
 
 ; `count.index` comes from the `count` of the enclosing block.
 (_
-  (variable_expr (identifier) @root)
+  (variable_expr (identifier) @_root)
   . (get_attr (identifier) @name)
-  (#eq? @root "count")
+  (#eq? @_root "count")
   (#eq? @name "index")) {
   node @name.ref
   attr (@name.ref) symbol_reference = "count", source_node = @name
