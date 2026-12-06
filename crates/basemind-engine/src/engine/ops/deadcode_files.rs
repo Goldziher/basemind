@@ -112,7 +112,21 @@ pub(super) fn java_test_file(path: &str) -> bool {
 }
 
 /// The languages whose files the reachability walk judges: those whose imports name files.
-pub(super) const FILE_LANGUAGES: &[&str] = &["rust", "go", "python", "javascript", "typescript", "tsx", "java"];
+pub(super) const FILE_LANGUAGES: &[&str] = &[
+    "rust",
+    "go",
+    "python",
+    "javascript",
+    "typescript",
+    "tsx",
+    "java",
+    "csharp",
+    "kotlin",
+    "scala",
+    "php",
+    "ruby",
+    "swift",
+];
 
 /// Why `path` is an entry point because it is a test: the `test` path role (`[scan] test_globs`
 /// and `[scan.roles]`), the one classifier of test paths.

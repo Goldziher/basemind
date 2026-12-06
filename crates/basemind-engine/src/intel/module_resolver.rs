@@ -17,6 +17,13 @@
 //! - [`crate::intel::module_starlark`]: `load` labels to the `.bzl` file.
 //! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files.
 //! - [`crate::intel::module_shell`]: `source ./lib.sh` to the script.
+//! - [`crate::intel::module_namespaces`]: C#, Kotlin and Scala imports to the files declaring the
+//!   namespace or package, over an index of every file's L1 `namespace` / `package` row.
+//! - [`crate::intel::module_php`]: PHP `use` to the file the class lives in, by PSR-4 roots from
+//!   `composer.json` or the same namespace index.
+//! - [`crate::intel::module_ruby`]: `require_relative` beside the importer and `require` under the
+//!   configured load paths.
+//! - [`crate::intel::module_swift`]: `import Foo` to the files of the SwiftPM target `Foo`.
 
 use std::path::Path;
 
@@ -28,10 +35,14 @@ use crate::index::IndexDb;
 use crate::index::keys::EdgeKinds;
 use crate::intel::model::FileResolvedRefs;
 use crate::intel::module_go::{GoModules, is_package_file};
+use crate::intel::module_namespaces::{CSharpNamespaces, KotlinNamespaces, NamespaceIndex, ScalaNamespaces};
+use crate::intel::module_php::PhpNamespaces;
 use crate::intel::module_proto::ProtoImports;
+use crate::intel::module_ruby::RubyRequires;
 use crate::intel::module_rust::RustModules;
 use crate::intel::module_shell::ShellSources;
 use crate::intel::module_starlark::StarlarkLoads;
+use crate::intel::module_swift::SwiftPackages;
 use crate::intel::module_terraform::TerraformModules;
 use crate::intel::resolver::ProbeSet;
 use crate::intel::stage_budget::BudgetedWriter;
@@ -112,6 +123,12 @@ pub enum ModuleResolver {
     Starlark(StarlarkLoads),
     Terraform(TerraformModules),
     Shell(ShellSources),
+    CSharp(CSharpNamespaces),
+    Kotlin(KotlinNamespaces),
+    Scala(ScalaNamespaces),
+    Php(PhpNamespaces),
+    Ruby(RubyRequires),
+    Swift(SwiftPackages),
 }
 
 impl ModuleResolver {
@@ -119,7 +136,19 @@ impl ModuleResolver {
     pub(crate) fn supports(language: &str) -> bool {
         matches!(
             language,
-            "rust" | "go" | "proto" | "starlark" | "hcl" | "terraform" | "bash"
+            "rust"
+                | "go"
+                | "proto"
+                | "starlark"
+                | "hcl"
+                | "terraform"
+                | "bash"
+                | "csharp"
+                | "kotlin"
+                | "scala"
+                | "php"
+                | "ruby"
+                | "swift"
         )
     }
 
@@ -139,13 +168,25 @@ impl ModuleResolver {
             "starlark" => Some(Self::Starlark(StarlarkLoads)),
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
             "bash" => Some(Self::Shell(ShellSources)),
+            "csharp" => Some(Self::CSharp(CSharpNamespaces)),
+            "kotlin" => Some(Self::Kotlin(KotlinNamespaces)),
+            "scala" => Some(Self::Scala(ScalaNamespaces)),
+            "php" => Some(Self::Php(PhpNamespaces::default())),
+            "ruby" => Some(Self::Ruby(RubyRequires)),
+            "swift" => Some(Self::Swift(SwiftPackages::default())),
             _ => None,
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one importer's facts and the stitch-wide lookups every resolver shares"
+    )]
     fn resolve(
         &mut self,
         probe: &mut Probe<'_>,
+        namespaces: &NamespaceIndex,
+        ruby_load_paths: &[String],
         importer: &str,
         content_hash: &str,
         l1: &FileMapL1,
@@ -157,6 +198,12 @@ impl ModuleResolver {
             Self::Starlark(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Terraform(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Shell(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::CSharp(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
+            Self::Kotlin(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
+            Self::Scala(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
+            Self::Php(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
+            Self::Ruby(resolver) => resolver.resolve(probe, ruby_load_paths, importer, &l1.imports),
+            Self::Swift(resolver) => resolver.resolve(probe, importer, &l1.imports),
         }
     }
 }
@@ -177,7 +224,13 @@ pub(crate) fn harvest_module_importers(facts: &[(String, FileResolvedRefs)], out
 /// cleared their previous rows. Resolution runs in parallel in bounded chunks (each worker with its
 /// own resolver caches); staging stays serial, as in the resolve pass. Returns whether every batch
 /// committed.
-pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb, importers: &[String]) -> bool {
+pub(crate) fn stitch_module_edges(
+    root: &Path,
+    store: &Store,
+    index_db: &IndexDb,
+    importers: &[String],
+    ruby_load_paths: &[String],
+) -> bool {
     if importers.is_empty() {
         return true;
     }
@@ -187,6 +240,16 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
     let mut keys: Vec<&String> = importers.iter().collect();
     keys.sort_unstable();
     keys.dedup();
+    // The namespace index reads every file of a namespace language, so build it only when an
+    // importer speaks one of them.
+    let namespaces = if keys
+        .iter()
+        .any(|importer| store.lookup(importer).is_some_and(|entry| NamespaceIndex::covers(&entry.language)))
+    {
+        NamespaceIndex::build(store)
+    } else {
+        NamespaceIndex::default()
+    };
     let mut batch = BudgetedWriter::new(index_db, COMMIT_BATCH, "module stitch");
     let mut rows = 0usize;
     for chunk in keys.chunks(RESOLVE_CHUNK_IMPORTERS) {
@@ -194,7 +257,7 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
             .par_iter()
             .with_min_len(MIN_IMPORTERS_PER_SPLIT)
             .map_init(AHashMap::new, |resolvers, importer| {
-                span.in_scope(|| resolve_importer(root, store, resolvers, importer))
+                span.in_scope(|| resolve_importer(root, store, resolvers, &namespaces, ruby_load_paths, importer))
             })
             .flatten()
             .collect();
@@ -225,10 +288,16 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
 
 /// One importer's resolved imports and probes, or `None` when it has no resolver, no readable
 /// outline or no import. `resolvers` is the calling worker's per-language cache.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one importer's place in the stitch and the shared lookups it resolves against"
+)]
 fn resolve_importer<'a>(
     root: &Path,
     store: &Store,
     resolvers: &mut AHashMap<String, Option<ModuleResolver>>,
+    namespaces: &NamespaceIndex,
+    ruby_load_paths: &[String],
     importer: &&'a String,
 ) -> Option<(&'a String, Vec<ModuleImport>, ProbeSet)> {
     let importer: &'a String = importer;
@@ -252,6 +321,8 @@ fn resolve_importer<'a>(
             indexed: &indexed,
             probes: &mut probes,
         },
+        namespaces,
+        ruby_load_paths,
         importer,
         &entry.hash_hex,
         &l1,
@@ -298,16 +369,20 @@ pub(crate) fn join_normalized(dir: &str, rel: &str) -> Option<String> {
         return None;
     }
     let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    let mut named = false;
     for part in rel.split('/') {
         match part {
             "" | "." => {}
             ".." => {
                 parts.pop()?;
             }
-            name => parts.push(name),
+            name => {
+                parts.push(name);
+                named = true;
+            }
         }
     }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    (named && !parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// `rel` with the directory `dir` stripped, or `None` when `rel` is not under it.
@@ -421,7 +496,10 @@ mod tests {
 
     #[test]
     fn every_module_resolver_language_builds_a_resolver() {
-        for language in ["rust", "go", "proto", "starlark", "hcl", "terraform", "bash"] {
+        for language in [
+            "rust", "go", "proto", "starlark", "hcl", "terraform", "bash", "csharp", "kotlin", "scala", "php", "ruby",
+            "swift",
+        ] {
             assert!(ModuleResolver::supports(language), "{language}");
             assert!(ModuleResolver::for_language(language).is_some(), "{language}");
         }

@@ -18,7 +18,26 @@ use crate::path::RelPath;
 
 /// Languages a full build resolves imports for. One of them indexed without its resolver compiled
 /// in is named in the coverage note; any other language has no imports the graph could hold.
-const RESOLVABLE: [&str; 7] = ["go", "java", "javascript", "python", "rust", "tsx", "typescript"];
+const RESOLVABLE: [&str; 18] = [
+    "bash",
+    "csharp",
+    "go",
+    "hcl",
+    "java",
+    "javascript",
+    "kotlin",
+    "php",
+    "proto",
+    "python",
+    "ruby",
+    "rust",
+    "scala",
+    "starlark",
+    "swift",
+    "terraform",
+    "tsx",
+    "typescript",
+];
 
 /// The language notes of [`CyclesResponse::notes`], by file extension.
 const NOTES: [(&str, &str); 2] = [
@@ -249,16 +268,24 @@ const IMPORTERS_FALLBACK: &str = "; {name, relation:\"importers\"} matches impor
 /// The coverage note of an answer about one file of `language`; `fallback` follows the missing
 /// resolver's clause.
 fn file_coverage(graph: &ImportGraph, language: &str, fallback: &str) -> Option<String> {
-    let resolved = graph
+    let covered = graph
         .coverage()
         .languages
         .iter()
-        .any(|covered| covered.language == language && covered.resolver);
+        .find(|covered| covered.language == language);
     let mut notes = Vec::new();
-    if !resolved {
-        notes.push(format!(
+    match covered {
+        None => notes.push(format!(
             "no import resolver for {language} in this build: its imports are unknown{fallback}"
-        ));
+        )),
+        Some(covered) if !covered.resolver => notes.push(format!(
+            "no import resolver for {language} in this build: its imports are unknown{fallback}"
+        )),
+        Some(covered) if covered.files > 0 && covered.importers == 0 => notes.push(format!(
+            "no import rows for {language}: its files declare no import, or its import extraction does, so \
+             its files' imports are unknown"
+        )),
+        Some(_) => {}
     }
     if !graph.probes_complete() {
         notes.push(INCOMPLETE.to_string());
@@ -283,6 +310,13 @@ fn graph_coverage(graph: &ImportGraph) -> Option<String> {
                 missing.join(", ")
             ));
         }
+    }
+    let no_imports: Vec<&str> = coverage.no_imports().collect();
+    if !no_imports.is_empty() {
+        notes.push(format!(
+            "no import rows for {}: their files declare no import, or their extraction does, not the graph",
+            no_imports.join(", ")
+        ));
     }
     if !graph.probes_complete() {
         notes.push(INCOMPLETE.to_string());

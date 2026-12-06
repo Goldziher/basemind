@@ -152,6 +152,26 @@ impl Coverage {
             .map(|language| language.language.as_str())
     }
 
+    /// Languages whose files carry no import row at all: their imports are not extracted (or the
+    /// files genuinely declare none), so the graph cannot tell an unimported file from an
+    /// unread one.
+    pub(crate) fn no_imports(&self) -> impl Iterator<Item = &str> {
+        self.languages
+            .iter()
+            .filter(|language| language.resolver && language.files > 0 && language.importers == 0)
+            .map(|language| language.language.as_str())
+    }
+
+    /// Files the graph read no import of: every file of a language with no resolver, and every
+    /// file of a language holding no import row. A healthy graph reads an import of each.
+    pub(crate) fn skipped_files(&self) -> usize {
+        self.languages
+            .iter()
+            .filter(|language| !language.resolver || language.importers == 0)
+            .map(|language| usize::try_from(language.files).unwrap_or(usize::MAX))
+            .fold(0usize, usize::saturating_add)
+    }
+
     /// Whether any indexed file is in a language that has a resolver. When not, an empty graph
     /// means "not analysed", never "no edges".
     pub(crate) fn any_resolvable(&self) -> bool {

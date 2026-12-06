@@ -289,7 +289,7 @@ mod scanned {
                 definition.path.to_string(),
                 definition.line,
                 definition.end_line,
-                definition.kind
+                definition.kind.as_str()
             ),
             ("src/a.rs".to_string(), 2, 2, "function")
         );
@@ -623,7 +623,7 @@ mod scanned {
         );
         let callers = &cut.truncated_sections[0];
         assert_eq!(
-            (callers.section, callers.shown, callers.total, callers.reason),
+            (callers.section.as_str(), callers.shown, callers.total, callers.reason.as_str()),
             ("callers", 1, Some(2), "limit")
         );
         assert_eq!(

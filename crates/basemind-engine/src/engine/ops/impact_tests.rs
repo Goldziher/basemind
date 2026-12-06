@@ -235,7 +235,7 @@ mod scanned {
         for caller in &impact.callers {
             assert_eq!(
                 caller.proven,
-                matches!(caller.resolution, "same_file" | "imported"),
+                matches!(caller.resolution.as_str(), "same_file" | "imported"),
                 "{caller:?}"
             );
         }
@@ -283,7 +283,7 @@ mod scanned {
         assert!(shallow.callers.iter().all(|caller| caller.depth == 1));
         assert_eq!(
             shallow.callers_truncated_reason,
-            sea_proven.then_some("depth"),
+            sea_proven.then_some("depth".to_string()),
             "depth 1 stops short of the proven caller `sea`'s callers"
         );
     }
@@ -330,7 +330,7 @@ mod scanned {
 
         assert_eq!(
             serde_json::to_string(&response.coverage).expect("coverage json"),
-            r#"{"files":0,"edges":0,"languages":[{"language":"rust","files":1,"importers":0,"edges":0,"external":0,"unresolved":0}],"without_resolver":["toml"]}"#
+            r#"{"files":0,"edges":0,"languages":[{"language":"rust","files":1,"importers":0,"edges":0,"external":0,"unresolved":0}],"unresolved_languages":["toml"],"no_imports":["rust"],"skipped_files":3}"#
         );
         let mut actual = serde_json::to_value(&response).expect("json");
         actual["elapsed_us"] = 0.into();
@@ -357,7 +357,9 @@ mod scanned {
                         "external": 0,
                         "unresolved": 0
                     }],
-                    "without_resolver": ["toml"]
+                    "unresolved_languages": ["toml"],
+                    "no_imports": ["rust"],
+                    "skipped_files": 3
                 },
                 "elapsed_us": 0
             })
@@ -412,6 +414,7 @@ mod scanned {
                 max_tokens: None,
                 resolution: None,
                 changed: None,
+                encoding: Default::default(),
             })
             .expect("code_refs")
         };
@@ -460,6 +463,7 @@ mod scanned {
                 max_tokens: None,
                 resolution: None,
                 changed: None,
+                encoding: Default::default(),
             })
             .expect("callers")
         {
@@ -482,6 +486,7 @@ mod scanned {
                 max_tokens: None,
                 resolution: None,
                 changed: None,
+                encoding: Default::default(),
             })
             .expect("implementations")
         {
@@ -639,7 +644,7 @@ mod scanned {
                 ..ImpactParams::default()
             })
             .expect("impact");
-        assert_eq!((changed.target, changed.scope_files), ("diff", Some(1)));
+        assert_eq!((changed.target.as_str(), changed.scope_files), ("diff", Some(1)));
         assert_eq!(changed.targets, [RelPath::from("src/c.rs")]);
         assert_eq!(affected(&changed), [("src/d.rs".to_string(), 1)]);
 
@@ -791,13 +796,13 @@ mod scanned {
             .callers
             .iter()
             .filter_map(|caller| caller.holder.as_ref())
-            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind))
+            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind.clone()))
             .collect();
         assert_eq!(
             holders,
             [
-                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function"),
-                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function"),
+                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function".to_string()),
+                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function".to_string()),
             ],
             "every name-only site names its holder"
         );

@@ -341,7 +341,15 @@ pub struct GraphCoverage {
     pub languages: Vec<LanguageCoverageRow>,
     /// Indexed languages with no resolver: their imports are not in the graph.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub without_resolver: Vec<String>,
+    pub unresolved_languages: Vec<String>,
+    /// Languages whose files carry no import row: their imports are not extracted (or the files
+    /// declare none), so the graph knows nothing about their dependencies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub no_imports: Vec<String>,
+    /// Files the graph read no import of: those of an unresolved language or of a language holding
+    /// no import row. Absent when every file contributed one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub skipped_files: usize,
     /// Files whose precise resolver gave up, per reason, with the first few paths. Absent when none
     /// did, so a healthy index keeps its previous answer shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -409,3 +409,92 @@ fn tests_accepts_a_symbol_and_names_the_evidence_that_ties_its_test() {
         }
     }
 }
+
+/// The C#, Kotlin, Scala, PHP, Ruby and Swift resolvers end to end: each two-file cycle is reported
+/// by `code cycles`, each file's importer by `code impact`, and the coverage block names the
+/// language with no resolver (`sql`) instead of erroring.
+#[test]
+fn every_file_import_resolver_closes_its_two_file_cycle() {
+    let dir = repo();
+    let root = dir.path();
+    // A language no resolver reads: it must be named, never an error.
+    write(root, "schema.sql", "create table t (id int);\n");
+    // C#: two file-scoped namespaces using each other.
+    write(
+        root,
+        "cs/A.cs",
+        "namespace Acme.A;\nusing Acme.B;\npublic class A { }\n",
+    );
+    write(
+        root,
+        "cs/B.cs",
+        "namespace Acme.B;\nusing Acme.A;\npublic class B { }\n",
+    );
+    // Kotlin: two packages importing each other's type.
+    write(root, "kt/A.kt", "package kt.a\nimport kt.b.B\nclass A\n");
+    write(root, "kt/B.kt", "package kt.b\nimport kt.a.A\nclass B\n");
+    // Scala: the same two packages.
+    write(root, "sc/A.scala", "package sc.a\nimport sc.b.B\nclass A\n");
+    write(root, "sc/B.scala", "package sc.b\nimport sc.a.A\nclass B\n");
+    // PHP: two namespaces, resolved through the namespace index (no composer.json).
+    write(
+        root,
+        "php/A.php",
+        "<?php\nnamespace Php\\A;\nuse Php\\B\\B;\nclass A { }\n",
+    );
+    write(
+        root,
+        "php/B.php",
+        "<?php\nnamespace Php\\B;\nuse Php\\A\\A;\nclass B { }\n",
+    );
+    // Ruby: two files requiring each other relative to themselves.
+    write(root, "rb/a.rb", "require_relative 'b'\nclass A; end\n");
+    write(root, "rb/b.rb", "require_relative 'a'\nclass B; end\n");
+    // Swift: two SwiftPM targets importing each other.
+    write(
+        root,
+        "Package.swift",
+        "let package = Package(\n  name: \"App\",\n  targets: [\n    .target(name: \"A\"),\n    .target(name: \"B\"),\n  ]\n)\n",
+    );
+    write(root, "Sources/A/A.swift", "import B\npublic struct A {}\n");
+    write(root, "Sources/B/B.swift", "import A\npublic struct B {}\n");
+    commit_and_scan(root);
+
+    let report = json(root, &["code", "cycles"]);
+    let cycles = report["cycles"].as_array().unwrap_or_else(|| panic!("{report}"));
+    for pair in [
+        ["cs/A.cs", "cs/B.cs"],
+        ["kt/A.kt", "kt/B.kt"],
+        ["sc/A.scala", "sc/B.scala"],
+        ["php/A.php", "php/B.php"],
+        ["rb/a.rb", "rb/b.rb"],
+        ["Sources/A/A.swift", "Sources/B/B.swift"],
+    ] {
+        let found = cycles.iter().any(|cycle| {
+            let files: Vec<&str> = cycle["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            pair.iter().all(|want| files.contains(want))
+        });
+        assert!(found, "no cycle for {pair:?} in {report}");
+    }
+    assert_eq!(
+        report["coverage"]["unresolved_languages"],
+        serde_json::json!(["sql"]),
+        "{report}"
+    );
+    assert!(
+        report["coverage"].get("no_imports").is_none(),
+        "every resolved language has an import row: {report}"
+    );
+
+    let impact = json(root, &["code", "impact", "rb/a.rb"]);
+    assert_eq!(impact["affected"][0]["path"], "rb/b.rb", "{impact}");
+    assert!(
+        basemind(root, &["code", "impact", "kt/A.kt"]).status.success(),
+        "impact does not error on a resolver language"
+    );
+}

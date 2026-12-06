@@ -6,6 +6,9 @@
 
 ;; section: symbols
 
+;; The package is the file's namespace row: its imports name declarations of other packages.
+(package_header (identifier) @symbol.name) @symbol.module
+
 ;; `interface` and `enum class` are keyword choices of `class_declaration`, not their own node
 ;; kinds; the keyword-anchored patterns come first so their kind wins the dedupe.
 (class_declaration "interface" (type_identifier) @symbol.name) @symbol.interface

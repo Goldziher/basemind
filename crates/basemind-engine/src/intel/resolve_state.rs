@@ -535,6 +535,7 @@ pub(crate) fn resolve_for_scan(
     store: &Store,
     precise: bool,
     footprint: MaxFootprint,
+    ruby_load_paths: &[String],
     before: &IndexedSnapshot,
     named: NamedConfigs,
     max_moved: usize,
@@ -590,9 +591,10 @@ pub(crate) fn resolve_for_scan(
             },
             precise,
             footprint,
+            ruby_load_paths,
             events,
         ),
-        _ => resolve_pass(root, store, precise, footprint, events),
+        _ => resolve_pass(root, store, precise, footprint, ruby_load_paths, events),
     };
     let observed = recording.finish();
     if complete {

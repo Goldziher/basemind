@@ -55,21 +55,23 @@ pub(crate) fn resolve(ws: &Workspace, tool: &str, changed: Option<&str>) -> Resu
     Ok(Some(scope))
 }
 
-/// The languages of the changed files whose imports the graph cannot see, sorted.
+/// The languages of the changed files whose imports the graph cannot see, sorted: those with no
+/// resolver and those whose files carry no import row.
 fn languages_without_resolver(ws: &Workspace, graph: &ImportGraph, scope: &ChangeScope) -> Vec<String> {
     let store = ws.store_read();
-    let resolved: std::collections::BTreeSet<&str> = graph
-        .coverage()
+    let coverage = graph.coverage();
+    let resolved: std::collections::BTreeSet<&str> = coverage
         .languages
         .iter()
         .filter(|language| language.resolver)
         .map(|language| language.language.as_str())
         .collect();
+    let no_imports: std::collections::BTreeSet<&str> = coverage.no_imports().collect();
     scope
         .paths()
         .iter()
         .filter_map(|path| changed_language(&store, path))
-        .filter(|language| !resolved.contains(language.as_str()))
+        .filter(|language| !resolved.contains(language.as_str()) || no_imports.contains(language.as_str()))
         .collect::<std::collections::BTreeSet<String>>()
         .into_iter()
         .collect()

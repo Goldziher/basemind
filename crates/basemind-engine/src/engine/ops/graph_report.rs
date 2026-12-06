@@ -58,7 +58,9 @@ pub(super) fn coverage(graph: &ImportGraph) -> GraphCoverage {
                 unresolved: language.unresolved,
             })
             .collect(),
-        without_resolver: known.without_resolver().map(str::to_string).collect(),
+        unresolved_languages: known.without_resolver().map(str::to_string).collect(),
+        no_imports: known.no_imports().map(str::to_string).collect(),
+        skipped_files: known.skipped_files(),
         resolution_degraded: None,
     }
 }

@@ -393,6 +393,7 @@ fn coverage_counts_per_language_and_names_the_unresolved_ones() {
         ]
     );
     assert_eq!(coverage.without_resolver().collect::<Vec<_>>(), ["ruby"]);
+    assert_eq!(coverage.skipped_files(), 2, "the two Ruby files have no resolver");
     assert!(coverage.any_resolvable());
 
     let unanalysed = ImportGraph::build(
@@ -402,6 +403,30 @@ fn coverage_counts_per_language_and_names_the_unresolved_ones() {
         true,
     );
     assert!(unanalysed.is_empty() && !unanalysed.coverage().any_resolvable());
+}
+
+/// A language whose resolver ran but whose files carry no import row is named apart from a
+/// language with no resolver: the first may be files that import nothing, the second is not read.
+#[test]
+fn coverage_names_a_resolved_language_with_no_import_rows() {
+    let files: Vec<(RelPath, &str)> = [("app.ts", "typescript"), ("Api.java", "java"), ("tool.rb", "ruby")]
+        .into_iter()
+        .map(|(path, language)| (RelPath::from(path), language))
+        .collect();
+    let g = ImportGraph::build(
+        Vec::new(),
+        files.iter().map(|(path, language)| (path, *language)),
+        |language| language != "ruby",
+        true,
+    );
+    let coverage = g.coverage();
+    assert_eq!(coverage.no_imports().collect::<Vec<_>>(), ["java", "typescript"]);
+    assert_eq!(coverage.without_resolver().collect::<Vec<_>>(), ["ruby"]);
+    assert_eq!(
+        coverage.skipped_files(),
+        3,
+        "java and typescript have no row, ruby has no resolver"
+    );
 }
 
 #[test]

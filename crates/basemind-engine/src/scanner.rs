@@ -817,6 +817,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
                         store,
                         precise,
                         config.resources.max_footprint_mb,
+                        &config.code_intel.ruby_load_paths,
                         &before,
                         named,
                         config.scan.incremental_resolve_max,

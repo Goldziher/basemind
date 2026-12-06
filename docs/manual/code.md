@@ -123,7 +123,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   importing that file, grouped `by_depth`, `depth` hops out (default 1, at most 5). `cycles` lists
   the import cycles, smallest first; with `path`, only that file's own. Both report per-language
   coverage, and a language without an import resolver is reported as not analysed, never as having
-  no importers or no cycles. Type-only imports and Rust `mod` declarations are left out.
+  no importers or no cycles. `unresolved_languages` names those languages, `no_imports` names the
+  resolved languages whose files carry no import row, and `skipped_files` counts the files the graph
+  read no import of. Type-only imports and Rust `mod` declarations are left out.
 - `find_files` covers code, documents and every other file git tracks; a query with one typo still
   finds its file. `min_lines` lists code files of at least that many lines, largest first, as `{"<path>": <lines>}`.
 - `changed` on `code_grep`, `code_symbols`, `code_refs` (call sites), `find_files` and
@@ -136,9 +138,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   scope's contents in chunks of at most 2,000 and merges the per-chunk rankings, so a scope of
   any size is ranked within itself, with no overfetch and no cut-off depth.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
-  revision an error. A changed file in a language no import resolver reads has importers that are
-  unknown, not none: `+importers` adds none for it and the response lists the language under
-  `scope_importers_unknown`.
+  revision an error. A changed file in a language no import resolver reads, or in a language whose
+  files carry no import row, has importers that are unknown, not none: `+importers` adds none for it
+  and the response lists the language under `scope_importers_unknown`.
 
 Shell and Terraform files carry relations too. A shell `source` or `.` with a literal path is an
 import row (`source "$DIR/lib.sh"` has no literal and none), and every simple command is a call, so
@@ -148,7 +150,15 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. SQL carries relations too: a query, view or function body is a call site on
+and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby and Swift have file-import resolvers too. C#,
+Kotlin and Scala resolve an import to the files declaring the namespace or package (and, when the
+imported type is known, only the file declaring it), indexed from each file's L1 `namespace` /
+`package` row. PHP first maps a `use` through the PSR-4 roots of the nearest `composer.json`, then
+through the same namespace index. Ruby resolves `require_relative` beside the importer and `require`
+under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
+gem, not an unresolved file. Swift maps `import Foo` to the directory of the `Foo` target in the
+nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
+declares it. SQL carries relations too: a query, view or function body is a call site on
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
 `ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
@@ -308,7 +318,8 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   Python and Java the resolved references decide first: a definition none binds to is `medium` while
   other identifiers spell its name, and the reason counts them; a file without resolution facts, or a
   report made while the resolve pass is unfinished, keeps the name judgement. Definitions are judged
-  for Rust, Go, Python, JavaScript, TypeScript, TSX and Java only; a decorator (Python, JavaScript,
+  for Rust, Go, Python, JavaScript, TypeScript, TSX, Java, C#, Kotlin, Scala, PHP, Ruby and Swift
+  only; a decorator (Python, JavaScript,
   TypeScript) or an annotation (Java) lowers a tier to `low` and is named in the reason;
   `symbols_not_judged` lists the indexed languages whose definitions are not judged, and `coverage`
   gives each language's analysed kinds and what the analysis cannot see.

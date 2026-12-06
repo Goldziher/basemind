@@ -288,11 +288,20 @@ pub struct CodeIntelConfig {
     /// `basemind scan` to apply it to an already-indexed repo.
     #[serde(default = "CodeIntelConfig::default_precise_resolution")]
     pub precise_resolution: bool,
+    /// The `$LOAD_PATH` directories Ruby's `require` is resolved against, repo-relative and in
+    /// search order. A `require` that matches no indexed file under one of them is a gem or the
+    /// standard library, not a repository import. Defaults to `lib`, the gem layout.
+    #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
+    pub ruby_load_paths: Vec<String>,
 }
 
 impl CodeIntelConfig {
     fn default_precise_resolution() -> bool {
         true
+    }
+
+    fn default_ruby_load_paths() -> Vec<String> {
+        vec!["lib".to_string()]
     }
 }
 
@@ -300,6 +309,7 @@ impl Default for CodeIntelConfig {
     fn default() -> Self {
         Self {
             precise_resolution: Self::default_precise_resolution(),
+            ruby_load_paths: Self::default_ruby_load_paths(),
         }
     }
 }
