@@ -266,7 +266,7 @@ mod tests {
     #[test]
     fn an_empty_index_is_fixed_by_a_call_the_tool_accepts() {
         let notice = crate::engine::types::LifecycleNotice::empty_index();
-        for text in [EMPTY_INDEX_FIX, notice.message] {
+        for text in [EMPTY_INDEX_FIX, &(notice.message)] {
             assert!(text.contains("`index_rescan {}`"), "{text}");
             assert!(
                 !text.contains("`full`") && !text.contains("\"full\""),

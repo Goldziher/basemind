@@ -73,7 +73,7 @@ impl Workspace {
             total,
             files,
             truncated: window.truncated_reason.is_some(),
-            truncated_reason: window.truncated_reason,
+            truncated_reason: (window.truncated_reason).map(str::to_string),
             notes,
             elapsed_us: elapsed_us(started),
         })

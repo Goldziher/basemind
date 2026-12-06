@@ -532,10 +532,10 @@ fn encode_columns(ws: &Workspace, answer: &mut CodeRefsResult) {
     }
     if sources.stale {
         match answer {
-            CodeRefsResult::References(response) => response.notes.push(STALE_ENCODING_NOTE),
-            CodeRefsResult::Callers(response) => response.notes.push(STALE_ENCODING_NOTE),
-            CodeRefsResult::Implementations(response) => response.notes.push(STALE_ENCODING_NOTE),
-            CodeRefsResult::Definition(response) => response.notes.push(STALE_ENCODING_NOTE),
+            CodeRefsResult::References(response) => response.notes.push((STALE_ENCODING_NOTE).to_string()),
+            CodeRefsResult::Callers(response) => response.notes.push((STALE_ENCODING_NOTE).to_string()),
+            CodeRefsResult::Implementations(response) => response.notes.push((STALE_ENCODING_NOTE).to_string()),
+            CodeRefsResult::Definition(response) => response.notes.push((STALE_ENCODING_NOTE).to_string()),
             _ => {}
         }
     }

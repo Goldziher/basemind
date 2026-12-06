@@ -107,7 +107,7 @@ impl Workspace {
                 let end_line = end_line_of(&newlines, line, symbol.end_byte as usize, source.len());
                 OutlineSymbol {
                     name: symbol.name.clone(),
-                    kind: kind_to_str(symbol.kind),
+                    kind: (kind_to_str(symbol.kind)).to_string(),
                     line,
                     end_line,
                     signature: symbol.signature.clone(),
@@ -156,7 +156,7 @@ impl Workspace {
             stale,
             symbols,
             truncated: imports_omitted > 0,
-            truncated_reason: (imports_omitted > 0).then_some("imports"),
+            truncated_reason: (imports_omitted > 0).then_some(("imports").to_string()),
             omitted: imports_omitted,
             imports,
             next_cursor: (next < total).then(|| Cursor::encode_in_memory(next as u64, snapshot)),

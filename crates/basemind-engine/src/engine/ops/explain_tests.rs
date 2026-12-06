@@ -101,7 +101,7 @@ fn cuts(response: &ExplainResponse) -> Vec<(&str, usize, Option<usize>, &str, &s
     response
         .truncated_sections
         .iter()
-        .map(|c| (c.section, c.shown, c.total, c.reason, c.next.as_str()))
+        .map(|c| (c.section.as_str(), c.shown, c.total, c.reason.as_str(), c.next.as_str()))
         .collect()
 }
 
@@ -109,7 +109,7 @@ fn cuts(response: &ExplainResponse) -> Vec<(&str, usize, Option<usize>, &str, &s
 fn the_budget_drops_the_body_then_halves_the_longest_list_and_says_so() {
     let mut briefing = Briefing {
         response: ExplainResponse {
-            target: "symbol",
+            target: ("symbol").to_string(),
             body: Some("x".repeat(400)),
             callees: Some((0..40).map(|i| format!("callee_{i}")).collect()),
             importers: Some(vec![RelPath::from("a.rs"), RelPath::from("b.rs")]),
@@ -129,7 +129,7 @@ fn the_budget_drops_the_body_then_halves_the_longest_list_and_says_so() {
 
     let mut roomy = Briefing {
         response: ExplainResponse {
-            target: "symbol",
+            target: ("symbol").to_string(),
             body: Some("x".to_string()),
             ..ExplainResponse::default()
         },
@@ -143,11 +143,11 @@ fn the_budget_drops_the_body_then_halves_the_longest_list_and_says_so() {
 fn over_budget_with_short_lists() -> Briefing {
     Briefing {
         response: ExplainResponse {
-            target: "symbol",
+            target: ("symbol").to_string(),
             definition: Some(ExplainDefinition {
                 path: RelPath::from("src/min.rs"),
                 name: "id".to_string(),
-                kind: "function",
+                kind: ("function").to_string(),
                 line: 1,
                 end_line: 1,
                 signature: Some(format!("fn id() {{ {} }}", "x".repeat(2_000))),
@@ -175,7 +175,7 @@ fn the_budget_cuts_scalars_and_notes_when_every_list_is_short() {
     let definition = response.definition.as_ref().unwrap();
     assert!(definition.signature.is_none() && definition.doc.is_none());
     assert!(response.callers.as_ref().unwrap().is_empty() && response.also_defined.is_empty());
-    let sections: Vec<&str> = response.truncated_sections.iter().map(|c| c.section).collect();
+    let sections: Vec<&str> = response.truncated_sections.iter().map(|c| c.section.as_str()).collect();
     for section in ["callers", "also_defined", "doc", "signature", "notes"] {
         assert!(sections.contains(&section), "{section} not listed: {sections:?}");
     }

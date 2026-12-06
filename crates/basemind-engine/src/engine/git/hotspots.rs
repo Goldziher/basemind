@@ -492,7 +492,7 @@ fn rank(files: Vec<(RelPath, Signals)>, percent: u32, sort: Sort) -> (HotspotThr
                 .collect();
             (signals.len() >= SIGNALS_MIN).then_some(HotspotRow {
                 path,
-                signals,
+                signals: (signals).iter().map(|s| s.to_string()).collect(),
                 commits: s.commits,
                 lines_changed: s.lines_changed,
                 authors: s.authors,
@@ -822,7 +822,7 @@ fn run_file_hotspots(
         symbols: Vec::new(),
         symbol_thresholds: None,
         truncated: window.truncated_reason.is_some(),
-        truncated_reason: window.truncated_reason,
+        truncated_reason: (window.truncated_reason).map(str::to_string),
         notes,
         partial: window.partial,
         elapsed_us: elapsed_us(started),

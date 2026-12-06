@@ -12,9 +12,8 @@ use rmcp::tool;
 
 use super::BasemindServer;
 use super::strict::Strict;
-use super::tools::{READ_CANCEL, read_cancel_check};
+use super::tools::READ_CANCEL;
 use super::types_tools::{DocsSearchParams, MemorySaveParams, MemorySearchToolParams};
-use crate::engine::Workspace;
 use crate::engine::types::memory::{MemoryClearParams, MemoryDeleteParams};
 
 #[rmcp::tool_router(vis = "pub(super)", router = "tool_router_memory")]
@@ -87,27 +86,26 @@ impl BasemindServer {
 impl BasemindServer {
     /// Body of the `docs_search` tool, shared with `basemind docs search`.
     pub(crate) async fn docs_search_call(&self, p: DocsSearchParams) -> Result<CallToolResult, McpError> {
-        let cancelled = read_cancel_check();
-        self.op(p, move |ws: &Workspace, p| ws.docs_search(p, &cancelled)).await
+        self.op_cancellable(p).await
     }
 
     /// Body of the `memory_save` tool, shared with `basemind memory put`.
     pub(crate) async fn memory_save_call(&self, p: MemorySaveParams) -> Result<CallToolResult, McpError> {
-        self.op_unpaged(p, Workspace::memory_save).await
+        self.op_unpaged(p).await
     }
 
     /// Body of the `memory_search` tool, shared with `basemind memory get|list|search`.
     pub(crate) async fn memory_search_call(&self, p: MemorySearchToolParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::memory_search).await
+        self.op(p).await
     }
 
     /// Delete one note. No MCP tool: `basemind memory delete`.
     pub(crate) async fn memory_delete_call(&self, p: MemoryDeleteParams) -> Result<CallToolResult, McpError> {
-        self.cli_op("memory_delete", p, Workspace::memory_delete).await
+        self.cli_request(p).await
     }
 
     /// Remove every note of the repository group. No MCP tool: `basemind memory clear`.
     pub(crate) async fn memory_clear_call(&self, p: MemoryClearParams) -> Result<CallToolResult, McpError> {
-        self.cli_op("memory_clear", p, Workspace::memory_clear).await
+        self.cli_request(p).await
     }
 }

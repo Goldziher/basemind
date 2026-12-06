@@ -449,7 +449,10 @@ impl Workspace {
             .collect();
         if !graph_kinds.is_empty() {
             let kinds = graph_kinds.join(" and ");
-            if !coverage_rows.iter().any(|row| row.analysed.contains(&"files")) {
+            if !coverage_rows
+                .iter()
+                .any(|row| row.analysed.iter().any(|kind| kind == "files"))
+            {
                 incomplete.push(format!(
                     "{kinds}: no indexed language has an import resolver in this build, so none was analysed; pass `--kind symbols` to judge symbols alone"
                 ));
@@ -499,11 +502,11 @@ impl Workspace {
             .chain(html.iter().copied())
             .collect();
         Ok(DeadcodeResponse {
-            counts,
+            counts: (counts).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             files: files_out,
             symbols: symbols_out,
             imports: imports_out,
-            omitted,
+            omitted: (omitted).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             entry_points: declared.len(),
             symbols_not_judged: symbols_not_judged(&coverage_rows),
             coverage: coverage_rows,
@@ -820,7 +823,7 @@ fn language_coverage(graph: &ImportGraph, files: &[(&RelPath, &FileMeta)]) -> Ve
             DeadcodeCoverage {
                 language: language.to_string(),
                 files: count,
-                analysed,
+                analysed: (analysed).iter().map(|s| s.to_string()).collect(),
                 note,
             }
         })
@@ -830,7 +833,7 @@ fn language_coverage(graph: &ImportGraph, files: &[(&RelPath, &FileMeta)]) -> Ve
 /// The languages of `rows` whose definitions the `symbols` pass does not judge.
 fn symbols_not_judged(rows: &[DeadcodeCoverage]) -> Vec<String> {
     rows.iter()
-        .filter(|row| !row.analysed.contains(&"symbols"))
+        .filter(|row| !row.analysed.iter().any(|kind| kind == "symbols"))
         .map(|row| row.language.clone())
         .collect()
 }

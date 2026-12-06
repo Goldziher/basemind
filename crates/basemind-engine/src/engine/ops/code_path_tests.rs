@@ -87,9 +87,9 @@ fn the_shortest_route_is_found_with_the_grade_of_each_edge() {
     let found = search(&mut graph, &n("a"), &n("d"), 6, 3);
     assert_eq!(found.routes.len(), 1);
     assert_eq!(names(&found.routes[0]), ["a", "b", "c", "d"]);
-    let via: Vec<_> = found.routes[0].iter().map(|step| step.via).collect();
+    let via: Vec<_> = found.routes[0].iter().map(|step| step.via.as_deref()).collect();
     assert_eq!(via, [None, Some("same_file"), Some("imported"), Some("same_file")]);
-    assert_eq!(found.truncated, None);
+    assert!(found.truncated.is_none());
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn unfollowed_calls_that_link_the_sides_come_first() {
     let listed: Vec<_> = found
         .boundaries
         .iter()
-        .map(|b| (b.side, b.kind, b.name.as_str(), b.links))
+        .map(|b| (b.side.as_str(), b.kind.as_str(), b.name.as_str(), b.links))
         .collect();
     assert_eq!(
         listed,
@@ -213,8 +213,8 @@ fn found_with(routes: Vec<Vec<PathStep>>, boundaries: Vec<PathBoundary>, truncat
 
 fn boundary(name: &str) -> PathBoundary {
     PathBoundary {
-        side: "from",
-        kind: "name_only",
+        side: ("from").to_string(),
+        kind: ("name_only").to_string(),
         at: n("a"),
         name: name.to_string(),
         site: Some(PathSite {
@@ -235,7 +235,7 @@ fn an_unreachable_answer_names_boundary_search_bound_or_closed() {
             Vec::new(),
         );
         assert!(!response.reachable);
-        assert_eq!(response.truncated_reason, truncated);
+        assert_eq!(response.truncated_reason, (truncated).map(str::to_string));
         response.unreachable.expect("unreachable").reason
     };
     assert_eq!(reason(vec![boundary("f")], None), "boundary");
@@ -262,7 +262,7 @@ fn a_reachable_answer_carries_routes_and_no_diagnosis() {
         },
         PathStep {
             node: n("b"),
-            via: Some("imported"),
+            via: Some(("imported").to_string()),
         },
     ];
     let response = answer(

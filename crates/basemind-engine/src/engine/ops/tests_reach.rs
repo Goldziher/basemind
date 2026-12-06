@@ -15,7 +15,9 @@ use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tie
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::code::kind_to_str;
 use crate::engine::types::graph::{ImpactBucket, ImpactParams, ImpactResponse};
-use crate::engine::types::tests_reach::{TestHit, TestsResponse, UntestedParams, UntestedResponse, UntestedSymbol};
+use crate::engine::types::tests_reach::{
+    CodeTestsParams, TestHit, TestsResponse, UntestedParams, UntestedResponse, UntestedSymbol,
+};
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
 use crate::path::RelPath;
@@ -95,24 +97,24 @@ fn strength(grade: &str) -> u8 {
 /// How `path` reaches the targets by its best route, and the weakest edge on it. An import route
 /// is made of resolved file edges (`imported`); a call route is as weak as its site's resolution,
 /// since a site is followed only over proven edges.
-fn route_of(path: &RelPath, impact: &ImpactResponse) -> (&'static str, &'static str) {
+fn route_of(path: &RelPath, impact: &ImpactResponse) -> (String, String) {
     let by_import = impact
         .affected
         .iter()
         .any(|hit| &hit.path == path)
-        .then_some(("import", "imported"));
+        .then_some(("import".to_string(), "imported".to_string()));
     let by_call = impact
         .callers
         .iter()
         .filter(|caller| &caller.path == path)
-        .map(|caller| ("call", caller.resolution))
+        .map(|caller| ("call".to_string(), caller.resolution.clone()))
         .max_by_key(|(_, grade)| strength(grade));
     // `max_by_key` keeps the last of equal routes: the import route wins a tie.
     by_call
         .into_iter()
         .chain(by_import)
         .max_by_key(|(_, grade)| strength(grade))
-        .unwrap_or(("import", "imported"))
+        .unwrap_or(("import".to_string(), "imported".to_string()))
 }
 
 /// The file stem of `path`: its name up to the first dot, lower case.
@@ -187,10 +189,13 @@ fn tests_of(impact: ImpactResponse, js: JsRunner, co_changed: Option<&AHashSet<R
             TestHit {
                 path: step.path.clone(),
                 depth: step.depth,
-                reached_by,
-                grade,
-                evidence: evidence_of(&step.path, &impact, co_changed),
-                framework: hint.as_ref().map(|(framework, _)| *framework),
+                reached_by: (reached_by).to_string(),
+                grade: (grade).to_string(),
+                evidence: (evidence_of(&step.path, &impact, co_changed))
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                framework: (hint.as_ref().map(|(framework, _)| *framework)).map(str::to_string),
                 run: hint.map(|(_, command)| command),
             }
         })
@@ -293,8 +298,9 @@ impl Workspace {
     /// `basemind code tests`: the test files that reach a file, a symbol or a change through
     /// imports and call sites, each with the grade of its weakest edge and a command that runs it.
     /// The walk goes as deep as `code impact` allows unless `depth` says less.
-    pub fn code_tests(&self, p: ImpactParams) -> Result<TestsResponse, EngineError> {
+    pub fn code_tests(&self, p: CodeTestsParams) -> Result<TestsResponse, EngineError> {
         let started = Instant::now();
+        let p = p.0;
         let params = ImpactParams {
             depth: Some(p.depth.unwrap_or(DEPTH_MAX)),
             ..p
@@ -338,7 +344,7 @@ impl Workspace {
                     .filter(|symbol| is_testable(symbol.kind))
                     .map(|symbol| UntestedSymbol {
                         name: symbol.name.clone(),
-                        kind: kind_to_str(symbol.kind),
+                        kind: (kind_to_str(symbol.kind)).to_string(),
                         path: path.clone(),
                         line: symbol.start_row + 1,
                         fan_in,

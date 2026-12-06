@@ -133,7 +133,7 @@ pub(super) fn run_search(
         fuzzy,
         budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor,
         cursor_invalidated: false,
     })

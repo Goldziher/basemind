@@ -79,7 +79,7 @@ pub(crate) fn run_find_implementations(
     Ok(FindImplementationsResponse {
         total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(crate::engine::types::SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((crate::engine::types::SCAN_CAP).to_string()),
         budgeted,
         limit_clamped,
         hits,

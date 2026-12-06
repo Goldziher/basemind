@@ -341,10 +341,11 @@ fn truncation_of(byte_budget_hit: bool, timed_out: bool) -> Option<GrepTruncatio
 /// The notice of a sweep the time budget stopped.
 fn time_budget_notice() -> LifecycleNotice {
     LifecycleNotice {
-        state: "time_budget",
-        message: "The search hit its time budget and stopped before reading every file. These are the \
+        state: ("time_budget").to_string(),
+        message: ("The search hit its time budget and stopped before reading every file. These are the \
                   matches in the files read so far: pass `next_cursor` to continue, or narrow with \
-                  `path` or `language`.",
+                  `path` or `language`.")
+            .to_string(),
         retry: false,
     }
 }

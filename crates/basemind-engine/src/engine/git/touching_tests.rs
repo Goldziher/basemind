@@ -193,7 +193,7 @@ fn the_live_walk_tests_one_span_per_page_and_resumes_where_it_ran_out() {
     let page = touching_response(pages.swap_remove(0), 5, None, snapshot, false, false);
     assert_eq!(page.commits.len(), 0);
     assert!(page.truncated);
-    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
+    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT.to_string()));
     let next = page
         .next_cursor
         .expect("the history goes on")
@@ -230,7 +230,7 @@ fn a_span_that_ran_out_after_a_match_lists_it_and_resumes_past_the_span() {
     let page = touching_response(span, 5, None, snapshot, false, false);
     let summaries: Vec<&str> = page.commits.iter().map(|commit| commit.summary.as_str()).collect();
     assert_eq!(summaries, ["round 9", "round 8", "round 7"]);
-    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
+    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT.to_string()));
     let next = page
         .next_cursor
         .expect("the history goes on")
@@ -291,7 +291,7 @@ fn a_path_no_span_matched_is_refused_on_the_last_page() {
     assert_eq!(pages.len(), 2, "two spans of 4 before the last 2 commits");
     for page in &pages {
         assert_eq!(page.commits.len(), 0);
-        assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
+        assert_eq!(page.truncated_reason, Some(SPAN_LIMIT.to_string()));
     }
     assert_eq!(
         error.expect("the last page refuses the path").to_string(),

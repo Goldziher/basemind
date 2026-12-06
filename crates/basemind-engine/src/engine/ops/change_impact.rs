@@ -71,10 +71,10 @@ impl Workspace {
             out.files.push(ChangedFile {
                 path: path.clone(),
                 status: match (&old, &new) {
-                    (None, _) => "added",
-                    (_, None) => "deleted",
-                    _ if old_path.is_some() => "renamed",
-                    _ => "modified",
+                    (None, _) => "added".to_string(),
+                    (_, None) => "deleted".to_string(),
+                    _ if old_path.is_some() => "renamed".to_string(),
+                    _ => "modified".to_string(),
                 },
                 old_path: old_path.clone(),
             });
@@ -225,7 +225,7 @@ fn symbol_changes(
         path: path.clone(),
         old_path: old_path.cloned(),
         name: side.symbols[index].name.clone(),
-        kind: kind_to_str(side.symbols[index].kind),
+        kind: (kind_to_str(side.symbols[index].kind)).to_string(),
         symbol_id: side.ids[index].clone(),
         container: side.container(index),
         change,

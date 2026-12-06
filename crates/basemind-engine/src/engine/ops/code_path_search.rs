@@ -234,13 +234,13 @@ fn join(head: &Chain, tail: &Chain) -> Vec<PathStep> {
         .rev()
         .map(|(node, via)| PathStep {
             node: node.clone(),
-            via: *via,
+            via: (*via).map(str::to_string),
         })
         .collect();
     for pair in tail.windows(2) {
         steps.push(PathStep {
             node: pair[1].0.clone(),
-            via: pair[0].1,
+            via: (pair[0].1).map(str::to_string),
         });
     }
     steps
@@ -262,8 +262,8 @@ fn boundaries(forward: &Side, backward: &Side) -> Vec<PathBoundary> {
     let names = |side: &Side| -> BTreeSet<String> { side.dist.keys().map(|node| node.name.clone()).collect() };
     let (from_names, to_names) = (names(forward), names(backward));
     let make = |side: &'static str, at: &PathNode, call: &Unfollowed, other: &BTreeSet<String>| PathBoundary {
-        side,
-        kind: call.kind,
+        side: (side).to_string(),
+        kind: (call.kind).to_string(),
         at: at.clone(),
         name: call.name.clone(),
         site: call.site.clone(),
@@ -281,10 +281,10 @@ fn boundaries(forward: &Side, backward: &Side) -> Vec<PathBoundary> {
         )
         .collect();
     out.sort_by(|a, b| {
-        (!a.links, kind_rank(a.kind), a.side, &a.at, &a.name, &a.site).cmp(&(
+        (!a.links, kind_rank(&(a.kind)), &a.side, &a.at, &a.name, &a.site).cmp(&(
             !b.links,
-            kind_rank(b.kind),
-            b.side,
+            kind_rank(&(b.kind)),
+            &b.side,
             &b.at,
             &b.name,
             &b.site,

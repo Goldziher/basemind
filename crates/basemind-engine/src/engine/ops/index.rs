@@ -127,6 +127,11 @@ pub trait RescanProgress {
     fn finished(&mut self, _scanned: usize) {}
 }
 
+/// A rescan that reports no progress: the library's [`Workspace::rescan_own`] shape.
+struct NoRescanProgress;
+
+impl RescanProgress for NoRescanProgress {}
+
 /// The installed document-extraction isolation, as `index_status` reports it.
 fn document_isolation() -> Option<String> {
     Some(crate::config::engine::with(|engine| {
@@ -324,6 +329,13 @@ impl Workspace {
         }
         progress.finished(stats.scanned);
         Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
+    }
+
+    /// `index_rescan` in this workspace's own store, reporting no progress: the shape
+    /// [`Workspace::call`](Self::call) runs. A host that streams progress calls
+    /// [`index_rescan`](Self::index_rescan) with its own [`RescanProgress`].
+    pub fn rescan_own(&self, p: IndexRescanParams) -> Result<RescanResponse, EngineError> {
+        self.index_rescan(p, &mut NoRescanProgress, Self::rescan_own_store)
     }
 
     /// The scan of [`index_rescan`](Self::index_rescan) in this workspace's own store: an embedding
@@ -781,7 +793,7 @@ mod tests {
 
         ws.watch_health.clear();
         assert!(degraded(&ws), "the watcher exited");
-        assert_eq!(notice(&ws), Some("watch_degraded"));
+        assert_eq!(notice(&ws), Some("watch_degraded".to_string()));
 
         let scan = |_: &Workspace, _: Option<Vec<std::path::PathBuf>>| -> Result<RescanStats, EngineError> {
             Ok(RescanStats::default())
@@ -815,7 +827,7 @@ mod tests {
         assert!(ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
         assert_eq!(
             ws.watch_degraded_notice().map(|notice| notice.state),
-            Some("watch_degraded")
+            Some("watch_degraded".to_string())
         );
         ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| {
             Ok(RescanStats::default())
@@ -836,11 +848,11 @@ mod tests {
         };
 
         let mark = ws.mark_rescan();
-        assert_eq!(state(&ws).0, Some("rescanning"), "a pass holds the mark");
+        assert_eq!(state(&ws).0, Some("rescanning".to_string()), "a pass holds the mark");
 
         drop(mark);
         let (notice, progress) = state(&ws);
-        assert_ne!(notice, Some("rescanning"), "no pass holds the mark");
+        assert_ne!(notice.as_deref(), Some("rescanning"), "no pass holds the mark");
         assert_eq!(progress, None, "no scan runs, so there is nothing to report");
     }
 
