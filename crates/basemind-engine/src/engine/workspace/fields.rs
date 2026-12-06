@@ -30,6 +30,9 @@ pub struct Workspace {
     /// All git-aware tools (`working_tree_status`, `recent_changes`, …) check this and
     /// return an MCP error if `None`.
     pub repo: Option<Arc<crate::git::Repo>>,
+    /// The events sink of the engine this workspace opened under, set once by
+    /// [`Workspace::set_events`]; `None` falls back to the process default at emit time.
+    pub(super) events: std::sync::OnceLock<crate::events::Sink>,
     /// The tree this workspace's files are read through, when its index does not describe the
     /// working tree (a staged index, a commit, a host-built tree). Set by
     /// [`Workspace::with_source_tree`]; `None` reads the working tree as before.
@@ -224,6 +227,9 @@ pub struct Workspace {
     /// All git-aware tools (`working_tree_status`, `recent_changes`, …) check this and
     /// return an MCP error if `None`.
     pub(crate) repo: Option<Arc<crate::git::Repo>>,
+    /// The events sink of the engine this workspace opened under, set once by
+    /// [`Workspace::set_events`]; `None` falls back to the process default at emit time.
+    pub(super) events: std::sync::OnceLock<crate::events::Sink>,
     /// The tree this workspace's files are read through, when its index does not describe the
     /// working tree (a staged index, a commit, a host-built tree). Set by
     /// [`Workspace::with_source_tree`]; `None` reads the working tree as before.
