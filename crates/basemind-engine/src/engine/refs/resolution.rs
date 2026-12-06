@@ -72,7 +72,13 @@ impl<'a> UseSources<'a> {
 
     /// The definition the callee of the call site at `start` of `path` binds to, if resolution
     /// facts hold one.
-    fn binding(&mut self, idx: &dyn IndexView, path: &RelPath, start: u32, callee: &str) -> Option<(RelPath, u32)> {
+    pub(crate) fn binding(
+        &mut self,
+        idx: &dyn IndexView,
+        path: &RelPath,
+        start: u32,
+        callee: &str,
+    ) -> Option<(RelPath, u32)> {
         idx.definition_of(path, start)
             .filter(|_| self.names(path, start, callee))
     }

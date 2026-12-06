@@ -304,6 +304,7 @@ pub(crate) fn run_find_callers(
     // in this one, although no resolution fact binds it either way.
     if l1.language == "go" {
         super::go_package::grade_go_package_calls(
+            idx,
             &mut sources,
             &mut page.hits,
             &page.hit_starts,

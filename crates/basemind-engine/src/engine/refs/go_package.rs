@@ -1,12 +1,13 @@
 //! Go package-qualified calls: `other.New()` is not a caller of `New` in this package.
 //!
-//! The Go query records the selector's field (`New`) and the call expression's start, which is the
-//! receiver (`other`). When the receiver names an import of the use file, its import path's last
-//! segment names the package the call reaches; a pinned definition in another package's directory
-//! is therefore not called, and the row is `elsewhere` rather than `name_only`.
+//! The Go query records the selector's field (`New`) as the call's start. When the receiver before
+//! it names an import of the use file, its import path's last segment names the package the call
+//! reaches; a pinned definition in another package's directory is therefore not called, and the
+//! row is `elsewhere` rather than `name_only`.
 //!
-//! Only `name_only` rows are graded: a receiver the resolver bound (a local variable, a parameter,
-//! a resolved import) already has a better grade and is left alone.
+//! Only `name_only` rows are graded, and a receiver the file binds locally (a parameter, a local, a
+//! field) is not graded even when its name matches an import: the locals query records that binding,
+//! so the name coincidence is never taken for a package.
 
 use ahash::AHashMap;
 
@@ -17,6 +18,7 @@ use crate::path::RelPath;
 /// Grade the `name_only` rows of a pinned-definition page whose Go receiver is an import of
 /// another package.
 pub(crate) fn grade_go_package_calls(
+    idx: &dyn crate::index::view::IndexView,
     sources: &mut UseSources<'_>,
     hits: &mut [ReferenceHit],
     starts: &[u32],
@@ -34,9 +36,13 @@ pub(crate) fn grade_go_package_calls(
         let receiver = sources
             .source_text(&hit.path)
             .and_then(|bytes| receiver_at(bytes, *start, name));
-        let Some(receiver) = receiver else {
+        let Some((receiver, receiver_start)) = receiver else {
             continue;
         };
+        // A parameter, local or field recorded at the receiver is a variable, not a package.
+        if sources.binding(idx, &hit.path, receiver_start, &receiver).is_some() {
+            continue;
+        }
         let paths = imports
             .entry(hit.path.clone())
             .or_insert_with(|| sources.outline(&hit.path).map(|l1| import_names(&l1.imports)));
@@ -60,36 +66,31 @@ fn definition_package(definition: &RelPath) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes[..slash]).rsplit('/').next()?.to_string())
 }
 
-/// The receiver of the selector call at `start`, when it is `receiver.callee(...)` and not a plain
-/// call of `callee`. The start names the receiver for a call expression and the callee for a site
-/// recorded at its field, so both spellings are read.
-fn receiver_at(source: &[u8], start: u32, callee: &str) -> Option<String> {
+/// The receiver of the selector call whose callee starts at `start`, with the receiver's offset:
+/// the identifier before the dot of `receiver.callee`, for a row recorded at the field. The scan
+/// stays on the callee's line, so a plain call after a line ending in `.` names no receiver.
+fn receiver_at(source: &[u8], start: u32, callee: &str) -> Option<(String, u32)> {
     let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
     let at = usize::try_from(start).ok()?;
-    let here = super::intel::identifier_at(source, start);
-    if here == callee {
-        // Start at the callee: `receiver.callee`, with the receiver just before the dot.
-        let mut before = at;
-        while before > 0 && source[before - 1].is_ascii_whitespace() {
-            before -= 1;
-        }
-        if before == 0 || source[before - 1] != b'.' {
-            return None;
-        }
-        let end = before - 1;
-        let begin = source[..end].iter().rposition(|b| !is_ident(*b)).map_or(0, |at| at + 1);
-        return (begin < end).then(|| String::from_utf8_lossy(&source[begin..end]).into_owned());
-    }
-    if here.is_empty() {
+    if super::intel::identifier_at(source, start) != callee {
         return None;
     }
-    // Start at the receiver: `receiver.callee`.
-    let dot = at + here.len();
-    if source.get(dot) != Some(&b'.') {
+    let mut before = at;
+    while before > 0 && matches!(source[before - 1], b' ' | b'\t') {
+        before -= 1;
+    }
+    if before == 0 || source[before - 1] != b'.' {
         return None;
     }
-    let field = super::intel::identifier_at(source, u32::try_from(dot + 1).ok()?);
-    (field == callee).then_some(here)
+    let end = before - 1;
+    let begin = source[..end].iter().rposition(|b| !is_ident(*b)).map_or(0, |at| at + 1);
+    if begin == end {
+        return None;
+    }
+    Some((
+        String::from_utf8_lossy(&source[begin..end]).into_owned(),
+        u32::try_from(begin).ok()?,
+    ))
 }
 
 /// The import name each import declaration binds, to its module path: the explicit alias when one
@@ -110,7 +111,7 @@ fn parse_go_imports(raw: &str) -> Vec<(String, String)> {
     let body = raw.strip_prefix("import").unwrap_or(raw);
     let body = body.trim().trim_start_matches('(').trim_end_matches(')');
     let mut out = Vec::new();
-    for spec in body.split(['\n', ';']) {
+    for spec in without_block_comments(body).split(['\n', ';']) {
         let spec = spec.split("//").next().unwrap_or_default().trim();
         let mut parts = spec.split_whitespace();
         let Some(first) = parts.next() else {
@@ -120,7 +121,11 @@ fn parse_go_imports(raw: &str) -> Vec<(String, String)> {
             Some(path) => (Some(first), path),
             None => (None, first),
         };
-        let Some(path) = quoted.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) else {
+        let Some(path) = quoted
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .or_else(|| quoted.strip_prefix('`').and_then(|rest| rest.strip_suffix('`')))
+        else {
             continue;
         };
         let name = alias.unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
@@ -129,6 +134,21 @@ fn parse_go_imports(raw: &str) -> Vec<(String, String)> {
         }
         out.push((name.to_string(), path.to_string()));
     }
+    out
+}
+
+/// `text` with every `/* ... */` comment removed, so a spec beside one still parses.
+fn without_block_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("/*") {
+        out.push_str(&rest[..open]);
+        rest = match rest[open + 2..].find("*/") {
+            Some(close) => &rest[open + 2 + close + 2..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
     out
 }
 

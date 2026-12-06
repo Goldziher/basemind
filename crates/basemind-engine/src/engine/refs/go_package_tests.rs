@@ -13,6 +13,7 @@ use crate::path::RelPath;
 
 struct Fixture {
     dir: tempfile::TempDir,
+    store: Store,
     cache: MapCache,
 }
 
@@ -41,13 +42,15 @@ impl Fixture {
         )
         .expect("scan");
         let cache = MapCache::build(&store, 0);
-        Self { dir, cache }
+        Self { dir, store, cache }
     }
 
-    /// Grade the call at the first occurrence of `snippet` in `path` of `definition`'s page.
+    /// Grade the call at `snippet` in `path` of `definition`'s page, at the callee field the Go
+    /// query records (the offset production passes).
     fn grade(&self, definition: &str, path: &str, snippet: &str, callee: &str) -> Resolution {
         let bytes = std::fs::read(self.dir.path().join(path)).expect("read use file");
-        let start = memchr::memmem::find(&bytes, snippet.as_bytes()).expect("the call") as u32;
+        let at = memchr::memmem::find(&bytes, snippet.as_bytes()).expect("the call");
+        let start = at + snippet.rfind('.').map_or(0, |dot| dot + 1);
         let mut hits = [ReferenceHit {
             path: RelPath::from(path),
             line: 1,
@@ -59,11 +62,13 @@ impl Fixture {
             stale: false,
             ambiguous: false,
         }];
+        let index = crate::index::view::StandaloneView(self.store.index_db.clone().expect("fjall index"));
         let mut sources = UseSources::new(IndexedFiles::contained(self.dir.path()), &self.cache);
         grade_go_package_calls(
+            &index,
             &mut sources,
             &mut hits,
-            &[start],
+            &[u32::try_from(start).expect("offset")],
             &RelPath::from(definition),
             callee,
         );
@@ -82,6 +87,10 @@ fn packages() -> Vec<(&'static str, &'static str)> {
         ("use.go", "package main\n\nimport \"x/a\"\n\nfunc use() { a.New() }\n"),
         ("alias.go", "package main\n\nimport z \"x/a\"\n\nfunc alias() { z.New() }\n"),
         ("local.go", "package main\n\nfunc local() {\n\tb := Thing{}\n\tb.New()\n}\n"),
+        (
+            "shadow.go",
+            "package main\n\nimport \"x/b\"\n\ntype Builder struct{}\n\nfunc shadow(db *Builder) { db.New() }\n",
+        ),
         ("b/use.go", "package b\n\nimport \"x/b\"\n\nfunc use() { b.New() }\n"),
     ]
 }
@@ -108,6 +117,14 @@ fn a_matching_import_an_alias_and_the_own_package_stay_name_only() {
 fn a_local_variable_named_like_a_package_stays_name_only() {
     let fixture = Fixture::new(&packages());
     assert_eq!(fixture.grade(A, "local.go", "b.New", "New"), Resolution::NameOnly);
+}
+
+/// A parameter or local that shadows an import of the same name is still a variable: the file binds
+/// it, so the name coincidence is no proof of a package call.
+#[test]
+fn a_shadowing_local_stays_name_only_even_when_the_file_imports_that_name() {
+    let fixture = Fixture::new(&packages());
+    assert_eq!(fixture.grade(A, "shadow.go", "db.New", "New"), Resolution::NameOnly);
 }
 
 /// A plain call names no receiver, and a file at the repository root has no package directory to
@@ -139,5 +156,9 @@ fn import_specs_parse_in_every_spelling() {
             ("fmt".to_string(), "fmt".to_string()),
             ("z".to_string(), "x/a".to_string()),
         ]
+    );
+    assert_eq!(
+        super::parse_go_imports("import (\n\t/* a block comment */ `x/raw`\n)"),
+        [("raw".to_string(), "x/raw".to_string())]
     );
 }
