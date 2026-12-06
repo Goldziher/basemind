@@ -57,7 +57,7 @@ fn linked_worktrees_share_the_global_blob_cache() {
             "blobs are machine-global now → the standalone Store always flags shared (auto-GC off)"
         );
         assert_eq!(
-            canon(&store.blobs_dir()),
+            canon(store.blobs_dir()),
             canon(&global_blobs),
             "the store's blob dir is the machine-global store"
         );
@@ -101,7 +101,7 @@ fn linked_worktrees_share_the_global_blob_cache() {
     {
         let store2 = Store::open(&wt2, basemind::store::VIEW_WORKING).unwrap();
         assert_eq!(
-            canon(&store2.blobs_dir()),
+            canon(store2.blobs_dir()),
             canon(&global_blobs),
             "the linked worktree resolves to the same global blob store"
         );
