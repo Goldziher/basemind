@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `git log --query` and `--author` return the exact matches alone and fall back to typo-tolerant matches only when nothing matches exactly, and a term of digits (a pull request number, the number of a ticket key) is never approximated, so `--query 130103` no longer lists `130101` and `130133` (#778)
 - `git diff FILE --structural` text output lists the added and removed symbols by name and kind instead of one empty `@@ -0,0 +0,0 @@` hunk per symbol, and a pure-add or pure-delete hunk prints `+` / `-` markers on its lines (#780)
 
 ### Added

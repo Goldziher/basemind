@@ -27,8 +27,8 @@ const BOUND_FORMS: &str =
 
 /// The `search` operation: words in the commit message and/or the author, tolerant of typos, word
 /// parts and the start of the last word, optionally narrowed to a `path` and a time range. Exact
-/// matches come first, and the shas of the ones that matched only through a tolerance are listed in
-/// `fuzzy`. Uses the git-history index when it is fresh (it holds HEAD as a tip); otherwise
+/// matches are returned alone; only a query with no exact match falls back to the tolerant ones,
+/// whose shas are listed in `fuzzy`. Numbers are never approximated. Uses the git-history index when it is fresh (it holds HEAD as a tip); otherwise
 /// degrades to a bounded live walk over the recent window that matches the words as typed, flagged
 /// `truncated` with reason `unindexed_scan` (author + summary only, no body). Pagination and the
 /// HEAD-scoped cursor mirror `recent`.
