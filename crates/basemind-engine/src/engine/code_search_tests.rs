@@ -617,3 +617,31 @@ fn the_graph_signal_lifts_a_called_definition_and_reaches_the_debug_contribution
     assert!(lifted[0].signals.is_some_and(|signals| signals.in_degree > 0.0));
     assert_eq!(lifted[1].signals.map(|signals| signals.in_degree), Some(0.0));
 }
+
+/// A blank query is the caller's to fix on every lane: it must not read as "nothing
+/// matches", and the semantic lane must not be the only one to refuse it (through the
+/// embedding call) while hybrid and keyword answer with empty hits.
+#[test]
+fn code_search_rejects_blank_query() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("lib.rs"), BODY).unwrap();
+    let ws = read_only_workspace(scanned(root), root);
+
+    for query in ["", "   "] {
+        for lane in ["hybrid", "keyword", "semantic"] {
+            let params: crate::engine::types::search::CodeSearchParams =
+                serde_json::from_value(serde_json::json!({"query": query, "lane": lane})).expect("params");
+            let refused = ws
+                .code_search(params, &|| false)
+                .expect_err("a blank query is refused, not answered with no hits");
+            let EngineError::InvalidArgument(message) = refused else {
+                panic!("invalid_argument for query {query:?} on lane {lane}: {refused:?}");
+            };
+            assert_eq!(
+                message, "`code_search`: `query` is empty; pass what the code does.",
+                "query {query:?} on lane {lane}"
+            );
+        }
+    }
+}
