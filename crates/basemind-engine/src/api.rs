@@ -37,7 +37,7 @@ pub use crate::engine::tokens::{BytesPerFour, TokenEstimate};
 pub use crate::engine::workspace::{ConfigSource, OpenOptions, WorkspaceSpec};
 pub use crate::engine::{Engine, EngineBuilder, EngineError, Workspace, types};
 pub use crate::events::{DegradedFileReason, EngineEvent, EngineEvents, ScanPhaseState, clear_events, set_events};
-pub use crate::git::{BlameOpts, GitProvider, TreeEntry};
+pub use crate::git::{BlameOpts, TreeEntry};
 pub use crate::git_cache::GitCache;
 pub use crate::memory_probe::{MemoryProbe, SysresProbe};
 pub use crate::path::RelPath;
