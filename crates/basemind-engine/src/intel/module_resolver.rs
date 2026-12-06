@@ -1,6 +1,6 @@
 //! File-level module resolution for languages whose imports name modules rather than bindings:
-//! Rust (`mod`, `use`), Go (package import paths), Protocol Buffers (`import` paths) and Starlark
-//! (`load` labels).
+//! Rust (`mod`, `use`), Go (package import paths), Protocol Buffers (`import` paths), Starlark
+//! (`load` labels), Terraform, shell, Java (packages) and C# (namespaces).
 //!
 //! The binding stitch ([`crate::intel::xfile`]) joins an import to the export it binds and needs
 //! per-file import/export facts. These resolvers need neither: they read the importer's L1 outline
@@ -17,6 +17,8 @@
 //! - [`crate::intel::module_starlark`]: `load` labels to the `.bzl` file.
 //! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files.
 //! - [`crate::intel::module_shell`]: `source ./lib.sh` to the script.
+//! - [`crate::intel::module_java`]: `import` names, wildcards and the importer's package to `.java` files.
+//! - [`crate::intel::module_csharp`]: `using` names and the importer's namespaces to `.cs` files.
 
 use std::path::Path;
 
@@ -27,7 +29,9 @@ use crate::extract::FileMapL1;
 use crate::index::IndexDb;
 use crate::index::keys::EdgeKinds;
 use crate::intel::model::FileResolvedRefs;
+use crate::intel::module_csharp::CSharpNamespaces;
 use crate::intel::module_go::{GoModules, is_package_file};
+use crate::intel::module_java::JavaPackages;
 use crate::intel::module_proto::ProtoImports;
 use crate::intel::module_rust::RustModules;
 use crate::intel::module_shell::ShellSources;
@@ -112,6 +116,8 @@ pub enum ModuleResolver {
     Starlark(StarlarkLoads),
     Terraform(TerraformModules),
     Shell(ShellSources),
+    Java(JavaPackages),
+    CSharp(CSharpNamespaces),
 }
 
 impl ModuleResolver {
@@ -119,7 +125,7 @@ impl ModuleResolver {
     pub(crate) fn supports(language: &str) -> bool {
         matches!(
             language,
-            "rust" | "go" | "proto" | "starlark" | "hcl" | "terraform" | "bash"
+            "rust" | "go" | "proto" | "starlark" | "hcl" | "terraform" | "bash" | "java" | "csharp"
         )
     }
 
@@ -139,6 +145,8 @@ impl ModuleResolver {
             "starlark" => Some(Self::Starlark(StarlarkLoads)),
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
             "bash" => Some(Self::Shell(ShellSources)),
+            "java" => Some(Self::Java(JavaPackages::default())),
+            "csharp" => Some(Self::CSharp(CSharpNamespaces::default())),
             _ => None,
         }
     }
@@ -157,6 +165,8 @@ impl ModuleResolver {
             Self::Starlark(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Terraform(resolver) => resolver.resolve(probe, importer, &l1.imports),
             Self::Shell(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::Java(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::CSharp(resolver) => resolver.resolve(probe, importer, &l1.imports),
         }
     }
 }
@@ -421,7 +431,7 @@ mod tests {
 
     #[test]
     fn every_module_resolver_language_builds_a_resolver() {
-        for language in ["rust", "go", "proto", "starlark", "hcl", "terraform", "bash"] {
+        for language in ["rust", "go", "proto", "starlark", "hcl", "terraform", "bash", "java", "csharp"] {
             assert!(ModuleResolver::supports(language), "{language}");
             assert!(ModuleResolver::for_language(language).is_some(), "{language}");
         }

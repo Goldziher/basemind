@@ -14,9 +14,18 @@
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
+/// C# file-level module resolution (`using` namespaces and the importer's namespaces → `.cs` files).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_csharp;
+/// Directory listings, source reads and declaration scans shared by the Java and C# resolvers.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_decl;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_go;
+/// Java file-level module resolution (`import` names, wildcards and the importer's package → `.java` files).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_java;
 /// Protocol Buffers import resolution (`import "a/b.proto"` → the file under a source root).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_proto;
