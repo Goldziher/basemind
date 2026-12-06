@@ -8,7 +8,7 @@
 //! full and the commit-list budget; `fingerprint.rs` the symbol-body hashes symbol history compares;
 //! `hotspots.rs` the CLI-only `git hotspots` ranking; `cochange.rs` the CLI-only `git cochange`
 //! coupling; `symbol_diff.rs` the CLI-only `git symbol-diff` and `outline_at`; `search.rs` the
-//! tolerant commit search.
+//! tolerant commit search; `mailmap.rs` the author aliases `ownership` folds on request.
 
 mod by_path;
 mod churn;
@@ -19,6 +19,7 @@ mod fingerprint;
 mod hotspots;
 mod hotspots_symbol;
 mod log;
+mod mailmap;
 mod search;
 mod show;
 mod symbol_diff;

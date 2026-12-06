@@ -91,7 +91,7 @@ pub(crate) fn co_changed_with(ws: &Workspace, targets: &[RelPath]) -> Option<AHa
     let span = parse_since(SINCE_DEFAULT).ok()?;
     // Renames are not followed: the window is read for one answer, not to name each file by its
     // newest path, and a rename read per commit is the expensive half of a window.
-    let window = super::hotspots::indexed_window(ws, &head, end, span, true, false)?;
+    let window = super::hotspots::indexed_window(ws, &head, end, span, true, false, false)?;
     Some(shared_with(&window.commit_files, targets))
 }
 
