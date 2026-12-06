@@ -98,7 +98,7 @@ pub(crate) fn build_scanner_pool(
 /// `max_workers` caps how many of `pool`'s threads this call may spread across; `0` uses the
 /// whole pool. A non-zero value is the drive loop's actuating response to sustained memory pressure,
 /// and the embedding pass's match to the embed pool's width — see [`crate::scanner_drive`]. The
-/// rayon pool itself is process-global and fixed at first use; this narrows a single call, not it.
+/// rayon pool is the engine's own when it sets a width, else the process-global one fixed at first use; this narrows a single call, not it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_candidates(
     candidates: &[String],

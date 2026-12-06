@@ -136,7 +136,9 @@ impl EnginePools {
     /// The blocking-thread cap of a vector store this engine opens.
     #[cfg(feature = "intelligence")]
     pub(crate) fn store_blocking_threads(&self) -> usize {
+        // Zero would disable tokio's blocking pool, which a store's `spawn_blocking` then fails on.
         self.store_blocking_threads
+            .map(|threads| threads.max(1))
             .unwrap_or(crate::lance::runtime::STORE_BLOCKING_THREADS)
     }
 }

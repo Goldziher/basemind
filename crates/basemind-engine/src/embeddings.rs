@@ -303,7 +303,7 @@ impl SharedEmbedder {
             max_embed_duration_secs: Some(60),
             max_sequence_length: None,
         };
-        Ok(Self {
+        let embedder = Self {
             config,
             dim,
             model_name: preset.to_string(),
@@ -313,11 +313,16 @@ impl SharedEmbedder {
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
             pools: None,
+        };
+        // A load inside a scan or query runs on the engine in scope: its embedding width is the
+        // engine's. Outside one (a bare test, a probe) the process default applies.
+        Ok(match crate::engine::pools::current() {
+            Some(pools) => embedder.with_pools(pools),
+            None => embedder,
         })
     }
 
     /// Run this embedder's calls on `pools`' embedding pool instead of the process default.
-    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     #[must_use]
     pub(crate) fn with_pools(mut self, pools: std::sync::Arc<crate::engine::pools::EnginePools>) -> Self {
         self.pools = Some(pools);
