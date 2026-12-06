@@ -472,12 +472,20 @@ fn run() -> Result<()> {
 
     let no_color = cli.no_color;
     let start = match cli.root.clone() {
-        Some(p) => p.canonicalize().map_err(|error| {
-            basemind::cli::exit::CliExit::usage(format!("--root {}: no such directory ({error})", p.display()))
-        })?,
+        // Whether the path must exist is decided where it is consumed (`build_tools` for a query,
+        // `guard_workspace_root` for a scan), so commands that do not open a workspace still read a
+        // `--root` that names something they create (`init`) or diagnose (`doctor`).
+        Some(p) => p.canonicalize().unwrap_or(p),
         None => std::env::current_dir().context("read the current directory (pass --root to name the repository)")?,
     };
-    let root = basemind::config::discover_root_with_basemind(&start);
+    // Only widen a root that is a directory. A missing `--root` must reach the verdict as the path
+    // the caller named: widening it would let a typo under a `basemind.toml` ancestor resolve to
+    // that ancestor and query the wrong workspace instead of failing.
+    let root = if start.is_dir() {
+        basemind::config::discover_root_with_basemind(&start)
+    } else {
+        start.clone()
+    };
     if root != start {
         tracing::info!(
             resolved_root = %root.display(),
@@ -510,7 +518,17 @@ fn run() -> Result<()> {
     };
     let _command = basemind::otel::enter_command(matches.subcommand_name());
     let outcome: Result<()> = match cli.cmd {
-        Cmd::Init(args) => basemind::cli::init::run(&basemind::config::init_root(&start), &args),
+        Cmd::Init(args) => {
+            // `init` writes its scaffold into the directory it names; it never creates one. Refuse a
+            // missing path here so the caller reads why instead of a walk error naming a missing tree.
+            if !start.is_dir() {
+                return Err(basemind::cli::exit::CliExit::usage(format!(
+                    "--root {}: no such directory",
+                    start.display()
+                )));
+            }
+            basemind::cli::init::run(&basemind::config::init_root(&start), &args)
+        }
         Cmd::Scan(args) => {
             let scan_matches = matches.subcommand_matches("scan").unwrap_or(&matches);
             cmd_scan(
@@ -697,7 +715,7 @@ fn guard_workspace_root(root: &std::path::Path, cache_dir: Option<&std::path::Pa
         Some(dir) => config::root_guard::workspace_root_verdict_at(root, dir),
         None => config::root_guard::workspace_root_verdict(root),
     };
-    verdict.map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
+    verdict.map_err(|refusal| basemind::cli::exit::CliExit::usage(config::root_guard::refusal_message(root, refusal)))
 }
 
 /// Variant of [`load_or_default`] that also applies a CLI override layer through
