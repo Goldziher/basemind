@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `git::GitProvider` is no longer public. It had one implementation (`Repo`) and no consumer — the git operations, the history-index builder and `ChangeScope` call `Repo` directly — so a public extension point nothing exercised promised more than it delivered. It stays a crate-private seam for tests, and `BlameOpts`/`TreeEntry` remain public (#551)
+
 ### Added
 
 Embedding basemind as a library (`basemind-engine`):
