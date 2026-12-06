@@ -112,6 +112,48 @@ async fn rescan_is_refused_while_draining() {
     }
 }
 
+/// A malformed id on a forwarded rescan is refused as `invalid_identity` before any workspace is
+/// opened: the caller can correct it, and nothing names a directory. The id arrives off the wire
+/// (a CLI or a raw client), so this is the daemon's own validation, not the CLI's.
+#[tokio::test]
+async fn rescan_with_a_malformed_workspace_id_is_an_invalid_identity_error() {
+    crate::store::init_isolated_cache();
+    let (_d, broker) = temp_broker();
+    let tx = CancellationToken::new();
+    let mut session = Session::default();
+    let ws = tempfile::tempdir().expect("workspace");
+    git(ws.path(), &["init", "-q"]);
+
+    for (workspace_id, group_id) in [
+        (Some("Bad Id".to_string()), None),
+        (None, Some("../escape".to_string())),
+    ] {
+        let resp = broker
+            .handle(
+                CommsRequest::Rescan {
+                    root: ws.path().to_path_buf(),
+                    workspace_id,
+                    group_id,
+                    paths: None,
+                    full: false,
+                    embed: false,
+                    verify: false,
+                },
+                &mut session,
+                &tx,
+            )
+            .await;
+        match resp {
+            CommsResponse::Error { code, message } => {
+                assert_eq!(code, "invalid_identity", "{message}");
+                assert!(message.contains("id must be 1 to"), "{message}");
+            }
+            other => panic!("a malformed id must be refused, got {other:?}"),
+        }
+    }
+    assert_eq!(broker.workspaces.len(), 0, "no workspace is opened for a refused id");
+}
+
 #[tokio::test]
 async fn rescan_request_indexes_a_workspace_and_surfaces_it_as_accessed() {
     crate::store::init_isolated_cache();

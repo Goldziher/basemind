@@ -131,6 +131,53 @@ fn two_workspaces_report_disjoint_phase_streams() {
     assert_eq!(all, phase_events(&first).len() + phase_events(&second).len());
 }
 
+/// Two ids at one root are two workspaces to the event stream too: a scan opened under an id
+/// reports that id, and none of its events are attributed to the root-derived workspace. Before the
+/// store identity reached `report_chunk`/`PhaseSpan`, both scans reported `workspace_key(root)` and
+/// a host's per-id progress view merged them.
+#[test]
+fn a_scan_under_a_supplied_id_reports_its_events_by_that_id() {
+    install_recorder();
+    init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.rs"), b"fn main() {}\n").expect("write");
+    let named = WorkspaceId::new("host-ws").expect("workspace id");
+    let identity = crate::workspace_id::StoreIdentity::resolve(dir.path(), Some(named.clone()), None);
+    let mut store = Store::open_with_identity(dir.path(), VIEW_WORKING, crate::store::LockHolder::Serve, identity)
+        .expect("open under the id");
+    scan(
+        dir.path(),
+        &mut store,
+        &config(dir.path()),
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan");
+
+    let phases = phase_events(&named);
+    assert!(!phases.is_empty(), "the phases are reported under the supplied id");
+    let progress: Vec<(usize, usize)> = recorded()
+        .into_iter()
+        .filter_map(|event| match event {
+            EngineEvent::ScanProgress {
+                workspace: key,
+                scanned,
+                total,
+            } if key == named => Some((scanned, total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress.last(), Some(&(1, 1)), "one file: {progress:?}");
+
+    let derived = WorkspaceId::from_root(dir.path());
+    assert_ne!(named, derived, "the fixture would be vacuous if the ids were equal");
+    assert!(
+        phase_events(&derived).is_empty(),
+        "none of the named workspace's events may be attributed to the root-derived one"
+    );
+}
+
 #[test]
 fn a_call_that_waits_for_admission_reports_how_long() {
     install_recorder();

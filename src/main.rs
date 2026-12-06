@@ -653,7 +653,9 @@ fn cmd_embed_worker(
     group_id: Option<&str>,
     verbosity: Verbosity,
 ) -> Result<()> {
-    let root = &guard_workspace_root(root)?;
+    let identity = resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     bootstrap_grammars(&mut std::io::sink(), verbosity)?;
     let config = load_or_default(root)?;
     let Some(report) = basemind::cli::embed_worker::run_with_ids(root, workspace_id, group_id, &config)? else {
@@ -684,9 +686,16 @@ fn load_or_default(root: &std::path::Path) -> Result<Config> {
 /// Rebinding `root` to the returned path is load-bearing, not cosmetic: it is what guarantees the
 /// path that was checked is the path that gets opened, closing the check-one-path-open-another gap
 /// that let `/..` past a purely syntactic filesystem-root test.
-fn guard_workspace_root(root: &std::path::Path) -> Result<PathBuf> {
-    config::root_guard::workspace_root_verdict(root)
-        .map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
+///
+/// `cache_dir` is the workspace's cache directory when the caller named one through its identity:
+/// the grandfather record and the env hatch's admission live there, not in the root-derived
+/// directory of a different workspace.
+fn guard_workspace_root(root: &std::path::Path, cache_dir: Option<&std::path::Path>) -> Result<PathBuf> {
+    let verdict = match cache_dir {
+        Some(dir) => config::root_guard::workspace_root_verdict_at(root, dir),
+        None => config::root_guard::workspace_root_verdict(root),
+    };
+    verdict.map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
 }
 
 /// Variant of [`load_or_default`] that also applies a CLI override layer through
@@ -771,7 +780,7 @@ fn resolve_identity(
 }
 
 fn cmd_watch(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Result<()> {
-    let root = &guard_workspace_root(root)?;
+    let root = &guard_workspace_root(root, None)?;
     bootstrap_grammars(&mut render::stdout(no_color), verbosity)?;
     let config = Arc::new(load_or_default(root)?);
     let store = Arc::new(Mutex::new(
@@ -874,7 +883,10 @@ fn cmd_serve(
     // full guidance on the client's own stderr AND protects a new client talking to an older daemon.
     // The relay carries the RESOLVED root, so the daemon opens the directory this check approved
     // rather than re-deriving one from a spelling the client chose.
-    let root = &guard_workspace_root(root)?;
+    let root = &guard_workspace_root(
+        root,
+        Some(&basemind::store::workspace_cache_dir_of(&identity.workspace)),
+    )?;
 
     #[cfg(all(feature = "comms", any(unix, windows)))]
     {

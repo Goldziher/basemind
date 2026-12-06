@@ -44,17 +44,18 @@ impl Broker {
         HttpActivityGuard { broker: self.clone() }
     }
 
-    /// Resolve a repo `root` to its daemon-hosted [`Workspace`](crate::mcp::Workspace),
+    /// Resolve a request's `target` to its daemon-hosted [`Workspace`](crate::mcp::Workspace),
     /// building it on first touch. This is the HTTP front-end's per-request seam: it mirrors exactly
     /// what [`serve_relay_connection`](Broker::serve_relay_connection) does for a UDS relay client —
     /// same workspace pool and git-history index (this broker's) — so an HTTP request
-    /// and a relay connection to the same workspace share one resident read stack. The returned
-    /// guard registers the request against the workspace, so the eviction sweep keeps the stack
-    /// while the request runs; it is taken before the stack is handed out.
+    /// and a relay connection to the same workspace share one resident read stack. The target
+    /// carries the caller's ids, so a request naming them reaches the workspace they name. The
+    /// returned guard registers the request against the workspace, so the eviction sweep keeps the
+    /// stack while the request runs; it is taken before the stack is handed out.
     pub(crate) async fn host_read_stack(
         self: &Arc<Self>,
-        root: &std::path::Path,
+        target: crate::workspace_target::WorkspaceTarget,
     ) -> anyhow::Result<(crate::mcp::ServedWorkspace, super::workspace_pool::ServeConnGuard)> {
-        self.workspaces.serve_conn(root, self.hosted_history()).await
+        self.workspaces.serve_conn(target, self.hosted_history()).await
     }
 }

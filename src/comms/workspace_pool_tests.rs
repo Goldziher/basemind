@@ -975,3 +975,6 @@ mod outline_tests;
 
 #[path = "workspace_pool_events_tests.rs"]
 mod events_tests;
+
+#[path = "workspace_pool_identity_tests.rs"]
+mod identity_tests;

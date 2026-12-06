@@ -65,6 +65,18 @@ pub(crate) enum WorkspacePoolError {
     /// `root` stays a structured field so a caller can key on the path without parsing the prose.
     #[error("{message}")]
     RootRefused { root: PathBuf, message: String },
+    /// The request named a workspace id already hot under a different identity: the entry is keyed
+    /// by the workspace id, so serving it would answer from another group's index and memory
+    /// (or from the root-derived group where the caller named its own). Refused, not reused.
+    #[error(
+        "workspace id `{workspace}` is already open with group id `{open_group}`, so the request's group id \
+         `{requested_group}` cannot share it; restart the daemon or name a different workspace id"
+    )]
+    IdentityConflict {
+        workspace: String,
+        open_group: String,
+        requested_group: String,
+    },
 }
 
 /// One hot workspace: an open read-write store plus the resolved config and LRU bookkeeping.
@@ -367,7 +379,8 @@ impl WorkspacePool {
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let target = target.into();
-        let _span = crate::spans::op_in_view("rescan", &target.root, crate::store::VIEW_WORKING).entered();
+        let _span =
+            crate::spans::op_in_view_of("rescan", &target.identity.workspace, crate::store::VIEW_WORKING).entered();
         let outcome = self.scan_workspace(&target, paths, full, embed, verify, cancel);
         // The scan stopped itself at the footprint hard ceiling: shed every hosted read stack with
         // no live connection too, then hand the pages back below. A rebuild reads the same blobs.
@@ -576,6 +589,20 @@ impl WorkspacePool {
         }
     }
 
+    /// Refuse a hot entry opened under another identity than `target`'s: the workspace id names the
+    /// cache directory and lock, so a second group id cannot be opened beside it, and serving this
+    /// entry would answer from another group's index and memory.
+    fn check_identity(entry: &WorkspaceEntry, target: &WorkspaceTarget) -> Result<(), WorkspacePoolError> {
+        if entry.identity == target.identity {
+            return Ok(());
+        }
+        Err(WorkspacePoolError::IdentityConflict {
+            workspace: target.identity.workspace.to_string(),
+            open_group: entry.identity.group.to_string(),
+            requested_group: target.identity.group.to_string(),
+        })
+    }
+
     /// Fetch the entry for `target`, opening it read-write and inserting it (evicting LRU past the
     /// cap) if cold. The returned `Arc` lets the caller run the scan after the map lock is dropped.
     ///
@@ -583,8 +610,11 @@ impl WorkspacePool {
     /// caller supplied none, which canonicalizes internally, so two spellings of one repo
     /// (`/tmp/x` and `/private/tmp/x`, `/repo` and `/repo/..//repo`) collapse to one entry. Two
     /// caller-supplied ids at one root are two entries, each with its own cache directory and lock.
-    /// An id names one workspace, so a request naming an id already hot for another root is served
-    /// that workspace's store — the same reuse an engine makes when one id opens at a second path.
+    /// An id names one workspace, so a request naming an id already hot with the SAME identity is
+    /// served that entry. A request naming it with a DIFFERENT group id is refused
+    /// ([`WorkspacePoolError::IdentityConflict`]) — one workspace id names one cache directory and
+    /// lock, so a second group's entry could not be opened beside it, and serving the hot one would
+    /// answer from the wrong group index.
     /// The entry's `root`, however, is the resolved path, because that is what gets opened and
     /// reported.
     fn get_or_open(
@@ -596,6 +626,7 @@ impl WorkspacePool {
         {
             let hit = self.lock_map().get(&key).cloned();
             if let Some(entry) = hit {
+                Self::check_identity(&entry, &target)?;
                 self.refresh_config(&entry);
                 return Ok(entry);
             }
@@ -604,6 +635,7 @@ impl WorkspacePool {
         {
             let map = self.lock_map();
             if let Some(entry) = map.get(&key) {
+                Self::check_identity(entry, &target)?;
                 return Ok(entry.clone());
             }
         }
@@ -614,7 +646,7 @@ impl WorkspacePool {
         // `root` arrives straight off the wire (`hello.root`), so everything below uses the
         // RESOLVED path the guard returns — never the raw one. Opening the raw path is how a client
         // sending `/..` got `/` opened read-write past a guard that had approved something else.
-        let resolved = match config::root_guard::workspace_root_verdict(&target.root) {
+        let resolved = match config::root_guard::workspace_root_verdict_at(&target.root, &target.cache_dir()) {
             Ok(resolved) => resolved,
             Err(refusal) => {
                 return Err(WorkspacePoolError::RootRefused {

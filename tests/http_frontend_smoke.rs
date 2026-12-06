@@ -538,3 +538,124 @@ async fn a_refusal_is_delivered_while_the_request_body_is_still_arriving() {
 
     served.stop().await;
 }
+
+/// The query can carry the workspace ids a CLI names. The request must reach the workspace they
+/// name — its own cache directory — and must not touch the root-derived one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_naming_ids_is_served_from_the_workspace_they_name() {
+    basemind::store::init_isolated_cache();
+
+    let repo = tempfile::tempdir().expect("repo tempdir");
+    git_init(repo.path());
+    std::fs::write(repo.path().join("a.rs"), b"pub fn alpha() {}\n").expect("write source");
+    let root = std::fs::canonicalize(repo.path()).expect("canonicalize repo root");
+
+    let served = serve().await;
+    let bearer = format!("Bearer {}", served.token);
+    let named = basemind::workspace_id::WorkspaceId::new("id-http").expect("workspace id");
+    let named_dir = basemind::store::workspace_cache_dir_of(&named);
+    let default_dir = basemind::store::workspace_cache_dir(&root);
+    assert!(
+        !named_dir.exists() && !default_dir.exists(),
+        "neither workspace exists yet"
+    );
+
+    let target = format!(
+        "/mcp?root={}&workspace_id=id-http&group_id=group-http&agent=smoke",
+        encode_root(&root)
+    );
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2026-07-28",
+            "capabilities": {},
+            "clientInfo": {"name": "http-ids", "version": "0"}
+        }
+    });
+    let (status, body) = http_post(
+        &served.addr,
+        &target,
+        init.to_string().as_bytes(),
+        &json_headers(&bearer),
+    )
+    .await;
+    assert_eq!(status, 200, "initialize with ids: {body}");
+
+    assert!(
+        named_dir.join(basemind::store::LOCK_FILE).is_file(),
+        "the request opened the workspace id-http names, at {}",
+        named_dir.display()
+    );
+    assert!(
+        !default_dir.join(basemind::store::LOCK_FILE).exists(),
+        "the root-derived workspace's store must not be opened: {}",
+        default_dir.display()
+    );
+    assert!(
+        !default_dir
+            .join(basemind::store::VIEWS_DIR)
+            .join(basemind::store::VIEW_WORKING)
+            .join(basemind::store::INDEX_FILE)
+            .exists(),
+        "nothing was indexed into the root-derived workspace: {}",
+        default_dir.display()
+    );
+
+    // A malformed id is a 400 the caller can correct, and opens nothing.
+    let bad = format!("/mcp?root={}&workspace_id=Bad%20Id", encode_root(&root));
+    let (status, body) = http_post(&served.addr, &bad, init.to_string().as_bytes(), &json_headers(&bearer)).await;
+    assert_eq!(status, 400, "a malformed id is refused: {body}");
+    assert!(body.contains("workspace id"), "{body}");
+
+    served.stop().await;
+}
+
+/// A `?root=` naming a subdirectory is discovered up to the repository workdir, and the identity
+/// follows that resolved root: the request must open the workdir's workspace, not one keyed by the
+/// subdirectory. (Deriving the identity from the raw path instead would mint a second workspace.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_subdirectory_root_serves_the_workdirs_workspace() {
+    basemind::store::init_isolated_cache();
+
+    let repo = tempfile::tempdir().expect("repo tempdir");
+    git_init(repo.path());
+    let root = std::fs::canonicalize(repo.path()).expect("canonicalize repo root");
+    let sub = root.join("sub");
+    std::fs::create_dir_all(&sub).expect("mkdir subdir");
+    std::fs::write(sub.join("a.rs"), b"pub fn alpha() {}\n").expect("write source");
+
+    let served = serve().await;
+    let bearer = format!("Bearer {}", served.token);
+    let sub_dir = basemind::store::workspace_cache_dir(&sub);
+    let workdir_dir = basemind::store::workspace_cache_dir(&root);
+    assert_ne!(
+        sub_dir, workdir_dir,
+        "the fixture would be vacuous if the keys were one"
+    );
+
+    let target = format!("/mcp?root={}&agent=smoke", encode_root(&sub));
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+    let (status, body) = http_post(
+        &served.addr,
+        &target,
+        list.to_string().as_bytes(),
+        &json_headers(&bearer),
+    )
+    .await;
+    assert_eq!(status, 200, "tools/list from a subdirectory: {body}");
+
+    assert!(
+        workdir_dir.join(basemind::store::LOCK_FILE).is_file(),
+        "the workdir's workspace is the one opened: {}",
+        workdir_dir.display()
+    );
+    assert!(
+        !sub_dir.exists(),
+        "no workspace is keyed by the subdirectory: {}",
+        sub_dir.display()
+    );
+
+    served.stop().await;
+}

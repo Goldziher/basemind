@@ -70,6 +70,7 @@ pub(super) fn pool_error(context: &str, error: WorkspacePoolError) -> EngineErro
     let wrapped = match error {
         WorkspacePoolError::Store(error) => EngineError::Store(error),
         WorkspacePoolError::Scan(error) => EngineError::Scan(error),
+        conflict @ WorkspacePoolError::IdentityConflict { .. } => EngineError::invalid_argument(conflict.to_string()),
         other => EngineError::internal(other.to_string()),
     };
     wrapped.settled().in_context(context)

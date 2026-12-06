@@ -198,7 +198,7 @@ pub(super) fn forward_scan(
         .enable_all()
         .build()
         .context("build tokio runtime")?;
-    let span = basemind::spans::op_in_view("scan_forward", root, basemind::store::VIEW_WORKING);
+    let span = basemind::spans::op_in_view_of("scan_forward", &identity.workspace, basemind::store::VIEW_WORKING);
     let forwarded = async {
         let Route::Daemon { mut client, pid, .. } = route(identity).await else {
             return Ok(false);

@@ -9,8 +9,9 @@ pub(super) fn cmd_rescan(
     output: ScanOutput,
 ) -> Result<()> {
     let started = std::time::Instant::now();
-    let root = &guard_workspace_root(root)?;
     let identity = super::resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     let full = args.paths.is_empty();
     // ~keep Validate before touching any lock or daemon, so a bad path is a clean exit 2.
     let abs = if full {

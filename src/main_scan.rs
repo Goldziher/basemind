@@ -332,8 +332,9 @@ pub(super) fn cmd_scan(
     // ~keep Installed first: from here on Ctrl-C asks the scan to stop cleanly instead of killing the process.
     let cancel = basemind::cli::interrupt::install();
     let started = std::time::Instant::now();
-    let root = &guard_workspace_root(root)?;
     let identity = super::resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     let verbosity = output.verbosity;
     let mut out = output.human();
     #[cfg(all(feature = "comms", any(unix, windows)))]

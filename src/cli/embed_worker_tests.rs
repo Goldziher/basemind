@@ -163,3 +163,57 @@ fn the_worker_command_keeps_the_inherited_trace_context() {
         "the trace context is neither set nor removed, so it is inherited"
     );
 }
+
+/// The spawned worker must pay the workspace the scan named: its argv carries the ids, so the
+/// process it becomes opens that workspace's store and cache directory, not the root-derived one.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+#[test]
+fn the_spawned_worker_argv_carries_the_workspace_and_group_ids() {
+    let cache_dir = Path::new("/data/cache/workspaces/named-ws");
+    let command = worker_command(
+        Path::new("/usr/local/bin/basemind"),
+        Path::new("/repo"),
+        Some("named-ws"),
+        Some("named-group"),
+        cache_dir,
+    );
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "--root",
+            "/repo",
+            "--workspace-id",
+            "named-ws",
+            "--group-id",
+            "named-group",
+            "embed-worker"
+        ]
+    );
+    assert_eq!(
+        command.get_current_dir(),
+        Some(cache_dir),
+        "run from the workspace's cache dir"
+    );
+}
+
+/// With no id the argv keeps the shape it always had: no id flags at all.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+#[test]
+fn the_spawned_worker_without_ids_carries_no_id_flags() {
+    let command = worker_command(
+        Path::new("/usr/local/bin/basemind"),
+        Path::new("/repo"),
+        None,
+        None,
+        Path::new("/cache"),
+    );
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(args, ["--root", "/repo", "embed-worker"]);
+}

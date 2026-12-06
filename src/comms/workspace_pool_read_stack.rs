@@ -304,6 +304,7 @@ impl WorkspacePool {
         let key = target.key().to_owned();
         let hit = self.lock_map().get(&key).cloned();
         if let Some(entry) = hit {
+            Self::check_identity(&entry, &target)?;
             self.refresh_config(&entry);
             return Ok(entry);
         }
@@ -331,7 +332,7 @@ impl WorkspacePool {
         }
         let pool = std::sync::Arc::clone(self);
         let entry = std::sync::Arc::clone(entry);
-        let span = crate::spans::op_in_view("rebuild", &entry.root, crate::store::VIEW_WORKING);
+        let span = crate::spans::op_in_view_of("rebuild", &entry.identity.workspace, crate::store::VIEW_WORKING);
         let rebuild = move || {
             if !entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire) {
                 return;

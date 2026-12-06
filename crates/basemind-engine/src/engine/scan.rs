@@ -76,7 +76,8 @@ impl Workspace {
         embed: EmbedMode,
         named: bool,
     ) -> Result<ScanReport, EngineError> {
-        let _span = crate::spans::op_in_view("rescan", &self.root, crate::store::VIEW_WORKING).entered();
+        let _span =
+            crate::spans::op_in_view_of("rescan", &self.identity.workspace, crate::store::VIEW_WORKING).entered();
         if self.read_only {
             return Err(EngineError::unavailable(
                 "this basemind serve is read-only: another serve process holds the write lock for \
@@ -95,7 +96,7 @@ impl Workspace {
         // resolved path. This workspace's store, `MapCache` and any scoped paths were all built from
         // that exact spelling, so swapping in a differently-spelled-but-equal root here would make
         // `strip_prefix` miss every scoped path. Resolution belongs where the root is first chosen.
-        crate::config::root_guard::workspace_root_verdict(&self.root).map_err(|refusal| {
+        crate::config::root_guard::workspace_root_verdict_at(&self.root, &self.cache_dir()).map_err(|refusal| {
             EngineError::unavailable(crate::config::root_guard::refusal_message(&self.root, refusal))
         })?;
 
@@ -134,7 +135,8 @@ impl Workspace {
     /// then pays whatever the batches could not reach (a dependency's documentation, an extra root,
     /// a document added since) and settles the progress record.
     pub fn resume_embedding(&self) -> Result<ScanReport, EngineError> {
-        let _op = crate::spans::op_in_view("resume_embedding", &self.root, crate::store::VIEW_WORKING).entered();
+        let _op = crate::spans::op_in_view_of("resume_embedding", &self.identity.workspace, crate::store::VIEW_WORKING)
+            .entered();
         let _span = crate::spans::embed_pass().entered();
         #[cfg(feature = "documents")]
         self.embed_owed_documents(RESUME_BATCH_DOCUMENTS, &mut |_| {})?;
