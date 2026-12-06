@@ -181,10 +181,10 @@ impl WorkspaceEntry {
 
     /// [`revoke_index`](Self::revoke_index) for an entry the pool dropped from RAM, which the
     /// [`events`](crate::events) sink hears of as [`Evicted`](crate::events::EngineEvent::Evicted).
-    fn revoke_evicted(&self) {
+    fn revoke_evicted(&self, events: &crate::events::Sink) {
         self.revoke_index();
         let workspace = self.identity.workspace.clone();
-        crate::events::emit(|| crate::events::EngineEvent::Evicted { workspace });
+        events.emit(|| crate::events::EngineEvent::Evicted { workspace });
     }
 
     /// Snapshot of the current config.
@@ -257,6 +257,10 @@ pub(crate) struct WorkspacePool {
     /// than holding a separate one, so `begin_drain` trips a single flag that every scan path — socket
     /// or hosted — observes at per-file granularity.
     scan_cancel: ScanCancel,
+    /// Where this pool's scans and evictions report: the engine's sink when the host installs one,
+    /// else the process default. Until #559 wires an engine sink into the pool this is read per emit,
+    /// so a process default installed later still reaches it.
+    events: crate::events::Sink,
     /// Raised whenever a completed pass displaced artifacts (tier migration or epoch re-extraction),
     /// so the daemon reclaims the orphaned blobs promptly instead of waiting out the maintenance
     /// interval. A stored permit coalesces any number of passes into one wake-up.
@@ -300,12 +304,25 @@ impl WorkspacePool {
             open_lock: Mutex::new(()),
             config,
             scan_cancel: ScanCancel::new(),
+            events: crate::events::Sink::process_default(),
             cleanup_signal: std::sync::Arc::new(tokio::sync::Notify::new()),
             _gate_host: blob_gc.register_host(),
             blob_gc,
             #[cfg(all(feature = "comms", any(unix, windows)))]
             outlines: std::sync::Arc::default(),
         }
+    }
+
+    /// Send this pool's scan and eviction events to `sink` in place of the process default. The
+    /// host calls it once, before the pool serves work.
+    // A daemon host does not build an engine yet, so nothing in this crate calls it until the pool
+    // moves into the engine (#559); the tests and that host seam use it today.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "the daemon installs no engine sink until #559")
+    )]
+    pub(crate) fn set_events(&mut self, sink: crate::events::Sink) {
+        self.events = sink;
     }
 
     /// The outline cache the pool's hosted read stacks share.
@@ -436,7 +453,8 @@ impl WorkspacePool {
             let paths = paths.as_deref().unwrap_or_default();
             let (root, observer) = (&entry.root, &mut scanner::NullObserver);
             if verify {
-                scanner::scan_named_paths_with_observer(
+                scanner::scan_named_paths_with_observer_with_sink(
+                    &self.events,
                     root,
                     &mut store,
                     &config,
@@ -447,7 +465,8 @@ impl WorkspacePool {
                     crate::retrieval_wiring::backend(),
                 )
             } else {
-                scanner::scan_paths_with_observer(
+                scanner::scan_paths_with_observer_with_sink(
+                    &self.events,
                     root,
                     &mut store,
                     &config,
@@ -459,13 +478,15 @@ impl WorkspacePool {
                 )
             }
         } else {
-            scanner::scan_with_cancel(
+            scanner::scan_with_observer_with_sink(
+                &self.events,
                 &entry.root,
                 &mut store,
                 &config,
                 ScanSource::WorkingTree,
                 mode,
                 cancel,
+                &mut scanner::NullObserver,
                 crate::retrieval_wiring::backend(),
             )
         };
@@ -704,7 +725,7 @@ impl WorkspacePool {
         }
         map.insert(key, entry.clone());
         drop(map);
-        evicted.iter().for_each(|victim| victim.revoke_evicted());
+        evicted.iter().for_each(|victim| victim.revoke_evicted(&self.events));
         drop(evicted);
         Ok(entry)
     }
@@ -735,7 +756,7 @@ impl WorkspacePool {
             .collect();
         let removed: Vec<_> = stale.iter().filter_map(|key| map.remove(key)).collect();
         drop(map);
-        removed.iter().for_each(|entry| entry.revoke_evicted());
+        removed.iter().for_each(|entry| entry.revoke_evicted(&self.events));
         let count = removed.len();
         drop(removed);
         count

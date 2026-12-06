@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::scanner::{
     EmbedMode, FileResult, FileStatus, NullObserver, Retrieval, ScanCancel, ScanError, ScanObserver, ScanReport,
-    ScanSource, scan_with_observer,
+    ScanSource, scan_with_observer_with_sink,
 };
 use crate::scanner_drive::{DriveOutcome, ScanDrive, drive_scan};
 use crate::scanner_file::scan_pool;
@@ -68,7 +68,36 @@ pub fn scan_paths_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
-    scan_paths_inner(root, store, config, paths, embed, cancel, observer, false, retrieval)
+    scan_paths_with_observer_with_sink(
+        &crate::events::Sink::process_default(),
+        root,
+        store,
+        config,
+        paths,
+        embed,
+        cancel,
+        observer,
+        retrieval,
+    )
+}
+
+/// [`scan_paths_with_observer`] reporting to the engine's `events` sink instead of the process
+/// default.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_paths_with_observer_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    paths: &[PathBuf],
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+) -> Result<ScanReport, ScanError> {
+    scan_paths_inner(
+        root, store, config, paths, embed, cancel, observer, false, retrieval, events,
+    )
 }
 
 /// [`scan_paths_with_observer`] for paths a person or an agent named (`basemind rescan <paths>`,
@@ -87,7 +116,37 @@ pub fn scan_named_paths_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
-    scan_paths_inner(root, store, config, paths, embed, cancel, observer, true, retrieval)
+    scan_paths_inner(
+        root,
+        store,
+        config,
+        paths,
+        embed,
+        cancel,
+        observer,
+        true,
+        retrieval,
+        &crate::events::Sink::process_default(),
+    )
+}
+
+/// [`scan_named_paths_with_observer`] reporting to the engine's `events` sink instead of the
+/// process default.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_named_paths_with_observer_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    paths: &[PathBuf],
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+) -> Result<ScanReport, ScanError> {
+    scan_paths_inner(
+        root, store, config, paths, embed, cancel, observer, true, retrieval, events,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,6 +160,7 @@ fn scan_paths_inner(
     observer: &mut dyn ScanObserver,
     verify_named: bool,
     retrieval: Retrieval,
+    events: &crate::events::Sink,
 ) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
@@ -110,10 +170,11 @@ fn scan_paths_inner(
     crate::scanner_integrity::claim_writer(store)?;
     // A changed manifest or lockfile re-resolves the dependency documentation, which a full pass does.
     if crate::scanner_integrity::needs_full_rebuild(store)? || crate::deps_docs::manifest_touched(root, config, paths) {
-        return scan_with_observer(root, store, config, source, embed, cancel, observer, retrieval);
+        return scan_with_observer_with_sink(events, root, store, config, source, embed, cancel, observer, retrieval);
     }
     store.retry_vector_store();
     let mut filter = IndexFilter::new(root, config, retrieval)?;
+    filter.set_events(events.clone());
     if verify_named {
         filter.verify_blobs();
     }
@@ -327,6 +388,7 @@ fn scan_paths_inner(
                     },
                     precise,
                     config.resources.max_footprint_mb,
+                    events,
                 )
             })
         }));

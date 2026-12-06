@@ -495,8 +495,7 @@ pub(crate) fn drive_scan(
 ) -> Result<DriveOutcome, ScanError> {
     let pool = scan_pool(drive.config.resources.scan_threads)?;
     let pool_threads = pool.current_num_threads();
-    let gate = crate::memory_probe::scan_gate(drive.config.resources.max_footprint_mb)
-        .with_hard_percent(drive.config.resources.hard_footprint_percent);
+    let gate = drive.admit_gate();
     drive_scan_governed(
         drive,
         candidates,
@@ -606,7 +605,7 @@ where
                 )
             },
             |produced| {
-                crate::scanner_events::report_chunk(store, &produced, ctx.stats.scanned, candidates.len());
+                drive.report_chunk(store, &produced, ctx.stats.scanned, candidates.len());
                 apply_outcomes(&mut ctx, produced);
                 if ctx.queue_is_full(max_queued_op_bytes) {
                     Flow::Quiesce

@@ -217,7 +217,7 @@ fn process_doc(
     // frees nothing and admitting it anyway is how the ceiling stopped meaning anything (a 7 MB ~keep
     // docx measured 12 GB). Skip it with a logged reason; this is a verdict on the file, not a ~keep
     // retry, and costs one header read. ~keep
-    let gate = crate::memory_probe::scan_gate(config.resources.max_footprint_mb);
+    let gate = filters.admit_gate(config.resources.max_footprint_mb);
     let estimated = crate::extract::doc_cost::estimate_peak_bytes(&bytes, &mime_type);
     if gate.exceeds_budget(estimated) {
         tracing::warn!(

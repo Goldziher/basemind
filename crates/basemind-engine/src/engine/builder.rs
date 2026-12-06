@@ -55,6 +55,7 @@ impl fmt::Debug for EngineBuilder {
             .field("config", &self.config)
             .field("memory_probe", &self.memory_probe.is_some())
             .field("token_estimate", &self.seams.token_estimate.is_some())
+            .field("events", &self.seams.events.is_listening())
             .field("scan_threads", &self.scan_threads)
             .field("embed_threads", &self.embed_threads)
             .field("extract_threads", &self.extract_threads)
@@ -85,6 +86,15 @@ impl EngineBuilder {
     #[must_use]
     pub fn token_estimate(mut self, estimate: Arc<dyn TokenEstimate>) -> Self {
         self.seams.token_estimate = Some(estimate);
+        self
+    }
+
+    /// Report this engine's events to `sink`, in place of the process default
+    /// ([`crate::events::set_events`]). Every workspace, scan and admission gate opened under the
+    /// engine uses it, and it keeps reporting there however the process default changes afterwards.
+    #[must_use]
+    pub fn events(mut self, sink: Arc<dyn crate::events::EngineEvents>) -> Self {
+        self.seams.events = crate::events::Sink::fixed(sink);
         self
     }
 

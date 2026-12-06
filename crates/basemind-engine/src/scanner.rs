@@ -48,7 +48,8 @@ pub use crate::scanner_drive::{CollectObserver, NullObserver, ScanObserver};
 /// The incremental pass over given paths lives in its own module to keep this file under the module
 /// size cap; its entry points are re-exported so callers keep importing them from `crate::scanner`.
 pub use crate::scanner_incremental::{
-    scan_named_paths_with_observer, scan_paths, scan_paths_with_cancel, scan_paths_with_observer,
+    scan_named_paths_with_observer, scan_named_paths_with_observer_with_sink, scan_paths, scan_paths_with_cancel,
+    scan_paths_with_observer, scan_paths_with_observer_with_sink,
 };
 
 #[derive(Debug, Error)]
@@ -470,7 +471,8 @@ pub fn scan_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
-    scan_with_observer_capped(
+    scan_with_observer_with_sink(
+        &crate::events::Sink::process_default(),
         root,
         store,
         config,
@@ -479,14 +481,18 @@ pub fn scan_with_observer(
         cancel,
         observer,
         retrieval,
-        crate::store_gc_workspace_cap::WorkspaceCaps::current(),
     )
 }
 
+/// [`scan_with_observer`] reporting to the engine's `events` sink instead of the process default.
+pub use crate::scanner_sink::scan_with_observer_with_sink;
+
 /// [`scan_with_observer`] with the operator's byte caps named explicitly, so a test can hold a pass
-/// to a cap without touching the process-wide engine configuration.
+/// to a cap without touching the process-wide engine configuration, reporting to the engine's
+/// `events` sink.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn scan_with_observer_capped(
+pub(crate) fn scan_with_observer_capped_with_sink(
+    events: &crate::events::Sink,
     root: &Path,
     store: &mut Store,
     config: &Config,
@@ -500,7 +506,7 @@ pub(crate) fn scan_with_observer_capped(
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
     let _scan_span = crate::spans::scan(&store.identity.workspace, &store.view).entered();
-    let mut phase_span = crate::spans::PhaseSpan::for_workspace(&store.identity.workspace);
+    let mut phase_span = crate::spans::PhaseSpan::for_workspace(&store.identity.workspace, events.clone());
     // A source that reports no root (a bare commit, an in-memory tree) has no directory to describe:
     // no breadcrumb, no memory log, no dependency documentation, no status sidecar. ~keep
     let source_root = source.root(root);
@@ -522,6 +528,7 @@ pub(crate) fn scan_with_observer_capped(
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
+    filters.events = events.clone();
     filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_policy::detect(store, config))
@@ -570,6 +577,7 @@ pub(crate) fn scan_with_observer_capped(
             config.resources.max_footprint_mb,
             scan_workers,
             cancel,
+            events,
         )
     } else {
         None
@@ -812,6 +820,7 @@ pub(crate) fn scan_with_observer_capped(
                         &before,
                         named,
                         config.scan.incremental_resolve_max,
+                        events,
                     )
                 }));
                 resolved = complete;

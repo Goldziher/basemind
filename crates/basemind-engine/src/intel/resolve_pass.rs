@@ -128,7 +128,13 @@ struct FileSnapshot {
 /// Returns whether every index commit succeeded: only then may the caller record the pass as
 /// complete. A fatal commit failure (disk full, poisoned handle) also latches on `index_db`, which
 /// the scan polls to abort.
-pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint: MaxFootprint) -> bool {
+pub(crate) fn resolve_pass(
+    root: &Path,
+    store: &Store,
+    precise: bool,
+    footprint: MaxFootprint,
+    events: &crate::events::Sink,
+) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
         return true;
     };
@@ -153,7 +159,7 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
         }
         let mut cross_file: ahash::AHashMap<String, crate::intel::xfile::FileFacts> = ahash::AHashMap::new();
         let mut modules: Vec<String> = Vec::new();
-        let staged = resolve_in_chunks(root, store, index_db, &files, precise, footprint, |facts| {
+        let staged = resolve_in_chunks(root, store, index_db, &files, precise, footprint, events, |facts| {
             module_resolver::harvest_module_importers(&facts, &mut modules);
             harvest_cross_file_facts(facts, &mut cross_file);
         });
@@ -180,7 +186,7 @@ pub(crate) fn resolve_pass(root: &Path, store: &Store, precise: bool, footprint:
         staged && stitched
     };
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
-    let committed = resolve_in_chunks(root, store, index_db, &files, precise, footprint, drop);
+    let committed = resolve_in_chunks(root, store, index_db, &files, precise, footprint, events, drop);
     committed
 }
 
@@ -212,6 +218,7 @@ pub(crate) fn resolve_pass_incremental(
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
+    events: &crate::events::Sink,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
         return true;
@@ -219,11 +226,11 @@ pub(crate) fn resolve_pass_incremental(
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     if !index_db.view().import_probes_complete() {
         tracing::info!("resolve pass: import-probe index not built yet — running the wholesale pass once");
-        return resolve_pass(root, store, precise, footprint);
+        return resolve_pass(root, store, precise, footprint, events);
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    return resolve_with_probe_view(root, store, delta, precise, footprint, &index_db.view()).0;
+    return resolve_with_probe_view(root, store, delta, precise, footprint, events, &index_db.view()).0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -232,6 +239,7 @@ pub(crate) fn resolve_pass_incremental(
         &snapshot_of(store, delta.changed.iter()),
         precise,
         footprint,
+        events,
         drop,
     )
 }
@@ -243,6 +251,7 @@ pub(crate) fn resolve_with_probe_view(
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
+    events: &crate::events::Sink,
     probe_view: &dyn crate::index::view::IndexView,
 ) -> (bool, Vec<String>) {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -253,14 +262,23 @@ pub(crate) fn resolve_with_probe_view(
     let changed = snapshot_of(store, delta.changed.iter());
     let affected = xfile_incremental::affected_importers(probe_view, store, delta);
     let affected_snapshot = snapshot_of(store, affected.iter());
-    let changed_complete = resolve_in_chunks(root, store, index_db, &changed, precise, footprint, |facts| {
+    let changed_complete = resolve_in_chunks(root, store, index_db, &changed, precise, footprint, events, |facts| {
         module_resolver::harvest_module_importers(&facts, &mut modules);
         harvest_cross_file_facts(facts, &mut importers);
     });
-    let affected_complete = resolve_in_chunks(root, store, index_db, &affected_snapshot, precise, footprint, |facts| {
-        module_resolver::harvest_module_importers(&facts, &mut modules);
-        harvest_cross_file_facts(facts, &mut importers);
-    });
+    let affected_complete = resolve_in_chunks(
+        root,
+        store,
+        index_db,
+        &affected_snapshot,
+        precise,
+        footprint,
+        events,
+        |facts| {
+            module_resolver::harvest_module_importers(&facts, &mut modules);
+            harvest_cross_file_facts(facts, &mut importers);
+        },
+    );
     let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules);
     (complete, affected)
 }
@@ -314,6 +332,7 @@ fn snapshot_of<'a>(store: &Store, rels: impl Iterator<Item = &'a String>) -> Vec
 /// calling thread because it is not `Send`. `harvest` receives the results by value precisely so
 /// it cannot keep them — anything it wants to retain has to be copied into a structure of its own choosing, and
 /// the one caller that retains anything chooses a type with no `intra` field.
+#[allow(clippy::too_many_arguments)]
 fn resolve_in_chunks(
     root: &Path,
     store: &Store,
@@ -321,6 +340,7 @@ fn resolve_in_chunks(
     files: &[FileSnapshot],
     precise: bool,
     footprint: MaxFootprint,
+    events: &crate::events::Sink,
     harvest: impl FnMut(Vec<(String, FileResolvedRefs)>),
 ) -> bool {
     // The admission point the primary scan's drive loop has and this pass lacked: before each chunk
@@ -328,7 +348,7 @@ fn resolve_in_chunks(
     // chunk's arenas and the allocator's freed pages can settle. Advisory by design -- the gate
     // admits after its max wait to guarantee progress -- so the hard bound on one file's memory
     // remains the per-file budgets in `intel::stackgraph`.
-    let gate = crate::memory_probe::scan_gate(footprint);
+    let gate = crate::memory_probe::scan_gate(footprint).with_events(events.clone());
     let tally = Tally::default();
     let workers = rayon::current_num_threads();
     let all_committed = drive_chunks_staged(

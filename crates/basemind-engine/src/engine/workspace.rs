@@ -215,6 +215,7 @@ impl Workspace {
             lang_rules: std::sync::OnceLock::new(),
             config,
             pools: std::sync::OnceLock::new(),
+            events: std::sync::OnceLock::new(),
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
@@ -319,6 +320,19 @@ impl Workspace {
     /// The pools and memory probe this workspace runs under: its engine's, else the process default.
     pub(crate) fn pools(&self) -> Arc<crate::engine::pools::EnginePools> {
         self.pools.get().map_or_else(Arc::default, Arc::clone)
+    }
+
+    /// Take `sink` as this workspace's events sink, returning false when it already had one. The
+    /// engine calls this once at open; a later call changes nothing, so a process default installed
+    /// afterwards does not replace it.
+    pub(crate) fn set_events(&self, sink: crate::events::Sink) -> bool {
+        self.events.set(sink).is_ok()
+    }
+
+    /// The events sink this workspace's scans and gates report to: its engine's, else the process
+    /// default at emit time.
+    pub(crate) fn events(&self) -> crate::events::Sink {
+        self.events.get().cloned().unwrap_or_default()
     }
 
     /// What a `max_tokens` budget estimates a list item's cost by: the host's, or bytes / 4.

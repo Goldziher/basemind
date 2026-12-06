@@ -270,6 +270,9 @@ internal_module!(
 internal_module!(
     pub mod scanner_read;
 );
+internal_module!(
+    pub mod scanner_sink;
+);
 mod scanner_source;
 mod scanner_stamp;
 internal_module!(
