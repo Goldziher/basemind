@@ -132,6 +132,205 @@ impl StopPacing {
 }
 const REPLAY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_JSON_LINE_BYTES: usize = 8 * 1024 * 1024;
+/// Cap on a host line: the daemon's rmcp transport accepts lines up to 16 MiB
+/// (`DEFAULT_MAX_LINE_LENGTH`), so the relay accepts the same. The terminating newline counts.
+pub(crate) const MAX_CLIENT_LINE_BYTES: usize = 16 * 1024 * 1024;
+/// How much of an over-cap line is kept to read its JSON-RPC `id` from.
+const MALFORMED_PREFIX_BYTES: usize = 8 * 1024;
+
+/// One line from the host. A line the relay cannot forward is answered locally and the session
+/// continues: invalid UTF-8 or non-JSON is a JSON-RPC parse error, and a line past the relay's
+/// limit is an invalid request (with the `id` its prefix carries, when it can be read).
+#[derive(Debug)]
+pub(super) enum ClientLine {
+    /// Valid JSON, still to be forwarded.
+    Text(String),
+    /// Not UTF-8, or not JSON: `-32700`.
+    ParseError,
+    /// Past [`MAX_CLIENT_LINE_BYTES`]: `-32600`, with the id from the prefix or `null`.
+    InvalidRequest { id: Value },
+}
+
+/// Reads host lines by bytes rather than `lines()`, which turns one invalid byte into an I/O error
+/// that would end the session, and which buffers an over-cap line without bound.
+///
+/// The in-progress line lives on the struct, not in `next_line`'s locals, because every caller
+/// polls it inside `tokio::select!`: a branch that wins drops the future, and a line partly read
+/// into dropped locals would lose its bytes (and the request id in them). Resuming the same call
+/// continues the same line.
+pub(super) struct ClientLines<R> {
+    inner: BufReader<R>,
+    line: Vec<u8>,
+    prefix: Vec<u8>,
+    oversized: bool,
+}
+
+impl<R: AsyncRead + Unpin> ClientLines<R> {
+    pub(super) fn new(input: R) -> Self {
+        Self {
+            inner: BufReader::new(input),
+            line: Vec::new(),
+            prefix: Vec::new(),
+            oversized: false,
+        }
+    }
+
+    pub(super) async fn next_line(&mut self) -> io::Result<Option<ClientLine>> {
+        loop {
+            let available = self.inner.fill_buf().await?;
+            if available.is_empty() {
+                if self.line.is_empty() && self.prefix.is_empty() && !self.oversized {
+                    return Ok(None);
+                }
+                return Ok(Some(self.take_line()));
+            }
+            let newline = available.iter().position(|byte| *byte == b'\n');
+            let take = newline.map_or(available.len(), |at| at + 1);
+            if self.oversized {
+                let room = MALFORMED_PREFIX_BYTES.saturating_sub(self.prefix.len());
+                self.prefix.extend_from_slice(&available[..take.min(room)]);
+            } else {
+                let room = MAX_CLIENT_LINE_BYTES + 1 - self.line.len();
+                self.line.extend_from_slice(&available[..take.min(room)]);
+                if self.line.len() > MAX_CLIENT_LINE_BYTES {
+                    self.oversized = true;
+                    self.prefix = self.line[..self.line.len().min(MALFORMED_PREFIX_BYTES)].to_vec();
+                    self.line.clear();
+                }
+            }
+            self.inner.consume(take);
+            if newline.is_some() {
+                return Ok(Some(self.take_line()));
+            }
+        }
+    }
+
+    fn take_line(&mut self) -> ClientLine {
+        let line = std::mem::take(&mut self.line);
+        let prefix = std::mem::take(&mut self.prefix);
+        let oversized = std::mem::replace(&mut self.oversized, false);
+        classify_client_line(line, prefix, oversized)
+    }
+}
+
+fn classify_client_line(mut line: Vec<u8>, prefix: Vec<u8>, oversized: bool) -> ClientLine {
+    if oversized {
+        return ClientLine::InvalidRequest {
+            id: id_from_prefix(&prefix),
+        };
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    match String::from_utf8(line) {
+        Ok(text) if serde_json::from_str::<Value>(&text).is_ok() => ClientLine::Text(text),
+        _ => ClientLine::ParseError,
+    }
+}
+
+/// The `id` of a request cut before its end, or `null`. The prefix is not valid JSON, so walk its
+/// top level: `"id"` nested inside `params`/`arguments` is not the request's id, and a line with no
+/// top-level `method` (a response the client sent) has no request to name.
+fn id_from_prefix(prefix: &[u8]) -> Value {
+    let (id, has_method) = top_level_id_and_method(prefix);
+    if has_method { id } else { Value::Null }
+}
+
+fn top_level_id_and_method(prefix: &[u8]) -> (Value, bool) {
+    let mut id = Value::Null;
+    let mut method = false;
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < prefix.len() {
+        match prefix[i] {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                i += 1;
+            }
+            b'"' => {
+                // A string is opaque at every depth: a `}` or `[` inside one must not move the
+                // depth, or the top-level `id` after it would be missed.
+                let Some(end) = string_end(prefix, i) else {
+                    break;
+                };
+                if depth == 1 {
+                    let key = &prefix[i + 1..end - 1];
+                    let mut at = end;
+                    while prefix.get(at).is_some_and(u8::is_ascii_whitespace) {
+                        at += 1;
+                    }
+                    if prefix.get(at) == Some(&b':') {
+                        at += 1;
+                        while prefix.get(at).is_some_and(u8::is_ascii_whitespace) {
+                            at += 1;
+                        }
+                        if key == b"method" {
+                            method = true;
+                        } else if key == b"id"
+                            && let Some((value, after)) = value_at(prefix, at)
+                        {
+                            id = value;
+                            i = after;
+                            continue;
+                        }
+                    }
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    (id, method)
+}
+
+/// The index just past the closing quote of the JSON string that starts at `start`.
+fn string_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'"' => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// A JSON value at `at`, and the index after it, from a prefix that may cut the value short.
+fn value_at(bytes: &[u8], at: usize) -> Option<(Value, usize)> {
+    if bytes.get(at) == Some(&b'"') {
+        let end = string_end(bytes, at)?;
+        let value = serde_json::from_slice::<Value>(&bytes[at..end]).ok()?;
+        return Some((value, end));
+    }
+    let end = bytes[at..]
+        .iter()
+        .position(|byte| matches!(byte, b',' | b'}' | b']') || byte.is_ascii_whitespace())?;
+    let value = serde_json::from_slice::<Value>(&bytes[at..at + end]).ok()?;
+    Some((value, at + end))
+}
+
+/// The JSON-RPC answer to a line the relay refuses to forward.
+pub(super) fn malformed_line_error(line: &ClientLine) -> String {
+    let (code, message, id) = match line {
+        ClientLine::Text(_) => return String::new(),
+        ClientLine::ParseError => (-32700, "Parse error", Value::Null),
+        ClientLine::InvalidRequest { id } => (-32600, "Invalid Request", id.clone()),
+    };
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    })
+    .to_string()
+}
 /// JSON-RPC code answering a request the backend never replied to within the relay deadline.
 const BACKEND_TIMEOUT_CODE: i64 = -32002;
 /// Env var overriding the per-request deadline, in seconds. `0` disables it.
@@ -488,7 +687,7 @@ where
     F: Future<Output = Result<S, E>>,
     E: ReconnectError,
 {
-    let mut input = BufReader::new(input).lines();
+    let mut input = ClientLines::new(input);
     let mut state = SessionState::default();
     let mut connected_before = false;
     loop {
@@ -540,9 +739,13 @@ where
         loop {
             tokio::select! {
                 read = input.next_line() => {
-                    let Some(mut client_line) = read? else {
+                    let Some(client_line) = read? else {
                         write_half.shutdown().await?;
                         return Ok(());
+                    };
+                    let ClientLine::Text(mut client_line) = client_line else {
+                        write_lines(&mut output, vec![malformed_line_error(&client_line)]).await?;
+                        continue;
                     };
                     client_line.push('\n');
                     let client_line = state.observe_client(&client_line);
