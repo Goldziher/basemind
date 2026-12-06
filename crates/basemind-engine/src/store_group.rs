@@ -191,9 +191,10 @@ pub enum ReadAccess {
 }
 
 /// The group database opened for a one-shot query: under the group lock, by an open that writes no
-/// row. A held lock is waited for up to [`QUERY_WAIT`], so concurrent one-shot queries queue instead
-/// of degrading. `None` when the lock is still held after the wait (serve from blobs), the database
-/// does not exist, or no writer has opened it yet.
+/// row. A lock held by another one-shot query is waited for up to [`QUERY_WAIT`], so concurrent
+/// queries queue instead of degrading. `None` when a long-lived writer holds the lock, the lock is
+/// still held after the wait (serve from blobs), the database does not exist, or no writer has
+/// opened it yet.
 fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> {
     let db_dir = group_db_dir_in(dir);
     if !db_dir.join(crate::index::INDEX_DIR).is_dir() {
@@ -214,13 +215,18 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
                 Err(error) => return Err(error),
             }
         }
-        // Another one-shot query, or a writer: a query waits its turn (it holds the lock for one
-        // command), and only a lock still held after the wait is served from blobs.
-        Err(StoreError::Locked { .. }) => match acquire_lock_waiting_as(dir, LockHolder::Query, QUERY_WAIT) {
-            Ok(lock) => lock,
-            Err(StoreError::Locked { .. }) => return Ok(None),
-            Err(error) => return Err(error),
-        },
+        // Another one-shot query: it holds the lock for one command, so this query waits its turn,
+        // and only a lock still held after the wait is served from blobs.
+        Err(StoreError::Locked { .. }) if crate::store_lock::held_by_query(dir) => {
+            match acquire_lock_waiting_as(dir, LockHolder::Query, QUERY_WAIT) {
+                Ok(lock) => lock,
+                Err(StoreError::Locked { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        // A long-lived writer (`serve`, `watch`, a scan) will not let go for this query: serve from
+        // blobs at once, so the caller can name the daemon that would answer.
+        Err(StoreError::Locked { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
     match GroupDb::open_shared_for_reading(&db_dir, Box::new(lock)) {

@@ -694,10 +694,10 @@ mod tests {
 
     use super::{
         ScanLineObserver, Verbosity, WarnTally, format_elapsed, phase_timings_line, render_resolution_degraded,
-        sanitize_path, updated_with_reused,
+        render_summary, sanitize_path, updated_with_reused,
     };
     use crate::scan_phase_peaks::PhasePeak;
-    use crate::scanner::{FileResult, FileStatus, ScanObserver};
+    use crate::scanner::{FileResult, FileStatus, ScanObserver, ScanStats};
 
     fn result(path: &str, status: FileStatus) -> FileResult {
         FileResult::bare(path.to_string(), status)

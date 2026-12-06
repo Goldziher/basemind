@@ -1,7 +1,7 @@
 //! Host-side framing: a bad line is answered, never fatal, and the lines after it still arrive.
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncWriteExt as _, BufReader};
 
 use super::*;
 
