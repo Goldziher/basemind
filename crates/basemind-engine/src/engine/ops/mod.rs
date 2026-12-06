@@ -71,7 +71,7 @@ mod docs_search;
 mod explain;
 pub mod find_files;
 mod graph_report;
-mod impact;
+pub(crate) mod impact;
 mod impact_calls;
 mod impact_order;
 pub mod index;

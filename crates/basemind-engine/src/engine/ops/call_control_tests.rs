@@ -27,6 +27,7 @@ fn refs(ws: &Workspace, control: &CallControl) -> Result<(), EngineError> {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };

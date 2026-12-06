@@ -24,7 +24,10 @@ repository.
 ## Contracts
 
 - `git_log` with no arguments is a recency window; `query` (commit message) and `author` (name and
-  email) find a commit arbitrarily far back and combine with each other. `symbol` needs `path`.
+  email) find a commit arbitrarily far back and combine with each other. `symbol` needs `path`, or a
+  `symbol_id` passed as `symbol` instead, which pins its file and line. A symbol history carries the
+  pinned definition's `symbol_id`, `qualified_name` and `span` (absent when the working tree
+  no longer defines it). `encoding` (`utf8` default, `utf16`) sets the unit of its span columns.
 - A symbol's history and a directory's history (a `path` ending in `/`) read one window of commits
   per page: an empty page with `truncated_reason: "span_limit"` and a `next_cursor` is not the end.
   Follow the cursor until it is absent. A directory page also reports `commits_reached`, how many

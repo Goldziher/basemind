@@ -76,6 +76,9 @@ macro_rules! operations {
         #[derive(Debug, Serialize)]
         #[serde(untagged)]
         #[non_exhaustive]
+        // A transient dispatch value: the largest answer is ~1 KiB, and boxing it would allocate
+        // on every tool call, which is the worse trade at that size.
+        #[allow(clippy::large_enum_variant)]
         pub enum Response {
             $($variant($response),)+
         }

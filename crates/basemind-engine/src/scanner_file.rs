@@ -108,17 +108,22 @@ pub(crate) fn run_candidates(
         0 => pool.current_num_threads(),
         n => n.min(pool.current_num_threads()),
     };
+    let cap = filters.cap.clone();
     pool.install(crate::spans::carry(|| {
         claim_each(
             candidates,
             workers,
-            || WorkerIndexBatch::new(store),
+            || WorkerIndexBatch::new(store, cap.clone()),
             |batch, rel| {
                 // Cooperative cancellation, per-file granularity: one relaxed load before each ~keep
                 // candidate. A skipped file emits no FileResult, so the caller can tell a ~keep
                 // partial pass apart from a complete one (and must skip its stale purge). ~keep
                 // A fatal index commit failure stops the walk the same way: see `scan_drive`. ~keep
-                if cancel.is_cancelled() || store.index_db.as_ref().is_some_and(IndexDb::has_fatal_fault) {
+                // A pass over its workspace byte cap stops here too (ADR-0061). ~keep
+                if cancel.is_cancelled()
+                    || store.index_db.as_ref().is_some_and(IndexDb::has_fatal_fault)
+                    || cap.as_ref().is_some_and(|cap| cap.is_hit())
+                {
                     return false;
                 }
                 crate::scanner_hold::hold_while_gated(cancel);
@@ -214,17 +219,9 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     {
         return;
     }
-    for suffix in crate::store_blob::REUSED_BLOB_SUFFIXES {
-        let touched = store.with_blob(hash_hex, suffix, |path| {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(SystemTime::now()))
-        });
-        if let Err(error) = touched
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::debug!(%error, hash = hash_hex, suffix, "could not refresh a reused blob's mtime");
+    for tier in crate::store_blob::REUSED_BLOB_TIERS {
+        if let Err(error) = store.touch_blob(hash_hex, *tier) {
+            tracing::debug!(%error, hash = hash_hex, tier = tier.suffix(), "could not refresh a reused blob's mtime");
         }
     }
 }

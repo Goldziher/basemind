@@ -140,8 +140,14 @@ pub fn engine_config_from(
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
     config.gc.superseded_hold = prune_hold_from(text(&lookup, PRUNE_AFTER_DAYS_ENV).as_deref());
-    config.gc.workspace_max_index_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref());
-    config.gc.workspace_max_vector_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref());
+    config.gc.workspace_max_index_bytes = workspace_cap_bytes(
+        text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref(),
+        settings.cache.workspace_max_index_mb,
+    );
+    config.gc.workspace_max_vector_bytes = workspace_cap_bytes(
+        text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref(),
+        settings.cache.workspace_max_vector_mb,
+    );
     config.min_free_bytes = headroom_bytes(text(&lookup, MIN_FREE_ENV).as_deref());
     config.max_live_daemons = max_live_daemons_from(text(&lookup, MAX_LIVE_DAEMONS_ENV).as_deref());
     git(&lookup, &mut config)?;
@@ -153,6 +159,17 @@ pub fn engine_config_from(
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
     check_runtime_flags(&lookup)?;
     Ok(config)
+}
+
+/// A workspace cap in bytes: the variable when it is set (blank or `0` meaning no cap), else the
+/// user settings' MiB value. A variable always wins, including when it says "no cap".
+fn workspace_cap_bytes(env: Option<&str>, settings_mb: Option<u64>) -> Option<u64> {
+    match env.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => cap_bytes_from(Some(raw)),
+        None => settings_mb
+            .filter(|mb| *mb > 0)
+            .map(|mb| mb.saturating_mul(1024 * 1024)),
+    }
 }
 
 /// The document-extraction isolation: the variable over the user settings over the default. A mode
@@ -950,3 +967,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "env_config_cap_tests.rs"]
+mod cap_tests;

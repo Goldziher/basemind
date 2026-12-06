@@ -362,6 +362,11 @@ pub struct ScanReport {
     /// else — remaining candidates, the stale purge, the resolve/doc lanes — was skipped, so the
     /// caller must not treat the report as a complete pass.
     pub cancelled: bool,
+    /// True when the pass stopped because the workspace's index byte cap would be passed (ADR-0061).
+    /// Like [`Self::cancelled`], the completed files are committed and the rest — the stale purge,
+    /// the resolve lane, the owed vector rows — was skipped, but the reason recorded in the status
+    /// sidecar names the cap rather than a cancel.
+    pub cap_hit: bool,
     /// Peak memory footprint per scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`,
     /// `lanes` — the document and LanceDB flushes run in `lanes`), in the order the phases ran.
     /// Process-local: not part of any wire protocol.
@@ -507,6 +512,33 @@ pub fn scan_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
+    scan_with_observer_capped(
+        root,
+        store,
+        config,
+        source,
+        embed,
+        cancel,
+        observer,
+        retrieval,
+        crate::store_gc_workspace_cap::WorkspaceCaps::current(),
+    )
+}
+
+/// [`scan_with_observer`] with the operator's byte caps named explicitly, so a test can hold a pass
+/// to a cap without touching the process-wide engine configuration.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_with_observer_capped(
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    source: ScanSource<'_>,
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+    caps: crate::store_gc_workspace_cap::WorkspaceCaps,
+) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
     let _scan_span = crate::spans::scan(root, &store.view).entered();
@@ -528,6 +560,7 @@ pub fn scan_with_observer(
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
+    filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_policy::detect(store, config))
         .filter(|p| matches!(embed, EmbedMode::Inline) && p.changed);
@@ -595,6 +628,20 @@ pub fn scan_with_observer(
     abort_on_fault(store, seen_count, total_candidates)?;
     // From here the file map can become durable with entries the resolve pass has not covered. ~keep
     mark_resolve_owed(store, resolve_inputs.as_ref());
+
+    // Over its workspace byte cap: the rows the drive committed stay, the rest is skipped, and the
+    // pass ends partial naming the cap (ADR-0061). Like a cancel it returns before the stale purge,
+    // so files the drive never reached keep their entries. Vector rows are left owed. ~keep
+    if let Some(reason) = filters.cap.as_ref().and_then(|cap| cap.reason()) {
+        report.cap_hit = true;
+        let health = crate::scanner_cap::partial_health(store, reason, &candidates);
+        flush_code_map(store, &health, false)?;
+        crate::scanner_cap::leave_vectors_owed(store);
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
+        return Ok(report);
+    }
 
     // Cancelled mid-pass: commit what completed and return BEFORE the stale purge. The purge below ~keep
     // treats every indexed file absent from `driven.seen` as deleted — on a partial pass that would ~keep
@@ -722,6 +769,21 @@ pub fn scan_with_observer(
         return Err(error);
     }
 
+    // The code-map rewrite is index growth the per-file ledger never saw: charge it and stop before
+    // the resolve pass when it takes the pass over the cap (ADR-0061).
+    let file_map_growth = store.file_map_bytes_written() - file_map_before;
+    if filters
+        .cap
+        .as_ref()
+        .is_some_and(|cap| crate::scanner_cap::charge_file_map(store, cap, &candidates, file_map_growth))
+    {
+        report.cap_hit = true;
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = file_map_growth;
+        return Ok(report);
+    }
+
     // A token tripped after the last per-file check still stops the pass here, once the code map ~keep
     // is durable but before the resolve pass (which can run for minutes on a large repo). The ~keep
     // batch flushes still run — the completed files' entries are already recorded, and dropping ~keep
@@ -795,6 +857,16 @@ pub fn scan_with_observer(
         };
         report.resolution_degraded = resolution_degraded.clone();
         finish_resolve(store, resolved, resolution_degraded.as_ref())?;
+        // The resolve pass writes rows the per-file ledger never charged: re-measure, and record the
+        // pass as capped when it took the index over (ADR-0061). Its sidecar write follows
+        // `finish_resolve`, so the cap, not `complete`, is what the next reader sees.
+        if filters
+            .cap
+            .as_ref()
+            .is_some_and(|cap| crate::scanner_cap::cap_took_index_over(store, cap, &candidates))
+        {
+            report.cap_hit = true;
+        }
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);

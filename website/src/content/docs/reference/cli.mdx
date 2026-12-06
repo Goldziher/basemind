@@ -313,6 +313,7 @@ tool's own latency) and other diagnostics go to **stderr**, so stdout stays pipe
 | `2` | Usage error: a bad flag or value (clap), a path outside the repo, or a destructive command without `--yes`. |
 | `3` | Busy: another process holds the workspace writer lock. Retry later, or start the daemon so the call is forwarded. |
 | `4` | Unavailable: the operation needs the comms daemon and none is reachable. |
+| `5` | Capped: a full scan stopped at the workspace index byte cap. The files already indexed are kept; raise the cap and rerun. |
 | `130` | Interrupted (Ctrl-C). Work committed before the interrupt is kept; a second Ctrl-C aborts immediately. |
 
 When the comms daemon is running it is the sole index writer, so the one-shot tool subcommands open

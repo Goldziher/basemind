@@ -244,10 +244,10 @@ fn append_entry(builder: &mut tar::Builder<impl Write>, name: &str, bytes: &[u8]
     builder.append_data(&mut header, name, bytes)
 }
 
-/// Every blob file of the namespace `blobs_dir`, by name, in either layout.
-fn namespace_blobs(blobs_dir: &Path) -> Result<BTreeMap<String, PathBuf>, ArchiveError> {
+/// Every blob file of the namespace `namespace`, by name, in either layout.
+fn namespace_blobs(namespace: &Path) -> Result<BTreeMap<String, PathBuf>, ArchiveError> {
     let mut found = BTreeMap::new();
-    for path in blob_files(blobs_dir).map_err(io_error("list blobs under", blobs_dir))? {
+    for path in blob_files(namespace).map_err(io_error("list blobs under", namespace))? {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
@@ -484,7 +484,7 @@ pub fn import_archive(data: &DataRoot, src: &Path, limits: ImportLimits) -> Resu
 
 /// Move the verified blobs of `staging` into the namespace, leaving a blob already there alone.
 fn place(data: &DataRoot, staging: &Path, staged: &[&ManifestBlob]) -> Result<ImportReport, ArchiveError> {
-    let blobs_dir = data.global_blobs_dir();
+    let namespace = data.global_blobs_dir();
     let mut report = ImportReport {
         imported: 0,
         already_present: 0,
@@ -495,9 +495,9 @@ fn place(data: &DataRoot, staging: &Path, staged: &[&ManifestBlob]) -> Result<Im
             continue;
         };
         let suffix = &record.name[stem.len()..];
-        let target = blob_path(&blobs_dir, stem, suffix);
+        let target = blob_path(&namespace, stem, suffix);
         let from = staging.join(&record.name);
-        let dir = target.parent().unwrap_or(&blobs_dir);
+        let dir = target.parent().unwrap_or(&namespace);
         std::fs::create_dir_all(dir).map_err(io_error("create blob directory", dir))?;
         match std::fs::hard_link(&from, &target) {
             Ok(()) => {}

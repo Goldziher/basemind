@@ -25,6 +25,7 @@ fn goto(ws: &Workspace) -> serde_json::Value {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };

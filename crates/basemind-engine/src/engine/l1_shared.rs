@@ -35,20 +35,20 @@ pub struct SharedOutlines {
 }
 
 impl SharedOutlines {
-    /// The cache over `blobs_dir`, widened to `budget_bytes`, or a new one when none is live.
-    pub(crate) fn cache_for(&self, blobs_dir: &Path, budget_bytes: u64) -> Arc<L1Cache> {
+    /// The cache over `namespace`, widened to `budget_bytes`, or a new one when none is live.
+    pub(crate) fn cache_for(&self, namespace: &Path, budget_bytes: u64) -> Arc<L1Cache> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.retain(|(_, cache)| cache.strong_count() > 0);
         let live = open
             .iter()
-            .filter(|(dir, _)| dir == blobs_dir)
+            .filter(|(dir, _)| dir == namespace)
             .find_map(|(_, cache)| cache.upgrade());
         if let Some(cache) = live {
             cache.widen_budget(budget_bytes);
             return cache;
         }
-        let cache = Arc::new(L1Cache::shared(blobs_dir.to_path_buf(), budget_bytes));
-        open.push((blobs_dir.to_path_buf(), Arc::downgrade(&cache)));
+        let cache = Arc::new(L1Cache::shared(namespace.to_path_buf(), budget_bytes));
+        open.push((namespace.to_path_buf(), Arc::downgrade(&cache)));
         cache
     }
 
@@ -93,8 +93,10 @@ impl<'a> Outlines<'a> {
     /// The outline cache for a map over `store`.
     pub(crate) fn cache_for(self, store: &Store) -> Arc<L1Cache> {
         match self.shared {
-            Some(shared) => shared.cache_for(&store.blobs_dir, self.budget_bytes),
-            None => Arc::new(L1Cache::from_store(store, self.budget_bytes)),
+            // The shared cache is keyed by blob directory; a host-supplied store is not that
+            // directory, so it gets a cache of its own over its own store.
+            Some(shared) if !store.blobs_injected => shared.cache_for(store.blobs_dir(), self.budget_bytes),
+            _ => Arc::new(L1Cache::from_store(store, self.budget_bytes)),
         }
     }
 }

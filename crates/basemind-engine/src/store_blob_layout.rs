@@ -88,6 +88,18 @@ pub(crate) fn blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathB
     current_layout().path(blobs_dir, hash_hex, suffix)
 }
 
+/// Whether this binary's namespace layout is sharded (`<dir>/<shard>/<name>`) rather than flat
+/// (`<dir>/<name>`). The filesystem listing uses it to tell a blob in place from a twin a release
+/// of the other layout left behind without building each blob's path.
+pub(crate) fn uses_sharded_layout() -> bool {
+    matches!(current_layout(), Layout::Sharded)
+}
+
+/// The namespace directory of blob schema `schema` under a blob store root: `v<schema>`.
+pub(crate) fn namespace_dir(blobs_root: &Path, schema: u16) -> PathBuf {
+    blobs_root.join(format!("v{schema}"))
+}
+
 /// The path the blob `<hash_hex><suffix>` has under `blobs_dir` in the layout this binary does not
 /// use: where a release of that layout leaves a twin. Pure: touches no file.
 pub(crate) fn displaced_blob_path(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
@@ -165,10 +177,12 @@ fn with_located_in<T>(
 /// outside this binary's layout of a blob that is in place: a release of the other layout wrote it
 /// again after it was moved. The copy in place is the one every reader of this release finds first,
 /// so the twin only costs space.
+#[cfg(test)]
 pub(crate) fn is_displaced_twin(blobs_dir: &Path, path: &Path, hash_hex: &str, suffix: &str) -> bool {
     is_displaced_twin_in(current_layout(), blobs_dir, path, hash_hex, suffix)
 }
 
+#[cfg(test)]
 fn is_displaced_twin_in(layout: Layout, blobs_dir: &Path, path: &Path, hash_hex: &str, suffix: &str) -> bool {
     let placed = layout.path(blobs_dir, hash_hex, suffix);
     *path == layout.other().path(blobs_dir, hash_hex, suffix) && placed.is_file()

@@ -132,6 +132,8 @@ pub mod scanner;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_candidates;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_cap;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_checkout;
 #[cfg(feature = "code-search")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
@@ -190,6 +192,8 @@ pub mod store_blob;
 pub mod store_blob_backend;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_codec;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod store_blob_complete;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod store_blob_layout;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

@@ -210,6 +210,19 @@ fn should_remove_only_orphan_blob() {
 }
 
 #[test]
+fn cache_stats_counts_a_displaced_twin_as_a_blob() {
+    let fx = build_fixture();
+    let twin = crate::store_blob_layout::displaced_blob_path(&fx.blobs_dir, &fx.referenced_stem, ".fm.msgpack");
+    fs::create_dir_all(twin.parent().unwrap()).expect("mk bucket");
+    fs::write(&twin, b"fm").expect("write a copy in the other layout");
+
+    let stats = cache_stats_in(&fx.basemind_dir, &fx.blobs()).expect("cache_stats");
+
+    assert_eq!(stats.blob_count, 3, "the twin, the copy in place and the orphan");
+    assert_eq!(stats.orphan_blob_count, 1, "only the orphan is unreferenced");
+}
+
+#[test]
 fn gc_grace_keeps_young_orphan_doc_blobs() {
     let fx = build_fixture();
     let referenced = collect_referenced_hashes(&fx.basemind_dir).expect("collect");

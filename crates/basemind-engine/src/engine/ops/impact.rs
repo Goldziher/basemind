@@ -96,9 +96,9 @@ impl Workspace {
 }
 
 /// The definition a symbol target is pinned to: its file and, when given, its first line.
-pub(super) struct Pin {
-    pub(super) path: RelPath,
-    pub(super) line: Option<u32>,
+pub(crate) struct Pin {
+    pub(crate) path: RelPath,
+    pub(crate) line: Option<u32>,
 }
 
 impl Pin {
@@ -121,7 +121,7 @@ fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
 }
 
 /// Whether `text` is a `symbol_id`: 32 lowercase hex characters, as `code outline` lists them.
-pub(super) fn is_symbol_id(text: &str) -> bool {
+pub(crate) fn is_symbol_id(text: &str) -> bool {
     text.len() == SYMBOL_ID_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -150,35 +150,28 @@ fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin
 /// to a name several definitions share.
 ///
 /// [`pick_symbol`]: crate::engine::pick::pick_symbol
-pub(super) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
-    let store = ws.store_read();
-    let cache = ws.cache.load_full();
-    let mut found: Vec<(RelPath, String, u32)> = Vec::new();
-    for path in store.index.files.keys() {
-        let Some((_, l1)) = freshness::indexed_outline(&store, &cache, path) else {
-            continue;
-        };
-        let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
-        for (symbol, candidate) in l1.symbols.iter().zip(ids) {
-            if candidate == id {
-                found.push((path.clone(), symbol.name.clone(), symbol.start_row + 1));
-            }
-        }
-    }
-    found.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+pub(crate) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
+    let mut found: Vec<crate::engine::symbol_id_cache::IdPlace> = ws.symbol_ids.places(ws, id).unwrap_or_default();
+    found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     match found.len() {
         0 => Err(EngineError::invalid_argument(format!(
             "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
              outline`, or pass the symbol's name"
         ))),
         1 => {
-            let (path, name, line) = found.remove(0);
-            Ok((name, Pin { path, line: Some(line) }))
+            let place = found.remove(0);
+            Ok((
+                place.name,
+                Pin {
+                    path: place.path,
+                    line: Some(place.line),
+                },
+            ))
         }
         count => {
             let listed: Vec<String> = found
                 .iter()
-                .map(|(path, name, line)| format!("{name} at {path}:{line}"))
+                .map(|place| format!("{} at {}:{}", place.name, place.path, place.line))
                 .collect();
             Err(EngineError::invalid_argument(format!(
                 "`{tool}`: the symbol_id `{id}` names {count} definitions: {}; pass the symbol's name with its \

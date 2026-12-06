@@ -12,40 +12,44 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitLogParams {
-    /// Only commits touching this file or directory (trailing `/`); narrows a `query`/`author` search.
+    /// Only commits touching this file or directory (trailing `/`); narrows a search.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Words the commit message must all contain; typos, word parts and a last-word prefix match too, after exact ones.
+    /// Words the message must contain; typos and word parts match after exact ones.
     #[serde(default)]
     pub query: Option<String>,
-    /// Words the author name or email must all contain, matched like `query`.
+    /// Words the author or email must contain, matched like `query`.
     #[serde(default)]
     pub author: Option<String>,
-    /// With `query`/`author`: only commits since `YYYY-MM-DD` or `<N>d|w|m|y` ago.
+    /// With `query`/`author`: only since `YYYY-MM-DD` or `<N>d|w|m|y` ago.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
-    /// With `query`/`author`: only commits until then (same forms, day included).
+    /// With `query`/`author`: only until then, day included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
-    /// Commits that changed this symbol's body, ignoring comments and whitespace (`git log -L` counts them); needs `path`, combines only with `line`.
+    /// Commits that changed this symbol's body (comments and whitespace ignored); needs `path` or a
+    /// `symbol_id` passed as `symbol`.
     #[serde(default)]
     pub symbol: Option<String>,
     /// With `symbol`: a 1-based line inside the definition meant.
     #[serde(default)]
     pub line: Option<u32>,
-    /// Show this one commit in full; combines with nothing.
+    /// Show one commit in full; combines with nothing.
     #[serde(default)]
     pub rev: Option<String>,
-    /// Default 20, max 100 (500 for a directory `path`).
+    /// Default 20, max 100 (500 for a directory).
     #[serde(default)]
     pub limit: Option<u32>,
-    /// A prior `next_cursor`.
+    /// Prior `next_cursor`.
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Default 6000.
     #[serde(default)]
     pub max_tokens: Option<u32>,
-    /// Also list each commit's changed files in a recent or directory list (capped; see `files_more`).
+    /// `utf8` (default) or `utf16` columns.
+    #[serde(default)]
+    pub encoding: super::code::Encoding,
+    /// List each commit's changed files (recent and directory lists).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub files: bool,
     /// With `symbol`: how a body change is detected, `normalized` (default), `structural` or
@@ -78,7 +82,7 @@ pub struct GitBlameParams {
     /// Merged hunks; default 100, max 1000.
     #[serde(default)]
     pub limit: Option<u32>,
-    /// A prior `next_cursor`.
+    /// Prior `next_cursor`.
     #[serde(default)]
     pub cursor: Option<Cursor>,
     /// Default 6000.
@@ -288,6 +292,9 @@ pub struct SymbolHistoryParams {
     /// `cursor_invalidated: true` and the caller must restart.
     #[serde(default)]
     pub cursor: Option<Cursor>,
+    /// The unit every column of the answer is written in.
+    #[serde(default)]
+    pub encoding: super::code::Encoding,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -887,6 +894,16 @@ pub struct SymbolHistoryResponse {
     /// The kind the symbol was pinned to, when `kind` was resolved; absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The working-tree definition's stable `symbol_id`, as `code_outline` lists it; absent when the
+    /// working tree no longer defines the symbol (a deleted or renamed one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole definition in the working tree, from its first decorator or attribute.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
     /// Commits touching the file this page inspected; written beside a `next_cursor`, which looks
     /// further back.
     #[serde(skip_serializing_if = "Option::is_none")]

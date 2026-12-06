@@ -85,6 +85,7 @@ pub(crate) fn run_find_implementations(
         hits,
         resolution_note: None,
         next_cursor,
+        notes: Vec::new(),
         notice: notice(),
     })
 }
@@ -180,6 +181,9 @@ pub(crate) fn scan_impls_examining(
                 impl_type,
                 start_row,
                 start_col,
+                symbol_id: None,
+                qualified_name: None,
+                span: None,
                 stale: false,
             });
             hit_keys.push(k.to_vec());

@@ -36,6 +36,7 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
             limit: None,
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             metrics: None,
         })
         .expect("outline of the fixture file");
@@ -54,6 +55,7 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
             limit: None,
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             resolution: None,
             changed: None,
         })

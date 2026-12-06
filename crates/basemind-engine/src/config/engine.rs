@@ -238,12 +238,14 @@ pub struct GcPolicy {
     pub blob_grace: Duration,
     /// An older basemind's blob namespace written this recently is kept (`BASEMIND_PRUNE_AFTER_DAYS`).
     pub superseded_hold: Duration,
-    /// Cap on one workspace's index (its views and its repository group's code index); a workspace
-    /// over it is evicted before any within its own cap. `None` sets none
-    /// (`BASEMIND_WORKSPACE_MAX_INDEX_MB`; an operator setting, never read from a repository).
+    /// Cap on one workspace's index (its views and its repository group's code index); a scan stops
+    /// adding rows when it reaches it and ends partial, and a workspace over it is evicted before any
+    /// within its own cap. `None` sets none (`BASEMIND_WORKSPACE_MAX_INDEX_MB`, else the user
+    /// settings' `[cache] workspace_max_index_mb`; an operator setting, never read from a repository).
     pub workspace_max_index_bytes: Option<u64>,
-    /// Cap on one workspace's vector stores, with the same ordering effect
-    /// (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`).
+    /// Cap on one workspace's vector stores, with the same scan and ordering effect; a scan past it
+    /// leaves its owed vector rows for a later pass (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`, else
+    /// `[cache] workspace_max_vector_mb`).
     pub workspace_max_vector_bytes: Option<u64>,
 }
 

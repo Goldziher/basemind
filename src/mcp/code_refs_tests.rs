@@ -59,6 +59,7 @@ async fn code_refs_without_an_index_is_refused_with_the_fix() {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };

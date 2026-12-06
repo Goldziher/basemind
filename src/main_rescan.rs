@@ -1,4 +1,4 @@
-use super::main_scan::{interrupted, reclaim_after_scan, scan_streaming, sync_git_history_after_scan};
+use super::main_scan::{capped, interrupted, reclaim_after_scan, scan_streaming, sync_git_history_after_scan};
 use super::*;
 
 pub(super) fn cmd_rescan(root: &std::path::Path, args: &RescanArgs, output: ScanOutput) -> Result<()> {
@@ -63,6 +63,9 @@ pub(super) fn cmd_rescan(root: &std::path::Path, args: &RescanArgs, output: Scan
     };
     if report.cancelled {
         return interrupted(&mut out, &report, verbosity, "rescan");
+    }
+    if report.cap_hit {
+        return capped(&mut out, &report, verbosity);
     }
     // As in `cmd_scan`: the maintenance below runs even when the summary cannot be written.
     let summary = output.summary(&mut out, root, &report, started, None, None);
