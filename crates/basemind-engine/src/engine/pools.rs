@@ -120,7 +120,9 @@ impl EnginePools {
         &self,
     ) -> Result<std::sync::Arc<tokio::runtime::Runtime>, crate::scan_retrieval::RetrievalError> {
         match self.extract_threads {
-            None => crate::lance::runtime::extraction(),
+            // The process default, never `runtime::extraction`: that one asks the pools in scope,
+            // which is this one, and would call back into this method forever.
+            None => crate::lance::runtime::process_extraction(),
             Some(workers) => self
                 .extraction
                 .get_or_init(|| {
