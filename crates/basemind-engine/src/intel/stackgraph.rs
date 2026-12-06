@@ -642,6 +642,20 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
              (program (enum_declaration name: (identifier) @export))\n\
              (program (record_declaration name: (identifier) @export))"
         }
+        "csharp" => {
+            "(compilation_unit [\n\
+                (class_declaration name: (identifier) @export)\n\
+                (struct_declaration name: (identifier) @export)\n\
+                (interface_declaration name: (identifier) @export)\n\
+                (record_declaration name: (identifier) @export)\n\
+                (enum_declaration name: (identifier) @export)])\n\
+             (namespace_declaration (declaration_list [\n\
+                (class_declaration name: (identifier) @export)\n\
+                (struct_declaration name: (identifier) @export)\n\
+                (interface_declaration name: (identifier) @export)\n\
+                (record_declaration name: (identifier) @export)\n\
+                (enum_declaration name: (identifier) @export)]))"
+        }
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
