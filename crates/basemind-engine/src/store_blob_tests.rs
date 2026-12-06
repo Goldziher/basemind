@@ -459,7 +459,10 @@ fn a_store_reports_doc_blob_presence_through_its_cache() {
     let store = Store::open(tmp.path(), VIEW_WORKING).expect("open store");
     let hash_hex = format!("9c{}", "5".repeat(62));
     assert!(!store.doc_blob_present(&hash_hex));
-    plant(&crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, DOC_SUFFIX), b"x");
+    plant(
+        &crate::store_blob_layout::blob_path(store.blobs_dir(), &hash_hex, DOC_SUFFIX),
+        b"x",
+    );
     store.blob_presence.invalidate();
     assert!(store.doc_blob_present(&hash_hex), "a blob on disk is found");
 

@@ -406,6 +406,58 @@ fn live_daemon_serves_rescan_memory_and_blocks_destructive_commands() {
     assert!(text(&blobs).contains("daemon"), "{}", text(&blobs));
 }
 
+/// A CLI command's `--workspace-id`/`--group-id` reach the daemon through the relay hello, and the
+/// pool hosts the named workspace: two ids at one root answer from two different cache
+/// directories, and the root-derived key is unchanged when no id is given.
+#[test]
+fn caller_supplied_ids_name_the_workspace_the_daemon_hosts() {
+    let env = Env::new();
+    let _daemon = Daemon::start(&env);
+
+    let status = |id: &str, group: &str| {
+        let out = env.run(&["--workspace-id", id, "--group-id", group, "--json", "status"]);
+        assert_eq!(code(&out), 0, "status for {id}: {}", text(&out));
+        json(&out)
+    };
+    let first = status("id-one", "group-one");
+    let second = status("id-two", "group-two");
+    assert_eq!(first["workspace_id"], "id-one");
+    assert_eq!(first["group_id"], "group-one");
+    assert_eq!(second["workspace_id"], "id-two");
+    assert_eq!(second["group_id"], "group-two");
+    let dir = |status: &serde_json::Value| status["cache_dir"].as_str().expect("cache_dir").to_string();
+    assert!(dir(&first).ends_with("/workspaces/id-one"), "{}", dir(&first));
+    assert!(dir(&second).ends_with("/workspaces/id-two"), "{}", dir(&second));
+    assert_ne!(dir(&first), dir(&second), "two ids at one root open disjoint caches");
+
+    let default = json(&env.run(&["--json", "status"]));
+    assert_ne!(
+        dir(&default),
+        dir(&first),
+        "the root-derived key is a different workspace"
+    );
+
+    // A forwarded `scan` carries the ids too: the daemon writes the workspace the id names, which
+    // did not exist before the scan, and not the root-derived one.
+    let fresh = env.home.path().join(CACHE_DIR).join(WORKSPACES_DIR).join("id-three");
+    assert!(!fresh.exists(), "the id's workspace starts absent");
+    let scan = env.run(&[
+        "--workspace-id",
+        "id-three",
+        "--group-id",
+        "group-three",
+        "scan",
+        "--quiet",
+    ]);
+    assert_eq!(code(&scan), 0, "forwarded scan: {}", text(&scan));
+    assert!(text(&scan).contains("via daemon"), "{}", text(&scan));
+    assert!(
+        fresh.join("views/working/index.msgpack").is_file(),
+        "the forwarded scan wrote {}",
+        fresh.display()
+    );
+}
+
 /// Wait until a scan holding on `gate` reports it is held, failing if `child` exits first.
 fn wait_until_held(gate: &Path, child: &mut Child) {
     let marker = held_marker(gate);

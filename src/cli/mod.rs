@@ -154,9 +154,15 @@ pub fn run_tool(tool: &str, result: Result<CallToolResult, McpError>) -> Result<
 ///
 /// `cache` commands are dispatched separately by the caller via
 /// [`admin::run_cache`] because they are the offline path and need no server.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the one-shot dispatch's inputs: root, view, identity, documents, output and the command"
+)]
 pub fn run(
     root: &Path,
     view: &str,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     documents: DocumentsCliOverrides,
     json: bool,
     process_started: Instant,
@@ -173,7 +179,7 @@ pub fn run(
             ToolCmd::Git(git) if git::reads_only_the_repository(git) => context::Forward::AnyView,
             _ => context::Forward::WorkingView,
         };
-        let tools = context::build_tools(root, view, documents, forward).await?;
+        let tools = context::build_tools(root, view, workspace_id, group_id, documents, forward).await?;
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
         let opts = Emit {

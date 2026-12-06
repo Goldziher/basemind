@@ -222,18 +222,17 @@ pub(crate) fn store_size(index_bytes: u64, vector_bytes: u64) {
     set_gauge(VECTOR_SIZE, vector_bytes);
 }
 
-/// Record the sizes of the index and vector stores of `root` on disk.
-pub(crate) fn record_store_size(root: &Path) {
+/// Record the sizes of a workspace's index and vector stores, by its cache directory.
+pub(crate) fn record_store_size(workspace: &Path) {
     if !super::metrics_enabled() {
         return;
     }
-    let workspace = crate::store_layout::workspace_cache_dir(root);
     let vectors = [
-        crate::store_layout::group_lance_dir_of(&workspace),
-        crate::store_layout::group_code_lance_dir_of(&workspace),
+        crate::store_layout::group_lance_dir_of(workspace),
+        crate::store_layout::group_code_lance_dir_of(workspace),
     ];
     store_size(
-        dir_bytes(&workspace),
+        dir_bytes(workspace),
         vectors.iter().flatten().map(|dir| dir_bytes(dir)).sum(),
     );
 }

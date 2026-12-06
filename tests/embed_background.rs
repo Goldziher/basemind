@@ -69,7 +69,7 @@ fn one_shot_scan(root: &Path, config: &ConfigV1) -> Pending {
         basemind::retrieval_wiring::backend(),
     )
     .expect("scan");
-    Pending::of(root, &store, config)
+    Pending::of(&store, config)
 }
 
 fn embedded(root: &Path, rel: &str) -> bool {

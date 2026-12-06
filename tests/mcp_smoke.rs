@@ -1049,6 +1049,21 @@ async fn mcp_server_exercises_representative_tools() {
             message.contains("`lane` must be one of `hybrid`, `semantic`, `keyword`") && message.contains("bogus"),
             "code_search must reject an unknown lane: {message}"
         );
+
+        // `near` and `snippet_lines` are CLI and engine parameters only, so the wire tool refuses
+        // them as unknown rather than accepting an argument its schema does not describe.
+        let cli_only = service
+            .call_tool(call_params(
+                "code_search",
+                json!({ "query": "hello", "near_path": "src/lib.rs" }),
+            ))
+            .await
+            .expect("code_search(cli-only argument)");
+        let message = error_text(&cli_only);
+        assert!(
+            message.contains("unknown field `near_path`"),
+            "code_search must refuse the CLI-only `near` argument: {message}"
+        );
     }
 
     let docs = service

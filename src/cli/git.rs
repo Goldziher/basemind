@@ -234,6 +234,10 @@ pub enum GitCmd {
         /// What ranks the rows: `commits` (default) or `lines`, the lines added and removed.
         #[arg(long)]
         sort: Option<String>,
+        /// A mailmap file, repo-relative, folding the emails one person committed under onto the
+        /// email that person is known by in `ownership`.
+        #[arg(long)]
+        mailmap: Option<String>,
     },
     /// Files where change and size meet — or, with `--granularity symbol`, the functions where
     /// change and complexity meet. File rows list the files with two or more of commits, authors,
@@ -262,6 +266,13 @@ pub enum GitCmd {
         /// the window touched.
         #[arg(long)]
         granularity: Option<String>,
+        /// What ranks file rows: `commits` (default) or `lines`, the lines added and removed.
+        #[arg(long)]
+        sort: Option<String>,
+        /// A mailmap file, repo-relative, folding the emails one person committed under onto the
+        /// email that person is known by in `ownership` and `authors` (file rows only).
+        #[arg(long)]
+        mailmap: Option<String>,
     },
     /// The symbols added, removed, renamed or changed between two revisions (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_SYMBOL_DIFF)]
@@ -604,12 +615,24 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                     .await,
             )
         }
-        GitCmd::Churn { window, top_k, sort } => (
+        GitCmd::Churn {
+            window,
+            top_k,
+            sort,
+            mailmap,
+        } => (
             "git_churn",
             tools
-                .call("git_churn", HotFilesParams { window, top_k, sort }, async |s, p| {
-                    s.cli_op("git_churn", p, Workspace::git_churn).await
-                })
+                .call(
+                    "git_churn",
+                    HotFilesParams {
+                        window,
+                        top_k,
+                        sort,
+                        mailmap: mailmap.map(|path| resolve_path(tools, &path)),
+                    },
+                    async |s, p| s.cli_op("git_churn", p, Workspace::git_churn).await,
+                )
                 .await,
         ),
         GitCmd::Hotspots {
@@ -619,6 +642,8 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             path,
             limit,
             granularity,
+            sort,
+            mailmap,
         } => {
             let p = HotspotsParams {
                 since,
@@ -627,6 +652,8 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 path: path.map(|path| resolve_path(tools, &path)),
                 limit,
                 granularity,
+                sort,
+                mailmap: mailmap.map(|path| resolve_path(tools, &path)),
             };
             (
                 "git_hotspots",

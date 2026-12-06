@@ -107,12 +107,32 @@ struct RootAdmission {
 ///    Checked BEFORE the env hatch so a legitimately grandfathered root is never re-stamped as
 ///    hatch-admitted just because someone happened to have the variable set.
 /// 6. [`ALLOW_ANY_ROOT_ENV`] is true → allowed for this invocation only, and recorded as such.
+///
+/// The admission sidecar of steps 5 and 6 lives in the root's cache directory, so a workspace a
+/// caller named by an id must pass that directory ([`workspace_root_verdict_at`]): the id's own
+/// index and record are beside its cache directory, not the root-derived one.
 pub fn workspace_root_verdict(root: &Path) -> Result<PathBuf, RootRefusal> {
     verdict(root, allow_any_root())
 }
 
+/// [`workspace_root_verdict`] for a workspace whose cache directory was resolved from a
+/// caller-supplied identity: the grandfather clause and the hatch record read and write
+/// `cache_dir`, the directory the workspace's own index lives in.
+pub fn workspace_root_verdict_at(root: &Path, cache_dir: &Path) -> Result<PathBuf, RootRefusal> {
+    verdict_at(root, cache_dir, allow_any_root())
+}
+
 /// [`workspace_root_verdict`] with the operator's hatch given.
 fn verdict(root: &Path, allow_any_root: bool) -> Result<PathBuf, RootRefusal> {
+    resolve_verdict(root, None, allow_any_root)
+}
+
+/// [`workspace_root_verdict_at`] with the operator's hatch given.
+fn verdict_at(root: &Path, cache_dir: &Path, allow_any_root: bool) -> Result<PathBuf, RootRefusal> {
+    resolve_verdict(root, Some(cache_dir), allow_any_root)
+}
+
+fn resolve_verdict(root: &Path, cache_dir: Option<&Path>, allow_any_root: bool) -> Result<PathBuf, RootRefusal> {
     // A volume root that cannot be canonicalized (an offline drive letter) still deserves the
     // specific refusal rather than the generic "does not resolve" one. ~keep
     if is_filesystem_root(root) {
@@ -122,11 +142,15 @@ fn verdict(root: &Path, allow_any_root: bool) -> Result<PathBuf, RootRefusal> {
     if is_filesystem_root(&resolved) {
         return Err(RootRefusal::FilesystemRoot);
     }
-    if has_config_marker(&resolved) || is_git_workdir(&resolved) || is_grandfathered(&resolved) {
+    let cache_dir = cache_dir.map_or_else(
+        || crate::store::workspace_cache_dir(&resolved),
+        std::path::Path::to_path_buf,
+    );
+    if has_config_marker(&resolved) || is_git_workdir(&resolved) || is_grandfathered(&cache_dir) {
         return Ok(resolved);
     }
     if allow_any_root {
-        record_admission(&resolved, AdmissionReason::EnvHatch);
+        record_admission(&cache_dir, AdmissionReason::EnvHatch);
         return Ok(resolved);
     }
     Err(RootRefusal::NotAProject)
@@ -203,16 +227,19 @@ fn allow_any_root() -> bool {
     super::engine::with(|config| config.trust.allow_any_root)
 }
 
-/// A root that carried a working-view index BEFORE the guard existed predates it and keeps working.
+/// A root whose cache directory carried a working-view index BEFORE the guard existed predates it
+/// and keeps working.
 ///
 /// The evidence is the recorded verdict, not the index file. The first hatch-free sighting of an
 /// unrecorded index stamps [`AdmissionReason::PreExistingIndex`] — that is the upgrade path — while
 /// a root stamped [`AdmissionReason::EnvHatch`] is never grandfathered, because its index exists
 /// only because the hatch authorized the scan that wrote it. Inferring consent from that file was a
 /// permanent whitelist minted by one env var.
-fn is_grandfathered(root: &Path) -> bool {
-    let dir = crate::store::workspace_cache_dir(root);
-    match read_admission(&dir).map(|record| record.reason) {
+///
+/// `dir` is the workspace's cache directory as its identity names it, never re-derived from the
+/// root: an id workspace's index and admission record are its own.
+fn is_grandfathered(dir: &Path) -> bool {
+    match read_admission(dir).map(|record| record.reason) {
         Some(AdmissionReason::PreExistingIndex) => true,
         Some(AdmissionReason::EnvHatch) => false,
         None => {
@@ -222,23 +249,22 @@ fn is_grandfathered(root: &Path) -> bool {
                 .join(crate::store::INDEX_FILE)
                 .exists();
             if has_index {
-                write_admission(&dir, AdmissionReason::PreExistingIndex);
+                write_admission(dir, AdmissionReason::PreExistingIndex);
             }
             has_index
         }
     }
 }
 
-/// Record why `root` was admitted, if nothing is recorded yet. Never overwrites: the first verdict
-/// is the standing one, so a hatch-set environment cannot downgrade a grandfathered root — and a
-/// root grandfathered later cannot upgrade a hatch admission either, since
-/// [`is_grandfathered`] short-circuits to `false` on an `EnvHatch` record.
-fn record_admission(root: &Path, reason: AdmissionReason) {
-    let dir = crate::store::workspace_cache_dir(root);
-    if read_admission(&dir).is_some() {
+/// Record why the workspace at `dir` was admitted, if nothing is recorded yet. Never overwrites:
+/// the first verdict is the standing one, so a hatch-set environment cannot downgrade a
+/// grandfathered root — and a root grandfathered later cannot upgrade a hatch admission either,
+/// since [`is_grandfathered`] short-circuits to `false` on an `EnvHatch` record.
+fn record_admission(dir: &Path, reason: AdmissionReason) {
+    if read_admission(dir).is_some() {
         return;
     }
-    write_admission(&dir, reason);
+    write_admission(dir, reason);
 }
 
 fn admission_path(workspace_dir: &Path) -> PathBuf {
@@ -295,6 +321,17 @@ mod tests {
             .join(crate::store::VIEW_WORKING);
         std::fs::create_dir_all(&view_dir).expect("mkdir view");
         std::fs::write(view_dir.join(crate::store::INDEX_FILE), b"").expect("write index");
+    }
+
+    /// A caller-named id's cache directory under the isolated data home, with a working-view index
+    /// in it — the state an id workspace has after its first scan.
+    fn id_workspace_with_index(id: &str) -> PathBuf {
+        let dir = crate::data_root::DataRoot::current()
+            .workspace_cache_dir_of(&crate::workspace_id::WorkspaceId::new(id).expect("workspace id"));
+        let view_dir = dir.join(crate::store::VIEWS_DIR).join(crate::store::VIEW_WORKING);
+        std::fs::create_dir_all(&view_dir).expect("mkdir view");
+        std::fs::write(view_dir.join(crate::store::INDEX_FILE), b"").expect("write index");
+        dir
     }
 
     #[test]
@@ -482,6 +519,74 @@ mod tests {
             Ok(root.clone()),
             "the pre-existing-index admission stands on its own"
         );
+    }
+
+    /// An id workspace on a plain directory is judged on its OWN cache directory: its index
+    /// grandfathers it on the second scan, while the root-derived directory (which holds nothing)
+    /// is what the identity-blind verdict reads and refuses. Before this split, an id workspace's
+    /// second scan was refused `NotAProject` even though its index existed, and an index left in a
+    /// *different* workspace's directory admitted it.
+    #[test]
+    fn an_id_workspace_is_grandfathered_by_its_own_cache_directory_not_the_roots() {
+        crate::store::init_isolated_cache();
+        let dir = plain_dir();
+        let root = dir.path().canonicalize().expect("canonicalize");
+        let identity = crate::workspace_id::StoreIdentity::resolve(
+            &root,
+            Some(crate::workspace_id::WorkspaceId::new("named-ws").expect("workspace id")),
+            None,
+        );
+        let own = id_workspace_with_index("named-ws");
+
+        assert_eq!(
+            workspace_root_verdict_at(&root, &own),
+            Ok(root.clone()),
+            "the id workspace's own index is what its verdict reads"
+        );
+        assert_eq!(
+            workspace_root_verdict(&root),
+            Err(RootRefusal::NotAProject),
+            "the root-derived directory holds no index, so the identity-blind verdict refuses"
+        );
+        assert_eq!(
+            verdict(&root, false),
+            Err(RootRefusal::NotAProject),
+            "the id's identity named its directory; the root's names another"
+        );
+        assert_eq!(
+            read_admission(&own).map(|record| record.reason),
+            Some(AdmissionReason::PreExistingIndex),
+            "the standing verdict lands in the id's own directory"
+        );
+        assert_ne!(
+            crate::store::workspace_cache_dir_of(&identity.workspace),
+            crate::store::workspace_cache_dir(&root),
+            "the fixture would be vacuous if the two directories were one"
+        );
+    }
+
+    /// The env hatch records its admission in the workspace the caller named: an id workspace's
+    /// admission must not be minted into the root-derived directory, where it would admit a
+    /// different workspace.
+    #[test]
+    fn the_env_hatch_records_admission_in_the_named_workspace_directory() {
+        crate::store::init_isolated_cache();
+        let dir = plain_dir();
+        let root = dir.path().canonicalize().expect("canonicalize");
+        let own = crate::data_root::DataRoot::current()
+            .workspace_cache_dir_of(&crate::workspace_id::WorkspaceId::new("hatch-ws").expect("workspace id"));
+        std::fs::create_dir_all(&own).expect("mkdir id workspace");
+
+        assert_eq!(verdict_at(&root, &own, true), Ok(root.clone()));
+        assert_eq!(
+            read_admission(&own).map(|record| record.reason),
+            Some(AdmissionReason::EnvHatch)
+        );
+        assert!(
+            read_admission(&crate::store::workspace_cache_dir(&root)).is_none(),
+            "another workspace's directory must not record this admission"
+        );
+        assert_eq!(verdict(&root, false), Err(RootRefusal::NotAProject));
     }
 
     #[test]

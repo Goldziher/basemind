@@ -83,6 +83,18 @@ symbol or span you need. Paths are repository-relative with forward slashes.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
   lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
   `code-search` feature; without it the call is an error naming the feature.
+- `basemind code search --near-path <path> --near-symbol <name>` (or `--near-line <n>`) boosts
+  the target's own file by five rank positions and the files importing it directly by two; they
+  move up that many places, they are not forced to the top. In the vector lane the query
+  embedding is pulled half way toward the target's signature and doc (or the covering symbol's),
+  and the boost runs after every other stage, each boosted hit carrying
+  `evidence: {near: {reason, boost}}` (`same_file` / `direct_importer`). Nothing is dropped.
+  `--snippet-lines <n>` (default 0, clamped to 40) adds up to `n` source lines from each hit's
+  first line as `snippet`, read from the working tree and counted against `--max-tokens`, so a
+  small budget keeps fewer hits; a file edited since the scan gets no snippet, since the indexed
+  line span no longer describes it. Both are engine and CLI parameters; the MCP `code_search` tool
+  does not advertise them because its schema sits at the `tools/list` byte ceiling (a call passing
+  them is refused as an unknown argument).
 - `[code_search.signal_rerank] enabled = true` (off by default) reorders the fused hits by pure
   path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
   generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
@@ -120,9 +132,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   changes since it left `main`), `A..B` diffed tree to tree, or `A...B`, what `B` changed since its
   merge base with `A` (`main...HEAD+importers`). Append `+importers` to add the files importing
   them. `code_search` ranks within the scope's files, so the best match in a change is found however
-  many better matches the rest of the repository holds; a scope too large for the vector lane to
-  name (more files than the live-content pre-filter holds) ranks eight times as deep and keeps
-  only the hits in it.
+  many better matches the rest of the repository holds; the vector lane asks the store for the
+  scope's contents in chunks of at most 2,000 and merges the per-chunk rankings, so a scope of
+  any size is ranked within itself, with no overfetch and no cut-off depth.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
   revision an error. A changed file in a language no import resolver reads has importers that are
   unknown, not none: `+importers` adds none for it and the response lists the language under

@@ -84,6 +84,14 @@ pub const GLOBAL_FLAGS: &[(&str, &str)] = &[
         "selects the index view; an MCP server is bound to one view at startup",
     ),
     (
+        "workspace_id",
+        "names the workspace's cache directory; an MCP client's workspace is chosen by the daemon it reaches",
+    ),
+    (
+        "group_id",
+        "names the workspace's repository group; an MCP client's group follows its workspace",
+    ),
+    (
         "help_json",
         "describes the CLI's own command line; MCP lists its tools in tools/list",
     ),
@@ -143,6 +151,26 @@ pub fn all() -> Vec<Exception> {
             "code outline",
             "metrics",
             "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+        ),
+        cli_only(
+            "code search",
+            "near_path",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "near_line",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "near_symbol",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "snippet_lines",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
         ),
         cli_only(
             "agent inbox",

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{self, Config};
 use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
 use crate::store::{self, LockHolder, Store, VIEW_WORKING};
+use crate::workspace_target::WorkspaceTarget;
 
 pub(crate) use crate::pool_config::DEFAULT_HOT_CAP;
 use crate::pool_config::{PoolConfig, warm_read_stack_cap_from};
@@ -64,6 +65,18 @@ pub(crate) enum WorkspacePoolError {
     /// `root` stays a structured field so a caller can key on the path without parsing the prose.
     #[error("{message}")]
     RootRefused { root: PathBuf, message: String },
+    /// The request named a workspace id already hot under a different identity: the entry is keyed
+    /// by the workspace id, so serving it would answer from another group's index and memory
+    /// (or from the root-derived group where the caller named its own). Refused, not reused.
+    #[error(
+        "workspace id `{workspace}` is already open with group id `{open_group}`, so the request's group id \
+         `{requested_group}` cannot share it; restart the daemon or name a different workspace id"
+    )]
+    IdentityConflict {
+        workspace: String,
+        open_group: String,
+        requested_group: String,
+    },
 }
 
 /// One hot workspace: an open read-write store plus the resolved config and LRU bookkeeping.
@@ -84,7 +97,11 @@ struct WorkspaceEntry {
     config_stamp: Mutex<config::daemon::ConfigStamp>,
     /// Canonical workspace root.
     root: PathBuf,
-    /// Stable workspace key (blake3 of the canonical root).
+    /// The names this workspace's cache directory, lock and group open under: a caller-supplied id
+    /// each, else the derivation from the root.
+    identity: crate::workspace_id::StoreIdentity,
+    /// The pool key: [`identity`](Self::identity)'s workspace id (the blake3 of the canonical root
+    /// when none was supplied).
     key: String,
     /// Last time a request touched this entry; drives LRU eviction and the statusline idle report.
     last_used: Mutex<Instant>,
@@ -166,9 +183,8 @@ impl WorkspaceEntry {
     /// [`events`](crate::events) sink hears of as [`Evicted`](crate::events::EngineEvent::Evicted).
     fn revoke_evicted(&self) {
         self.revoke_index();
-        crate::events::emit(|| crate::events::EngineEvent::Evicted {
-            workspace: crate::workspace_id::WorkspaceId::from_root(&self.root),
-        });
+        let workspace = self.identity.workspace.clone();
+        crate::events::emit(|| crate::events::EngineEvent::Evicted { workspace });
     }
 
     /// Snapshot of the current config.
@@ -215,7 +231,7 @@ impl Drop for ServeConnGuard {
 pub struct AccessedWorkspace {
     /// Canonical workspace root.
     pub root: PathBuf,
-    /// Stable workspace key.
+    /// The workspace's id: the caller-supplied one, else the root-derived key.
     pub key: String,
     /// Seconds since this workspace was last touched.
     pub idle_secs: u64,
@@ -339,13 +355,13 @@ impl WorkspacePool {
     /// an error, never as a completed rescan.
     pub(crate) fn rescan(
         &self,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
         paths: Option<Vec<PathBuf>>,
         full: bool,
         embed: bool,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        self.rescan_as(root, paths, full, embed, false, cancel)
+        self.rescan_as(target, paths, full, embed, false, cancel)
     }
 
     /// [`rescan`](Self::rescan), saying whether `paths` were named by a person or an agent
@@ -355,15 +371,17 @@ impl WorkspacePool {
     /// [`crate::allocator::release_unused_memory`]), so a rescan's high-water mark does not stay resident.
     pub(crate) fn rescan_as(
         &self,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
         paths: Option<Vec<PathBuf>>,
         full: bool,
         embed: bool,
         verify: bool,
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        let _span = crate::spans::op_in_view("rescan", root, crate::store::VIEW_WORKING).entered();
-        let outcome = self.scan_workspace(root, paths, full, embed, verify, cancel);
+        let target = target.into();
+        let _span =
+            crate::spans::op_in_view_of("rescan", &target.identity.workspace, crate::store::VIEW_WORKING).entered();
+        let outcome = self.scan_workspace(&target, paths, full, embed, verify, cancel);
         // The scan stopped itself at the footprint hard ceiling: shed every hosted read stack with
         // no live connection too, then hand the pages back below. A rebuild reads the same blobs.
         if let Ok((stats, _)) = &outcome
@@ -378,7 +396,7 @@ impl WorkspacePool {
 
     fn scan_workspace(
         &self,
-        root: &Path,
+        target: &WorkspaceTarget,
         paths: Option<Vec<PathBuf>>,
         full: bool,
         embed: bool,
@@ -387,7 +405,7 @@ impl WorkspacePool {
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         // Taken here, not by the callers: every way into a scan passes through this function.
         let _scanning = self.blob_gc.scanning();
-        let entry = self.get_or_open(root)?;
+        let entry = self.get_or_open(target)?;
         entry.touch();
         let _busy = entry.begin_busy();
 
@@ -473,13 +491,13 @@ impl WorkspacePool {
     /// ran, which the caller must not present as a completed rescan.
     pub(crate) fn hosted_rescan(
         &self,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
         paths: Option<Vec<PathBuf>>,
         full: bool,
         embed: bool,
         verify: bool,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        self.rescan_as(root, paths, full, embed, verify, &self.scan_cancel)
+        self.rescan_as(target, paths, full, embed, verify, &self.scan_cancel)
     }
 
     /// Replace a poisoned code-index handle (a failed flush or commit; see
@@ -513,8 +531,12 @@ impl WorkspacePool {
 
     /// Run `f` against a workspace's open read-write [`Store`], opening it into the pool if cold.
     #[cfg(test)]
-    pub(crate) fn with_workspace<R>(&self, root: &Path, f: impl FnOnce(&Store) -> R) -> Result<R, WorkspacePoolError> {
-        let entry = self.get_or_open(root)?;
+    pub(crate) fn with_workspace<R>(
+        &self,
+        target: impl Into<WorkspaceTarget>,
+        f: impl FnOnce(&Store) -> R,
+    ) -> Result<R, WorkspacePoolError> {
+        let entry = self.get_or_open(target)?;
         let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f(&store))
     }
@@ -567,18 +589,44 @@ impl WorkspacePool {
         }
     }
 
-    /// Fetch the entry for `root`, opening it read-write and inserting it (evicting LRU past the
+    /// Refuse a hot entry opened under another identity than `target`'s: the workspace id names the
+    /// cache directory and lock, so a second group id cannot be opened beside it, and serving this
+    /// entry would answer from another group's index and memory.
+    fn check_identity(entry: &WorkspaceEntry, target: &WorkspaceTarget) -> Result<(), WorkspacePoolError> {
+        if entry.identity == target.identity {
+            return Ok(());
+        }
+        Err(WorkspacePoolError::IdentityConflict {
+            workspace: target.identity.workspace.to_string(),
+            open_group: entry.identity.group.to_string(),
+            requested_group: target.identity.group.to_string(),
+        })
+    }
+
+    /// Fetch the entry for `target`, opening it read-write and inserting it (evicting LRU past the
     /// cap) if cold. The returned `Arc` lets the caller run the scan after the map lock is dropped.
     ///
-    /// The map key stays [`store::workspace_key`], which canonicalizes internally — so two spellings
-    /// of one repo (`/tmp/x` and `/private/tmp/x`, `/repo` and `/repo/..//repo`) already collapse to
-    /// one entry, and the root-guard resolution below cannot change which entry a caller lands on.
-    /// The entry's `root`, however, is now the resolved path, because that is what gets opened.
-    fn get_or_open(&self, root: &Path) -> Result<std::sync::Arc<WorkspaceEntry>, WorkspacePoolError> {
-        let key = store::workspace_key(root);
+    /// The map key is the target's workspace id: the root-derived [`store::workspace_key`] when the
+    /// caller supplied none, which canonicalizes internally, so two spellings of one repo
+    /// (`/tmp/x` and `/private/tmp/x`, `/repo` and `/repo/..//repo`) collapse to one entry. Two
+    /// caller-supplied ids at one root are two entries, each with its own cache directory and lock.
+    /// An id names one workspace, so a request naming an id already hot with the SAME identity is
+    /// served that entry. A request naming it with a DIFFERENT group id is refused
+    /// ([`WorkspacePoolError::IdentityConflict`]) — one workspace id names one cache directory and
+    /// lock, so a second group's entry could not be opened beside it, and serving the hot one would
+    /// answer from the wrong group index.
+    /// The entry's `root`, however, is the resolved path, because that is what gets opened and
+    /// reported.
+    fn get_or_open(
+        &self,
+        target: impl Into<WorkspaceTarget>,
+    ) -> Result<std::sync::Arc<WorkspaceEntry>, WorkspacePoolError> {
+        let target = target.into();
+        let key = target.key().to_owned();
         {
             let hit = self.lock_map().get(&key).cloned();
             if let Some(entry) = hit {
+                Self::check_identity(&entry, &target)?;
                 self.refresh_config(&entry);
                 return Ok(entry);
             }
@@ -587,6 +635,7 @@ impl WorkspacePool {
         {
             let map = self.lock_map();
             if let Some(entry) = map.get(&key) {
+                Self::check_identity(entry, &target)?;
                 return Ok(entry.clone());
             }
         }
@@ -597,18 +646,18 @@ impl WorkspacePool {
         // `root` arrives straight off the wire (`hello.root`), so everything below uses the
         // RESOLVED path the guard returns — never the raw one. Opening the raw path is how a client
         // sending `/..` got `/` opened read-write past a guard that had approved something else.
-        let resolved = match config::root_guard::workspace_root_verdict(root) {
+        let resolved = match config::root_guard::workspace_root_verdict_at(&target.root, &target.cache_dir()) {
             Ok(resolved) => resolved,
             Err(refusal) => {
                 return Err(WorkspacePoolError::RootRefused {
-                    root: root.to_path_buf(),
-                    message: config::root_guard::refusal_message(root, refusal),
+                    root: target.root.clone(),
+                    message: config::root_guard::refusal_message(&target.root, refusal),
                 });
             }
         };
         let config_stamp = config::daemon::ConfigStamp::of(&resolved);
         let config = config::daemon::load_daemon(&resolved)?;
-        let store = Store::open_with_holder(&resolved, VIEW_WORKING, LockHolder::Daemon)?;
+        let store = Store::open_with_identity(&resolved, VIEW_WORKING, LockHolder::Daemon, target.identity.clone())?;
         let rebuild_pending = store.index_rebuild_needed;
         if rebuild_pending {
             tracing::warn!(root = %resolved.display(), "index is empty over a populated file map; scheduling a full rebuild");
@@ -620,6 +669,7 @@ impl WorkspacePool {
             config: std::sync::RwLock::new(std::sync::Arc::new(config)),
             config_stamp: Mutex::new(config_stamp),
             root: resolved,
+            identity: target.identity,
             key: key.clone(),
             last_used: Mutex::new(Instant::now()),
             full_scan_gen: std::sync::atomic::AtomicU64::new(0),

@@ -61,9 +61,8 @@ pub const FIELD_WAITED_MS: &str = "waited_ms";
 // String fields go in with `%`: the Chrome trace layer formats a plain `&str` with `Debug`, which
 // quotes and escapes it, and the quotes would otherwise leak into the trace.
 
-/// The root span of a scan of `root` into `view`.
-pub fn scan(root: &Path, view: &str) -> Span {
-    let workspace = crate::store_layout::workspace_key(root);
+/// The root span of a scan of the workspace `workspace` into `view`.
+pub fn scan(workspace: &crate::workspace_id::WorkspaceId, view: &str) -> Span {
     tracing::debug_span!("scan", workspace = %workspace, view = %view)
 }
 
@@ -124,6 +123,17 @@ pub fn op_in_view(name: &str, root: &Path, view: &str) -> Span {
     span
 }
 
+/// [`op_in_view`] for a workspace the caller already resolved by identity: the span names that
+/// workspace, not one derived from its root again.
+pub fn op_in_view_of(name: &str, workspace: &crate::workspace_id::WorkspaceId, view: &str) -> Span {
+    let span = op_unscoped(name);
+    if !span.is_disabled() {
+        span.record(FIELD_WORKSPACE, tracing::field::display(workspace.as_str()));
+    }
+    span.record(FIELD_VIEW, tracing::field::display(view));
+    span
+}
+
 /// Record on the current span that the call waited `waited` for an admission slot. A span without a
 /// `waited_ms` field ignores it, so it is safe to call under any span.
 pub fn record_wait(waited: std::time::Duration) {
@@ -143,12 +153,13 @@ pub struct PhaseSpan {
 }
 
 impl PhaseSpan {
-    /// A holder for a scan of `root`: each phase it enters and leaves is also reported to the
-    /// [`crate::events`] sink as a [`ScanPhase`](crate::events::EngineEvent::ScanPhase) event.
-    pub fn for_workspace(root: &Path) -> Self {
+    /// A holder for a scan of the workspace `workspace`: each phase it enters and leaves is also
+    /// reported to the [`crate::events`] sink as a
+    /// [`ScanPhase`](crate::events::EngineEvent::ScanPhase) event.
+    pub fn for_workspace(workspace: &crate::workspace_id::WorkspaceId) -> Self {
         Self {
             current: None,
-            workspace: Some(crate::workspace_id::WorkspaceId::from_root(root)),
+            workspace: Some(workspace.clone()),
             phase: None,
         }
     }

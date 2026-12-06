@@ -541,8 +541,8 @@ pub(crate) fn scan_with_observer_capped(
 ) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
-    let _scan_span = crate::spans::scan(root, &store.view).entered();
-    let mut phase_span = crate::spans::PhaseSpan::for_workspace(root);
+    let _scan_span = crate::spans::scan(&store.identity.workspace, &store.view).entered();
+    let mut phase_span = crate::spans::PhaseSpan::for_workspace(&store.identity.workspace);
     // Held for the whole pass and dropped on every exit — the two cancellation returns, the `?` on ~keep
     // a walk that hit the candidate ceiling, an unwinding panic. That is what makes a surviving ~keep
     // record mean "this process never ran a destructor", i.e. a hard kill (issue #62). Only the ~keep
