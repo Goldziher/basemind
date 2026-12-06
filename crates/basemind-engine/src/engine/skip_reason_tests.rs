@@ -26,7 +26,10 @@ fn a_source_file_no_rule_skips_has_no_reason() {
 #[test]
 fn a_bazel_prefixed_source_directory_is_not_skipped() {
     let reason = reason_of(
-        &[("tools/bazel-buildtools/parse_events.py", b"def parse():\n    return 1\n")],
+        &[(
+            "tools/bazel-buildtools/parse_events.py",
+            b"def parse():\n    return 1\n",
+        )],
         "tools/bazel-buildtools/parse_events.py",
         |_| {},
     );

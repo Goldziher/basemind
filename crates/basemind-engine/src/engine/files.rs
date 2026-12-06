@@ -313,7 +313,10 @@ mod tests {
             ..IndexFacts::default()
         };
         let message = not_indexed_because(dir.path(), "code_outline", &RelPath::from("a.py"), facts).to_string();
-        assert!(message.contains("it matches the `scan.exclude` pattern `gen`"), "{message}");
+        assert!(
+            message.contains("it matches the `scan.exclude` pattern `gen`"),
+            "{message}"
+        );
         assert!(message.contains("`index_rescan` cannot change that"), "{message}");
         assert!(!message.contains("Run `index_rescan"), "{message}");
     }

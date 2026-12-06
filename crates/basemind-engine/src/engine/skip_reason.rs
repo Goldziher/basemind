@@ -72,9 +72,7 @@ fn exclusion(config: &Config, filters: &Filters, rel: &str) -> Option<String> {
     if !filters.excluded(rel) {
         return None;
     }
-    let matching = |pattern: &str| {
-        globset::Glob::new(pattern).is_ok_and(|glob| glob.compile_matcher().is_match(rel))
-    };
+    let matching = |pattern: &str| globset::Glob::new(pattern).is_ok_and(|glob| glob.compile_matcher().is_match(rel));
     if let Some(pattern) = config
         .scan
         .exclude

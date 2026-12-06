@@ -332,8 +332,15 @@ impl Collapsed {
         let from = origin(first).min(source.len());
         let from = source[..from].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let at = origin(last).min(source.len());
-        let to = source[at..].iter().position(|&b| b == b'\n').map_or(source.len(), |i| at + i);
-        let to = if to > from && source[to - 1] == b'\r' { to - 1 } else { to };
+        let to = source[at..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(source.len(), |i| at + i);
+        let to = if to > from && source[to - 1] == b'\r' {
+            to - 1
+        } else {
+            to
+        };
         (from, to)
     }
 

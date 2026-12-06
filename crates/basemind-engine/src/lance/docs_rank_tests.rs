@@ -189,7 +189,12 @@ fn a_host_ranking_over_many_live_documents_posts_no_unbounded_parent_filter() {
     )
     .expect("ranking");
     assert!(
-        backend.filters.lock().unwrap().iter().all(|filter| filter.parents.is_none()),
+        backend
+            .filters
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|filter| filter.parents.is_none()),
         "the allowed set stayed out of the backend filter"
     );
     assert!(

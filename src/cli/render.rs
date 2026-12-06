@@ -763,7 +763,10 @@ mod tests {
         let out = String::from_utf8(buf).expect("utf8");
         assert!(!out.contains("@@"), "{out}");
         assert!(out.contains("beta_symbol") && out.contains("alpha_symbol"), "{out}");
-        assert!(out.contains("added (1 items)") && out.contains("removed (1 items)"), "{out}");
+        assert!(
+            out.contains("added (1 items)") && out.contains("removed (1 items)"),
+            "{out}"
+        );
     }
 
     #[test]

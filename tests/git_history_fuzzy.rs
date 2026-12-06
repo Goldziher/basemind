@@ -175,7 +175,12 @@ fn a_number_matches_only_itself_never_a_neighbour_one_edit_away() {
     let root = tempfile::tempdir().expect("tempdir");
     let at = root.path();
     git(at, &["init", "-q", "-b", "main"], ADA, "2025-01-01T00:00:00+00:00");
-    git(at, &["config", "commit.gpgsign", "false"], ADA, "2025-01-01T00:00:00+00:00");
+    git(
+        at,
+        &["config", "commit.gpgsign", "false"],
+        ADA,
+        "2025-01-01T00:00:00+00:00",
+    );
     let mut shas_by_number = Vec::new();
     for (day, number) in ["130101", "130103", "130133"].into_iter().enumerate() {
         let sha = commit(
@@ -202,9 +207,28 @@ fn an_author_name_does_not_match_a_one_letter_longer_name_when_exact_hits_exist(
     let root = tempfile::tempdir().expect("tempdir");
     let at = root.path();
     git(at, &["init", "-q", "-b", "main"], ADA, "2025-01-01T00:00:00+00:00");
-    git(at, &["config", "commit.gpgsign", "false"], ADA, "2025-01-01T00:00:00+00:00");
-    let cohn = commit(at, "a.txt", ("Jane Cohn", "jane.cohn@example.org"), "2025-01-10", "one", "");
-    let _cohen = commit(at, "b.txt", ("Jane Cohen", "jane.cohen@example.org"), "2025-01-11", "two", "");
+    git(
+        at,
+        &["config", "commit.gpgsign", "false"],
+        ADA,
+        "2025-01-01T00:00:00+00:00",
+    );
+    let cohn = commit(
+        at,
+        "a.txt",
+        ("Jane Cohn", "jane.cohn@example.org"),
+        "2025-01-10",
+        "one",
+        "",
+    );
+    let _cohen = commit(
+        at,
+        "b.txt",
+        ("Jane Cohen", "jane.cohen@example.org"),
+        "2025-01-11",
+        "two",
+        "",
+    );
     let (index, _) = sync(at);
     let hits = search(&index, &query("Jane Cohn", FtsScope::Author));
     assert_eq!(shas(&hits), vec![(cohn.as_str(), false)]);

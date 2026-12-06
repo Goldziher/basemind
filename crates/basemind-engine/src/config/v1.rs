@@ -590,11 +590,7 @@ mod tests {
     #[test]
     fn default_exclude_includes_bazel_generated_trees() {
         let exclude = ScanConfig::default().exclude;
-        for glob in [
-            "**/bazel-out/**",
-            "**/bazel-bin/**",
-            "**/bazel-testlogs/**",
-        ] {
+        for glob in ["**/bazel-out/**", "**/bazel-bin/**", "**/bazel-testlogs/**"] {
             assert!(
                 exclude.iter().any(|e| e == glob),
                 "default exclude is missing {glob}: {exclude:?}"

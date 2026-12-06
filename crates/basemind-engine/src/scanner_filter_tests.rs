@@ -856,7 +856,10 @@ fn bazel_prefixed_source_dir_is_not_floor_excluded() {
     let filters = default_filters();
     assert!(filters.allows("tools/bazel-buildtools/parse_events.py"));
     assert!(filters.allows("bazel-tools/gen.py"));
-    assert!(!filters.allows("bazel-out/k8-fastbuild/bin/x.py"), "output tree still excluded");
+    assert!(
+        !filters.allows("bazel-out/k8-fastbuild/bin/x.py"),
+        "output tree still excluded"
+    );
 }
 
 #[cfg(unix)]
@@ -876,7 +879,12 @@ fn bazel_output_symlink_is_still_excluded() {
         .filter_entry(move |dent| pruner.keep(dent))
         .build()
         .flatten()
-        .filter_map(|d| d.path().strip_prefix(&root).ok().map(|p| p.to_string_lossy().into_owned()))
+        .filter_map(|d| {
+            d.path()
+                .strip_prefix(&root)
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        })
         .collect();
     assert!(visited.iter().any(|p| p == "bazel-buildtools/real.py"), "{visited:?}");
     assert!(!visited.iter().any(|p| p.starts_with("bazel-myws/")), "{visited:?}");
