@@ -201,6 +201,7 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
         reason: format!("the group index cannot be attached: {error}"),
     })?;
 
+    stamp_imported_provenance(&tree.join("view"), src);
     let (imported, already_present, bytes) = place(data, &blob_stage, &staged)?;
 
     let groups_parent = target_group
@@ -227,6 +228,46 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
         bytes,
         vectors: manifest.vectors && !options.exclude_vectors,
     })
+}
+
+/// Mark the staged file map as taken over by an import, so `index_status` names the import instead
+/// of reading the exporter's `scanned` step. Best-effort: a map that cannot be read or rewritten
+/// keeps the exporter's provenance, which the first scan replaces anyway.
+fn stamp_imported_provenance(view_stage: &Path, src: &Path) {
+    let Ok(Some(mut index)) = crate::store::read_index(view_stage) else {
+        return;
+    };
+    // Keep the builder the exporter recorded: the manifest already checked every format constant
+    // and the model key, and no configuration is installed on every import path.
+    let Some(previous) = index.provenance.clone() else {
+        return;
+    };
+    let Some(digest) = blake3_of_file(src) else {
+        return;
+    };
+    let builder = previous.builder.clone();
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    index.provenance = Some(crate::index_provenance::Provenance::after_import(
+        Some(&previous),
+        builder,
+        None,
+        digest,
+        at,
+    ));
+    if let Ok(bytes) = rmp_serde::to_vec_named(&index) {
+        let _ = std::fs::write(view_stage.join(crate::store::INDEX_FILE), bytes);
+    }
+}
+
+/// The BLAKE3 digest of the archive file, streamed so a large archive is not read whole.
+fn blake3_of_file(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = blake3::Hasher::new();
+    std::io::copy(&mut file, &mut hasher).ok()?;
+    Some(hasher.finalize().to_hex().to_string())
 }
 
 /// Where an archive's `group/index.fjall/...` entry is staged: under this release's group-index
