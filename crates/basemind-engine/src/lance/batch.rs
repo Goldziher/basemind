@@ -85,6 +85,32 @@ impl LanceStore {
     /// [`RetrievalError::Store`] when the table cannot be read or written.
     #[cfg(feature = "code-search")]
     pub fn replace_code_chunks_many(&self, items: Vec<(String, Vec<super::CodeRow>)>) -> Result<(), RetrievalError> {
+        let hashes: Vec<String> = items.iter().map(|(hash, _)| hash.clone()).collect();
+        self.write_code_chunks(items, super::content_in(&hashes))
+    }
+
+    /// Write the rows of many contents, replacing only the rows whose `chunk_id` is in `items`: an
+    /// upsert of one chunk of a content leaves that content's other chunks alone.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read or written.
+    #[cfg(feature = "code-search")]
+    pub fn upsert_code_chunks_many(&self, items: Vec<(String, Vec<super::CodeRow>)>) -> Result<(), RetrievalError> {
+        let ids: Vec<String> = items
+            .iter()
+            .flat_map(|(_, rows)| rows.iter().map(|row| row.chunk_id.clone()))
+            .collect();
+        self.write_code_chunks(items, super::chunk_in(&ids))
+    }
+
+    /// Delete `predicate`'s rows and append `items`, one commit pair.
+    #[cfg(feature = "code-search")]
+    fn write_code_chunks(
+        &self,
+        items: Vec<(String, Vec<super::CodeRow>)>,
+        predicate: String,
+    ) -> Result<(), RetrievalError> {
         if items.is_empty() {
             return Ok(());
         }
@@ -107,9 +133,8 @@ impl LanceStore {
                     .with_context(|| format!("count {table_name} rows"))?
                     > 0
                 {
-                    let hashes: Vec<String> = items.iter().map(|(hash, _)| hash.clone()).collect();
                     table
-                        .delete(&super::content_in(&hashes))
+                        .delete(&predicate)
                         .await
                         .with_context(|| format!("delete {} contents from {table_name}", items.len()))?;
                     self.after_commit(&table, table_name).await;

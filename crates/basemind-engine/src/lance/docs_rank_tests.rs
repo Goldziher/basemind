@@ -74,6 +74,15 @@ impl crate::vector_backend::VectorBackend for Recording {
         self.inner.present(ns, collection, keys)
     }
 
+    fn stamps(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        keys: &[crate::vector_backend::RowKey],
+    ) -> Result<ahash::AHashMap<crate::vector_backend::RowKey, i64>, crate::scan_retrieval::RetrievalError> {
+        self.inner.stamps(ns, collection, keys)
+    }
+
     fn nearest(
         &self,
         ns: &crate::vector_backend::VectorNamespace,

@@ -9,6 +9,8 @@
 
 use std::collections::HashSet;
 
+use ahash::AHashMap;
+
 use crate::scan_retrieval::RetrievalError;
 
 /// The identity of an embedding model that stored vectors carry ([`crate::scan_retrieval::Embedder::model_id`]).
@@ -41,8 +43,25 @@ pub enum Collection {
 
 /// The key of a row within its parent ([`VectorRow::parent`]): writes are idempotent by key, so two
 /// hosts that embed the same content converge.
+///
+/// A memory row's key is its note's whole identity — scope, visibility, owner and note key, joined
+/// by [`memory_row_key`] — because a note key alone is unique only inside that identity.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct RowKey(pub String);
+
+/// The key of a memory row: its note's whole identity `(scope, visibility, owner, key)`, joined
+/// with the unit separator. The note key comes last and may itself contain the separator.
+#[must_use]
+pub fn memory_row_key(scope: &str, visibility: &str, owner: &str, key: &str) -> RowKey {
+    RowKey(format!("{scope}\u{1}{visibility}\u{1}{owner}\u{1}{key}"))
+}
+
+/// The note key a memory row key names: everything after the third separator, or the whole key when
+/// it is not an identity ([`memory_row_key`] was not used).
+#[must_use]
+pub fn memory_note_key(key: &RowKey) -> &str {
+    key.0.splitn(4, '\u{1}').nth(3).unwrap_or(&key.0)
+}
 
 /// A set of row keys.
 pub type KeySet = HashSet<RowKey>;
@@ -52,7 +71,7 @@ pub type KeySet = HashSet<RowKey>;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VectorRow {
     /// The row's key within its parent: a code chunk's id, a document chunk's key and ordinal, or a
-    /// memory note's key.
+    /// memory note's whole identity ([`memory_row_key`], distinct from the note key alone).
     pub key: RowKey,
     /// The key of the thing the row belongs to, when that is not the row itself: a code chunk's
     /// content hash, a document chunk's document key, a memory row's scope. `Filter::parents`
@@ -146,8 +165,8 @@ impl Filter {
 /// A row a query found.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorHit {
-    /// The row's locator: a code chunk's id, a document chunk's key and ordinal, or a memory note's
-    /// key.
+    /// The row's locator: a code chunk's id, a document chunk's key and ordinal, or a memory row's
+    /// key ([`memory_row_key`], which [`memory_note_key`] turns back into the note key).
     pub key: RowKey,
     /// How well it matched; higher is better in both lanes.
     pub score: f32,
@@ -186,6 +205,16 @@ pub trait VectorBackend: Send + Sync {
 
     /// The subset of `keys` that has a row.
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError>;
+
+    /// The `updated_at` each of `keys` that has a row was embedded from; a key with no row is
+    /// absent from the map. The memory store uses it to find notes whose row is missing or behind
+    /// their write; code and document backends may answer with an empty map.
+    fn stamps(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+    ) -> Result<AHashMap<RowKey, i64>, RetrievalError>;
 
     /// The `k` rows passing `filter` whose vectors are nearest `query`, best first.
     fn nearest(

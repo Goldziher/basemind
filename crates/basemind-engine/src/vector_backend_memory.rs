@@ -183,6 +183,24 @@ impl VectorBackend for MemoryBackend {
         }))
     }
 
+    fn stamps(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+    ) -> Result<ahash::AHashMap<RowKey, i64>, RetrievalError> {
+        Ok(self.with_rows(ns, collection, |table| {
+            keys.iter()
+                .filter_map(|key| {
+                    table
+                        .get(key)
+                        .and_then(|row| row.updated_at)
+                        .map(|updated_at| (key.clone(), updated_at))
+                })
+                .collect()
+        }))
+    }
+
     fn nearest(
         &self,
         ns: &VectorNamespace,

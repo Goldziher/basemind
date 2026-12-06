@@ -250,3 +250,143 @@ fn a_memory_row_is_deleted_by_the_namespace_its_filter_names() {
         .unwrap();
     assert_eq!(keys(&hits), ["note-b"], "only the named note went");
 }
+
+/// A code upsert replaces the rows of its own chunk ids, not every chunk of the content: upserting
+/// one chunk of a content leaves the others in place.
+#[test]
+fn a_code_upsert_replaces_only_its_own_chunk_rows() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    let chunk = |key: &str, vector: [f32; 4]| VectorRow {
+        parent: Some("content".to_string()),
+        ..VectorRow::new(key, vector.to_vec())
+    };
+    backend
+        .upsert(
+            &ns,
+            Collection::Code,
+            RowBatch(vec![chunk("content:0", [1.0, 0.0, 0.0, 0.0]), chunk("content:1", [0.0, 1.0, 0.0, 0.0])]),
+        )
+        .expect("the first write");
+    backend
+        .upsert(
+            &ns,
+            Collection::Code,
+            RowBatch(vec![chunk("content:0", [0.0, 0.0, 1.0, 0.0])]),
+        )
+        .expect("the second write");
+    let filter = Filter {
+        parents: Some([RowKey("content".to_string())].into_iter().collect()),
+        ..Filter::default()
+    };
+
+    let old = backend
+        .nearest(&ns, Collection::Code, &[0.0, 1.0, 0.0, 0.0], &filter, 5)
+        .unwrap();
+    let updated = backend
+        .nearest(&ns, Collection::Code, &[0.0, 0.0, 1.0, 0.0], &filter, 5)
+        .unwrap();
+
+    assert_eq!(keys(&old), ["content:1", "content:0"], "row 1 kept its old vector");
+    assert_eq!(keys(&updated), ["content:0", "content:1"], "row 0 took the new one");
+}
+
+/// A document upsert replaces the `(doc_key, chunk_ord)` rows in its batch, not every chunk of the
+/// document.
+#[test]
+fn a_document_upsert_replaces_only_its_own_chunk_rows() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    let chunk = |ord: u32, vector: [f32; 4]| VectorRow {
+        parent: Some("doc".to_string()),
+        ordinal: ord,
+        ..VectorRow::new(format!("doc\u{1}{ord}"), vector.to_vec())
+    };
+    backend
+        .upsert(
+            &ns,
+            Collection::Documents,
+            RowBatch(vec![chunk(0, [1.0, 0.0, 0.0, 0.0]), chunk(1, [0.0, 1.0, 0.0, 0.0])]),
+        )
+        .expect("the first write");
+    backend
+        .upsert(
+            &ns,
+            Collection::Documents,
+            RowBatch(vec![chunk(0, [0.0, 0.0, 1.0, 0.0])]),
+        )
+        .expect("the second write");
+    let filter = Filter {
+        parents: Some([RowKey("doc".to_string())].into_iter().collect()),
+        ..Filter::default()
+    };
+
+    let old = backend
+        .nearest(&ns, Collection::Documents, &[0.0, 1.0, 0.0, 0.0], &filter, 5)
+        .unwrap();
+    let updated = backend
+        .nearest(&ns, Collection::Documents, &[0.0, 0.0, 1.0, 0.0], &filter, 5)
+        .unwrap();
+
+    assert_eq!(
+        keys(&old),
+        ["doc\u{1}1", "doc\u{1}0"],
+        "chunk 1 kept its old vector"
+    );
+    assert_eq!(
+        keys(&updated),
+        ["doc\u{1}0", "doc\u{1}1"],
+        "chunk 0 took the new one"
+    );
+}
+
+/// A wrong-dimension row is refused before the write starts, so the rows already stored survive.
+#[test]
+fn a_wrong_dimension_upsert_leaves_the_rows_already_written() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    backend
+        .upsert(
+            &ns,
+            Collection::Code,
+            RowBatch(vec![VectorRow {
+                parent: Some("content".to_string()),
+                ..VectorRow::new("content:0", vec![1.0, 0.0, 0.0, 0.0])
+            }]),
+        )
+        .expect("the first write");
+
+    let refused = backend.upsert(
+        &ns,
+        Collection::Code,
+        RowBatch(vec![VectorRow {
+            parent: Some("content".to_string()),
+            ..VectorRow::new("content:0", vec![1.0])
+        }]),
+    );
+
+    assert!(
+        matches!(
+            refused,
+            Err(crate::scan_retrieval::RetrievalError::Store(_))
+        ),
+        "a wrong dimension is a store error: {refused:?}"
+    );
+    let filter = Filter {
+        parents: Some([RowKey("content".to_string())].into_iter().collect()),
+        ..Filter::default()
+    };
+    let hits = backend
+        .nearest(&ns, Collection::Code, &[1.0, 0.0, 0.0, 0.0], &filter, 5)
+        .unwrap();
+    assert_eq!(keys(&hits), ["content:0"], "the written row survived");
+}

@@ -873,6 +873,18 @@ fn content_in(hashes: &[String]) -> String {
     format!("content_hash IN ({list})")
 }
 
+/// `chunk_id IN ('a:0', 'a:1')` over `ids`: the rows of one batch, leaving its content's other
+/// chunks in place.
+#[cfg(feature = "code-search")]
+fn chunk_in(ids: &[String]) -> String {
+    let list = ids
+        .iter()
+        .map(|id| format!("'{}'", escape_sql_literal(id)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("chunk_id IN ({list})")
+}
+
 /// Single-quote escape for the simple SQL-literal predicates we use.
 fn escape_sql_literal(s: &str) -> String {
     s.replace('\'', "''")

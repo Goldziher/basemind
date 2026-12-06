@@ -11,6 +11,7 @@ pub mod ops;
 pub mod test_support;
 pub mod transfer;
 pub mod vectors;
+mod vectors_backend;
 
 use std::sync::{Arc, Mutex, PoisonError};
 

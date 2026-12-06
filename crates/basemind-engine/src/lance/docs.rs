@@ -30,6 +30,23 @@ pub use crate::store::doc_key;
 /// Keys per `doc_key IN (...)` statement of a write or a lookup.
 const KEYS_PER_STATEMENT: usize = 2_000;
 
+/// `(doc_key = 'a' AND chunk_ord IN (0, 2)) OR (doc_key = 'b' AND chunk_ord IN (1))`: the chunk
+/// rows one batch replaces, leaving a document's other chunks in place.
+fn chunk_pairs_predicate(docs: &[DocRows]) -> String {
+    docs.iter()
+        .filter(|doc| !doc.chunks.is_empty())
+        .map(|doc| {
+            let ords: Vec<String> = doc.chunks.iter().map(|chunk| chunk.chunk_ord.to_string()).collect();
+            format!(
+                "(doc_key = '{}' AND chunk_ord IN ({}))",
+                escape_sql_literal(&doc.doc_key),
+                ords.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
 /// Directory of a repository group's retrieval stores, under the group directory
 /// (`cache/groups/<group>/lance/`).
 pub const GROUP_STORE_DIR: &str = crate::store_layout::GROUP_LANCE_DIR;
@@ -382,6 +399,75 @@ impl DocStore {
                 .await
                 .context("insert docs rows")?;
             self.lance.after_commit(&table, DOCS_TABLE).await;
+            Ok(())
+        })
+        .map_err(|error| RetrievalError::store(&error))
+    }
+
+    /// Write the rows of `docs`, replacing only the chunk rows whose `(doc_key, chunk_ord)` pair is
+    /// in `docs` (and each document row, which the batch replaces whole): an upsert of one chunk of
+    /// a document leaves that document's other chunks in place.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be written.
+    pub fn upsert_rows(&self, docs: &[DocRows]) -> Result<(), RetrievalError> {
+        if docs.is_empty() {
+            return Ok(());
+        }
+        let _shared = self.gate.read();
+        let keys: Vec<String> = docs.iter().map(|doc| doc.doc_key.clone()).collect();
+        let pairs = chunk_pairs_predicate(docs);
+        let dim = self.lance.dim();
+        self.block_on(async {
+            // The document rows go first: a key is never present without its chunk rows.
+            let meta = self.table(DOCS_TABLE).await?;
+            if meta
+                .count_rows(None)
+                .await
+                .with_context(|| format!("count {DOCS_TABLE}"))?
+                > 0
+            {
+                for part in keys.chunks(KEYS_PER_STATEMENT) {
+                    let list: Vec<String> = part
+                        .iter()
+                        .map(|key| format!("'{}'", escape_sql_literal(key)))
+                        .collect();
+                    meta.delete(&format!("doc_key IN ({})", list.join(", ")))
+                        .await
+                        .with_context(|| format!("delete {} doc rows", part.len()))?;
+                    self.lance.after_commit(&meta, DOCS_TABLE).await;
+                }
+            }
+            if !pairs.is_empty() {
+                let chunks = self.table(DOC_CHUNKS_TABLE).await?;
+                if chunks
+                    .count_rows(None)
+                    .await
+                    .with_context(|| format!("count {DOC_CHUNKS_TABLE}"))?
+                    > 0
+                {
+                    chunks
+                        .delete(&pairs)
+                        .await
+                        .context("delete doc_chunks rows")?;
+                    self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
+                }
+            }
+            if docs.iter().any(|doc| !doc.chunks.is_empty()) {
+                let chunks = self.table(DOC_CHUNKS_TABLE).await?;
+                chunks
+                    .add(chunks_batch(dim, docs)?)
+                    .execute()
+                    .await
+                    .context("insert doc_chunks rows")?;
+                self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
+            }
+            meta.add(super::docs_schema::docs_batch(docs)?)
+                .execute()
+                .await
+                .context("insert docs rows")?;
+            self.lance.after_commit(&meta, DOCS_TABLE).await;
             Ok(())
         })
         .map_err(|error| RetrievalError::store(&error))

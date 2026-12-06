@@ -220,6 +220,24 @@ fn a_host_collected_backend_is_never_swept() {
 }
 
 #[test]
+fn a_document_row_is_present_by_its_parent_key() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let doc = VectorRow {
+        parent: Some("doc".to_string()),
+        ordinal: 0,
+        ..VectorRow::new("doc\u{1}0", vec![1.0, 0.0])
+    };
+    backend
+        .upsert(&ns, Collection::Documents, RowBatch(vec![doc]))
+        .unwrap();
+
+    let present = backend.present(&ns, Collection::Documents, &[key("doc")]).unwrap();
+
+    assert_eq!(present.len(), 1, "a document is held under its doc key, not its chunk key");
+}
+
+#[test]
 fn a_large_component_does_not_overflow_the_similarity() {
     let backend = MemoryBackend::new();
     let ns = namespace("repo");

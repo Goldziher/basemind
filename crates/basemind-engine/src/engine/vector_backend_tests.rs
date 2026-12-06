@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::config::ConfigV1;
-use crate::engine::types::memory::{MemoryPutParams, MemorySearchAnswer, MemorySearchToolParams};
+use crate::engine::types::memory::{MemoryPutParams, MemorySearchAnswer, MemorySearchToolParams, Visibility};
 use crate::engine::types::search::{CodeSearchParams, DocsSearchParams};
 use crate::engine::workspace::{OpenOptions, Workspace};
 use crate::scan_retrieval::{Embedder, EmbedderSpec, Retrieval, RetrievalError};
@@ -608,4 +608,141 @@ fn the_host_code_writer_reuses_the_sidecar_vectors() {
             "the row carries the cache's vector, not a second embedding"
         );
     }
+}
+
+/// The note keys a `memory_search` answers with, under `visibility`.
+fn memory_hits(workspace: &Workspace, query: &str, visibility: Visibility) -> Vec<String> {
+    let params: MemorySearchToolParams = serde_json::from_value(serde_json::json!({
+        "query": query,
+        "visibility": visibility,
+    }))
+    .expect("memory params");
+    let MemorySearchAnswer::Search(found) = workspace.memory_search(params).expect("memory_search answers") else {
+        panic!("a query answers with hits");
+    };
+    found.hits.into_iter().map(|hit| hit.key).collect()
+}
+
+fn memory_upserts(backend: &MemoryBackend) -> Vec<RowKey> {
+    backend
+        .upserted()
+        .into_iter()
+        .filter(|(collection, _)| *collection == Collection::Memory)
+        .map(|(_, key)| key)
+        .collect()
+}
+
+/// A memory row is keyed by its note's whole identity, so a group note and an individual note of
+/// the same key are two rows, and removing one leaves the other.
+#[test]
+fn a_group_and_an_individual_note_of_one_key_are_two_rows() {
+    let (_root, workspace, backend) = host();
+    for visibility in [Visibility::Group, Visibility::Individual] {
+        workspace
+            .memory_put(MemoryPutParams {
+                key: "n1".to_string(),
+                value: "retry a failed upload".to_string(),
+                tags: None,
+                embed: true,
+                visibility,
+            })
+            .expect("save");
+    }
+    let ns = workspace.vector_namespace().expect("namespace");
+    let group = crate::vector_backend::memory_row_key(&workspace.scope, "group", "", "n1");
+    let individual = crate::vector_backend::memory_row_key(
+        &workspace.scope,
+        "individual",
+        &workspace.memory_owner,
+        "n1",
+    );
+    assert_ne!(group, individual);
+    assert_eq!(
+        backend.present(&ns, Collection::Memory, std::slice::from_ref(&group)).expect("present").len(),
+        1,
+        "the group row"
+    );
+    assert_eq!(
+        backend
+            .present(&ns, Collection::Memory, std::slice::from_ref(&individual))
+            .expect("present")
+            .len(),
+        1,
+        "the individual row"
+    );
+    for visibility in [Visibility::Group, Visibility::Individual] {
+        assert_eq!(
+            memory_hits(&workspace, "retry upload", visibility),
+            ["n1"],
+            "{visibility:?} finds its own note"
+        );
+    }
+
+    crate::engine::memory::vectors::delete_vector_row(
+        &workspace,
+        Visibility::Individual,
+        &workspace.memory_owner,
+        "n1",
+    );
+
+    assert!(
+        backend
+            .present(&ns, Collection::Memory, &[individual])
+            .expect("present")
+            .is_empty(),
+        "the individual row went"
+    );
+    assert_eq!(
+        backend.present(&ns, Collection::Memory, &[group]).expect("present").len(),
+        1,
+        "the group row stayed"
+    );
+}
+
+/// A note saved with `embed: false` has no row, and the next search reconciles it; a re-saved note
+/// is embedded again, and a search that finds the namespace level writes nothing.
+#[test]
+fn a_note_saved_without_an_embedding_is_found_by_the_next_search() {
+    let (_root, workspace, backend) = host();
+    let ns = workspace.vector_namespace().expect("namespace");
+    let save = |value: &str| {
+        workspace
+            .memory_put(MemoryPutParams {
+                key: "owed".to_string(),
+                value: value.to_string(),
+                tags: None,
+                embed: false,
+                visibility: Visibility::Group,
+            })
+            .expect("save")
+    };
+
+    let first = save("retry a failed upload");
+    assert!(memory_upserts(&backend).is_empty(), "embed: false wrote no row");
+    assert_eq!(memory_hits(&workspace, "retry upload", Visibility::Group), ["owed"]);
+    let rows = backend.rows(&ns, Collection::Memory);
+    assert_eq!(rows.len(), 1, "the search wrote the note's row");
+    assert_eq!(rows[0].updated_at, Some(first.updated_at));
+
+    let second = save("retry a failed upload before giving up");
+    assert!(
+        second.updated_at > first.updated_at,
+        "the re-save is a later write"
+    );
+    assert_eq!(memory_hits(&workspace, "retry upload", Visibility::Group), ["owed"]);
+    let rows = backend.rows(&ns, Collection::Memory);
+    assert_eq!(
+        rows[0].updated_at,
+        Some(second.updated_at),
+        "the re-saved note was embedded again"
+    );
+    assert_eq!(memory_upserts(&backend).len(), 2, "one write per reconciliation");
+
+    let steady = memory_upserts(&backend).len();
+    assert_eq!(memory_hits(&workspace, "retry upload", Visibility::Group), ["owed"]);
+    assert_eq!(
+        memory_upserts(&backend).len(),
+        steady,
+        "a level namespace writes nothing on the next search"
+    );
 }

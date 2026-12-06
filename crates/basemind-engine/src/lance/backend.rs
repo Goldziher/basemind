@@ -191,6 +191,16 @@ impl LanceBackend {
         RowKey(format!("{}\u{1}{}", hit.doc_key, hit.chunk_ord))
     }
 
+    /// The `(scope, visibility, owner)` a memory row key names ([`crate::vector_backend::memory_row_key`]),
+    /// or the namespace's group tier when the key is not an identity.
+    fn memory_namespace<'a>(&'a self, ns: &'a VectorNamespace, key: &'a str) -> (&'a str, &'a str, &'a str) {
+        let mut parts = key.splitn(4, '\u{1}');
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(scope), Some(visibility), Some(owner), Some(_)) => (scope, visibility, owner),
+            _ => (ns.partition.as_str(), "group", ""),
+        }
+    }
+
     /// The keys a [`Filter`] allows a document lane to see: its parents and its explicit keys.
     #[cfg(feature = "documents")]
     fn doc_keys(filter: &Filter) -> Option<Vec<String>> {
@@ -270,6 +280,23 @@ impl VectorBackend for LanceBackend {
         if batch.0.is_empty() {
             return Ok(());
         }
+        // Refuse a wrong-length vector before any store is touched: the delete that starts a write
+        // would otherwise run before the batch builder rejects the rows and destroys the old ones.
+        if let Some(row) = batch
+            .0
+            .iter()
+            .find(|row| row.vector.is_empty() || row.vector.len() != usize::from(ns.dim))
+        {
+            return Err(RetrievalError::Store(
+                format!(
+                    "row {:?} has {} dimensions, the namespace holds {}",
+                    row.key.0,
+                    row.vector.len(),
+                    ns.dim
+                )
+                .into(),
+            ));
+        }
         match collection {
             Collection::Code => {
                 #[cfg(feature = "code-search")]
@@ -294,7 +321,7 @@ impl VectorBackend for LanceBackend {
                     let store = self
                         .code_store(ns, true)?
                         .ok_or_else(|| RetrievalError::Store("the code store did not open".into()))?;
-                    store.replace_code_chunks_many(by_content.into_iter().collect())
+                    store.upsert_code_chunks_many(by_content.into_iter().collect())
                 }
                 #[cfg(not(feature = "code-search"))]
                 Err(collection_missing(collection, "code-search"))
@@ -348,7 +375,7 @@ impl VectorBackend for LanceBackend {
                     let store = self
                         .docs_store(ns, true)?
                         .ok_or_else(|| RetrievalError::Store("the document store did not open".into()))?;
-                    store.write(&docs)
+                    store.upsert_rows(&docs)
                 }
                 #[cfg(not(feature = "documents"))]
                 Err(collection_missing(collection, "documents"))
@@ -359,7 +386,7 @@ impl VectorBackend for LanceBackend {
                     let updated_at = row.updated_at.unwrap_or(0);
                     let note = MemoryRow {
                         scope: row.parent.unwrap_or_else(|| ns.partition.clone()),
-                        key: row.key.0,
+                        key: crate::vector_backend::memory_note_key(&row.key).to_string(),
                         tags: row.tags,
                         visibility: row.visibility.unwrap_or_else(|| "group".to_string()),
                         agent_id: row.owner.unwrap_or_default(),
@@ -428,9 +455,13 @@ impl VectorBackend for LanceBackend {
                 let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
                 let visibility = filter.visibility.as_deref().unwrap_or("group");
                 let owner = filter.owner.as_deref().unwrap_or("");
-                let keys: Vec<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                let keys: Vec<String> = keys
+                    .iter()
+                    .map(|key| crate::vector_backend::memory_note_key(key).to_string())
+                    .collect();
+                let note_keys: Vec<&str> = keys.iter().map(String::as_str).collect();
                 store
-                    .delete_memory_keys(scope, visibility, owner, &keys, None)
+                    .delete_memory_keys(scope, visibility, owner, &note_keys, None)
                     .map(|_| ())
             }
         }
@@ -478,15 +509,58 @@ impl VectorBackend for LanceBackend {
                 let Some(store) = self.memory_store(ns, false)? else {
                     return Ok(KeySet::default());
                 };
-                let stamps = store.memory_stamps(ns.partition.as_str(), "group", "")?;
-                wanted
-                    .into_iter()
-                    .filter(|key| stamps.stamps.contains_key(key))
-                    .map(RowKey)
-                    .collect()
+                let mut present = KeySet::default();
+                for key in &wanted {
+                    let (scope, visibility, owner) = self.memory_namespace(ns, key);
+                    let stamps = store.memory_stamps(scope, visibility, owner)?;
+                    if stamps.stamps.contains_key(crate::vector_backend::memory_note_key(&RowKey(key.clone()))) {
+                        present.insert(RowKey(key.clone()));
+                    }
+                }
+                present
             }
         };
         Ok(present)
+    }
+
+    fn stamps(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+    ) -> Result<AHashMap<RowKey, i64>, RetrievalError> {
+        self.check(ns)?;
+        match collection {
+            Collection::Memory => {
+                let Some(store) = self.memory_store(ns, false)? else {
+                    return Ok(AHashMap::new());
+                };
+                // The identity key carries the namespace a note lives in; group the page by it so one
+                // `memory_stamps` read answers each namespace.
+                let mut groups: AHashMap<(String, String, String), Vec<&RowKey>> = AHashMap::new();
+                for key in keys {
+                    let (scope, visibility, owner) = self.memory_namespace(ns, &key.0);
+                    groups
+                        .entry((scope.to_string(), visibility.to_string(), owner.to_string()))
+                        .or_default()
+                        .push(key);
+                }
+                let mut found = AHashMap::new();
+                for ((scope, visibility, owner), group) in groups {
+                    let stamps = store.memory_stamps(&scope, &visibility, &owner)?;
+                    for key in group {
+                        if let Some(updated_at) =
+                            stamps.stamps.get(crate::vector_backend::memory_note_key(key))
+                        {
+                            found.insert(key.clone(), *updated_at);
+                        }
+                    }
+                }
+                Ok(found)
+            }
+            // Only the memory table records the write a row was embedded from.
+            Collection::Code | Collection::Documents => Ok(AHashMap::new()),
+        }
     }
 
     fn nearest(

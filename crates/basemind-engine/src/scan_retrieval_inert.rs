@@ -206,6 +206,15 @@ impl crate::vector_backend::VectorBackend for Inert {
         Ok(crate::vector_backend::KeySet::default())
     }
 
+    fn stamps(
+        &self,
+        _ns: &crate::vector_backend::VectorNamespace,
+        _collection: crate::vector_backend::Collection,
+        _keys: &[crate::vector_backend::RowKey],
+    ) -> Result<ahash::AHashMap<crate::vector_backend::RowKey, i64>, RetrievalError> {
+        Ok(ahash::AHashMap::new())
+    }
+
     fn nearest(
         &self,
         _ns: &crate::vector_backend::VectorNamespace,
