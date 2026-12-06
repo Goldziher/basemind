@@ -1,7 +1,7 @@
 //! The scan-time workspace byte cap (issue #562, ADR-0061).
 
 use crate::config::ConfigV1;
-use crate::scanner::{EmbedMode, NullObserver, ScanReport, ScanSource, scan_with_observer_capped};
+use crate::scanner::{EmbedMode, NullObserver, ScanReport, ScanSource, scan_with_observer_capped_with_sink};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache, read_status_sidecar};
 use crate::store_gc_workspace_cap::{WorkspaceCaps, workspace_usage};
 
@@ -23,7 +23,8 @@ fn workspace() -> (tempfile::TempDir, Store) {
 }
 
 fn scan_with(root: &std::path::Path, store: &mut Store, caps: WorkspaceCaps) -> ScanReport {
-    scan_with_observer_capped(
+    scan_with_observer_capped_with_sink(
+        &crate::events::Sink::process_default(),
         root,
         store,
         &ConfigV1::with_defaults(),

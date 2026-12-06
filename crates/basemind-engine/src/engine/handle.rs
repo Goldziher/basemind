@@ -34,6 +34,8 @@ pub struct Engine {
 #[derive(Clone, Default)]
 pub(super) struct Seams {
     pub(super) token_estimate: Option<Arc<dyn TokenEstimate>>,
+    /// The host's events sink; the process default when the builder set none.
+    pub(super) events: crate::events::Sink,
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(super) reranker: Option<Arc<dyn crate::embeddings::Reranker>>,
 }
@@ -97,10 +99,16 @@ impl Engine {
         Self { config, seams, pools }
     }
 
-    /// Hand the workspace the seams this engine holds: its reranker and its token estimate, and the
-    /// pools and probe its scans run under.
+    /// Hand the workspace the seams this engine holds: its reranker and its token estimate, the
+    /// pools and probe its scans run under, and the events sink it reports to.
     pub(super) fn equip(&self, workspace: &super::Workspace) {
         workspace.set_pools(Arc::clone(&self.pools));
+        // A second engine equipping a workspace another one already equipped would silently keep the
+        // first engine's sink; the workspace is opened once per engine, so that is a bug.
+        debug_assert!(
+            workspace.set_events(self.seams.events.clone()),
+            "workspace already equipped with a sink"
+        );
         if let Some(estimate) = &self.seams.token_estimate {
             workspace.set_token_estimate(Arc::clone(estimate));
         }

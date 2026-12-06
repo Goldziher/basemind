@@ -6,21 +6,27 @@ use crate::scanner::{FileResult, FileStatus};
 use crate::store::Store;
 
 /// Report `outcomes`, the next chunk of a pass over `total` candidates of which `scanned_before` are
-/// done, to the sink: one [`EngineEvent::DegradedFile`] per degraded file, then one
-/// [`EngineEvent::ScanProgress`]. Builds nothing when no sink is installed. The events name the
+/// done, to the engine's `events` sink: one [`EngineEvent::DegradedFile`] per degraded file, then one
+/// [`EngineEvent::ScanProgress`]. Builds nothing when the sink hears nothing. The events name the
 /// identity `store` opened under, so two ids at one root stay apart.
-pub(crate) fn report_chunk(store: &Store, outcomes: &[FileResult], scanned_before: usize, total: usize) {
-    if !events::is_listening() {
+pub(crate) fn report_chunk(
+    events: &events::Sink,
+    store: &Store,
+    outcomes: &[FileResult],
+    scanned_before: usize,
+    total: usize,
+) {
+    if !events.is_listening() {
         return;
     }
     let workspace = &store.identity.workspace;
     for reason in outcomes.iter().filter_map(|outcome| degraded(&outcome.status)) {
-        events::emit(|| EngineEvent::DegradedFile {
+        events.emit(|| EngineEvent::DegradedFile {
             workspace: workspace.clone(),
             reason,
         });
     }
-    events::emit(|| EngineEvent::ScanProgress {
+    events.emit(|| EngineEvent::ScanProgress {
         workspace: workspace.clone(),
         scanned: scanned_before.saturating_add(outcomes.len()).min(total),
         total,

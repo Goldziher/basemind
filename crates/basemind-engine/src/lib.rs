@@ -178,6 +178,8 @@ pub mod scanner_named;
 pub mod scanner_policy;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_read;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod scanner_sink;
 mod scanner_source;
 mod scanner_stamp;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
