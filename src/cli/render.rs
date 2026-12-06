@@ -206,6 +206,11 @@ fn render_human_counting(tool_name: &str, value: &Value, out: &mut impl Write, c
     };
     match value {
         Value::Object(map) => {
+            // A structural `git diff` lists symbols, not hunks: its rows have no hunk fields, so
+            // the hunk arm would print each as an empty `@@ -0,0 +0,0 @@`.
+            if tool_name == "git_diff" && map.contains_key("added") && map.contains_key("removed") {
+                return render_structural_diff(map, out);
+            }
             let object_arrays: Vec<(&str, &Vec<Value>)> = map
                 .iter()
                 .filter_map(|(k, v)| match v {
@@ -445,6 +450,28 @@ fn grep_matches(hits: &Value) -> u64 {
 
 /// Render an array of objects as an aligned table. Columns are the union of keys
 /// of the first item (stable order), with nested arrays/objects collapsed.
+/// A structural `git diff`: each symbol added or removed, marked, with the unchanged count. The
+/// rows carry a `name` and `kind`, not line ranges, so they are not hunks.
+fn render_structural_diff(map: &serde_json::Map<String, Value>, out: &mut impl Write) -> Result<()> {
+    let path = map.get("path").and_then(Value::as_str).unwrap_or("");
+    let rev = map.get("rev").and_then(Value::as_str).unwrap_or("");
+    writeln!(out, "  {path} ({rev})")?;
+    for (key, marker) in [("added", '+'), ("removed", '-')] {
+        for row in map.get(key).and_then(Value::as_array).into_iter().flatten() {
+            let name = row.get("name").and_then(Value::as_str).unwrap_or("");
+            let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
+            writeln!(out, "  {marker} {name} {kind}")?;
+        }
+    }
+    if let Some(common) = map.get("common").and_then(Value::as_u64) {
+        writeln!(out, "  {common} unchanged")?;
+    }
+    if let Some(note) = map.get("note").and_then(Value::as_str) {
+        writeln!(out, "  note: {note}")?;
+    }
+    Ok(())
+}
+
 fn render_table(tool_name: &str, items: &[Value], out: &mut impl Write, cut: &mut Truncated) -> Result<()> {
     if items.is_empty() {
         writeln!(out, "  (none)")?;
@@ -731,6 +758,24 @@ mod tests {
         let out = String::from_utf8(buf).expect("utf8");
         assert!(out.contains("@@ -2,1 +2,1 @@\n-old\n+"), "{out}");
         assert!(out.contains(&"x".repeat(400)), "{out}");
+    }
+
+    #[test]
+    fn structural_git_diff_rows_print_their_symbol_names_not_empty_hunks() {
+        let mut buf = Vec::new();
+        let value = json!({
+            "path": "m.py",
+            "rev": "HEAD~1",
+            "added": [{"name": "b", "kind": "function"}],
+            "removed": [{"name": "a", "kind": "function"}],
+            "common": 2,
+        });
+        render_human("git_diff", &value, &mut buf).expect("render");
+        let out = String::from_utf8(buf).expect("utf8");
+        assert!(out.contains("+ b function"), "{out}");
+        assert!(out.contains("- a function"), "{out}");
+        assert!(out.contains("2 unchanged"), "{out}");
+        assert!(!out.contains("@@ -0,0 +0,0 @@"), "{out}");
     }
 
     #[test]

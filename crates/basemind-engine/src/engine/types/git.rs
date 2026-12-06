@@ -799,8 +799,8 @@ pub struct HunkView {
     pub old_line_count: u32,
     pub new_line_start: u32,
     pub new_line_count: u32,
-    /// The added lines when nothing was removed, the removed lines when nothing was added, else the
-    /// removed lines prefixed `-` followed by the added lines prefixed `+`.
+    /// The removed lines prefixed `-` followed by the added lines prefixed `+` (either side may be
+    /// empty, and every line still carries its marker).
     pub text: String,
 }
 

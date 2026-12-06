@@ -71,6 +71,10 @@ by `hash_mode`, `basemind git log --symbol <name> --hash-mode <mode>` or
 | --- | --- |
 | `normalized` (default) | the bytes differ after comments are removed and whitespace runs collapsed |
 | `structural` | the syntax tree differs: a name, an operator, a keyword or a literal's contents |
+
+A hunk's `text` prefixes every line with `+` or `-`, including a hunk that only adds or only
+deletes. A structural diff prints `+ name kind` for each symbol added and `- name kind` for each
+removed, then the count of unchanged symbols.
 | `structural-loose` (CLI) or `structural_loose` (`git_log` `hash_mode`) | as `structural`, except a literal's contents, so a number or string edit is not a change |
 
 Comments, whitespace, brackets, commas, semicolons and line ends never count in the structural modes.

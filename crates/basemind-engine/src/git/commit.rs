@@ -321,24 +321,19 @@ pub(super) fn compute_hunks(old: &[u8], new: &[u8]) -> (Vec<Hunk>, bool) {
         lossy |= push_lines(&mut removed, old, &old_lines, hunk.before.start..hunk.before.end);
         let mut added = String::new();
         lossy |= push_lines(&mut added, new, &new_lines, hunk.after.start..hunk.after.end);
-        let text = if removed_count == 0 {
-            added
-        } else if added_count == 0 {
-            removed
-        } else {
-            let mut s = String::with_capacity(removed.len() + added.len());
-            for line in removed.lines() {
-                s.push('-');
-                s.push_str(line);
-                s.push('\n');
-            }
-            for line in added.lines() {
-                s.push('+');
-                s.push_str(line);
-                s.push('\n');
-            }
-            s
-        };
+        // Every line carries its marker, including in a pure add or delete: without it a reader
+        // cannot tell an added block from a removed one.
+        let mut text = String::with_capacity(removed.len() + added.len());
+        for line in removed.lines() {
+            text.push('-');
+            text.push_str(line);
+            text.push('\n');
+        }
+        for line in added.lines() {
+            text.push('+');
+            text.push_str(line);
+            text.push('\n');
+        }
         out.push(Hunk {
             kind,
             old_line_start: hunk.before.start + 1,

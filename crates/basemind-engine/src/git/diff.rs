@@ -485,7 +485,7 @@ mod tests {
             .expect("diff")
             .expect("present");
         assert!(appended.lossy_text);
-        assert_eq!(hunk_rows(&appended), [(HunkKind::Added, 4, 0, 4, 1, "fa\u{FFFD}ade\n")]);
+        assert_eq!(hunk_rows(&appended), [(HunkKind::Added, 4, 0, 4, 1, "+fa\u{FFFD}ade\n")]);
 
         std::fs::write(root.join("latin1.txt"), b"first\nna\xefve caf\xe9\nlast\nfacade\n").expect("write");
         let utf8_only = repo
@@ -493,6 +493,6 @@ mod tests {
             .expect("diff")
             .expect("present");
         assert!(!utf8_only.lossy_text, "the only hunk line is UTF-8");
-        assert_eq!(hunk_rows(&utf8_only), [(HunkKind::Added, 4, 0, 4, 1, "facade\n")]);
+        assert_eq!(hunk_rows(&utf8_only), [(HunkKind::Added, 4, 0, 4, 1, "+facade\n")]);
     }
 }
