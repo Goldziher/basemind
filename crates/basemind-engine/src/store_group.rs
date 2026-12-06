@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Index, LockHolder, Store, StoreError, acquire_lock_as};
+use super::{Index, LockHolder, QUERY_WAIT, Store, StoreError, acquire_lock_as, acquire_lock_waiting_as};
 use crate::data_root::DataRoot;
 use crate::index::group::{GroupDb, GroupLock};
 use crate::index::{IndexDb, IndexError};
@@ -185,14 +185,15 @@ pub enum ReadAccess {
     /// Only through a handle the process already holds: a long-lived reader (`serve` beside a
     /// writer) must never hold the group lock, or every writer of the group would wait on it.
     HeldHandle,
-    /// Also by taking a free group lock without waiting and opening the database for reading only,
-    /// for the length of one CLI command run with no daemon (ADR-0036 rule 3).
+    /// Also by taking the group lock, waiting a bounded time for it, and opening the database for
+    /// reading only, for the length of one CLI command run with no daemon (ADR-0036 rule 3).
     BriefLock,
 }
 
-/// The group database opened for a one-shot query: under the group lock taken without waiting, by
-/// an open that writes no row. `None` when the lock is held (the holder writes; serve from blobs),
-/// the database does not exist, or no writer has opened it yet.
+/// The group database opened for a one-shot query: under the group lock, by an open that writes no
+/// row. A held lock is waited for up to [`QUERY_WAIT`], so concurrent one-shot queries queue instead
+/// of degrading. `None` when the lock is still held after the wait (serve from blobs), the database
+/// does not exist, or no writer has opened it yet.
 fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> {
     let db_dir = group_db_dir_in(dir);
     if !db_dir.join(crate::index::INDEX_DIR).is_dir() {
@@ -213,7 +214,13 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
                 Err(error) => return Err(error),
             }
         }
-        Err(StoreError::Locked { .. }) => return Ok(None),
+        // Another one-shot query, or a writer: a query waits its turn (it holds the lock for one
+        // command), and only a lock still held after the wait is served from blobs.
+        Err(StoreError::Locked { .. }) => match acquire_lock_waiting_as(dir, LockHolder::Query, QUERY_WAIT) {
+            Ok(lock) => lock,
+            Err(StoreError::Locked { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        },
         Err(error) => return Err(error),
     };
     match GroupDb::open_shared_for_reading(&db_dir, Box::new(lock)) {

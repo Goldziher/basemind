@@ -31,6 +31,39 @@ use crate::store::Store;
 pub(crate) struct LocalEngine {
     workspace: Arc<Workspace>,
     telemetry: Arc<Telemetry>,
+    /// Set when a git-history index exists but this process could not open it: the git tools then
+    /// walk the repository live, and their answers carry this as a `notice`.
+    history_notice: Option<&'static str>,
+}
+
+/// What a git tool's answer says when it was walked live because another process holds the index.
+const HISTORY_UNAVAILABLE: &str = "the git-history index is held by another basemind process, so this answer was \
+walked live from the repository and can differ from the indexed one (fewer matches per page, \
+`span_limit` truncation); retry once the other process finishes, or run a daemon (`basemind comms start`)";
+
+/// `result` with `notice` as the top-level `notice` of a git tool's answer, and its text block
+/// re-encoded to carry it. Other tools, answers that already carry a notice, and failures pass
+/// through.
+fn with_history_notice(
+    tool: &str,
+    notice: Option<&'static str>,
+    mut result: CallToolResult,
+    encode: impl FnOnce(&str, &serde_json::Value) -> String,
+) -> CallToolResult {
+    let Some(notice) = notice.filter(|_| tool.starts_with("git_")) else {
+        return result;
+    };
+    let Some(serde_json::Value::Object(map)) = result.structured_content.as_mut() else {
+        return result;
+    };
+    if map.contains_key("notice") {
+        return result;
+    }
+    map.insert("notice".to_owned(), serde_json::Value::String(notice.to_owned()));
+    if let Some(value) = &result.structured_content {
+        result.content = vec![rmcp::model::ContentBlock::text(encode(tool, value))];
+    }
+    result
 }
 
 impl LocalEngine {
@@ -46,6 +79,11 @@ impl LocalEngine {
     ) -> Self {
         let history_dir = crate::git_history::shared_history_basemind_dir(&root);
         let git_history = super::open_git_history(&history_dir, repo.is_some(), false, read_only);
+        let history_notice = (repo.is_some()
+            && git_history.is_none()
+            && crate::git_history::index_enabled()
+            && crate::git_history::GitHistoryIndex::exists(&history_dir))
+        .then_some(HISTORY_UNAVAILABLE);
         let telemetry = Arc::new(Telemetry::new(&store.basemind_dir));
         let workspace = Arc::new(Workspace::new(
             store,
@@ -56,7 +94,11 @@ impl LocalEngine {
             git_history,
             super::open_options(false, read_only, true),
         ));
-        Self { workspace, telemetry }
+        Self {
+            workspace,
+            telemetry,
+            history_notice,
+        }
     }
 
     /// The repository root this engine serves.
@@ -73,9 +115,10 @@ impl LocalEngine {
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
         let span = self.op_span(T::NAME);
-        blocking(move || paged_request(&ws, &telemetry, p, None))
+        let result = blocking(move || paged_request(&ws, &telemetry, p, None))
             .instrument(span)
-            .await
+            .await?;
+        Ok(with_history_notice(T::NAME, self.history_notice, result, crate::wire::encode))
     }
 
     /// [`op`](Self::op) for a verb tool that pages nothing: no cursor to bind, the same telemetry row.
@@ -85,9 +128,10 @@ impl LocalEngine {
     {
         let (ws, telemetry) = (Arc::clone(&self.workspace), Arc::clone(&self.telemetry));
         let span = self.op_span(T::NAME);
-        blocking(move || unpaged_request(&ws, &telemetry, p))
+        let result = blocking(move || unpaged_request(&ws, &telemetry, p))
             .instrument(span)
-            .await
+            .await?;
+        Ok(with_history_notice(T::NAME, self.history_notice, result, crate::wire::encode))
     }
 
     /// [`op`](Self::op) for a body the engine's table does not describe (`index_status`, whose answer
@@ -114,7 +158,8 @@ impl LocalEngine {
     pub(crate) async fn cli_request<T: Operation + Send + 'static>(&self, p: T) -> Result<CallToolResult, McpError> {
         let ws = Arc::clone(&self.workspace);
         let span = self.op_span(T::NAME);
-        blocking(move || request_call(&ws, p)).instrument(span).await
+        let result = blocking(move || request_call(&ws, p)).instrument(span).await?;
+        Ok(with_history_notice(T::NAME, self.history_notice, result, |_, value| value.to_string()))
     }
 
     /// Test-only probe: run a body the table has no row for, under an `op` span named `name`. In

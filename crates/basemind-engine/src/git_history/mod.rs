@@ -64,6 +64,7 @@ pub mod fts;
 pub mod fuzzy;
 pub mod keys;
 mod maintenance;
+mod open_wait;
 pub mod progress;
 pub mod proto;
 pub mod reach;

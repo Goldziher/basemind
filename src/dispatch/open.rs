@@ -35,8 +35,10 @@ pub(crate) fn open_options(background: bool, read_only: bool, lazy_cache: bool) 
 ///   database and builds it in-process, as before. Nobody else can, and history tools would
 ///   otherwise permanently live-walk.
 /// * **read-only fallback** (another process owns the write lock, no daemon): no handle — history
-///   tools live-walk, visibly (`partial: true`). A one-shot CLI command beside such a process
-///   does not try the database at all, and tries a free one once, never the retry ladder.
+///   tools live-walk, visibly (`partial: true`, and the CLI's `notice`). A one-shot CLI command
+///   beside such a long-lived process does not try the database at all. Beside another one-shot
+///   query it waits up to [`crate::store_lock::QUERY_WAIT`] for the index, so concurrent readers
+///   queue and answer alike.
 pub(crate) fn open_git_history(
     history_dir: &Path,
     has_repo: bool,
@@ -56,14 +58,17 @@ pub(crate) fn open_git_history(
     if read_only || (!background && !crate::git_history::GitHistoryIndex::exists(history_dir)) {
         return None;
     }
-    // ~keep A one-shot query holds no writer lock, so a held index is another process's for as
-    // ~keep long as it runs: it live-walks at once instead of climbing the retry ladder (~1.5 s).
+    // ~keep A long-lived writer (`serve`, `watch`) holds the index for as long as it runs: live-walk
+    // ~keep at once instead of waiting on it. A one-shot query beside this one holds it for one
+    // ~keep command, so that case waits its turn (bounded) and answers from the index.
     let opened = if background {
         crate::git_history::GitHistoryIndex::open(history_dir)
-    } else if crate::store_lock::writer_lock_is_held(history_dir) {
-        return None;
-    } else {
+    } else if !crate::store_lock::writer_lock_is_held(history_dir) {
         crate::git_history::GitHistoryIndex::open_once(history_dir)
+    } else if crate::store_lock::held_by_query(history_dir) {
+        crate::git_history::GitHistoryIndex::open_within(history_dir, crate::store_lock::QUERY_WAIT)
+    } else {
+        return None;
     };
     match opened {
         Ok(index) => Some(Arc::new(index)),
