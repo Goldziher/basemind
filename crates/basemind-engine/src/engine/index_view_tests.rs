@@ -102,9 +102,10 @@ fn call_and_implementation_scans_read_through_the_view() {
         &view,
         "Tr",
         Matching::Substring,
-        None,
+        crate::engine::refs::impls::ImplLanguage::default(),
         50,
         None,
+        |_, _| true,
         |_, _| true,
         |_, _| (0, 0),
     )
@@ -207,7 +208,15 @@ async fn every_reference_read_answers_from_the_session_view() {
 
     log.clear();
     let impls =
-        crate::engine::refs::impls::scan_impls_session(&*view, &cache, "Tr", Matching::Substring, None, 50, None)
+        crate::engine::refs::impls::scan_impls_session(
+            &*view,
+            &cache,
+            "Tr",
+            Matching::Substring,
+            crate::engine::refs::impls::ImplLanguage::default(),
+            50,
+            None,
+        )
             .expect("impls");
     assert_eq!(impls.total, FILES);
     assert_eq!(log.entries(), ["trait_keys_matching"], "implementations");

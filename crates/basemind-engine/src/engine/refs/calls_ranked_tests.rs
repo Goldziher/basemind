@@ -267,6 +267,7 @@ fn an_external_base_with_no_implementations_carries_the_textual_name_note() {
                 max_tokens: None,
                 cursor: None,
             },
+            None,
             &fixture.cache,
             &crate::engine::tokens::BytesPerFour,
             || None,

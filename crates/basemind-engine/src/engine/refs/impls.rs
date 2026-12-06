@@ -6,6 +6,7 @@
 
 use std::ops::Bound;
 
+use super::callers_page::language_family;
 use super::calls_scan::SCAN_KEYS_EXAMINED_MAX;
 use super::matching::Matching;
 use crate::engine::MapCache;
@@ -15,6 +16,14 @@ use crate::engine::ops::{SEARCH_LIMIT_DEFAULT, search_limit};
 use crate::engine::types::LifecycleNotice;
 use crate::engine::types::refs::{FindImplementationsParams, FindImplementationsResponse, ImplementationHit};
 use crate::path::RelPath;
+
+/// The language filters of an implementation scan: the exact language `code_refs` was asked for,
+/// and the family the pinned (or uniquely defined) base belongs to.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ImplLanguage<'a> {
+    pub language: Option<&'a str>,
+    pub family: Option<&'a str>,
+}
 
 /// One page of the implementation scan, before the token budget is applied.
 pub struct ImplScanPage {
@@ -37,6 +46,7 @@ pub struct ImplScanPage {
 pub(crate) fn run_find_implementations(
     idx: &dyn crate::index::view::IndexView,
     params: FindImplementationsParams,
+    pinned_family: Option<&str>,
     cache: &MapCache,
     estimate: &dyn crate::engine::tokens::TokenEstimate,
     notice: impl FnOnce() -> Option<LifecycleNotice>,
@@ -44,12 +54,23 @@ pub(crate) fn run_find_implementations(
     let (limit, limit_clamped) = search_limit(params.limit, SEARCH_LIMIT_DEFAULT);
     let cursor_bytes = params.cursor.as_ref().map(|c| c.decode_fjall()).transpose()?;
     let matching = Matching::from_substring(params.substring);
+    // A base pinned to a definition has one language family; an unpinned name has one only when
+    // every definition of it falls in the same family, and a name defined in several families is
+    // answered across them with a note.
+    let (family, family_note) =
+        match pinned_family {
+            Some(family) => (Some(family.to_string()), None),
+            None => definition_family(idx, cache, &params.trait_name, matching),
+        };
     let page = scan_impls_session(
         idx,
         cache,
         &params.trait_name,
         matching,
-        params.language.as_deref(),
+        ImplLanguage {
+            language: params.language.as_deref(),
+            family: family.as_deref(),
+        },
         limit,
         cursor_bytes.as_deref(),
     )?;
@@ -76,7 +97,8 @@ pub(crate) fn run_find_implementations(
         (budget.items, false, next_cursor)
     };
 
-    let notes = external_base_note(idx, &params.trait_name, total, matching);
+    let mut notes = external_base_note(idx, &params.trait_name, total, matching);
+    notes.extend(family_note);
     Ok(FindImplementationsResponse {
         total,
         truncated: total_is_partial,
@@ -111,6 +133,40 @@ fn external_base_note(
     )]
 }
 
+/// The language family every exact definition of `name` belongs to, and the note an unpinned name
+/// defined in several families carries. `None` for the family when the name has no definition (an
+/// external base), when its definitions span families, or under a substring match, where the
+/// matched names are not one definition.
+fn definition_family(
+    idx: &dyn crate::index::view::IndexView,
+    cache: &MapCache,
+    name: &str,
+    matching: Matching,
+) -> (Option<String>, Option<String>) {
+    if matching != Matching::Exact {
+        return (None, None);
+    }
+    let definitions = idx.symbols_by_name_lookup(name, 33);
+    let mut families: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for (_, _, path, _) in &definitions {
+        if let Some(language) = cache.language_of(path) {
+            families.insert(language_family(language));
+        }
+    }
+    match families.len() {
+        0 => (None, None),
+        1 => (families.into_iter().next().map(str::to_string), None),
+        _ => (
+            None,
+            Some(format!(
+                "`{name}` is defined in more than one language family ({}), so implementations from every \
+                 family are listed; pass `path` to scope them to one definition",
+                families.into_iter().collect::<Vec<_>>().join(", ")
+            )),
+        ),
+    }
+}
+
 /// The Fjall `implementations_by_trait` scan. The two environment lookups it needs — whether a file
 /// is of the requested language, and a hit's `(row, col)` — are injected, because the session
 /// answers them from its in-RAM map while the daemon answers them from its store, and both must
@@ -123,20 +179,22 @@ pub(crate) fn scan_impls_fjall(
     idx: &dyn crate::index::view::IndexView,
     trait_name: &str,
     matching: Matching,
-    language: Option<&str>,
+    languages: ImplLanguage<'_>,
     limit: usize,
     cursor_after: Option<&[u8]>,
     language_matches: impl Fn(&RelPath, &str) -> bool,
+    family_matches: impl Fn(&RelPath, &str) -> bool,
     row_col: impl Fn(&RelPath, u32) -> (u32, u32),
 ) -> Result<ImplScanPage, EngineError> {
     scan_impls_examining(
         idx,
         trait_name,
         matching,
-        language,
+        languages,
         limit,
         cursor_after,
         language_matches,
+        family_matches,
         row_col,
         SCAN_KEYS_EXAMINED_MAX,
     )
@@ -148,10 +206,11 @@ pub(crate) fn scan_impls_examining(
     idx: &dyn crate::index::view::IndexView,
     trait_name: &str,
     matching: Matching,
-    language: Option<&str>,
+    languages: ImplLanguage<'_>,
     limit: usize,
     cursor_after: Option<&[u8]>,
     language_matches: impl Fn(&RelPath, &str) -> bool,
+    family_matches: impl Fn(&RelPath, &str) -> bool,
     row_col: impl Fn(&RelPath, u32) -> (u32, u32),
     examine_cap: usize,
 ) -> Result<ImplScanPage, EngineError> {
@@ -184,7 +243,10 @@ pub(crate) fn scan_impls_examining(
         let accepted = crate::index::keys::parse_impl_by_trait(&k).filter(|(trait_name, _, rel, _)| {
             finder.find(trait_name.as_bytes()).is_some()
                 && matching.accepts_trait(trait_name, wanted)
-                && language.is_none_or(|lang_filter| language_matches(rel, lang_filter))
+                && languages
+                    .language
+                    .is_none_or(|lang_filter| language_matches(rel, lang_filter))
+                && languages.family.is_none_or(|family| family_matches(rel, family))
         });
         let Some((trait_name, impl_type, rel, start_byte)) = accepted else {
             last_examined = Some(k);
@@ -235,7 +297,7 @@ pub(crate) fn scan_impls_session(
     cache: &MapCache,
     trait_name: &str,
     matching: Matching,
-    language: Option<&str>,
+    languages: ImplLanguage<'_>,
     limit: usize,
     cursor_after: Option<&[u8]>,
 ) -> Result<ImplScanPage, EngineError> {
@@ -243,10 +305,11 @@ pub(crate) fn scan_impls_session(
         idx,
         trait_name,
         matching,
-        language,
+        languages,
         limit,
         cursor_after,
         |rel, lang| cache.language_of(rel) == Some(lang),
+        |rel, family| cache.language_of(rel).is_none_or(|lang| language_family(lang) == family),
         |rel, start_byte| resolve_impl_row_col(cache, rel, start_byte),
     )
 }
@@ -270,3 +333,7 @@ pub(crate) fn impl_row_col(l1: &crate::extract::FileMapL1, start_byte: u32) -> (
         .find(|i| i.start_byte == start_byte)
         .map_or((0, 0), |imp| (imp.start_row + 1, imp.start_col))
 }
+
+#[cfg(test)]
+#[path = "impls_tests.rs"]
+mod tests;
