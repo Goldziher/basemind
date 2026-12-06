@@ -36,6 +36,23 @@ pub struct CodeSearchParams {
     /// Changed since a rev (empty: HEAD), A..B or A...B; main...HEAD+importers adds importers.
     #[serde(default)]
     pub changed: Option<String>,
+    /// Rank near this file's definition first (with `near_line` or `near_symbol`). Engine and CLI
+    /// parameter only; kept out of the tool schema, which is at its `tools/list` byte ceiling.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_path: Option<RelPath>,
+    /// 1-based line in `near_path`; with `near_symbol`, a line inside the definition meant.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_line: Option<u32>,
+    /// Symbol in `near_path` to rank near.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_symbol: Option<String>,
+    /// Source lines of context per hit (default 0: pointers only), charged to `max_tokens`.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub snippet_lines: Option<u32>,
 }
 
 /// Arguments of `docs_search`.
@@ -148,6 +165,21 @@ pub struct CodeSearchHit {
     /// `[code_search.signal_rerank] enabled` and `debug` are both on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<crate::search::signals::SignalContribution>,
+    /// Why the `near` stage moved this hit, when it did (`near` was passed and the hit is in the
+    /// target's file or one of its direct importers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<HitEvidence>,
+    /// Source lines of the hit's `snippet_lines` window, when the call asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+/// What shaped a hit's rank beyond its lanes: today only the `near` boost.
+#[cfg(feature = "code-search")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<crate::search::near::NearEvidence>,
 }
 
 /// A retrieval lane that did not run for a query, and why.

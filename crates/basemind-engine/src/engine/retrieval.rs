@@ -72,6 +72,12 @@ impl Workspace {
         self.embed_with(text, false)
     }
 
+    /// Embed a code-search `near` target's signature and doc as a passage, without a query prefix.
+    #[cfg(feature = "code-search")]
+    pub(crate) fn embed_target(&self, text: &str) -> Result<Vec<f32>, EngineError> {
+        self.embed_with(text, false)
+    }
+
     /// An empty text is the caller's to fix; a model that will not load is unavailable until it
     /// can be loaded (the embedder remembers the failure for a while). Anything else is internal.
     #[cfg(any(feature = "memory", feature = "code-search"))]

@@ -145,6 +145,26 @@ pub fn all() -> Vec<Exception> {
             "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
+            "code search",
+            "near_path",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "near_line",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "near_symbol",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
+            "code search",
+            "snippet_lines",
+            "engine and CLI only: the `code_search` schema is at the `tools/list` byte ceiling",
+        ),
+        cli_only(
             "agent inbox",
             "announce",
             "the hooks' announcing read; not a field of `agent_inbox` (ADR-0021)",
