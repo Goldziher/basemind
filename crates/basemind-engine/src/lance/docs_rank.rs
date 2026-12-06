@@ -305,6 +305,145 @@ pub fn rank_until(
     Ok(ranking)
 }
 
+/// Rank a document query over a host [`crate::vector_backend::VectorBackend`] instead of this
+/// build's document store. The same two lanes run: nearest document chunks, and the backend's
+/// lexical lane when it has one. `resolve` turns a hit key (`doc_key` and chunk ordinal, separated
+/// by `\u{1}`) back into the chunk's text and citation from the store's `.doc.msgpack` blob, so the
+/// ranking, the page and its citations are the local store's.
+#[allow(clippy::too_many_arguments)] // the two lanes, the resolver and the controls are independent cuts
+pub fn rank_backend(
+    query: &str,
+    filters: &Filters,
+    live: LiveDocs,
+    backend: &dyn crate::vector_backend::VectorBackend,
+    ns: &crate::vector_backend::VectorNamespace,
+    embed: Result<QueryEmbedder<'_>, crate::scan_retrieval::RetrievalError>,
+    resolve: impl Fn(&str, u32) -> Option<DocChunkHit>,
+    rerank_settings: Option<RerankSettings>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DocsRanking, DocsSearchError> {
+    use crate::vector_backend::{Collection, Filter, RowKey};
+
+    let stop = || {
+        if cancelled() {
+            Err(DocsSearchError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    stop()?;
+    let mut ranking = DocsRanking {
+        query: query.to_string(),
+        ..DocsRanking::default()
+    };
+    let caps = backend
+        .capabilities(ns)
+        .map_err(|error| DocsSearchError::Store(format!("{error}")))?;
+    let allowed: AHashSet<String> = live.by_key.keys().cloned().collect();
+    let filter = Filter {
+        parents: Some(allowed.iter().cloned().map(RowKey).collect()),
+        mime_type: filters.mime_type.clone(),
+        mime_group: filters.format.clone(),
+        entity_category: filters.entity.clone(),
+        ..Filter::default()
+    };
+    let to_hit = |hit: crate::vector_backend::VectorHit| -> Option<DocChunkHit> {
+        let (doc, ord) = hit.key.0.split_once('\u{1}')?;
+        resolve(doc, ord.parse().ok()?)
+    };
+
+    let mut lanes: Vec<(&'static str, Vec<DocChunkHit>)> = Vec::new();
+    stop()?;
+    match embed {
+        Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+            lane: LANE_VECTOR.to_string(),
+            reason: format!("the embedding model could not run: {reason}"),
+        }),
+        Ok(embed) => {
+            match embed(query) {
+                Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                    lane: LANE_VECTOR.to_string(),
+                    reason: format!("the embedding model could not run: {reason}"),
+                }),
+                Ok(vector) => {
+                    if vector.len() != usize::from(ns.dim) {
+                        ranking.lanes_unavailable.push(DocLaneUnavailable {
+                            lane: LANE_VECTOR.to_string(),
+                            reason: format!(
+                                "the query vector has {} dimensions, the namespace holds {}",
+                                vector.len(),
+                                ns.dim
+                            ),
+                        });
+                    } else {
+                        match backend.nearest(ns, Collection::Documents, &vector, &filter, LANE_CANDIDATES) {
+                            Ok(hits) => {
+                                ranking.lanes_ran.push(LANE_VECTOR.to_string());
+                                ranking.vector_mode = Some("exact".to_string());
+                                lanes.push((LANE_VECTOR, hits.into_iter().filter_map(to_hit).collect()));
+                            }
+                            Err(error) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                                lane: LANE_VECTOR.to_string(),
+                                reason: format!("{error}"),
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    stop()?;
+    if caps.lexical {
+        let run = |fuzzy: bool| backend.lexical(ns, Collection::Documents, query, &filter, LANE_CANDIDATES, fuzzy);
+        match run(false) {
+            Ok(exact) => {
+                let mut hits: Vec<DocChunkHit> = exact.into_iter().filter_map(&to_hit).collect();
+                let mut fuzzy_ran = false;
+                if hits.len() < LEXICAL_FUZZY_BELOW
+                    && let Ok(wider) = run(true)
+                {
+                    let wider: Vec<DocChunkHit> = wider.into_iter().filter_map(&to_hit).collect();
+                    if wider.len() > hits.len() {
+                        hits = wider;
+                        fuzzy_ran = true;
+                    }
+                }
+                ranking.lexical_fuzzy |= fuzzy_ran;
+                ranking.lanes_ran.push(LANE_LEXICAL.to_string());
+                lanes.push((LANE_LEXICAL, hits));
+            }
+            Err(error) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                lane: LANE_LEXICAL.to_string(),
+                reason: format!("{error}"),
+            }),
+        }
+    } else {
+        ranking.lanes_unavailable.push(DocLaneUnavailable {
+            lane: LANE_LEXICAL.to_string(),
+            reason: "the host vector backend reports no lexical lane".to_string(),
+        });
+    }
+
+    if lanes.is_empty() {
+        let reasons: Vec<String> = ranking
+            .lanes_unavailable
+            .iter()
+            .map(|lane| format!("{}: {}", lane.lane, lane.reason))
+            .collect();
+        return Err(DocsSearchError::NoLane(format!(
+            "no retrieval lane could run ({})",
+            reasons.join("; ")
+        )));
+    }
+    ranking.hits = fuse(&lanes, &live);
+    if let Some(settings) = &rerank_settings {
+        stop()?;
+        rerank(query, settings, &mut ranking, &RerankControl::new(cancelled));
+    }
+    Ok(ranking)
+}
+
 /// Why a lane gave no ranking: it could not run (the reason is reported on the ranking), or the
 /// caller stopped the search.
 #[derive(Debug, PartialEq, Eq)]

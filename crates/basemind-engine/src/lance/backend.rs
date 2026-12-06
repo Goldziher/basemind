@@ -383,7 +383,13 @@ impl VectorBackend for LanceBackend {
         }
     }
 
-    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError> {
+    fn delete(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+        filter: &Filter,
+    ) -> Result<(), RetrievalError> {
         self.check(ns)?;
         if keys.is_empty() {
             return Ok(());
@@ -413,11 +419,20 @@ impl VectorBackend for LanceBackend {
                 #[cfg(not(feature = "documents"))]
                 Err(collection_missing(collection, "documents"))
             }
-            Collection::Memory => Err(RetrievalError::Store(
-                "the LanceDB memory table is deleted by its (scope, visibility, owner) namespace, which a \
-                 bare key set does not name"
-                    .into(),
-            )),
+            Collection::Memory => {
+                let Some(store) = self.memory_store(ns, false)? else {
+                    return Ok(());
+                };
+                // A memory row lives in its (scope, visibility, owner) namespace; the filter names it,
+                // the same one a nearest query passes.
+                let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
+                let visibility = filter.visibility.as_deref().unwrap_or("group");
+                let owner = filter.owner.as_deref().unwrap_or("");
+                let keys: Vec<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                store
+                    .delete_memory_keys(scope, visibility, owner, &keys, None)
+                    .map(|_| ())
+            }
         }
     }
 

@@ -169,7 +169,11 @@ impl Workspace {
             unreachable!("no host backend without the code-search feature")
         };
         Ok(crate::vector_backend::VectorNamespace {
-            partition: self.identity.group.as_str().to_string(),
+            partition: self
+                .retrieval()
+                .vector_partition()
+                .map(str::to_string)
+                .unwrap_or_else(|| self.identity.group.as_str().to_string()),
             model: crate::vector_backend::ModelId(model),
             dim,
         })

@@ -6,18 +6,26 @@
 #![cfg(feature = "documents")]
 
 use std::path::Path;
+#[cfg(feature = "code-search")]
+use std::sync::Arc;
 
 use crate::config::{Config, DocumentsConfig};
+#[cfg(feature = "code-search")]
+use crate::extract::doc::DocBlobs;
 use crate::hashing;
+#[cfg(feature = "code-search")]
+use crate::scan_retrieval::Embedder;
 use crate::scan_retrieval::{DocumentSink, PendingDocBatch};
 use crate::scanner::{EmbedMode, FileResult, FileStatus};
 use crate::scanner_docs::{
-    delete_stale_documents, doc_embed_requested, doc_entry_settled, extract_and_persist_doc, flush_document_batches,
-    purge_unembedded_documents, should_extract_document_as,
+    build_doc_rows, delete_stale_documents, doc_embed_requested, doc_entry_settled, extract_and_persist_doc,
+    flush_document_batches, purge_unembedded_documents, should_extract_document_as,
 };
 use crate::scanner_file::read_working_tree;
 use crate::scanner_filter::Filters;
 use crate::store::Store;
+#[cfg(feature = "code-search")]
+use crate::vector_backend::{Collection, RowBatch, RowKey, VectorBackend, VectorNamespace, VectorRow, sweep_dead};
 
 /// The document tier as the scan sees it.
 pub struct DocumentLane;
@@ -468,6 +476,214 @@ mod tests {
         assert!(!is_unsupported_format_error(
             "document extract: OCR engine returned no text"
         ));
+    }
+}
+
+/// The document tier as a host [`VectorBackend`] sees it: the same extraction and persistence as
+/// [`DocumentLane`], but the rows are embedded with the host's embedder and written to its backend
+/// instead of this build's LanceDB store. The engine then creates no `lance/` directory, yet
+/// `docs_search`'s document lane answers from the host's rows.
+#[cfg(feature = "code-search")]
+pub struct BackendDocuments {
+    inner: DocumentLane,
+    backend: Arc<dyn VectorBackend>,
+    embedder: Arc<dyn Embedder>,
+    partition: Option<String>,
+}
+
+#[cfg(feature = "code-search")]
+impl BackendDocuments {
+    /// The document lane of `backend`, embedding through `embedder` under `partition` (or the
+    /// repository group).
+    #[must_use]
+    pub fn new(backend: Arc<dyn VectorBackend>, embedder: Arc<dyn Embedder>, partition: Option<String>) -> Self {
+        Self {
+            inner: DocumentLane,
+            backend,
+            embedder,
+            partition,
+        }
+    }
+
+    /// The namespace the host's document rows live in.
+    fn namespace(&self, store: &Store, config: &Config) -> Option<VectorNamespace> {
+        crate::scan_retrieval::backend_vectors::host_namespace(
+            store,
+            config,
+            self.embedder.as_ref(),
+            self.partition.as_deref(),
+        )
+        .ok()
+    }
+
+    /// The document keys the view's map names, paired with a blob carrying built rows.
+    fn live_blobs(store: &Store) -> ahash::AHashMap<String, String> {
+        let mut live: ahash::AHashMap<String, String> = ahash::AHashMap::new();
+        for entry in store.index.doc_files.values() {
+            let key = crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest);
+            live.entry(key).or_insert_with(|| entry.hash_hex.clone());
+        }
+        live
+    }
+
+    /// The rows of one document, embedded with the host embedder.
+    fn rows_of(&self, doc: crate::extract::doc::FileMapDoc, key: &str, spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Option<RowBatch> {
+        let rows = build_doc_rows(doc, key.to_string(), false);
+        if rows.chunks.is_empty() {
+            return None;
+        }
+        let texts: Vec<&str> = rows.chunks.iter().map(|chunk| chunk.text.as_str()).collect();
+        let embeddings = self.embedder.embed_batch(spec, &texts).ok()?;
+        if embeddings.len() != rows.chunks.len() {
+            return None;
+        }
+        let mime_type = Some(rows.mime_type);
+        let mime_group = Some(rows.mime_group);
+        let rows: Vec<VectorRow> = rows
+            .chunks
+            .into_iter()
+            .zip(embeddings)
+            .map(|(chunk, vector)| VectorRow {
+                key: RowKey(format!("{key}\u{1}{}", chunk.chunk_ord)),
+                parent: Some(key.to_string()),
+                ordinal: chunk.chunk_ord,
+                vector,
+                text: chunk.text,
+                mime_type: mime_type.clone(),
+                mime_group: mime_group.clone(),
+                entity_categories: chunk.entity_cats,
+                ..VectorRow::default()
+            })
+            .collect();
+        Some(RowBatch(rows))
+    }
+
+    /// Sweep the keys of `dead` documents through the backend, honouring `host_collected`.
+    fn sweep(&self, store: &Store, config: &Config, dead: Vec<RowKey>) {
+        if dead.is_empty() {
+            return;
+        }
+        let Some(ns) = self.namespace(store, config) else {
+            return;
+        };
+        if let Err(error) = sweep_dead(self.backend.as_ref(), &ns, Collection::Documents, &dead) {
+            tracing::warn!(?error, "document vector sweep failed; the host keeps its rows");
+        }
+    }
+}
+
+#[cfg(feature = "code-search")]
+impl DocumentSink for BackendDocuments {
+    fn warn_unavailable_settings(&self, cfg: &DocumentsConfig) {
+        self.inner.warn_unavailable_settings(cfg);
+    }
+
+    fn process(
+        &self,
+        root: &Path,
+        rel: &str,
+        filters: &Filters,
+        store: &Store,
+        config: &Config,
+        scope: &str,
+        embed: EmbedMode,
+    ) -> FileResult {
+        self.inner.process(root, rel, filters, store, config, scope, embed)
+    }
+
+    fn abandoned_extractions(&self) -> usize {
+        self.inner.abandoned_extractions()
+    }
+
+    fn embedder_ready(&self, config: &Config) -> bool {
+        self.inner.embedder_ready(config)
+    }
+
+    fn requeue(
+        &self,
+        store: &mut Store,
+        config: &Config,
+        filters: &Filters,
+        scope: &str,
+        batches: &mut Vec<PendingDocBatch>,
+        budget: &mut usize,
+    ) {
+        self.inner.requeue(store, config, filters, scope, batches, budget);
+    }
+
+    /// Write the rows of every live document the host backend lacks, embedding with the host
+    /// embedder. Returns the number of documents written.
+    fn flush(
+        &self,
+        store: &mut Store,
+        config: &Config,
+        _filters: &Filters,
+        _batches: Vec<PendingDocBatch>,
+        _budget: usize,
+    ) -> usize {
+        let Some(ns) = self.namespace(store, config) else {
+            tracing::warn!("document rows: the host embedder's namespace is unknown");
+            return 0;
+        };
+        let spec = crate::scan_retrieval::EmbedderSpec::from_config(config);
+        let live = Self::live_blobs(store);
+        let keys: Vec<RowKey> = live.keys().cloned().map(RowKey).collect();
+        let present = match self.backend.present(&ns, Collection::Documents, &keys) {
+            Ok(present) => present,
+            Err(error) => {
+                tracing::warn!(%error, "document rows: listing the host's keys failed; rows stay owed");
+                return 0;
+            }
+        };
+        let mut written = 0usize;
+        for (key, hash_hex) in live {
+            if present.contains(&RowKey(key.clone())) {
+                continue;
+            }
+            let Some(doc) = store.read_doc_by_hex(&hash_hex).ok().flatten() else {
+                tracing::warn!(%key, "document blob missing at flush; no rows to write");
+                continue;
+            };
+            let Some(rows) = self.rows_of(doc, &key, &spec) else {
+                continue;
+            };
+            if let Err(error) = self.backend.upsert(&ns, Collection::Documents, rows) {
+                tracing::warn!(%key, %error, "the host backend did not store the document rows");
+                continue;
+            }
+            written += 1;
+        }
+        written
+    }
+
+    fn remove(&self, store: &mut Store, config: &Config, _filters: &Filters, stale: &[String]) {
+        let keys: Vec<RowKey> = stale
+            .iter()
+            .filter_map(|path| {
+                store
+                    .lookup_doc(path)
+                    .map(|entry| RowKey(crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest)))
+            })
+            .collect();
+        // The local bookkeeping (the view's doc map and tombstones) is the same either way.
+        delete_stale_documents(store, config, stale);
+        self.sweep(store, config, keys);
+    }
+
+    fn purge_unembedded(&self, store: &mut Store, config: &Config, filters: &Filters, _scope: &str) -> bool {
+        let mut wants: ahash::AHashMap<String, bool> = ahash::AHashMap::new();
+        for (path, entry) in &store.index.doc_files {
+            let key = crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest);
+            let allowed = config.documents.embed && filters.doc_embed_allowed(&path.to_str_lossy());
+            *wants.entry(key).or_insert(false) |= allowed;
+        }
+        let dead: Vec<RowKey> = wants
+            .into_iter()
+            .filter(|(_, want)| !want)
+            .map(|(key, _)| RowKey(key))
+            .collect();
+        self.sweep(store, config, dead);
+        true
     }
 }
 

@@ -101,9 +101,6 @@ pub struct Workspace {
         allow(dead_code, reason = "read only by memory notes, which this build lacks")
     )]
     pub scope: String,
-    /// LanceDB vector store. Lazy-init on first memory/document/code-search call.
-    #[cfg(feature = "code-search")]
-    pub lance: crate::engine::lance_cell::LanceCell,
     /// Owner of this workspace's `individual` memory notes, which is the same at every server start
     /// ([`OpenOptions::memory_owner`]).
     #[cfg(feature = "memory")]
@@ -306,9 +303,6 @@ pub struct Workspace {
         allow(dead_code, reason = "read only by memory notes, which this build lacks")
     )]
     pub(crate) scope: String,
-    /// LanceDB vector store. Lazy-init on first memory/document/code-search call.
-    #[cfg(feature = "code-search")]
-    pub(crate) lance: crate::engine::lance_cell::LanceCell,
     /// Owner of this workspace's `individual` memory notes, which is the same at every server start
     /// ([`OpenOptions::memory_owner`]).
     #[cfg(feature = "memory")]

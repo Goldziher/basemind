@@ -173,8 +173,16 @@ pub trait VectorBackend: Send + Sync {
     /// Write `rows`, replacing the rows of the same keys.
     fn upsert(&self, ns: &VectorNamespace, collection: Collection, rows: RowBatch) -> Result<(), RetrievalError>;
 
-    /// Remove the rows of `keys`; a key with no row is not an error.
-    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError>;
+    /// Remove the rows of `keys`; a key with no row is not an error. `filter` names the attributes a
+    /// collection needs beyond the key to locate a row: a memory note's scope, visibility and owner,
+    /// which the namespace alone does not carry.
+    fn delete(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+        filter: &Filter,
+    ) -> Result<(), RetrievalError>;
 
     /// The subset of `keys` that has a row.
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError>;
@@ -217,6 +225,6 @@ pub fn sweep_dead(
     if dead.is_empty() || backend.capabilities(ns)?.host_collected {
         return Ok(0);
     }
-    backend.delete(ns, collection, dead)?;
+    backend.delete(ns, collection, dead, &Filter::default())?;
     Ok(dead.len())
 }

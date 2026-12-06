@@ -109,7 +109,13 @@ impl VectorBackend for MemoryBackend {
         Ok(())
     }
 
-    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError> {
+    fn delete(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+        _filter: &Filter,
+    ) -> Result<(), RetrievalError> {
         self.with_rows(ns, collection, |table| {
             for key in keys {
                 table.remove(key);

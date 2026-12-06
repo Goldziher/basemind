@@ -7,6 +7,34 @@
 use crate::scan_retrieval::Retrieval;
 
 impl Retrieval {
+    /// Run the engine's vector searches and scan writes through `backend` instead of this build's
+    /// LanceDB stores. A host that supplies one keeps its vectors wherever it likes; the engine then
+    /// creates no `code-lance/`, `lance/` or `memory.lance/` directory, and the scan's code and
+    /// document rows are written to the backend under the same namespace the searches read.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub fn backend(mut self, backend: std::sync::Arc<dyn crate::vector_backend::VectorBackend>) -> Self {
+        #[cfg(feature = "code-search")]
+        {
+            self.vectors = std::sync::Arc::new(crate::scan_retrieval::backend_vectors::BackendVectors::new(
+                std::sync::Arc::clone(&backend),
+                std::sync::Arc::clone(&self.embedder),
+                self.partition.clone(),
+            ));
+        }
+        #[cfg(all(feature = "documents", feature = "code-search"))]
+        {
+            self.documents = std::sync::Arc::new(crate::scanner_docs_lane::BackendDocuments::new(
+                std::sync::Arc::clone(&backend),
+                std::sync::Arc::clone(&self.embedder),
+                self.partition.clone(),
+            ));
+        }
+        self.backend = backend;
+        self.local_backend = false;
+        self
+    }
+
     /// The retrieval implementations of this build: the embedder, vector store and document lane
     /// its features compile in, or none.
     #[must_use]

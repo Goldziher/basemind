@@ -133,9 +133,28 @@ embeds code chunks; `Reranker` (see above) reorders search hits.
 `VectorBackend` is the backend-neutral vector store contract: `capabilities`, `upsert`, `delete`,
 `present`, `nearest`, `lexical` and `maintain`, over a `VectorNamespace` (a host-chosen partition,
 a `ModelId` and a dimension), a `Collection` (code, documents, memory), content-keyed `RowKey`s and
-a typed `Filter`. No signature names a store, a path or SQL text. An in-memory implementation is the
-reference the others are compared with. The engine's own scan and search still go through the
-`Retrieval` traits.
+a typed `Filter`. `delete` takes the same `Filter` as a query because a memory row is located by
+its `(scope, visibility, owner)` namespace, not by its key alone. No signature names a store, a
+path or SQL text. An in-memory implementation is the reference the others are compared with.
+
+`Retrieval::backend(Arc<dyn VectorBackend>)` makes a host's backend the one the engine's code,
+document and memory searches and its scan writes all use; the engine then creates no
+`code-lance/`, `lance/` or `memory.lance/` directory. `EngineBuilder::retrieval(Retrieval)` installs
+that stack on every workspace the engine opens, and a scan run directly takes the same value. A
+scan writes its code chunks (embedded with `Retrieval`'s `Embedder`) and its document chunks to the
+backend, under the namespace its searches read: `Retrieval::partition(name)` sets that namespace's
+partition instead of the repository group.
+
+`VectorCapabilities::host_collected` says the host removes dead rows itself: the engine's sweeps
+then never call `delete`, so a store shared by several hosts never loses a key this process did not
+see die. `VectorCapabilities::lexical` says the backend has a lexical lane; `docs_search` runs it
+when it exists and reports `lanes_unavailable` only for a lane that did not run.
+
+What remains local-only: the default `LanceBackend` maps its namespaces to the three directories
+the engine has always kept, so the on-disk layout is unchanged, and its namespace partition must be
+the repository group. The code and document BM25/full-text indexes and the memory `memory.lance/`
+tables are LanceDB's; a host backend without a lexical lane serves only the vector lane. `maintain`
+and the store-ownership bookkeeping are no-ops for a host backend; a host owns its maintenance.
 
 ## Pools and gates
 

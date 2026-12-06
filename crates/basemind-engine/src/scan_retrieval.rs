@@ -288,6 +288,11 @@ pub struct Retrieval {
     /// which it can only build once it knows the workspace's repository group.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) local_backend: bool,
+    /// The partition a host's vector rows live under (`VectorNamespace::partition`); `None` uses the
+    /// workspace's repository group. A host that vectorises into its own partition sets it with
+    /// [`Retrieval::partition`], and its scan writes, sweeps and queries all name the same partition.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) partition: Option<String>,
 }
 
 impl Retrieval {
@@ -315,19 +320,21 @@ impl Retrieval {
         self
     }
 
-    /// Run the engine's vector searches and writes through `backend` instead of this build's
-    /// LanceDB stores. A host that supplies one keeps its vectors wherever it likes; the engine
-    /// then creates no `code-lance/`, `lance/` or `memory.lance/` directory.
+    /// Live this retrieval's vectors in `partition` (`VectorNamespace::partition`) instead of the
+    /// workspace's repository group. A host that names its own partition vectorises into it: the
+    /// scan's writes, its sweeps and every query then address the same namespace.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     #[must_use]
-    pub fn backend(mut self, backend: std::sync::Arc<dyn crate::vector_backend::VectorBackend>) -> Self {
-        #[cfg(feature = "code-search")]
-        {
-            self.vectors = std::sync::Arc::new(backend_vectors::BackendVectors::new(std::sync::Arc::clone(&backend)));
-        }
-        self.backend = backend;
-        self.local_backend = false;
+    pub fn partition(mut self, partition: impl Into<String>) -> Self {
+        self.partition = Some(partition.into());
         self
+    }
+
+    /// The partition this retrieval's vectors live under, when the host set one.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub(crate) fn vector_partition(&self) -> Option<&str> {
+        self.partition.as_deref()
     }
 
     /// Whether the engine should build its own backend for the workspace's group.
@@ -359,7 +366,7 @@ impl std::fmt::Debug for Retrieval {
 
 #[cfg(feature = "code-search")]
 #[path = "scan_retrieval_backend.rs"]
-mod backend_vectors;
+pub(crate) mod backend_vectors;
 #[path = "scan_retrieval_inert.rs"]
 mod inert;
 

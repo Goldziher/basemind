@@ -218,3 +218,35 @@ fn the_memory_collection_ranks_and_filters_the_same_way_in_both_backends() {
     assert_eq!(keys(&lance_hits), keys(&memory_hits));
     assert_eq!(lance_hits[0].updated_at, Some(7));
 }
+
+/// A memory note is located by its (scope, visibility, owner) namespace, which the `delete` filter
+/// carries: the key alone would be ambiguous across scopes.
+#[test]
+fn a_memory_row_is_deleted_by_the_namespace_its_filter_names() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    let backend = LanceBackend::for_group(group.clone(), "fixed");
+    let rows = RowBatch(vec![
+        row("note-a", "scope", [1.0, 0.0, 0.0, 0.0]),
+        row("note-b", "scope", [0.0, 1.0, 0.0, 0.0]),
+        row("note-elsewhere", "another-scope", [1.0, 0.0, 0.0, 0.0]),
+    ]);
+    backend.upsert(&ns, Collection::Memory, rows).unwrap();
+    let filter = Filter {
+        scope: Some("scope".to_string()),
+        visibility: Some("group".to_string()),
+        owner: Some(String::new()),
+        ..Filter::default()
+    };
+
+    backend
+        .delete(&ns, Collection::Memory, &[RowKey("note-a".to_string())], &filter)
+        .expect("delete one note");
+
+    let hits = backend
+        .nearest(&ns, Collection::Memory, &[1.0, 0.0, 0.0, 0.0], &filter, 5)
+        .unwrap();
+    assert_eq!(keys(&hits), ["note-b"], "only the named note went");
+}

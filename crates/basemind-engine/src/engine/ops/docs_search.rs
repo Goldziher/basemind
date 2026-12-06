@@ -32,9 +32,10 @@ mod enabled {
     use crate::engine::timing::elapsed_us;
     use crate::engine::types::search::{DocsSearchParams, DocsSearchResponse};
     use crate::engine::workspace::Workspace;
+    use crate::extract::doc::DocBlobs;
     use crate::lance::docs::DocStore;
     use crate::lance::docs_rank::{DocsRequest, DocsSearchError, Filters, LiveDocs, RankInputs, RerankSettings};
-    use crate::lance::docs_types::{DocLaneUnavailable, DocsRanking};
+    use crate::lance::docs_types::DocsRanking;
     use crate::scan_retrieval::RetrievalError;
 
     fn tool_error(error: DocsSearchError) -> EngineError {
@@ -172,7 +173,7 @@ mod enabled {
             cancelled: &dyn Fn() -> bool,
         ) -> Result<DocsRanking, EngineError> {
             if !self.uses_local_backend() {
-                return self.rank_docs_host(request);
+                return self.rank_docs_host(request, filters, cancelled);
             }
             let (live, owed) = {
                 let index = self.store_read();
@@ -211,40 +212,99 @@ mod enabled {
             crate::lance::docs_rank::rank_until(&request.query, filters, inputs, cancelled).map_err(tool_error)
         }
 
-        /// Rank a document query on a workspace whose vectors live in a host backend. The
-        /// document store ranks chunk text, which a host backend does not return, so neither lane
-        /// can run: the answer names both in `lanes_unavailable` instead of ranking nothing and
-        /// reading as "no match".
-        fn rank_docs_host(&self, request: &DocsRequest) -> Result<DocsRanking, EngineError> {
-            let mut ranking = DocsRanking {
-                query: request.query.clone(),
-                ..DocsRanking::default()
-            };
+        /// Rank a document query on a workspace whose vectors live in a host backend: nearest
+        /// document chunks through the backend, and its lexical lane when it has one. The hit key
+        /// names a document and chunk ordinal; its text and citation are read from the same
+        /// `.doc.msgpack` blob the scan persisted, so the answer is the local store's.
+        fn rank_docs_host(
+            &self,
+            request: &DocsRequest,
+            filters: &Filters,
+            cancelled: &dyn Fn() -> bool,
+        ) -> Result<DocsRanking, EngineError> {
             let backend = self.vector_backend()?;
             let ns = self.vector_namespace()?;
-            let caps = backend
-                .capabilities(&ns)
-                .map_err(|error| EngineError::internal(format!("`docs_search`: backend capabilities: {error}")))?;
-            ranking.lanes_unavailable.push(DocLaneUnavailable {
-                lane: "vector".to_string(),
-                reason: "the host vector backend does not provide the document chunk text this \
-                         ranking reads; document rows are written by the document lane"
-                    .to_string(),
-            });
-            if !caps.lexical {
-                ranking.lanes_unavailable.push(DocLaneUnavailable {
-                    lane: "lexical".to_string(),
-                    reason: "the host vector backend reports no lexical lane, and the index holds no \
-                             document BM25 postings"
-                        .to_string(),
+            let store = self.store_read();
+            let live = LiveDocs::of_store(&store, filters.path.as_ref());
+            let cache: std::cell::RefCell<ahash::AHashMap<String, Option<crate::extract::doc::FileMapDoc>>> =
+                std::cell::RefCell::new(ahash::AHashMap::new());
+            let resolve = |doc_key: &str, ord: u32| -> Option<crate::lance::docs_schema::DocChunkHit> {
+                let mut cache = cache.borrow_mut();
+                let doc = cache.entry(doc_key.to_string()).or_insert_with(|| {
+                    store
+                        .index
+                        .doc_files
+                        .values()
+                        .find(|entry| crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest) == doc_key)
+                        .and_then(|entry| store.read_doc_by_hex(&entry.hash_hex).ok().flatten())
                 });
-            }
-            ranking.notice = Some(
-                "this workspace searches documents through a host vector backend: the document lanes are \
-                 unavailable, so this is not an empty result set"
-                    .to_string(),
-            );
-            Ok(ranking)
+                let doc = doc.as_ref()?;
+                // The local ranker keeps only documents whose extracted keywords include every
+                // requested one; the host holds no keyword column, so the blob's are read here.
+                if !filters.keywords.is_empty() {
+                    let keywords: Vec<String> =
+                        doc.keywords.iter().map(|keyword| keyword.text.to_ascii_lowercase()).collect();
+                    if !filters.keywords.iter().all(|wanted| keywords.contains(wanted)) {
+                        return None;
+                    }
+                }
+                let chunk = doc.chunks.get(usize::try_from(ord).ok()?)?;
+                Some(crate::lance::docs_schema::DocChunkHit {
+                    doc_key: doc_key.to_string(),
+                    chunk_ord: ord,
+                    mime_type: doc.mime_type.clone(),
+                    chunk_kind: chunk.kind.clone(),
+                    page_start: chunk.page_start,
+                    page_end: chunk.page_end,
+                    section: (!chunk.section.is_empty()).then(|| {
+                        chunk
+                            .section
+                            .join(crate::lance::docs_schema::SECTION_SEPARATOR)
+                    }),
+                    line_start: chunk.line_start,
+                    line_end: chunk.line_end,
+                    byte_start: chunk.byte_start,
+                    byte_end: chunk.byte_end,
+                    text: chunk.text.clone(),
+                })
+            };
+
+            #[cfg(feature = "code-search")]
+            let function = {
+                let retrieval = self.retrieval();
+                let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
+                let embedder = std::sync::Arc::clone(&retrieval.embedder);
+                move |text: &str| -> Result<Vec<f32>, RetrievalError> {
+                    embedder
+                        .embed_batch(&spec, &[text])
+                        .map(|mut vectors| vectors.pop().unwrap_or_default())
+                }
+            };
+            #[cfg(feature = "code-search")]
+            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> = Ok(&function);
+            #[cfg(not(feature = "code-search"))]
+            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> =
+                Err(RetrievalError::ModelUnavailable(
+                    "a host document backend needs the `code-search` feature to embed a query".to_string(),
+                ));
+
+            let reranker = &self.config.documents.reranker;
+            let rerank = reranker.enabled.then(|| RerankSettings {
+                reranker: self.reranker_for(&reranker.preset),
+                candidates: reranker.top_k,
+            });
+            crate::lance::docs_rank::rank_backend(
+                &request.query,
+                filters,
+                live,
+                backend.as_ref(),
+                &ns,
+                embed,
+                resolve,
+                rerank,
+                cancelled,
+            )
+            .map_err(tool_error)
         }
     }
 

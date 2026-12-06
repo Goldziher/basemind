@@ -36,6 +36,8 @@ impl Retrieval {
             backend: std::sync::Arc::new(Inert),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             local_backend: false,
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            partition: None,
         }
     }
 }
@@ -188,6 +190,7 @@ impl crate::vector_backend::VectorBackend for Inert {
         _ns: &crate::vector_backend::VectorNamespace,
         _collection: crate::vector_backend::Collection,
         _keys: &[crate::vector_backend::RowKey],
+        _filter: &crate::vector_backend::Filter,
     ) -> Result<(), RetrievalError> {
         Ok(())
     }

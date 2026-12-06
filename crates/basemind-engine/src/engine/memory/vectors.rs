@@ -321,7 +321,7 @@ fn backend_upsert_note(
 /// join keeps it from being served.
 pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) {
     if !ws.uses_local_backend() {
-        if let Err(error) = backend_delete_note(ws, key) {
+        if let Err(error) = backend_delete_note(ws, visibility, owner, key) {
             tracing::warn!(%key, %error, "the note's vector row was not removed");
         }
         return;
@@ -338,15 +338,23 @@ pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &
     }
 }
 
-/// Remove a note's row through the host's backend, named by its key.
-fn backend_delete_note(ws: &Workspace, key: &str) -> Result<(), String> {
+/// Remove a note's row through the host's backend, named by its key and the namespace it lives in:
+/// a memory row is located by (scope, visibility, owner), which the key alone does not carry.
+fn backend_delete_note(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) -> Result<(), String> {
     let backend = ws.vector_backend().map_err(|error| error.to_string())?;
     let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
+    let filter = crate::vector_backend::Filter {
+        scope: Some(ws.scope.clone()),
+        visibility: Some(lance_visibility(visibility).to_string()),
+        owner: Some(owner.to_string()),
+        ..crate::vector_backend::Filter::default()
+    };
     backend
         .delete(
             &ns,
             crate::vector_backend::Collection::Memory,
             &[crate::vector_backend::RowKey(key.to_string())],
+            &filter,
         )
         .map_err(|error| error.to_string())
 }

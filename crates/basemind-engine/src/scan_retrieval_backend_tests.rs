@@ -5,12 +5,29 @@ use std::sync::Arc;
 
 use super::backend_vectors::BackendVectors;
 use crate::config::ConfigV1;
-use crate::scan_retrieval::VectorStore;
+use crate::scan_retrieval::{Embedder, EmbedderSpec, RetrievalError, VectorStore};
 use crate::store::Store;
 use crate::vector_backend::{
     Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorNamespace, VectorRow,
 };
 use crate::vector_backend_memory::MemoryBackend;
+
+/// A zero-dimension embedder: the sweep only needs the namespace identity here.
+struct Dim;
+
+impl Embedder for Dim {
+    fn dim(&self, _spec: &EmbedderSpec<'_>) -> Result<u16, RetrievalError> {
+        Ok(0)
+    }
+
+    fn model_id(&self, spec: &EmbedderSpec<'_>) -> String {
+        spec.preset.to_string()
+    }
+
+    fn embed_batch(&self, _spec: &EmbedderSpec<'_>, _texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
+        Ok(Vec::new())
+    }
+}
 
 fn backend(host_collected: bool) -> Arc<MemoryBackend> {
     Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
@@ -65,7 +82,7 @@ fn a_host_collected_backend_is_never_asked_to_delete_what_the_scan_saw_die() {
     let host = backend(true);
     seed_row(&host, &store);
     let ns = namespace(&store);
-    let vectors = BackendVectors::new(host.clone());
+    let vectors = BackendVectors::new(host.clone(), Arc::new(Dim), None);
 
     assert!(vectors.delete_code_rows(&mut store, &ConfigV1::with_defaults(), &["src/a.rs".to_string()]));
 
@@ -85,7 +102,7 @@ fn an_engine_collected_backend_deletes_exactly_the_dead_keys() {
     let engine = backend(false);
     seed_row(&engine, &store);
     let ns = namespace(&store);
-    let vectors = BackendVectors::new(engine.clone());
+    let vectors = BackendVectors::new(engine.clone(), Arc::new(Dim), None);
 
     assert!(vectors.delete_code_rows(&mut store, &ConfigV1::with_defaults(), &["src/a.rs".to_string()]));
 
