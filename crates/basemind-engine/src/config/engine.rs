@@ -61,7 +61,7 @@ pub struct EngineConfig {
     pub doc_isolation: DocIsolationPolicy,
     /// Where OCR reads its Tesseract trained data from.
     pub ocr: OcrPolicy,
-    /// Where the footprint gate reads its memory numbers; [`ProbeSetting::default`] is
+    /// Where the footprint gate reads its memory numbers; [`crate::memory_probe::ProbeSetting::default`] is
     /// [`crate::sysres`], and a host supplies one through
     /// [`EngineBuilder::memory_probe`](crate::engine::EngineBuilder::memory_probe). A probe is a
     /// reading source, not a setting: two configurations compare equal whatever probes they carry.

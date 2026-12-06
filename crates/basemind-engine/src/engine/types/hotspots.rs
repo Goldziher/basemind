@@ -159,6 +159,7 @@ pub struct SymbolPercentiles {
 
 /// The answer of `basemind git hotspots`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct HotspotsResponse {
     /// The window length as asked (`90d`).
     pub since: String,

@@ -15,6 +15,7 @@ pub struct TelemetrySummaryParams {
 }
 
 #[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct TelemetrySummaryResponse {
     pub window: String,
     pub total_calls: usize,

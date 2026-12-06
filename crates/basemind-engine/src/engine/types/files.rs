@@ -141,6 +141,7 @@ pub struct FindFilesParams {
 
 /// Response of `find_files`: a fuzzy search ranked best first, or a listing in path order.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FilesResponse {
     /// Files that match, from this page on. Written only beside a `next_cursor`, which continues
     /// past this page: a page without one lists every match.

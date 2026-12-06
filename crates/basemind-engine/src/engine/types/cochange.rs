@@ -46,6 +46,7 @@ pub struct CochangeRow {
 /// The answer of `basemind git cochange`. Coupling is a count of commits, not a dependency: two
 /// files can change together with no import between them, and an import need not change together.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct CochangeResponse {
     pub path: RelPath,
     /// The window as asked (`90d`).

@@ -313,102 +313,28 @@ pub struct DocEntry {
     pub config_digest: String,
 }
 
-pub struct Store {
-    pub root: PathBuf,
-    /// The workspace and group identities the store's directories are named by: derived from
-    /// [`Store::root`] unless the host supplied them ([`Store::open_with_identity`]).
-    pub identity: crate::workspace_id::StoreIdentity,
-    pub basemind_dir: PathBuf,
-    /// Directory holding the content-addressed blob cache (`<hash>.{fm,doc,rref,chunk}.msgpack`, flat
-    /// or in the bucket named for the first two digits of its hash, by the namespace's layout:
-    /// `store_blob_layout`).
-    /// The GLOBAL blob store at `<data home>/cache/blobs/`, shared by every workspace on the
-    /// machine, so byte-identical files across repositories/worktrees are extracted + embedded
-    /// exactly once. Per-workspace state (views, LanceDB, lock) lives under [`Store::basemind_dir`].
-    /// See [`global_blobs_dir`].
-    ///
-    /// Deprecated in favour of [`Store::blobs_dir`] and [`Store::blob_store`]: blobs are read and
-    /// written through the store, so the field is only the namespace label the default filesystem
-    /// store uses. Nothing in this workspace reads it; it stays public for embedders that do.
-    #[deprecated(note = "use Store::blobs_dir() or Store::blob_store()")]
-    pub blobs_dir: PathBuf,
-    /// The blob store every blob read goes through: the filesystem store over
-    /// [`Store::blobs_dir`] unless the host supplied one ([`Store::with_blob_store`]).
-    pub(crate) blobs: crate::store_blob_backend::SharedBlobStore,
-    /// Whether [`Store::blobs`] was supplied by the host, so the filesystem presence cache does not
-    /// speak for it.
-    pub(crate) blobs_injected: bool,
-    /// Which blobs of [`Store::blobs_dir`] are in place, answered from memory
-    /// ([`crate::store_blob_presence`]); shared with the sweeps that delete blobs.
-    pub(crate) blob_presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
-    /// The data home this store was opened under: where the other workspaces of its group live.
-    pub data_root: crate::data_root::DataRoot,
-    /// Always `true` since the blob store went global: a standalone Store references only ONE
-    /// workspace's index, so it can never enumerate the full live blob set across all workspaces.
-    /// Auto-GC (boot + background) is therefore disabled here — reference-counted GC that spans
-    /// every workspace is the daemon's job. Retained (rather than removed) so the auto-GC skip in
-    /// `mcp::background::run_background_gc` and the boot path keep compiling unchanged.
-    pub blobs_shared: bool,
-    pub view_dir: PathBuf,
-    pub view: String,
-    pub index: Index,
-    /// Which content hashes `index.files` holds, kept in step by [`Store::upsert`] / [`Store::remove`]
-    /// so "does any file still hold this content" is a lookup, not a pass over the manifest. Mutate
-    /// `index.files` through those two methods only.
-    hash_refs: HashRefs,
-    /// The keys of `index.files`, `doc_files` and `doc_tombstones` in sorted order, kept in step by
-    /// the mutators below so the entries under a directory are a range lookup. Mutate those maps
-    /// through the store's methods only.
-    pub(crate) key_order: KeyOrder,
-    /// What `index` changed since its last flush, so a flush appends the changed entries instead of
-    /// rewriting the whole file map (see [`file_map_log`]).
-    file_map: file_map_log::FileMapState,
-    /// This view's handle on the group index (`cache/groups/<group>/index.fjall/`, ADR-0028). Every
-    /// read and write goes through `IndexDb`, which is cheap to clone (internally Arc'd).
-    /// `None` for a read-only open in a process that holds no handle on the group (ADR-0036):
-    /// callers must handle the absence.
-    pub index_db: Option<IndexDb>,
-    /// Where a daemon-hosted read store borrows the index for each read (ADR-0042): the pool
-    /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
-    /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
-    pub index_source: Option<IndexSource>,
-    /// LanceDB-backed vector store. Lazy-opened on first document insert so a
-    /// vanilla code-only scan doesn't pay the LanceDB startup cost.
-    #[cfg(feature = "intelligence")]
-    pub lance: Option<LanceStore>,
-    /// Why the vector store could not be opened in this scan pass. The pass's later opens fail at
-    /// once instead of each waiting out another holder of the store's open lock again.
-    #[cfg(feature = "intelligence")]
-    pub(crate) lance_unavailable: Option<String>,
-    /// True when this open discarded a view index written under another schema (a release-minor
-    /// bump): every blob that index referenced is now unreferenced, so the first scan of the
-    /// rebuilt view should be followed by a blob sweep (see `Store::displaced_blobs_pending`).
-    pub reset_stale_schema: bool,
-    /// True when the fjall index was empty or just wiped (a partition-revision bump) while the file
-    /// map was populated: symbol / call / reference reads would answer empty until a full scan
-    /// rebuilds it. A writer open also empties the file map, in memory and on disk, so that scan
-    /// re-extracts every file (blobs are reused by hash) instead of skipping them as unchanged over
-    /// an empty index. A read-only open sets it for an index of an older schema, which it leaves
-    /// untouched and unopened (`index_db` is `None`) for the scan to replace.
-    pub index_rebuild_needed: bool,
-    /// The view's per-view index of a release up to 0.33 is still on disk, its notes already in the
-    /// group's store: [`Store::reap_legacy_index`] deletes it once a scan's free-space check passes.
-    legacy_index_adopted: bool,
-    /// Paths whose vector rows are not written yet (see [`crate::store_pending`]).
-    pub pending_vectors: crate::store_pending::PendingVectors,
-    /// Document keys ([`doc_key`]) the file map stopped naming since the last document sweep, by
-    /// [`Store::upsert_doc`] and [`Store::remove_doc`]: an incremental pass checks only these.
-    pub(crate) dropped_doc_keys: Vec<String>,
-    /// Declared last: fields drop in order, and the lock must outlive the index handle above.
-    _lock: Option<Box<dyn crate::store_lock_backend::WorkspaceLockGuard>>,
-    /// The lock this store takes at open and again when a read-only store is upgraded to write.
-    pub(crate) lock: crate::store_lock_backend::SharedLock,
-}
+mod fields;
+pub use fields::Store;
 
 /// How a read store borrows another store's index handle per call ([`Store::index_source`]).
 pub type IndexSource = std::sync::Arc<dyn Fn() -> Option<IndexDb> + Send + Sync>;
 
 impl Store {
+    /// The repository root this store was opened at.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The workspace cache directory holding this view's file map, lock and status.
+    pub fn basemind_dir(&self) -> &Path {
+        &self.basemind_dir
+    }
+
+    /// The view this store describes (`working`, `staged`, `rev-<sha7>`).
+    pub fn view(&self) -> &str {
+        &self.view
+    }
+
     /// The index handle a read uses, owned for the call: this store's own, or the one its
     /// [`index_source`](Self::index_source) lends. `None` when the session holds no index.
     pub(crate) fn index_handle(&self) -> Option<IndexDb> {

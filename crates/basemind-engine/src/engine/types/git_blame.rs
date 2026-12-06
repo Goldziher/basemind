@@ -148,6 +148,7 @@ impl<'de> Deserialize<'de> for BlameHunks {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct BlameResponse {
     /// `hunks` and `commits` ([`BlameHunks`]).
     #[serde(flatten)]
@@ -174,6 +175,7 @@ pub struct BlameResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct BlameSymbolResponse {
     /// 1-based first line of the symbol, as `code_outline` reports it.
     #[serde(rename = "line")]

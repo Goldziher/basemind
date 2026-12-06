@@ -35,8 +35,9 @@ The crate never depends on `rmcp`, `clap` or `hyper`.
 ## The supported surface
 
 `basemind_engine::api` is what an embedder may depend on; every other top-level module is an internal,
-hidden from the documentation unless the `unstable-internals` feature is on. The guide is
-[`docs/embedding.md`](../../docs/embedding.md); `crates/engine-embed` is the recipe as a program.
+crate-private and hidden from the documentation unless the `unstable-internals` feature is on. The
+guide is [`docs/embedding.md`](../../docs/embedding.md); `crates/engine-embed` is the recipe as a
+program.
 
 ## One call over the operations
 

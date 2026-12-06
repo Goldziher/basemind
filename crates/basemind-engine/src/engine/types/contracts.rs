@@ -141,6 +141,7 @@ pub struct ContractCounts {
 
 /// The answer of `basemind code contracts`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct ContractsResponse {
     pub counts: ContractCounts,
     /// Matched contracts; absent under `check`.

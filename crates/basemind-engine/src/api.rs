@@ -1,23 +1,23 @@
 //! The supported surface of the engine: what a program that embeds `basemind-engine` may depend on.
 //!
-//! Every other top-level module of the crate is an internal. It is hidden from the documentation and
-//! from the semver checks unless the `unstable-internals` feature is on, and carries no compatibility
-//! promise.
+//! Every other top-level module of the crate is an internal: crate-private unless the
+//! `unstable-internals` feature is on, hidden from the documentation and the semver checks, and
+//! carrying no compatibility promise.
 //!
 //! # Embedding the engine
 //!
-//! 1. Install the process-wide configuration once with [`Engine::new`], over an [`EngineConfig`] that
-//!    names the [`DataRoot`] the caches live under. [`EngineBuilder`] builds a self-contained engine
+//! 1. Install the process-wide configuration once with [`Engine::new`](crate::engine::Engine::new), over an [`EngineConfig`](crate::config::engine::EngineConfig) that
+//!    names the [`DataRoot`](crate::data_root::DataRoot) the caches live under. [`EngineBuilder`](crate::engine::EngineBuilder) builds a self-contained engine
 //!    instead, and its `scan_threads`, `embed_threads`, `extract_threads` and
 //!    `store_blocking_threads` size the pools that engine owns; without one the process's lazy
 //!    defaults apply (ADR-0050 decision 7).
-//! 2. Scan a repository into a [`Store`] with [`scan`], from a [`ScanSource`], with the [`Retrieval`]
-//!    backend the build provides ([`retrieval_wiring::backend`]).
-//! 3. Open a [`Workspace`] over the store and the repository root.
-//! 4. Ask it questions: build a [`Request`] (an operation's name and its parameters, or the
-//!    parameter types of [`types`] passed to the matching `Workspace` method) and run it with
-//!    [`Workspace::call`], which answers a [`Response`] or an [`EngineError`] that
-//!    [`ErrorKind`] classifies.
+//! 2. Scan a repository into a [`Store`](crate::store::Store) with [`scan`](crate::scanner::scan), from a [`ScanSource`](crate::scanner::ScanSource), with the [`Retrieval`](crate::scan_retrieval::Retrieval)
+//!    backend the build provides ([`self::retrieval_wiring::backend`]).
+//! 3. Open a [`Workspace`](crate::engine::Workspace) over the store and the repository root.
+//! 4. Ask it questions: build a [`Request`](crate::engine::api::Request) (an operation's name and its parameters, or the
+//!    parameter types of [`types`](crate::engine::types) passed to the matching `Workspace` method) and run it with
+//!    [`Workspace::call`](crate::engine::Workspace::call), which answers a [`Response`](crate::engine::api::Response) or an [`EngineError`](crate::engine::EngineError) that
+//!    [`ErrorKind`](crate::engine::error_kind::ErrorKind) classifies.
 //!
 //! `crates/engine-embed` in the repository is this recipe as a program that CI builds and runs.
 //!

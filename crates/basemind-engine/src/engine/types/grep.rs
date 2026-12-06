@@ -436,6 +436,7 @@ impl std::ops::AddAssign for SkippedBreakdown {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct WorkspaceGrepResponse {
     /// Hit count from the cursor position on, not just the returned page: exact over the scanned
     /// corpus, or the count over the files read so far when `total_is_partial`. Written only beside

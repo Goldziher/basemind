@@ -341,6 +341,7 @@ impl<'de> Deserialize<'de> for CodeSearchPage {
 /// Response for `get_chunk` — the full chunk body plus its metadata.
 #[cfg(feature = "code-search")]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct GetChunkResponse {
     pub path: String,
     pub chunk_id: String,
@@ -367,6 +368,7 @@ pub struct GetChunkResponse {
 /// ([`crate::lance::docs_page`]) plus the paging and timing fields.
 #[cfg(feature = "documents")]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct DocsSearchResponse {
     #[serde(flatten)]
     pub page: crate::lance::docs_types::DocsPage,
