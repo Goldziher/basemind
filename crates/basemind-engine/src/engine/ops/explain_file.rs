@@ -40,7 +40,7 @@ pub(super) fn briefing(ws: &Workspace, path: RelPath, asked: &Asked<'_>) -> Resu
     let path_text = path.to_string();
     let mut briefing = Briefing {
         response: ExplainResponse {
-            target: "file",
+            target: ("file").to_string(),
             language: Some(loaded.language.clone()),
             lines: Some(line_count(&loaded.bytes)),
             symbols: Some(loaded.l1.symbols.len()),
@@ -78,7 +78,7 @@ pub(super) fn briefing(ws: &Workspace, path: RelPath, asked: &Asked<'_>) -> Resu
             .filter(|symbol| !is_nested(symbols, symbol))
             .map(|symbol| ExplainOutlineRow {
                 name: symbol.name.clone(),
-                kind: kind_to_str(symbol.kind),
+                kind: (kind_to_str(symbol.kind)).to_string(),
                 line: symbol.start_row + 1,
             })
             .collect();

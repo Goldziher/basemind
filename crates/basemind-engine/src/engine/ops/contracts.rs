@@ -310,7 +310,7 @@ fn respond(
         orphan_topic_producers: capped(orphan_topic_producers, request.limit),
         orphan_topic_consumers: capped(orphan_topic_consumers, request.limit),
         ambiguous_topics: capped(ambiguous_topics, request.limit),
-        omitted,
+        omitted: (omitted).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
         notes: NOTES.iter().map(|note| (*note).to_string()).collect(),
         notice: ws.lifecycle_notice(),
         elapsed_us: elapsed_us(started),

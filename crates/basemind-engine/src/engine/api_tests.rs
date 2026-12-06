@@ -47,6 +47,14 @@ fn settled(name: &str, root: &Path, answer: Result<Value, EngineError>) -> Resul
         object.remove("created_at");
         object.remove("updated_at");
     }
+    // A rescan reports the workspace root it ran on and how long it took; two calls against two
+    // directories cannot share either, and a refused root is already normalized above.
+    if name == "index_rescan"
+        && let Some(object) = value.as_object_mut()
+    {
+        object.remove("root");
+        object.remove("elapsed_ms");
+    }
     if let Some(object) = value.as_object_mut() {
         object.remove("elapsed_us");
     }
@@ -194,6 +202,9 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
         row("code_context", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::task_context)
         }),
+        row("code_tests", json!({"symbol": "main"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_tests)
+        }),
         row("code_untested", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_untested)
         }),
@@ -287,22 +298,130 @@ fn every_request_round_trips_through_serde() {
     }
 }
 
-/// Round-trip an answer through its own wire form: the JSON `Serialize` writes reads back into the
-/// same type, and writes the same JSON again.
-fn round_trip<T: Serialize + DeserializeOwned>(value: &T) -> Value {
-    let wire = serde_json::to_value(value).expect("the answer serializes");
-    let back: T = serde_json::from_value(wire.clone()).expect("the answer's own wire form reads back");
-    assert_eq!(serde_json::to_value(&back).expect("serializes again"), wire);
-    wire
+/// Answers whose `Serialize` writes rendered rows, not the answer's own fields: the wire form keeps
+/// less than the typed answer does (a row shows its line and text, not the byte offset behind them),
+/// so reading it back cannot rebuild the same value. Their wire form is still round-tripped; only the
+/// typed comparison is skipped. Naming them here is the allowlist: a new rendered answer must be
+/// added with its reason, and a name that is not an operation fails the test.
+const RENDERED_ROWS: &[(&str, &str)] = &[
+    ("code_symbols", "`results` are `<path>:<line>: <signature>` rows"),
+    ("code_grep", "`hits` is a file -> symbol -> rendered row map"),
+    ("code_refs", "`hits` are path-grouped call-site maps"),
+    ("code_search", "the page flattens the ranking's fields into one object"),
+    ("docs_search", "the page flattens the document search's page object"),
+    ("git_log", "commit and symbol-history rows are rendered strings"),
+    ("git_blame", "`hunks` are rendered rows under a per-sha commit map"),
+    ("git_by_path", "commit rows are rendered objects"),
+    ("code_explain", "`callers` is a path-grouped map"),
+];
+
+/// How an answer was checked: through its typed value, or only through its wire form.
+#[derive(Debug, PartialEq, Eq)]
+enum Checked {
+    Typed,
+    Wire,
 }
 
-/// Every operation that answers on an empty fixture either round-trips through its own wire form or
-/// keeps a rendered wire form ([`Response`] variants whose `Serialize` writes rows or a map, such as
-/// `code_grep`'s `{"<file>": {"<symbol>": ["<line>: <text>"]}}`), which no field-shaped
-/// `Deserialize` can read. `index_status` and `index_rescan` always answer, so the check cannot
-/// pass by finding nothing.
+/// Round-trip an answer through its own wire form: the JSON `Serialize` writes reads back into the
+/// same type, and writes the same JSON again.
+fn round_trip_wire<T: Serialize + DeserializeOwned>(name: &str, value: &T) -> Checked {
+    let wire = serde_json::to_value(value).expect("the answer serializes");
+    let back: T = serde_json::from_value(wire.clone()).unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(
+        serde_json::to_value(&back).expect("serializes again"),
+        wire,
+        "{name}: the answer does not round-trip through its wire form"
+    );
+    Checked::Wire
+}
+
+/// [`round_trip_wire`], and the typed answer must also compare equal to the one that was written.
+fn round_trip_typed<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str, value: &T) -> Checked {
+    round_trip_wire(name, value);
+    let wire = serde_json::to_value(value).expect("the answer serializes");
+    let back: T = serde_json::from_value(wire).expect("the answer reads back");
+    assert_eq!(&back, value, "{name}: the typed answer changed on the way back");
+    Checked::Typed
+}
+
+/// The typed round-trip for a field-shaped answer, or the wire-only one for a rendered answer.
+/// Matching every [`Response`] variant means a new operation cannot be added without deciding.
+fn round_trip(name: &str, response: &Response) -> Checked {
+    match response {
+        Response::CodeOutline(answer) => round_trip_typed(name, answer),
+        Response::CodeRead(answer) => round_trip_typed(name, answer),
+        Response::CodeSymbols(answer) => round_trip_wire(name, answer),
+        Response::CodeGrep(answer) => round_trip_wire(name, answer),
+        #[cfg(feature = "code-search")]
+        Response::CodeSearch(answer) => round_trip_wire(name, answer),
+        #[cfg(not(feature = "code-search"))]
+        Response::CodeSearch(answer) => round_trip_typed(name, answer),
+        Response::CodeRefs(answer) => round_trip_wire(name, answer),
+        Response::FindFiles(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "documents")]
+        Response::DocsSearch(answer) => round_trip_wire(name, answer),
+        #[cfg(not(feature = "documents"))]
+        Response::DocsSearch(answer) => round_trip_typed(name, answer),
+        Response::GitLog(answer) => round_trip_wire(name, answer),
+        Response::GitBlame(answer) => round_trip_wire(name, answer),
+        Response::GitDiff(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemorySave(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemorySave(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemorySearch(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemorySearch(answer) => round_trip_typed(name, answer),
+        Response::IndexStatus(answer) => round_trip_typed(name, answer),
+        Response::IndexRescan(answer) => round_trip_typed(name, answer),
+        Response::GitChurn(answer) => round_trip_typed(name, answer),
+        Response::GitHotspots(answer) => round_trip_typed(name, answer),
+        Response::GitByPath(answer) => round_trip_wire(name, answer),
+        Response::CodeCycles(answer) => round_trip_typed(name, answer),
+        Response::CodeDeadcode(answer) => round_trip_typed(name, answer),
+        Response::CodeExplain(answer) => round_trip_wire(name, answer),
+        Response::CodeImpact(answer) => round_trip_typed(name, answer),
+        Response::CodeMigrationCheck(answer) => round_trip_typed(name, answer),
+        Response::CodePath(answer) => round_trip_typed(name, answer),
+        Response::CodeContracts(answer) => round_trip_typed(name, answer),
+        Response::CodeSafeDelete(answer) => round_trip_typed(name, answer),
+        Response::CodeRenamePlan(answer) => round_trip_typed(name, answer),
+        Response::CodeSignatureCheck(answer) => round_trip_typed(name, answer),
+        Response::CodeContext(answer) => round_trip_typed(name, answer),
+        Response::CodeTests(answer) => round_trip_typed(name, answer),
+        Response::CodeUntested(answer) => round_trip_typed(name, answer),
+        Response::GitSymbolDiff(answer) => round_trip_typed(name, answer),
+        Response::GitCochange(answer) => round_trip_typed(name, answer),
+        Response::Overview(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "code-search")]
+        Response::CodeChunk(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "code-search"))]
+        Response::CodeChunk(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryDelete(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryDelete(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryClear(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryClear(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryExport(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryExport(answer) => round_trip_typed(name, answer),
+        #[cfg(feature = "memory")]
+        Response::MemoryImport(answer) => round_trip_typed(name, answer),
+        #[cfg(not(feature = "memory"))]
+        Response::MemoryImport(answer) => round_trip_typed(name, answer),
+    }
+}
+
+/// Every operation answers on an empty fixture either through its typed value or, for a rendered
+/// answer in [`RENDERED_ROWS`], at least through its wire form. `index_status` and `index_rescan`
+/// always answer, so the check cannot pass by finding nothing.
 #[test]
-fn every_answer_whose_wire_form_is_its_fields_round_trips() {
+fn every_answer_reads_back_from_its_wire_form() {
     let dir = tempfile::tempdir().expect("tempdir");
     // A git repository is an accepted workspace root, so `index_rescan` answers too.
     let status = std::process::Command::new("git")
@@ -312,36 +431,45 @@ fn every_answer_whose_wire_form_is_its_fields_round_trips() {
         .expect("git in PATH");
     assert!(status.success(), "git init");
     let ws = workspace(dir.path());
+    let rows = table();
+    let names: Vec<&str> = rows.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(names, Request::NAMES);
+    for (name, reason) in RENDERED_ROWS {
+        assert!(
+            Request::NAMES.contains(name),
+            "`{name}` is in RENDERED_ROWS but not an operation; drop the entry"
+        );
+        assert!(!reason.is_empty(), "`{name}`: say why its answer is rendered");
+    }
+
     let mut checked = 0;
-    for (name, params, _) in table() {
-        let request: Request =
-            serde_json::from_value(json!({ "op": name, "params": params })).expect("the table row is a request");
+    for &name in Request::NAMES {
+        let (_, params, _) = rows
+            .iter()
+            .find(|(row, _, _)| *row == name)
+            .expect("a table row per operation");
+        let request: Request = serde_json::from_value(json!({ "op": name, "params": params })).expect("a request");
         let Ok(response) = ws.call(request, &CallControl::none()) else {
+            // Not every operation answers on an empty fixture; the two that always do are asserted
+            // below, so this cannot hide a table whose every row errors.
             continue;
         };
-        let wire = match response {
-            Response::IndexStatus(answer) => round_trip(&answer),
-            Response::IndexRescan(answer) => round_trip(&answer),
-            #[cfg(feature = "code-search")]
-            Response::CodeChunk(answer) => round_trip(&answer),
-            #[cfg(feature = "memory")]
-            Response::MemorySave(answer) => round_trip(&answer),
-            #[cfg(feature = "memory")]
-            Response::MemoryDelete(answer) => round_trip(&answer),
-            #[cfg(feature = "memory")]
-            Response::MemoryClear(answer) => round_trip(&answer),
-            #[cfg(feature = "memory")]
-            Response::MemoryExport(answer) => round_trip(&answer),
-            #[cfg(feature = "memory")]
-            Response::MemoryImport(answer) => round_trip(&answer),
-            _ => continue,
-        };
-        assert!(wire.is_object() || wire.is_array(), "{name}");
+        let wire = serde_json::to_value(&response).expect("the answer serializes");
+        // `Response`'s wire form is the answer alone, so its untagged reader cannot name the
+        // operation; the typed per-variant check below is what asserts identity.
+        serde_json::from_value::<Response>(wire.clone())
+            .unwrap_or_else(|error| panic!("{name}: Response does not read the answer back: {error}"));
+        let rendered = RENDERED_ROWS.iter().any(|(rendered, _)| *rendered == name);
+        assert_eq!(
+            round_trip(name, &response),
+            if rendered { Checked::Wire } else { Checked::Typed },
+            "{name}: rendered-row answers are wire-checked, field-shaped ones typed"
+        );
         checked += 1;
     }
     assert!(
         checked >= 2,
-        "index_status and index_rescan answer on an empty fixture, so at least two answers round-trip: {checked}"
+        "index_status and index_rescan answer on an empty fixture, so at least two answers read back: {checked}"
     );
 }
 

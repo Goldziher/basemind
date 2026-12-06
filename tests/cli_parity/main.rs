@@ -123,6 +123,7 @@ fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
         ("code_rename_plan", "code rename-plan"),
         ("code_safe_delete", "code safe-delete"),
         ("code_signature_check", "code signature-check"),
+        ("code_tests", "code tests"),
         ("code_untested", "code untested"),
         ("git_by_path", "git by-path"),
         ("git_churn", "git churn"),
@@ -134,6 +135,51 @@ fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
         ("memory_export", "memory export"),
         ("memory_import", "memory import"),
         ("overview", "overview"),
+    ];
+
+    /// CLI-only commands that run no engine operation (cache and model maintenance, process
+    /// lifecycle, shell helpers). Every other `cli_only` row must name an operation above, so a
+    /// command dispatched through a bare fn pointer cannot slip past the parity check.
+    const NO_ENGINE_OPERATION: &[&str] = &[
+        "admin eval",
+        "admin telemetry",
+        "admin tokens",
+        "agent cleanup",
+        "agent hook name",
+        "agent hook pre-tool-use",
+        "agent status",
+        "cache clear",
+        "cache gc",
+        "cache stats",
+        "comms cleanup",
+        "comms daemon",
+        "comms doctor",
+        "comms start",
+        "comms status",
+        "comms stop",
+        "completions",
+        "daemon ensure",
+        "doctor",
+        "hook install",
+        "index export",
+        "index import",
+        "init",
+        "lang clean",
+        "lang install",
+        "lang list",
+        "man",
+        "manual",
+        "models list",
+        "models prefetch",
+        "scan",
+        "serve",
+        "sessions",
+        "statusline",
+        "upgrade",
+        "watch",
+        "workspace branches",
+        "workspace worktrees",
+        "workspace workspaces",
     ];
 
     let operations: BTreeSet<&str> = basemind::engine::api::Request::NAMES.iter().copied().collect();
@@ -175,6 +221,18 @@ fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
             failures.push(format!(
                 "CLI-only operation `{operation}`: `basemind {cli}` has no `cli_only` row in \
                  tests/cli_parity/capabilities.rs"
+            ));
+        }
+    }
+    let operation_verbs: BTreeSet<&str> = CLI_ONLY_OPERATIONS.iter().map(|(_, cli)| *cli).collect();
+    for row in &rows {
+        if let Row::CliOnly { cli, .. } = row
+            && !operation_verbs.contains(cli)
+            && !NO_ENGINE_OPERATION.contains(cli)
+        {
+            failures.push(format!(
+                "cli_only `{cli}` runs no engine operation and is not in NO_ENGINE_OPERATION; declare the \
+                 `operations!` row it runs, or list it with the other commands that run none"
             ));
         }
     }

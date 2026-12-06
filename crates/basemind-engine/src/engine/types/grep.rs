@@ -290,9 +290,107 @@ impl Serialize for GrepHits {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for GrepHits {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let mut hits = Vec::new();
+        for (path, groups) in
+            std::collections::BTreeMap::<RelPath, std::collections::BTreeMap<String, Vec<String>>>::deserialize(
+                deserializer,
+            )?
+        {
+            for (symbol, rows) in groups {
+                let symbol = (!symbol.is_empty()).then_some(symbol);
+                let mut pending: Vec<String> = Vec::new();
+                for row in rows {
+                    if let Some((_, _, text)) = parse_context(&row) {
+                        // A context row carries no match: it belongs to the next match's
+                        // `context_before`, or to the previous match's `context_after` when no
+                        // match follows.
+                        pending.push(text.to_string());
+                        continue;
+                    }
+                    let (line, columns, text) = parse_row(&row).ok_or_else(|| {
+                        D::Error::custom(format!(
+                            "a grep row that is neither `<line>: ...` nor `<line>- ...`: {row}"
+                        ))
+                    })?;
+                    match columns {
+                        Some(columns) => {
+                            for column in columns {
+                                hits.push(GrepHit {
+                                    path: path.clone(),
+                                    line,
+                                    column,
+                                    write_column: true,
+                                    text: text.clone(),
+                                    symbol: symbol.clone(),
+                                    context_before: std::mem::take(&mut pending),
+                                    context_after: Vec::new(),
+                                    start_byte: 0,
+                                    stale: false,
+                                });
+                            }
+                        }
+                        None => {
+                            hits.push(GrepHit {
+                                path: path.clone(),
+                                line,
+                                column: 0,
+                                write_column: false,
+                                text,
+                                symbol: symbol.clone(),
+                                context_before: std::mem::take(&mut pending),
+                                context_after: Vec::new(),
+                                start_byte: 0,
+                                stale: false,
+                            });
+                        }
+                    }
+                }
+                if !pending.is_empty()
+                    && let Some(last) = hits.last_mut()
+                {
+                    last.context_after = pending;
+                }
+            }
+        }
+        Ok(Self(hits))
+    }
+}
+
+/// Whether `row` is a context line (`"<line>- <text>"`), and its text.
+fn parse_context(row: &str) -> Option<(u32, u32, &str)> {
+    let (head, text) = row.split_once(' ')?;
+    let line = head.strip_suffix('-')?.parse().ok()?;
+    Some((line, 0, text))
+}
+
+/// A match row: its line, its 1-based columns when written, and its text.
+fn parse_row(row: &str) -> Option<(u32, Option<Vec<u32>>, String)> {
+    let (head, text) = row.split_once(' ')?;
+    let head = head.strip_suffix(':')?;
+    let (line, columns) = match head.split_once(':') {
+        Some((line, columns)) => (line, Some(columns)),
+        None => (head, None),
+    };
+    let line: u32 = line.parse().ok()?;
+    let columns = match columns {
+        Some(columns) => Some(
+            columns
+                .split(',')
+                .map(|column| column.parse().ok())
+                .collect::<Option<Vec<u32>>>()?,
+        ),
+        None => None,
+    };
+    Some((line, columns, text.to_string()))
+}
+
 /// Why a `workspace_grep` result was cut short. Present only when `truncated` is true — a grep that
 /// returned every match carries no reason, so an agent can tell a complete zero from a bounded one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GrepTruncation {
     /// The corpus was larger than one call may read. Narrow with `path` / `language`, or
@@ -305,7 +403,7 @@ pub enum GrepTruncation {
 
 /// Why `code_grep` could not search the files it counts in `skipped_files`. A reason with no file
 /// is absent.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SkippedBreakdown {
     /// Gone since the scan, or now leading out of the repository.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -337,7 +435,7 @@ impl std::ops::AddAssign for SkippedBreakdown {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct WorkspaceGrepResponse {
     /// Hit count from the cursor position on, not just the returned page: exact over the scanned
     /// corpus, or the count over the files read so far when `total_is_partial`. Written only beside

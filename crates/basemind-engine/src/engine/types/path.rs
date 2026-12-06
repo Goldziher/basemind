@@ -23,7 +23,7 @@ pub struct PathParams {
 }
 
 /// A definition on a route: its file, name and 1-based first line.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct PathNode {
     pub path: RelPath,
     pub name: String,
@@ -31,18 +31,18 @@ pub struct PathNode {
 }
 
 /// One definition of a route and how the call into it was established.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct PathStep {
     #[serde(flatten)]
     pub node: PathNode,
     /// The grade of the call edge from the previous step (`same_file` or `imported`); absent on the
     /// first step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<&'static str>,
+    pub via: Option<String>,
 }
 
 /// One route, from `from` to `to`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct PathRoute {
     /// Calls on the route.
     pub length: usize,
@@ -50,15 +50,15 @@ pub struct PathRoute {
 }
 
 /// A call the search could not follow, where a chain may die.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct PathBoundary {
     /// `from` when the call is made by a definition reached from `from`; `to` when it is a call
     /// into a definition that reaches `to`.
-    pub side: &'static str,
+    pub side: String,
     /// `name_only` (the call matches a definition by name alone), `dynamic_dispatch` (a method
     /// call whose receiver the resolver did not bind) or `external` (no indexed definition of the
     /// name).
-    pub kind: &'static str,
+    pub kind: String,
     /// The reached definition the call is made from (`from` side) or into (`to` side).
     pub at: PathNode,
     /// The unfollowed callee (`from` side) or caller (`to` side).
@@ -72,18 +72,18 @@ pub struct PathBoundary {
 }
 
 /// A call site.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct PathSite {
     pub path: RelPath,
     pub line: u32,
 }
 
 /// Why no route was found, from what the search reached.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct PathUnreachable {
     /// `boundary` (unfollowed calls exist; they are listed), `closed` (every reached definition's
     /// calls were followed and none leads across), or `search_bound` (the search stopped first).
-    pub reason: &'static str,
+    pub reason: String,
     /// Definitions reached from `from`, itself included.
     pub reached_from: usize,
     /// Definitions that reach `to`, itself included.
@@ -94,7 +94,7 @@ pub struct PathUnreachable {
 }
 
 /// The answer of `basemind code path`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct PathResponse {
     pub from: PathNode,
     pub to: PathNode,
@@ -107,7 +107,7 @@ pub struct PathResponse {
     /// `depth` (`max_depth` calls) or `scan_cap` (definitions examined) or `limit` (a definition has
     /// more call sites than were read).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Definitions whose calls or callers were read.
     pub examined: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

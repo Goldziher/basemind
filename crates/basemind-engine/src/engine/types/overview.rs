@@ -23,7 +23,7 @@ pub struct OverviewParams {
 }
 
 /// Answer of `overview`. Every section is absent when not asked for.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct OverviewResponse {
     /// Indexed code files, their lines and bytes.
     pub files: usize,
@@ -43,7 +43,7 @@ pub struct OverviewResponse {
     pub entry_points: Option<Vec<EntryPoint>>,
     /// Tests, benchmarks and examples the manifests declare, counted per kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entry_points_counted: Option<BTreeMap<&'static str, usize>>,
+    pub entry_points_counted: Option<BTreeMap<String, usize>>,
     /// The longest code files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub largest: Option<Vec<SizedFile>>,
@@ -63,14 +63,14 @@ pub struct OverviewResponse {
     pub recent: Option<Vec<RecentCommit>>,
     /// Rows `limit` left out, per section.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub omitted: BTreeMap<&'static str, usize>,
+    pub omitted: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     #[serde(default)]
     pub elapsed_us: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct LanguageRow {
     pub language: String,
     pub files: usize,
@@ -78,7 +78,7 @@ pub struct LanguageRow {
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DirectoryRow {
     pub path: String,
     pub files: usize,
@@ -88,7 +88,7 @@ pub struct DirectoryRow {
 }
 
 /// One target, with the manifest declaring it.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct EntryPoint {
     pub manifest: RelPath,
     #[serde(flatten)]
@@ -96,7 +96,7 @@ pub struct EntryPoint {
 }
 
 /// What the import graph covers.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct GraphCoverage {
     /// Indexed languages with no import resolver: their files take no part in the count.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -113,7 +113,7 @@ pub struct ImportedFile {
 }
 
 /// HTTP route definitions extracted from the code (ADR-0048).
-#[derive(Debug, Default, Serialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Routes {
     pub count: usize,
     pub files: usize,
@@ -123,7 +123,7 @@ pub struct Routes {
 }
 
 /// The naming conventions of one language.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct NamingRow {
     pub language: String,
     /// File names, without their extension.
@@ -131,19 +131,19 @@ pub struct NamingRow {
     pub files: Option<CaseShare>,
     /// Per symbol kind.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub symbols: BTreeMap<&'static str, CaseShare>,
+    pub symbols: BTreeMap<String, CaseShare>,
 }
 
 /// The most common case among a set of names, and its share of the names that have a case.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CaseShare {
-    pub case: &'static str,
+    pub case: String,
     pub percent: u8,
     /// Names counted: those with a case (a single lower-case word has none).
     pub names: usize,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct RecentCommit {
     pub sha: String,
     pub summary: String,

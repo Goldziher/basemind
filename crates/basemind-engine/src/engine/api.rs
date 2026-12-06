@@ -41,7 +41,7 @@ use super::types::refs::{CodeRefsParams, CodeRefsResult};
 use super::types::search::{CodeSearchParams, DocsSearchParams, GetChunkParams};
 use super::types::symbol_diff::{SymbolDiffParams, SymbolDiffResponse};
 use super::types::task_context::{TaskContextParams, TaskContextResponse};
-use super::types::tests_reach::{UntestedParams, UntestedResponse};
+use super::types::tests_reach::{CodeTestsParams, TestsResponse, UntestedParams, UntestedResponse};
 
 use super::types::memory::{
     MemoryClearParams, MemoryDeleteParams, MemoryExportParams, MemoryImportParams, MemorySaveParams,
@@ -126,7 +126,7 @@ macro_rules! operations {
 
         /// The answer of one engine operation: the result type the operation's method returns.
         /// Serialized, it is that result's own JSON, as the tool answers it.
-        #[derive(Debug, Serialize)]
+        #[derive(Debug, Deserialize, PartialEq, Serialize)]
         #[serde(untagged)]
         #[non_exhaustive]
         // A transient dispatch value: the largest answer is ~1 KiB, and boxing it would allocate
@@ -235,6 +235,7 @@ operations! {
     CodeRenamePlan => "code_rename_plan", code_rename_plan(RenamePlanParams) -> RenamePlanResponse;
     CodeSignatureCheck => "code_signature_check", code_signature_check(SignatureCheckParams) -> SignatureCheckResponse;
     CodeContext => "code_context", task_context(TaskContextParams) -> TaskContextResponse;
+    CodeTests => "code_tests", code_tests(CodeTestsParams) -> TestsResponse;
     CodeUntested => "code_untested", code_untested(UntestedParams) -> UntestedResponse;
     GitSymbolDiff => "git_symbol_diff", symbol_diff(SymbolDiffParams) -> SymbolDiffResponse;
     GitCochange => "git_cochange", git_cochange(CochangeParams) -> CochangeResponse;

@@ -136,7 +136,7 @@ pub(crate) fn run_graph_importers(
         in_cycle,
         deeper,
         truncated: truncation.is_some(),
-        truncated_reason: truncation.map(|cut| cut.reason()),
+        truncated_reason: (truncation.map(|cut| cut.reason())).map(str::to_string),
         coverage: file_coverage(&graph, &language, IMPORTERS_FALLBACK),
         next_cursor,
         notice: ws.lifecycle_notice(),
@@ -181,7 +181,7 @@ pub(crate) fn run_cycles(
                     .any(|file| file.as_bytes().ends_with(extension.as_bytes()))
             })
         })
-        .map(|(_, note)| *note)
+        .map(|(_, note)| (*note).to_string())
         .collect();
     let coverage = match language {
         Some(language) => file_coverage(&graph, &language, ""),

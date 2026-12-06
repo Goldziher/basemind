@@ -93,7 +93,7 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
         too_large: diff.too_large,
         lossy_text: diff.lossy_text,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         omitted: total_hunks - hunks.len(),
         hunks,
     })
@@ -359,7 +359,7 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
         hunks: BlameHunks(page.hunks),
         budgeted: page.budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: page.next_cursor,
         elapsed_us: elapsed_us(started),
     })
@@ -447,7 +447,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
         hunks: BlameHunks(page.hunks),
         budgeted: page.budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: page.next_cursor,
         elapsed_us: elapsed_us(started),
     })
@@ -629,7 +629,7 @@ pub(super) fn run_symbol_history(
                     summary: c.summary.clone(),
                     author: c.author.clone(),
                     author_time_unix: c.author_time_unix,
-                    change,
+                    change: (change).to_string(),
                 },
             ));
         }
@@ -676,7 +676,7 @@ pub(super) fn run_symbol_history(
         unmatched,
         budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: next_offset.map(|offset| {
             let carried = if defined { MATCHED_EARLIER } else { 0 };
             crate::engine::cursor::Cursor::encode_in_memory(offset as u64 | carried, snapshot)

@@ -35,7 +35,7 @@ pub struct TaskContextParams {
 }
 
 /// How much of an item the pack carries. Ordered from the least to the most.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fidelity {
     /// Where the definition is.
@@ -47,7 +47,7 @@ pub enum Fidelity {
 }
 
 /// Why an item is in the pack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// A hit of the task's search.
@@ -59,7 +59,7 @@ pub enum Role {
 }
 
 /// One definition of the working set.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct ContextItem {
     pub path: RelPath,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -70,14 +70,14 @@ pub struct ContextItem {
     pub fidelity: Fidelity,
     /// How the call site that brought a caller in was resolved (`code_refs` grades).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolution: Option<&'static str>,
+    pub resolution: Option<String>,
     /// The signature or body, per `fidelity`; absent for a pointer and in an `estimate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }
 
 /// The working set of a task.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct TaskContextResponse {
     pub task: String,
     /// Hash of the pack's items; pass it back as `if_none_match`. Absent while the index is not
@@ -103,7 +103,7 @@ pub struct TaskContextResponse {
     pub truncated: bool,
     /// `token_budget` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Items left out of the pack to stay in the budget.
     #[serde(default, skip_serializing_if = "super::is_zero")]
     pub omitted: usize,

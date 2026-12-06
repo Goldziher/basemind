@@ -248,7 +248,7 @@ pub fn summarize(
         per_baseline: per_baseline_vec,
         recent,
         truncated,
-        savings_note: "Savings are estimates vs a grep+Read baseline; see /basemind-stats for the model.",
+        savings_note: ("Savings are estimates vs a grep+Read baseline; see /basemind-stats for the model.").to_string(),
     })
 }
 

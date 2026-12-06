@@ -10,6 +10,7 @@ pub mod deadcode;
 pub mod explain;
 pub mod files;
 pub mod git;
+mod git_blame;
 pub mod graph;
 pub mod grep;
 pub mod hotspots;
@@ -37,9 +38,9 @@ use crate::engine::Lifecycle;
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct LifecycleNotice {
     /// Machine-readable state tag: `"warming_up"`, `"building_index"`, `"rescanning"`, `"index_rebuilding"`, or `"watch_degraded"`.
-    pub state: &'static str,
+    pub state: String,
     /// Human/agent-readable explanation of what the server is doing and what it means for this result.
-    pub message: &'static str,
+    pub message: String,
     /// `true` when the caller should retry shortly for complete results (warming / building), `false`
     /// when the current result is usable but may be a moment stale (rescanning).
     pub retry: bool,
@@ -88,21 +89,24 @@ impl LifecycleNotice {
         match state {
             Lifecycle::Ready => None,
             Lifecycle::WarmingUp => Some(Self {
-                state: "warming_up",
-                message: "Index is warming up (loading the code map into memory). Results may be \
-                          incomplete — retry in a moment for the full set.",
+                state: ("warming_up").to_string(),
+                message: ("Index is warming up (loading the code map into memory). Results may be \
+                          incomplete — retry in a moment for the full set.")
+                    .to_string(),
                 retry: true,
             }),
             Lifecycle::BuildingIndex => Some(Self {
-                state: "building_index",
-                message: "Index is building for the first time. Results are incomplete — call \
-                          `index_status {}` until `indexing` is false, then retry.",
+                state: ("building_index").to_string(),
+                message: ("Index is building for the first time. Results are incomplete — call \
+                          `index_status {}` until `indexing` is false, then retry.")
+                    .to_string(),
                 retry: true,
             }),
             Lifecycle::Rescanning => Some(Self {
-                state: "rescanning",
-                message: "An incremental rescan is in progress after a file change. Results are usable \
-                          but may be a moment stale.",
+                state: ("rescanning").to_string(),
+                message: ("An incremental rescan is in progress after a file change. Results are usable \
+                          but may be a moment stale.")
+                    .to_string(),
                 retry: false,
             }),
         }
@@ -120,10 +124,11 @@ impl LifecycleNotice {
     /// because the query matched nothing.
     pub(crate) fn empty_index() -> Self {
         Self {
-            state: "empty_index",
-            message: "The index is empty: nothing has been scanned for this workspace, so this result \
+            state: ("empty_index").to_string(),
+            message: ("The index is empty: nothing has been scanned for this workspace, so this result \
                       says nothing about the code. Run `index_rescan {}` (or `basemind scan` \
-                      in a shell) and retry.",
+                      in a shell) and retry.")
+                .to_string(),
             retry: true,
         }
     }
@@ -132,10 +137,11 @@ impl LifecycleNotice {
     /// file that no longer matches its indexed stamp: the index may lag the tree until a rescan.
     pub(crate) fn watch_degraded() -> Self {
         Self {
-            state: "watch_degraded",
-            message: "The file watcher is not keeping the index current (it stopped, or files changed \
+            state: ("watch_degraded").to_string(),
+            message: ("The file watcher is not keeping the index current (it stopped, or files changed \
                       without an event), so this result may not reflect recent edits. Run \
-                      `index_rescan {}` (or `basemind scan` in a shell) to refresh it.",
+                      `index_rescan {}` (or `basemind scan` in a shell) to refresh it.")
+                .to_string(),
             retry: false,
         }
     }
@@ -145,11 +151,12 @@ impl LifecycleNotice {
     /// reads (`references` / `callers` / `implementations`) answer empty or short until it finishes.
     pub(crate) fn index_rebuilding() -> Self {
         Self {
-            state: "index_rebuilding",
-            message: "index rebuilding — results incomplete. A full scan is rebuilding the symbol / \
+            state: ("index_rebuilding").to_string(),
+            message: ("index rebuilding — results incomplete. A full scan is rebuilding the symbol / \
                       reference index; an empty `references` / `callers` / `implementations` answer \
                       does not mean there are none. Call `index_status {}` until `degraded` clears, then \
-                      retry.",
+                      retry.")
+                .to_string(),
             retry: true,
         }
     }
@@ -187,7 +194,7 @@ mod tests {
                 summary: summary.into(),
                 author: "a".into(),
                 author_time_unix: 0,
-                change,
+                change: (change).to_string(),
             })
             .expect("a row")
         };

@@ -7,7 +7,6 @@ use rmcp::model::{CallToolResult, JsonObject};
 use serde::de::DeserializeOwned;
 
 use super::BasemindServer;
-use crate::engine::Workspace;
 use crate::engine::types::change::{RenamePlanParams, SafeDeleteParams, SignatureCheckParams};
 use crate::engine::types::contracts::ContractsParams;
 use crate::engine::types::deadcode::DeadcodeParams;
@@ -21,7 +20,7 @@ use crate::engine::types::path::PathParams;
 use crate::engine::types::search::GetChunkParams;
 use crate::engine::types::symbol_diff::SymbolDiffParams;
 use crate::engine::types::task_context::TaskContextParams;
-use crate::engine::types::tests_reach::UntestedParams;
+use crate::engine::types::tests_reach::{CodeTestsParams, UntestedParams};
 
 /// The CLI-only commands (`git churn`, `git by-path`, `git cochange`, `git symbol-diff`, `code chunk`, `memory delete|clear|export|import`, and the
 /// analyses of ADR-0047 such as `code impact`, `code cycles`, `code explain`, `code path`, `code tests`, `code untested` and `overview`), which ADR-0018 keeps
@@ -131,7 +130,7 @@ impl BasemindServer {
                 Err(error) => Err(error),
             },
             "code_tests" => match params::<ImpactParams>(name, arguments) {
-                Ok(p) => self.cli_op("code_tests", p, Workspace::code_tests).await,
+                Ok(p) => self.cli_request(CodeTestsParams(p)).await,
                 Err(error) => Err(error),
             },
             "code_untested" => match params::<UntestedParams>(name, arguments) {

@@ -41,7 +41,7 @@ pub struct HotspotsParams {
 }
 
 /// The smallest value in each signal's top slice; absent when no file has the signal.
-#[derive(Debug, Default, Serialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct HotspotThresholds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commits: Option<u32>,
@@ -58,7 +58,7 @@ pub struct HotspotThresholds {
 }
 
 /// Who has changed a file in the window, by share of its commits.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Ownership {
     /// The author with the most commits to the file (the lowercased email, or the name when a
     /// commit has none); the alphabetically first on a tie.
@@ -70,11 +70,11 @@ pub struct Ownership {
 }
 
 /// One file where two or more signals are in their top slice. Every number is raw; there is no score.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct HotspotRow {
     pub path: RelPath,
     /// The signals whose top slice holds this file, in [`HotspotThresholds`] order.
-    pub signals: Vec<&'static str>,
+    pub signals: Vec<String>,
     /// Commits in the window that touched the file.
     pub commits: u32,
     /// Lines the window's commits added to the file plus lines they removed, counted against a
@@ -97,7 +97,7 @@ pub struct HotspotRow {
 }
 
 /// The smallest value of each symbol factor in its top slice; absent when no symbol has the factor.
-#[derive(Debug, Default, Serialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct SymbolThresholds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commits: Option<u32>,
@@ -116,17 +116,17 @@ pub struct SymbolThresholds {
 /// One function-like symbol where two or more factors are in their top slice. Every number is raw;
 /// there is no score. `commits` and `authors` count the window's commits, the rest read the
 /// indexed outline.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct SymbolHotspotRow {
     pub path: RelPath,
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     /// 1-based first line of the definition.
     pub line: u32,
     /// 1-based last line of the definition, inclusive.
     pub end_line: u32,
     /// The factors whose top slice holds this symbol, in [`SymbolThresholds`] order.
-    pub signals: Vec<&'static str>,
+    pub signals: Vec<String>,
     /// Commits in the window whose content changed the symbol's body, its introduction included;
     /// compared by the normalized fingerprint `git log --symbol` uses.
     pub commits: u32,
@@ -147,7 +147,7 @@ pub struct SymbolHotspotRow {
 }
 
 /// The percentile rank of each factor of one symbol.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct SymbolPercentiles {
     pub commits: u32,
     pub authors: u32,
@@ -158,7 +158,7 @@ pub struct SymbolPercentiles {
 }
 
 /// The answer of `basemind git hotspots`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct HotspotsResponse {
     /// The window length as asked (`90d`).
     pub since: String,
@@ -190,7 +190,7 @@ pub struct HotspotsResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Signals that were not measured everywhere, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,

@@ -78,7 +78,7 @@ fn answer(from: PathNode, to: PathNode, found: Search, notes: Vec<String>) -> Pa
         let boundaries_total = found.boundaries.len();
         let boundaries: Vec<PathBoundary> = found.boundaries.into_iter().take(BOUNDARIES_LISTED).collect();
         PathUnreachable {
-            reason,
+            reason: (reason).to_string(),
             reached_from: found.reached_from,
             reached_to: found.reached_to,
             boundaries,
@@ -91,7 +91,7 @@ fn answer(from: PathNode, to: PathNode, found: Search, notes: Vec<String>) -> Pa
         reachable: !routes.is_empty(),
         routes,
         unreachable,
-        truncated_reason: found.truncated,
+        truncated_reason: (found.truncated).map(str::to_string),
         examined: found.examined,
         notes,
         notice: None,

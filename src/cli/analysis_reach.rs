@@ -7,9 +7,8 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::graph::ImpactParams;
-use crate::engine::types::tests_reach::UntestedParams;
+use crate::engine::types::tests_reach::{CodeTestsParams, UntestedParams};
 
 use super::super::context::CliContext;
 use super::super::resolve_path;
@@ -64,9 +63,7 @@ pub(super) async fn call_tests(tools: &CliContext, args: TestsArgs) -> Result<Ca
         }
     }
     tools
-        .call("code_tests", p, async |s, p| {
-            s.cli_op("code_tests", p, Workspace::code_tests).await
-        })
+        .call("code_tests", p, async |s, p| s.cli_request(CodeTestsParams(p)).await)
         .await
 }
 

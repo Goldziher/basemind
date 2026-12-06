@@ -158,7 +158,7 @@ pub struct MemoryListResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// True when the requested `limit` exceeded the maximum of 1000 and was lowered to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,

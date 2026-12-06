@@ -230,7 +230,7 @@ fn symbol_target(ws: &Workspace, name: &str, pin: Option<&Pin>) -> Result<Target
                 .find(|symbol| symbol.start_byte == start_byte && symbol.name == name)?;
             Some(ImpactDefinition {
                 path,
-                kind: kind_to_str(kind),
+                kind: (kind_to_str(kind)).to_string(),
                 line: symbol.start_row + 1,
             })
         })
@@ -306,7 +306,7 @@ fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u
     let callers = upstream(ws, &response.definitions, name, depth, follow_name_unique);
     let callees = downstream(ws, &response.definitions, name);
     response.callers = callers.rows;
-    response.callers_truncated_reason = callers.truncated;
+    response.callers_truncated_reason = (callers.truncated).map(str::to_string);
     response.calls = callees.rows;
     response.notes.extend(callers.notes);
     response.notes.extend(callees.notes);
@@ -348,7 +348,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         .collect();
     targets_in_cycles.sort_unstable();
     ImpactResponse {
-        target: targets.kind,
+        target: (targets.kind).to_string(),
         targets: targets.paths,
         targets_truncated: targets.truncated,
         definitions: targets.definitions,
@@ -359,11 +359,11 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         affected_files: affected.len(),
         affected,
         truncated: walk.truncated.is_some(),
-        truncated_reason: walk.truncated.map(|cut| cut.reason()),
+        truncated_reason: (walk.truncated.map(|cut| cut.reason())).map(str::to_string),
         callers: Vec::new(),
         callers_truncated_reason: None,
         dependencies,
-        dependencies_truncated_reason: imports.truncated.map(|cut| cut.reason()),
+        dependencies_truncated_reason: (imports.truncated.map(|cut| cut.reason())).map(str::to_string),
         calls: Vec::new(),
         impacted_files: 0,
         buckets: ImpactBuckets::default(),

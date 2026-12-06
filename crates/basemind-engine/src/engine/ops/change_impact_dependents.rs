@@ -121,7 +121,7 @@ pub(super) fn attach_dependents(ws: &Workspace, base: &str, head: &str, tiers: T
             index.workspace.get(),
             &path,
             &symbol.name,
-            symbol.kind,
+            &(symbol.kind),
             line,
             tiers,
             &roles,
@@ -248,7 +248,7 @@ fn dependents_of(
 
     Ok((
         SymbolDependents {
-            side,
+            side: (side).to_string(),
             revision,
             callers,
             importers,

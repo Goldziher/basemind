@@ -33,11 +33,11 @@ pub struct ExplainParams {
 }
 
 /// The definition a symbol briefing is about.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ExplainDefinition {
     pub path: RelPath,
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     /// 1-based first and last line.
     pub line: u32,
     pub end_line: u32,
@@ -52,15 +52,15 @@ pub struct ExplainDefinition {
 }
 
 /// One top-level definition of a file briefing.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ExplainOutlineRow {
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     pub line: u32,
 }
 
 /// One commit of a briefing's history.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ExplainCommit {
     pub sha: String,
     pub author: String,
@@ -70,14 +70,14 @@ pub struct ExplainCommit {
 }
 
 /// An author of the recent commits touching a file, with how many of them they wrote.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ExplainOwner {
     pub author: String,
     pub commits: u32,
 }
 
 /// A caller found past the first hop: the call site, and the definition it calls.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ExplainIndirectCaller {
     /// Hops from the briefed definition: 2 or 3.
     pub depth: u32,
@@ -90,7 +90,7 @@ pub struct ExplainIndirectCaller {
 }
 
 /// The calls between a file briefing's file and one other file.
-#[derive(Debug, Default, Serialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct ExplainFileCalls {
     pub path: RelPath,
     /// Call sites.
@@ -103,26 +103,26 @@ pub struct ExplainFileCalls {
 }
 
 /// A section the answer cut, and the call that returns the rest of it.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct TruncatedSection {
-    pub section: &'static str,
+    pub section: String,
     /// Rows listed, and rows there are when known.
     pub shown: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     /// `limit` (the per-section row limit, or the source's own cut) or `budget` (the token budget).
     /// Section `all` (every section dropped) names the call with the budget the whole answer needs.
-    pub reason: &'static str,
+    pub reason: String,
     /// The tool call that continues the section, as `tool {"arg": ...}`.
     pub next: String,
 }
 
 /// Answer of `code explain`. A section is absent when it was not asked for or does not apply to
 /// the target kind.
-#[derive(Debug, Default, Serialize, PartialEq)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct ExplainResponse {
     /// `symbol` or `file`.
-    pub target: &'static str,
+    pub target: String,
     /// Symbol: the definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<ExplainDefinition>,
@@ -135,7 +135,12 @@ pub struct ExplainResponse {
     pub body: Option<String>,
     /// Symbol: call sites by file, each row with its line and, when it differs from
     /// `callers_resolution_default`, its resolution (as `code_refs` callers answers them).
-    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "grouped")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "grouped",
+        deserialize_with = "ungrouped"
+    )]
     pub callers: Option<Vec<(String, Value)>>,
     /// Symbol: call sites in all, `callers` holding the first `limit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +150,7 @@ pub struct ExplainResponse {
     pub callers_resolved: Option<u64>,
     /// Symbol: the resolution of a caller row that writes none (`name_only` when no row was resolved).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callers_resolution_default: Option<&'static str>,
+    pub callers_resolution_default: Option<String>,
     /// Symbol, with `depth` above 1: callers of the callers over call sites proven to bind, nearest
     /// first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -216,4 +221,15 @@ fn grouped<S: Serializer>(rows: &Option<Vec<(String, Value)>>, serializer: S) ->
         }
     }
     map.serialize(serializer)
+}
+
+/// Read `{"<path>": [row, ...]}` back into `(path, row)` pairs.
+fn ungrouped<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<(String, Value)>>, D::Error> {
+    let grouped = Option::<std::collections::BTreeMap<String, Vec<Value>>>::deserialize(deserializer)?;
+    Ok(grouped.map(|grouped| {
+        grouped
+            .into_iter()
+            .flat_map(|(path, rows)| rows.into_iter().map(move |row| (path.clone(), row)))
+            .collect()
+    }))
 }

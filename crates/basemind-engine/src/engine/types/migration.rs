@@ -20,7 +20,7 @@ pub struct MigrationCheckParams {
 }
 
 /// The report of `code_migration_check`: one entry per migration checked.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MigrationCheckResponse {
     pub migrations: Vec<MigrationReport>,
     /// Lifecycle notice when the index is not fully ready; absent when it is.
@@ -32,7 +32,7 @@ pub struct MigrationCheckResponse {
 }
 
 /// One migration's rules, totals and recorded progress.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MigrationReport {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,7 +49,7 @@ pub struct MigrationReport {
 }
 
 /// One rule's answer.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RuleReport {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,7 +85,7 @@ pub struct RuleReport {
 }
 
 /// The remaining uses of one rule in one file.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FileUses {
     pub path: RelPath,
     /// Lines holding an old form.
@@ -99,7 +99,7 @@ pub struct FileUses {
 }
 
 /// Progress of a migration across checks, from the history kept in the workspace cache directory.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct Progress {
     /// Runs recorded, this one included.
     pub runs: u32,

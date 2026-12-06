@@ -27,7 +27,7 @@ pub struct RenamePlanParams {
 }
 
 /// One call site of the symbol.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ChangeSite {
     pub path: RelPath,
     /// 1-based line of the call site.
@@ -36,11 +36,11 @@ pub struct ChangeSite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
     /// How the site was established: `same_file`, `imported`, `path_match` or `name_only`.
-    pub resolution: &'static str,
+    pub resolution: String,
 }
 
 /// How safe a deletion is, judged from the indexed call sites.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeleteVerdict {
     /// Every definition was found, and nothing proven calls it.
@@ -53,7 +53,7 @@ pub enum DeleteVerdict {
 }
 
 /// The answer of `basemind code safe-delete`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct SafeDeleteResponse {
     pub symbol: String,
     pub verdict: DeleteVerdict,
@@ -69,7 +69,7 @@ pub struct SafeDeleteResponse {
     pub unverified: Vec<ChangeSite>,
     /// `limit` or `scan_cap` when more call sites exist than were read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// What the analysis could not see that bears on this answer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -79,7 +79,7 @@ pub struct SafeDeleteResponse {
 }
 
 /// What a rename edit changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EditRole {
     Definition,
@@ -87,18 +87,18 @@ pub enum EditRole {
 }
 
 /// One edit of a rename plan.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct RenameEdit {
     pub path: RelPath,
     /// 1-based line to edit.
     pub line: u32,
     pub role: EditRole,
     /// How the site was established: `definition`, or a call site's resolution.
-    pub resolution: &'static str,
+    pub resolution: String,
 }
 
 /// The answer of `basemind code rename-plan`: an edit list, never applied.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct RenamePlanResponse {
     pub symbol: String,
     pub new_name: String,
@@ -111,7 +111,7 @@ pub struct RenamePlanResponse {
     /// No unverified site, no cut list, no notice: the edit list is the whole rename.
     pub complete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,7 +130,7 @@ pub struct SignatureCheckParams {
 }
 
 /// How a signature change fares against the indexed call sites.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignatureVerdict {
     /// Every definition already has this signature: nothing changes.
@@ -145,12 +145,12 @@ pub enum SignatureVerdict {
 }
 
 /// One definition compared with the new signature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct SignatureDefinition {
     pub path: RelPath,
     /// 1-based line the definition starts on.
     pub line: u32,
-    pub kind: &'static str,
+    pub kind: String,
     /// The indexed signature; absent when the outline records none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
@@ -159,7 +159,7 @@ pub struct SignatureDefinition {
 }
 
 /// The answer of `basemind code signature-check`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct SignatureCheckResponse {
     pub symbol: String,
     pub new_signature: String,
@@ -175,7 +175,7 @@ pub struct SignatureCheckResponse {
     pub unverified: Vec<ChangeSite>,
     /// `limit` or `scan_cap` when more call sites exist than were read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

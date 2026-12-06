@@ -139,26 +139,7 @@ where
         .await
 }
 
-/// `op`'s answer with no cursor binding and no telemetry row, its text compact JSON: a CLI-only
-/// command is not a tool call.
-pub(super) async fn run<P, R>(
-    ws: &Arc<Workspace>,
-    name: &'static str,
-    p: P,
-    op: Op<P, R>,
-) -> Result<CallToolResult, McpError>
-where
-    P: Send + 'static,
-    R: Serialize + 'static,
-{
-    let ws = Arc::clone(ws);
-    let span = crate::spans::op(name, &ws.root);
-    blocking_answer(move || dispatch::plain_call(&ws, p, op))
-        .instrument(span)
-        .await
-}
-
-/// [`run`] for a resource read: it answers as the tool it mirrors, its text in that tool's encoding
+/// A resource read answers as the tool it mirrors, its text in that tool's encoding
 /// ([`crate::wire::encode`]), and is not a tool call.
 pub(super) async fn mirror<P, R>(ws: &Arc<Workspace>, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
 where

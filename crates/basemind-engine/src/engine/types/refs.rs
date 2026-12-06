@@ -144,7 +144,7 @@ pub struct GotoDefinitionParams {
     pub name: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DependentsResponse {
     /// Importing files, across every page. Written only beside a `next_cursor`: a page without one
     /// lists every importer.
@@ -164,7 +164,7 @@ pub struct DependentsResponse {
 
 /// Answer of `code_refs` `importers` with `path`: the files that reach it over the resolved
 /// file-level import graph (ADR-0047 decision 5), nearest first.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GraphImportersResponse {
     /// Importing files within `depth`, across every page. Written only beside a `next_cursor`: a
     /// page without one lists every importer.
@@ -192,7 +192,7 @@ pub struct GraphImportersResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// What the graph cannot see: a language with no import resolver, or a resolve pass still
     /// running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,7 +204,7 @@ pub struct GraphImportersResponse {
 }
 
 /// One import cycle of `code_refs` `cycles`: a strongly connected component of the import graph.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ImportCycle {
     /// Every file of the cycle. Listed along the loop (each imports the next, the last the first)
     /// when one shortest loop runs through all of them, else in path order.
@@ -216,7 +216,7 @@ pub struct ImportCycle {
 
 /// Answer of `code_refs` `cycles`: the import cycles, smallest first, or with `path` the one
 /// holding that file.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct CyclesResponse {
     /// Cycles across every page.
     pub total: usize,
@@ -228,7 +228,7 @@ pub struct CyclesResponse {
     pub cycles: Vec<ImportCycle>,
     /// What a cycle of a language means, for each language a listed cycle has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
     /// What the graph cannot see: languages with no import resolver, or a resolve pass still
     /// running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,7 +328,7 @@ impl Serialize for ReferenceHit {
 
 /// How a `code_refs` call site was resolved (ADR-0047 decision 6), computed at query time from the
 /// resolution facts already indexed. The order is the order `resolution_counts` lists them in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     /// Binds to a definition in the same file.
@@ -421,7 +421,7 @@ fn default_is_implied(default: &Option<Resolution>) -> bool {
     matches!(default, None | Some(Resolution::NameOnly))
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindReferencesResponse {
     /// The most common `resolution` on the page; a row leaves its own out when it is this one.
     /// Unwritten when it is `name_only`.
@@ -439,7 +439,7 @@ pub struct FindReferencesResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// True when a `max_tokens` budget dropped trailing `hits`. Page the rest with `next_cursor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -447,12 +447,15 @@ pub struct FindReferencesResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The call sites under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "references_by_path"
+    )]
     pub hits: Vec<ReferenceHit>,
     /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
     /// since the scan, which keeps its byte column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -471,7 +474,7 @@ pub struct FindReferencesResponse {
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindCallersResponse {
     /// The definition the callers were pinned to.
     pub definition: DefinitionView,
@@ -496,19 +499,22 @@ pub struct FindCallersResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
     /// True when the requested `limit` exceeded the maximum of 1000 and was lowered to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The call sites under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "references_by_path"
+    )]
     pub hits: Vec<ReferenceHit>,
     /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
     /// since the scan, which keeps its byte column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -523,11 +529,11 @@ pub struct FindCallersResponse {
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DefinitionView {
     pub path: RelPath,
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     /// 1-based line of the definition.
     pub line: u32,
     /// 1-based column of the definition.
@@ -544,7 +550,7 @@ pub struct DefinitionView {
 }
 
 /// A resolved definition site returned by `goto_definition`.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DefinitionLocation {
     pub path: RelPath,
     /// 1-based.
@@ -565,7 +571,7 @@ pub struct DefinitionLocation {
     pub span: Option<super::code::SymbolSpan>,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GotoDefinitionResponse {
     /// Echo of the queried file.
     pub path: RelPath,
@@ -592,7 +598,7 @@ pub struct GotoDefinitionResponse {
     /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
     /// since the scan, which keeps its byte column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
@@ -620,7 +626,7 @@ pub struct FindImplementationsParams {
     pub cursor: Option<Cursor>,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindImplementationsResponse {
     /// Matches across every page. A lower bound when `truncated`; an upper bound when a daemon that
     /// predates exact matching answered, whose substring hits are dropped page by page.
@@ -631,7 +637,7 @@ pub struct FindImplementationsResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// True when a `max_tokens` budget dropped trailing `hits`. Page the rest with `next_cursor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -639,12 +645,15 @@ pub struct FindImplementationsResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The implementations under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "implementations_by_path"
+    )]
     pub hits: Vec<ImplementationHit>,
     /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
     /// since the scan, which keeps its byte column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
     /// Why some implementations may be missing: the index's precise resolver gave up on those
     /// files, with the count per reason and the first few paths. Absent when none degraded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -748,7 +757,7 @@ impl Serialize for ImplementationHit {
 
 /// Answer of `code_refs`, by relation: call sites of a name, the callers of one definition, the
 /// implementations of a trait, the importers of a module, or the definition a reference binds to.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum CodeRefsResult {
     References(FindReferencesResponse),
@@ -758,6 +767,114 @@ pub enum CodeRefsResult {
     GraphImporters(GraphImportersResponse),
     Cycles(CyclesResponse),
     Definition(GotoDefinitionResponse),
+}
+
+/// The wire form of one call site: its file is the group key.
+#[derive(Deserialize)]
+struct ReferenceRow {
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    column: Option<u32>,
+    #[serde(default)]
+    callee: Option<String>,
+    #[serde(default)]
+    resolution: Option<Resolution>,
+    #[serde(default)]
+    ambiguous: bool,
+    #[serde(default)]
+    stale: bool,
+}
+
+impl<'de> Deserialize<'de> for ReferenceHit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let row = ReferenceRow::deserialize(deserializer)?;
+        Ok(Self {
+            path: RelPath::default(),
+            line: row.line.unwrap_or(0),
+            column: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+            callee: row.callee.unwrap_or_default(),
+            resolution: row.resolution.unwrap_or(Resolution::NameOnly),
+            elide_resolution: row.resolution.is_none(),
+            shared_line: row.column.is_some(),
+            stale: row.stale,
+            ambiguous: row.ambiguous,
+        })
+    }
+}
+
+/// Read the grouped call sites of one page back: `{"<path>": [row, ...]}`.
+fn references_by_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ReferenceHit>, D::Error> {
+    let mut rows = Vec::new();
+    for (path, group) in std::collections::BTreeMap::<RelPath, Vec<ReferenceRow>>::deserialize(deserializer)? {
+        for row in group {
+            rows.push(ReferenceHit {
+                path: path.clone(),
+                line: row.line.unwrap_or(0),
+                column: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+                callee: row.callee.unwrap_or_default(),
+                resolution: row.resolution.unwrap_or(Resolution::NameOnly),
+                elide_resolution: row.resolution.is_none(),
+                shared_line: row.column.is_some(),
+                stale: row.stale,
+                ambiguous: row.ambiguous,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+/// The wire form of one implementation: its file is the group key.
+#[derive(Deserialize)]
+struct ImplementationRow {
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    column: Option<u32>,
+    impl_type: String,
+    #[serde(default)]
+    trait_name: Option<String>,
+    #[serde(default)]
+    symbol_id: Option<String>,
+    #[serde(default)]
+    qualified_name: Option<String>,
+    #[serde(default)]
+    span: Option<super::code::SymbolSpan>,
+    #[serde(default)]
+    stale: bool,
+}
+
+impl From<(RelPath, ImplementationRow)> for ImplementationHit {
+    fn from((path, row): (RelPath, ImplementationRow)) -> Self {
+        Self {
+            path,
+            trait_name: row.trait_name.unwrap_or_default(),
+            impl_type: row.impl_type,
+            start_row: row.line.unwrap_or(0),
+            start_col: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+            symbol_id: row.symbol_id,
+            qualified_name: row.qualified_name,
+            span: row.span,
+            stale: row.stale,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ImplementationHit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ImplementationRow::deserialize(deserializer).map(|row| (RelPath::default(), row).into())
+    }
+}
+
+/// Read the grouped implementations of one page back: `{"<path>": [row, ...]}`.
+fn implementations_by_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ImplementationHit>, D::Error> {
+    let mut rows = Vec::new();
+    for (path, group) in std::collections::BTreeMap::<RelPath, Vec<ImplementationRow>>::deserialize(deserializer)? {
+        rows.extend(group.into_iter().map(|row| (path.clone(), row).into()));
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]

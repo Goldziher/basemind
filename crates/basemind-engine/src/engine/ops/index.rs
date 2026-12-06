@@ -793,7 +793,7 @@ mod tests {
 
         ws.watch_health.clear();
         assert!(degraded(&ws), "the watcher exited");
-        assert_eq!(notice(&ws), Some("watch_degraded"));
+        assert_eq!(notice(&ws), Some("watch_degraded".to_string()));
 
         let scan = |_: &Workspace, _: Option<Vec<std::path::PathBuf>>| -> Result<RescanStats, EngineError> {
             Ok(RescanStats::default())
@@ -827,7 +827,7 @@ mod tests {
         assert!(ws.index_status(IndexStatusParams {}).expect("status").watch_degraded);
         assert_eq!(
             ws.watch_degraded_notice().map(|notice| notice.state),
-            Some("watch_degraded")
+            Some("watch_degraded".to_string())
         );
         ws.index_rescan(IndexRescanParams::default(), &mut Quiet, |_, _| {
             Ok(RescanStats::default())
@@ -848,11 +848,11 @@ mod tests {
         };
 
         let mark = ws.mark_rescan();
-        assert_eq!(state(&ws).0, Some("rescanning"), "a pass holds the mark");
+        assert_eq!(state(&ws).0, Some("rescanning".to_string()), "a pass holds the mark");
 
         drop(mark);
         let (notice, progress) = state(&ws);
-        assert_ne!(notice, Some("rescanning"), "no pass holds the mark");
+        assert_ne!(notice.as_deref(), Some("rescanning"), "no pass holds the mark");
         assert_eq!(progress, None, "no scan runs, so there is nothing to report");
     }
 

@@ -34,7 +34,7 @@ pub struct ContractsParams {
 }
 
 /// A place in a file: the evidence behind a provider or a consumer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ContractSite {
     pub path: RelPath,
     /// 1-based line.
@@ -42,7 +42,7 @@ pub struct ContractSite {
 }
 
 /// A contract with a provider and at least one consumer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ContractLink {
     /// Canonical id: `grpc::pkg.Svc/Method`.
     pub id: String,
@@ -53,7 +53,7 @@ pub struct ContractLink {
 }
 
 /// A `.proto` `rpc` no client call reaches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct OrphanProvider {
     pub id: String,
     pub provider: ContractSite,
@@ -64,7 +64,7 @@ pub struct OrphanProvider {
 }
 
 /// A generated-stub client of a service no indexed `.proto` file declares.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct OrphanConsumer {
     /// The service name the stub constructor spells (`Billing` for `NewBillingClient`).
     pub service: String,
@@ -73,14 +73,14 @@ pub struct OrphanConsumer {
 }
 
 /// One provider a client call could reach.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ContractCandidate {
     pub id: String,
     pub provider: ContractSite,
 }
 
 /// A client call that matches the methods of more than one contract, none picked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct AmbiguousConsumer {
     pub consumer: ContractSite,
     /// The method name the call spells.
@@ -89,7 +89,7 @@ pub struct AmbiguousConsumer {
 }
 
 /// A message topic with at least one producer and one consumer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct TopicLink {
     /// Canonical id: `topic::<name>`.
     pub id: String,
@@ -100,7 +100,7 @@ pub struct TopicLink {
 }
 
 /// A topic only one side names: produced and never consumed, or consumed and never produced.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct OrphanTopic {
     pub id: String,
     /// The calls that name it.
@@ -108,7 +108,7 @@ pub struct OrphanTopic {
 }
 
 /// A wildcard subscription, which matches more than one topic and is never linked to one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct AmbiguousTopic {
     pub consumer: ContractSite,
     /// The subscription pattern as written (`orders.*`).
@@ -118,7 +118,7 @@ pub struct AmbiguousTopic {
 }
 
 /// What `code contracts` counted, before `limit`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ContractCounts {
     /// `rpc` declarations indexed.
     pub providers: usize,
@@ -140,7 +140,7 @@ pub struct ContractCounts {
 }
 
 /// The answer of `basemind code contracts`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ContractsResponse {
     pub counts: ContractCounts,
     /// Matched contracts; absent under `check`.
@@ -163,7 +163,7 @@ pub struct ContractsResponse {
     pub ambiguous_topics: Vec<AmbiguousTopic>,
     /// Findings per kind that `limit` left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub omitted: BTreeMap<&'static str, usize>,
+    pub omitted: BTreeMap<String, usize>,
     /// What the analysis cannot see.
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

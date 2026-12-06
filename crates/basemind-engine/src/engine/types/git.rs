@@ -350,6 +350,88 @@ impl Serialize for CommitView {
     }
 }
 
+/// The wire form of one commit row: the day stands in for the time the row does not carry.
+#[derive(Deserialize)]
+struct CommitWire {
+    sha: String,
+    author: String,
+    date: String,
+    subject: String,
+}
+
+impl<'de> Deserialize<'de> for CommitView {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let wire = CommitWire::deserialize(deserializer)?;
+        let author_time_unix = day_unix(&wire.date)
+            .ok_or_else(|| D::Error::custom(format!("a commit date that is not YYYY-MM-DD: {}", wire.date)))?;
+        Ok(Self {
+            sha: wire.sha,
+            summary: wire.subject,
+            author: wire.author,
+            author_time_unix,
+            files: None,
+        })
+    }
+}
+
+/// UTC midnight of a `YYYY-MM-DD` day, the inverse of [`utc_day`].
+fn day_unix(day: &str) -> Option<i64> {
+    let mut parts = day.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some((era * 146_097 + day_of_era - 719_468) * 86_400)
+}
+
+/// Read `{"<sha>": {"<path>": "<change>"}}` back into each commit's file list.
+fn files_by_commit_in<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FilesByCommit, D::Error> {
+    let mut files = Vec::new();
+    for (sha, paths) in
+        std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::deserialize(deserializer)?
+    {
+        files.push((
+            sha,
+            paths
+                .into_iter()
+                .map(|(path, change)| CommitFileView {
+                    path: path.into(),
+                    change: change.into(),
+                })
+                .collect(),
+        ));
+    }
+    Ok(files)
+}
+
+/// Read `{"<sha>": <count>}` back.
+fn files_more_in<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FilesMore, D::Error> {
+    Ok(std::collections::BTreeMap::<String, usize>::deserialize(deserializer)?
+        .into_iter()
+        .collect())
+}
+
+/// Read `{"<path>": "<change>"}` back into a file list.
+fn files_by_path_in<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<CommitFileView>, D::Error> {
+    Ok(std::collections::BTreeMap::<String, String>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(path, change)| CommitFileView {
+            path: path.into(),
+            change: change.into(),
+        })
+        .collect())
+}
+
 /// `unix` seconds as a UTC `YYYY-MM-DD` day (proleptic Gregorian, after Hinnant's `civil_from_days`).
 pub(crate) fn utc_day(unix: i64) -> String {
     let days = unix.div_euclid(86_400) + 719_468;
@@ -405,7 +487,7 @@ fn files_more<S: serde::Serializer>(more: &FilesMore, serializer: S) -> Result<S
     map.end()
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct CommitFileView {
     pub path: RelPath,
     /// How the commit changed it; a collapsed directory says how many files it stands for.
@@ -431,7 +513,7 @@ fn is_true(flag: &bool) -> bool {
 
 /// The commit `git_log {rev}` shows: its whole message and its author's email, beside what a list
 /// row carries.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GitCommitHit {
     pub sha: String,
     pub summary: String,
@@ -445,11 +527,11 @@ pub struct GitCommitHit {
 }
 
 /// Response of `git_log` with `rev`: one commit with its whole message and changed-file list.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GitShowResponse {
     pub commit: GitCommitHit,
     /// The files the commit changed, each path with how.
-    #[serde(serialize_with = "files_by_path")]
+    #[serde(serialize_with = "files_by_path", deserialize_with = "files_by_path_in")]
     pub files: Vec<CommitFileView>,
     /// True when `max_tokens` dropped trailing `files`; raise it to list them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -459,7 +541,7 @@ pub struct GitShowResponse {
     pub omitted: usize,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct SearchGitHistoryResponse {
     /// Matching commits, newest first. A message's body is not listed: `git_log {rev}` shows it.
     pub commits: Vec<CommitView>,
@@ -473,7 +555,7 @@ pub struct SearchGitHistoryResponse {
     /// `unindexed_scan`: the git-history index was not ready, so only the subjects and authors of the
     /// newest 10,000 commits were searched as typed, no message bodies; retry shortly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// True when `max_tokens` (or the default budget) dropped trailing commits; `next_cursor`
     /// resumes at the first dropped one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -484,7 +566,7 @@ pub struct SearchGitHistoryResponse {
     pub cursor_invalidated: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct WorkingTreeStatusView {
     /// Each list is left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -506,7 +588,7 @@ pub struct WorkingTreeStatusView {
     pub truncated: bool,
     /// `path_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Paths left out, over all five lists.
     #[serde(default, skip_serializing_if = "crate::engine::types::is_zero")]
     pub omitted: usize,
@@ -515,18 +597,28 @@ pub struct WorkingTreeStatusView {
     pub is_clean: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RecentChangesResponse {
     /// One `{sha, author, date, subject}` row per commit, newest first.
     pub commits: Vec<CommitView>,
     /// What each listed commit changed, on request (`files`): `{"<sha>": {"<path>": "<change>"}}`.
     /// A commit with many files lists a few, a directory standing for several (`"<n> files"`).
-    #[serde(default, serialize_with = "files_by_commit", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        serialize_with = "files_by_commit",
+        deserialize_with = "files_by_commit_in",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     #[schemars(with = "serde_json::Value")]
     pub files: FilesByCommit,
     /// The changed files a commit's entry in `files` leaves out: `{"<sha>": <count>}`; absent when
     /// none.
-    #[serde(default, serialize_with = "files_more", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        serialize_with = "files_more",
+        deserialize_with = "files_more_in",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     #[schemars(with = "serde_json::Value")]
     pub files_more: FilesMore,
     /// `true` when the walk may have stopped early (today: shallow clone). Agents should
@@ -534,7 +626,7 @@ pub struct RecentChangesResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// True when `max_tokens` (or the default budget) dropped trailing commits; `next_cursor`
     /// resumes at the first dropped one.
@@ -548,13 +640,13 @@ pub struct RecentChangesResponse {
     pub cursor_invalidated: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct CommitsTouchingResponse {
     pub commits: Vec<CommitView>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// True when `max_tokens` (or the default budget) dropped trailing commits; `next_cursor`
     /// resumes at the first dropped one.
@@ -568,13 +660,13 @@ pub struct CommitsTouchingResponse {
     pub cursor_invalidated: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DiffSymbolView {
     pub name: String,
     pub kind: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DiffOutlineResponse {
     pub path: RelPath,
     pub rev: String,
@@ -587,152 +679,9 @@ pub struct DiffOutlineResponse {
     pub note: Option<String>,
 }
 
-/// One blame hunk: a run of lines one commit last changed. Written as a row of
-/// [`BlameHunks`], its commit's author, time and summary once per page under `commits`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BlameHunkView {
-    pub commit_sha: String,
-    /// 1-based first line of the hunk in the blamed file.
-    pub start_line: u32,
-    /// 1-based last line of the hunk, inclusive.
-    pub end_line: u32,
-    pub author: String,
-    pub author_time_unix: i64,
-    pub summary: String,
-    /// The file the lines came from in that commit, when it is not the blamed path.
-    pub source_path: Option<RelPath>,
-}
+pub use super::git_blame::{BlameHunkView, BlameHunks, BlameResponse, BlameSymbolResponse};
 
-impl BlameHunkView {
-    /// The commit's sha as a row names it: [`BLAME_SHA_ABBREV`] hex digits, as in a `git_log` list.
-    pub(crate) fn sha(&self) -> &str {
-        &self.commit_sha[..self.commit_sha.len().min(BLAME_SHA_ABBREV)]
-    }
-
-    /// `"<line>[-<end_line>] <sha>[ <source_path>]"`.
-    pub(crate) fn row(&self) -> String {
-        let mut row = self.start_line.to_string();
-        if self.end_line != self.start_line {
-            row.push_str(&format!("-{}", self.end_line));
-        }
-        row.push(' ');
-        row.push_str(self.sha());
-        if let Some(source) = &self.source_path {
-            row.push(' ');
-            row.push_str(&source.to_str_lossy());
-        }
-        row
-    }
-}
-
-/// Hex digits of a commit sha in a blame row; the same twelve as a `git_log` list.
-const BLAME_SHA_ABBREV: usize = 12;
-
-/// A page of blame hunks, written as two keys of the response: `hunks`, one
-/// `"<line>[-<end_line>] <sha>[ <source_path>]"` row per hunk, and `commits`, each sha's `author`,
-/// `time` (unix seconds) and `summary` once, left out with no hunk.
-#[derive(Debug, Default, PartialEq)]
-pub struct BlameHunks(pub Vec<BlameHunkView>);
-
-impl Serialize for BlameHunks {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-
-        #[derive(Serialize, PartialEq)]
-        struct Commit<'a> {
-            author: &'a str,
-            time: i64,
-            summary: &'a str,
-        }
-        struct Commits<'a>(&'a [BlameHunkView]);
-        impl Serialize for Commits<'_> {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut seen: Vec<&str> = Vec::new();
-                let mut map = serializer.serialize_map(None)?;
-                for hunk in self.0 {
-                    if seen.contains(&hunk.sha()) {
-                        continue;
-                    }
-                    seen.push(hunk.sha());
-                    let commit = Commit {
-                        author: &hunk.author,
-                        time: hunk.author_time_unix,
-                        summary: &hunk.summary,
-                    };
-                    map.serialize_entry(hunk.sha(), &commit)?;
-                }
-                map.end()
-            }
-        }
-        let rows: Vec<String> = self.0.iter().map(BlameHunkView::row).collect();
-        let mut map = serializer.serialize_map(Some(if rows.is_empty() { 1 } else { 2 }))?;
-        map.serialize_entry("hunks", &rows)?;
-        if !rows.is_empty() {
-            map.serialize_entry("commits", &Commits(&self.0))?;
-        }
-        map.end()
-    }
-}
-
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
-pub struct BlameResponse {
-    /// `hunks` and `commits` ([`BlameHunks`]).
-    #[serde(flatten)]
-    #[schemars(skip)]
-    pub hunks: BlameHunks,
-    /// True when the token budget dropped trailing hunks; `next_cursor` resumes at the first one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub budgeted: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
-    /// Opaque cursor to pass back on the next call when more hunks are available. Encodes
-    /// the last-returned hunk's `end_line` so the next page resumes immediately after.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<Cursor>,
-    /// Server-side handler latency in microseconds — the tool body's own execution (git walk /
-    /// index lookup + response construction), excluding MCP transport, argument deserialization,
-    /// and response serialization. A first call against a cold server also includes lazily
-    /// building or loading the git-history index. See [`crate::engine::timing`] for the
-    /// full contract.
-    #[serde(default)]
-    pub elapsed_us: u64,
-}
-
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
-pub struct BlameSymbolResponse {
-    /// 1-based first line of the symbol, as `code_outline` reports it.
-    #[serde(rename = "line")]
-    pub line_start: u32,
-    /// 1-based last line of the symbol, inclusive.
-    #[serde(rename = "end_line")]
-    pub line_end: u32,
-    /// `hunks` and `commits` ([`BlameHunks`]).
-    #[serde(flatten)]
-    #[schemars(skip)]
-    pub hunks: BlameHunks,
-    /// True when the token budget dropped trailing hunks; `next_cursor` resumes at the first one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub budgeted: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
-    /// Opaque cursor to pass back on the next call when more hunks are available. Encodes
-    /// the last-returned hunk's `end_line` so the next page resumes immediately after.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<Cursor>,
-    /// Server-side handler latency in microseconds — the tool body's own execution (git walk /
-    /// index lookup + response construction), excluding MCP transport, argument deserialization,
-    /// and response serialization. A first call against a cold server also includes lazily
-    /// building or loading the git-history index. See [`crate::engine::timing`] for the
-    /// full contract.
-    #[serde(default)]
-    pub elapsed_us: u64,
-}
-
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindCommitsByPathResponse {
     /// Commits this page inspected, newest first from where its cursor starts.
     pub window_inspected: u32,
@@ -753,17 +702,27 @@ pub struct FindCommitsByPathResponse {
     pub truncated: bool,
     /// `span_limit` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// One `{sha, author, date, subject}` row per commit, newest first.
     pub commits: Vec<CommitView>,
     /// What each listed commit changed, on request (`files`): `{"<sha>": {"<path>": "<change>"}}`.
     /// A commit with many files lists a few, a directory standing for several (`"<n> files"`).
-    #[serde(default, serialize_with = "files_by_commit", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        serialize_with = "files_by_commit",
+        deserialize_with = "files_by_commit_in",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     #[schemars(with = "serde_json::Value")]
     pub files: FilesByCommit,
     /// The changed files a commit's entry in `files` leaves out: `{"<sha>": <count>}`; absent when
     /// none.
-    #[serde(default, serialize_with = "files_more", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        serialize_with = "files_more",
+        deserialize_with = "files_more_in",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     #[schemars(with = "serde_json::Value")]
     pub files_more: FilesMore,
     /// True when `max_tokens` (or the default budget) dropped trailing commits; `next_cursor`
@@ -779,7 +738,7 @@ pub struct FindCommitsByPathResponse {
     pub cursor_invalidated: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct HotFileEntry {
     /// The file's path at the newest commit of the window that touched it.
     pub path: RelPath,
@@ -798,7 +757,7 @@ pub struct HotFileEntry {
     pub ownership: crate::engine::types::hotspots::Ownership,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct HotFilesResponse {
     pub window_inspected: u32,
     pub total_files_changed: u32,
@@ -816,7 +775,7 @@ pub struct HotFilesResponse {
     pub elapsed_us: u64,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct HunkView {
     pub old_line_start: u32,
     pub old_line_count: u32,
@@ -827,7 +786,7 @@ pub struct HunkView {
     pub text: String,
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DiffFileResponse {
     pub path: RelPath,
     /// Full sha of the old side.
@@ -856,7 +815,7 @@ pub struct DiffFileResponse {
     pub truncated: bool,
     /// `hunk_cap` (200 hunks) or `byte_cap` (128 KiB of hunk text), whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Hunks left out of `hunks`.
     #[serde(default, skip_serializing_if = "crate::engine::types::is_zero")]
     pub omitted: usize,
@@ -876,12 +835,12 @@ pub struct SymbolHistoryEntry {
     pub author: String,
     /// Not written in the row; `code explain` reads it.
     pub author_time_unix: i64,
-    pub change: &'static str,
+    pub change: String,
 }
 
 impl Serialize for SymbolHistoryEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let row = match self.change {
+        let row = match self.change.as_str() {
             "modified" if !self.summary.starts_with('[') => format!("{} {}", self.sha, self.summary),
             change => format!("{} [{change}] {}", self.sha, self.summary),
         };
@@ -889,7 +848,29 @@ impl Serialize for SymbolHistoryEntry {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+impl<'de> Deserialize<'de> for SymbolHistoryEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let row = String::deserialize(deserializer)?;
+        let (sha, rest) = row
+            .split_once(' ')
+            .ok_or_else(|| D::Error::custom(format!("a symbol history row without a sha: {row}")))?;
+        let (change, summary) = match rest.strip_prefix('[').and_then(|rest| rest.split_once("] ")) {
+            Some((change, summary)) => (change.to_string(), summary),
+            None => ("modified".to_string(), rest),
+        };
+        Ok(Self {
+            sha: sha.to_string(),
+            summary: summary.to_string(),
+            author: String::new(),
+            author_time_unix: 0,
+            change,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct SymbolHistoryResponse {
     /// The kind the symbol was pinned to, when `kind` was resolved; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -928,7 +909,7 @@ pub struct SymbolHistoryResponse {
     /// `next_cursor` continues with the next window, even from an empty page. `shallow_clone`: the
     /// clone holds no older history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Continues with older commits: the changes this page left out, or the next window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
@@ -939,7 +920,7 @@ pub struct SymbolHistoryResponse {
 }
 
 /// Answer of `git_log`: the shape its arguments select, serialized as that shape alone.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum GitLogResult {
     Recent(RecentChangesResponse),
@@ -951,7 +932,7 @@ pub enum GitLogResult {
 }
 
 /// Answer of `git_blame`: a file or span, or one symbol.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum GitBlameResult {
     File(BlameResponse),
@@ -959,7 +940,7 @@ pub enum GitBlameResult {
 }
 
 /// Answer of `git_diff`: the working-tree status, a text diff or a symbol-level diff.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum GitDiffResult {
     Status(WorkingTreeStatusView),

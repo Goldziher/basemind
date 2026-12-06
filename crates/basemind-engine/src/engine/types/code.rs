@@ -48,7 +48,7 @@ pub struct CodeOutlineParams {
 }
 
 /// Response of `code_outline`.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct OutlineResponse {
     pub path: RelPath,
     pub language: String,
@@ -77,7 +77,7 @@ pub struct OutlineResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,10 +90,10 @@ pub struct OutlineResponse {
 
 /// One symbol of a `code_outline` page. `line` and `end_line` are 1-based and inclusive, the span
 /// `code_read` and `git_blame` take.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct OutlineSymbol {
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     pub line: u32,
     pub end_line: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,7 +120,7 @@ pub struct OutlineSymbol {
 }
 
 /// Complexity of one function-like symbol, as the outline shows it.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct OutlineMetrics {
     /// Rows the definition spans.
     pub lines: u32,
@@ -145,7 +145,7 @@ impl From<crate::extract::SymbolMetrics> for OutlineMetrics {
 
 /// A definition's extent. Lines and columns are 1-based; columns count UTF-8 bytes unless the call
 /// asked for `utf16`, and `end_col` is the column just past the last byte.
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct SymbolSpan {
     pub start_line: u32,
     pub start_col: u32,
@@ -252,7 +252,7 @@ pub struct ExpandParams {
 }
 
 /// Response from the `expand` MCP tool.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ExpandResponse {
     /// Repo-relative path of the file that was read.
     pub path: String,
@@ -274,7 +274,7 @@ pub struct ExpandResponse {
     pub truncated: bool,
     /// `size_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Bytes of the symbol left out of `body` (bytes, where `omitted` elsewhere counts items).
     /// Read on with a line span from `end_line + 1`.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -286,7 +286,7 @@ pub struct ExpandResponse {
 }
 
 /// Response of a `code_read` line-span read.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ReadSpanResponse {
     pub path: String,
     /// 1-based first line returned.
@@ -303,7 +303,7 @@ pub struct ReadSpanResponse {
     pub truncated: bool,
     /// `size_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Bytes of the span left out of `body` (bytes, where `omitted` elsewhere counts items). Read
     /// on from `end_line + 1`; one line longer than the cap cannot be read past it.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -315,7 +315,7 @@ pub struct ReadSpanResponse {
 }
 
 /// Answer of `code_read`: a symbol's body, or a line span.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum CodeReadResult {
     Symbol(ExpandResponse),
@@ -392,7 +392,7 @@ pub struct SearchHitView {
     pub path: RelPath,
     /// 1-based line of the definition.
     pub line: u32,
-    pub kind: &'static str,
+    pub kind: String,
     pub name: String,
     pub signature: Option<String>,
     /// The file changed since it was indexed: `line` is where the definition is now, or where it
@@ -431,7 +431,46 @@ impl Serialize for SearchHitView {
     }
 }
 
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+impl<'de> serde::Deserialize<'de> for SearchHitView {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let row = String::deserialize(deserializer)?;
+        let (path, rest) = row
+            .split_once(':')
+            .ok_or_else(|| D::Error::custom(format!("a symbol row without a path: {row}")))?;
+        let (line, text) = rest
+            .split_once(": ")
+            .ok_or_else(|| D::Error::custom(format!("a symbol row without a line: {row}")))?;
+        let line = line
+            .parse()
+            .map_err(|_| D::Error::custom(format!("a symbol row whose line is not a number: {row}")))?;
+        let (kind, name, signature) = match text.split_once("; ") {
+            Some((kind_name, signature)) => {
+                let (kind, name) = kind_name
+                    .split_once(' ')
+                    .ok_or_else(|| D::Error::custom(format!("a symbol row without a kind and name: {row}")))?;
+                (kind.to_string(), name.to_string(), Some(signature.to_string()))
+            }
+            // The row is either `"<kind> <name>"` or a signature holding the name; reading it as
+            // `"<kind> <name>"` writes the same text back either way.
+            None => match text.split_once(' ') {
+                Some((kind, name)) => (kind.to_string(), name.to_string(), None),
+                None => (String::new(), text.to_string(), Some(text.to_string())),
+            },
+        };
+        Ok(Self {
+            path: path.into(),
+            line,
+            kind,
+            name,
+            signature,
+            stale: false,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct SearchResponse {
     /// Matching symbols in the corpus, across every page. Written only beside a `next_cursor`: a
     /// page without one lists every match.
@@ -443,7 +482,7 @@ pub struct SearchResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// True when a `max_tokens` budget dropped trailing results. The kept prefix is
     /// best-first; page the rest with `next_cursor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

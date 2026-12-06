@@ -104,7 +104,7 @@ fn read_span(
         body,
         bytes: span.bytes,
         truncated,
-        truncated_reason: truncated.then_some(SIZE_CAP),
+        truncated_reason: truncated.then_some((SIZE_CAP).to_string()),
         notice: outline_notice(path, line, end_line, total_lines),
     })
 }
@@ -310,7 +310,7 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
         body,
         bytes: full_bytes,
         truncated,
-        truncated_reason: truncated.then_some(SIZE_CAP),
+        truncated_reason: truncated.then_some((SIZE_CAP).to_string()),
         stale,
     })
 }

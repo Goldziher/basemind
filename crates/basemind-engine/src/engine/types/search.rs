@@ -287,6 +287,57 @@ impl Serialize for CodeSearchPage {
     }
 }
 
+/// The wire form of a search page: its fields flattened into one object.
+#[cfg(feature = "code-search")]
+#[derive(Deserialize)]
+struct CodeSearchPageWire {
+    query: String,
+    #[serde(default)]
+    scope_files: Option<usize>,
+    #[serde(default)]
+    scope_importers_unknown: Vec<String>,
+    #[serde(default)]
+    truncated_reason: Option<String>,
+    #[serde(default)]
+    omitted: usize,
+    #[serde(default)]
+    elapsed_us: u64,
+    lanes_ran: Vec<String>,
+    #[serde(default)]
+    lanes_unavailable: Vec<LaneUnavailable>,
+    hits: Vec<CodeSearchHit>,
+    #[serde(default)]
+    budgeted: bool,
+    #[serde(default)]
+    next_cursor: Option<Cursor>,
+    #[serde(default)]
+    notice: Option<LifecycleNotice>,
+}
+
+#[cfg(feature = "code-search")]
+impl<'de> Deserialize<'de> for CodeSearchPage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = CodeSearchPageWire::deserialize(deserializer)?;
+        Ok(Self {
+            ranking: CodeSearchRanking {
+                query: wire.query,
+                truncated_reason: wire.truncated_reason,
+                omitted: wire.omitted,
+                hits: wire.hits,
+                lanes_ran: wire.lanes_ran,
+                lanes_unavailable: wire.lanes_unavailable,
+            },
+            scope_files: wire.scope_files,
+            scope_importers_unknown: wire.scope_importers_unknown,
+            budgeted: wire.budgeted,
+            depth_cut: false,
+            next_cursor: wire.next_cursor,
+            elapsed_us: wire.elapsed_us,
+            notice: wire.notice,
+        })
+    }
+}
+
 /// Response for `get_chunk` — the full chunk body plus its metadata.
 #[cfg(feature = "code-search")]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -315,7 +366,7 @@ pub struct GetChunkResponse {
 /// The response of `docs_search`: a page of the document search engine
 /// ([`crate::lance::docs_page`]) plus the paging and timing fields.
 #[cfg(feature = "documents")]
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct DocsSearchResponse {
     #[serde(flatten)]
     pub page: crate::lance::docs_types::DocsPage,

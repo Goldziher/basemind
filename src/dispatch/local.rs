@@ -13,7 +13,9 @@ use rmcp::model::CallToolResult;
 use serde::Serialize;
 use tracing::Instrument;
 
-use super::{Op, json_result, paged_request, plain_call, request_call, task_failed, unpaged_call, unpaged_request};
+#[cfg(test)]
+use super::{Op, plain_call};
+use super::{json_result, paged_request, request_call, task_failed, unpaged_call, unpaged_request};
 use crate::config::Config;
 use crate::engine::api::Operation;
 use crate::engine::paging::{Paged, ToolArgs};
@@ -115,8 +117,10 @@ impl LocalEngine {
         blocking(move || request_call(&ws, p)).instrument(span).await
     }
 
-    /// Run the engine operation `op`, named `name` in its `op` span, for a command that is not an
-    /// operation of the table (`gc`, `warm`): no MCP tool, so no cursor binding and no telemetry row.
+    /// Test-only probe: run a body the table has no row for, under an `op` span named `name`. In
+    /// production every CLI command is a table operation (through [`cli_request`](Self::cli_request))
+    /// and a resource read goes through [`adapter::mirror`](crate::mcp::adapter::mirror).
+    #[cfg(test)]
     pub(crate) async fn cli_op<P, R>(&self, name: &'static str, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
     where
         P: Send + 'static,

@@ -119,11 +119,11 @@ fn history(ws: &Workspace, name: &str) -> Result<SymbolHistoryResponse, EngineEr
     )
 }
 
-fn changes(response: &SymbolHistoryResponse) -> Vec<(&'static str, &str)> {
+fn changes(response: &SymbolHistoryResponse) -> Vec<(&str, &str)> {
     response
         .history
         .iter()
-        .map(|entry| (entry.change, entry.summary.as_str()))
+        .map(|entry| (entry.change.as_str(), entry.summary.as_str()))
         .collect()
 }
 
@@ -342,13 +342,13 @@ fn a_span_that_runs_out_compares_the_oldest_change_with_its_parent() {
     span(3);
     let page = history(&ws, "churn").expect("`churn` is defined");
     assert_eq!(changes(&page), [("modified", "modify churn")]);
-    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
+    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT.to_string()));
     assert!(page.next_cursor.is_some(), "the history goes on");
 
     span(1);
     let page = history(&ws, "churn").expect("`churn` is defined");
     assert_eq!(changes(&page), Vec::<(&str, &str)>::new());
-    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT));
+    assert_eq!(page.truncated_reason, Some(SPAN_LIMIT.to_string()));
     assert!(page.next_cursor.is_some(), "the history goes on");
 }
 

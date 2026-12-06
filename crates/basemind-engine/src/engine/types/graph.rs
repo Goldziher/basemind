@@ -51,7 +51,7 @@ pub struct ImpactParams {
 }
 
 /// One file the change can break.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactHit {
     pub path: RelPath,
     /// Import hops from the nearest target: 1 for a direct importer (or, in `dependencies`, a
@@ -65,29 +65,29 @@ pub struct ImpactHit {
 }
 
 /// A definition a symbol target named.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactDefinition {
     pub path: RelPath,
-    pub kind: &'static str,
+    pub kind: String,
     /// 1-based line the definition starts on.
     pub line: u32,
 }
 
 /// The callable definition holding a call site.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactHolder {
     pub path: RelPath,
     pub name: String,
     /// 1-based line the definition starts on: tells apart two holders of one name in one file.
     pub line: u32,
-    pub kind: &'static str,
+    pub kind: String,
     /// The holder's stable `symbol_id`: pass it as `symbol` to request the next hop of this one
     /// definition.
     pub symbol_id: String,
 }
 
 /// One call site of a symbol target, or of a definition holding such a site.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactCaller {
     pub path: RelPath,
     /// 1-based line of the call site.
@@ -105,14 +105,14 @@ pub struct ImpactCaller {
     /// How the site was established: `same_file` or `imported` (bound to `calls` by the resolution
     /// facts), `path_match` (an HTTP call linked to a route by its path) or `name_only` (the callee
     /// is named like `calls`, nothing more).
-    pub resolution: &'static str,
+    pub resolution: String,
     /// The site is proven to call `calls`: only `same_file` and `imported`. Only a proven caller
     /// is followed to the next depth.
     pub proven: bool,
 }
 
 /// One call a symbol target makes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactCallee {
     /// The definition the call is in.
     pub from: RelPath,
@@ -122,12 +122,12 @@ pub struct ImpactCallee {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<RelPath>,
     /// `same_file` or `imported` when `path` is set, else `name_only`.
-    pub resolution: &'static str,
+    pub resolution: String,
     pub proven: bool,
 }
 
 /// What an impacted file is, judged from its path, in the order its work is done within a depth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ImpactBucket {
     /// Source that ships.
@@ -142,7 +142,7 @@ pub enum ImpactBucket {
 }
 
 /// Impacted files per [`ImpactBucket`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactBuckets {
     pub prod: usize,
     pub config: usize,
@@ -163,7 +163,7 @@ impl ImpactBuckets {
 }
 
 /// One file in the order of work.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ImpactStep {
     pub path: RelPath,
     /// Hops from the nearest target, by import or call: 0 for a target itself.
@@ -172,10 +172,10 @@ pub struct ImpactStep {
 }
 
 /// The answer of `basemind code impact`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct ImpactResponse {
     /// `file`, `symbol` or `diff`.
-    pub target: &'static str,
+    pub target: String,
     /// The files the walk started from, in path order.
     pub targets: Vec<RelPath>,
     /// The definitions of a symbol target.
@@ -201,7 +201,7 @@ pub struct ImpactResponse {
     pub truncated: bool,
     /// `depth` (files lie deeper) or `scan_cap` (more files than the walk reports).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// Symbol target: the call sites of its definitions, transitively to `depth` over proven
     /// edges, by depth then path and line. A `name_only` row is listed and never followed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -209,13 +209,13 @@ pub struct ImpactResponse {
     /// `depth` (callers lie deeper), `limit` (more callers than are listed) or `scan_cap` (more
     /// definitions to look up than the walk examines).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callers_truncated_reason: Option<&'static str>,
+    pub callers_truncated_reason: Option<String>,
     /// The files the targets import, transitively to `depth`, by depth and then path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<ImpactHit>,
     /// `depth` or `scan_cap`, as for `truncated_reason`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependencies_truncated_reason: Option<&'static str>,
+    pub dependencies_truncated_reason: Option<String>,
     /// Symbol target: the calls its definitions' bodies make, each graded like a caller.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<ImpactCallee>,
@@ -270,7 +270,7 @@ pub const RUST_CYCLE_NOTE: &str =
     "rust: modules of one crate may use each other; the compiler accepts this cycle (information)";
 
 /// One import cycle: a strongly connected component of the import graph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CycleRow {
     pub size: usize,
     /// One concrete import chain that closes the cycle: `a.rs:12 -> b.rs:40 -> a.rs`, each line the
@@ -280,11 +280,11 @@ pub struct CycleRow {
     pub files: Vec<RelPath>,
     /// What a cycle means in the language of its files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
 }
 
 /// The import cycle list.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct CyclesList {
     /// Cycles reported, smallest first.
     pub cycle_count: usize,
@@ -303,7 +303,7 @@ pub struct CyclesList {
 }
 
 /// Whether importing `to` from `from` would close a cycle.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct CycleCheck {
     pub from: RelPath,
     pub to: RelPath,
@@ -321,7 +321,7 @@ pub struct CycleCheck {
 }
 
 /// The answer of `basemind code cycles`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum CyclesResponse {
     List(CyclesList),
@@ -330,7 +330,7 @@ pub enum CyclesResponse {
 
 /// What the import graph knows, which every graph answer reports so that "no edges" is never read
 /// as "no dependents" or "no cycles".
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct GraphCoverage {
     /// Files in the graph: those with a resolved import or imported through one.
     pub files: usize,
@@ -348,7 +348,7 @@ pub struct GraphCoverage {
 }
 
 /// One language's share of [`GraphCoverage`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct LanguageCoverageRow {
     pub language: String,
     pub files: u32,

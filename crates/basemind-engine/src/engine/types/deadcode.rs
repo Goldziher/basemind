@@ -55,7 +55,7 @@ impl Tier {
 }
 
 /// Findings of one kind per tier, before `limit`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct TierCounts {
     pub high: usize,
     pub medium: usize,
@@ -73,7 +73,7 @@ impl TierCounts {
 }
 
 /// A file no entry point reaches through the import graph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DeadFile {
     pub path: RelPath,
     pub language: String,
@@ -82,20 +82,20 @@ pub struct DeadFile {
 }
 
 /// A definition whose name nothing else uses.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DeadSymbol {
     pub path: RelPath,
     /// 1-based line of the definition.
     pub line: u32,
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     pub language: String,
     pub tier: Tier,
     pub reason: String,
 }
 
 /// An import whose specifier resolves to no file of the repository and no package.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DeadImport {
     pub path: RelPath,
     /// 1-based line of the first occurrence of the specifier, when the file still holds its
@@ -109,22 +109,22 @@ pub struct DeadImport {
 }
 
 /// What `deadcode` analysed in one language, and what it could not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize)]
 pub struct DeadcodeCoverage {
     pub language: String,
     pub files: usize,
     /// The kinds of finding analysed for this language (`files`, `symbols`, `imports`).
-    pub analysed: Vec<&'static str>,
+    pub analysed: Vec<String>,
     /// What the analysis of this language cannot see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
 /// The answer of `basemind code deadcode`.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct DeadcodeResponse {
     /// Findings per kind and tier, after the `path`, `kind` and `tier` filters and before `limit`.
-    pub counts: BTreeMap<&'static str, TierCounts>,
+    pub counts: BTreeMap<String, TierCounts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<DeadFile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,7 +133,7 @@ pub struct DeadcodeResponse {
     pub imports: Option<Vec<DeadImport>>,
     /// Findings per kind that `limit` left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub omitted: BTreeMap<&'static str, usize>,
+    pub omitted: BTreeMap<String, usize>,
     /// Files the manifests' targets, `[analysis] entry_points` and the `<script>`s of a package's
     /// `index.html` name. The walk also starts from each language's conventional entries (tests,
     /// examples, `__main__.py`, Go `package main`, …), which this count leaves out.

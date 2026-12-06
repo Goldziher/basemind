@@ -80,7 +80,7 @@ fn list(
             size: members.len(),
             chain: lines.render(&graph, &closing_chain(&graph, members, tiers)),
             files: members.iter().map(|&node| graph.path(node).clone()).collect(),
-            note: note(members.iter().map(|node| languages.get(node).map(String::as_str))),
+            note: (note(members.iter().map(|node| languages.get(node).map(String::as_str)))).map(str::to_string),
         });
     }
     Ok(CyclesList {

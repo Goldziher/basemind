@@ -47,7 +47,7 @@ fn scanned_fixture(root: &std::path::Path) -> (Store, Arc<ConfigV1>, Arc<GitCach
 }
 
 /// The lifecycle notice a read of `a.rs` carries, by its state tag.
-fn read_notice(ws: &Workspace) -> Option<&'static str> {
+fn read_notice(ws: &Workspace) -> Option<String> {
     let outline = ws
         .code_outline(CodeOutlineParams {
             path: crate::path::RelPath::from("a.rs"),
@@ -62,11 +62,11 @@ fn read_notice(ws: &Workspace) -> Option<&'static str> {
 }
 
 /// Poll until a read of `a.rs` carries `want`, failing with the last state seen after [`SETTLE`].
-async fn wait_for_notice(ws: &Workspace, want: Option<&'static str>) {
+async fn wait_for_notice(ws: &Workspace, want: Option<&str>) {
     let deadline = Instant::now() + SETTLE;
     loop {
         let seen = read_notice(ws);
-        if seen == want {
+        if seen.as_deref() == want {
             return;
         }
         assert!(
@@ -106,7 +106,11 @@ async fn a_stopped_serve_watcher_marks_reads_until_a_whole_tree_rescan() {
         b"pub fn alpha_marker() {}\npub fn edited_after() {}\n",
     )
     .expect("edit");
-    assert_eq!(read_notice(&ws), Some("watch_degraded"), "the edit stays unseen");
+    assert_eq!(
+        read_notice(&ws).as_deref(),
+        Some("watch_degraded"),
+        "the edit stays unseen"
+    );
     assert!(
         ws.index_status(super::params::IndexStatusParams {})
             .expect("status")
@@ -138,7 +142,7 @@ async fn a_janitor_walk_finds_an_edit_no_watcher_reported() {
         .await
         .expect("janitor pass");
 
-    assert_eq!(read_notice(&ws), Some("watch_degraded"));
+    assert_eq!(read_notice(&ws).as_deref(), Some("watch_degraded"));
     whole_tree_rescan(&ws);
     wait_for_notice(&ws, None).await;
 }

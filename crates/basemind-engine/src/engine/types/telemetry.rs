@@ -28,7 +28,7 @@ pub struct TelemetrySummaryResponse {
     pub truncated: bool,
     /// Disclosure of the estimator model — read by `/basemind-stats --explain`
     /// to remind the user that savings numbers are heuristic.
-    pub savings_note: &'static str,
+    pub savings_note: String,
 }
 
 #[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]

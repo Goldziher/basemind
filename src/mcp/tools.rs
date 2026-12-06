@@ -17,7 +17,7 @@ use rmcp::model::CallToolResult;
 use rmcp::tool;
 
 use super::BasemindServer;
-use super::adapter::{self, Op};
+use super::adapter;
 use super::strict::Strict;
 use super::types_tools::{
     CodeGrepParams, CodeOutlineParams, CodeReadParams, CodeRefsParams, CodeSearchParams, CodeSymbolsParams,
@@ -250,17 +250,6 @@ impl BasemindServer {
         T: crate::engine::api::Operation + Send + 'static,
     {
         adapter::run_request(&self.state, p).await
-    }
-
-    /// Run the engine operation `op`, named `name` in its `op` span, for a command that is not an
-    /// operation of the table (`gc`, `warm`): no MCP tool, so no cursor binding and no telemetry row
-    /// ([`adapter::run`]).
-    pub(crate) async fn cli_op<P, R>(&self, name: &'static str, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
-    where
-        P: Send + 'static,
-        R: serde::Serialize + 'static,
-    {
-        adapter::run(&self.state.shared, name, p, op).await
     }
 
     /// Body of `code_outline`, shared with `basemind code outline`.

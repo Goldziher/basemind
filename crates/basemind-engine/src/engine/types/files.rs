@@ -140,7 +140,7 @@ pub struct FindFilesParams {
 }
 
 /// Response of `find_files`: a fuzzy search ranked best first, or a listing in path order.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FilesResponse {
     /// Files that match, from this page on. Written only beside a `next_cursor`, which continues
     /// past this page: a page without one lists every match.
@@ -212,8 +212,45 @@ impl Serialize for FileList {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for FileList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, SeqAccess, Visitor};
+
+        struct Rows;
+        impl<'de> Visitor<'de> for Rows {
+            type Value = FileList;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a list of paths or a map from each path to its line count")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<FileList, A::Error> {
+                let mut rows = Vec::new();
+                while let Some(file) = seq.next_element::<FileHit>()? {
+                    rows.push(file);
+                }
+                Ok(FileList { rows, sized: false })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<FileList, A::Error> {
+                let mut rows = Vec::new();
+                while let Some((path, lines)) = map.next_entry::<RelPath, Option<u32>>()? {
+                    rows.push(match lines {
+                        Some(lines) => FileHit::Sized(SizedFile { path, lines, bytes: 0 }),
+                        None => FileHit::Path(path),
+                    });
+                }
+                Ok(FileList { rows, sized: true })
+            }
+        }
+
+        let list = deserializer.deserialize_any(Rows)?;
+        Ok(list)
+    }
+}
+
 /// One `find_files` row: a path, or with `min_lines` the path and its size.
-#[derive(Debug, Serialize, PartialEq, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum FileHit {
     Path(RelPath),
@@ -222,7 +259,7 @@ pub enum FileHit {
 }
 
 /// A list-only file in a `find_files` page: known to exist, contents never read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ListedFile {
     pub path: RelPath,
     /// Always `false`: the file is listed, not indexed.

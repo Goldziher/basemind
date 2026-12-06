@@ -344,7 +344,7 @@ pub(super) fn blame_too_large_response(
             hunks: BlameHunks::default(),
             budgeted: false,
             truncated: true,
-            truncated_reason: Some("too_large"),
+            truncated_reason: Some(("too_large").to_string()),
             next_cursor: None,
             elapsed_us: elapsed_us(started),
         })
@@ -370,7 +370,7 @@ pub(super) fn blame_symbol_too_large_response(
             hunks: BlameHunks::default(),
             budgeted: false,
             truncated: true,
-            truncated_reason: Some("too_large"),
+            truncated_reason: Some(("too_large").to_string()),
             next_cursor: None,
             elapsed_us: elapsed_us(started),
         })

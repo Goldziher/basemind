@@ -29,7 +29,7 @@ pub struct CochangeParams {
 }
 
 /// One file that changed in the same commits as the target.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Serialize)]
 pub struct CochangeRow {
     pub path: RelPath,
     /// Commits that touched both this file and the target.
@@ -45,7 +45,7 @@ pub struct CochangeRow {
 
 /// The answer of `basemind git cochange`. Coupling is a count of commits, not a dependency: two
 /// files can change together with no import between them, and an import need not change together.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 pub struct CochangeResponse {
     pub path: RelPath,
     /// The window as asked (`90d`).
@@ -66,7 +66,7 @@ pub struct CochangeResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     pub elapsed_us: u64,
