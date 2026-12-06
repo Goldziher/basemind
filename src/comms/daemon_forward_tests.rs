@@ -93,6 +93,8 @@ async fn rescan_is_refused_while_draining() {
         .handle(
             CommsRequest::Rescan {
                 root: ws.path().to_path_buf(),
+                workspace_id: None,
+                group_id: None,
                 paths: None,
                 full: true,
                 embed: false,
@@ -127,6 +129,8 @@ async fn rescan_request_indexes_a_workspace_and_surfaces_it_as_accessed() {
         .handle(
             CommsRequest::Rescan {
                 root: ws.path().to_path_buf(),
+                workspace_id: None,
+                group_id: None,
                 paths: None,
                 full: false,
                 embed: false,
@@ -207,6 +211,8 @@ async fn stop_is_refused_while_a_forwarded_rescan_is_running() {
     let rescan = broker.handle(
         CommsRequest::Rescan {
             root: ws.path().to_path_buf(),
+            workspace_id: None,
+            group_id: None,
             paths: None,
             full: false,
             embed: false,

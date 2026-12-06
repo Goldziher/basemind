@@ -11,15 +11,36 @@ impl Broker {
     /// blocking thread while the reactor keeps serving other links. A scan/store error becomes a
     /// `CommsResponse::Error` (never a torn link). Held under a [`WorkGuard`] throughout: the
     /// caller is attached by a plain link only, which does not make the daemon refuse `Stop`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the forwarded request's fields: workspace, ids, paths, the three scan switches"
+    )]
     pub(super) async fn on_rescan(
         &self,
         root: std::path::PathBuf,
+        workspace_id: Option<String>,
+        group_id: Option<String>,
         paths: Option<Vec<std::path::PathBuf>>,
         full: bool,
         embed: bool,
         verify: bool,
     ) -> CommsResponse {
         self.mark_active().await;
+        // The ids are validated before the scan reaches the pool, so a bad one is an error the
+        // caller can correct rather than an open failure halfway through.
+        let target = match crate::workspace_target::WorkspaceTarget::with_ids(
+            &root,
+            workspace_id.as_deref(),
+            group_id.as_deref(),
+        ) {
+            Ok(target) => target,
+            Err(error) => {
+                return CommsResponse::Error {
+                    code: "invalid_identity".to_string(),
+                    message: error.to_string(),
+                };
+            }
+        };
         // A tripped scan token means the daemon is draining (every drain route cancels first, ~keep
         // and the token never un-trips). Launching a scan now would only produce a doomed ~keep
         // partial pass that defeats coalescing — refuse instead; the client retries against ~keep
@@ -42,7 +63,7 @@ impl Broker {
         let cancel = self.scan_cancel.clone();
         let started = Instant::now();
         match on_blocking_slot(rescan_slots(), move || {
-            pool.rescan_as(&root, paths, full, embed, verify, &cancel)
+            pool.rescan_as(&target, paths, full, embed, verify, &cancel)
         })
         .await
         {

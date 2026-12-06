@@ -161,11 +161,7 @@ impl Workspace {
             return Ok(());
         }
         let embedded = std::sync::atomic::AtomicUsize::new(0);
-        let reporter = crate::embed_progress::EmbedReporter::begin(
-            crate::store_layout::workspace_cache_dir(&self.root),
-            owed.len(),
-            &embedded,
-        );
+        let reporter = crate::embed_progress::EmbedReporter::begin(self.cache_dir(), owed.len(), &embedded);
         for batch in owed.chunks(batch_documents.max(1)) {
             self.rescan(Some(batch.to_vec()), EmbedMode::Inline, false)?;
             let still_owed: std::collections::HashSet<PathBuf> =

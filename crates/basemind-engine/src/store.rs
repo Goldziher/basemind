@@ -46,7 +46,7 @@ pub use crate::store_layout::{
     VIEWS_DIR, WORKSPACE_MARKER_FILE, WORKSPACES_DIR, WorkspaceMarker, count_fm_blobs, ensure_workspace_marker,
     ensure_workspace_marker_for, global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker,
     repo_group_dir, repo_group_key, status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir,
-    workspace_key, write_status_sidecar,
+    workspace_cache_dir_of, workspace_key, write_status_sidecar,
 };
 pub use crate::store_lock_backend::SharedLock;
 pub use crate::workspace_id::StoreIdentity;
@@ -599,6 +599,11 @@ impl Store {
         )
     }
 
+    /// [`Store::open_for_query`] under a host-supplied `identity` ([`Store::open_with_identity`]).
+    pub fn open_for_query_with_identity(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::BriefLock), identity, false)
+    }
+
     /// Open read-only WITHOUT ever touching the Fjall index (`index_db` is always `None`, so reads
     /// come purely from the shared blobs / in-RAM `MapCache`).
     ///
@@ -608,6 +613,16 @@ impl Store {
     /// writer's handle to a store opened this way.
     pub fn open_read_only_no_index(root: &Path, view: &str) -> Result<Self, StoreError> {
         Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root), false)
+    }
+
+    /// [`Store::open_read_only_no_index`] under a host-supplied `identity`
+    /// ([`Store::open_with_identity`]).
+    pub fn open_read_only_no_index_with_identity(
+        root: &Path,
+        view: &str,
+        identity: StoreIdentity,
+    ) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, None, identity, false)
     }
 
     /// Shared body for the read-only opens. `index_access` says how the group index may be reached,

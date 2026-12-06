@@ -39,9 +39,31 @@ impl CommsClient {
         embed: bool,
         verify: bool,
     ) -> Result<RescanReport, CommsClientError> {
+        self.rescan_as_identity(root, None, None, paths, full, embed, verify)
+            .await
+    }
+
+    /// [`rescan_as`](Self::rescan_as) naming the workspace and group ids the daemon scans under;
+    /// without them it derives both from `root`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the forwarded request's fields: workspace, the two ids and the three scan switches"
+    )]
+    pub async fn rescan_as_identity(
+        &mut self,
+        root: PathBuf,
+        workspace_id: Option<String>,
+        group_id: Option<String>,
+        paths: Option<Vec<PathBuf>>,
+        full: bool,
+        embed: bool,
+        verify: bool,
+    ) -> Result<RescanReport, CommsClientError> {
         match self
             .request(CommsRequest::Rescan {
                 root,
+                workspace_id,
+                group_id,
                 paths,
                 full,
                 embed,

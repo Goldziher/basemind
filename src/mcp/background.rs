@@ -136,7 +136,7 @@ impl Writer {
     #[cfg(all(feature = "comms", any(unix, windows)))]
     fn catch_up_moot(&self) -> bool {
         if let Some(pool) = &self.pool {
-            let key = crate::store::workspace_key(&self.ws.root);
+            let key = self.ws.identity.workspace.as_str();
             return pool.scan_cancel().is_cancelled() || !pool.accessed().iter().any(|hot| hot.key == key);
         }
         false
@@ -154,14 +154,15 @@ impl Writer {
         #[cfg(all(feature = "comms", any(unix, windows)))]
         if let Some(pool) = &self.pool {
             let embed = matches!(embed, EmbedMode::Inline);
+            let target = crate::workspace_target::WorkspaceTarget::of(&self.ws);
             let (stats, cancelled) = pool
-                .hosted_rescan(&self.ws.root, None, false, embed, false)
+                .hosted_rescan(&target, None, false, embed, false)
                 .map_err(|error| super::daemon_forward::pool_error("host rescan", error))?;
             if cancelled {
                 return Ok(None);
             }
             let store = pool
-                .read_store(&self.ws.root)
+                .read_store(&target)
                 .map_err(|error| super::daemon_forward::pool_error("reopen read-only store", error))?;
             if let Some(cache) = self.ws.publish_store_if_changed(store) {
                 warm_terms(&cache);

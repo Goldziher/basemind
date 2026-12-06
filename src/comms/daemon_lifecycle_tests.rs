@@ -149,6 +149,8 @@ async fn a_relay_handshake_that_loses_to_a_stop_is_declined_as_draining() {
     let hello = crate::comms::relay::RelayHello {
         relay_proto_ver: crate::comms::relay::RELAY_PROTO_VER,
         root: workspace.path().to_path_buf(),
+        workspace_id: None,
+        group_id: None,
         view: crate::store::VIEW_WORKING.to_string(),
         principal: crate::comms::v2::Principal::parse("claude-code").expect("principal"),
         host: None,

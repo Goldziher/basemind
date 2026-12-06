@@ -34,8 +34,9 @@ pub(super) fn writer_rescan(
     embed: bool,
     verify: bool,
 ) -> Result<RescanStats, EngineError> {
+    let target = crate::workspace_target::WorkspaceTarget::of(ws);
     let (stats, cancelled) = pool
-        .hosted_rescan(&ws.root, paths, full, embed, verify)
+        .hosted_rescan(&target, paths, full, embed, verify)
         .map_err(|error| pool_error("host rescan", error))?;
     // A cancelled pass may have flushed a file map whose resolve pass never ran. The session keeps
     // its map until a completed pass, and the caller is told, as on the socket path. ~keep
@@ -45,7 +46,7 @@ pub(super) fn writer_rescan(
         ));
     }
     let store = pool
-        .read_store(&ws.root)
+        .read_store(&target)
         .map_err(|error| pool_error("reopen read-only store", error))?;
     if let Some(cache) = ws.publish_store(store) {
         super::background::warm_terms(&cache);

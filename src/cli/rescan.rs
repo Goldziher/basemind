@@ -76,7 +76,13 @@ pub fn daemon_is_up() -> bool {
 /// its counts. The caller has already established that a daemon is up via [`daemon_is_up`]; a
 /// failure here is a real error, never a cue to scan locally.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-pub fn rescan_via_daemon(root: &Path, paths: Option<Vec<PathBuf>>, full: bool) -> Result<RescanReport> {
+pub fn rescan_via_daemon(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    paths: Option<Vec<PathBuf>>,
+    full: bool,
+) -> Result<RescanReport> {
     use crate::comms::client::{ClientHello, CommsClient};
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -89,7 +95,15 @@ pub fn rescan_via_daemon(root: &Path, paths: Option<Vec<PathBuf>>, full: bool) -
             .map_err(|e| CliExit::unavailable(format!("connect to the basemind daemon: {e}")))?;
         // Paths given on the command line were named, not watched: their blobs are validated.
         client
-            .rescan_as(root.to_path_buf(), paths, full, true, true)
+            .rescan_as_identity(
+                root.to_path_buf(),
+                workspace_id.map(str::to_string),
+                group_id.map(str::to_string),
+                paths,
+                full,
+                true,
+                true,
+            )
             .await
             .map_err(|e| anyhow::anyhow!("daemon rescan failed: {e}"))
     })

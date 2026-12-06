@@ -32,6 +32,11 @@ unquoted backslash as an escape, and PowerShell takes `'C:\work\checkout'` as wr
   refuses any other directory, and so does a daemon a query is forwarded to.
 - Path arguments are relative to the root, not to the shell's directory: `src/lib.rs` is
   `<root>/src/lib.rs` wherever the command runs. Write them with forward slashes.
+- An id names the workspace instead of its path: `--workspace-id <id>`, and `--group-id` for its
+  repository group, make a command open the cache directory, lock and status that id names — what a
+  host needs when different checkouts are mounted at one path across runs. An id is 1 to 128
+  characters of lowercase letters, digits, `.`, `_` and `-`. The tool commands, `scan` / `rescan`
+  and `serve` take them: a scan writes, and a query reads, the workspace the id names.
 
 ## Reading the answer
 
