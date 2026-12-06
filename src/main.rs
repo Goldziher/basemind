@@ -472,6 +472,9 @@ fn run() -> Result<()> {
 
     let no_color = cli.no_color;
     let start = match cli.root.clone() {
+        // Whether the path must exist is decided where it is consumed (`build_tools` for a query,
+        // `guard_workspace_root` for a scan), so commands that do not open a workspace still read a
+        // `--root` that names something they create (`init`) or diagnose (`doctor`).
         Some(p) => p.canonicalize().unwrap_or(p),
         None => std::env::current_dir().context("read the current directory (pass --root to name the repository)")?,
     };
@@ -695,7 +698,7 @@ fn guard_workspace_root(root: &std::path::Path, cache_dir: Option<&std::path::Pa
         Some(dir) => config::root_guard::workspace_root_verdict_at(root, dir),
         None => config::root_guard::workspace_root_verdict(root),
     };
-    verdict.map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
+    verdict.map_err(|refusal| basemind::cli::exit::CliExit::usage(config::root_guard::refusal_message(root, refusal)))
 }
 
 /// Variant of [`load_or_default`] that also applies a CLI override layer through

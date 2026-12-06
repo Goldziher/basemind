@@ -243,11 +243,14 @@ fn is_grandfathered(dir: &Path) -> bool {
         Some(AdmissionReason::PreExistingIndex) => true,
         Some(AdmissionReason::EnvHatch) => false,
         None => {
+            // Up to the views migration the file map sat directly in the workspace cache dir;
+            // such a root must still be admissible or its legacy map can never be migrated.
             let has_index = dir
                 .join(crate::store::VIEWS_DIR)
                 .join(crate::store::VIEW_WORKING)
                 .join(crate::store::INDEX_FILE)
-                .exists();
+                .exists()
+                || dir.join(crate::store::INDEX_FILE).exists();
             if has_index {
                 write_admission(dir, AdmissionReason::PreExistingIndex);
             }
