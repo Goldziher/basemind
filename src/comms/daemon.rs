@@ -391,12 +391,29 @@ impl Broker {
             return;
         }
 
+        // The workspace the session names: its root plus any caller-supplied ids, validated before
+        // a directory exists so a bad id is a decline rather than an error mid-open.
+        let target = match crate::workspace_target::WorkspaceTarget::with_ids(
+            &hello.root,
+            hello.workspace_id.as_deref(),
+            hello.group_id.as_deref(),
+        ) {
+            Ok(target) => target,
+            Err(error) => {
+                let _ = relay::write_welcome(
+                    &mut stream,
+                    &decline(relay::decline::INVALID_IDENTITY, Some(error.to_string())),
+                )
+                .await;
+                return;
+            }
+        };
         // ~keep Build/fetch the shared stack BEFORE accepting, so a build failure reaches the client
         // ~keep as a decline it can act on rather than "accepted" against a stack we cannot serve.
-        let (shared, _conn) = match self.workspaces.serve_conn(&hello.root, self.hosted_history()).await {
+        let (shared, _conn) = match self.workspaces.serve_conn(&target, self.hosted_history()).await {
             Ok(served) => served,
             Err(error) => {
-                tracing::warn!(%error, root = %hello.root.display(), "relay: hosting read stack failed");
+                tracing::warn!(%error, root = %target.root.display(), "relay: hosting read stack failed");
                 let (code, detail) = super::relay_decline::of_build_failure(&error);
                 let _ = relay::write_welcome(&mut stream, &decline(code, detail)).await;
                 return;
@@ -756,11 +773,16 @@ impl Broker {
             CommsRequest::AgentCleanup { archive } => self.on_agent_cleanup(archive, gone).await,
             CommsRequest::Rescan {
                 root,
+                workspace_id,
+                group_id,
                 paths,
                 full,
                 embed,
                 verify,
-            } => self.on_rescan(root, paths, full, embed, verify).await,
+            } => {
+                self.on_rescan(root, workspace_id, group_id, paths, full, embed, verify)
+                    .await
+            }
             CommsRequest::GitHistory { root, op } => self.on_git_history(root, op).await,
             CommsRequest::AccessedPaths => self.on_accessed_paths(),
             CommsRequest::WorkspacesList => self.on_workspaces_list().await,

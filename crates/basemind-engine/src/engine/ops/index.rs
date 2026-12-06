@@ -158,7 +158,7 @@ impl Workspace {
         let notice = self.lifecycle_notice();
         let watches = watch_status(&self.watch_health, crate::watch_health::max_user_watches);
         let watch_degraded = self.watch_health.is_degraded();
-        let cache_dir = self.workspace_cache_dir();
+        let cache_dir = self.cache_dir();
         let scan_progress = crate::scan_evidence::live_progress(&cache_dir);
         let embeddings = crate::embed_progress::status(&cache_dir, crate::embed_progress::now_unix_ms());
         let git_history_build = crate::git_history::progress::status(
@@ -199,9 +199,9 @@ impl Workspace {
                 roles: BTreeMap::new(),
                 large_files: None,
                 most_imported: Vec::new(),
-                cache_dir: self.cache_dir(),
+                cache_dir: self.cache_dir().display().to_string(),
                 workspace_id: self.identity.workspace.to_string(),
-                workspace_caps: workspace_cap_status(&self.workspace_cache_dir()),
+                workspace_caps: workspace_cap_status(&self.cache_dir()),
                 partial_scan: None,
                 group_id: self.identity.group.to_string(),
                 last_root: self.last_root(),
@@ -238,7 +238,7 @@ impl Workspace {
         let rescan_needed = store.rescan_owed();
         let note = index_note(rescan_needed, file_count, blob_count);
         let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
-        let cache_dir_path = self.workspace_cache_dir();
+        let cache_dir_path = self.cache_dir();
         Ok(StatusResponse {
             file_count,
             blob_count,
@@ -271,7 +271,7 @@ impl Workspace {
             ),
             large_files: Some(large_files),
             most_imported,
-            cache_dir: self.cache_dir(),
+            cache_dir: self.cache_dir().display().to_string(),
             workspace_id: self.identity.workspace.to_string(),
             group_id: self.identity.group.to_string(),
             last_root: self.last_root(),
@@ -333,18 +333,9 @@ impl Workspace {
         Ok(RescanStats::from(&report))
     }
 
-    /// Where basemind keeps this workspace's index, views and caches.
-    fn cache_dir(&self) -> String {
-        self.workspace_cache_dir().display().to_string()
-    }
-
-    fn workspace_cache_dir(&self) -> PathBuf {
-        crate::data_root::DataRoot::current().workspace_cache_dir_of(&self.identity.workspace)
-    }
-
     /// The root the workspace's identity was last opened at, from its marker.
     fn last_root(&self) -> Option<String> {
-        crate::store::read_workspace_marker(&self.workspace_cache_dir()).map(|marker| marker.root.display().to_string())
+        crate::store::read_workspace_marker(&self.cache_dir()).map(|marker| marker.root.display().to_string())
     }
 
     fn config_stamp(&self) -> String {

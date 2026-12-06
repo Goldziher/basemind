@@ -15,18 +15,36 @@ use crate::stdio_relay::{self, StopPacing};
 /// Claude to recreate the MCP process. The first connection goes through the relay as well, so a
 /// daemon that cannot be reached when the session starts is answered for on the host's own pipe
 /// instead of ending the process before `initialize` is read.
-pub(crate) fn try_serve_relay(root: &Path, view: &str) -> Result<()> {
-    serve(root, view, false, None)
+pub(crate) fn try_serve_relay(
+    root: &Path,
+    view: &str,
+    workspace_id: Option<String>,
+    group_id: Option<String>,
+) -> Result<()> {
+    serve(root, view, workspace_id, group_id, false, None)
 }
 
 /// [`try_serve_relay`] for `serve --lead` (ADR-0040): the lead's two tools are answered in this
 /// process by [`crate::serve_lead`], everything else is relayed as for a plain `serve`.
 #[cfg(unix)]
-pub(crate) fn try_serve_lead(root: &Path, view: &str, agents_policy: Option<&Path>) -> Result<()> {
-    serve(root, view, true, agents_policy)
+pub(crate) fn try_serve_lead(
+    root: &Path,
+    view: &str,
+    workspace_id: Option<String>,
+    group_id: Option<String>,
+    agents_policy: Option<&Path>,
+) -> Result<()> {
+    serve(root, view, workspace_id, group_id, true, agents_policy)
 }
 
-fn serve(root: &Path, view: &str, lead: bool, agents_policy: Option<&Path>) -> Result<()> {
+fn serve(
+    root: &Path,
+    view: &str,
+    workspace_id: Option<String>,
+    group_id: Option<String>,
+    lead: bool,
+    agents_policy: Option<&Path>,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -49,8 +67,16 @@ fn serve(root: &Path, view: &str, lead: bool, agents_policy: Option<&Path>) -> R
             root = %canonical_root.display(),
             "basemind serve: persistent relay starting"
         );
-        let connect =
-            move || open_relay_connection(canonical_root.clone(), view.clone(), agent.clone(), Arc::clone(&pacing));
+        let connect = move || {
+            open_relay_connection(
+                canonical_root.clone(),
+                view.clone(),
+                workspace_id.clone(),
+                group_id.clone(),
+                agent.clone(),
+                Arc::clone(&pacing),
+            )
+        };
         #[cfg(unix)]
         if lead {
             let mode = crate::serve_lead::mode(root, identity.principal.clone(), host_of_session(), agents_policy);
@@ -102,6 +128,8 @@ type RelayStream = relay_connect::RelayStream;
 async fn open_relay_connection(
     root: PathBuf,
     view: String,
+    workspace_id: Option<String>,
+    group_id: Option<String>,
     agent: Identity,
     pacing: Arc<Mutex<StopPacing>>,
 ) -> Result<RelayStream> {
@@ -118,6 +146,8 @@ async fn open_relay_connection(
     let hello = relay::RelayHello {
         relay_proto_ver: relay::RELAY_PROTO_VER,
         root,
+        workspace_id,
+        group_id,
         view,
         principal: agent.principal,
         host: agent.host,

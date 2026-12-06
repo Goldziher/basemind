@@ -70,6 +70,18 @@ struct Cli {
     #[arg(long, global = true, default_value_t = basemind::store::VIEW_WORKING.to_string())]
     view: String,
 
+    /// Name this workspace's cache directory, lock and status by an id (1 to 128 characters of
+    /// lowercase letters, digits, `.`, `_` and `-`) instead of a hash of its root. Used by the tool
+    /// subcommands, `scan` / `rescan` and `serve`; ignored — with a warning — elsewhere.
+    #[arg(long, global = true, value_name = "ID")]
+    workspace_id: Option<String>,
+
+    /// Name this workspace's repository group (its group index and memory notes) by an id, with the
+    /// same rules as `--workspace-id`. Used by the tool subcommands, `scan` / `rescan` and `serve`;
+    /// ignored — with a warning — elsewhere.
+    #[arg(long, global = true, value_name = "ID")]
+    group_id: Option<String>,
+
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -474,11 +486,15 @@ fn run() -> Result<()> {
 
     let json = cli.json;
     let view = cli.view.clone();
-    warn_ignored_global_flags(&cli.cmd, json, &view);
+    let workspace_id = cli.workspace_id.clone();
+    let group_id = cli.group_id.clone();
+    warn_ignored_global_flags(&cli.cmd, json, &view, workspace_id.as_deref(), group_id.as_deref());
     let dispatch = |tc| {
         basemind::cli::run(
             &root,
             &view,
+            workspace_id.as_deref(),
+            group_id.as_deref(),
             DocumentsCliOverrides::default(),
             json,
             process_started,
@@ -495,10 +511,17 @@ fn run() -> Result<()> {
         Cmd::Init(args) => basemind::cli::init::run(&basemind::config::init_root(&start), &args),
         Cmd::Scan(args) => {
             let scan_matches = matches.subcommand_matches("scan").unwrap_or(&matches);
-            cmd_scan(&root, &args, scan_matches, scan_output)
+            cmd_scan(
+                &root,
+                workspace_id.as_deref(),
+                group_id.as_deref(),
+                &args,
+                scan_matches,
+                scan_output,
+            )
         }
-        Cmd::Rescan(args) => cmd_rescan(&root, &args, scan_output),
-        Cmd::EmbedWorker => cmd_embed_worker(&root, verbosity),
+        Cmd::Rescan(args) => cmd_rescan(&root, workspace_id.as_deref(), group_id.as_deref(), &args, scan_output),
+        Cmd::EmbedWorker => cmd_embed_worker(&root, workspace_id.as_deref(), group_id.as_deref(), verbosity),
         #[cfg(feature = "documents")]
         Cmd::ExtractWorker => basemind::extract::doc_worker::serve(std::io::stdin().lock(), std::io::stdout().lock()),
         Cmd::Watch => cmd_watch(&root, verbosity, no_color),
@@ -532,7 +555,14 @@ fn run() -> Result<()> {
             LangCmd::Install => lang_cli::cmd_lang_install(&root, verbosity, no_color),
             LangCmd::Clean { yes } => lang_cli::cmd_lang_clean(yes),
         },
-        Cmd::Serve { lead, agents_policy } => cmd_serve(&root, &view, lead, agents_policy.as_deref()),
+        Cmd::Serve { lead, agents_policy } => cmd_serve(
+            &root,
+            &view,
+            workspace_id.as_deref(),
+            group_id.as_deref(),
+            lead,
+            agents_policy.as_deref(),
+        ),
         Cmd::Cache(action) => basemind::cli::run_cache(&root, action, json),
         Cmd::Index(cmd) => basemind::cli::index::run(&cmd, json, &mut std::io::stdout().lock()),
         Cmd::Upgrade(args) => basemind::cli::upgrade::run(&args, json, &mut std::io::stdout().lock()),
@@ -554,10 +584,11 @@ fn run() -> Result<()> {
 }
 
 /// Emit a `WARN` when a global flag was supplied to a subcommand that does not
-/// consume it. `--view` affects the tool subcommands, the coordination groups and `serve`; `--json`
-/// the tool subcommands, the coordination groups, `sessions`, `scan`, `rescan` and `models`. Everything else
-/// ignores them, so warning prevents a no-op flag from looking effective.
-fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
+/// consume it. `--view` affects the tool subcommands, the coordination groups and `serve`;
+/// `--workspace-id` / `--group-id` the tool subcommands, `scan` / `rescan` and `serve`; `--json` the tool subcommands,
+/// the coordination groups, `sessions`, `scan`, `rescan` and `models`. Everything else ignores them,
+/// so warning prevents a no-op flag from looking effective.
+fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str, workspace_id: Option<&str>, group_id: Option<&str>) {
     let consumes_json = matches!(
         cmd,
         Cmd::Code(_)
@@ -588,6 +619,23 @@ fn warn_ignored_global_flags(cmd: &Cmd, json: bool, view: &str) {
     if view != basemind::store::VIEW_WORKING && !consumes_view {
         tracing::warn!(view = %view, "--view has no effect on this subcommand; ignoring");
     }
+    let consumes_identity = matches!(
+        cmd,
+        Cmd::Code(_)
+            | Cmd::Git(_)
+            | Cmd::Memory(_)
+            | Cmd::Docs(_)
+            | Cmd::Admin(_)
+            | Cmd::Status
+            | Cmd::Overview(_)
+            | Cmd::Scan(_)
+            | Cmd::Rescan(_)
+            | Cmd::EmbedWorker
+            | Cmd::Serve { .. }
+    );
+    if (workspace_id.is_some() || group_id.is_some()) && !consumes_identity {
+        tracing::warn!("--workspace-id/--group-id name the workspace a tool command or `serve` opens; ignoring");
+    }
 }
 
 /// Download the grammars not yet cached, reporting any download on `out`.
@@ -599,11 +647,18 @@ fn bootstrap_grammars(out: &mut impl std::io::Write, verbosity: Verbosity) -> Re
 
 /// `basemind embed-worker`: pay the git-history build and the vectors the scans of `root` left
 /// owed, then exit.
-fn cmd_embed_worker(root: &std::path::Path, verbosity: Verbosity) -> Result<()> {
-    let root = &guard_workspace_root(root)?;
+fn cmd_embed_worker(
+    root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    verbosity: Verbosity,
+) -> Result<()> {
+    let identity = resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     bootstrap_grammars(&mut std::io::sink(), verbosity)?;
     let config = load_or_default(root)?;
-    let Some(report) = basemind::cli::embed_worker::run(root, &config)? else {
+    let Some(report) = basemind::cli::embed_worker::run_with_ids(root, workspace_id, group_id, &config)? else {
         return Ok(());
     };
     tracing::info!(
@@ -631,9 +686,16 @@ fn load_or_default(root: &std::path::Path) -> Result<Config> {
 /// Rebinding `root` to the returned path is load-bearing, not cosmetic: it is what guarantees the
 /// path that was checked is the path that gets opened, closing the check-one-path-open-another gap
 /// that let `/..` past a purely syntactic filesystem-root test.
-fn guard_workspace_root(root: &std::path::Path) -> Result<PathBuf> {
-    config::root_guard::workspace_root_verdict(root)
-        .map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
+///
+/// `cache_dir` is the workspace's cache directory when the caller named one through its identity:
+/// the grandfather record and the env hatch's admission live there, not in the root-derived
+/// directory of a different workspace.
+fn guard_workspace_root(root: &std::path::Path, cache_dir: Option<&std::path::Path>) -> Result<PathBuf> {
+    let verdict = match cache_dir {
+        Some(dir) => config::root_guard::workspace_root_verdict_at(root, dir),
+        None => config::root_guard::workspace_root_verdict(root),
+    };
+    verdict.map_err(|refusal| anyhow::anyhow!(config::root_guard::refusal_message(root, refusal)))
 }
 
 /// Variant of [`load_or_default`] that also applies a CLI override layer through
@@ -657,8 +719,14 @@ fn load_or_default_with(root: &std::path::Path, cli: Option<DocumentsCliOverride
 /// `is_lock_contention` collapses both into one friendly message that leads with what to
 /// do; the underlying `StoreError` is preserved as the error source (visible under `-v` /
 /// the full anyhow chain) so we never swallow the cause.
-fn open_store_for_write(root: &std::path::Path, view: &str, what: &str, holder: LockHolder) -> Result<Store> {
-    Store::open_with_holder(root, view, holder).map_err(|err| {
+fn open_store_for_write(
+    root: &std::path::Path,
+    identity: &basemind::workspace_id::StoreIdentity,
+    view: &str,
+    what: &str,
+    holder: LockHolder,
+) -> Result<Store> {
+    Store::open_with_identity(root, view, holder, identity.clone()).map_err(|err| {
         if err.is_lock_contention() {
             anyhow::Error::new(err).context(basemind::store::LOCK_CONTENTION_HELP.to_string())
         } else {
@@ -673,8 +741,8 @@ fn open_store_for_write(root: &std::path::Path, view: &str, what: &str, holder: 
 /// and exits cleanly, instead of blocking on the acquire retries and then failing with a raw lock
 /// error. `None` means the lock is free (proceed); the acquire still handles the probe→acquire race
 /// reactively via [`basemind::store::LOCK_CONTENTION_HELP`].
-fn writer_collision_notice(root: &std::path::Path) -> Option<String> {
-    let basemind_dir = basemind::store::workspace_cache_dir(root);
+fn writer_collision_notice(identity: &basemind::workspace_id::StoreIdentity) -> Option<String> {
+    let basemind_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
     match basemind::store::probe_writer_lock(&basemind_dir) {
         basemind::store::WriterProbe::Free => None,
         // The background embedding worker gives the lock up when the store open asks for it.
@@ -693,8 +761,26 @@ fn writer_collision_notice(root: &std::path::Path) -> Option<String> {
     }
 }
 
+/// The identity a writer command opens under: the caller's ids when it named them, else the
+/// root-derived key. A bad id is a usage error before any lock or directory is touched.
+fn resolve_identity(
+    root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+) -> Result<basemind::workspace_id::StoreIdentity> {
+    let workspace = workspace_id
+        .map(basemind::workspace_id::WorkspaceId::new)
+        .transpose()
+        .map_err(|error| basemind::cli::exit::CliExit::usage(error.to_string()))?;
+    let group = group_id
+        .map(basemind::workspace_id::GroupId::new)
+        .transpose()
+        .map_err(|error| basemind::cli::exit::CliExit::usage(error.to_string()))?;
+    Ok(basemind::workspace_id::StoreIdentity::resolve(root, workspace, group))
+}
+
 fn cmd_watch(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Result<()> {
-    let root = &guard_workspace_root(root)?;
+    let root = &guard_workspace_root(root, None)?;
     bootstrap_grammars(&mut render::stdout(no_color), verbosity)?;
     let config = Arc::new(load_or_default(root)?);
     let store = Arc::new(Mutex::new(
@@ -758,7 +844,19 @@ fn cmd_watch(root: &std::path::Path, verbosity: Verbosity, no_color: bool) -> Re
 /// server, whose lifetime was bound to the pipe, was the "drops and never returns" bug). HTTP-native
 /// clients skip `serve` entirely and dial the daemon URL directly (see `basemind daemon ensure`).
 /// Without the `comms` feature there is no daemon to relay to, so it errors with guidance.
-fn cmd_serve(root: &std::path::Path, view: &str, lead: bool, agents_policy: Option<&std::path::Path>) -> Result<()> {
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the CLI's serve switches: root, view, the two ids, `--lead` and its policy file"
+)]
+fn cmd_serve(
+    root: &std::path::Path,
+    view: &str,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    lead: bool,
+    agents_policy: Option<&std::path::Path>,
+) -> Result<()> {
+    let identity = resolve_identity(root, workspace_id, group_id)?;
     if lead && !cfg!(unix) {
         anyhow::bail!(
             "`basemind serve --lead` is not supported on this platform: launching agents needs a Unix \
@@ -769,7 +867,8 @@ fn cmd_serve(root: &std::path::Path, view: &str, lead: bool, agents_policy: Opti
     // actionable guidance instead of implying a server for an index that does not exist. The working
     // view is exempt (it auto-scans on first daemon touch).
     if view != basemind::store::VIEW_WORKING {
-        let index_path = basemind::store::workspace_cache_dir(root)
+        let index_path = basemind::data_root::DataRoot::current()
+            .workspace_cache_dir_of(&identity.workspace)
             .join(basemind::store::VIEWS_DIR)
             .join(view)
             .join(basemind::store::INDEX_FILE);
@@ -784,23 +883,28 @@ fn cmd_serve(root: &std::path::Path, view: &str, lead: bool, agents_policy: Opti
     // full guidance on the client's own stderr AND protects a new client talking to an older daemon.
     // The relay carries the RESOLVED root, so the daemon opens the directory this check approved
     // rather than re-deriving one from a spelling the client chose.
-    let root = &guard_workspace_root(root)?;
+    let root = &guard_workspace_root(
+        root,
+        Some(&basemind::store::workspace_cache_dir_of(&identity.workspace)),
+    )?;
 
     #[cfg(all(feature = "comms", any(unix, windows)))]
     {
         // No in-process fallback: relaying is the only path. If it fails the client sees a clear
         // error rather than silently degrading to a fragile pipe-bound server.
+        let workspace_id = workspace_id.map(str::to_string);
+        let group_id = group_id.map(str::to_string);
         #[cfg(unix)]
         let served = if lead {
-            serve_relay::try_serve_lead(root, view, agents_policy)
+            serve_relay::try_serve_lead(root, view, workspace_id, group_id, agents_policy)
         } else {
-            serve_relay::try_serve_relay(root, view)
+            serve_relay::try_serve_relay(root, view, workspace_id, group_id)
         };
         #[cfg(not(unix))]
         let served = {
             // `--lead` was refused above on this platform, so there is no policy to hand on.
             let _ = agents_policy;
-            serve_relay::try_serve_relay(root, view)
+            serve_relay::try_serve_relay(root, view, workspace_id, group_id)
         };
         served.context(
             "relay to the basemind daemon failed; run `basemind daemon ensure` to check the daemon, \

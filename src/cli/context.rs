@@ -84,13 +84,23 @@ pub enum Forward {
 }
 
 /// The backend for one CLI command: the daemon when it is up and `forward` allows it for `view`,
-/// else an in-process server.
+/// else an in-process server. `workspace_id` / `group_id` are the caller's, when it named a
+/// workspace and group instead of relying on the root-derived key.
 pub async fn build_tools(
     root: &Path,
     view: &str,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     documents: DocumentsCliOverrides,
     forward: Forward,
 ) -> Result<CliContext> {
+    // Validated before the daemon is asked, so a bad id is a usage error on this side whichever
+    // backend would have run the call.
+    let target = crate::workspace_target::WorkspaceTarget::with_ids(root, workspace_id, group_id)
+        .map_err(|error| super::exit::CliExit::usage(error.to_string()))?;
+    // Without the daemon only the in-process engine consumes the ids; they are still validated.
+    #[cfg(not(all(feature = "comms", any(unix, windows))))]
+    let _ = (workspace_id, group_id);
     let forwarded = match forward {
         Forward::Never => false,
         Forward::WorkingView => view == crate::store::VIEW_WORKING,
@@ -100,13 +110,13 @@ pub async fn build_tools(
     if forwarded && super::rescan::daemon_is_up() {
         return Ok(CliContext {
             root: root.to_path_buf(),
-            backend: Backend::Daemon(super::forward::DaemonSession::open(root).await?),
+            backend: Backend::Daemon(super::forward::DaemonSession::open(root, workspace_id, group_id).await?),
         });
     }
     let _ = forwarded;
     Ok(CliContext {
         root: root.to_path_buf(),
-        backend: Backend::Local(Box::new(build_engine(root, view, documents)?)),
+        backend: Backend::Local(Box::new(build_engine(root, view, target.identity, documents)?)),
     })
 }
 
@@ -121,12 +131,18 @@ const CLI_GIT_CACHE_MEM: usize = 256;
 /// facilities. With the daemon up the daemon holds the index, so the store is blobs only and the
 /// engine writes nothing. `documents` flows the `#[command(flatten)]` document overrides
 /// into the resolved config the same way `serve` does.
-pub(crate) fn build_engine(root: &Path, view: &str, documents: DocumentsCliOverrides) -> Result<LocalEngine> {
+pub(crate) fn build_engine(
+    root: &Path,
+    view: &str,
+    identity: crate::workspace_id::StoreIdentity,
+    documents: DocumentsCliOverrides,
+) -> Result<LocalEngine> {
     let daemon = super::rescan::daemon_is_up();
     let store = if daemon {
-        Store::open_read_only_no_index(root, view).context("open store (blobs only; the daemon holds the index)")?
+        Store::open_read_only_no_index_with_identity(root, view, identity)
+            .context("open store (blobs only; the daemon holds the index)")?
     } else {
-        Store::open_for_query(root, view).context("open store (read-only)")?
+        Store::open_for_query_with_identity(root, view, identity).context("open store (read-only)")?
     };
     // A query or a hook would otherwise answer empty with nothing to say why.
     if store.rescan_owed() {

@@ -32,7 +32,8 @@ background` line counts the commits that pass indexes (history tools walk git un
 an append of new commits runs before the scan returns. With a daemon running, a working-tree scan
 is forwarded to it; a scan never starts a daemon.
 A release that bumps a persisted format constant rebuilds that store on its first scan; the release
-minor alone rebuilds nothing.
+minor alone rebuilds nothing. `--workspace-id` / `--group-id` scan into the workspace those ids
+name instead of the one derived from `--root`.
 
 Example:
   basemind scan
@@ -46,6 +47,7 @@ index without starting one.
 
 Returns: the same summary line as `scan`, for the given paths only or, with none, for the whole
 working tree, skipping unchanged files. With a daemon running, the rescan is forwarded to it.
+`--workspace-id` / `--group-id` rescan the workspace those ids name instead of the root-derived one.
 
 Example:
   basemind rescan src/store.rs

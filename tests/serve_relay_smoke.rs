@@ -255,6 +255,8 @@ async fn only_a_cli_session_reaches_the_cli_only_commands() {
     let hello = basemind::comms::relay::RelayHello {
         relay_proto_ver: basemind::comms::relay::RELAY_PROTO_VER,
         root: root.canonicalize().expect("canonical root"),
+        workspace_id: None,
+        group_id: None,
         view: basemind::store::VIEW_WORKING.to_string(),
         principal: basemind::comms::v2::identity::resolve_for_root(root)
             .expect("the serve session's identity")

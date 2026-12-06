@@ -94,6 +94,13 @@ pub fn workspace_cache_dir(root: &Path) -> PathBuf {
     DataRoot::current().workspace_cache_dir(root)
 }
 
+/// Per-workspace cache directory for `id`: `<data home>/cache/workspaces/<id>/`. The default id
+/// derives from the root ([`WorkspaceId::from_root`](crate::workspace_id::WorkspaceId::from_root)),
+/// so this names the same directory [`workspace_cache_dir`] names for a root.
+pub fn workspace_cache_dir_of(id: &crate::workspace_id::WorkspaceId) -> PathBuf {
+    DataRoot::current().workspace_cache_dir_of(id)
+}
+
 /// Sub-directory of the cache holding per-repo-group state shared by every worktree of one clone,
 /// keyed by [`repo_group_key`]. Today that is the user-authored memory store; nothing under it is
 /// rebuildable, so no garbage collector may list it.

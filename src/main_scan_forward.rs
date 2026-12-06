@@ -10,7 +10,17 @@ use super::*;
 
 /// `scan` flags the forwarded request honours. `--no-git-history` is honoured by not asking the
 /// daemon to sync the history index afterwards; the rest are global flags no scan forwards.
-const FORWARDED_OR_GLOBAL: [&str; 7] = ["no_git_history", "root", "quiet", "verbose", "no_color", "json", "view"];
+const FORWARDED_OR_GLOBAL: [&str; 9] = [
+    "no_git_history",
+    "root",
+    "quiet",
+    "verbose",
+    "no_color",
+    "json",
+    "view",
+    "workspace_id",
+    "group_id",
+];
 
 /// The `scan` flags set on the command line that a forwarded scan cannot honour, as `--name`, and
 /// the environment variables standing in for such flags.
@@ -77,7 +87,7 @@ pub(super) enum Route {
 /// Find out whether this generation's daemon can take a scan of `root`. Never starts a daemon,
 /// never takes over one, and never fails: a daemon that cannot be reached or asked is no daemon.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-pub(super) async fn route(root: &std::path::Path) -> Route {
+pub(super) async fn route(identity: &basemind::workspace_id::StoreIdentity) -> Route {
     use basemind::comms::client::{ClientHello, CommsClient};
 
     if !basemind::cli::rescan::daemon_is_up() {
@@ -104,7 +114,7 @@ pub(super) async fn route(root: &std::path::Path) -> Route {
             return Route::Direct;
         }
     };
-    let holds_lock = match identify_writer(&basemind::store::workspace_cache_dir(root)).await {
+    let holds_lock = match identify_writer(&basemind::store::workspace_cache_dir_of(&identity.workspace)).await {
         basemind::store::WriterProbe::Free => false,
         basemind::store::WriterProbe::Held { holder: Some(meta) } if meta.pid == pid => true,
         basemind::store::WriterProbe::Held { .. } => return Route::Direct,
@@ -141,14 +151,17 @@ async fn identify_writer(basemind_dir: &std::path::Path) -> basemind::store::Wri
 /// Refuse `--staged` / `--rev` (`flag`) while this generation's daemon holds the workspace: those
 /// views are written under the same lock, and the daemon scans the working tree only.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-pub(super) fn refuse_view_scan_under_daemon(root: &std::path::Path, flag: &str) -> Result<()> {
+pub(super) fn refuse_view_scan_under_daemon(
+    identity: &basemind::workspace_id::StoreIdentity,
+    flag: &str,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .context("build tokio runtime")?;
     if let Route::Daemon {
         pid, holds_lock: true, ..
-    } = runtime.block_on(route(root))
+    } = runtime.block_on(route(identity))
     {
         return Err(basemind::cli::exit::CliExit::busy(format!(
             "the basemind daemon (pid {pid}) holds this workspace's index, and `{flag}` cannot be forwarded to it: \
@@ -163,12 +176,19 @@ pub(super) fn refuse_view_scan_under_daemon(root: &std::path::Path, flag: &str) 
 /// apply, `3` when the daemon is stopping, `130` on Ctrl-C (the daemon finishes the scan it was
 /// given), `1` for a failed scan.
 #[cfg(all(feature = "comms", any(unix, windows)))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the forwarded scan's inputs: root, the caller's ids, its flags and the routing identity"
+)]
 pub(super) fn forward_scan(
     root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     args: &ScanArgs,
     matches: &clap::ArgMatches,
     cancel: &basemind::scanner::ScanCancel,
     output: ScanOutput,
+    identity: &basemind::workspace_id::StoreIdentity,
 ) -> Result<bool> {
     use std::io::Write as _;
 
@@ -178,9 +198,9 @@ pub(super) fn forward_scan(
         .enable_all()
         .build()
         .context("build tokio runtime")?;
-    let span = basemind::spans::op_in_view("scan_forward", root, basemind::store::VIEW_WORKING);
+    let span = basemind::spans::op_in_view_of("scan_forward", &identity.workspace, basemind::store::VIEW_WORKING);
     let forwarded = async {
-        let Route::Daemon { mut client, pid, .. } = route(root).await else {
+        let Route::Daemon { mut client, pid, .. } = route(identity).await else {
             return Ok(false);
         };
         let unforwardable = unforwardable(matches);
@@ -196,7 +216,15 @@ pub(super) fn forward_scan(
         // Without embedding, as a direct scan: the vectors are the background pass's, handed to
         // the daemon below.
         let report = tokio::select! {
-            report = client.rescan_as(root.to_path_buf(), None, true, false, true) => report,
+            report = client.rescan_as_identity(
+                root.to_path_buf(),
+                workspace_id.map(str::to_string),
+                group_id.map(str::to_string),
+                None,
+                true,
+                false,
+                true,
+            ) => report,
             () = until_cancelled(cancel) => {
                 return Err(basemind::cli::exit::CliExit::interrupted(
                     "scan interrupted: the daemon finishes the scan it was given in the background",
@@ -205,7 +233,13 @@ pub(super) fn forward_scan(
         }
         .map_err(|error| forwarded_failure(pid, error))?;
         let mut out = output.human();
-        output.forwarded(&mut out, "scan", root, &report, Some(daemon_hand_off(root, args)))?;
+        output.forwarded(
+            &mut out,
+            "scan",
+            root,
+            &report,
+            Some(daemon_hand_off(root, workspace_id, group_id, args, identity)),
+        )?;
         if !args.no_git_history && basemind::git_history::index_enabled() && basemind::git::Repo::discover(root).is_ok()
         {
             match client.git_history(root.to_path_buf(), GitHistoryOp::Sync).await {
@@ -225,21 +259,32 @@ pub(super) fn forward_scan(
 /// embedding pass to the daemon. The daemon writes the store, so the embed policy is read from the
 /// file map without opening the index.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-fn daemon_hand_off(root: &std::path::Path, args: &ScanArgs) -> super::main_scan::EmbeddingsHandOff {
+fn daemon_hand_off(
+    root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    args: &ScanArgs,
+    identity: &basemind::workspace_id::StoreIdentity,
+) -> super::main_scan::EmbeddingsHandOff {
     let config = load_or_default_with(root, Some(args.documents.clone()))
         .unwrap_or_else(|_| basemind::config::default_for_root(root));
-    let pending = match Store::open_read_only_no_index(root, basemind::store::VIEW_WORKING) {
-        Ok(store) => basemind::cli::embed_worker::Pending::of(root, &store, &config),
-        Err(error) => {
-            tracing::debug!(%error, "scan: the file map is unreadable; the embed policy is taken as unchanged");
-            basemind::cli::embed_worker::Pending {
-                documents: basemind::embed_progress::read(&basemind::store::workspace_cache_dir(root))
-                    .map_or(0, |record| record.total.saturating_sub(record.done)),
-                ..basemind::cli::embed_worker::Pending::default()
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let pending =
+        match Store::open_read_only_no_index_with_identity(root, basemind::store::VIEW_WORKING, identity.clone()) {
+            Ok(store) => basemind::cli::embed_worker::Pending::of(&store, &config),
+            Err(error) => {
+                tracing::debug!(%error, "scan: the file map is unreadable; the embed policy is taken as unchanged");
+                basemind::cli::embed_worker::Pending {
+                    documents: basemind::embed_progress::read(&cache_dir)
+                        .map_or(0, |record| record.total.saturating_sub(record.done)),
+                    ..basemind::cli::embed_worker::Pending::default()
+                }
             }
-        }
-    };
-    (pending, basemind::cli::embed_worker::hand_off(root, pending))
+        };
+    (
+        pending,
+        basemind::cli::embed_worker::hand_off_with_ids(root, workspace_id, group_id, pending),
+    )
 }
 
 /// Resolve once `cancel` trips (Ctrl-C).

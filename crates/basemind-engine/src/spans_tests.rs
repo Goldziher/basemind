@@ -15,6 +15,7 @@ use crate::scan_evidence::{PHASE_CANDIDATES, PHASE_EXTRACT, PHASE_FLUSH, PHASE_L
 use crate::scanner::{EmbedMode, ScanSource, scan as run_full_scan};
 use crate::scanner_lanes::{LANE_CODE_BATCHES, LANE_DOC_BATCHES, LANE_GROUP_SWEEP, LANE_RESOLVE};
 use crate::store::{Store, VIEW_WORKING, init_isolated_cache};
+use crate::workspace_id::{StoreIdentity, WorkspaceId};
 
 const ALL_PHASES: [&str; 6] = [
     PHASE_CANDIDATES,
@@ -156,6 +157,23 @@ fn run_scan(root: &Path) {
     .expect("scan");
 }
 
+/// [`run_scan`] over a store opened under a caller-supplied workspace id.
+fn run_scan_as(root: &Path, workspace: &WorkspaceId) {
+    init_isolated_cache();
+    let identity = StoreIdentity::resolve(root, Some(workspace.clone()), None);
+    let mut store = Store::open_with_identity(root, VIEW_WORKING, crate::store::LockHolder::Serve, identity)
+        .expect("open under the id");
+    run_full_scan(
+        root,
+        &mut store,
+        &config(root),
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan");
+}
+
 fn field<'a>(span: &'a SpanRecord, name: &str) -> &'a str {
     span.fields.get(name).map_or("", String::as_str)
 }
@@ -203,6 +221,30 @@ fn a_scan_yields_one_root_span_and_one_phase_span_per_phase() {
     for phase in tree.iter().filter(|span| span.name == SCAN_PHASE) {
         assert_eq!(phase.parent, Some(roots[0].id), "phases are siblings under the root");
     }
+}
+
+#[test]
+fn a_scan_of_a_named_workspace_labels_its_tree_with_that_id() {
+    install_recorder();
+    let dir = workspace(false);
+    let named = WorkspaceId::new("host-ws").expect("workspace id");
+    let derived = WorkspaceId::from_root(dir.path());
+    assert_ne!(named, derived, "the fixture would be vacuous if the ids were equal");
+    run_scan_as(dir.path(), &named);
+
+    let recording = lock();
+    let tree = tree_of(&recording, named.as_str());
+    let roots: Vec<&SpanRecord> = tree.iter().filter(|span| span.name == SCAN).collect();
+    assert_eq!(roots.len(), 1, "the scan root span names the supplied id");
+    assert_eq!(phases(&tree), ALL_PHASES, "the phases sit under that scan");
+
+    let stray = recording
+        .spans
+        .iter()
+        .filter(|span| span.name == SCAN)
+        .filter(|span| field(span, FIELD_WORKSPACE) == derived.as_str())
+        .count();
+    assert_eq!(stray, 0, "no span may name the root-derived workspace");
 }
 
 #[test]
@@ -316,7 +358,11 @@ fn no_span_carries_a_path_like_field() {
 fn the_constructors_use_the_declared_names_and_fields() {
     install_recorder();
     let spans = [
-        (scan(Path::new("."), "working"), SCAN, vec![FIELD_WORKSPACE, FIELD_VIEW]),
+        (
+            scan(&WorkspaceId::from_root(Path::new(".")), "working"),
+            SCAN,
+            vec![FIELD_WORKSPACE, FIELD_VIEW],
+        ),
         (scan_phase("probe"), SCAN_PHASE, vec![FIELD_PHASE]),
         (scan_lane("probe"), SCAN_LANE, vec![FIELD_LANE]),
         (git_history_build(), GIT_HISTORY_BUILD, vec![]),
@@ -342,7 +388,7 @@ fn entering_a_phase_closes_the_previous_phase_span() {
     install_recorder();
     let dir = tempfile::tempdir().expect("tempdir");
     let key = crate::store_layout::workspace_key(dir.path());
-    let _root = scan(dir.path(), "working").entered();
+    let _root = scan(&WorkspaceId::from_root(dir.path()), "working").entered();
     let mut phase = PhaseSpan::default();
     phase.enter("one");
     phase.enter("two");
@@ -363,7 +409,7 @@ fn carry_runs_work_on_another_thread_under_the_span_that_was_current() {
     install_recorder();
     let dir = tempfile::tempdir().expect("tempdir");
     let key = crate::store_layout::workspace_key(dir.path());
-    let root = scan(dir.path(), "working");
+    let root = scan(&WorkspaceId::from_root(dir.path()), "working");
     let work = root.in_scope(|| carry(|| drop(scan_lane("carried"))));
     std::thread::spawn(work).join().expect("thread");
 

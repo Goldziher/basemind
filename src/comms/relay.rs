@@ -61,6 +61,14 @@ pub struct RelayHello {
     pub relay_proto_ver: u32,
     /// Canonical workspace root (worktree root) the session targets.
     pub root: std::path::PathBuf,
+    /// The caller-supplied workspace id the session opens under, naming its cache directory, lock
+    /// and status file; derived from `root` when absent.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    /// The caller-supplied group id, naming the session's group index and memory notes; derived
+    /// from `root` when absent.
+    #[serde(default)]
+    pub group_id: Option<String>,
     /// The view name within that workspace.
     pub view: String,
     /// The principal the session resolved, through the resolver the CLI and the hooks use.
@@ -138,6 +146,9 @@ pub mod decline {
     pub const INDEX_NEWER: &str = "index_newer";
     /// The daemon could not set the workspace up for a reason it has no token for.
     pub const HOST_BUILD_FAILED: &str = "host_build_failed";
+    /// The session named a workspace or group id the engine refuses (not `[a-z0-9._-]`, or empty).
+    /// The same on every retry.
+    pub const INVALID_IDENTITY: &str = "invalid_identity";
 }
 
 /// Encode a relay handshake message to msgpack, using named fields to match the rest of the wire
@@ -372,6 +383,8 @@ mod tests {
         let hello = RelayHello {
             relay_proto_ver: RELAY_PROTO_VER,
             root: std::path::PathBuf::from("/repo/root"),
+            workspace_id: None,
+            group_id: None,
             view: "main".to_string(),
             principal: Principal::parse("claude-code").expect("principal"),
             host: None,
@@ -381,6 +394,39 @@ mod tests {
         let bytes = encode(&hello).expect("encode");
         let back: RelayHello = decode(&bytes).expect("decode");
         assert_eq!(hello, back);
+    }
+
+    /// The ids are additive fields: an older hello decodes with none, and an older daemon ignores a
+    /// newer hello's, so neither side needs a relay protocol bump.
+    #[test]
+    fn caller_supplied_ids_travel_without_a_protocol_bump() {
+        let hello = RelayHello {
+            relay_proto_ver: RELAY_PROTO_VER,
+            root: std::path::PathBuf::from("/repo/root"),
+            workspace_id: Some("issued-ws".to_string()),
+            group_id: Some("issued-group".to_string()),
+            view: "main".to_string(),
+            principal: Principal::parse("claude-code").expect("principal"),
+            host: None,
+            notices: Vec::new(),
+            client: RelayClient::Serve,
+        };
+        let back: RelayHello = decode(&encode(&hello).expect("encode")).expect("decode");
+        assert_eq!(back.workspace_id.as_deref(), Some("issued-ws"));
+        assert_eq!(back.group_id.as_deref(), Some("issued-group"));
+        assert_eq!(back.relay_proto_ver, RELAY_PROTO_VER);
+
+        let old = HelloWithoutIds {
+            relay_proto_ver: RELAY_PROTO_VER,
+            root: "/repo".into(),
+            view: "working".to_string(),
+            principal: Principal::parse("claude-code").expect("principal"),
+            host: None,
+            notices: Vec::new(),
+            client: RelayClient::Serve,
+        };
+        let read: RelayHello = decode(&encode(&old).expect("encode")).expect("an older relay's hello");
+        assert!(read.workspace_id.is_none() && read.group_id.is_none());
     }
 
     #[test]
@@ -432,6 +478,18 @@ mod tests {
         assert_eq!(read.code.as_deref(), Some(decline::WORKSPACE_LOCKED));
     }
 
+    /// The hello as a build without the ids and the client kind declares it.
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct HelloWithoutIds {
+        relay_proto_ver: u32,
+        root: std::path::PathBuf,
+        view: String,
+        principal: Principal,
+        host: Option<String>,
+        notices: Vec<String>,
+        client: RelayClient,
+    }
+
     /// The hello as a build without the client kind declares it.
     #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
     struct HelloWithoutClient {
@@ -463,6 +521,8 @@ mod tests {
         let cli = RelayHello {
             relay_proto_ver: RELAY_PROTO_VER,
             root: "/repo".into(),
+            workspace_id: Some("issued-ws".to_string()),
+            group_id: Some("issued-group".to_string()),
             view: "working".to_string(),
             principal,
             host: None,
@@ -505,6 +565,8 @@ mod tests {
         let hello = RelayHello {
             relay_proto_ver: RELAY_PROTO_VER,
             root: std::path::PathBuf::from("/repo/root"),
+            workspace_id: None,
+            group_id: None,
             view: "main".to_string(),
             principal: Principal::parse("claude-code").expect("principal"),
             host: None,
@@ -541,6 +603,8 @@ mod tests {
         let hello = RelayHello {
             relay_proto_ver: RELAY_PROTO_VER,
             root: std::path::PathBuf::from("/repo/root"),
+            workspace_id: None,
+            group_id: None,
             view: "main".to_string(),
             principal: Principal::parse("claude-code").expect("principal"),
             host: None,
@@ -574,6 +638,8 @@ mod tests {
         let hello = RelayHello {
             relay_proto_ver: RELAY_PROTO_VER,
             root: std::path::PathBuf::from("/repo/root"),
+            workspace_id: None,
+            group_id: None,
             view: "main".to_string(),
             principal: Principal::parse("claude-code").expect("principal"),
             host: None,

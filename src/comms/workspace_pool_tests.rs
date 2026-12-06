@@ -201,6 +201,55 @@ fn accessed_reports_the_hot_set() {
     assert_eq!(hot[0].key, store::workspace_key(ws.path()));
 }
 
+/// Two caller-supplied ids at one root are two hot workspaces: the pool keys its map by the id, so
+/// each opens its own cache directory and takes its own lock. Before the pool carried an identity,
+/// both requests landed on the root-derived entry and shared one directory.
+#[test]
+fn two_workspace_ids_at_one_root_use_disjoint_cache_dirs_and_locks() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let ws = workspace_with_sources();
+    let first = crate::workspace_target::WorkspaceTarget::with_ids(ws.path(), Some("id-one"), Some("group-one"))
+        .expect("first target");
+    let second = crate::workspace_target::WorkspaceTarget::with_ids(ws.path(), Some("id-two"), Some("group-two"))
+        .expect("second target");
+
+    pool.rescan(&first, None, false, false, &ScanCancel::default())
+        .expect("scan the first id");
+    pool.rescan(&second, None, false, false, &ScanCancel::default())
+        .expect("scan the second id; the first id's lock is not in its way");
+
+    let dirs = [&first, &second].map(|target| store::workspace_cache_dir_of(&target.identity.workspace));
+    assert_ne!(dirs[0], dirs[1], "each id names its own cache directory");
+    assert_eq!(dirs[0].file_name().and_then(|n| n.to_str()), Some("id-one"));
+    assert_eq!(dirs[1].file_name().and_then(|n| n.to_str()), Some("id-two"));
+    for dir in &dirs {
+        assert!(
+            matches!(store::probe_writer_lock(dir), store::WriterProbe::Held { .. }),
+            "{} holds the daemon's writer lock",
+            dir.display()
+        );
+    }
+
+    let hot = pool.accessed();
+    assert_eq!(hot.len(), 2, "two ids at one root are two entries");
+    let keys: Vec<&str> = hot.iter().map(|row| row.key.as_str()).collect();
+    assert!(
+        keys.contains(&"id-one") && keys.contains(&"id-two"),
+        "the hot map is keyed by the workspace id: {keys:?}"
+    );
+    assert_eq!(
+        pool.with_workspace(&first, |s| s.identity.workspace.as_str().to_owned())
+            .expect("first store"),
+        "id-one"
+    );
+    assert_eq!(
+        pool.with_workspace(&second, |s| s.identity.workspace.as_str().to_owned())
+            .expect("second store"),
+        "id-two"
+    );
+}
+
 /// Regression guard for bug #32: the daemon (the sole fjall writer) must be able to run the
 /// [`EmbedMode::Inline`] vector-fill pass, not only the fast [`EmbedMode::Deferred`] code-map pass.
 ///
@@ -926,3 +975,6 @@ mod outline_tests;
 
 #[path = "workspace_pool_events_tests.rs"]
 mod events_tests;
+
+#[path = "workspace_pool_identity_tests.rs"]
+mod identity_tests;

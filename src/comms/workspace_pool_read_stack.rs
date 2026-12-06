@@ -22,10 +22,10 @@ impl WorkspacePool {
     #[cfg(test)]
     pub(crate) async fn get_or_build_serve_state(
         self: &std::sync::Arc<Self>,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
         git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory> + Send + 'static,
     ) -> anyhow::Result<crate::mcp::ServedWorkspace> {
-        let (shared, _conn) = self.serve_conn(root, git_history).await?;
+        let (shared, _conn) = self.serve_conn(target, git_history).await?;
         Ok(shared)
     }
 
@@ -36,11 +36,12 @@ impl WorkspacePool {
     /// stopped, and the next session built a second one.
     pub(crate) async fn serve_conn(
         self: &std::sync::Arc<Self>,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
         git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory> + Send + 'static,
     ) -> anyhow::Result<(crate::mcp::ServedWorkspace, ServeConnGuard)> {
+        let target = target.into();
         let (entry, conn) = loop {
-            let entry = self.get_or_open_async(root).await.map_err(anyhow::Error::new)?;
+            let entry = self.get_or_open_async(&target).await.map_err(anyhow::Error::new)?;
             let conn = Self::register_conn(std::sync::Arc::clone(&entry));
             // Evicted between the open and the pin: open it again rather than serve a detached entry.
             if self
@@ -67,15 +68,15 @@ impl WorkspacePool {
             match slot.as_ref() {
                 Some(hosted) => (hosted.shared(), false, conn),
                 None => {
-                    let (pool, building, root_buf) = (
+                    let (pool, building, target_buf) = (
                         std::sync::Arc::clone(self),
                         std::sync::Arc::clone(&entry),
-                        root.to_path_buf(),
+                        target.clone(),
                     );
                     let hosted = crate::comms::read_stack_gate::run_gated_build(
                         crate::comms::read_stack_gate::READ_STACK_BUILD_GATE.clone(),
                         crate::comms::read_stack_gate::READ_STACK_BUILD_GATE_WAIT,
-                        move || pool.host_read_stack(&building, &root_buf, git_history),
+                        move || pool.host_read_stack(&building, &target_buf, git_history),
                     )
                     .await??;
                     let shared = hosted.shared();
@@ -99,11 +100,12 @@ impl WorkspacePool {
     fn host_read_stack(
         self: &std::sync::Arc<Self>,
         entry: &WorkspaceEntry,
-        root: &Path,
+        target: &WorkspaceTarget,
         git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory>,
     ) -> anyhow::Result<crate::mcp::HostedReadStack> {
         use anyhow::Context as _;
 
+        let root = target.root.as_path();
         let config = entry.config();
         *entry.serve_digest.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(config::rules::read_stack_digest(&config));
@@ -135,9 +137,13 @@ impl WorkspacePool {
 
     /// A fresh read-only store for a hosted `root` after the writer scanned it: the file map the
     /// scan flushed, borrowing the writer's index handle per call.
-    pub(crate) fn read_store(self: &std::sync::Arc<Self>, root: &Path) -> Result<Store, WorkspacePoolError> {
-        let entry = self.get_or_open(root)?;
-        Ok(self.hosted_store(&entry, root)?)
+    pub(crate) fn read_store(
+        self: &std::sync::Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+    ) -> Result<Store, WorkspacePoolError> {
+        let target = target.into();
+        let entry = self.get_or_open(&target)?;
+        Ok(self.hosted_store(&entry, &target.root)?)
     }
 
     /// A read-only store over `entry`'s file map whose index reads borrow the handle of the
@@ -149,7 +155,7 @@ impl WorkspacePool {
         entry: &WorkspaceEntry,
         root: &Path,
     ) -> Result<Store, store::StoreError> {
-        let mut read = Store::open_read_only_no_index(root, VIEW_WORKING)?;
+        let mut read = Store::open_read_only_no_index_with_identity(root, VIEW_WORKING, entry.identity.clone())?;
         let (pool, key) = (std::sync::Arc::downgrade(self), entry.key.clone());
         read.index_source = Some(std::sync::Arc::new(move || {
             let pool = pool.upgrade()?;
@@ -277,8 +283,8 @@ impl WorkspacePool {
     /// shared read stack is never dropped from under an in-flight rmcp session.
     /// A connection served from a stack registers through [`Self::serve_conn`] instead.
     #[cfg(test)]
-    pub(crate) fn begin_conn(&self, root: &Path) -> Result<ServeConnGuard, WorkspacePoolError> {
-        Ok(Self::register_conn(self.get_or_open(root)?))
+    pub(crate) fn begin_conn(&self, target: impl Into<WorkspaceTarget>) -> Result<ServeConnGuard, WorkspacePoolError> {
+        Ok(Self::register_conn(self.get_or_open(target)?))
     }
 
     fn register_conn(entry: std::sync::Arc<WorkspaceEntry>) -> ServeConnGuard {
@@ -292,17 +298,18 @@ impl WorkspacePool {
     /// `open_lock` wait never parks one).
     async fn get_or_open_async(
         self: &std::sync::Arc<Self>,
-        root: &Path,
+        target: impl Into<WorkspaceTarget>,
     ) -> Result<std::sync::Arc<WorkspaceEntry>, WorkspacePoolError> {
-        let key = store::workspace_key(root);
+        let target = target.into();
+        let key = target.key().to_owned();
         let hit = self.lock_map().get(&key).cloned();
         if let Some(entry) = hit {
+            Self::check_identity(&entry, &target)?;
             self.refresh_config(&entry);
             return Ok(entry);
         }
         let pool = std::sync::Arc::clone(self);
-        let root = root.to_path_buf();
-        let entry = tokio::task::spawn_blocking(crate::spans::carry(move || pool.get_or_open(&root)))
+        let entry = tokio::task::spawn_blocking(crate::spans::carry(move || pool.get_or_open(&target)))
             .await
             .map_err(|join| {
                 WorkspacePoolError::Store(store::StoreError::Io {
@@ -325,12 +332,16 @@ impl WorkspacePool {
         }
         let pool = std::sync::Arc::clone(self);
         let entry = std::sync::Arc::clone(entry);
-        let span = crate::spans::op_in_view("rebuild", &entry.root, crate::store::VIEW_WORKING);
+        let span = crate::spans::op_in_view_of("rebuild", &entry.identity.workspace, crate::store::VIEW_WORKING);
         let rebuild = move || {
             if !entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire) {
                 return;
             }
-            if let Err(error) = pool.rescan(&entry.root, None, true, false, &pool.scan_cancel) {
+            let target = WorkspaceTarget {
+                root: entry.root.clone(),
+                identity: entry.identity.clone(),
+            };
+            if let Err(error) = pool.rescan(&target, None, true, false, &pool.scan_cancel) {
                 tracing::warn!(root = %entry.root.display(), %error, "index rebuild scan failed");
             }
         };
