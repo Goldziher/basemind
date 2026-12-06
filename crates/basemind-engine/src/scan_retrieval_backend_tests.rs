@@ -76,6 +76,20 @@ fn seed_row(backend: &MemoryBackend, store: &Store) {
         .expect("seed");
 }
 
+/// The caller's partition names the namespace the scan writes to, not the repository group.
+#[test]
+fn a_caller_partition_sets_the_scan_namespace() {
+    let (_root, store) = seeded();
+    let ns = super::backend_vectors::host_namespace(
+        &store,
+        &ConfigV1::with_defaults(),
+        &Dim,
+        Some("tenant"),
+    )
+    .expect("namespace");
+    assert_eq!(ns.partition, "tenant");
+}
+
 #[test]
 fn a_host_collected_backend_is_never_asked_to_delete_what_the_scan_saw_die() {
     let (_root, mut store) = seeded();
