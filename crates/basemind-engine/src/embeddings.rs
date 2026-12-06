@@ -1,10 +1,9 @@
 //! Shared embedding engine for the memory + documents MCP tools.
 
-use std::sync::OnceLock;
-
 mod failure;
 mod load_failure;
 mod model_key;
+mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
 mod residency;
@@ -12,6 +11,9 @@ pub mod static_tier;
 mod windows;
 
 pub use model_key::model_key;
+use pool::auto_embed_threads;
+pub use pool::resolve_embed_threads;
+pub(crate) use pool::{build_embed_pool, embed_pool};
 
 pub use windows::DEFAULT_BATCH_TOKENS;
 
@@ -98,11 +100,6 @@ pub fn ort_intra_threads(process: EmbedProcess, configured: usize, cores: usize)
     }
 }
 
-/// The auto embed-pool width for `cores`: a bounded fraction that leaves the rest for extraction.
-fn auto_embed_threads(cores: usize) -> usize {
-    std::cmp::max(2, cores / 4)
-}
-
 /// Drop every resident embedding engine so its ONNX session, weights and arena are freed. The next
 /// embedding reloads the model. Returns how many engines were dropped. The freed weights and arena
 /// are handed back to the OS at once, so an idle process does not keep the engine's high-water mark.
@@ -183,53 +180,6 @@ pub fn embed_passes_in_flight() -> usize {
     residency::state().passes()
 }
 
-/// Global bounded rayon `ThreadPool` for all ONNX embed calls. Initialized once
-/// on first use; subsequent calls to `embed_pool` return the same pool regardless
-/// of the `max_threads` argument (the pool size is fixed for the process).
-static EMBED_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-
-/// Resolve the embedding thread cap.
-///
-/// `0` is the sentinel for "auto": `max(2, logical_cpus / 4)` — a bounded
-/// fraction of available cores that leaves the full global rayon pool free for
-/// code-map extraction and prevents the embedder from pinning all cores.
-/// Any non-zero value is used directly.
-pub fn resolve_embed_threads(max_threads: usize) -> usize {
-    if max_threads == 0 {
-        auto_embed_threads(rayon::current_num_threads())
-    } else {
-        max_threads
-    }
-}
-
-/// Returns the process-wide bounded rayon `ThreadPool` for ONNX embedding.
-///
-/// Initialized once on first successful call with `resolve_embed_threads(max_threads)`, concurrent
-/// first callers sharing one build; a build the OS refuses (no thread can be spawned) is returned as
-/// an error and retried on the next call.
-/// All `embed_texts` calls from [`SharedEmbedder`] run inside this pool via
-/// `pool.install(...)`, which constrains xberg's internal rayon tasks (including
-/// the per-chunk embedding fan-out) to at most `current_num_threads()` workers.
-///
-/// A later caller asking for another width logs once at `warn` which width applies.
-///
-/// # Errors
-///
-/// [`RetrievalError::Runtime`] when the OS refuses to start the pool's threads.
-pub(crate) fn embed_pool(max_threads: usize) -> Result<&'static rayon::ThreadPool, RetrievalError> {
-    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let pool = crate::thread_pool::built_once(&EMBED_POOL, || {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(resolve_embed_threads(max_threads))
-            .thread_name(|i| format!("bm-embed-{i}"))
-            .build()
-            .context("build the embedding thread pool")
-    })
-    .map_err(|error| RetrievalError::Runtime(format!("{error:#}")))?;
-    crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "embedding", max_threads, pool);
-    Ok(pool)
-}
-
 /// What stands in for the model in a test: the vector for a text.
 #[cfg(any(test, feature = "test-support"))]
 pub type FakeEmbed = fn(&str) -> Result<Vec<f32>>;
@@ -301,6 +251,9 @@ pub struct SharedEmbedder {
     /// A stand-in for the model: tests exercise the callers of an embedder without loading one.
     #[cfg(any(test, feature = "test-support"))]
     fake: Option<FakeEmbed>,
+    /// The engine that loaded this embedder: its embedding pool and width apply, so a workspace's
+    /// queries never share another engine's pool (ADR-0050 decision 7).
+    pools: Option<std::sync::Arc<crate::engine::pools::EnginePools>>,
 }
 
 impl SharedEmbedder {
@@ -350,7 +303,7 @@ impl SharedEmbedder {
             max_embed_duration_secs: Some(60),
             max_sequence_length: None,
         };
-        Ok(Self {
+        let embedder = Self {
             config,
             dim,
             model_name: preset.to_string(),
@@ -359,7 +312,21 @@ impl SharedEmbedder {
             static_backend: static_tier::backend_for(preset),
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
+            pools: None,
+        };
+        // A load inside a scan or query runs on the engine in scope: its embedding width is the
+        // engine's. Outside one (a bare test, a probe) the process default applies.
+        Ok(match crate::engine::pools::current() {
+            Some(pools) => embedder.with_pools(pools),
+            None => embedder,
         })
+    }
+
+    /// Run this embedder's calls on `pools`' embedding pool instead of the process default.
+    #[must_use]
+    pub(crate) fn with_pools(mut self, pools: std::sync::Arc<crate::engine::pools::EnginePools>) -> Self {
+        self.pools = Some(pools);
+        self
     }
 
     /// This embedder with a per-call padded-token budget of `batch_tokens` (`[resources]
@@ -513,7 +480,10 @@ impl SharedEmbedder {
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
     {
-        let pool = embed_pool(self.max_embed_threads)?;
+        let pool = match &self.pools {
+            Some(pools) => pools.embed_pool(self.max_embed_threads)?,
+            None => embed_pool(self.max_embed_threads)?,
+        };
         if pool.current_thread_index().is_some() {
             // Already on an embed worker: blocking it on its own pool could starve the pool.
             return Ok(work());

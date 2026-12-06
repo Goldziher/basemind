@@ -61,7 +61,6 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use crate::backpressure::FootprintGate;
 use crate::chunk_drive::{ChunkCut, drive_chunks_staged};
 use crate::config::MaxFootprint;
 use crate::index::IndexDb;
@@ -329,7 +328,7 @@ fn resolve_in_chunks(
     // chunk's arenas and the allocator's freed pages can settle. Advisory by design -- the gate
     // admits after its max wait to guarantee progress -- so the hard bound on one file's memory
     // remains the per-file budgets in `intel::stackgraph`.
-    let gate = FootprintGate::new(footprint);
+    let gate = crate::memory_probe::scan_gate(footprint);
     let tally = Tally::default();
     let workers = rayon::current_num_threads();
     let all_committed = drive_chunks_staged(

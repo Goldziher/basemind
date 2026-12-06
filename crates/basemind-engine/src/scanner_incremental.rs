@@ -11,7 +11,7 @@ use crate::scanner::{
     ScanSource, scan_with_observer,
 };
 use crate::scanner_drive::{DriveOutcome, ScanDrive, drive_scan};
-use crate::scanner_file::scanner_pool;
+use crate::scanner_file::scan_pool;
 use crate::scanner_filter::IndexFilter;
 use crate::scanner_flush::{
     REQUEUE_PER_INCREMENTAL, derive_scope, flush_code_removals_if_any, flush_vector_lanes, maintain_lance_if_open,
@@ -308,11 +308,14 @@ fn scan_paths_inner(
     }
 
     let precise = config.code_intel.precise_resolution;
-    let pool = scanner_pool(config.resources.scan_threads)?;
+    let pool = scan_pool(config.resources.scan_threads)?;
+    let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;
     run_optional_lane(LANE_RESOLVE, || {
         let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
+            // The resolve pass builds its admission gate on this pool worker. ~keep
+            let _scope = crate::engine::pools::enter(&resolve_pools);
             crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
                 crate::intel::resolve_pass::resolve_pass_incremental(
                     root,

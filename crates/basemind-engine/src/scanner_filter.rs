@@ -13,9 +13,10 @@ use ignore::WalkBuilder;
 
 use crate::config::Config;
 use crate::config::list_only::{ListKind, ListOnly, kind_of};
-use crate::config::rules::{RuleSet, compile_rules, expand_pattern};
+use crate::config::rules::expand_pattern;
 use crate::lang_rules::{Detection, LangRules};
 use crate::scanner::{ScanError, ScanSource, submodule_roots_for_source};
+use crate::scanner_gate::Gate;
 
 /// Exclude globs that are **always** applied, on top of (never replaced by) the user's
 /// `scan.exclude`. These are near-universal build-artifact, dependency-cache, VCS, and editor
@@ -279,34 +280,6 @@ fn lockfile_list_rules(floor: &[&str], floor_allow: &[String], user: &[String]) 
         .collect()
 }
 
-/// Include/exclude pair precompiled once per scan. An absent include means "everything"; exclude
-/// always wins.
-#[derive(Default)]
-struct Gate {
-    include: Option<RuleSet>,
-    exclude: Option<RuleSet>,
-}
-
-impl Gate {
-    fn build(include: &[String], exclude: &[String]) -> Result<Self, ScanError> {
-        let compile = |list: &[String]| -> Result<Option<RuleSet>, ScanError> {
-            if list.is_empty() {
-                return Ok(None);
-            }
-            compile_rules(list.iter().map(String::as_str))
-                .map(Some)
-                .map_err(ScanError::BadGlob)
-        };
-        Ok(Self {
-            include: compile(include)?,
-            exclude: compile(exclude)?,
-        })
-    }
-
-    fn allows(&self, key: &str) -> bool {
-        !self.exclude.as_ref().is_some_and(|e| e.is_match(key)) && self.include.as_ref().is_none_or(|i| i.is_match(key))
-    }
-}
 pub struct Filters {
     /// The document and vector stack this scan hands chunks and documents to, bound once here so
     /// no file pays for resolving it.
@@ -348,6 +321,9 @@ pub struct Filters {
     /// [`crate::config::DocumentsConfig::effective_phase_budget_secs`], to re-arm [`Self::doc_phase`].
     #[cfg_attr(not(feature = "documents"), allow(dead_code))]
     pub(crate) doc_phase_budget_secs: u64,
+    /// The engine whose pools and memory probe this scan runs under, bound once here so every
+    /// worker re-enters the same scope (ADR-0050 decision 7).
+    pub(crate) pools: std::sync::Arc<crate::engine::pools::EnginePools>,
     /// Pre-built `"{root}/"` prefix strings for each skipped submodule root — avoids a `format!`
     /// allocation per candidate file in the `allows` hot path. Empty when there are no submodules
     /// or `config.scan.skip_submodules` is off. `Arc` so [`Filters::dir_pruner`] is a refcount bump.
@@ -471,6 +447,7 @@ impl Filters {
             #[cfg(feature = "code-search")]
             model_key,
             doc_phase_budget_secs: config.documents.effective_phase_budget_secs(),
+            pools: crate::engine::pools::current().unwrap_or_default(),
             submodule_prefixes,
             eager_l2: config.scan.eager_l2,
             lang: LangRules::from_config(&config.languages).map_err(ScanError::BadLanguage)?,

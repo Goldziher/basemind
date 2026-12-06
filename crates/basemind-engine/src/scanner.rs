@@ -16,7 +16,7 @@ use crate::scanner_candidates::candidates_for_source;
 #[cfg(feature = "code-search")]
 use crate::scanner_code::PendingCodeBatch;
 use crate::scanner_drive::{DriveOutcome, FOOTPRINT_CEILING_REASON, ProgressObserver, ScanDrive, drive_scan};
-use crate::scanner_file::scanner_pool;
+use crate::scanner_file::scan_pool;
 use crate::scanner_filter::Filters;
 use crate::scanner_flush::{
     REQUEUE_ALL, REQUEUE_PER_INCREMENTAL, derive_scope, flush_code_removals_if_any, flush_vector_lanes,
@@ -596,7 +596,7 @@ pub(crate) fn scan_with_observer_capped(
     let file_map_before = store.file_map_bytes_written();
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {
-        let scan_workers = scanner_pool(config.resources.scan_threads)?.current_num_threads();
+        let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(
             root,
             store,
@@ -824,14 +824,15 @@ pub(crate) fn scan_with_observer_capped(
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
-        let pool = scanner_pool(config.resources.scan_threads)?;
+        let pool = scan_pool(config.resources.scan_threads)?;
         if let Some((named, before)) = resolve_inputs {
             #[cfg(feature = "code-intel-stack")]
             crate::intel::resolve::configure_stack_budget(
-                crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+                crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
             );
             run_optional_lane(LANE_RESOLVE, || {
                 let (complete, mode) = pool.install(crate::spans::carry(|| {
+                    let _scope = crate::engine::pools::enter(&filters.pools);
                     crate::intel::resolve_state::resolve_for_scan(
                         root,
                         store,

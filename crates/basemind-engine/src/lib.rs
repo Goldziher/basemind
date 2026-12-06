@@ -157,6 +157,8 @@ pub mod scanner_filter;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_flush;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub(crate) mod scanner_gate;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_hold;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_incremental;
