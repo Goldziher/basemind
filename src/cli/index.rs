@@ -93,6 +93,16 @@ pub fn run(cmd: &IndexCmd, root: &Path, view: &str, json: bool, out: &mut impl W
             group_id,
             no_vectors,
         } => {
+            // An import seeds a workspace into a directory of the caller's choosing, which need
+            // not be a project yet, but it must exist: otherwise a typo is left behind as a
+            // freshly created workspace directory.
+            if let Err(refusal) = crate::config::root_guard::workspace_root_verdict(root)
+                && refusal == crate::config::root_guard::RootRefusal::Unresolvable
+            {
+                return Err(crate::cli::exit::CliExit::usage(
+                    crate::config::root_guard::refusal_message(root, refusal),
+                ));
+            }
             let identity = identity(root, workspace_id.as_deref(), group_id.as_deref())?;
             let model_key = embedding_model_key(root);
             let options = ImportOptions {

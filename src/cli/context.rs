@@ -98,10 +98,13 @@ pub async fn build_tools(
     // backend would have run the call.
     let target = crate::workspace_target::WorkspaceTarget::with_ids(root, workspace_id, group_id)
         .map_err(|error| super::exit::CliExit::usage(error.to_string()))?;
-    // Before either backend can create a workspace directory: a typo'd or non-project root is a
-    // usage error, not an empty repository. A root that already has an index passes.
-    config::root_guard::workspace_root_verdict_at(root, &target.cache_dir())
-        .map_err(|refusal| super::exit::CliExit::usage(config::root_guard::refusal_message(root, refusal)))?;
+    // The same root verdict `scan`, `serve` and the daemon pool apply. A missing path or a
+    // directory that is not a project is the caller's mistake, refused here before either backend
+    // creates a workspace directory for it; the resolved path is what every later step opens.
+    let cache_dir = crate::store::workspace_cache_dir_of(&target.identity.workspace);
+    let resolved = crate::config::root_guard::workspace_root_verdict_at(root, &cache_dir)
+        .map_err(|refusal| super::exit::CliExit::usage(crate::config::root_guard::refusal_message(root, refusal)))?;
+    let root = resolved.as_path();
     // Without the daemon only the in-process engine consumes the ids; they are still validated.
     #[cfg(not(all(feature = "comms", any(unix, windows))))]
     let _ = (workspace_id, group_id);

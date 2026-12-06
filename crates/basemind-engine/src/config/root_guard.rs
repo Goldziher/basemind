@@ -243,11 +243,14 @@ fn is_grandfathered(dir: &Path) -> bool {
         Some(AdmissionReason::PreExistingIndex) => true,
         Some(AdmissionReason::EnvHatch) => false,
         None => {
+            // Up to the views migration the file map sat directly in the workspace cache dir;
+            // such a root must still be admissible or its legacy map can never be migrated.
             let has_index = dir
                 .join(crate::store::VIEWS_DIR)
                 .join(crate::store::VIEW_WORKING)
                 .join(crate::store::INDEX_FILE)
-                .exists();
+                .exists()
+                || dir.join(crate::store::INDEX_FILE).exists();
             if has_index {
                 write_admission(dir, AdmissionReason::PreExistingIndex);
             }
@@ -500,6 +503,38 @@ mod tests {
             Err(RootRefusal::NotAProject),
             "unsetting the hatch must re-refuse a root it only ever admitted"
         );
+    }
+
+    /// A file map directly in the workspace cache directory predates the views layout; such a
+    /// root must stay admissible so a scan can migrate it, and the evidence is stamped as such.
+    #[test]
+    fn a_legacy_top_level_index_grandfathers_a_plain_directory() {
+        crate::store::init_isolated_cache();
+        let dir = plain_dir();
+        let root = dir.path().canonicalize().expect("canonicalize");
+        let cache = crate::store::workspace_cache_dir(&root);
+        std::fs::create_dir_all(&cache).expect("mkdir cache");
+        std::fs::write(cache.join(crate::store::INDEX_FILE), b"").expect("write index");
+
+        assert_eq!(verdict(&root, false), Ok(root.clone()));
+        assert_eq!(
+            read_admission(&cache).map(|record| record.reason),
+            Some(AdmissionReason::PreExistingIndex)
+        );
+    }
+
+    /// A root admitted only by the hatch is not re-admitted by a legacy map it wrote.
+    #[test]
+    fn an_env_hatch_record_refuses_even_with_a_legacy_index() {
+        crate::store::init_isolated_cache();
+        let dir = plain_dir();
+        let root = dir.path().canonicalize().expect("canonicalize");
+        let cache = crate::store::workspace_cache_dir(&root);
+        std::fs::create_dir_all(&cache).expect("mkdir cache");
+        std::fs::write(cache.join(crate::store::INDEX_FILE), b"").expect("write index");
+        write_admission(&cache, AdmissionReason::EnvHatch);
+
+        assert_eq!(verdict(&root, false), Err(RootRefusal::NotAProject));
     }
 
     /// The converse: a root grandfathered on its own merit must not be demoted to a hatch
