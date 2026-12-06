@@ -24,43 +24,6 @@ use super::*;
 /// Fixtures root, relative to this crate.
 const FIXTURES: &str = "../../tests/fixtures/tsg";
 
-/// Fixtures left out of the run, as `(path under the fixtures root, reason)`.
-const SKIPPED: &[(&str, &str)] = &[
-    (
-        "java/decl/method_overriding.java",
-        "an overriding method does not hide the overridden one: both definitions are returned",
-    ),
-    (
-        "java/variable_declaration.java",
-        "a local does not shadow a field of the same name: both definitions are returned",
-    ),
-    (
-        "python/imports.py",
-        "needs the package layout of a whole project: a bare import of a package is not followed",
-    ),
-    (
-        "python/pattern_matching.py",
-        "or-patterns and nested capture patterns bind extra definitions",
-    ),
-    (
-        "java/decl/duplicate_type_identifier.java",
-        "marked in the suite it comes from as failing the build with a duplicate-variable error",
-    ),
-    ("python/test.py", "an empty file: it asserts nothing"),
-    (
-        "python/chained_methods.py.skip",
-        "disabled in the suite it comes from: a method chain on a call result does not resolve",
-    ),
-    (
-        "python/imports/relative_import_resolves_to_itself.py.skip",
-        "disabled in the suite it comes from: needs the package layout of a whole project",
-    ),
-    (
-        "python/imports/require_explicit_submodule_import.py.skip",
-        "disabled in the suite it comes from: needs the package layout of a whole project",
-    ),
-];
-
 /// One `^ defined:` assertion.
 #[derive(Debug)]
 struct Assertion {
@@ -233,7 +196,7 @@ fn fixture_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Run every fixture of `lang` that is not skipped; the failures of all of them are reported at once.
+/// Run every fixture of `lang`; the failures of all of them are reported at once.
 fn run_language(lang: LangId, min_fixtures: usize) {
     run_fixtures(lang, lang, min_fixtures);
 }
@@ -252,9 +215,6 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
             .expect("under the fixtures root")
             .to_string_lossy()
             .replace('\\', "/");
-        if SKIPPED.iter().any(|(skipped, _)| *skipped == relative) {
-            continue;
-        }
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {relative}: {e}"));
         failures.extend(check_fixture(lang, &relative, &src));
         ran += 1;
@@ -268,17 +228,6 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
         "{dir} fixtures failed with {lang}:\n{}",
         failures.join("\n")
     );
-}
-
-#[test]
-fn skipped_fixtures_exist() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
-    for (skipped, reason) in SKIPPED {
-        assert!(
-            root.join(skipped).is_file(),
-            "skipped fixture {skipped} ({reason}) is gone"
-        );
-    }
 }
 
 #[test]
