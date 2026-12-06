@@ -715,3 +715,32 @@ fn find_chunk_sidecar(stem: &str) -> Option<std::path::PathBuf> {
 fn content_stem(bytes: &[u8]) -> String {
     basemind::hashing::hex(&basemind::hashing::hash_bytes(bytes))
 }
+
+/// A blank query names nothing, so `code search` refuses it as the caller's argument (exit 2)
+/// instead of answering an empty page a caller would read as "nothing matches".
+#[test]
+fn search_code_refuses_a_blank_query() {
+    basemind::store::init_isolated_cache();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    mark_project(root);
+    std::fs::write(root.join("lib.rs"), FIXTURE).expect("write fixture");
+    for query in ["", "   "] {
+        let out = Command::new(bin())
+            .current_dir(root)
+            .args(["code", "search", query])
+            .output()
+            .expect("spawn code search");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{query:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("is empty"),
+            "{query:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

@@ -181,6 +181,17 @@ async fn code_grep_refuses_an_empty_pattern() {
     assert!(message.contains("`pattern` is empty"), "{message}");
 }
 
+#[cfg(feature = "code-search")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_search_refuses_a_blank_query() {
+    let (_dir, client) = started_with(&[("src/notes.rs", "pub fn alpha() {}\n")]).await;
+
+    for query in ["", "   "] {
+        let message = call_err(&client, "code_search", json!({ "query": query })).await;
+        assert!(message.contains("`query` is empty"), "{query:?}: {message}");
+    }
+}
+
 const LOOKUP_PY: &str = "\
 def lookup(budget, get):
     return budget.pop(get)

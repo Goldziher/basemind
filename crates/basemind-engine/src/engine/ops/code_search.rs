@@ -57,6 +57,11 @@ mod enabled {
             p: CodeSearchParams,
             cancelled: &dyn Fn() -> bool,
         ) -> Result<CodeSearchPage, EngineError> {
+            if p.query.trim().is_empty() {
+                return Err(EngineError::invalid_argument(
+                    "`code_search`: `query` is empty; pass what the code does.",
+                ));
+            }
             let started = std::time::Instant::now();
             let generation = self.index_generation.load(Ordering::Relaxed);
             let offset = ranked_offset("code_search", p.cursor.as_ref(), generation)?;
