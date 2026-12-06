@@ -670,6 +670,12 @@ fn basic(state: State) -> Vec<Robust> {
         case("index_rescan", "whole", json!({}), any),
         case("index_rescan", "deleted_path", json!({ "paths": [LIB] }), any),
         case("memory_search", "list", json!({}), any),
+        case(
+            "memory_save",
+            "note",
+            json!({ "key": "robust/note", "value": "x" }),
+            any,
+        ),
         case("agent_threads", "list", json!({}), any),
         case("agent_inbox", "peek", json!({ "peek": true }), any),
     ]

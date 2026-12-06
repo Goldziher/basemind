@@ -510,6 +510,7 @@ fn rescanning_a_named_excluded_path_reports_why() {
     std::fs::create_dir_all(root.join("vendor")).expect("mkdir");
     std::fs::write(root.join("vendor/x.py"), b"x = 1\n").expect("write");
     std::fs::write(root.join("kept.py"), b"y = 2\n").expect("write");
+    std::fs::write(root.join("basemind.toml"), b"").expect("a workspace config");
     let ws = workspace(&root);
     let response = ws
         .rescan_own(crate::engine::types::index::IndexRescanParams {

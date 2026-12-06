@@ -496,7 +496,7 @@ mod tests {
     fn the_holds_are_read_after_the_current_namespace_is_swept() {
         let root = tempfile::tempdir().unwrap();
         let workspaces = tempfile::tempdir().unwrap();
-        let orphan = plant(root.path(), "v7/aa.fm.msgpack");
+        let orphan = plant(root.path(), &format!("v7/{}.fm.msgpack", "a".repeat(64)));
         let held = plant_aged(root.path(), "v6/bb.fm.msgpack", 30 * DAY);
 
         let report = crate::store_gc::gc_blob_store_in(workspaces.path(), root.path(), CURRENT, Duration::ZERO, || {

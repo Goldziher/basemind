@@ -794,7 +794,10 @@ fn a_forwardable_query_starts_the_daemon_unless_autospawn_is_off() {
 
     let off = env.run(&["--json", "code", "files"]);
     assert_eq!(code(&off), 0, "{}", text(&off));
-    assert!(!probe_alive(&socket), "BASEMIND_NO_AUTOSPAWN keeps the query in process");
+    assert!(
+        !probe_alive(&socket),
+        "BASEMIND_NO_AUTOSPAWN keeps the query in process"
+    );
 
     let on = env
         .command(&["--json", "code", "files"])

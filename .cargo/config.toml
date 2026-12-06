@@ -3,9 +3,3 @@
 # again per data home. A value already set in the environment wins.
 [env]
 TREE_SITTER_LANGUAGE_PACK_CACHE_DIR = { value = "target/grammars", relative = true, force = false }
-
-# A CLI query with no daemon up starts one (#781). Tests and `cargo run` spawn the binary against
-# throwaway data homes, where that would leave a daemon behind per test and add a "rescanning"
-# notice to answers, so they stay in process. A test that exercises the autospawn removes this
-# variable from its child's environment. A value already set in the environment wins.
-BASEMIND_NO_AUTOSPAWN = { value = "1", force = false }

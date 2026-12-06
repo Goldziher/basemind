@@ -114,11 +114,7 @@ fn older_minor_home() -> Fixture {
     plant_workspace(&data, "c-gone", &gone, None, Some(4_001), &[("working", older)]);
     let cache = data.cache_dir();
     write(
-        &cache
-            .join(GROUPS_DIR)
-            .join(GROUP)
-            .join(crate::index::INDEX_DIR)
-            .join("00"),
+        &crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join(GROUP)).join("00"),
         &vec![0; (3 * MIB) as usize],
     );
     let blobs = data.global_blobs_root();
@@ -460,12 +456,7 @@ fn the_group_index_is_replaced_only_when_no_worktree_of_the_group_is_upgraded() 
             );
         }
         write(
-            &data
-                .cache_dir()
-                .join(GROUPS_DIR)
-                .join(GROUP)
-                .join(crate::index::INDEX_DIR)
-                .join("00"),
+            &crate::store_layout::group_index_path_in(&data.cache_dir().join(GROUPS_DIR).join(GROUP)).join("00"),
             &vec![0; (3 * MIB) as usize],
         );
 
@@ -631,12 +622,7 @@ fn a_recorded_index_format_decides_whether_the_group_index_is_replaced() {
                 .as_bytes(),
         );
         write(
-            &data
-                .cache_dir()
-                .join(GROUPS_DIR)
-                .join(GROUP)
-                .join(crate::index::INDEX_DIR)
-                .join("00"),
+            &crate::store_layout::group_index_path_in(&data.cache_dir().join(GROUPS_DIR).join(GROUP)).join("00"),
             &vec![0; MIB as usize],
         );
 

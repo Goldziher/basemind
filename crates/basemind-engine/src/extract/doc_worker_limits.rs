@@ -175,9 +175,16 @@ impl WorkerLimits {
     }
 }
 
+/// The type `getrlimit` takes a resource in: glibc declares its own enum-sized integer, every other
+/// libc a plain `int`.
+#[cfg(all(unix, target_os = "linux", target_env = "gnu"))]
+type Resource = libc::__rlimit_resource_t;
+#[cfg(all(unix, not(all(target_os = "linux", target_env = "gnu"))))]
+type Resource = libc::c_int;
+
 /// The current soft ceiling of `resource`, or `None` when the platform will not report it.
 #[cfg(unix)]
-fn current_limit(resource: libc::c_int) -> Option<u64> {
+fn current_limit(resource: Resource) -> Option<u64> {
     // SAFETY: `getrlimit` fills a `rlimit` of the size the kernel expects; it is plain integers.
     let mut rlim: libc::rlimit = unsafe { std::mem::zeroed() };
     (unsafe { libc::getrlimit(resource, &mut rlim) } == 0).then_some(rlim.rlim_cur as u64)
@@ -245,7 +252,7 @@ mod windows {
         fn SetInformationJobObject(job: *mut c_void, class: i32, info: *mut c_void, length: u32) -> i32;
         fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
         fn GetCurrentProcess() -> *mut c_void;
-        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
     }
 
     /// Create a job object with `memory_bytes` and `cpu_secs` ceilings and assign this process to it.
@@ -289,7 +296,7 @@ mod windows {
                     error = %std::io::Error::last_os_error(),
                     "could not configure the document-extraction worker job object; the worker runs without limits"
                 );
-                CloseHandle(job.as_ptr());
+                CloseHandle(job.as_ptr() as isize);
                 return None;
             }
             Some(job)
@@ -301,7 +308,7 @@ mod windows {
             // SAFETY: `job` is a handle this process created and still owns.
             if let Some(job) = self.job.take() {
                 unsafe {
-                    CloseHandle(job.as_ptr());
+                    CloseHandle(job.as_ptr() as isize);
                 }
             }
         }

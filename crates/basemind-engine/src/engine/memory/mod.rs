@@ -89,9 +89,7 @@ fn embed_report(outcome: Option<Result<(), String>>) -> (bool, Option<String>) {
 /// index lock and no daemon serves it, which names the fix and is busy so the CLI exits `3`.
 pub(crate) fn index_unavailable(group: &crate::workspace_id::GroupId) -> EngineError {
     index_refusal(
-        crate::data_root::DataRoot::current()
-            .group_index_dir_of(group)
-            .join(crate::index::INDEX_DIR)
+        crate::store_layout::group_index_path_in(&crate::data_root::DataRoot::current().group_index_dir_of(group))
             .is_dir(),
     )
 }

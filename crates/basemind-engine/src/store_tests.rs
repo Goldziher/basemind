@@ -490,7 +490,7 @@ fn a_writer_open_rebuilds_a_damaged_index_and_a_read_only_open_leaves_it() {
             "flush to tables"
         );
     }
-    let index_dir = crate::store_layout::group_index_dir(root).join(crate::index::INDEX_DIR);
+    let index_dir = crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(root));
     assert!(
         damage_tables(&index_dir) > 0,
         "the fixture must hold table files to damage"
@@ -535,9 +535,10 @@ pub(super) fn rescan(root: &Path, store: &mut Store) -> Result<crate::scanner::S
     )
 }
 
-/// The schema stamp of the raw index under `dir`, after writing `write` to it if given.
-fn index_stamp(dir: &Path, write: Option<u32>) -> Option<Vec<u8>> {
-    let db = fjall::Database::builder(dir.join(crate::index::INDEX_DIR))
+/// The schema stamp of this binary's raw group index under the group directory `group_dir`, after
+/// writing `write` to it if given.
+fn index_stamp(group_dir: &Path, write: Option<u32>) -> Option<Vec<u8>> {
+    let db = fjall::Database::builder(crate::store_layout::group_index_path_in(group_dir))
         .open()
         .expect("open raw index");
     let meta = db

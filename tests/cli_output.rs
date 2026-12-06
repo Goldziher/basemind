@@ -53,6 +53,7 @@ fn run(root: &Path, args: &[&str]) -> Output {
     let out = Command::new(bin())
         .args(["--root", root.to_str().unwrap()])
         .args(args)
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .output()
         .expect("run basemind");
     assert!(

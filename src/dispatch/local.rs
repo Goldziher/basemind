@@ -118,7 +118,12 @@ impl LocalEngine {
         let result = blocking(move || paged_request(&ws, &telemetry, p, None))
             .instrument(span)
             .await?;
-        Ok(with_history_notice(T::NAME, self.history_notice, result, crate::wire::encode))
+        Ok(with_history_notice(
+            T::NAME,
+            self.history_notice,
+            result,
+            crate::wire::encode,
+        ))
     }
 
     /// [`op`](Self::op) for a verb tool that pages nothing: no cursor to bind, the same telemetry row.
@@ -131,7 +136,12 @@ impl LocalEngine {
         let result = blocking(move || unpaged_request(&ws, &telemetry, p))
             .instrument(span)
             .await?;
-        Ok(with_history_notice(T::NAME, self.history_notice, result, crate::wire::encode))
+        Ok(with_history_notice(
+            T::NAME,
+            self.history_notice,
+            result,
+            crate::wire::encode,
+        ))
     }
 
     /// [`op`](Self::op) for a body the engine's table does not describe (`index_status`, whose answer
@@ -159,7 +169,9 @@ impl LocalEngine {
         let ws = Arc::clone(&self.workspace);
         let span = self.op_span(T::NAME);
         let result = blocking(move || request_call(&ws, p)).instrument(span).await?;
-        Ok(with_history_notice(T::NAME, self.history_notice, result, |_, value| value.to_string()))
+        Ok(with_history_notice(T::NAME, self.history_notice, result, |_, value| {
+            value.to_string()
+        }))
     }
 
     /// Test-only probe: run a body the table has no row for, under an `op` span named `name`. In

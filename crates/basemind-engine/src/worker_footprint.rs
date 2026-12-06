@@ -98,8 +98,6 @@ fn platform_reader(pid: u32) -> Option<u64> {
 
 #[cfg(windows)]
 mod windows {
-    use std::ffi::c_void;
-
     /// `PROCESS_QUERY_LIMITED_INFORMATION`.
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
@@ -121,19 +119,19 @@ mod windows {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
-        fn CloseHandle(handle: *mut c_void) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
     }
 
     /// The working set of the process `pid`, read through its pid rather than a handle the caller
     /// already holds.
     pub(super) fn resident_bytes_of(pid: u32) -> Option<u64> {
-        // SAFETY: `OpenProcess` returns either a valid handle or null; a null handle is never passed
+        // SAFETY: `OpenProcess` returns either a valid handle or 0; a zero handle is never passed
         // to `K32GetProcessMemoryInfo` or `CloseHandle`.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
+            if handle == 0 {
                 return None;
             }
             let mut counters = ProcessMemoryCounters {

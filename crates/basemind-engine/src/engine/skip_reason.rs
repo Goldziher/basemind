@@ -33,7 +33,7 @@ pub(crate) fn skip_reason(root: &Path, config: &Config, rel: &RelPath) -> Option
     if !filters.allows(rel_str) {
         return Some("matches no `scan.include` pattern".to_string());
     }
-    if let Some(rule) = language_rule(filters, rel_str) {
+    if let Some(rule) = language_rule(config, filters, &abs, rel_str) {
         return Some(rule);
     }
     if meta.len() > config.scan.max_file_bytes {
@@ -90,13 +90,25 @@ fn exclusion(config: &Config, filters: &Filters, rel: &str) -> Option<String> {
 }
 
 /// Why no grammar takes `rel`, unless it is a document the document lane indexes.
-fn language_rule(filters: &Filters, rel: &str) -> Option<String> {
+fn language_rule(config: &Config, filters: &Filters, abs: &Path, rel: &str) -> Option<String> {
     match filters.detect_lang(rel) {
         Detection::Lang(_) => None,
         Detection::Disabled => Some("is in a language that `[languages]` disables".to_string()),
-        Detection::Unknown if filters.doc_allowed(rel) => None,
+        Detection::Unknown if is_indexed_document(config, filters, abs, rel) => None,
         Detection::Unknown => Some("is in a language with no supported grammar".to_string()),
     }
+}
+
+/// Whether the document lane extracts `rel`: the lane is built in, its scope allows the path and
+/// its format is one the lane reads.
+#[cfg(feature = "documents")]
+fn is_indexed_document(config: &Config, filters: &Filters, abs: &Path, rel: &str) -> bool {
+    filters.doc_allowed(rel) && crate::scanner_docs::should_extract_document_as(abs, &config.documents, None).is_some()
+}
+
+#[cfg(not(feature = "documents"))]
+fn is_indexed_document(_config: &Config, _filters: &Filters, _abs: &Path, _rel: &str) -> bool {
+    false
 }
 
 fn is_binary(abs: &Path) -> bool {
