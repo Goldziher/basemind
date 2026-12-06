@@ -47,6 +47,7 @@ pub mod outline_cache;
 pub mod paged_map;
 pub mod paging;
 pub mod pick;
+pub(crate) mod pools;
 pub mod positions;
 pub mod ranges;
 pub mod ranked;

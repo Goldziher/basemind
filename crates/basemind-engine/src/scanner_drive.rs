@@ -56,7 +56,7 @@ use crate::embed_progress::EmbedReporter;
 use crate::intel::resolve_stream::ResolveWarmer;
 use crate::scan_evidence::ScanBreadcrumb;
 use crate::scanner::{FileResult, FileStatus, ScanCancel, ScanError, ScanSource, ScanStats};
-use crate::scanner_file::{run_candidates, scanner_pool};
+use crate::scanner_file::{run_candidates, scan_pool};
 use crate::scanner_filter::Filters;
 use crate::store::Store;
 
@@ -493,9 +493,9 @@ pub(crate) fn drive_scan(
     stats: &mut ScanStats,
     observer: &mut dyn ScanObserver,
 ) -> Result<DriveOutcome, ScanError> {
-    let pool = scanner_pool(drive.config.resources.scan_threads)?;
+    let pool = scan_pool(drive.config.resources.scan_threads)?;
     let pool_threads = pool.current_num_threads();
-    let gate = FootprintGate::new(drive.config.resources.max_footprint_mb)
+    let gate = crate::memory_probe::scan_gate(drive.config.resources.max_footprint_mb)
         .with_hard_percent(drive.config.resources.hard_footprint_percent);
     drive_scan_governed(
         drive,
@@ -504,7 +504,7 @@ pub(crate) fn drive_scan(
         stats,
         observer,
         DriveGovernor::with_gate(gate, base_chunk_items(pool_threads), pool_threads),
-        pool,
+        &pool,
         MAX_QUEUED_OP_BYTES,
     )
 }
@@ -522,7 +522,7 @@ fn drive_scan_governed<S>(
     stats: &mut ScanStats,
     observer: &mut dyn ScanObserver,
     mut governor: DriveGovernor<S>,
-    pool: &'static rayon::ThreadPool,
+    pool: &rayon::ThreadPool,
     max_queued_op_bytes: usize,
 ) -> Result<DriveOutcome, ScanError>
 where

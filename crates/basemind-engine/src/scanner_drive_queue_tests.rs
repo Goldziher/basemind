@@ -153,7 +153,7 @@ fn driven_file_map(max_queued_op_bytes: usize) -> (BTreeMap<String, (String, u64
         &mut stats,
         &mut observer,
         governor,
-        pool,
+        &pool,
         max_queued_op_bytes,
     )
     .expect("drive");

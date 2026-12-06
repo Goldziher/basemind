@@ -179,7 +179,7 @@ blake3 = "598158754f725e8ea9420c177d503c67e3d9eb1def3950dacce07e261dbea051"
 [adrs."docs/adr/0050-one-engine-configuration-per-process.md"]
 number = 50
 status = "accepted"
-blake3 = "26e565209276838ed174b83c1f8785abe8269598650e7110bb20385e4e46dc0e"
+blake3 = "a4d19ff8a9fc96214e78273a3f3cc2ec74be38d291dcb7c5980baf9c5e56b65a"
 
 [adrs."docs/adr/0051-value-gate-for-the-analysis-kinds-and-failed-baselines.md"]
 number = 51

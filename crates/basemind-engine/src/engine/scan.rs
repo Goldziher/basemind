@@ -191,6 +191,10 @@ impl Workspace {
                 "a daemon-hosted workspace scans through the daemon's pool, not in this process".to_string(),
             ));
         };
+        // The pass, its workers and its extraction bridge read the engine's pools and memory probe
+        // through this scope (ADR-0050 decision 7). ~keep
+        let pools = self.pools();
+        let _pools = crate::engine::pools::enter(&pools);
         // The store may have been opened via `Store::open_read_only` (the CLI / MCP query path),
         // which never creates `view_dir` on disk. On a workspace's first-ever scan that directory
         // is still missing here, and `flush()` would fail with ENOENT writing `index.msgpack.tmp`.

@@ -8,6 +8,7 @@ use crate::config::engine::{self as engine_config, EngineConfig};
 use crate::data_root::DataRoot;
 use crate::engine::EngineError;
 use crate::engine::builder::{EngineBuilder, isolated_conflict, lock_live};
+use crate::engine::pools::EnginePools;
 use crate::engine::tokens::TokenEstimate;
 use crate::memory_probe::MemoryProbe;
 
@@ -24,12 +25,14 @@ static BUILT: Mutex<Option<Arc<EngineConfig>>> = Mutex::new(None);
 pub struct Engine {
     config: Arc<EngineConfig>,
     seams: Seams,
+    /// The pools and runtimes this engine's scans and stores use; the process default when the
+    /// builder configured no width (ADR-0050 decision 7).
+    pools: Arc<EnginePools>,
 }
 
 /// What a host plugs into an engine: every workspace opened under it takes these.
 #[derive(Clone, Default)]
 pub(super) struct Seams {
-    pub(super) memory_probe: Option<Arc<dyn MemoryProbe>>,
     pub(super) token_estimate: Option<Arc<dyn TokenEstimate>>,
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(super) reranker: Option<Arc<dyn crate::embeddings::Reranker>>,
@@ -39,7 +42,7 @@ impl fmt::Debug for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Engine")
             .field("config", &self.config)
-            .field("memory_probe", &self.seams.memory_probe.is_some())
+            .field("memory_probe", &self.memory_probe().is_some())
             .field("token_estimate", &self.seams.token_estimate.is_some())
             .finish()
     }
@@ -66,6 +69,7 @@ impl Engine {
                 return Err(EngineError::unavailable(refusal(first, &config)));
             }
             return Ok(Self {
+                pools: Arc::new(EnginePools::from_config(first)),
                 config: Arc::clone(first),
                 seams: Seams::default(),
             });
@@ -77,6 +81,7 @@ impl Engine {
         let config = engine_config::install(config);
         *built = Some(Arc::clone(&config));
         Ok(Self {
+            pools: Arc::new(EnginePools::from_config(&config)),
             config,
             seams: Seams::default(),
         })
@@ -88,12 +93,14 @@ impl Engine {
     }
 
     /// An engine over `config` that did not install it as the process default.
-    pub(super) fn isolated(config: Arc<EngineConfig>, seams: Seams) -> Self {
-        Self { config, seams }
+    pub(super) fn isolated(config: Arc<EngineConfig>, seams: Seams, pools: Arc<EnginePools>) -> Self {
+        Self { config, seams, pools }
     }
 
-    /// Hand the workspace the seams this engine holds: its reranker and its token estimate.
+    /// Hand the workspace the seams this engine holds: its reranker and its token estimate, and the
+    /// pools and probe its scans run under.
     pub(super) fn equip(&self, workspace: &super::Workspace) {
+        workspace.set_pools(Arc::clone(&self.pools));
         if let Some(estimate) = &self.seams.token_estimate {
             workspace.set_token_estimate(Arc::clone(estimate));
         }
@@ -108,7 +115,14 @@ impl Engine {
     /// The host's memory probe, when it supplied one through [`EngineBuilder::memory_probe`]; the
     /// footprint gate reads [`crate::sysres`] otherwise.
     pub fn memory_probe(&self) -> Option<&Arc<dyn MemoryProbe>> {
-        self.seams.memory_probe.as_ref()
+        self.config.memory_probe.custom()
+    }
+
+    /// The pools and runtimes this engine owns, with the process default for every width it did not
+    /// configure.
+    #[cfg(test)]
+    pub(crate) fn pools(&self) -> &Arc<EnginePools> {
+        &self.pools
     }
 
     /// The installed process default, when `Engine::new` has run in this process.
@@ -131,6 +145,7 @@ impl Engine {
     /// to build an engine on another data home.
     pub(crate) fn unchecked_for_test(config: EngineConfig) -> Self {
         Self {
+            pools: Arc::new(EnginePools::from_config(&config)),
             config: Arc::new(config),
             seams: Seams::default(),
         }

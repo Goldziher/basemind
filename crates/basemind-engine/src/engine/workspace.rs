@@ -66,6 +66,10 @@ pub struct Workspace {
     /// Held on the server so the `rescan` MCP tool can re-run a scan in-process
     /// without re-reading `basemind.toml`.
     pub config: Arc<crate::config::Config>,
+    /// The pools, runtimes and memory probe of the engine this workspace opened under, set once by
+    /// [`Engine::equip`](crate::engine::Engine). Absent for a workspace built without an engine, and
+    /// then every read falls back to the process default (ADR-0050 decision 7).
+    pools: std::sync::OnceLock<Arc<crate::engine::pools::EnginePools>>,
     /// The host's outline caches shared between its read stacks, for a daemon-hosted workspace;
     /// `None` gives every map a cache of its own ([`Workspace::outlines`]).
     shared_outlines: Option<Arc<crate::engine::l1_shared::SharedOutlines>>,
@@ -383,6 +387,7 @@ impl Workspace {
             outline_cache,
             lang_rules: std::sync::OnceLock::new(),
             config,
+            pools: std::sync::OnceLock::new(),
             shared_outlines,
             corpus_bytes: AtomicU64::new(corpus_bytes),
             cache_generation: AtomicU32::new(1),
@@ -456,6 +461,22 @@ impl Workspace {
     /// `false` when one was already set.
     pub fn set_token_estimate(&self, estimate: Arc<dyn crate::engine::tokens::TokenEstimate>) -> bool {
         self.token_estimate.set(estimate).is_ok()
+    }
+
+    /// Take `pools` as this workspace's pool scope, and hand them to the vector stores it opens. The
+    /// engine calls this once at open; a later call changes nothing.
+    pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
+        if self.pools.set(Arc::clone(&pools)).is_ok() {
+            #[cfg(feature = "code-search")]
+            self.lance.set_pools(pools.clone());
+            #[cfg(feature = "memory")]
+            self.memory_lance.set_pools(pools);
+        }
+    }
+
+    /// The pools and memory probe this workspace runs under: its engine's, else the process default.
+    pub(crate) fn pools(&self) -> Arc<crate::engine::pools::EnginePools> {
+        self.pools.get().map_or_else(Arc::default, Arc::clone)
     }
 
     /// What a `max_tokens` budget estimates a list item's cost by: the host's, or bytes / 4.
