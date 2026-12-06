@@ -746,3 +746,45 @@ fn a_note_saved_without_an_embedding_is_found_by_the_next_search() {
         "a level namespace writes nothing on the next search"
     );
 }
+
+/// The backfill asks the host's model once for its page of owed notes, not once per note: two notes
+/// owed at once are one batch, plus the search's own query embedding.
+#[test]
+fn the_backfill_embeds_its_owed_notes_in_one_batch() {
+    crate::store::init_isolated_cache();
+    let root = fixture("batch");
+    let counting = Arc::new(Counting::default());
+    let retrieval = Retrieval::none()
+        .embedder(counting.clone())
+        .backend(Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
+            lexical: true,
+            host_collected: false,
+        })));
+    let workspace = scan_into(root.path(), &retrieval, &config());
+    let calls = counting.calls.load(Ordering::Relaxed);
+    let texts = counting.texts.load(Ordering::Relaxed);
+    for (key, value) in [("a", "retry a failed upload"), ("b", "retry the upload once more")] {
+        workspace
+            .memory_put(MemoryPutParams {
+                key: key.to_string(),
+                value: value.to_string(),
+                tags: None,
+                embed: false,
+                visibility: Visibility::Group,
+            })
+            .expect("save");
+    }
+
+    let hits = memory_hits(&workspace, "retry upload", Visibility::Group);
+    assert_eq!(hits.len(), 2, "both owed notes were embedded and found");
+    assert_eq!(
+        counting.calls.load(Ordering::Relaxed) - calls,
+        2,
+        "one call embeds the query, one the page of owed notes"
+    );
+    assert_eq!(
+        counting.texts.load(Ordering::Relaxed) - texts,
+        3,
+        "two notes in one batch, plus the query"
+    );
+}

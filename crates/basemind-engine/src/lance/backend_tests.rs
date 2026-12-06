@@ -35,6 +35,13 @@ fn keys(hits: &[crate::vector_backend::VectorHit]) -> Vec<String> {
     hits.iter().map(|hit| hit.key.0.clone()).collect()
 }
 
+/// The note keys a memory ranking names, decoding each row's identity.
+fn note_keys(hits: &[crate::vector_backend::VectorHit]) -> Vec<String> {
+    hits.iter()
+        .map(|hit| crate::vector_backend::memory_note_key(&hit.key).to_string())
+        .collect()
+}
+
 /// The backend's default namespace resolves to the same three directories the engine writes
 /// today: `code-lance/`, `lance/` and `memory.lance/`, one store per model and dimension.
 #[test]
@@ -214,8 +221,13 @@ fn the_memory_collection_ranks_and_filters_the_same_way_in_both_backends() {
         .nearest(&ns, Collection::Memory, &[1.0, 0.0, 0.0, 0.0], &filter, 2)
         .unwrap();
 
-    assert_eq!(keys(&lance_hits), ["note-a", "note-b"]);
-    assert_eq!(keys(&lance_hits), keys(&memory_hits));
+    assert_eq!(note_keys(&lance_hits), ["note-a", "note-b"]);
+    assert_eq!(note_keys(&lance_hits), note_keys(&memory_hits));
+    assert_eq!(
+        lance_hits[0].key,
+        crate::vector_backend::memory_row_key("scope", "group", "", "note-a"),
+        "a memory hit is named by the row's whole identity"
+    );
     assert_eq!(lance_hits[0].updated_at, Some(7));
 }
 
@@ -248,7 +260,7 @@ fn a_memory_row_is_deleted_by_the_namespace_its_filter_names() {
     let hits = backend
         .nearest(&ns, Collection::Memory, &[1.0, 0.0, 0.0, 0.0], &filter, 5)
         .unwrap();
-    assert_eq!(keys(&hits), ["note-b"], "only the named note went");
+    assert_eq!(note_keys(&hits), ["note-b"], "only the named note went");
 }
 
 /// A code upsert replaces the rows of its own chunk ids, not every chunk of the content: upserting

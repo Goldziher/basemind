@@ -78,6 +78,28 @@ impl Workspace {
         self.embed_with(text, false)
     }
 
+    /// Embed passages (memory notes) in one call, so a host's metered model is asked once per batch
+    /// rather than once per note. The local embedder takes a batch too.
+    #[cfg(feature = "memory")]
+    pub(crate) fn embed_passages(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>, EngineError> {
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(feature = "code-search")]
+        if !self.uses_local_backend() {
+            let retrieval = self.retrieval();
+            let spec = crate::scan_retrieval::EmbedderSpec::from_config(&self.config);
+            for text in texts {
+                require_text(text, false)?;
+            }
+            return retrieval.embedder.embed_batch(&spec, texts).map_err(embed_error);
+        }
+        let embedder = self
+            .shared_embedder()
+            .map_err(|error| EngineError::unavailable(error.to_string()))?;
+        embedder.embed_batch(texts).map_err(embed_error)
+    }
+
     /// An empty text is the caller's to fix; a model that will not load is unavailable until it
     /// can be loaded (the embedder remembers the failure for a while). Anything else is internal.
     #[cfg(any(feature = "memory", feature = "code-search"))]

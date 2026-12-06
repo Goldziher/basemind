@@ -643,7 +643,9 @@ impl VectorBackend for LanceBackend {
                 Ok(hits
                     .into_iter()
                     .map(|hit| VectorHit {
-                        key: RowKey(hit.key),
+                        // The table stores the note key; a hit is named by the row's whole identity,
+                        // as every other method here and in the in-memory backend does.
+                        key: crate::vector_backend::memory_row_key(scope, visibility, owner, &hit.key),
                         // `distance` is 1 - cosine similarity: higher is a better match.
                         score: 1.0 - hit.distance,
                         updated_at: Some(hit.updated_at),

@@ -231,17 +231,24 @@ fn still_current(ws: &Workspace, vis_byte: u8, owner: &str, written: Vec<(String
         .all(|((_, embedded_from), stamp)| *stamp == Some(*embedded_from)))
 }
 
-/// Embed `notes` with the host's embedder, one note at a time so one the model rejects costs only
+/// Embed `notes` with the host's embedder, one batch at a time so a host's metered model is asked
+/// once per batch; a batch it rejects falls back to one note at a time so one bad note costs only
 /// itself. Unlike the local lane's batch, this never loads the engine's own preset.
 fn embed_notes(ws: &Workspace, notes: Vec<WireMemoryEntry>) -> Vec<(WireMemoryEntry, Vec<f32>)> {
-    let mut embedded = Vec::with_capacity(notes.len());
-    for note in notes {
-        match ws.embed_passage(&note.value) {
-            Ok(embedding) => embedded.push((note, embedding)),
-            Err(error) => tracing::warn!(key = %note.key, %error, "memory note could not be embedded"),
+    let refs: Vec<&str> = notes.iter().map(|note| note.value.as_str()).collect();
+    match ws.embed_passages(&refs) {
+        Ok(embeddings) if embeddings.len() == notes.len() => notes.into_iter().zip(embeddings).collect(),
+        _ => {
+            let mut embedded = Vec::with_capacity(notes.len());
+            for note in notes {
+                match ws.embed_passage(&note.value) {
+                    Ok(embedding) => embedded.push((note, embedding)),
+                    Err(error) => tracing::warn!(key = %note.key, %error, "memory note could not be embedded"),
+                }
+            }
+            embedded
         }
     }
-    embedded
 }
 
 /// `memory_search` by meaning through the workspace's host backend: the nearest note keys, joined
