@@ -74,6 +74,10 @@ impl MemoryBackend {
 
     /// The rows of one table; the parity tests compare what a scan wrote with its sidecar.
     #[cfg(test)]
+    #[cfg_attr(
+        not(feature = "code-search"),
+        allow(dead_code, reason = "read by the parity tests, which need the code-search lane")
+    )]
     pub(crate) fn rows(&self, ns: &VectorNamespace, collection: Collection) -> Vec<VectorRow> {
         self.with_rows(ns, collection, |table| table.values().cloned().collect())
     }

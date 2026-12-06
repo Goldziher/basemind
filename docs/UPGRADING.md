@@ -853,9 +853,10 @@ basemind"). The memory notes are refused for memory operations the same way. So:
   mismatch, as for any schema change. A `basemind.toml` that sets `[analysis] entry_points` or
   `[documents.dependencies]` stops 0.33 from loading at all, so the reset never runs: remove those
   keys first.
-- A later minor back to 0.34 is refused until you upgrade again. The refusal is the file map's: a
-  later minor rewrites it in place, and 0.34 will not read it (the blobs and the group index are
-  not what refuses it, see below). To stay on the older binary, give it
+- 0.34 and 0.35 write the same blob and file-map format, so 0.34 reads a 0.35 map and keeps
+  working: the release minor is not a format. A later release that bumps `BLOB_FORMAT` rewrites the
+  map in place, and 0.34 refuses it until you upgrade again (the blobs and the group index are not
+  what refuses it, see below). To stay on an older binary across a format bump, give it
   a data directory of its own (`BASEMIND_DATA_HOME=<empty dir>`) and run `basemind scan`, which
   builds every store from scratch there; notes saved in the original data directory are not visible
   from it. `basemind cache clear --component views|lance` clears only the workspace's file maps and
@@ -863,7 +864,9 @@ basemind"). The memory notes are refused for memory operations the same way. So:
 
 Releases share one group directory without sharing a group index. Up to 0.34 the index is
 `cache/groups/<group>/index.fjall`; from 0.35 on each minor keeps its own in
-`cache/groups/<group>/v<minor>/index.fjall`, as it keeps its blobs in `cache/blobs/v<minor>/`. A
+`cache/groups/<group>/v<minor>/index.fjall`. The blobs are shared by format instead
+(`cache/blobs/v<BLOB_FORMAT>/`), so 0.34 and 0.35 read one blob store while each keeps the group
+index it writes. A
 newer release's first scan therefore never wipes, rewrites or refuses the index an older release
 that is still running reads, and the older one goes on answering from it for every repository the
 newer one has not touched. The group lock, the notes and the retrieval stores stay in the group
