@@ -679,7 +679,7 @@ async fn implementations_takes_the_trait_name_and_refuses_a_symbol_id() {
     assert!(refused.contains("takes the trait's name"), "{refused}");
     assert!(refused.contains("symbol_id"), "{refused}");
     assert!(
-        refused.contains("{name, relation:\"implementations\"}"),
+        refused.contains("{name, relation:\"implementations\""),
         "the refusal names the accepted shape: {refused}"
     );
 }

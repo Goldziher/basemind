@@ -8,7 +8,7 @@ use crate::index::IndexDb;
 use crate::path::RelPath;
 
 use super::{EMPTY_PAGE_WINDOWS_MAX, scan_calls_by_name, scan_calls_examining, scan_calls_until_hit};
-use crate::engine::refs::impls::{scan_impls_examining, scan_impls_fjall};
+use crate::engine::refs::impls::{ImplLanguage, scan_impls_examining, scan_impls_fjall};
 use crate::engine::refs::matching::Matching;
 
 /// Deterministic xorshift, so a failure reproduces.
@@ -177,10 +177,14 @@ fn impl_page(db: &IndexDb, needle: &str, language: Option<&str>, limit: usize, c
         &db.view(),
         needle,
         Matching::Substring,
-        language,
+        ImplLanguage {
+            language,
+            family: None,
+        },
         limit,
         cursor,
         |rel, lang| lang_of(rel) == lang,
+        |_, _| true,
         |_, _| (0, 0),
     )
     .unwrap();
@@ -453,9 +457,10 @@ fn an_exact_impl_scan_is_not_starved_by_substring_only_traits() {
             &db.view(),
             "Iterator",
             matching,
-            None,
+            ImplLanguage::default(),
             10,
             None,
+            |_, _| true,
             |_, _| true,
             |_, _| (0, 0),
         )
@@ -572,9 +577,10 @@ fn an_exact_impl_scan_stops_at_the_examined_keys_cap_and_resumes() {
             &db.view(),
             "Iterator",
             Matching::Exact,
-            None,
+            ImplLanguage::default(),
             10,
             cursor,
+            |_, _| true,
             |_, _| true,
             |_, _| (0, 0),
             EXAMINE_CAP,
@@ -615,9 +621,10 @@ fn an_examined_keys_cap_of_zero_still_yields_a_resumable_page() {
         &db.view(),
         "Iterator",
         Matching::Exact,
-        None,
+        ImplLanguage::default(),
         10,
         None,
+        |_, _| true,
         |_, _| true,
         |_, _| (0, 0),
         0,
