@@ -24,7 +24,7 @@ impl Retrieval {
         }
         #[cfg(all(feature = "documents", feature = "code-search"))]
         {
-            self.documents = std::sync::Arc::new(crate::scanner_docs_lane::BackendDocuments::new(
+            self.documents = std::sync::Arc::new(crate::scanner_docs::BackendDocuments::new(
                 std::sync::Arc::clone(&backend),
                 std::sync::Arc::clone(&self.embedder),
                 self.partition.clone(),

@@ -2,6 +2,7 @@
 //! the two backends rank the same rows the same way.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::config::ConfigV1;
 use crate::engine::types::memory::{MemoryPutParams, MemorySearchAnswer, MemorySearchToolParams};
@@ -10,7 +11,7 @@ use crate::engine::workspace::{OpenOptions, Workspace};
 use crate::scan_retrieval::{Embedder, EmbedderSpec, Retrieval, RetrievalError};
 use crate::scanner::{EmbedMode, ScanSource};
 use crate::store::Store;
-use crate::vector_backend::{Collection, VectorBackend, VectorCapabilities};
+use crate::vector_backend::{Collection, RowKey, VectorBackend, VectorCapabilities, VectorNamespace};
 use crate::vector_backend_memory::MemoryBackend;
 
 const BODY_A: &str = "/// Retry a failed upload with exponential backoff.\npub fn retry_upload(attempts: u32) -> u32 {\n    \
@@ -47,26 +48,51 @@ impl Embedder for Fixed {
     }
 }
 
-fn fixture() -> tempfile::TempDir {
+/// `Fixed`, plus how many times the scan asked it to embed and how many texts it saw. The host
+/// code-row writer must read the sidecar's vectors, never embed the chunks a second time.
+#[derive(Default)]
+struct Counting {
+    calls: AtomicUsize,
+    texts: AtomicUsize,
+}
+
+impl Embedder for Counting {
+    fn dim(&self, spec: &EmbedderSpec<'_>) -> Result<u16, RetrievalError> {
+        Fixed.dim(spec)
+    }
+
+    fn model_id(&self, spec: &EmbedderSpec<'_>) -> String {
+        Fixed.model_id(spec)
+    }
+
+    fn embed_batch(&self, spec: &EmbedderSpec<'_>, texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.texts.fetch_add(texts.len(), Ordering::Relaxed);
+        Fixed.embed_batch(spec, texts)
+    }
+}
+
+/// A fixture whose content carries `tag`: the blob store is content-addressed and shared by every
+/// test in this process, so identical bytes would let one test's blob and digest settle another's.
+fn fixture(tag: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("tempdir");
-    std::fs::write(root.path().join("lib.rs"), BODY_A).expect("write code");
-    std::fs::write(root.path().join("other.rs"), BODY_B).expect("write other code");
-    std::fs::write(root.path().join("guide.txt"), GUIDE).expect("write document");
+    std::fs::write(root.path().join("lib.rs"), format!("{BODY_A}// {tag}\n")).expect("write code");
+    std::fs::write(root.path().join("other.rs"), format!("{BODY_B}// {tag}\n")).expect("write other code");
+    std::fs::write(root.path().join("guide.md"), format!("{GUIDE}\n{tag}\n")).expect("write document");
     root
 }
 
 fn config() -> ConfigV1 {
     let mut config = ConfigV1::with_defaults();
     config.code_search.embed = true;
-    // The document lane extracts and the host embedder vectors it; the local document embedder is
-    // not needed.
-    config.documents.embed = false;
+    // The host lane extracts without the local model and vectors at flush.
+    config.documents.embed = true;
     config
 }
 
 fn host() -> (tempfile::TempDir, Workspace, Arc<MemoryBackend>) {
     crate::store::init_isolated_cache();
-    let root = fixture();
+    let root = fixture("host");
     let backend = Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
         lexical: true,
         host_collected: false,
@@ -88,6 +114,10 @@ fn scan_into(root: &std::path::Path, retrieval: &Retrieval, config: &ConfigV1) -
         retrieval.clone(),
     )
     .expect("scan");
+    serve(store, root, config, retrieval)
+}
+
+fn serve(store: Store, root: &std::path::Path, config: &ConfigV1, retrieval: &Retrieval) -> Workspace {
     let workspace = Workspace::new(
         store,
         root.to_path_buf(),
@@ -110,6 +140,24 @@ fn code(params: serde_json::Value) -> CodeSearchParams {
 
 fn docs(params: serde_json::Value) -> DocsSearchParams {
     serde_json::from_value(params).expect("docs_search params")
+}
+
+fn doc_key_of(store: &Store, path: &str) -> String {
+    let entry = store.lookup_doc(path).unwrap_or_else(|| panic!("{path} is not tracked"));
+    crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest)
+}
+
+fn backend_with(capabilities: VectorCapabilities) -> Arc<MemoryBackend> {
+    Arc::new(MemoryBackend::new().with_capabilities(capabilities))
+}
+
+/// The document keys whose chunks the backend holds.
+fn documents_held(backend: &MemoryBackend, ns: &VectorNamespace) -> std::collections::HashSet<String> {
+    backend
+        .rows(ns, Collection::Documents)
+        .into_iter()
+        .filter_map(|row| row.parent)
+        .collect()
 }
 
 #[test]
@@ -136,7 +184,7 @@ fn a_host_backend_answers_every_search_without_creating_a_lance_directory() {
     assert_eq!(top.path, "lib.rs");
     assert!(
         backend
-            .present(&ns, Collection::Code, &[crate::vector_backend::RowKey(top.chunk_id.clone())])
+            .present(&ns, Collection::Code, &[RowKey(top.chunk_id.clone())])
             .expect("present")
             .len()
             == 1,
@@ -147,7 +195,7 @@ fn a_host_backend_answers_every_search_without_creating_a_lance_directory() {
         .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
         .expect("docs_search answers");
     let doc = docs.page.hits.first().expect("the document lane answers");
-    assert_eq!(doc.path, "guide.txt");
+    assert_eq!(doc.path, "guide.md");
     assert!(doc.text.to_ascii_lowercase().contains("upload"));
     assert!(
         docs.page.lanes_unavailable.is_empty(),
@@ -194,6 +242,127 @@ fn a_host_backend_answers_every_search_without_creating_a_lance_directory() {
     );
 }
 
+/// The host lane settles its document debts and rewrites the entry so a second pass neither
+/// extracts nor re-embeds the document again.
+#[test]
+fn a_host_backend_settles_its_documents_and_the_second_pass_reuses_the_blob() {
+    crate::store::init_isolated_cache();
+    let root = fixture("twice");
+    let config = config();
+    let backend = backend_with(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    });
+    let retrieval = Retrieval::none().embedder(Arc::new(Fixed)).backend(backend.clone());
+    let mut store = Store::open(root.path(), crate::store::VIEW_WORKING).expect("open store");
+    let first = crate::scanner::scan(
+        root.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        retrieval.clone(),
+    )
+    .expect("first scan");
+    assert!(
+        store.pending_vectors.docs().is_empty(),
+        "the first scan settles its document rows"
+    );
+    assert!(first.stats.docs_indexed > 0, "the document was extracted");
+
+    let second = crate::scanner::scan(
+        root.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        retrieval.clone(),
+    )
+    .expect("second scan");
+    assert!(
+        store.pending_vectors.docs().is_empty(),
+        "nothing stays owed after the second scan"
+    );
+    assert_eq!(
+        second.stats.docs_indexed, second.stats.reused_doc_extraction,
+        "the second pass does not extract the document again"
+    );
+    let workspace = serve(store, root.path(), &config, &retrieval);
+    let docs = workspace
+        .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
+        .expect("docs_search answers after the second scan");
+    assert!(!docs.page.hits.is_empty(), "the reused rows still answer");
+}
+
+/// With `[documents] embed = false` the host writes no document rows, and `docs_search` names the
+/// vector lane unavailable instead of returning an empty answer that reads as "no match".
+#[test]
+fn embeddings_off_writes_no_document_rows_and_docs_search_names_the_lane() {
+    crate::store::init_isolated_cache();
+    let root = fixture("off");
+    let mut config = config();
+    config.documents.embed = false;
+    let backend = backend_with(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    });
+    let retrieval = Retrieval::none().embedder(Arc::new(Fixed)).backend(backend.clone());
+    let workspace = scan_into(root.path(), &retrieval, &config);
+    let ns = workspace.vector_namespace().expect("namespace");
+    let key = doc_key_of(&workspace.store_read(), "guide.md");
+    assert!(
+        !documents_held(&backend, &ns).contains(&key),
+        "no document rows with embeddings off"
+    );
+    let docs = workspace
+        .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
+        .expect("docs_search answers");
+    assert!(
+        docs.page
+            .lanes_unavailable
+            .iter()
+            .any(|lane| lane.lane == "vector"),
+        "the vector lane is named: {:?}",
+        docs.page.lanes_unavailable
+    );
+}
+
+/// An excluded document and one over the chunk cap are settled without rows; an eligible one is
+/// written and its debt is settled.
+#[test]
+fn excluded_and_over_cap_documents_get_no_host_rows() {
+    crate::store::init_isolated_cache();
+    let root = fixture("gates");
+    std::fs::create_dir_all(root.path().join("docs")).expect("docs dir");
+    std::fs::write(
+        root.path().join("docs/excluded.md"),
+        "# Excluded\n\nA different document that must not be embedded.\n",
+    )
+    .expect("excluded doc");
+    let big = "Retry a failed upload before giving up. ".repeat(80);
+    std::fs::write(root.path().join("big.txt"), format!("{big}gates")).expect("big doc");
+    let mut config = config();
+    config.documents.embed_exclude = vec!["docs/**".to_string()];
+    config.documents.max_chunks_per_document = 1;
+    config.documents.max_characters = 100;
+    let backend = backend_with(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    });
+    let retrieval = Retrieval::none().embedder(Arc::new(Fixed)).backend(backend.clone());
+    let workspace = scan_into(root.path(), &retrieval, &config);
+    let store = workspace.store_read();
+    let ns = workspace.vector_namespace().expect("namespace");
+    let held = documents_held(&backend, &ns);
+    for path in ["docs/excluded.md", "big.txt"] {
+        let key = doc_key_of(&store, path);
+        assert!(!held.contains(&key), "{path} must have no host rows");
+    }
+    let guide = doc_key_of(&store, "guide.md");
+    assert!(held.contains(&guide), "the eligible document's rows are written");
+    assert!(store.pending_vectors.docs().is_empty(), "all debts settled");
+}
+
 #[test]
 fn the_memory_answer_round_trips_through_the_host_backend() {
     let (_root, workspace, _backend) = host();
@@ -222,13 +391,13 @@ fn the_memory_answer_round_trips_through_the_host_backend() {
 #[test]
 fn both_backends_rank_the_same_hits_in_the_same_order() {
     crate::store::init_isolated_cache();
-    let memory_root = fixture();
+    let memory_root = fixture("parity");
     let memory_retrieval = Retrieval::none()
         .embedder(Arc::new(Fixed))
         .backend(Arc::new(MemoryBackend::new()));
     let memory = scan_into(memory_root.path(), &memory_retrieval, &config());
 
-    let lance_root = fixture();
+    let lance_root = fixture("parity");
     let group = crate::workspace_id::GroupId::from_root(lance_root.path());
     let lance_retrieval = Retrieval::none()
         .embedder(Arc::new(Fixed))
@@ -290,4 +459,71 @@ fn both_backends_rank_the_same_hits_in_the_same_order() {
         lance_found.hits.iter().map(|hit| hit.key.as_str()).collect::<Vec<_>>(),
         "memory hits in the same order"
     );
+}
+
+/// The scan embeds each code chunk once, through the host embedder, and the host writer copies the
+/// sidecar's vectors instead of embedding the texts a second time.
+#[test]
+fn the_host_code_writer_reuses_the_sidecar_vectors() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::write(root.path().join("lib.rs"), format!("{BODY_A}// counting\n")).expect("write code");
+    std::fs::write(root.path().join("other.rs"), format!("{BODY_B}// counting\n")).expect("write other code");
+    let mut config = config();
+    config.documents.enabled = false;
+    let counting = Arc::new(Counting::default());
+    let backend = backend_with(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    });
+    let retrieval = Retrieval::none()
+        .embedder(counting.clone())
+        .backend(backend.clone());
+    let mut store = Store::open(root.path(), crate::store::VIEW_WORKING).expect("open store");
+    crate::scanner::scan(
+        root.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        retrieval.clone(),
+    )
+    .expect("scan");
+
+    let mut expected_texts = 0usize;
+    let mut vectors: std::collections::HashMap<String, Vec<f32>> = std::collections::HashMap::new();
+    for entry in store.index.files.values() {
+        let Some(blob) = store.read_chunks_by_hex(&entry.hash_hex).expect("sidecar") else {
+            continue;
+        };
+        expected_texts += blob.chunks.len();
+        assert!(
+            blob.embedding_dim > 0 && blob.embeddings.len() == blob.chunks.len(),
+            "sidecar vectors: dim {} embeddings {} chunks {}",
+            blob.embedding_dim,
+            blob.embeddings.len(),
+            blob.chunks.len()
+        );
+        for (chunk, vector) in blob.chunks.iter().zip(blob.embeddings.iter()) {
+            vectors.insert(chunk.chunk_id.clone(), vector.clone());
+        }
+    }
+    assert!(expected_texts > 0, "the fixture produced chunks");
+    assert_eq!(
+        counting.texts.load(Ordering::Relaxed),
+        expected_texts,
+        "each chunk is embedded once, during extraction only"
+    );
+
+    let workspace = serve(store, root.path(), &config, &retrieval);
+    let ns = workspace.vector_namespace().expect("namespace");
+    let rows = backend.rows(&ns, Collection::Code);
+    assert_eq!(rows.len(), vectors.len(), "one row per chunk");
+    for row in rows {
+        assert_eq!(
+            row.vector,
+            *vectors.get(&row.key.0).expect("the row's sidecar vector"),
+            "the row carries the cache's vector, not a second embedding"
+        );
+    }
 }

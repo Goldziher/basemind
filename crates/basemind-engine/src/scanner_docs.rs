@@ -411,6 +411,8 @@ pub(crate) fn pending_from_doc(
 mod doc_rows;
 #[cfg(test)]
 pub(crate) use doc_rows::open_doc_store;
+#[cfg(feature = "code-search")]
+pub(crate) use doc_rows::BackendDocuments;
 pub(crate) use doc_rows::build_doc_rows;
 
 /// Drop the `index.doc_files` entries of documents that no longer exist (or are no longer routed

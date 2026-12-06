@@ -583,3 +583,49 @@ fn an_open_removes_retrieval_stores_of_models_no_scan_uses() {
     assert!(!unstamped_old.exists());
     assert!(recent.exists(), "a store another worktree used lately stays");
 }
+
+/// A purge that cannot name the host namespace (the embedder refuses a dimension) must report it
+/// did not apply, so the caller can retry rather than believe stale rows went.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_purge_without_a_host_namespace_reports_failure() {
+    struct Unloadable;
+
+    impl crate::scan_retrieval::Embedder for Unloadable {
+        fn dim(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+        ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+            Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+                "no host model".to_string(),
+            ))
+        }
+
+        fn model_id(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+            "unloadable".to_string()
+        }
+
+        fn embed_batch(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+            _texts: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+            Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+                "no host model".to_string(),
+            ))
+        }
+    }
+
+    let (_tmp, mut store, mut config, filters) = setup();
+    config.documents.embed = false;
+    track(&mut store, &blob("no vectors", false), &["excluded.md"]);
+    let sink = BackendDocuments::new(
+        std::sync::Arc::new(crate::vector_backend_memory::MemoryBackend::new()),
+        std::sync::Arc::new(Unloadable),
+        None,
+    );
+    assert!(
+        !sink.purge_unembedded(&mut store, &config, &filters, ""),
+        "an unknown namespace is a purge that did not apply"
+    );
+}

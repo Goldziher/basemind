@@ -85,7 +85,7 @@ impl VectorStore for Inert {
         &self,
         _store: &mut Store,
         _batches: Vec<crate::scanner_code::PendingCodeBatch>,
-        _model: &str,
+        _config: &Config,
     ) -> usize {
         0
     }

@@ -155,7 +155,7 @@ pub trait VectorStore: Send + Sync {
     /// Write the rows of every embedded batch, one file at a time from its chunk sidecar. Returns
     /// the number of files written.
     #[cfg(feature = "code-search")]
-    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, model: &str) -> usize;
+    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, config: &Config) -> usize;
 
     /// Delete the code rows `paths` leave behind, which left the scan set or stopped being
     /// embed-eligible: the rows of every content no other file of the group still holds. `false`

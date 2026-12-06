@@ -8,14 +8,12 @@ use std::sync::Arc;
 
 use crate::config::Config;
 #[cfg(feature = "code-search")]
-use crate::scan_retrieval::PendingCodeBatch;
+use crate::scan_retrieval::{Embedder, PendingCodeBatch};
 use crate::scan_retrieval::{RetrievalError, VectorStore};
 use crate::store::Store;
 #[cfg(feature = "code-search")]
 use crate::vector_backend::{Collection, RowKey, sweep_dead};
 use crate::vector_backend::{VectorBackend, VectorNamespace};
-#[cfg(feature = "code-search")]
-use crate::scan_retrieval::{Embedder, EmbedderSpec};
 
 /// A [`VectorStore`] over the host's [`VectorBackend`].
 pub struct BackendVectors {
@@ -32,11 +30,7 @@ impl BackendVectors {
     /// The scan side of `backend`, writing rows under `embedder`'s namespace.
     #[cfg(feature = "code-search")]
     #[must_use]
-    pub fn new(
-        backend: Arc<dyn VectorBackend>,
-        embedder: Arc<dyn Embedder>,
-        partition: Option<String>,
-    ) -> Self {
+    pub fn new(backend: Arc<dyn VectorBackend>, embedder: Arc<dyn Embedder>, partition: Option<String>) -> Self {
         Self {
             backend,
             embedder,
@@ -51,39 +45,10 @@ impl BackendVectors {
         Self { backend, partition }
     }
 
-    /// The namespace `store`'s rows live in, resolved exactly as [`Workspace::vector_namespace`]
-    /// resolves a query's: the caller's partition or the repository group, and the embedder's model
-    /// and dimension. A failure means no row can be written this scan.
+    /// The one namespace rule the scan's writes and sweeps share with every query.
     #[cfg(feature = "code-search")]
-    fn namespace(
-        &self,
-        store: &crate::store::Store,
-        config: &Config,
-        preset: &str,
-    ) -> Result<VectorNamespace, RetrievalError> {
-        let _ = preset;
+    fn namespace(&self, store: &Store, config: &Config) -> Result<VectorNamespace, RetrievalError> {
         host_namespace(store, config, self.embedder.as_ref(), self.partition.as_deref())
-    }
-
-    /// The namespace for a write, whose only model name is the preset the scan was configured with.
-    #[cfg(feature = "code-search")]
-    fn write_namespace(&self, store: &crate::store::Store, preset: &str) -> Result<VectorNamespace, RetrievalError> {
-        let spec = EmbedderSpec {
-            preset,
-            max_threads: 0,
-            batch_size: 64,
-            batch_tokens: 0,
-            provider: crate::config::OnnxProvider::default(),
-        };
-        let dim = self.embedder.dim(&spec)?;
-        Ok(VectorNamespace {
-            partition: self
-                .partition
-                .clone()
-                .unwrap_or_else(|| store.identity.group.as_str().to_string()),
-            model: crate::vector_backend::ModelId(self.embedder.model_id(&spec)),
-            dim,
-        })
     }
 }
 
@@ -92,12 +57,12 @@ impl BackendVectors {
 /// dimension. Shared with the document sink so both scan lanes and every query agree.
 #[cfg(feature = "code-search")]
 pub(crate) fn host_namespace(
-    store: &crate::store::Store,
+    store: &Store,
     config: &Config,
     embedder: &dyn Embedder,
     partition: Option<&str>,
 ) -> Result<VectorNamespace, RetrievalError> {
-    let spec = EmbedderSpec::from_config(config);
+    let spec = crate::scan_retrieval::EmbedderSpec::from_config(config);
     let dim = embedder.dim(&spec)?;
     Ok(VectorNamespace {
         partition: partition
@@ -128,30 +93,24 @@ impl VectorStore for BackendVectors {
     }
 
     #[cfg(feature = "code-search")]
-    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, model: &str) -> usize {
+    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, config: &Config) -> usize {
         // Embeddings are off for this scan: no row can answer the semantic lane, and a zero-length
         // vector would be refused by a real backend.
         if !batches.iter().any(|batch| batch.embedding_dim > 0) {
             return 0;
         }
-        let ns = match self.write_namespace(store, model) {
+        let ns = match self.namespace(store, config) {
             Ok(ns) => ns,
             Err(error) => {
                 tracing::warn!(%error, "code vector rows: the host embedder's namespace is unknown");
                 return 0;
             }
         };
-        let spec = EmbedderSpec {
-            preset: model,
-            max_threads: 0,
-            batch_size: 64,
-            batch_tokens: 0,
-            provider: crate::config::OnnxProvider::default(),
-        };
         let mut written: ahash::AHashSet<String> = ahash::AHashSet::new();
         let mut files_written = 0usize;
         let mut settled: Vec<String> = Vec::new();
         for batch in batches {
+            // A file with no vectors is settled by the scan itself; there is no row to write.
             if batch.embedding_dim == 0 {
                 continue;
             }
@@ -162,9 +121,17 @@ impl VectorStore for BackendVectors {
                 continue;
             }
             let blob = match store.read_chunks_by_hex(&batch.blob_hash) {
-                Ok(Some(blob)) if !blob.chunks.is_empty() => blob,
+                Ok(Some(blob))
+                    if blob.embedding_dim == ns.dim
+                        && blob.embeddings.len() == blob.chunks.len()
+                        && !blob.chunks.is_empty() =>
+                {
+                    blob
+                }
+                // The sidecar has no vectors of this namespace (a legacy or torn blob): the file's
+                // next chunking rewrites it, so it is settled without rows exactly as the local
+                // flush settles one.
                 Ok(Some(_)) => {
-                    // No chunks: nothing to embed, but the file has no owed rows either.
                     settled.push(batch.rel_path);
                     continue;
                 }
@@ -178,22 +145,13 @@ impl VectorStore for BackendVectors {
                     continue;
                 }
             };
-            let texts: Vec<&str> = blob.chunks.iter().map(|chunk| chunk.text.as_str()).collect();
-            let embeddings = match self.embedder.embed_batch(&spec, &texts) {
-                Ok(embeddings) if embeddings.len() == blob.chunks.len() => embeddings,
-                Ok(_) => {
-                    tracing::warn!(rel = %batch.rel_path, "the host embedder returned a short batch");
-                    continue;
-                }
-                Err(error) => {
-                    tracing::warn!(rel = %batch.rel_path, %error, "the host embedder failed; the file stays owed");
-                    continue;
-                }
-            };
+            // `chunk_and_embed` already embedded these chunks through the retrieval's embedder and
+            // persisted the vectors; re-embedding here would pay a remote or metered model twice and
+            // could disagree with the cache the next scan reuses.
             let rows: Vec<crate::vector_backend::VectorRow> = blob
                 .chunks
                 .into_iter()
-                .zip(embeddings)
+                .zip(blob.embeddings)
                 .map(|(chunk, vector)| crate::vector_backend::VectorRow {
                     key: RowKey(chunk.chunk_id),
                     parent: Some(batch.blob_hash.clone()),
@@ -202,11 +160,10 @@ impl VectorStore for BackendVectors {
                     ..crate::vector_backend::VectorRow::default()
                 })
                 .collect();
-            if let Err(error) = self.backend.upsert(
-                &ns,
-                Collection::Code,
-                crate::vector_backend::RowBatch(rows),
-            ) {
+            if let Err(error) = self
+                .backend
+                .upsert(&ns, Collection::Code, crate::vector_backend::RowBatch(rows))
+            {
                 tracing::warn!(rel = %batch.rel_path, %error, "the host backend did not store the code rows");
                 continue;
             }
@@ -220,8 +177,7 @@ impl VectorStore for BackendVectors {
 
     #[cfg(feature = "code-search")]
     fn delete_code_rows(&self, store: &mut Store, config: &Config, paths: &[String]) -> bool {
-        let preset = &config.documents.embedding_preset;
-        let ns = match self.namespace(store, config, preset) {
+        let ns = match self.namespace(store, config) {
             Ok(ns) => ns,
             Err(error) => {
                 tracing::warn!(%error, "code vector sweep: the namespace is unknown; no rows deleted");

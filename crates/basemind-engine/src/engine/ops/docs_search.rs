@@ -226,17 +226,27 @@ mod enabled {
             let ns = self.vector_namespace()?;
             let store = self.store_read();
             let live = LiveDocs::of_store(&store, filters.path.as_ref());
+            // One `doc_key -> blob hash` map for the whole ranking: a hit key is looked up here,
+            // never by scanning every document entry.
+            let blobs: ahash::AHashMap<String, String> = store
+                .index
+                .doc_files
+                .values()
+                .map(|entry| {
+                    (
+                        crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest),
+                        entry.hash_hex.clone(),
+                    )
+                })
+                .collect();
             let cache: std::cell::RefCell<ahash::AHashMap<String, Option<crate::extract::doc::FileMapDoc>>> =
                 std::cell::RefCell::new(ahash::AHashMap::new());
             let resolve = |doc_key: &str, ord: u32| -> Option<crate::lance::docs_schema::DocChunkHit> {
                 let mut cache = cache.borrow_mut();
                 let doc = cache.entry(doc_key.to_string()).or_insert_with(|| {
-                    store
-                        .index
-                        .doc_files
-                        .values()
-                        .find(|entry| crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest) == doc_key)
-                        .and_then(|entry| store.read_doc_by_hex(&entry.hash_hex).ok().flatten())
+                    blobs
+                        .get(doc_key)
+                        .and_then(|hash| store.read_doc_by_hex(hash).ok().flatten())
                 });
                 let doc = doc.as_ref()?;
                 // The local ranker keeps only documents whose extracted keywords include every
@@ -281,7 +291,13 @@ mod enabled {
                 }
             };
             #[cfg(feature = "code-search")]
-            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> = Ok(&function);
+            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> = if self.config.documents.embed {
+                Ok(&function)
+            } else {
+                Err(RetrievalError::ModelUnavailable(
+                    "embeddings are off (`[documents] embed = false`)".to_string(),
+                ))
+            };
             #[cfg(not(feature = "code-search"))]
             let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> =
                 Err(RetrievalError::ModelUnavailable(

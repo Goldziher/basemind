@@ -67,8 +67,8 @@ impl VectorStore for LanceVectors {
     }
 
     #[cfg(feature = "code-search")]
-    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, model: &str) -> usize {
-        flush_code_batches(store, batches, model)
+    fn write_code_rows(&self, store: &mut Store, batches: Vec<PendingCodeBatch>, config: &Config) -> usize {
+        flush_code_batches(store, batches, &config.documents.embedding_preset)
     }
 
     #[cfg(feature = "code-search")]

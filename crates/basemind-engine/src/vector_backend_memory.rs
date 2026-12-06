@@ -47,6 +47,12 @@ impl MemoryBackend {
         self.deleted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The rows of one table; the parity tests compare what a scan wrote with its sidecar.
+    #[cfg(test)]
+    pub(crate) fn rows(&self, ns: &VectorNamespace, collection: Collection) -> Vec<VectorRow> {
+        self.with_rows(ns, collection, |table| table.values().cloned().collect())
+    }
+
     fn with_rows<T>(&self, ns: &VectorNamespace, collection: Collection, work: impl FnOnce(&mut Rows) -> T) -> T {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
         work(tables.entry((ns.clone(), collection)).or_default())
@@ -128,7 +134,17 @@ impl VectorBackend for MemoryBackend {
 
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError> {
         Ok(self.with_rows(ns, collection, |table| {
-            keys.iter().filter(|key| table.contains_key(*key)).cloned().collect()
+            keys.iter()
+                .filter(|key| match collection {
+                    // A document is held under its doc key, which is its chunks' parent, not their
+                    // row key (the Lance document store answers the same question this way).
+                    Collection::Documents => table
+                        .values()
+                        .any(|row| row.parent.as_deref() == Some(key.0.as_str())),
+                    Collection::Code | Collection::Memory => table.contains_key(*key),
+                })
+                .cloned()
+                .collect()
         }))
     }
 
