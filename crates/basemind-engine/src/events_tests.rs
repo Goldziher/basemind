@@ -425,3 +425,81 @@ fn a_gate_built_from_an_engines_workspace_reports_to_that_engine() {
     );
     assert!(sink_b.take().is_empty(), "the other engine's sink hears nothing");
 }
+
+/// A probe that is under the ceiling on its first reading and over it for the next few: the drive's
+/// admit passes, the per-file extract gate has to park once, and the second reading lets it through.
+#[derive(Default)]
+struct ParkOnce {
+    reads: AtomicU32,
+}
+
+impl crate::memory_probe::MemoryProbe for ParkOnce {
+    fn reading(&self) -> Option<crate::sysres::MemoryReading> {
+        let reads = self.reads.fetch_add(1, Ordering::SeqCst);
+        Some(crate::sysres::MemoryReading {
+            used_bytes: if (1..=4).contains(&reads) { 500 * MB } else { 10 * MB },
+            limit_bytes: Some(100 * MB),
+            limit_is_enforced: true,
+            source: crate::sysres::MemorySource::CgroupV2,
+        })
+    }
+}
+
+#[test]
+fn a_workspace_takes_only_the_first_events_sink() {
+    let _serial = serial();
+    install_recorder();
+    init_isolated_cache();
+    let engine = engine_with(Arc::new(Own::default()) as Arc<dyn EngineEvents>);
+    let (workspace, _id, _dir) = workspace_under(&engine);
+
+    let late = Sink::fixed(Arc::new(Own::default()));
+    assert!(
+        !workspace.set_events(late),
+        "a second sink must be refused, not silently kept"
+    );
+}
+
+#[test]
+fn a_per_file_gate_wait_reports_only_to_the_engine_that_ran_the_scan() {
+    let _serial = serial();
+    let _default = install_recorder();
+    init_isolated_cache();
+    let (sink_a, sink_b) = (Arc::new(Own::default()), Arc::new(Own::default()));
+    let engine_a = Engine::builder()
+        .events(Arc::clone(&sink_a) as Arc<dyn EngineEvents>)
+        .memory_probe(Arc::new(ParkOnce::default()))
+        .build()
+        .expect("engine a");
+    let _engine_b = engine_with(Arc::clone(&sink_b) as Arc<dyn EngineEvents>);
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A fresh file over the per-file admit threshold: its extraction goes through the gate.
+    let mut body = String::from("fn main() {}\n");
+    while body.len() < 1_200_000 {
+        body.push_str("// padding for the per-file admission gate\n");
+    }
+    std::fs::write(dir.path().join("large.rs"), &body).expect("write");
+    std::fs::write(dir.path().join("basemind.toml"), "\"$schema\" = \"v1\"\n").expect("config marker");
+    let mut config = config(dir.path());
+    config.resources.max_footprint_mb = crate::config::MaxFootprint::Mebibytes(100);
+    let spec = WorkspaceSpec::path(dir.path()).config(ConfigSource::Explicit(Arc::new(config)));
+    let workspace = Workspace::open(&engine_a, spec).expect("open workspace");
+    let before = recorded().len();
+
+    workspace.rescan(None, EmbedMode::Deferred, false).expect("scan");
+
+    assert!(
+        sink_a
+            .take()
+            .iter()
+            .any(|event| matches!(event, EngineEvent::CallQueued { .. })),
+        "the engine's sink hears the per-file gate's wait"
+    );
+    assert!(sink_b.take().is_empty(), "the other engine's sink hears nothing");
+    assert!(
+        recorded()[before..]
+            .iter()
+            .all(|event| !matches!(event, EngineEvent::CallQueued { .. })),
+        "no gate on an engine's scan may report to the process default"
+    );
+}

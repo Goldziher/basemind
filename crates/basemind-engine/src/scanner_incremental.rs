@@ -174,6 +174,7 @@ fn scan_paths_inner(
     }
     store.retry_vector_store();
     let mut filter = IndexFilter::new(root, config, retrieval)?;
+    filter.set_events(events.clone());
     if verify_named {
         filter.verify_blobs();
     }
@@ -276,7 +277,6 @@ fn scan_paths_inner(
         scope: &scope,
         embed,
         cancel,
-        events: events.clone(),
         warmer: None,
     };
     let DriveOutcome {
@@ -388,6 +388,7 @@ fn scan_paths_inner(
                     },
                     precise,
                     config.resources.max_footprint_mb,
+                    events,
                 )
             })
         }));

@@ -324,6 +324,9 @@ pub struct Filters {
     /// The engine whose pools and memory probe this scan runs under, bound once here so every
     /// worker re-enters the same scope (ADR-0050 decision 7).
     pub(crate) pools: std::sync::Arc<crate::engine::pools::EnginePools>,
+    /// The engine's events sink this pass's admission gates report to; the process default until the
+    /// scan entry point hands over the engine's own.
+    pub(crate) events: crate::events::Sink,
     /// Pre-built `"{root}/"` prefix strings for each skipped submodule root — avoids a `format!`
     /// allocation per candidate file in the `allows` hot path. Empty when there are no submodules
     /// or `config.scan.skip_submodules` is off. `Arc` so [`Filters::dir_pruner`] is a refcount bump.
@@ -448,6 +451,7 @@ impl Filters {
             model_key,
             doc_phase_budget_secs: config.documents.effective_phase_budget_secs(),
             pools: crate::engine::pools::current().unwrap_or_default(),
+            events: crate::events::Sink::process_default(),
             submodule_prefixes,
             eager_l2: config.scan.eager_l2,
             lang: LangRules::from_config(&config.languages).map_err(ScanError::BadLanguage)?,
@@ -466,6 +470,14 @@ impl Filters {
             checkout: None,
             cap: None,
         })
+    }
+
+    /// This pass's admission gate for `setting`, reporting waits to the engine's sink.
+    pub(crate) fn admit_gate(
+        &self,
+        setting: crate::config::MaxFootprint,
+    ) -> crate::backpressure::FootprintGate<impl Fn() -> Option<u64>> {
+        crate::memory_probe::scan_gate(setting).with_events(self.events.clone())
     }
 
     /// Resolve this pass's dependency documentation for the repository at `root` and return its
@@ -841,6 +853,11 @@ impl IndexFilter {
     /// the blob for existing.
     pub(crate) fn verify_blobs(&mut self) {
         self.filters.verify_blobs = true;
+    }
+
+    /// Report this pass's admission waits to `events` instead of the process default.
+    pub(crate) fn set_events(&mut self, events: crate::events::Sink) {
+        self.filters.events = events;
     }
 
     /// Repo-relative, forward-slash path for `abs`, or `None` when `abs` is outside the root.

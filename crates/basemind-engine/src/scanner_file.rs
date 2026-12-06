@@ -456,7 +456,7 @@ fn process_file(
             // Placed BEFORE `index_batch.stage`: parking with a Fjall batch open would turn a ~keep
             // memory problem into a liveness one. ~keep
             if bytes.len() >= LARGE_FILE_ADMIT_BYTES {
-                crate::memory_probe::scan_gate(config.resources.max_footprint_mb).admit();
+                filters.admit_gate(config.resources.max_footprint_mb).admit();
             }
             match extract::extract_l1_l2(lang, &bytes, want_l2 || stale_had_l2) {
                 Ok(pair) => pair,

@@ -43,7 +43,16 @@ fn write(fx: &Fixture, rel: &str, source: &str, marker: &str) -> (String, String
 }
 
 fn start_warmer(fx: &Fixture, cancel: &ScanCancel) -> ResolveWarmer {
-    ResolveWarmer::start(&fx.root, &fx.store, true, NO_CEILING, 3, cancel).expect("a warmer")
+    ResolveWarmer::start(
+        &fx.root,
+        &fx.store,
+        true,
+        NO_CEILING,
+        3,
+        cancel,
+        &crate::events::Sink::process_default(),
+    )
+    .expect("a warmer")
 }
 
 /// What resolving `source` as `rel` yields once stamped with the key the pass uses.
@@ -160,7 +169,17 @@ fn the_warm_up_thread_count_follows_the_scan_pool() {
 }
 
 fn start_limited(fx: &Fixture, limits: WarmLimits) -> ResolveWarmer {
-    ResolveWarmer::start_with(&fx.root, &fx.store, true, NO_CEILING, 3, &ScanCancel::new(), limits).expect("a warmer")
+    ResolveWarmer::start_with(
+        &fx.root,
+        &fx.store,
+        true,
+        NO_CEILING,
+        3,
+        &ScanCancel::new(),
+        &crate::events::Sink::process_default(),
+        limits,
+    )
+    .expect("a warmer")
 }
 
 #[test]

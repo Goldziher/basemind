@@ -49,7 +49,6 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         scope: &scope,
         embed: EmbedMode::Deferred,
         cancel: &cancel,
-        events: Default::default(),
         warmer: None,
     };
     let pool = scanner_pool(config.resources.scan_threads).expect("pool");

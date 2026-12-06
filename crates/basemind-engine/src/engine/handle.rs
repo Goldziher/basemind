@@ -103,7 +103,12 @@ impl Engine {
     /// pools and probe its scans run under, and the events sink it reports to.
     pub(super) fn equip(&self, workspace: &super::Workspace) {
         workspace.set_pools(Arc::clone(&self.pools));
-        workspace.set_events(self.seams.events.clone());
+        // A second engine equipping a workspace another one already equipped would silently keep the
+        // first engine's sink; the workspace is opened once per engine, so that is a bug.
+        debug_assert!(
+            workspace.set_events(self.seams.events.clone()),
+            "workspace already equipped with a sink"
+        );
         if let Some(estimate) = &self.seams.token_estimate {
             workspace.set_token_estimate(Arc::clone(estimate));
         }

@@ -258,8 +258,8 @@ pub(crate) struct WorkspacePool {
     /// or hosted — observes at per-file granularity.
     scan_cancel: ScanCancel,
     /// Where this pool's scans and evictions report: the engine's sink when the host installs one,
-    /// else the process default. The pool owns it so a process default installed later cannot split
-    /// one pool's events across two sinks.
+    /// else the process default. Until #559 wires an engine sink into the pool this is read per emit,
+    /// so a process default installed later still reaches it.
     events: crate::events::Sink,
     /// Raised whenever a completed pass displaced artifacts (tier migration or epoch re-extraction),
     /// so the daemon reclaims the orphaned blobs promptly instead of waiting out the maintenance

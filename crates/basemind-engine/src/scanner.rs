@@ -485,31 +485,7 @@ pub fn scan_with_observer(
 }
 
 /// [`scan_with_observer`] reporting to the engine's `events` sink instead of the process default.
-#[allow(clippy::too_many_arguments)]
-pub fn scan_with_observer_with_sink(
-    events: &crate::events::Sink,
-    root: &Path,
-    store: &mut Store,
-    config: &Config,
-    source: ScanSource,
-    embed: EmbedMode,
-    cancel: &ScanCancel,
-    observer: &mut dyn ScanObserver,
-    retrieval: Retrieval,
-) -> Result<ScanReport, ScanError> {
-    scan_with_observer_capped_with_sink(
-        events,
-        root,
-        store,
-        config,
-        source,
-        embed,
-        cancel,
-        observer,
-        retrieval,
-        crate::store_gc_workspace_cap::WorkspaceCaps::current(),
-    )
-}
+pub use crate::scanner_sink::scan_with_observer_with_sink;
 
 /// [`scan_with_observer`] with the operator's byte caps named explicitly, so a test can hold a pass
 /// to a cap without touching the process-wide engine configuration, reporting to the engine's
@@ -552,6 +528,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
+    filters.events = events.clone();
     filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_policy::detect(store, config))
@@ -600,6 +577,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
             config.resources.max_footprint_mb,
             scan_workers,
             cancel,
+            events,
         )
     } else {
         None
@@ -612,7 +590,6 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         scope: &scope,
         embed,
         cancel,
-        events: events.clone(),
         warmer: warmer.as_ref(),
     };
     let bm25_pass = crate::scanner_flush::begin_bm25_pass_if_any(store, config, true);
@@ -843,6 +820,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
                         &before,
                         named,
                         config.scan.incremental_resolve_max,
+                        events,
                     )
                 }));
                 resolved = complete;
