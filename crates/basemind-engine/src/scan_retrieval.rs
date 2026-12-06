@@ -288,6 +288,12 @@ pub struct Retrieval {
     /// which it can only build once it knows the workspace's repository group.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) local_backend: bool,
+    /// Whether document search reads this build's own document lane. A host backend only replaces
+    /// it in a build with `code-search`, so a documents-only build keeps the local lane (and its
+    /// Lance directory) even when a host backend is installed; host document vectors need
+    /// `code-search`.
+    #[cfg(feature = "documents")]
+    pub(crate) documents_local: bool,
     /// The partition a host's vector rows live under (`VectorNamespace::partition`); `None` uses the
     /// workspace's repository group. A host that vectorises into its own partition sets it with
     /// [`Retrieval::partition`], and its scan writes, sweeps and queries all name the same partition.
@@ -342,6 +348,14 @@ impl Retrieval {
     #[must_use]
     pub(crate) fn uses_local_backend(&self) -> bool {
         self.local_backend
+    }
+
+    /// Whether document search reads this build's own document lane (the case in a documents-only
+    /// build, whose host document sink the wiring cannot install).
+    #[cfg(feature = "documents")]
+    #[must_use]
+    pub(crate) fn uses_local_documents(&self) -> bool {
+        self.documents_local
     }
 
     /// The host's backend, when it supplied one.

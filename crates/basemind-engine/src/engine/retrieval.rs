@@ -142,6 +142,13 @@ impl Workspace {
         self.retrieval().uses_local_backend()
     }
 
+    /// Whether document search reads this build's own document lane: true in a documents-only
+    /// build, whose host document sink the wiring cannot install.
+    #[cfg(feature = "documents")]
+    pub(crate) fn uses_local_documents(&self) -> bool {
+        self.retrieval().uses_local_documents()
+    }
+
     /// The namespace the workspace's vectors live in: its repository group, and the embedding
     /// model and dimension the configured preset produces.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]

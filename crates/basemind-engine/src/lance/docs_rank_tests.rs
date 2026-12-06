@@ -27,6 +27,206 @@ fn request(query: &str, format: Option<&str>, keywords: Option<&str>, path: Opti
     }
 }
 
+/// A [`crate::vector_backend::VectorBackend`] that records the filters and fetch sizes the host
+/// lanes ask for, over an in-memory table.
+#[cfg(feature = "code-search")]
+#[derive(Default)]
+struct Recording {
+    inner: crate::vector_backend_memory::MemoryBackend,
+    filters: std::sync::Mutex<Vec<crate::vector_backend::Filter>>,
+    fetched: std::sync::Mutex<Vec<usize>>,
+}
+
+#[cfg(feature = "code-search")]
+impl crate::vector_backend::VectorBackend for Recording {
+    fn capabilities(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+    ) -> Result<crate::vector_backend::VectorCapabilities, crate::scan_retrieval::RetrievalError> {
+        self.inner.capabilities(ns)
+    }
+
+    fn upsert(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        rows: crate::vector_backend::RowBatch,
+    ) -> Result<(), crate::scan_retrieval::RetrievalError> {
+        self.inner.upsert(ns, collection, rows)
+    }
+
+    fn delete(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        keys: &[crate::vector_backend::RowKey],
+        filter: &crate::vector_backend::Filter,
+    ) -> Result<(), crate::scan_retrieval::RetrievalError> {
+        self.inner.delete(ns, collection, keys, filter)
+    }
+
+    fn present(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        keys: &[crate::vector_backend::RowKey],
+    ) -> Result<crate::vector_backend::KeySet, crate::scan_retrieval::RetrievalError> {
+        self.inner.present(ns, collection, keys)
+    }
+
+    fn nearest(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        query: &[f32],
+        filter: &crate::vector_backend::Filter,
+        k: usize,
+    ) -> Result<Vec<crate::vector_backend::VectorHit>, crate::scan_retrieval::RetrievalError> {
+        self.filters.lock().unwrap().push(filter.clone());
+        self.fetched.lock().unwrap().push(k);
+        self.inner.nearest(ns, collection, query, filter, k)
+    }
+
+    fn lexical(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+        collection: crate::vector_backend::Collection,
+        text: &str,
+        filter: &crate::vector_backend::Filter,
+        k: usize,
+        fuzzy: bool,
+    ) -> Result<Vec<crate::vector_backend::VectorHit>, crate::scan_retrieval::RetrievalError> {
+        self.filters.lock().unwrap().push(filter.clone());
+        self.fetched.lock().unwrap().push(k);
+        self.inner.lexical(ns, collection, text, filter, k, fuzzy)
+    }
+
+    fn maintain(
+        &self,
+        ns: &crate::vector_backend::VectorNamespace,
+    ) -> Result<(), crate::scan_retrieval::RetrievalError> {
+        self.inner.maintain(ns)
+    }
+}
+
+#[cfg(feature = "code-search")]
+fn host_ns() -> crate::vector_backend::VectorNamespace {
+    crate::vector_backend::VectorNamespace {
+        partition: "test".to_string(),
+        model: crate::vector_backend::ModelId("m".to_string()),
+        dim: 2,
+    }
+}
+
+#[cfg(feature = "code-search")]
+fn host_row(doc: &str, ord: u32, vector: [f32; 2]) -> crate::vector_backend::VectorRow {
+    crate::vector_backend::VectorRow {
+        key: crate::vector_backend::RowKey(format!("{doc}\u{1}{ord}")),
+        parent: Some(doc.to_string()),
+        ordinal: ord,
+        vector: vector.to_vec(),
+        ..crate::vector_backend::VectorRow::default()
+    }
+}
+
+#[cfg(feature = "code-search")]
+fn host_query() -> impl Fn(&str) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
+    |_text: &str| Ok(vec![1.0, 0.0])
+}
+
+/// A host backend cannot be handed an unbounded pre-filter: above [`LIVE_KEYS_PREFILTER`] allowed
+/// keys the lanes post-filter instead, and no hit outside a live document is served.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_host_ranking_over_many_live_documents_posts_no_unbounded_parent_filter() {
+    use crate::vector_backend::{Collection, RowBatch, VectorBackend};
+
+    let backend = Recording::default();
+    let ns = host_ns();
+    let mut by_key = AHashMap::new();
+    let mut rows = Vec::new();
+    for at in 0..=LIVE_KEYS_PREFILTER {
+        let doc = format!("live{at}");
+        by_key.insert(doc.clone(), vec![format!("{doc}.md")]);
+        rows.push(host_row(&doc, 0, [1.0, 0.0]));
+    }
+    for at in 0..5 {
+        rows.push(host_row(&format!("dead{at}"), 0, [1.0, 0.0]));
+    }
+    backend
+        .upsert(&ns, Collection::Documents, RowBatch(rows))
+        .expect("seed rows");
+    let filters = Filters::parse(&request("q", None, None, None), None).expect("filters");
+    let embed = host_query();
+    let ranking = rank_backend(
+        "q",
+        &filters,
+        LiveDocs { by_key },
+        &backend,
+        &ns,
+        Ok(&embed),
+        |doc, ord| Some(hit(doc, ord)),
+        None,
+        &|| false,
+    )
+    .expect("ranking");
+    assert!(
+        backend.filters.lock().unwrap().iter().all(|filter| filter.parents.is_none()),
+        "the allowed set stayed out of the backend filter"
+    );
+    assert!(
+        ranking.hits.iter().all(|hit| hit.doc.starts_with("live")),
+        "no hit outside a live document is served"
+    );
+}
+
+/// A keyword filter can only run after ranking on a host backend, so the lane over-fetches: a
+/// matching document that ranks below a full page of non-matching hits is still found.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_keyword_filter_widens_past_a_full_page_of_non_matching_hits() {
+    use crate::vector_backend::{Collection, RowBatch, VectorBackend};
+
+    let backend = Recording::default();
+    let ns = host_ns();
+    let mut by_key = AHashMap::new();
+    let mut rows = Vec::new();
+    // More than one page of non-matching hits outrank the one keyword-matching document.
+    for at in 0..(LANE_CANDIDATES * 2) {
+        let doc = format!("other{at}");
+        by_key.insert(doc.clone(), vec![format!("{doc}.md")]);
+        rows.push(host_row(&doc, 0, [1.0, 0.0]));
+    }
+    by_key.insert("needle".to_string(), vec!["needle.md".to_string()]);
+    rows.push(host_row("needle", 0, [0.0, 1.0]));
+    backend
+        .upsert(&ns, Collection::Documents, RowBatch(rows))
+        .expect("seed rows");
+    let filters = Filters::parse(&request("q", None, Some("wanted"), None), None).expect("filters");
+    let embed = host_query();
+    let ranking = rank_backend(
+        "q",
+        &filters,
+        LiveDocs { by_key },
+        &backend,
+        &ns,
+        Ok(&embed),
+        |doc, ord| (doc == "needle").then(|| hit(doc, ord)),
+        None,
+        &|| false,
+    )
+    .expect("ranking");
+    assert_eq!(
+        ranking.hits.first().map(|hit| hit.doc.as_str()),
+        Some("needle"),
+        "the keyword-matching document was found beyond the first page"
+    );
+    assert!(
+        backend.fetched.lock().unwrap().iter().any(|&k| k > LANE_CANDIDATES),
+        "the lane widened past one page"
+    );
+}
+
 #[test]
 fn allowed_keys_in_the_predicate_need_no_projection() {
     let predicate = DocPredicate {

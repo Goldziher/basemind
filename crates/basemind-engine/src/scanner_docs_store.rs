@@ -158,66 +158,11 @@ fn live_docs(store: &Store, config: &Config, filters: &Filters) -> AHashMap<Stri
     live
 }
 
-/// The rows of one document: its document row and one row per chunk. A chunk carries its vector when
-/// `with_vectors` and the vector is whole. A document over `[documents] max_chunks_per_document` keeps
-/// every chunk row: the cap bounds embedding, not search, so the lexical lane still finds it.
-pub(crate) fn build_doc_rows(doc: FileMapDoc, key: String, with_vectors: bool) -> DocRows {
-    let title = doc
-        .metadata
-        .iter()
-        .find(|(name, value)| {
-            (name.eq_ignore_ascii_case("title") || name.eq_ignore_ascii_case("subject")) && !value.trim().is_empty()
-        })
-        .map(|(_, value)| value.trim().to_string());
-    let mut keywords: Vec<String> = doc.keywords.iter().map(|k| k.text.trim().to_lowercase()).collect();
-    keywords.sort_unstable();
-    keywords.dedup();
-    let dim = usize::from(doc.embedding_dim);
-    let entities = &doc.entities;
-    let chunks = doc
-        .chunks
-        .into_iter()
-        .enumerate()
-        .map(|(ord, chunk)| {
-            let mut entity_cats: Vec<String> = entities
-                .iter()
-                .filter(|e| e.start < chunk.byte_end && e.end > chunk.byte_start)
-                .map(|e| e.category.to_lowercase())
-                .collect();
-            entity_cats.sort_unstable();
-            entity_cats.dedup();
-            let embedding = (with_vectors && dim > 0 && chunk.embedding.len() == dim).then_some(chunk.embedding);
-            DocChunkRow {
-                chunk_ord: u32::try_from(ord).unwrap_or(u32::MAX),
-                chunk_kind: if chunk.kind.is_empty() {
-                    "unknown".to_string()
-                } else {
-                    chunk.kind
-                },
-                page_start: chunk.page_start,
-                page_end: chunk.page_end,
-                section: (!chunk.section.is_empty()).then(|| chunk.section.join(SECTION_SEPARATOR)),
-                line_start: chunk.line_start,
-                line_end: chunk.line_end,
-                byte_start: chunk.byte_start,
-                byte_end: chunk.byte_end,
-                entity_cats,
-                text: chunk.text,
-                embedding,
-            }
-        })
-        .collect();
-    DocRows {
-        doc_key: key,
-        mime_group: mime_group(&doc.mime_type).to_string(),
-        mime_type: doc.mime_type,
-        title,
-        keywords,
-        chunks,
-        package: None,
-        package_version: None,
-    }
-}
+/// The rows of one document, split into `scanner_docs_rows.rs` to keep this module within the line
+/// cap.
+#[path = "scanner_docs_rows.rs"]
+mod rows;
+pub(crate) use rows::build_doc_rows;
 
 /// Bring the store in line with the view's document map: write the rows of every live document
 /// the store lacks (or holds without the vectors it now has), settle their paths in the owed set,
@@ -691,6 +636,27 @@ impl BackendDocuments {
     fn displaced(blob: &FileMapDoc, doc: &LiveDoc) -> bool {
         !blob.config_digest.is_empty() && blob.config_digest != doc.digest
     }
+
+    /// Record on the view's entries that `paths` now hold host vector rows. A document whose
+    /// first pass could not embed (the host embedder's dimension failed) settles here instead of
+    /// being re-extracted: the host lane embeds the blob's chunk text, then the entry says so.
+    fn settle_embedding(&self, store: &mut Store, paths: &[String], config: &Config) {
+        for path in paths {
+            let Some(entry) = store.lookup_doc(path.as_str()).cloned() else {
+                continue;
+            };
+            if entry.embedded && entry.embed_attempted && entry.embedding_preset == config.documents.embedding_preset {
+                continue;
+            }
+            let mut settled = entry;
+            settled.embedded = true;
+            settled.embed_attempted = true;
+            settled
+                .embedding_preset
+                .clone_from(&config.documents.embedding_preset);
+            store.upsert_doc(path.as_str(), settled);
+        }
+    }
 }
 
 #[cfg(feature = "code-search")]
@@ -760,7 +726,12 @@ impl DocumentSink for BackendDocuments {
     }
 
     fn embedder_ready(&self, config: &Config) -> bool {
-        self.inner.embedder_ready(config)
+        // Probe the host embedder, not the local xberg model: the host lane embeds chunk text
+        // itself at flush, so only this backend's model can say whether a document can pay its
+        // vectors now.
+        self.embedder
+            .dim(&EmbedderSpec::from_config(config))
+            .is_ok_and(|dim| dim > 0)
     }
 
     fn requeue(
@@ -832,7 +803,7 @@ impl DocumentSink for BackendDocuments {
         };
         let eligible: AHashSet<&String> = live
             .iter()
-            .filter(|(_, doc)| doc.want_vectors && doc.embedded)
+            .filter(|(_, doc)| doc.want_vectors)
             .map(|(key, _)| key)
             .collect();
         let absent: Vec<&String> = keys
@@ -850,11 +821,20 @@ impl DocumentSink for BackendDocuments {
             }
         }
         let queued: AHashSet<&String> = todo.iter().copied().chain(beyond.iter().copied()).collect();
-        let mut settled: Vec<String> = keys
-            .iter()
-            .filter(|key| present.contains(&RowKey((*key).clone())) || !queued.contains(key))
-            .flat_map(|key| live[key.as_str()].paths.iter().cloned())
-            .collect();
+        let mut settled: Vec<String> = Vec::new();
+        for key in &keys {
+            let doc = &live[key.as_str()];
+            let held = present.contains(&RowKey(key.clone()));
+            if !held && queued.contains(key) {
+                continue;
+            }
+            // A document whose rows the host already holds settles its entries here: its first
+            // pass may have failed to embed without leaving the entry a settled shape.
+            if held && doc.want_vectors {
+                self.settle_embedding(store, &doc.paths, config);
+            }
+            settled.extend(doc.paths.iter().cloned());
+        }
         let mut damaged: Vec<String> = Vec::new();
         let mut written = 0usize;
         for key in todo {
@@ -885,8 +865,8 @@ impl DocumentSink for BackendDocuments {
                     };
                     match self.backend.upsert(&ns, Collection::Documents, batch) {
                         Ok(()) => {
-                            
                             written += 1;
+                            self.settle_embedding(store, &doc.paths, config);
                             settled.extend(doc.paths.iter().cloned());
                         }
                         Err(error) => tracing::warn!(key, %error, "the host backend did not store the document rows"),
@@ -945,11 +925,26 @@ impl DocumentSink for BackendDocuments {
 
     fn purge_unembedded(&self, store: &mut Store, config: &Config, filters: &Filters, _scope: &str) -> bool {
         let live = live_docs(store, config, filters);
-        let dead: Vec<RowKey> = live
+        let mut dead: Vec<RowKey> = live
             .iter()
             .filter(|(_, doc)| !doc.want_vectors)
             .map(|(key, _)| RowKey(key.clone()))
             .collect();
+        if dead.is_empty() {
+            return true;
+        }
+        // The rows are shared by the group (ADR-0037 rule 3): a document another view names keeps
+        // them, exactly as the local `strip_unwanted_vectors` retains what `sibling_doc_keys` names.
+        match store.sibling_doc_keys() {
+            Ok(siblings) => dead.retain(|key| !siblings.contains(&key.0)),
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "the group's other documents are unknown; excluded documents keep their vectors"
+                );
+                return false;
+            }
+        }
         self.sweep(store, config, dead)
     }
 }

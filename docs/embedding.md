@@ -145,6 +145,12 @@ scan writes its code chunks (embedded with `Retrieval`'s `Embedder`) and its doc
 backend, under the namespace its searches read: `Retrieval::partition(name)` sets that namespace's
 partition instead of the repository group.
 
+A build with `documents` and no `code-search` keeps the local document lane even when a host
+backend is installed: host document vectors need `code-search` (the host embedder and the document
+sink that writes them are wired in only then), so `docs_search` reads the local `lance/` store and
+the scan keeps writing it. `Retrieval::documents` can still replace that lane with a host sink in
+such a build.
+
 `VectorCapabilities::host_collected` says the host removes dead rows itself: the engine's sweeps
 then never call `delete`, so a store shared by several hosts never loses a key this process did not
 see die. `VectorCapabilities::lexical` says the backend has a lexical lane; `docs_search` runs it

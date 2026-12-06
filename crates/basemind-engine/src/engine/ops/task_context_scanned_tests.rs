@@ -76,7 +76,10 @@ fn a_roomy_budget_cuts_nothing_and_a_tiny_one_says_what_it_cut() {
     assert_eq!(tiny.token_budget, 1);
     assert!(tiny.budgeted);
     assert_eq!(tiny.truncated, tiny.omitted > 0);
-    assert_eq!(tiny.truncated_reason, tiny.truncated.then_some("token_budget"));
+    assert_eq!(
+        tiny.truncated_reason.as_deref(),
+        tiny.truncated.then_some("token_budget")
+    );
     assert_eq!(
         tiny.items.len() + tiny.omitted,
         roomy.items.len() + roomy.omitted,

@@ -270,6 +270,7 @@ fn a_host_backend_settles_its_documents_and_the_second_pass_reuses_the_blob() {
     );
     assert!(first.stats.docs_indexed > 0, "the document was extracted");
 
+    let writes_before = backend.upserted().len();
     let second = crate::scanner::scan(
         root.path(),
         &mut store,
@@ -279,6 +280,15 @@ fn a_host_backend_settles_its_documents_and_the_second_pass_reuses_the_blob() {
         retrieval.clone(),
     )
     .expect("second scan");
+    let document_writes: Vec<_> = backend.upserted()[writes_before..]
+        .iter()
+        .filter(|(collection, _)| *collection == Collection::Documents)
+        .cloned()
+        .collect();
+    assert!(
+        document_writes.is_empty(),
+        "present names a document by its parent: the unchanged pass rewrites no row"
+    );
     assert!(
         store.pending_vectors.docs().is_empty(),
         "nothing stays owed after the second scan"
@@ -292,6 +302,78 @@ fn a_host_backend_settles_its_documents_and_the_second_pass_reuses_the_blob() {
         .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
         .expect("docs_search answers after the second scan");
     assert!(!docs.page.hits.is_empty(), "the reused rows still answer");
+}
+
+/// A host embedder whose dimension the first scan cannot name must not hide the document forever.
+/// The entry records the attempt (so the file is not re-extracted every pass), and the next scan —
+/// with a working embedder — writes its rows from the stored blob.
+#[test]
+fn a_document_whose_first_host_embedding_failed_is_written_by_the_next_scan() {
+    struct Broken;
+
+    impl Embedder for Broken {
+        fn dim(&self, _spec: &EmbedderSpec<'_>) -> Result<u16, RetrievalError> {
+            Err(RetrievalError::ModelUnavailable("no host model".to_string()))
+        }
+
+        fn model_id(&self, _spec: &EmbedderSpec<'_>) -> String {
+            "broken".to_string()
+        }
+
+        fn embed_batch(&self, _spec: &EmbedderSpec<'_>, _texts: &[&str]) -> Result<Vec<Vec<f32>>, RetrievalError> {
+            Err(RetrievalError::ModelUnavailable("no host model".to_string()))
+        }
+    }
+
+    crate::store::init_isolated_cache();
+    let root = fixture("recover");
+    let config = config();
+    let backend = backend_with(VectorCapabilities {
+        lexical: true,
+        host_collected: false,
+    });
+    let mut store = Store::open(root.path(), crate::store::VIEW_WORKING).expect("open store");
+    let broken = Retrieval::none().embedder(Arc::new(Broken)).backend(backend.clone());
+    crate::scanner::scan(
+        root.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        broken,
+    )
+    .expect("first scan");
+    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&store, &config, &Fixed, None)
+        .expect("namespace");
+    let key = doc_key_of(&store, "guide.md");
+    assert!(
+        !documents_held(&backend, &ns).contains(&key),
+        "the first pass could not vector the document"
+    );
+
+    let working = Retrieval::none().embedder(Arc::new(Fixed)).backend(backend.clone());
+    let second = crate::scanner::scan(
+        root.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        working.clone(),
+    )
+    .expect("second scan");
+    assert!(
+        documents_held(&backend, &ns).contains(&key),
+        "the second pass writes the owed document's rows"
+    );
+    assert_eq!(
+        second.stats.docs_indexed, second.stats.reused_doc_extraction,
+        "the second pass recovered from the stored blob, without re-extracting"
+    );
+    let workspace = serve(store, root.path(), &config, &working);
+    let docs = workspace
+        .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
+        .expect("docs_search answers after recovery");
+    assert!(!docs.page.hits.is_empty(), "the recovered rows answer");
 }
 
 /// With `[documents] embed = false` the host writes no document rows, and `docs_search` names the

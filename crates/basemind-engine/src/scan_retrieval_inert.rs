@@ -36,6 +36,8 @@ impl Retrieval {
             backend: std::sync::Arc::new(Inert),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             local_backend: false,
+            #[cfg(feature = "documents")]
+            documents_local: true,
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             partition: None,
         }

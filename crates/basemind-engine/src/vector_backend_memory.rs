@@ -19,6 +19,7 @@ pub struct MemoryBackend {
     tables: Mutex<HashMap<(VectorNamespace, Collection), Rows>>,
     capabilities: VectorCapabilities,
     deleted: Mutex<Vec<(Collection, RowKey)>>,
+    upserted: Mutex<Vec<(Collection, RowKey)>>,
 }
 
 impl MemoryBackend {
@@ -45,6 +46,16 @@ impl MemoryBackend {
     #[must_use]
     pub fn deleted(&self) -> Vec<(Collection, RowKey)> {
         self.deleted.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Every `(collection, key)` written by [`VectorBackend::upsert`], in call order. A host that
+    /// echoes its own writes reads this; the scan's parity tests count a pass's writes with it.
+    #[must_use]
+    pub fn upserted(&self) -> Vec<(Collection, RowKey)> {
+        self.upserted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The rows of one table; the parity tests compare what a scan wrote with its sidecar.
@@ -107,11 +118,14 @@ impl VectorBackend for MemoryBackend {
                 .into(),
             ));
         }
+        let keys: Vec<RowKey> = rows.0.iter().map(|row| row.key.clone()).collect();
         self.with_rows(ns, collection, |table| {
             for row in rows.0 {
                 table.insert(row.key.clone(), row);
             }
         });
+        let mut written = self.upserted.lock().unwrap_or_else(PoisonError::into_inner);
+        written.extend(keys.into_iter().map(|key| (collection, key)));
         Ok(())
     }
 

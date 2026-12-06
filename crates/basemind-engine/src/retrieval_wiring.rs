@@ -29,6 +29,9 @@ impl Retrieval {
                 std::sync::Arc::clone(&self.embedder),
                 self.partition.clone(),
             ));
+            // The host document sink owns document search: host document vectors need
+            // `code-search`. A documents-only build keeps the local lane below.
+            self.documents_local = false;
         }
         self.backend = backend;
         self.local_backend = false;

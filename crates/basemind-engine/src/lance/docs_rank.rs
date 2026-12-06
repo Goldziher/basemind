@@ -340,8 +340,13 @@ pub fn rank_backend(
         .capabilities(ns)
         .map_err(|error| DocsSearchError::Store(format!("{error}")))?;
     let allowed: AHashSet<String> = live.by_key.keys().cloned().collect();
+    // A backend pre-filter is bounded: the host builds its own SQL from it, so only a set that fits
+    // `LIVE_KEYS_PREFILTER` goes in. Above that (and whenever a keyword filter can only be applied
+    // after ranking) the lanes over-fetch and project, exactly as the local lanes do.
+    let prefilter = allowed.len() <= LIVE_KEYS_PREFILTER;
+    let widening = !prefilter || !filters.keywords.is_empty();
     let filter = Filter {
-        parents: Some(allowed.iter().cloned().map(RowKey).collect()),
+        parents: prefilter.then(|| allowed.iter().cloned().map(RowKey).collect()),
         mime_type: filters.mime_type.clone(),
         mime_group: filters.format.clone(),
         entity_category: filters.entity.clone(),
@@ -349,6 +354,9 @@ pub fn rank_backend(
     };
     let to_hit = |hit: crate::vector_backend::VectorHit| -> Option<DocChunkHit> {
         let (doc, ord) = hit.key.0.split_once('\u{1}')?;
+        if !allowed.contains(doc) {
+            return None;
+        }
         resolve(doc, ord.parse().ok()?)
     };
 
@@ -376,15 +384,25 @@ pub fn rank_backend(
                             ),
                         });
                     } else {
-                        match backend.nearest(ns, Collection::Documents, &vector, &filter, LANE_CANDIDATES) {
-                            Ok(hits) => {
+                        let hits = host_project(
+                            cancelled,
+                            widening,
+                            |k| backend.nearest(ns, Collection::Documents, &vector, &filter, k),
+                            to_hit,
+                        );
+                        match hits {
+                            Ok((hits, capped)) => {
                                 ranking.lanes_ran.push(LANE_VECTOR.to_string());
                                 ranking.vector_mode = Some("exact".to_string());
-                                lanes.push((LANE_VECTOR, hits.into_iter().filter_map(to_hit).collect()));
+                                if capped {
+                                    ranking.truncated_reason = Some("liveness_depth".to_string());
+                                }
+                                lanes.push((LANE_VECTOR, hits));
                             }
-                            Err(error) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                            Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+                            Err(LaneError::Failed(reason)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
                                 lane: LANE_VECTOR.to_string(),
-                                reason: format!("{error}"),
+                                reason,
                             }),
                         }
                     }
@@ -395,27 +413,37 @@ pub fn rank_backend(
 
     stop()?;
     if caps.lexical {
-        let run = |fuzzy: bool| backend.lexical(ns, Collection::Documents, query, &filter, LANE_CANDIDATES, fuzzy);
+        let run = |fuzzy: bool| {
+            host_project(
+                cancelled,
+                widening,
+                |k| backend.lexical(ns, Collection::Documents, query, &filter, k, fuzzy),
+                to_hit,
+            )
+        };
         match run(false) {
-            Ok(exact) => {
-                let mut hits: Vec<DocChunkHit> = exact.into_iter().filter_map(&to_hit).collect();
+            Ok((exact, mut capped)) => {
+                let mut hits = exact;
                 let mut fuzzy_ran = false;
                 if hits.len() < LEXICAL_FUZZY_BELOW
-                    && let Ok(wider) = run(true)
+                    && let Ok((wider, wider_capped)) = run(true)
+                    && wider.len() > hits.len()
                 {
-                    let wider: Vec<DocChunkHit> = wider.into_iter().filter_map(&to_hit).collect();
-                    if wider.len() > hits.len() {
-                        hits = wider;
-                        fuzzy_ran = true;
-                    }
+                    hits = wider;
+                    capped = wider_capped;
+                    fuzzy_ran = true;
+                }
+                if capped {
+                    ranking.truncated_reason = Some("liveness_depth".to_string());
                 }
                 ranking.lexical_fuzzy |= fuzzy_ran;
                 ranking.lanes_ran.push(LANE_LEXICAL.to_string());
                 lanes.push((LANE_LEXICAL, hits));
             }
-            Err(error) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+            Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+            Err(LaneError::Failed(error)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
                 lane: LANE_LEXICAL.to_string(),
-                reason: format!("{error}"),
+                reason: error,
             }),
         }
     } else {
@@ -442,6 +470,44 @@ pub fn rank_backend(
         rerank(query, settings, &mut ranking, &RerankControl::new(cancelled));
     }
     Ok(ranking)
+}
+
+/// A host lane's hits: fetch [`LANE_CANDIDATES`] when the backend pre-filtered them, or over-fetch
+/// and widen (3x, doubling, up to [`LIVE_WIDEN_CAP`]) through `keep` until enough pass or the
+/// backend runs out. `keep` is where a projected hit is rejected: outside the live documents, or
+/// without the requested keywords. Returns the hits and whether the cap was reached short of
+/// enough.
+fn host_project(
+    cancelled: &dyn Fn() -> bool,
+    widening: bool,
+    mut search: impl FnMut(usize) -> Result<Vec<crate::vector_backend::VectorHit>, crate::scan_retrieval::RetrievalError>,
+    keep: impl Fn(crate::vector_backend::VectorHit) -> Option<DocChunkHit>,
+) -> Result<(Vec<DocChunkHit>, bool), LaneError> {
+    let mut fetch_checked = |k: usize| {
+        if cancelled() {
+            return Err(LaneError::Cancelled);
+        }
+        search(k).map_err(|error| LaneError::Failed(format!("{error}")))
+    };
+    if !widening {
+        let hits = fetch_checked(LANE_CANDIDATES)?.into_iter().filter_map(&keep).collect();
+        return Ok((hits, false));
+    }
+    let mut fetch = (LANE_CANDIDATES * 3).max(LANE_CANDIDATES + 64);
+    loop {
+        let found = fetch_checked(fetch)?;
+        let exhausted = found.len() < fetch;
+        let mut kept: Vec<DocChunkHit> = found.into_iter().filter_map(&keep).collect();
+        if kept.len() >= LANE_CANDIDATES || exhausted {
+            kept.truncate(LANE_CANDIDATES);
+            return Ok((kept, false));
+        }
+        if fetch >= LIVE_WIDEN_CAP {
+            kept.truncate(LANE_CANDIDATES);
+            return Ok((kept, true));
+        }
+        fetch = (fetch * 2).min(LIVE_WIDEN_CAP);
+    }
 }
 
 /// Why a lane gave no ranking: it could not run (the reason is reported on the ranking), or the
