@@ -15,7 +15,7 @@ use crate::store_layout::{
     STATUS_SIDECAR_SCHEMA_VER, ScanHealth, StatusSidecar, read_status_sidecar, status_sidecar_path,
 };
 
-/// [`write_status_sidecar`](crate::store_layout::write_status_sidecar) recording `resolution` too —
+/// [`crate::store_layout::write_status_sidecar`](crate::store_layout::write_status_sidecar) recording `resolution` too —
 /// the degraded-resolution summary a finished scan computed. A caller with no summary (`None`)
 /// writes none, so a healthy scan leaves the field absent.
 pub fn write_status_sidecar_with_resolution(
@@ -90,7 +90,7 @@ impl Store {
     ///
     /// A no-op for non-working views: the statusline only ever reflects the working view, and writing
     /// from a `staged`/`rev-*` scan would clobber it with the wrong counts. Best-effort — a failed
-    /// write is swallowed by [`write_status_sidecar`], so it never affects a scan's success.
+    /// write is swallowed by [`crate::store_layout::write_status_sidecar`], so it never affects a scan's success.
     ///
     /// Keeps the completeness fields the last full scan recorded: an incremental update refreshes
     /// counts but must not mark a partial or unresolved index healthy.

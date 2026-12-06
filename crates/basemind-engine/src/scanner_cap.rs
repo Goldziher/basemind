@@ -6,7 +6,7 @@
 //! once, before the drive, then charges every file's staged index rows to a running total. When the
 //! total would pass the cap the pass trips a stop that is checked at each candidate, so the rows
 //! already committed are kept, the remaining candidates are skipped, and the scan ends partial
-//! through the ordinary [`ScanHealth::partial`] record (which names the cap).
+//! through the ordinary [`crate::store_layout::ScanHealth::partial`] record (which names the cap).
 //!
 //! The charge is the writer's own staged-byte count per file boundary — the same ledger the memory
 //! ceiling reads — so the check costs one atomic add and compare per file, never a directory walk.

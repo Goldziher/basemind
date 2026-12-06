@@ -55,7 +55,7 @@ pub fn scan_paths_with_cancel(
 }
 
 /// [`scan_paths_with_cancel`] reporting each file's outcome to `observer`. The incremental
-/// counterpart of [`scan_with_observer`]; the same drive loop, so the same O(chunk) bound holds
+/// counterpart of [`crate::scanner::scan_with_observer`]; the same drive loop, so the same O(chunk) bound holds
 /// even when a watcher hands over a very large touched set.
 #[allow(clippy::too_many_arguments)]
 pub fn scan_paths_with_observer(

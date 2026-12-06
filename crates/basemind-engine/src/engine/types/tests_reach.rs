@@ -44,6 +44,7 @@ pub struct TestHit {
 
 /// The answer of `basemind code tests`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct TestsResponse {
     /// What named the target: `file`, `symbol` or `diff`.
     pub target: String,
@@ -90,6 +91,7 @@ pub struct UntestedSymbol {
 
 /// The answer of `basemind code untested`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct UntestedResponse {
     /// Production files a test file reaches by imports.
     pub tested_files: usize,

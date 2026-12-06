@@ -120,6 +120,7 @@ pub struct TruncatedSection {
 /// Answer of `code explain`. A section is absent when it was not asked for or does not apply to
 /// the target kind.
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct ExplainResponse {
     /// `symbol` or `file`.
     pub target: String,

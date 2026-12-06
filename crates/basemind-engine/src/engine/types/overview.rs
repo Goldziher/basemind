@@ -24,6 +24,7 @@ pub struct OverviewParams {
 
 /// Answer of `overview`. Every section is absent when not asked for.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct OverviewResponse {
     /// Indexed code files, their lines and bytes.
     pub files: usize,

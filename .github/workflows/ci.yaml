@@ -387,6 +387,8 @@ jobs:
               jq -r --arg package "$package" '.packages[] | select(.name == $package) | .metadata.docs.rs["cargo-args"] // [] | .[]')
             unshare --net --map-current-user -- cargo doc --no-deps --locked --offline --package "$package" "${args[@]}"
           done
+      - name: The default docs list only the facade; unstable-internals restores the internals
+        run: python3 scripts/check_facade_docs.py
 
   # ~keep The engine crate is published on its own, so a program may embed it without the CLI, the MCP
   # ~keep adapter or the daemon. `crates/engine-embed` is such a program (a workspace of its own, never
