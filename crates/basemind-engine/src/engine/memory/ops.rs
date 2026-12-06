@@ -54,14 +54,16 @@ pub(crate) const KEY_MAX_BYTES: usize = 1024;
 /// frame whole, in the save and in every read of it.
 pub(crate) const NOTE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-/// Refuse a note that cannot be saved: a blank key or one holding a NUL, a key past
-/// [`KEY_MAX_BYTES`], or text and tags past [`NOTE_MAX_BYTES`].
+/// Refuse a note under a key no reader can name (blank, or carrying NUL), a key past
+/// [`KEY_MAX_BYTES`], and a note whose text and tags pass [`NOTE_MAX_BYTES`].
 pub(crate) fn check_note(key: &str, value: &str, tags: &[String]) -> Result<(), MemoryOpError> {
     if key.trim().is_empty() {
-        return Err(MemoryOpError::InvalidKey("`key` must not be empty"));
+        return Err(MemoryOpError::InvalidKey { reason: "must not be empty" });
     }
     if key.contains('\0') {
-        return Err(MemoryOpError::InvalidKey("`key` must not contain a NUL byte"));
+        return Err(MemoryOpError::InvalidKey {
+            reason: "must not contain NUL",
+        });
     }
     if key.len() > KEY_MAX_BYTES {
         return Err(MemoryOpError::TooLong {
@@ -111,6 +113,12 @@ pub enum MemoryOpError {
         /// How many it may name.
         most: usize,
     },
+    /// A key a note may not be saved under.
+    #[error("`key` {reason}")]
+    InvalidKey {
+        /// What is wrong with the key.
+        reason: &'static str,
+    },
     /// A key or a note longer than a save or a request may carry.
     #[error("a memory {what} carries at most {most} bytes, and this one has {bytes}")]
     TooLong {
@@ -121,9 +129,6 @@ pub enum MemoryOpError {
         /// How long it may be.
         most: usize,
     },
-    /// A key that names no note: blank, or holding a NUL byte.
-    #[error("{0}")]
-    InvalidKey(&'static str),
     /// A fjall get / insert / remove failed.
     #[error("fjall {op}: {source}")]
     Fjall {
@@ -149,11 +154,13 @@ pub enum MemoryOpError {
     },
 }
 
-/// A note too long to save or under an unusable key is the caller's to fix; every other failure is internal.
+/// A key or a note the caller can fix is the caller's; every other failure is internal.
 impl From<MemoryOpError> for EngineError {
     fn from(error: MemoryOpError) -> Self {
         match error {
-            MemoryOpError::TooLong { .. } | MemoryOpError::InvalidKey(_) => EngineError::InvalidArgument(error.to_string()),
+            MemoryOpError::InvalidKey { .. } | MemoryOpError::TooLong { .. } => {
+                EngineError::InvalidArgument(error.to_string())
+            }
             _ => EngineError::Internal(error.to_string()),
         }
     }
@@ -669,6 +676,16 @@ mod tests {
 
     use super::*;
 
+    /// A note is found by its key, so a key no reader could name is refused before any write.
+    #[test]
+    fn check_note_refuses_an_empty_or_blank_key() {
+        for key in ["", "   ", "\t\n", "a\0b"] {
+            let refused = check_note(key, "v", &[]).expect_err("a key no reader can name");
+            assert!(matches!(refused, MemoryOpError::InvalidKey { .. }), "{key:?}: {refused}");
+        }
+        check_note("k", "v", &[]).expect("a normal key is accepted");
+    }
+
     /// A note cannot be rebuilt from anything, so it is fsynced before the call returns.
     #[test]
     fn a_put_and_a_delete_are_fsynced_before_they_are_acknowledged() {
@@ -857,21 +874,5 @@ mod tests {
             "{long_note}"
         );
         assert!(matches!(EngineError::from(long_note), EngineError::InvalidArgument(_)));
-    }
-
-    /// A blank key or one holding a NUL names no note a caller could read back: it is refused as an
-    /// invalid argument and nothing is stored.
-    #[test]
-    fn check_note_refuses_an_empty_or_blank_key() {
-        for key in ["", "   ", "\t\n", "a\0b"] {
-            let refused = check_note(key, "v", &[]).unwrap_err();
-            assert!(matches!(refused, MemoryOpError::InvalidKey(_)), "{key:?}: {refused}");
-            assert!(matches!(EngineError::from(refused), EngineError::InvalidArgument(_)));
-        }
-        check_note("decision/auth", "v", &[]).expect("a normal key is accepted");
-
-        let dir = tempfile::tempdir().unwrap();
-        let idx = IndexDb::open(dir.path()).unwrap();
-        assert!(put_core(&idx, "scope", 0, "", "", "v", &[]).is_err());
     }
 }

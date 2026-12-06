@@ -333,7 +333,12 @@ fn populated() -> Vec<Robust> {
             json!({ "pattern": "alpha", "bogus": 1 }),
             Want::Typed(BAD),
         ),
-        case("code_search", "empty_query", json!({ "query": "" }), Want::Either(ANY)),
+        case(
+            "code_search",
+            "empty_query",
+            json!({ "query": "" }),
+            Want::Typed(&["invalid_argument", "unavailable"]),
+        ),
         case(
             "code_search",
             "long_query",

@@ -248,3 +248,32 @@ async fn a_dropped_filter_takes_no_more_lead_calls() {
         "a call reached the lead after the filter was dropped"
     );
 }
+
+/// A host line past the relay's cap is cut there and the rest discarded, so the lead path holds no
+/// more than the relay would; the next line still arrives whole.
+#[tokio::test]
+async fn a_host_line_past_the_cap_is_truncated_and_the_next_line_survives() {
+    let (mut write, read) = tokio::io::duplex(8192);
+    let mut input = BufReader::new(read);
+    let writer = tokio::spawn(async move {
+        let mut big = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"pad\":\"".to_vec();
+        big.extend(std::iter::repeat_n(b'a', crate::stdio_relay::MAX_CLIENT_LINE_BYTES));
+        big.extend_from_slice(b"\"}\nnext\n");
+        write.write_all(&big).await.expect("write the oversized line");
+    });
+
+    let mut line = Vec::new();
+    let read = read_bounded_line(&mut input, &mut line)
+        .await
+        .expect("read the oversized line");
+    assert!(read > crate::stdio_relay::MAX_CLIENT_LINE_BYTES);
+    assert!(line.len() <= crate::stdio_relay::MAX_CLIENT_LINE_BYTES + 1);
+    assert_eq!(line.last(), Some(&b'\n'));
+
+    line.clear();
+    read_bounded_line(&mut input, &mut line)
+        .await
+        .expect("read the next line");
+    assert_eq!(line, b"next\n");
+    writer.await.expect("writer task");
+}

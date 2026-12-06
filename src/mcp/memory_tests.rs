@@ -105,14 +105,15 @@ async fn an_individual_note_survives_a_server_restart() {
     );
 }
 
-/// An empty or blank key is refused as an invalid argument, so no note lands under `""`.
+/// A note is read back by its key, so a key no reader could name is refused as the caller's
+/// argument, not stored under `""`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_save_rejects_empty_key() {
     crate::store::init_isolated_cache();
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let state = session(root, Store::open(root, VIEW_WORKING).unwrap(), false);
-    for key in ["", "   "] {
+    for key in ["", "   ", "a\0b"] {
         let save = MemorySaveParams {
             key: key.into(),
             value: "x".into(),
@@ -121,8 +122,12 @@ async fn memory_save_rejects_empty_key() {
         };
         let refused = super::adapter::call_unpaged(&state, save)
             .await
-            .expect_err("a blank key is refused");
-        assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{key:?}: {refused:?}");
-        assert!(refused.message.contains("`key` must not be empty"), "{refused:?}");
+            .expect_err("a key no reader could name");
+        assert_eq!(
+            refused.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "{key:?}: {refused:?}"
+        );
+        assert!(refused.message.contains("`key`"), "{key:?}: {refused:?}");
     }
 }
