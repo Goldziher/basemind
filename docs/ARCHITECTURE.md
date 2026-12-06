@@ -57,8 +57,9 @@ code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resol
 ## Source layout
 
 The code is two crates (ADR-0039). `crates/basemind-engine` holds the stores, the scan pipeline, the
-retrieval stack and `crates/basemind-engine/src/engine/` (the synchronous `Workspace` operations); it names neither rmcp nor
-clap. The root `basemind` crate holds the CLI (`cli/`), the MCP adapter (`mcp/`), the daemon
+retrieval stack and `crates/basemind-engine/src/engine/` (the synchronous `Workspace` operations, and
+the hot-workspace pool core at `crates/basemind-engine/src/engine/workspace_pool.rs`, ADR-0062); it
+names neither rmcp nor clap. The root `basemind` crate holds the CLI (`cli/`), the MCP adapter (`mcp/`), the daemon
 (`comms/`), the agent-launch host (`lead/`), `eval/`, `render.rs`, `sessions/`, `watcher.rs` and the
 binary, and re-exports the engine's modules at their old paths (`basemind::store`,
 `basemind::engine`). The tree below is the union of both `src/` directories; every module not
@@ -245,8 +246,10 @@ src/
 ├── deps_docs/              — `[documents.dependencies]`: the dependencies' README, CHANGELOG
 │                             and docs, located from the manifests and lockfiles
 ├── comms/                  — agent-comms daemon: broker, memory, worktree registry; `comms/v2/` is
-│                             the agent store and its rules (see "Agent comms" below); workspace_pool.rs is
-│                             the daemon's hot-workspace + warm-read-stack pool;
+│                             the agent store and its rules (see "Agent comms" below);
+│                             workspace_pool.rs is the transport shell over the engine's pool core
+│                             (`crates/basemind-engine/src/engine/workspace_pool.rs`): hosted read
+│                             stacks, the cleanup signal and the daemon wiring (ADR-0062);
 │                             http_auth.rs is the BASEMIND_ALLOW_HTTP opt-in + the bearer
 │                             token every HTTP front-end request must present
 ├── git/, git_cache.rs      — gix-backed history, blame, diff, status (git/mod.rs,

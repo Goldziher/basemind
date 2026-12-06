@@ -52,11 +52,12 @@ trait object.
   the binary, the MCP adapter or the daemon's socket types.
 - The core and the shell can evolve on their own clocks: the core is synchronous and testable without
   a runtime, and the shell owns every async and transport detail.
-- The pool's writer entry still opens through the engine's store-open path
-  (`Store::open_with_identity` under `LockHolder::Daemon`), the same one `Workspace::open` uses; a
-  hosted read stack is the engine's `Workspace`. Unifying the writer entry onto `Workspace::open`
-  itself is left to a later step, since `Workspace::open` builds a read stack the daemon writer does
-  not need.
+- The pool's writer entry still opens through the engine's store-open path: `Store::open_with_identity`
+  under `LockHolder::Daemon`, which delegates to `Store::open_with_lock` with the default shared
+  lock. `Workspace::open` is a different, wider path — it builds a config, git cache and history,
+  settles a boot-scan plan and opens under `LockHolder::Serve` — and a daemon writer entry needs
+  none of that, so `Workspace::open` is not the pool's open and unification onto it is left to a
+  later step, not implied here.
 - `scan_slots` and `build_slots` remain process-wide and the first pool built fixes them; the core
   holds the numbers, the host's gates stay in the binary.
 
