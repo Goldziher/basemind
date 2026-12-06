@@ -154,7 +154,9 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node this__expr_def
   node @class.type
 
-  edge @class.lexical_scope -> this__expr_def
+  ; `this` is the innermost class's: its edge beats the one to the classes around it.
+  edge @class_body.lexical_scope -> this__expr_def
+  attr (@class_body.lexical_scope -> this__expr_def) precedence = 1
 
   attr (this__expr_def) pop_symbol = "this", source_node = @name, empty_source_span
   edge this__expr_def -> @class.type
@@ -430,8 +432,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 (method_declaration
   (modifiers (modifier "static"?@is_static)?)?
   type: (_) @type
-  name: (identifier) @name
-  body: (block) @_block) @method
+  name: (identifier) @name) @method
 {
   edge @type.lexical_scope -> @method.lexical_scope
 
@@ -445,16 +446,22 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 
   attr (member) pop_symbol = "."
 
+  ; A method is looked up through a `()` marker its calls push, so that a bare name in a value
+  ; position never binds to a method of the same name.
+  node call_marker
+  attr (call_marker) pop_symbol = "()"
+
   node def
   attr (def) node_definition = @name
-  edge member -> def
+  edge member -> call_marker
+  edge call_marker -> def
 }
 
 (method_declaration (formal_parameters (_) @param)) @method
 {
   edge @param.lexical_scope -> @method.lexical_scope
   edge @method.lexical_scope -> @param.def
-  edge @method.defs -> @param.def
+  attr (@method.lexical_scope -> @param.def) precedence = 1
 }
 
 (formal_parameter type: (_) @type (_) @name) @param
@@ -558,10 +565,9 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @first.before_scope -> @block.before_scope
 }
 
-(block
-  (_) @last
-  . ) @block {
-  edge @block.after_scope -> @last.after_scope
+; What a block declares stays in the block.
+(block) @block {
+  edge @block.after_scope -> @block.before_scope
 }
 
 (break_statement (identifier) @_name) @this {
@@ -618,6 +624,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   attr (def) node_definition = @name
   edge defs -> @stmt.before_scope
   edge defs -> def
+  attr (defs -> def) precedence = 1
   edge @body.before_scope -> defs
   edge @stmt.after_scope -> @stmt.before_scope
 }
@@ -750,6 +757,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node def
   attr (def) node_definition = @name
   edge @var_decl.after_scope -> def
+  attr (@var_decl.after_scope -> def) precedence = 1
   edge @var_decl.after_scope -> @var_decl.before_scope
 
   edge def -> @var_decl.def__typeof
@@ -875,6 +883,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node defs
   attr (def) node_definition = @name
   edge defs -> def
+  attr (defs -> def) precedence = 1
   edge @body.before_scope -> defs
   edge defs -> @stmt.before_scope
 
@@ -938,6 +947,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge def__typeof -> @type.type
 
   edge @this.after_scope -> def
+  attr (@this.after_scope -> def) precedence = 1
   edge @this.after_scope -> @this.before_scope
 }
 
@@ -968,6 +978,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node defs
   attr (def) node_definition = @name
   edge defs -> def
+  attr (defs -> def) precedence = 1
   edge @body.before_scope -> defs
   edge defs -> @stmt.before_scope
 
@@ -1102,8 +1113,11 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge implicit_this -> @method_invocation.lexical_scope
 
   node expr_ref
+  node call_marker
   attr (expr_ref) node_reference = @method_name
-  edge expr_ref -> member
+  attr (call_marker) push_symbol = "()"
+  edge expr_ref -> call_marker
+  edge call_marker -> member
 
   attr (member) push_symbol = "."
 
@@ -1125,8 +1139,11 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node @this.member
 
   node expr_ref
+  node call_marker
   attr (expr_ref) node_reference = @name
-  edge expr_ref -> @this.member
+  attr (call_marker) push_symbol = "()"
+  edge expr_ref -> call_marker
+  edge call_marker -> @this.member
 
   attr (@this.member) push_symbol = "."
   edge @this.member -> @lhs.type
@@ -1293,11 +1310,13 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 ] @body) @this {
   edge @body.lexical_scope -> @this.lexical_scope
   edge @body.lexical_scope -> @this.params
+  attr (@body.lexical_scope -> @this.params) precedence = 1
 }
 
 (lambda_expression body: (block) @body) @this {
   edge @body.before_scope -> @this.lexical_scope
   edge @body.before_scope -> @this.params
+  attr (@body.before_scope -> @this.params) precedence = 1
 }
 
 (lambda_expression parameters: (_) @param) @this {
@@ -1332,8 +1351,11 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
     edge @object.lexical_scope -> @method_invocation.lexical_scope
 
     node expr_ref
+    node call_marker
     attr (expr_ref) node_reference = @method_name
-    edge expr_ref -> member
+    attr (call_marker) push_symbol = "()"
+    edge expr_ref -> call_marker
+    edge call_marker -> member
 
     attr (member) push_symbol = "."
     edge member -> @object.type
