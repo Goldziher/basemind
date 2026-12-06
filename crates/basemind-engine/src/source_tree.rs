@@ -165,13 +165,17 @@ impl WorkTreeSource {
     }
 
     /// Every regular file under the root, in path order, skipping `.git`. Gitignored files are listed
-    /// too: a scan applies its own include/exclude filters to the entries.
+    /// too: a scan applies its own include/exclude filters to the entries. A symlink is followed only
+    /// when the source was built with [`following_symlinks`](Self::following_symlinks), the same rule
+    /// [`read`](SourceTree::read) applies.
     fn walk(&self, control: &CallControl) -> Result<Vec<SourceEntry>, SourceError> {
         fn visit(
             root: &Path,
             dir: &Path,
             out: &mut Vec<SourceEntry>,
             control: &CallControl,
+            follow: bool,
+            seen: &mut std::collections::HashSet<PathBuf>,
         ) -> Result<(), SourceError> {
             check(control)?;
             let entries = std::fs::read_dir(dir).map_err(|error| SourceError::Other(error.to_string()))?;
@@ -182,11 +186,24 @@ impl WorkTreeSource {
                 if name == std::ffi::OsStr::new(".git") {
                     continue;
                 }
-                let metadata = entry
-                    .metadata()
-                    .map_err(|error| SourceError::Other(error.to_string()))?;
+                // `DirEntry::metadata` never follows a link; a following source stats the target and
+                // remembers each directory it enters, so a link cycle cannot recurse forever.
+                let metadata = if follow {
+                    std::fs::metadata(&path)
+                } else {
+                    entry.metadata()
+                }
+                .map_err(|error| SourceError::Other(error.to_string()))?;
                 if metadata.is_dir() {
-                    visit(root, &path, out, control)?;
+                    if follow {
+                        let canonical = path
+                            .canonicalize()
+                            .map_err(|error| SourceError::Other(error.to_string()))?;
+                        if !seen.insert(canonical) {
+                            continue;
+                        }
+                    }
+                    visit(root, &path, out, control, follow, seen)?;
                 } else if metadata.is_file() {
                     let Some(rel) = path.strip_prefix(root).ok().and_then(|rel| rel.to_str()) else {
                         continue;
@@ -201,7 +218,20 @@ impl WorkTreeSource {
         }
 
         let mut out = Vec::new();
-        visit(&self.root, &self.root, &mut out, control)?;
+        let mut seen = std::collections::HashSet::new();
+        if self.follow_symlinks
+            && let Ok(root) = self.root.canonicalize()
+        {
+            seen.insert(root);
+        }
+        visit(
+            &self.root,
+            &self.root,
+            &mut out,
+            control,
+            self.follow_symlinks,
+            &mut seen,
+        )?;
         out.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(out)
     }
@@ -218,6 +248,12 @@ impl SourceTree for WorkTreeSource {
 
     fn read(&self, rel: &RelPath, max: u64, control: &CallControl) -> Result<Option<Vec<u8>>, SourceError> {
         check(control)?;
+        // `read_working_tree` exempts a leading `/` as a `scan.extra_roots` key, so a path this
+        // tree's root does not contain must be refused before it reaches that read: this tree
+        // indexes one checkout and nothing outside it.
+        if crate::path::lexical_file(Path::new(""), rel).is_err() {
+            return Ok(None);
+        }
         let Some(rel) = rel.as_str() else {
             return Ok(None);
         };
@@ -325,9 +361,10 @@ impl SourceTree for GitTreeSource {
 
     fn read(&self, rel: &RelPath, max: u64, control: &CallControl) -> Result<Option<Vec<u8>>, SourceError> {
         check(control)?;
-        // The object header gives the size without inflating the blob; a missing path has none.
-        let path = rel.to_str_lossy();
-        if let Some(&size) = self.repo.rev_blob_sizes(&self.sha, [path.as_ref()])?.first()
+        // The object header gives the size without inflating the blob; a missing path has none. A
+        // non-UTF-8 path has no header lookup form, so it is read without the size precheck.
+        if let Some(path) = rel.as_str()
+            && let Some(&size) = self.repo.rev_blob_sizes(&self.sha, [path])?.first()
             && size > max
         {
             return Err(SourceError::TooLarge { size });

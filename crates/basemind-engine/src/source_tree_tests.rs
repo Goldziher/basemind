@@ -1,5 +1,6 @@
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::call_control::CallControl;
@@ -268,4 +269,106 @@ fn a_file_over_the_size_cap_is_skipped_not_indexed() {
     let store = scan_source(root.path(), ScanSource::Custom(Arc::new(tree)), &config);
     assert!(store.lookup("small.rs").is_some());
     assert!(store.lookup("big.rs").is_none());
+}
+
+/// A working tree reads only what its root contains: an absolute path, a `..` climb and an empty
+/// path are refused before `read_working_tree`, whose extra-root exemption would otherwise open any
+/// absolute file. The bytes of a sibling outside the root must never come back.
+#[test]
+fn a_working_tree_read_is_confined_to_its_root() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let root = scratch.path().join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("inside.rs"), "fn inside() {}\n").unwrap();
+    std::fs::write(scratch.path().join("secret.rs"), "fn secret() {}\n").unwrap();
+    let outside = scratch.path().join("secret.rs");
+    let outside = outside.to_str().expect("utf8");
+
+    let tree = WorkTreeSource::new(&root);
+    assert_eq!(
+        tree.read(&RelPath::from("inside.rs"), u64::MAX, &control())
+            .expect("read"),
+        Some(b"fn inside() {}\n".to_vec())
+    );
+    for refused in ["/etc/passwd", "../secret.rs", "", outside] {
+        assert_eq!(
+            tree.read(&RelPath::from(refused), u64::MAX, &control())
+                .unwrap_or_else(|error| panic!("{refused:?}: {error}")),
+            None,
+            "{refused:?} is outside the tree"
+        );
+    }
+}
+
+/// A source tree that counts how often a scan lists and reads it.
+struct CountingTree {
+    inner: MemTreeSource,
+    lists: AtomicUsize,
+    reads: Mutex<Vec<String>>,
+}
+
+impl CountingTree {
+    fn new<P: Into<RelPath>, B: Into<Vec<u8>>>(files: impl IntoIterator<Item = (P, B)>) -> Self {
+        Self {
+            inner: MemTreeSource::new(files),
+            lists: AtomicUsize::new(0),
+            reads: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn lists(&self) -> usize {
+        self.lists.load(Ordering::SeqCst)
+    }
+
+    fn reads(&self) -> Vec<String> {
+        self.reads.lock().expect("reads").clone()
+    }
+}
+
+impl SourceTree for CountingTree {
+    fn list(&self, control: &CallControl) -> Result<Vec<SourceEntry>, SourceError> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.inner.list(control)
+    }
+
+    fn read(&self, rel: &RelPath, max: u64, control: &CallControl) -> Result<Option<Vec<u8>>, SourceError> {
+        self.reads.lock().expect("reads").push(rel.to_str_lossy().into_owned());
+        self.inner.read(rel, max, control)
+    }
+}
+
+/// A tree-backed scan lists its tree once: the candidate walk takes the listing and the space
+/// check sizes from it, so a `--rev`/`--staged` scan does not walk the tree twice.
+#[test]
+fn a_tree_backed_scan_lists_its_tree_once() {
+    let root = marked_root();
+    let tree = Arc::new(CountingTree::new(FILES));
+    let store = scan_source(root.path(), ScanSource::Custom(tree.clone()), &config());
+    assert_eq!(tree.lists(), 1, "the tree is listed once per scan");
+    assert_eq!(file_map(&store).len(), FILES.len());
+}
+
+/// A custom tree yielding an absolute or `..` entry cannot get it indexed or read: the boundary
+/// filters those paths before they become candidates, which is what keeps `IndexedFiles::indexed_path`
+/// from trusting an absolute key as a `scan.extra_roots` file.
+#[test]
+fn a_custom_tree_cannot_index_a_path_outside_its_scope() {
+    let root = marked_root();
+    let outside = tempfile::tempdir().expect("tempdir");
+    let secret = outside.path().join("secret.rs");
+    std::fs::write(&secret, "fn secret() {}\n").unwrap();
+    let absolute_str = secret.to_str().expect("utf8");
+    let absolute = RelPath::from(absolute_str);
+    let parent = RelPath::from("../secret.rs");
+    let tree = Arc::new(CountingTree::new([
+        ("src/a.rs", FILES[0].1.as_bytes().to_vec()),
+        (absolute_str, b"fn secret() {}\n".to_vec()),
+        ("../secret.rs", b"fn secret() {}\n".to_vec()),
+    ]));
+
+    let store = scan_source(root.path(), ScanSource::Custom(tree.clone()), &config());
+    assert!(store.lookup("src/a.rs").is_some());
+    assert!(store.lookup(&absolute).is_none(), "an absolute entry is skipped");
+    assert!(store.lookup(&parent).is_none(), "a `..` entry is skipped");
+    assert_eq!(tree.reads(), vec!["src/a.rs".to_string()], "neither is read");
 }

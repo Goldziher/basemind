@@ -34,6 +34,7 @@ pub mod chunk;
 pub mod chunk_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk_stamp;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod config;
 /// Single-owner daemon lock + pidfile + the machine-wide, kind-tagged live-daemon registry and
 /// ceiling, shared by every daemon family.

@@ -534,7 +534,11 @@ pub(crate) fn scan_with_observer_capped(
         .flatten();
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
-    let (candidates, listed) = (walked.keys, walked.listed);
+    let crate::scanner_candidates::Candidates {
+        keys: candidates,
+        listed,
+        sizes: tree_sizes,
+    } = walked;
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
     let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {
         (
@@ -543,7 +547,7 @@ pub(crate) fn scan_with_observer_capped(
         )
     });
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
-    crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates)?;
+    crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates, &tree_sizes)?;
     store.reap_legacy_index()?;
     advance(
         &mut breadcrumb,

@@ -157,7 +157,8 @@ fn purge_rows(db: &IndexDb, path: &crate::path::RelPath) -> Result<(), StoreErro
 /// grammar that no file map lists yet (see [`disk_space::SpaceEstimate`]). On a first scan, and on
 /// the first after a release-minor bump empties the file map, that is every candidate. Each is sized
 /// as `source` reads it: a working-tree file by its stat, a staged or rev candidate by its git blob,
-/// which may be missing from the working tree or differ from it.
+/// which may be missing from the working tree or differ from it. `tree_sizes` is the listing the
+/// candidate walk already took, so a tree-backed scan does not list its tree a second time here.
 pub(crate) fn ensure_scan_space(
     store: &Store,
     root: &std::path::Path,
@@ -165,24 +166,19 @@ pub(crate) fn ensure_scan_space(
     filters: &crate::scanner_filter::Filters,
     config: &crate::config::Config,
     candidates: &[String],
+    tree_sizes: &ahash::AHashMap<RelPath, u64>,
 ) -> Result<(), ScanError> {
     let unlisted = candidates
         .iter()
         .map(String::as_str)
         .filter(|rel| store.lookup(rel).is_none() && filters.detect_lang(rel).lang().is_some());
     let cap = filters.max_file_bytes;
-    let control = crate::call_control::CallControl::new();
-    let source_bytes = match source.tree() {
-        Some(tree) => {
-            let sizes: ahash::AHashMap<RelPath, u64> = tree
-                .list(&control)
-                .map_err(|error| ScanError::Source(error.to_string()))?
-                .into_iter()
-                .map(|entry| (entry.path, entry.size))
-                .collect();
-            disk_space::capped_bytes(unlisted.filter_map(|rel| sizes.get(&RelPath::from(rel)).copied()), cap)
-        }
-        None => disk_space::new_source_bytes(root, unlisted, cap),
+    let source_bytes = match source {
+        ScanSource::WorkingTree => disk_space::new_source_bytes(root, unlisted, cap),
+        _ => disk_space::capped_bytes(
+            unlisted.filter_map(|rel| tree_sizes.get(&RelPath::from(rel)).copied()),
+            cap,
+        ),
     };
     let vectors = cfg!(feature = "code-search") && config.code_search.enabled && config.code_search.embed;
     let group_dir = crate::data_root::DataRoot::current().group_index_dir_of(&store.identity.group);
