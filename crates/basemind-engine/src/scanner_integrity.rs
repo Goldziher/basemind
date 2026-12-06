@@ -161,7 +161,7 @@ fn purge_rows(db: &IndexDb, path: &crate::path::RelPath) -> Result<(), StoreErro
 pub(crate) fn ensure_scan_space(
     store: &Store,
     root: &std::path::Path,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     filters: &crate::scanner_filter::Filters,
     config: &crate::config::Config,
     candidates: &[String],
@@ -171,19 +171,18 @@ pub(crate) fn ensure_scan_space(
         .map(String::as_str)
         .filter(|rel| store.lookup(rel).is_none() && filters.detect_lang(rel).lang().is_some());
     let cap = filters.max_file_bytes;
-    let source_bytes = match source {
-        ScanSource::WorkingTree => disk_space::new_source_bytes(root, unlisted, cap),
-        ScanSource::Staged(repo) => disk_space::capped_bytes(repo.staged_blob_sizes(unlisted)?, cap),
-        ScanSource::Rev { repo, sha } => disk_space::capped_bytes(repo.rev_blob_sizes(sha, unlisted)?, cap),
-        ScanSource::Custom(tree) => {
+    let control = crate::call_control::CallControl::new();
+    let source_bytes = match source.tree() {
+        Some(tree) => {
             let sizes: ahash::AHashMap<RelPath, u64> = tree
-                .list()
+                .list(&control)
                 .map_err(|error| ScanError::Source(error.to_string()))?
                 .into_iter()
                 .map(|entry| (entry.path, entry.size))
                 .collect();
             disk_space::capped_bytes(unlisted.filter_map(|rel| sizes.get(&RelPath::from(rel)).copied()), cap)
         }
+        None => disk_space::new_source_bytes(root, unlisted, cap),
     };
     let vectors = cfg!(feature = "code-search") && config.code_search.enabled && config.code_search.embed;
     let group_dir = crate::data_root::DataRoot::current().group_index_dir_of(&store.identity.group);
@@ -250,7 +249,12 @@ pub(crate) fn finish_resolve(
 /// cancelled pass or one whose purge failed, which the next pass then checks.
 ///
 /// A lane that mutates `store.index` must flush again after itself (only the doc-removal lane does).
-pub(crate) fn flush_code_map(store: &mut Store, health: &ScanHealth, ends_pass: bool) -> Result<(), ScanError> {
+pub(crate) fn flush_code_map(
+    store: &mut Store,
+    health: &ScanHealth,
+    ends_pass: bool,
+    write_status: bool,
+) -> Result<(), ScanError> {
     if ends_pass {
         store.flush_ending_rows_pass()?;
     } else {
@@ -258,7 +262,10 @@ pub(crate) fn flush_code_map(store: &mut Store, health: &ScanHealth, ends_pass: 
     }
     // Refresh the cheap statusline sidecar the moment the code map is durable, so a shell
     // statusline sees fresh counts without ever opening the Fjall index. Best-effort by design.
-    store.write_status_sidecar_with(health);
+    // A source with no root has no directory to describe, so it writes none.
+    if write_status {
+        store.write_status_sidecar_with(health);
+    }
     Ok(())
 }
 

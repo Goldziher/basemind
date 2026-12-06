@@ -49,7 +49,9 @@ pub use crate::scan_retrieval::RetrievalError;
 #[cfg(feature = "code-search")]
 pub use crate::scan_retrieval::{Embedder, EmbedderSpec};
 pub use crate::scanner::{EmbedMode, ScanCancel, ScanSource, scan, scan_with_cancel};
-pub use crate::source_tree::{GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree};
+pub use crate::source_tree::{
+    GitTreeSource, MemTreeSource, SourceEntry, SourceError, SourceTree, StagedTree, WorkTreeSource,
+};
 pub use crate::store::{SharedLock, Store, VIEW_WORKING};
 #[cfg(feature = "test-support")]
 pub use crate::store_blob_backend::MemoryBlobStore;

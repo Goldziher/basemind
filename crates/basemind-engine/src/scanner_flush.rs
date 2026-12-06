@@ -450,7 +450,7 @@ pub(crate) fn finish_bm25_pass(store: &Store, config: &Config, _pass: Bm25PassOp
 /// Compute the LanceDB scope key for this scan. Git sources reuse the existing remote-URL
 /// scope derivation; the working-tree path falls back to a workdir-rooted key when there's
 /// no git remote (or no git repo at all).
-pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource<'_>) -> String {
+pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource) -> String {
     match source {
         crate::scanner::ScanSource::Staged(repo) | crate::scanner::ScanSource::Rev { repo, .. } => {
             crate::git::scope_key(repo)

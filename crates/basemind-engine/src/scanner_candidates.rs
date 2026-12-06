@@ -688,7 +688,7 @@ pub(crate) fn candidates_for_source(
     root: &Path,
     config: &Config,
     filters: &Filters,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     cancel: &ScanCancel,
 ) -> Result<Candidates, ScanError> {
     let (raw, listed) = match source {
@@ -696,16 +696,20 @@ pub(crate) fn candidates_for_source(
             let walked = walk_candidates(root, config, filters, cancel)?;
             (walked.keys, walked.listed)
         }
-        ScanSource::Staged(repo) => (repo.list_paths_staged()?, Vec::new()),
-        ScanSource::Rev { repo, sha } => (repo.list_paths_rev(sha)?, Vec::new()),
-        ScanSource::Custom(tree) => (
-            tree.list()
-                .map_err(|error| ScanError::Source(error.to_string()))?
-                .into_iter()
-                .filter_map(|entry| entry.path.as_str().map(str::to_string))
-                .collect(),
-            Vec::new(),
-        ),
+        _ => {
+            let control = crate::call_control::CallControl::new().with_cancel(cancel.clone());
+            let tree = source
+                .tree()
+                .ok_or_else(|| ScanError::Source("the scan source lists no tree".to_string()))?;
+            (
+                tree.list(&control)
+                    .map_err(|error| ScanError::Source(error.to_string()))?
+                    .into_iter()
+                    .filter_map(|entry| entry.path.as_str().map(str::to_string))
+                    .collect(),
+                Vec::new(),
+            )
+        }
     };
     let mut keys: Vec<String> = match source {
         ScanSource::WorkingTree => {

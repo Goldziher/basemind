@@ -23,6 +23,8 @@ pub mod backpressure;
 pub mod blob_gc_gate;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod boot_identity;
+#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
+pub mod call_control;
 #[cfg(feature = "code-search")]
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk;
@@ -32,7 +34,6 @@ pub mod chunk;
 pub mod chunk_drive;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod chunk_stamp;
-#[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod config;
 /// Single-owner daemon lock + pidfile + the machine-wide, kind-tagged live-daemon registry and
 /// ceiling, shared by every daemon family.
@@ -176,6 +177,8 @@ pub mod scanner_named;
 pub mod scanner_policy;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_read;
+mod scanner_source;
+mod scanner_stamp;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub mod scanner_vectors;
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]

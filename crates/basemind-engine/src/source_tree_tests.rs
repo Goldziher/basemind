@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::*;
+use crate::call_control::CallControl;
 use crate::config::Config;
 use crate::scan_retrieval::Retrieval;
 use crate::scanner::{EmbedMode, ScanSource, scan};
@@ -12,6 +13,10 @@ const FILES: [(&str, &str); 3] = [
     ("src/b.rs", "pub fn beta() -> u32 { 2 }\n"),
     ("src/c.rs", "pub fn gamma() -> u32 { 3 }\n"),
 ];
+
+fn control() -> CallControl {
+    CallControl::new()
+}
 
 fn config() -> Config {
     let mut config = crate::config::default_for_root(Path::new("."));
@@ -26,7 +31,7 @@ fn marked_root() -> tempfile::TempDir {
     dir
 }
 
-fn scan_source(root: &Path, source: ScanSource<'_>, config: &Config) -> Store {
+fn scan_source(root: &Path, source: ScanSource, config: &Config) -> Store {
     let mut store = Store::open(root, VIEW_WORKING).expect("open");
     scan(root, &mut store, config, source, EmbedMode::Inline, Retrieval::none()).expect("scan");
     store
@@ -74,7 +79,7 @@ fn git(root: &Path, args: &[&str]) {
 #[test]
 fn a_memory_tree_lists_and_reads_its_files() {
     let tree = MemTreeSource::new(FILES);
-    let mut listed = tree.list().expect("list");
+    let mut listed = tree.list(&control()).expect("list");
     listed.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(
         listed
@@ -85,10 +90,15 @@ fn a_memory_tree_lists_and_reads_its_files() {
     );
     assert_eq!(listed[0].size, FILES[0].1.len() as u64);
     assert_eq!(
-        tree.read(&RelPath::from("src/a.rs"), u64::MAX).expect("read"),
+        tree.read(&RelPath::from("src/a.rs"), u64::MAX, &control())
+            .expect("read"),
         Some(FILES[0].1.as_bytes().to_vec())
     );
-    assert_eq!(tree.read(&RelPath::from("missing.rs"), u64::MAX).expect("read"), None);
+    assert_eq!(
+        tree.read(&RelPath::from("missing.rs"), u64::MAX, &control())
+            .expect("read"),
+        None
+    );
 }
 
 #[test]
@@ -96,13 +106,25 @@ fn a_memory_tree_refuses_a_file_over_the_allowed_size_without_copying_it() {
     let tree = MemTreeSource::new(FILES);
     let size = FILES[0].1.len() as u64;
     assert!(matches!(
-        tree.read(&RelPath::from("src/a.rs"), size - 1),
+        tree.read(&RelPath::from("src/a.rs"), size - 1, &control()),
         Err(SourceError::TooLarge { size: found }) if found == size
     ));
     assert_eq!(
-        tree.read(&RelPath::from("src/a.rs"), size).expect("read"),
+        tree.read(&RelPath::from("src/a.rs"), size, &control()).expect("read"),
         Some(FILES[0].1.as_bytes().to_vec())
     );
+}
+
+#[test]
+fn a_list_and_a_read_stop_when_the_call_is_cancelled() {
+    let cancel = CallControl::new().with_cancel(crate::scanner::ScanCancel::new());
+    let tree = MemTreeSource::new(FILES);
+    cancel.cancel_token().cancel();
+    assert!(matches!(tree.list(&cancel), Err(SourceError::Cancelled)));
+    assert!(matches!(
+        tree.read(&RelPath::from("src/a.rs"), u64::MAX, &cancel),
+        Err(SourceError::Cancelled)
+    ));
 }
 
 #[test]
@@ -122,6 +144,24 @@ fn a_memory_tree_scan_matches_the_working_tree_scan_and_ignores_the_disk() {
         store
             .lookup("src/a.rs")
             .is_some_and(|entry| entry.size_bytes == FILES[0].1.len() as u64)
+    );
+}
+
+/// A source with no root writes no status sidecar and leaves no scan breadcrumb: there is no
+/// directory for either to describe.
+#[test]
+fn a_scan_over_a_rootless_tree_writes_no_directory_evidence() {
+    let root = marked_root();
+    let store = scan_source(
+        root.path(),
+        ScanSource::Custom(Arc::new(MemTreeSource::new(FILES))),
+        &config(),
+    );
+    assert!(store.lookup("src/a.rs").is_some(), "the files are indexed");
+    assert!(!store.basemind_dir.join("status.json").exists(), "no sidecar");
+    assert!(
+        !crate::scan_evidence::inflight_path(&store.basemind_dir).exists(),
+        "no breadcrumb"
     );
 }
 
@@ -155,19 +195,68 @@ fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
     let repo = Arc::new(crate::git::Repo::open_bare(&bare).expect("bare"));
     let tree = GitTreeSource::new(repo, "HEAD").expect("tree");
     assert_eq!(tree.sha().len(), 40);
+    assert!(tree.root().is_none(), "a bare commit has no directory");
     let size = FILES[0].1.len() as u64;
     assert!(matches!(
-        tree.read(&RelPath::from("src/a.rs"), size - 1),
+        tree.read(&RelPath::from("src/a.rs"), size - 1, &control()),
         Err(SourceError::TooLarge { size: found }) if found == size
     ));
     assert_eq!(
-        tree.read(&RelPath::from("src/a.rs"), size).expect("read"),
+        tree.read(&RelPath::from("src/a.rs"), size, &control()).expect("read"),
         Some(FILES[0].1.as_bytes().to_vec())
     );
-    assert_eq!(tree.read(&RelPath::from("missing.rs"), 0).expect("read"), None);
+    assert_eq!(
+        tree.read(&RelPath::from("missing.rs"), 0, &control()).expect("read"),
+        None
+    );
     let root = marked_root();
     let store = scan_source(root.path(), ScanSource::Custom(Arc::new(tree)), &config());
     assert_eq!(file_map(&store), expected);
+}
+
+/// The same tree through a checkout, the git index, a commit and memory produces one file map.
+#[test]
+fn a_working_tree_index_commit_and_memory_tree_agree() {
+    let scratch = tempfile::tempdir().expect("tempdir");
+    let repo_root = scratch.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&repo_root).unwrap();
+    git(&repo_root, &["init", "-q", "-b", "main"]);
+    git(&repo_root, &["config", "commit.gpgsign", "false"]);
+    for (rel, body) in FILES {
+        let path = repo_root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    git(&repo_root, &["add", "."]);
+    git(&repo_root, &["commit", "-qm", "init"]);
+
+    let work = file_map(&scan_source(
+        &repo_root,
+        ScanSource::Custom(Arc::new(WorkTreeSource::new(&repo_root))),
+        &config(),
+    ));
+
+    let repo = Arc::new(crate::git::Repo::discover(&repo_root).expect("repo"));
+    let staged = file_map(&scan_source(
+        &repo_root,
+        ScanSource::Custom(Arc::new(StagedTree::new(repo.clone()))),
+        &config(),
+    ));
+    let committed = file_map(&scan_source(
+        &repo_root,
+        ScanSource::Custom(Arc::new(GitTreeSource::new(repo, "HEAD").expect("tree"))),
+        &config(),
+    ));
+    let memory_root = marked_root();
+    let memory = file_map(&scan_source(
+        memory_root.path(),
+        ScanSource::Custom(Arc::new(MemTreeSource::new(FILES))),
+        &config(),
+    ));
+
+    assert_eq!(work, committed, "the checkout and the commit agree");
+    assert_eq!(staged, committed, "the index and the commit agree");
+    assert_eq!(memory, committed, "memory and the commit agree");
 }
 
 #[test]

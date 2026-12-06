@@ -61,7 +61,7 @@ fn listing(dir: &Path) -> Vec<std::ffi::OsString> {
     names
 }
 
-fn scan_at(root: &Path, source: ScanSource<'_>) -> Store {
+fn scan_at(root: &Path, source: ScanSource) -> Store {
     let mut store = Store::open(root, VIEW_WORKING).expect("open the store");
     scan(
         root,

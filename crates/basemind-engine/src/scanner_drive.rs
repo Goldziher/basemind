@@ -333,7 +333,7 @@ where
 pub struct ScanDrive<'a> {
     pub(crate) root: &'a Path,
     pub(crate) filters: &'a Filters,
-    pub(crate) source: &'a ScanSource<'a>,
+    pub(crate) source: &'a ScanSource,
     pub(crate) config: &'a Config,
     pub(crate) scope: &'a str,
     pub(crate) embed: crate::scanner::EmbedMode,

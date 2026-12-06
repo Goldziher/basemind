@@ -15,7 +15,7 @@ use crate::engine::error::EngineError;
 use crate::engine::files::IndexedFiles;
 use crate::engine::import_graph::{Direction, Tiers, WalkLimits, import_graph};
 use crate::engine::refs::calls::{index_for_refs, run_find_callers};
-use crate::engine::rev_source::RevSource;
+use crate::engine::rev_source::{ContentSource, RevSource};
 use crate::engine::types::change_impact::{ChangeImpact, DependentCaller, SymbolDependents};
 use crate::engine::types::refs::{FindCallersParams, ResolutionFilter};
 use crate::engine::workspace::{OpenOptions, Workspace};
@@ -274,11 +274,14 @@ fn callers_of(
 ) -> Result<(Vec<DependentCaller>, bool), EngineError> {
     let store = ws.store_read();
     let index = index_for_refs(&store)?;
-    let source = ws
-        .repo
-        .as_ref()
-        .map(|repo| RevSource::new(repo.clone(), revision.to_string(), ws.config.scan.max_file_bytes));
-    let files = IndexedFiles::of(ws).at_rev(source.as_ref());
+    let source = ws.repo.as_ref().map(|repo| {
+        ContentSource::Rev(RevSource::new(
+            repo.clone(),
+            revision.to_string(),
+            ws.config.scan.max_file_bytes,
+        ))
+    });
+    let files = IndexedFiles::of(ws).at_content(source.as_ref());
     let cache = ws.cache.load_full();
     let filter = ResolutionFilter::parse(CALLER_RESOLUTIONS)
         .map_err(|problem| EngineError::internal(format!("the caller resolution filter: {problem}")))?;

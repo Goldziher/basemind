@@ -189,14 +189,14 @@ mod scanned {
     const B_TESTS: &str = "use crate::a::gone;\nfn it() { gone(); }\n";
 
     fn scan_revision(root: &std::path::Path, sha: &str) {
-        let repo = crate::git::Repo::discover(root).expect("repo");
+        let repo = std::sync::Arc::new(crate::git::Repo::discover(root).expect("repo"));
         let mut store = Store::open(root, &view_name_for_rev(&sha[..7])).expect("rev store");
         scan(
             root,
             &mut store,
             &crate::config::Config::with_defaults(),
             ScanSource::Rev {
-                repo: &repo,
+                repo: repo.clone(),
                 sha: sha.to_string(),
             },
             EmbedMode::Deferred,

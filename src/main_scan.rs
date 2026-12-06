@@ -263,7 +263,7 @@ pub(super) fn sync_git_history_after_scan(
 /// renders the summary from `report.stats` afterwards.
 pub(super) fn scan_streaming(
     output: ScanOutput,
-    source: basemind::scanner::ScanSource<'_>,
+    source: basemind::scanner::ScanSource,
     root: &std::path::Path,
     store: &mut Store,
     config: &basemind::config::Config,
@@ -370,7 +370,9 @@ pub(super) fn cmd_scan(
     bound_scan_ort_threads(&config);
 
     if args.staged {
-        let repo = basemind::git::Repo::discover(root).context("`--staged` requires being inside a git repository")?;
+        let repo = std::sync::Arc::new(
+            basemind::git::Repo::discover(root).context("`--staged` requires being inside a git repository")?,
+        );
         let mut store = open_store_for_write(
             root,
             &identity,
@@ -381,7 +383,7 @@ pub(super) fn cmd_scan(
         render::render_scan_header(&mut out, "staged index", verbosity);
         let report = scan_streaming(
             output,
-            basemind::scanner::ScanSource::Staged(&repo),
+            basemind::scanner::ScanSource::Staged(repo.clone()),
             root,
             &mut store,
             &config,
@@ -407,7 +409,7 @@ pub(super) fn cmd_scan(
         let report = scan_streaming(
             output,
             basemind::scanner::ScanSource::Rev {
-                repo: &repo,
+                repo: std::sync::Arc::new(repo),
                 sha: sha.clone(),
             },
             root,

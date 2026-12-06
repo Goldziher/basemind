@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::scanner::ScanCancel;
 
 #[test]
 fn a_default_control_never_stops_the_call() {
