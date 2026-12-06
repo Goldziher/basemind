@@ -33,6 +33,16 @@ fn call_family(db: &IndexDb) -> Family<'_> {
     }
 }
 
+/// The probes and file edges an importer's stitched rows hold; see [`IndexWriter::import_rows`].
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[derive(Debug, Default)]
+pub struct ImportRows {
+    /// The manifest's probe hashes.
+    pub probes: Vec<keys::ProbeHash>,
+    /// The file-edge row's edges.
+    pub edges: Vec<keys::FileEdge>,
+}
+
 pub struct IndexWriter {
     db: IndexDb,
     batch: OwnedWriteBatch,
@@ -492,6 +502,23 @@ impl IndexWriter {
             keys::import_target(importer, keys::FILE_EDGES_START),
             keys::file_edges_value(edges),
         );
+    }
+
+    /// What an earlier stitch of this pass left under `importer`: the probes of its manifest and the
+    /// edges of its file-edge row. A stitch that shares an importer with another reads these to
+    /// extend them instead of replacing them. Only committed rows are seen.
+    #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+    pub fn import_rows(&self, importer: &RelPath) -> Result<ImportRows, IndexError> {
+        let mut rows = ImportRows::default();
+        for row in self.db.import_targets.prefix(&keys::import_targets_prefix(importer)) {
+            let (key, value) = row?;
+            if key.as_ref() == keys::import_target(importer, keys::PROBE_MANIFEST_START).as_slice() {
+                rows.probes.extend(keys::parse_probe_manifest(&value));
+            } else if let Some((_, edges)) = keys::parse_file_edges(&key, &value) {
+                rows.edges = edges.edges;
+            }
+        }
+        Ok(rows)
     }
 
     /// Flush this batch to disk atomically. Consumes the writer.

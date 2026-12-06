@@ -211,15 +211,16 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
         rows += resolved.len();
         for (importer, imports, probes) in resolved {
             let importer_rel = RelPath::from(importer.as_str());
-            if !probes.is_empty() {
-                batch
-                    .writer()
-                    .upsert_import_probes(&importer_rel, &[], &probes.hashes());
+            let mut hashes = probes.hashes();
+            let mut edges = file_edges(importer, imports);
+            if shares_binding_stitch(store, importer) {
+                extend_with_binding_rows(batch.writer(), &importer_rel, &mut hashes, &mut edges);
+            }
+            if !hashes.is_empty() {
+                batch.writer().upsert_import_probes(&importer_rel, &[], &hashes);
                 batch.item_staged();
             }
-            batch
-                .writer()
-                .upsert_file_edges(&importer_rel, &file_edges(importer, imports).finish());
+            batch.writer().upsert_file_edges(&importer_rel, &edges.finish());
             batch.item_staged();
         }
     }
@@ -231,6 +232,39 @@ pub(crate) fn stitch_module_edges(root: &Path, store: &Store, index_db: &IndexDb
         "module stitch: staged file-edge rows"
     );
     committed
+}
+
+/// Whether the binding stitch also resolves `importer`'s imports (Java): it has written its own
+/// manifest and file-edge row, which this stitch runs after.
+fn shares_binding_stitch(store: &Store, importer: &str) -> bool {
+    store
+        .lookup(importer)
+        .is_some_and(|entry| crate::intel::resolver::SpecifierResolver::supports(&entry.language))
+}
+
+/// Fold the rows the binding stitch left for `importer` into this stitch's: its probes join
+/// `hashes`, so the manifest still names every row written for the importer and the incremental
+/// pass still finds it through them, and its file edges join `edges`, so the row holds every file
+/// the importer's imports reach by either route. A read failure leaves this stitch's rows alone.
+fn extend_with_binding_rows(
+    writer: &mut crate::index::writer::IndexWriter,
+    importer: &RelPath,
+    hashes: &mut Vec<crate::index::keys::ProbeHash>,
+    edges: &mut FileEdgesBuilder,
+) {
+    let rows = match writer.import_rows(importer) {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(importer = %importer, %error, "module stitch: binding rows unreadable");
+            return;
+        }
+    };
+    hashes.extend(rows.probes);
+    hashes.sort_unstable();
+    hashes.dedup();
+    for edge in rows.edges {
+        edges.hit_at(edge.target, edge.local_start, edge.kinds);
+    }
 }
 
 /// One importer's resolved imports and probes, or `None` when it has no resolver, no readable
@@ -427,6 +461,69 @@ mod tests {
         assert_eq!(join_normalized("a", "../../x"), None);
         assert_eq!(join_normalized("a", "/etc/x"), None);
         assert_eq!(join_normalized("a", "."), None);
+    }
+
+    /// A Java importer is stitched twice, by the binding join and then here. The manifest this stitch
+    /// writes replaces the join's, so it must still name every probe row either stitch wrote, and the
+    /// file-edge row must still hold the files the join bound.
+    #[cfg(feature = "code-intel-stack")]
+    #[test]
+    fn a_java_importer_keeps_the_probes_and_edges_of_both_stitches() {
+        use crate::config::ConfigV1;
+        use crate::index::view::Part;
+        use crate::scanner::{EmbedMode, ScanSource, scan};
+        use crate::store::{Store, VIEW_WORKING};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        for (rel, text) in [
+            ("src/b/Util.java", "package b;\npublic class Util {}\n"),
+            ("src/c/One.java", "package c;\npublic class One {}\n"),
+            ("src/c/Two.java", "package c;\npublic class Two {}\n"),
+            (
+                "src/a/Main.java",
+                "package a;\nimport b.Util;\nimport c.*;\nclass Main { Util u; }\n",
+            ),
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        }
+        let mut config = ConfigV1::with_defaults();
+        config.code_intel.precise_resolution = true;
+        let mut store = Store::open(root, VIEW_WORKING).expect("open store");
+        scan(
+            root,
+            &mut store,
+            &config,
+            ScanSource::WorkingTree,
+            EmbedMode::Inline,
+            crate::retrieval_wiring::backend(),
+        )
+        .expect("scan");
+        let db = store.index_db.clone().expect("index");
+        let importer = RelPath::from("src/a/Main.java");
+
+        let rows = db.writer().import_rows(&importer).expect("rows");
+        let mut targets: Vec<&str> = rows.edges.iter().filter_map(|edge| edge.target.as_str()).collect();
+        targets.sort_unstable();
+        assert_eq!(targets, ["src/b/Util.java", "src/c/One.java", "src/c/Two.java"]);
+
+        let mut manifest = rows.probes.clone();
+        manifest.sort_unstable();
+        let mut stored: Vec<_> = db
+            .scoped_for_test(Part::ImportersByProbe)
+            .prefix(&[])
+            .filter_map(|row| row.ok())
+            .filter(|(key, _)| crate::index::keys::parse_importer_by_probe(key.as_ref()).as_ref() == Some(&importer))
+            .map(|(key, _)| {
+                <[u8; crate::index::keys::PROBE_HASH_LEN]>::try_from(&key[..crate::index::keys::PROBE_HASH_LEN])
+                    .expect("hash")
+            })
+            .collect();
+        stored.sort_unstable();
+        assert!(!manifest.is_empty(), "the importer records its probes");
+        assert_eq!(manifest, stored, "the manifest names every probe row of the importer");
     }
 
     #[test]

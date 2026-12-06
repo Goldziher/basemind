@@ -87,7 +87,8 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   }
 }
 
-(import_declaration (_) @ref) @import {
+; The `*` of a wildcard import is not a name.
+(import_declaration [(identifier) (scoped_identifier)] @ref) @import {
   edge @ref.lexical_scope -> @import.lexical_scope
 }
 
