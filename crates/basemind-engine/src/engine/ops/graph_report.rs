@@ -58,7 +58,11 @@ pub(super) fn coverage(graph: &ImportGraph) -> GraphCoverage {
                 unresolved: language.unresolved,
             })
             .collect(),
-        unresolved_languages: known.without_resolver().map(str::to_string).collect(),
+        unresolved_languages: known
+            .without_resolver()
+            .filter(|language| !crate::lang::is_non_code(language))
+            .map(str::to_string)
+            .collect(),
         no_imports: known.no_imports().map(str::to_string).collect(),
         skipped_files: known.skipped_files(),
         resolution_degraded: None,

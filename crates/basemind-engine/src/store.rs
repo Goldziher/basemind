@@ -468,6 +468,8 @@ impl Store {
             dropped_doc_keys: Vec::new(),
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
+            #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+            namespace_cache: crate::intel::module_namespaces::NamespaceCache::default(),
             _lock: Some(held),
             lock,
         };
@@ -646,6 +648,8 @@ impl Store {
             dropped_doc_keys: Vec::new(),
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
+            #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+            namespace_cache: crate::intel::module_namespaces::NamespaceCache::default(),
             _lock: None,
             lock: crate::store_lock_backend::SharedLock::default(),
         };

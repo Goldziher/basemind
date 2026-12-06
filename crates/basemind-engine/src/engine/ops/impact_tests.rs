@@ -330,7 +330,7 @@ mod scanned {
 
         assert_eq!(
             serde_json::to_string(&response.coverage).expect("coverage json"),
-            r#"{"files":0,"edges":0,"languages":[{"language":"rust","files":1,"importers":0,"edges":0,"external":0,"unresolved":0}],"unresolved_languages":["toml"],"no_imports":["rust"],"skipped_files":3}"#
+            r#"{"files":0,"edges":0,"languages":[{"language":"rust","files":1,"importers":0,"edges":0,"external":0,"unresolved":0}],"no_imports":["rust"],"skipped_files":1}"#
         );
         let mut actual = serde_json::to_value(&response).expect("json");
         actual["elapsed_us"] = 0.into();
@@ -357,9 +357,8 @@ mod scanned {
                         "external": 0,
                         "unresolved": 0
                     }],
-                    "unresolved_languages": ["toml"],
                     "no_imports": ["rust"],
-                    "skipped_files": 3
+                    "skipped_files": 1
                 },
                 "elapsed_us": 0
             })

@@ -162,11 +162,14 @@ impl Coverage {
             .map(|language| language.language.as_str())
     }
 
-    /// Files the graph read no import of: every file of a language with no resolver, and every
-    /// file of a language holding no import row. A healthy graph reads an import of each.
+    /// Files the graph read no import of: every file of a code language with no resolver, and every
+    /// file of a code language holding no import row. A healthy graph reads an import of each.
+    /// Data and prose (`lang::is_non_code`) are not code the graph is meant to read, so they are
+    /// no reason to say the graph skipped a file.
     pub(crate) fn skipped_files(&self) -> usize {
         self.languages
             .iter()
+            .filter(|language| !crate::lang::is_non_code(&language.language))
             .filter(|language| !language.resolver || language.importers == 0)
             .map(|language| usize::try_from(language.files).unwrap_or(usize::MAX))
             .fold(0usize, usize::saturating_add)

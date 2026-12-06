@@ -11,11 +11,13 @@
 //! The target file's directory is recorded as a probe, so adding a file to the namespace re-stitches
 //! the importer through `IndexView::importers_probing`'s ancestor lookup.
 
+use std::sync::Arc;
+
 use ahash::{AHashMap, AHashSet};
 
 use crate::extract::{FileMapL1, SymbolKind};
 use crate::index::keys::EdgeKinds;
-use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe};
+use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, parent_dir};
 use crate::store::Store;
 
 /// The L1 `namespace` / `package` rows of every indexed file, by namespace and by file.
@@ -58,7 +60,11 @@ impl NamespaceIndex {
     fn add_file(&mut self, rel: &str, l1: &FileMapL1) {
         let declared = self.declared.entry(rel.to_string()).or_default();
         for symbol in &l1.symbols {
-            declared.insert(symbol.name.clone());
+            // Only a file-scope declaration answers an import: a method or field sharing the
+            // imported name would otherwise link a file that declares no such name.
+            if imported_declaration(symbol.kind) {
+                declared.insert(symbol.name.clone());
+            }
             if symbol.kind != SymbolKind::Module {
                 continue;
             }
@@ -94,7 +100,8 @@ impl NamespaceIndex {
         self.declared.get(file).is_some_and(|names| names.contains(name))
     }
 
-    /// An index of `(path, namespace, symbols)` rows, for the resolver tests.
+    /// An index of `(path, namespace, symbols)` rows, for the resolver tests. The symbols are the
+    /// file-scope declarations an import narrows to.
     #[cfg(test)]
     pub(crate) fn from_rows(rows: &[(&str, &str, &[&str])]) -> Self {
         let mut index = Self::default();
@@ -110,6 +117,52 @@ impl NamespaceIndex {
             }
         }
         index.finish()
+    }
+}
+
+/// Whether a declaration can be what a namespace import names: a type (class, interface, struct,
+/// enum, trait, alias, nested namespace), or the file-scope function or constant a Kotlin/Scala
+/// import also names directly. A method, field, variable or constructor is a member of a type, so a
+/// member sharing the imported name must not make its file the declaration's.
+fn imported_declaration(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Class
+            | SymbolKind::Interface
+            | SymbolKind::Struct
+            | SymbolKind::Enum
+            | SymbolKind::Trait
+            | SymbolKind::Type
+            | SymbolKind::Namespace
+            | SymbolKind::Function
+            | SymbolKind::Const
+    )
+}
+
+/// The namespace index of one store, built once per index generation: an incremental pass reuses
+/// the index a full pass built instead of re-reading every C#/Kotlin/Scala/PHP outline.
+#[derive(Debug, Default)]
+pub(crate) struct NamespaceCache {
+    built: std::sync::Mutex<Option<(u64, Arc<NamespaceIndex>)>>,
+}
+
+impl NamespaceCache {
+    /// The index for `generation` (the file map's scan generation), built when the cached one
+    /// describes an older generation.
+    pub(crate) fn get_or_build(
+        &self,
+        generation: u64,
+        build: impl FnOnce() -> NamespaceIndex,
+    ) -> Arc<NamespaceIndex> {
+        let mut built = self.built.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some((at, index)) = built.as_ref()
+            && *at == generation
+        {
+            return Arc::clone(index);
+        }
+        let index = Arc::new(build());
+        *built = Some((generation, Arc::clone(&index)));
+        index
     }
 }
 
@@ -148,8 +201,10 @@ pub(crate) fn namespace_target(
             continue;
         }
         saw_namespace = true;
+        // The directory, not the file: a file added beside a declaring one joins the namespace and
+        // must re-stitch this importer, which `importers_probing`'s ancestor lookup reaches.
         for file in files {
-            probe.record(file);
+            probe.record(parent_dir(file));
         }
         let Some(symbol) = parts.get(len) else {
             return Some(ModuleTarget::Files(files.to_vec()));
@@ -459,6 +514,131 @@ mod tests {
             .map(|import| import.target)
             .collect();
         assert_eq!(targets, [files(&["src/Circle.scala"]), files(&["src/Base.scala"])]);
+    }
+
+    fn symbol(name: &str, kind: SymbolKind) -> crate::extract::Symbol {
+        crate::extract::Symbol {
+            name: name.to_string(),
+            kind,
+            start_byte: 0,
+            end_byte: 1,
+            start_row: 0,
+            start_col: 0,
+            signature: None,
+            decorators: Vec::new(),
+            scope: Default::default(),
+        }
+    }
+
+    fn outline(language: &str, symbols: Vec<crate::extract::Symbol>) -> FileMapL1 {
+        FileMapL1 {
+            schema_ver: crate::extract::SCHEMA_VER,
+            language: language.to_string(),
+            size_bytes: 0,
+            had_errors: false,
+            error_count: 0,
+            symbols,
+            imports: Vec::new(),
+            implementations: Vec::new(),
+            rationale: Vec::new(),
+            extract_epoch: crate::extract::EXTRACT_EPOCH,
+        }
+    }
+
+    #[test]
+    fn a_member_sharing_the_imported_name_is_not_the_type() {
+        let mut index = NamespaceIndex::default();
+        index.add_file(
+            "src/Shape.cs",
+            &outline(
+                "csharp",
+                vec![symbol("Acme.Shapes", SymbolKind::Module), symbol("Shape", SymbolKind::Class)],
+            ),
+        );
+        index.add_file(
+            "src/Factory.cs",
+            &outline(
+                "csharp",
+                vec![
+                    symbol("Acme.Shapes", SymbolKind::Module),
+                    symbol("Shape", SymbolKind::Method),
+                ],
+            ),
+        );
+        let index = index.finish();
+        let targets = resolve_csharp(&index, &["src/Shape.cs", "src/Factory.cs"], &["using static Acme.Shapes.Shape;"]);
+        assert_eq!(
+            targets,
+            [files(&["src/Shape.cs"])],
+            "the method named Shape makes its file no importer of the type"
+        );
+    }
+
+    #[test]
+    fn a_top_level_function_is_still_a_narrowing_target() {
+        let mut index = NamespaceIndex::default();
+        index.add_file(
+            "app/Util.kt",
+            &outline(
+                "kotlin",
+                vec![
+                    symbol("com.acme", SymbolKind::Module),
+                    symbol("helper", SymbolKind::Function),
+                ],
+            ),
+        );
+        let index = index.finish();
+        let mut probes = ProbeSet::default();
+        let lookup = |rel: &str| rel == "app/Util.kt";
+        let targets: Vec<ModuleTarget> = KotlinNamespaces
+            .resolve(
+                &mut Probe {
+                    root: Path::new("."),
+                    indexed: &lookup,
+                    probes: &mut probes,
+                },
+                &index,
+                "app/Other.kt",
+                &[import("import com.acme.helper")],
+            )
+            .into_iter()
+            .map(|import| import.target)
+            .collect();
+        assert_eq!(targets, [files(&["app/Util.kt"])], "a Kotlin import names a function directly");
+    }
+
+    #[test]
+    fn the_declaring_files_directory_is_the_probe_so_an_added_file_restiches() {
+        let index = NamespaceIndex::from_rows(&[("src/Shape.cs", "Acme.Shapes", &["Shape"])]);
+        let mut probes = ProbeSet::default();
+        let mut probe = Probe {
+            root: Path::new("."),
+            indexed: &|_| true,
+            probes: &mut probes,
+        };
+        let parts = vec!["Acme".to_string(), "Shapes".to_string()];
+        assert!(matches!(
+            namespace_target(&mut probe, &index, &parts, '.', false),
+            Some(ModuleTarget::Files(_))
+        ));
+        assert!(probes.contains("src"), "a file added beside Shape.cs reaches the importer");
+        assert!(!probes.contains("src/Shape.cs"), "the file itself proves nothing about a new one");
+    }
+
+    #[test]
+    fn the_namespace_index_is_built_once_per_generation() {
+        let cache = NamespaceCache::default();
+        let builds = std::cell::Cell::new(0);
+        let build = || {
+            builds.set(builds.get() + 1);
+            NamespaceIndex::default()
+        };
+        let first = cache.get_or_build(7, build);
+        let again = cache.get_or_build(7, build);
+        assert_eq!(builds.get(), 1, "the same generation reuses the index");
+        assert!(Arc::ptr_eq(&first, &again));
+        let _ = cache.get_or_build(8, build);
+        assert_eq!(builds.get(), 2, "a new generation rebuilds it");
     }
 
     #[test]

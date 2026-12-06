@@ -26,6 +26,7 @@
 //! - [`crate::intel::module_swift`]: `import Foo` to the files of the SwiftPM target `Foo`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use ahash::AHashMap;
 use rayon::prelude::*;
@@ -241,14 +242,17 @@ pub(crate) fn stitch_module_edges(
     keys.sort_unstable();
     keys.dedup();
     // The namespace index reads every file of a namespace language, so build it only when an
-    // importer speaks one of them.
+    // importer speaks one of them, and keep it for the store's scan generation: an incremental
+    // pass reuses the index the pass before it built instead of re-reading every outline.
     let namespaces = if keys
         .iter()
         .any(|importer| store.lookup(importer).is_some_and(|entry| NamespaceIndex::covers(&entry.language)))
     {
-        NamespaceIndex::build(store)
+        store
+            .namespace_cache
+            .get_or_build(store.index.generation, || NamespaceIndex::build(store))
     } else {
-        NamespaceIndex::default()
+        Arc::new(NamespaceIndex::default())
     };
     let mut batch = BudgetedWriter::new(index_db, COMMIT_BATCH, "module stitch");
     let mut rows = 0usize;

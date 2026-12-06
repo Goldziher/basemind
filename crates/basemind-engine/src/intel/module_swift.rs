@@ -2,10 +2,12 @@
 //!
 //! Swift names a module, not a file. The nearest `Package.swift` above the importer declares its
 //! targets (`.target`, `.executableTarget`, `.testTarget`) with a name and an optional `path`; the
-//! import resolves to every indexed file under that directory (`Sources/<name>` by default, or
-//! `Tests/<name>` for a test target). A module the manifest does not declare is a system module or
-//! a package dependency, so it is external. Without a `Package.swift` every import is external: no
-//! manifest, nothing to map a module name to.
+//! import resolves to every indexed `.swift` file under that directory (`Sources/<name>` by
+//! default, or `Tests/<name>` for a test target), recursing into its subdirectories. A target `path`
+//! is relative to the manifest's own directory, so a nested package's `Sources/B` is
+//! `<package>/Sources/B`, not the repository root's. A module the manifest does not declare is a
+//! system module or a package dependency, so it is external. Without a `Package.swift` every import
+//! is external: no manifest, nothing to map a module name to.
 //!
 //! The manifest and the target directory are recorded as probes, so adding or removing a file under
 //! it, or editing the manifest, re-stitches the importer.
@@ -14,7 +16,7 @@ use ahash::AHashMap;
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
-use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir};
+use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, join_normalized, parent_dir};
 use crate::intel::resolver_io;
 
 /// The manifest name every SwiftPM package declares its targets in.
@@ -45,8 +47,11 @@ impl SwiftPackages {
             .iter()
             .filter_map(|import| {
                 let module = import.module.as_deref()?;
-                let target = match package.as_ref().and_then(|package| package.targets.get(module)) {
-                    Some(dir) => target_files(probe, dir),
+                let target = match package
+                    .as_ref()
+                    .and_then(|(manifest_dir, package)| package.targets.get(module).map(|dir| (manifest_dir, dir)))
+                {
+                    Some((manifest_dir, dir)) => target_files(probe, manifest_dir, dir),
                     None => ModuleTarget::External,
                 };
                 Some(ModuleImport {
@@ -59,8 +64,10 @@ impl SwiftPackages {
             .collect()
     }
 
-    /// The nearest `Package.swift` above `importer`, parsed once per pass.
-    fn package_of(&mut self, probe: &mut Probe<'_>, importer: &str) -> Option<SwiftPackage> {
+    /// The nearest `Package.swift` above `importer` and its directory, parsed once per pass. The
+    /// directory anchors the package's target directories: `Sources/B` of a nested package is
+    /// `<package>/Sources/B`, not the repository root's.
+    fn package_of(&mut self, probe: &mut Probe<'_>, importer: &str) -> Option<(String, SwiftPackage)> {
         let mut dir = parent_dir(importer);
         loop {
             let manifest = join(dir, MANIFEST);
@@ -75,33 +82,66 @@ impl SwiftPackages {
                     parsed
                 }
             };
-            if parsed.is_some() || dir.is_empty() {
-                return parsed;
+            if let Some(package) = parsed {
+                return Some((dir.to_string(), package));
+            }
+            if dir.is_empty() {
+                return None;
             }
             dir = parent_dir(dir);
         }
     }
 }
 
-/// The indexed files under the target directory `dir`.
-fn target_files(probe: &mut Probe<'_>, dir: &str) -> ModuleTarget {
-    probe.probes.insert_dir(dir);
+/// The indexed files under the target directory `dir`, an ancestor directory of every declared
+/// file of the target (SwiftPM target directories nest).
+fn target_files(probe: &mut Probe<'_>, manifest_dir: &str, dir: &str) -> ModuleTarget {
+    let Some(base) = root_dir(manifest_dir, dir) else {
+        return ModuleTarget::Unresolved;
+    };
+    probe.probes.insert_dir(&base);
     let root = probe.root;
-    let files = resolver_io::read_dir(&root.join(dir))
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.ends_with(".swift"))
-        .map(|name| join(dir, &name))
-        .filter(|file| probe.indexed(file))
-        .collect::<Vec<_>>();
+    let mut names = Vec::new();
+    swift_files(root, &base, &mut names);
+    let files: Vec<String> = names.into_iter().filter(|file| probe.indexed(file)).collect();
     if files.is_empty() {
         ModuleTarget::Unresolved
     } else {
         ModuleTarget::Files(files)
+    }
+}
+
+/// A target directory as a repo-relative path: the manifest's directory joined to the target's own,
+/// with `.`/`..` folded. `None` when it climbs out of the repository.
+fn root_dir(manifest_dir: &str, dir: &str) -> Option<String> {
+    let dir = dir.trim().trim_end_matches('/');
+    if dir.is_empty() || dir == "." {
+        return Some(manifest_dir.to_string());
+    }
+    join_normalized(manifest_dir, dir)
+}
+
+/// Every `.swift` file under `dir`, in path order, recursing into subdirectories.
+fn swift_files(root: &std::path::Path, dir: &str, out: &mut Vec<String>) {
+    let Ok(entries) = resolver_io::read_dir(&root.join(dir)) else {
+        return;
+    };
+    let mut children: Vec<(String, bool)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            Some((name, is_dir))
+        })
+        .collect();
+    children.sort_unstable();
+    for (name, is_dir) in children {
+        let rel = join(dir, &name);
+        if is_dir {
+            swift_files(root, &rel, out);
+        } else if name.ends_with(".swift") {
+            out.push(rel);
+        }
     }
 }
 
@@ -212,7 +252,7 @@ mod tests {
         }
         let indexed: AHashSet<String> = files
             .iter()
-            .filter(|(rel, _)| rel.ends_with(".swift") && *rel != "Package.swift")
+            .filter(|(rel, _)| rel.ends_with(".swift") && !rel.ends_with("Package.swift"))
             .map(|(rel, _)| (*rel).to_string())
             .collect();
         let lookup = |rel: &str| indexed.contains(rel);
@@ -255,6 +295,34 @@ mod tests {
         assert_eq!(targets, [files(&["Sources/B/B.swift"]), ModuleTarget::External]);
         assert!(probes.contains("Package.swift"));
         assert!(probes.contains("Sources/B"));
+    }
+
+    #[test]
+    fn a_nested_manifest_anchors_its_targets_and_the_listing_recurses() {
+        let (targets, probes) = fixture(
+            &[
+                (
+                    "packages/lib/Package.swift",
+                    "let package = Package(name: \"Lib\", targets: [.target(name: \"B\")])\n",
+                ),
+                ("packages/lib/Sources/A/main.swift", "import B\n"),
+                ("packages/lib/Sources/B/B.swift", "public struct B {}\n"),
+                ("packages/lib/Sources/B/Sub/Deep.swift", "public struct Deep {}\n"),
+                ("Sources/B/Root.swift", "public struct Root {}\n"),
+            ],
+            "packages/lib/Sources/A/main.swift",
+            &["B"],
+        );
+        assert_eq!(
+            targets,
+            [files(&[
+                "packages/lib/Sources/B/B.swift",
+                "packages/lib/Sources/B/Sub/Deep.swift"
+            ])],
+            "the package's own Sources/B, every file under it, and not the root's same-named target"
+        );
+        assert!(probes.contains("packages/lib/Package.swift"));
+        assert!(probes.contains("packages/lib/Sources/B"));
     }
 
     #[test]

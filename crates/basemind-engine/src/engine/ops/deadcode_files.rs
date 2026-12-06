@@ -329,6 +329,10 @@ fn language_cap(path: &RelPath, language: &str, evidence: Tier) -> (Tier, Option
             Tier::Medium,
             "`importlib`, plugin entry points or framework discovery load modules by name",
         ),
+        "swift" => (
+            Tier::Low,
+            "files of one Swift target use each other's declarations without an import",
+        ),
         _ => (Tier::Low, "classes of one package use each other without an import"),
     };
     if evidence > cap {

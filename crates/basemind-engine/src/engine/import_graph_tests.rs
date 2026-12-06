@@ -429,6 +429,27 @@ fn coverage_names_a_resolved_language_with_no_import_rows() {
     );
 }
 
+/// Prose and data carry no import graph on purpose: counting their files as skipped would say the
+/// graph fell short of a job it was never asked to do.
+#[test]
+fn a_non_code_language_is_no_skipped_file() {
+    let files: Vec<(RelPath, &str)> = [("README.md", "markdown"), ("src/a.rs", "rust")]
+        .into_iter()
+        .map(|(path, language)| (RelPath::from(path), language))
+        .collect();
+    let g = ImportGraph::build(
+        Vec::new(),
+        files.iter().map(|(path, language)| (path, *language)),
+        |language| language != "markdown",
+        true,
+    );
+    assert_eq!(
+        g.coverage().skipped_files(),
+        1,
+        "only the Rust file has no import row; the README is not code"
+    );
+}
+
 #[test]
 fn the_cache_keeps_one_generation_and_never_goes_back() {
     let cache = GraphCache::default();
