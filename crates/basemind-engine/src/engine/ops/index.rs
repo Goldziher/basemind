@@ -317,6 +317,12 @@ impl Workspace {
         let started = std::time::Instant::now();
         let scoped_paths = match p.paths {
             None => None,
+            Some(requested) if requested.is_empty() => {
+                return Err(EngineError::invalid_argument(
+                    "`index_rescan`: `paths` is empty. Name the files or directories to re-index, or omit `paths` \
+                     to rescan everything.",
+                ));
+            }
             Some(requested) => Some(crate::engine::scan::resolve_rescan_paths(&self.root, &requested).map_err(
                 |e| {
                     EngineError::invalid_argument(format!(

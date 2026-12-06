@@ -523,3 +523,17 @@ fn rescanning_a_named_excluded_path_reports_why() {
         response.not_indexed
     );
 }
+
+#[test]
+fn index_rescan_with_empty_paths_is_rejected_not_a_full_scan() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+    let ws = workspace(&root);
+    let error = ws
+        .rescan_own(crate::engine::types::index::IndexRescanParams {
+            paths: Some(Vec::new()),
+        })
+        .expect_err("an empty list names nothing");
+    assert!(error.to_string().contains("`paths` is empty"), "{error}");
+    assert!(matches!(error, EngineError::InvalidArgument(_)), "{error:?}");
+}
