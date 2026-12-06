@@ -28,7 +28,7 @@
 //! | anything else | unavailable | unavailable |
 //!
 //! A per-process reading adds the resident set of every live document-extraction worker
-//! ([`crate::worker_footprint`]), so `[documents] isolate = "process"` workers are governed by the
+//! (`worker_footprint`), so `[documents] isolate = "process"` workers are governed by the
 //! same footprint ceiling. A cgroup reading already charges them and is left as it is.
 //!
 //! Callers treat "unavailable" as *skip the ceiling*, never as zero: a gate that cannot
@@ -111,7 +111,7 @@ pub struct MemoryReading {
     /// enforced Linux cgroup limit this is the cgroup's *working set* — reclaimable page cache
     /// has already been subtracted, so merely having read a large repository does not inflate it.
     /// A per-process reading also adds the resident set of every live document-extraction worker
-    /// ([`crate::worker_footprint`]); a cgroup reading already charges them, so it does not.
+    /// (`worker_footprint`); a cgroup reading already charges them, so it does not.
     pub used_bytes: u64,
     /// The ceiling `used_bytes` is measured against, in bytes, or `None` when nothing on this
     /// platform imposes or reports one.

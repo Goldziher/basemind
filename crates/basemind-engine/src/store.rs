@@ -344,17 +344,21 @@ impl Store {
         }
     }
 
-    /// Own the effective read snapshot so indexed queries can release the store lock.
-    pub fn read_index_view(&self) -> Option<std::sync::Arc<dyn crate::index::view::IndexView>> {
-        self.index_handle()
-            .map(|db| std::sync::Arc::new(crate::index::view::StandaloneView(db)) as _)
-    }
+    internal_method!(
+        /// Own the effective read snapshot so indexed queries can release the store lock.
+        fn read_index_view(&self) -> Option<std::sync::Arc<dyn crate::index::view::IndexView>> {
+            self.index_handle()
+                .map(|db| std::sync::Arc::new(crate::index::view::StandaloneView(db)) as _)
+        }
+    );
 
-    /// A read view over the fjall index, or `None` when this session holds none. Every index read
-    /// goes through it (see [`crate::index::view`]).
-    pub fn index_view(&self) -> Option<crate::index::view::StandaloneView<&IndexDb>> {
-        self.index_db.as_ref().map(IndexDb::view)
-    }
+    internal_method!(
+        /// A read view over the fjall index, or `None` when this session holds none. Every index read
+        /// goes through it (see [`crate::index::view`]).
+        fn index_view(&self) -> Option<crate::index::view::StandaloneView<&IndexDb>> {
+            self.index_db.as_ref().map(IndexDb::view)
+        }
+    );
 
     /// Open the store for a specific view. View names are flat strings: `"working"`,
     /// `"staged"`, `"rev-<sha7>"`. Each view has its own `index.msgpack` under
@@ -649,39 +653,41 @@ impl Store {
         Ok(store)
     }
 
-    /// Lazy-open the repository group's code-chunk vector store for `embedding_model` at `dim`
-    /// ([`crate::lance::code_store_dir`]). Subsequent calls return the cached handle; the first call
-    /// pays the connection + table-init cost. The store is shared by every worktree of the group, and
-    /// the open removes the per-workspace `lance/` directory an earlier build kept it in: its rows
-    /// were keyed by path, and the next scan writes this view's from the cached chunk blobs without
-    /// embedding again.
-    ///
-    /// A mismatch between the stored `(dim, embedding_model)` and the values passed here wipes the
-    /// whole store directory and rebuilds it, the standard schema-bump migration story for the vector
-    /// store.
-    ///
-    /// An open that fails is not tried again until [`Self::retry_vector_store`]: the error is
-    /// remembered and returned at once.
-    #[cfg(feature = "intelligence")]
-    pub fn lance_or_open(&mut self, dim: u16, embedding_model: &str) -> Result<&LanceStore, anyhow::Error> {
-        if self.lance.is_none() {
-            if let Some(reason) = &self.lance_unavailable {
-                return Err(anyhow::anyhow!("{reason} (in an earlier open of this scan pass)"));
+    internal_method!(
+        /// Lazy-open the repository group's code-chunk vector store for `embedding_model` at `dim`
+        /// ([`crate::lance::code_store_dir`]). Subsequent calls return the cached handle; the first call
+        /// pays the connection + table-init cost. The store is shared by every worktree of the group, and
+        /// the open removes the per-workspace `lance/` directory an earlier build kept it in: its rows
+        /// were keyed by path, and the next scan writes this view's from the cached chunk blobs without
+        /// embedding again.
+        ///
+        /// A mismatch between the stored `(dim, embedding_model)` and the values passed here wipes the
+        /// whole store directory and rebuilds it, the standard schema-bump migration story for the vector
+        /// store.
+        ///
+        /// An open that fails is not tried again until [`Self::retry_vector_store`]: the error is
+        /// remembered and returned at once.
+        #[cfg(feature = "intelligence")]
+        fn lance_or_open(&mut self, dim: u16, embedding_model: &str) -> Result<&LanceStore, anyhow::Error> {
+            if self.lance.is_none() {
+                if let Some(reason) = &self.lance_unavailable {
+                    return Err(anyhow::anyhow!("{reason} (in an earlier open of this scan pass)"));
+                }
+                let dir = crate::lance::code_store_dir_of(&self.identity.group, embedding_model, dim);
+                let store = LanceStore::open(&dir, dim, embedding_model)
+                    .inspect_err(|error| self.lance_unavailable = Some(format!("{error:#}")))?;
+                self.lance = Some(store);
+                let legacy = self.basemind_dir.join(LANCE_DIR);
+                if legacy.is_dir()
+                    && let Err(error) = std::fs::remove_dir_all(&legacy)
+                {
+                    tracing::debug!(%error, dir = %legacy.display(), "removing the workspace's old vector store failed");
+                }
             }
-            let dir = crate::lance::code_store_dir_of(&self.identity.group, embedding_model, dim);
-            let store = LanceStore::open(&dir, dim, embedding_model)
-                .inspect_err(|error| self.lance_unavailable = Some(format!("{error:#}")))?;
-            self.lance = Some(store);
-            let legacy = self.basemind_dir.join(LANCE_DIR);
-            if legacy.is_dir()
-                && let Err(error) = std::fs::remove_dir_all(&legacy)
-            {
-                tracing::debug!(%error, dir = %legacy.display(), "removing the workspace's old vector store failed");
-            }
+            // SAFETY of unwrap: we just populated it on the line above when None.
+            Ok(self.lance.as_ref().expect("lance store just populated"))
         }
-        // SAFETY of unwrap: we just populated it on the line above when None.
-        Ok(self.lance.as_ref().expect("lance store just populated"))
-    }
+    );
 
     /// Begin a scan pass: a vector store an earlier pass could not open is tried again.
     pub fn retry_vector_store(&mut self) {
@@ -830,18 +836,20 @@ impl Store {
         self.hash_refs.distinct()
     }
 
-    /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is
-    /// released first. While any other handle on the group database stays open in this process (a
-    /// clone, or another view of the group) the reopen would only hand that same database back, so
-    /// it waits briefly for them to drop and then fails with [`IndexError::StillOpen`]; on any
-    /// failure `index_db` stays `None`, which the caller must treat as a dead store.
-    pub fn reopen_index_db(&mut self) -> Result<(), IndexError> {
-        if self.index_db.take().is_some() {
-            self.index_db = Some(group::reopen_view(&self.identity, &self.view)?);
-            self.publish_written_live_keys_if_unset();
+    internal_method!(
+        /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is
+        /// released first. While any other handle on the group database stays open in this process (a
+        /// clone, or another view of the group) the reopen would only hand that same database back, so
+        /// it waits briefly for them to drop and then fails with [`IndexError::StillOpen`]; on any
+        /// failure `index_db` stays `None`, which the caller must treat as a dead store.
+        fn reopen_index_db(&mut self) -> Result<(), IndexError> {
+            if self.index_db.take().is_some() {
+                self.index_db = Some(group::reopen_view(&self.identity, &self.view)?);
+                self.publish_written_live_keys_if_unset();
+            }
+            Ok(())
         }
-        Ok(())
-    }
+    );
 
     /// Record `health` while leaving the sidecar's counts as the last durable flush wrote them. For
     /// an aborted scan, whose in-memory file map is ahead of the unflushed `index.msgpack`.

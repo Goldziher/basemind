@@ -31,6 +31,24 @@ macro_rules! internal_module {
     };
 }
 
+/// Declare an inherent method that is `pub` only with `unstable-internals` and crate-private
+/// otherwise: the supported facade never names a type it does not export, while the seams the
+/// `basemind` crate reaches keep their shape under the feature.
+macro_rules! internal_method {
+    (
+        $(#[$meta:meta])*
+        fn $name:ident($($params:tt)*) $(-> $ret:ty)? $body:block
+    ) => {
+        #[cfg(feature = "unstable-internals")]
+        $(#[$meta])*
+        pub fn $name($($params)*) $(-> $ret)? $body
+
+        #[cfg(not(feature = "unstable-internals"))]
+        $(#[$meta])*
+        pub(crate) fn $name($($params)*) $(-> $ret)? $body
+    };
+}
+
 internal_module!(
     pub mod alloc_tag;
 );

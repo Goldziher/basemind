@@ -14,8 +14,8 @@ item by item and is the only part of the crate that docs.rs lists by default.
 Every other top-level module is an internal that the `basemind` crate uses. It is crate-private, and
 hidden from the documentation and from `cargo-semver-checks`, unless the `unstable-internals` Cargo
 feature is on, and a release may change or remove it without notice. The `basemind` crate enables the
-feature. `Store` and `Workspace` expose accessors (`root()`, `basemind_dir()`, `view()`) in place of
-their fields, and their public fields are `pub` only with the feature.
+feature. `Store` exposes `root()`, `basemind_dir()` and `view()`, `Workspace` exposes `root()` and
+`config()`, and their public fields are `pub` only with the feature.
 
 ## The recipe
 

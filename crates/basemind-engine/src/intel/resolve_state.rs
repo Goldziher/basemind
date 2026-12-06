@@ -2,14 +2,14 @@
 //!
 //! The wholesale resolve pass ([`resolve_pass`]) restages every indexed file and re-stitches every
 //! importer; on a large repository that is minutes of work for a rescan in which nothing moved. The
-//! scoped pass ([`resolve_pass_incremental`]) is exact when four things hold, and this module is
+//! scoped pass (`resolve_pass_incremental`) is exact when four things hold, and this module is
 //! where a scan checks them and falls back to the wholesale pass when one does not:
 //!
 //! 1. **The probe rows cover every importer** (the `import_probe_ver` stamp), so the reverse-import
 //!    lookup finds every importer a changed path can affect.
 //! 2. **The previous pass ran to completion and nothing was indexed since** (the dirty mark of
 //!    `index::resolve_stamp` is clear): no file's entry moved without its facts following.
-//! 3. **The pass ran under the same resolver**: the same [`RESOLVE_EPOCH`], build features and
+//! 3. **The pass ran under the same resolver**: the same `RESOLVE_EPOCH`, build features and
 //!    `precise_resolution` setting, for the same view and root. A different one means every file's
 //!    facts are stale.
 //! 4. **Nothing the resolvers read outside the index changed.** The probe index stores hashes, so
@@ -18,24 +18,24 @@
 //!    file exists, the listing of each directory it listed, the ignore files its directory walks
 //!    consulted. A scan re-observes exactly those paths and any difference forces the wholesale
 //!    pass (`inputs_changed`). Two cheaper guards sit beside it. The config files of the scan's
-//!    candidate walk, chosen by name ([`is_resolver_config`]) and hashed by content, catch a
+//!    candidate walk, chosen by name (`is_resolver_config`) and hashed by content, catch a
 //!    manifest that appeared where no resolver had looked yet (`config_changed`). A pass that read
 //!    more than `resolver_io` bounds records nothing and leaves the scan on the wholesale pass every
 //!    time (`inputs_unbounded`).
 //!
 //! On top of that, a first scan and a scan that changed more than
-//! [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files (or more than `[scan]
+//! `INCREMENTAL_MAX_CHANGED_PERCENT` of the indexed files (or more than `[scan]
 //! incremental_resolve_max` files, when set) run wholesale (the scoped pass stops
 //! paying), and a scan that changed nothing at all skips the pass.
 //!
 //! The changed and removed sets come from comparing the file map before the drive with the file map
-//! after it ([`IndexedSnapshot`]), not from per-file statuses, so every route by which an entry can
+//! after it (`IndexedSnapshot`), not from per-file statuses, so every route by which an entry can
 //! move is covered.
 //!
 //! A scoped pass reads inputs too, so what it reads that the record lacks is added to the record
 //! ([`resolver_io::Recorded::absorb`]); the entries already there keep what they recorded, so a file
 //! that moved while the pass ran still differs at the next scan. The watcher's scoped pass keeps the
-//! record in step the same way ([`run_watcher_pass`]) and re-baselines the inputs the batch changed
+//! record in step the same way (`run_watcher_pass`) and re-baselines the inputs the batch changed
 //! when a resolver recorded them as probes of the importers the pass re-stitched.
 //!
 //! Limits. A file's observation is its content hash, so the check is exact for what is read, but a
@@ -73,7 +73,7 @@ const INPUTS_VERSION: u8 = 1;
 /// Files a resolver reads besides the sources it indexes: manifests, workspace declarations and
 /// compiler configs (`resolver_js_workspace`, `resolver_python`, `resolver::java`,
 /// `module_rust_crates`, `module_go`). `tsconfig*.json` and `jsconfig*.json` are matched by prefix
-/// in [`is_resolver_config`] because a config may `extends` a sibling of another name.
+/// in `is_resolver_config` because a config may `extends` a sibling of another name.
 const CONFIG_BASENAMES: &[&str] = &[
     "package.json",
     "pnpm-workspace.yaml",
@@ -360,7 +360,7 @@ pub enum WholesaleReason {
     InputsUnbounded,
     /// The resolver version or build differs from the last pass's.
     ResolverChanged,
-    /// The scan changed more than [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the indexed files.
+    /// The scan changed more than `INCREMENTAL_MAX_CHANGED_PERCENT` of the indexed files.
     TooManyChanges,
 }
 
@@ -447,7 +447,7 @@ pub(crate) struct ModeInputs<'a> {
     pub indexed_before: usize,
     pub delta: &'a IndexDelta,
     /// `[scan] incremental_resolve_max`: the most moved files the scoped pass takes; `0` keeps the
-    /// proportional [`INCREMENTAL_MAX_CHANGED_PERCENT`] bound.
+    /// proportional `INCREMENTAL_MAX_CHANGED_PERCENT` bound.
     pub max_moved: usize,
 }
 
@@ -498,7 +498,7 @@ pub(crate) fn decide(inputs: &ModeInputs<'_>) -> ResolveMode {
 }
 
 /// Whether `moved` files is more than the scoped pass takes: `max_moved` when the config sets one,
-/// else [`INCREMENTAL_MAX_CHANGED_PERCENT`] of the `indexed_before` files.
+/// else `INCREMENTAL_MAX_CHANGED_PERCENT` of the `indexed_before` files.
 fn exceeds_bound(moved: usize, indexed_before: usize, max_moved: usize) -> bool {
     if max_moved > 0 {
         moved > max_moved

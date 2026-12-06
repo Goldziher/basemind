@@ -1,6 +1,6 @@
 //! The entry point that scans under an engine's events sink, and what the drive loop tells it.
 //!
-//! The sink a scan reports to travels on [`Filters`] (see [`crate::scanner_filter::Filters::events`]),
+//! The sink a scan reports to travels on [`crate::scanner_filter::Filters`] (see [`crate::scanner_filter::Filters::events`]),
 //! so every per-file, per-document and resolve admission gate reports to the engine that opened the
 //! pass. Split from `scanner.rs` and `scanner_drive.rs` to keep both under the module size cap.
 

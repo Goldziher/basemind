@@ -294,11 +294,13 @@ impl Workspace {
         self.shared_outlines.as_deref().map(|shared| shared.graphs())
     }
 
-    /// Where this workspace's next map takes its outline cache from: the host's shared one, else a
-    /// cache of its own.
-    pub fn outlines(&self) -> crate::engine::l1_shared::Outlines<'_> {
-        outlines_of(self.shared_outlines.as_deref(), &self.config)
-    }
+    internal_method!(
+        /// Where this workspace's next map takes its outline cache from: the host's shared one, else a
+        /// cache of its own.
+        fn outlines(&self) -> crate::engine::l1_shared::Outlines<'_> {
+            outlines_of(self.shared_outlines.as_deref(), &self.config)
+        }
+    );
 
     /// Budget `max_tokens` by `estimate` in place of bytes / 4. The first estimate set stays:
     /// `false` when one was already set.
@@ -350,22 +352,26 @@ impl Workspace {
             .get_or_init(|| crate::lang_rules::LangRules::from_config(&self.config.languages).unwrap_or_default())
     }
 
-    /// Read the store: a snapshot for a hosted workspace, else the lock's read side, waiting while a
-    /// scan holds it. A hosted snapshot stays valid for as long as the caller holds it, whatever is
-    /// published meanwhile.
-    /// Files whose precise resolver gave up in the last scan, per reason, with the first few paths;
-    /// `None` when none did or the index predates the summary. Read from the scan's status sidecar,
-    /// so it costs one small file read rather than a pass over every resolution blob.
-    pub fn resolution_degraded(&self) -> Option<crate::intel::degraded::DegradedResolution> {
-        crate::intel::degraded::from_store(&self.store_read())
-    }
-
-    pub fn store_read(&self) -> StoreRead<'_> {
-        match &self.store {
-            StoreSlot::Local(lock) => StoreRead::Local(lock.read()),
-            StoreSlot::Hosted(current) => StoreRead::Snapshot(current.load_full()),
+    internal_method!(
+        /// Files whose precise resolver gave up in the last scan, per reason, with the first few paths;
+        /// `None` when none did or the index predates the summary. Read from the scan's status sidecar,
+        /// so it costs one small file read rather than a pass over every resolution blob.
+        fn resolution_degraded(&self) -> Option<crate::intel::degraded::DegradedResolution> {
+            crate::intel::degraded::from_store(&self.store_read())
         }
-    }
+    );
+
+    internal_method!(
+        /// Read the store: a snapshot for a hosted workspace, else the lock's read side, waiting while a
+        /// scan holds it. A hosted snapshot stays valid for as long as the caller holds it, whatever is
+        /// published meanwhile.
+        fn store_read(&self) -> StoreRead<'_> {
+            match &self.store {
+                StoreSlot::Local(lock) => StoreRead::Local(lock.read()),
+                StoreSlot::Hosted(current) => StoreRead::Snapshot(current.load_full()),
+            }
+        }
+    );
 
     /// Write the store, waiting for every reader to finish. `None` for a hosted workspace, whose
     /// store the daemon's pool writes and a publish replaces.
@@ -376,13 +382,15 @@ impl Workspace {
         }
     }
 
-    /// Read the store if no writer holds it right now. A hosted workspace has no writer here.
-    pub fn try_store_read(&self) -> Result<StoreRead<'_>, StoreBusy> {
-        match &self.store {
-            StoreSlot::Local(lock) => lock.try_read().map(StoreRead::Local).ok_or(StoreBusy),
-            StoreSlot::Hosted(current) => Ok(StoreRead::Snapshot(current.load_full())),
+    internal_method!(
+        /// Read the store if no writer holds it right now. A hosted workspace has no writer here.
+        fn try_store_read(&self) -> Result<StoreRead<'_>, StoreBusy> {
+            match &self.store {
+                StoreSlot::Local(lock) => lock.try_read().map(StoreRead::Local).ok_or(StoreBusy),
+                StoreSlot::Hosted(current) => Ok(StoreRead::Snapshot(current.load_full())),
+            }
         }
-    }
+    );
 
     /// Serve `store` from now on. A hosted workspace swaps its snapshot, so it waits for no reader
     /// and no reader waits for it; a local one takes the write side.
