@@ -120,6 +120,8 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scan_phase_peaks", Core),
     ("scan_retrieval", Core),
     ("scanner", Core),
+    ("scanner_cap", Core),
+    ("scanner_gate", Core),
     ("scanner_candidates", Core),
     ("scanner_checkout", Core),
     ("scanner_code", Core),
@@ -148,6 +150,8 @@ const LAYERS: &[(&str, Layer)] = &[
     ("source_tree", Core),
     ("spans", Core),
     ("store", Core),
+    ("store_blob_complete", Core),
+    ("store_status_resolution", Core),
     ("store_blob", Core),
     ("store_blob_backend", Core),
     ("store_blob_codec", Core),
@@ -208,6 +212,18 @@ const FORBIDDEN_CRATES: &[(Layer, &[&str])] = &[
 const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/config/validate.rs -> extern jsonschema",
     "crates/basemind-engine/src/scanner_filter.rs -> extract::doc_tessdata",
+    // The engine's pool service is read from the scanner, embeddings and lance until the pool moves
+    // into the engine crate (#559); its tokio runtimes are part of that debt.
+    "crates/basemind-engine/src/embeddings.rs -> engine::pools",
+    "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
+    "crates/basemind-engine/src/engine/pools.rs -> extern tokio",
+    "crates/basemind-engine/src/lance/runtime.rs -> engine::pools",
+    "crates/basemind-engine/src/memory_probe.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_file.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_filter.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_incremental.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_cap_tests.rs -> engine::types [test]",
     "crates/basemind-engine/src/store.rs -> lance",
     "crates/basemind-engine/src/store_vector_tests.rs -> lance [test]",
 ];
