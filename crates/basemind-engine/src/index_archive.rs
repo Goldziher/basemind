@@ -71,6 +71,9 @@ const GROUP_PREFIX: &str = "group/";
 const VIEW_MAP_ENTRY: &str = "view/index.msgpack";
 /// The most bytes a manifest may take: far above a million-blob listing, far below memory trouble.
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
+/// Items one manifest may list. The byte bound cannot stop a manifest of millions of zero-byte
+/// entries, which then cost an inode and a metadata write each when staged.
+const MAX_ARCHIVE_ITEMS: usize = 1_000_000;
 /// The prefix of the directory an import stages in, under the data home.
 const STAGING_PREFIX: &str = ".import-";
 /// The mode of an archive entry.
@@ -512,6 +515,23 @@ fn add_entry(
 pub fn export_archive(data: &DataRoot, dest: &Path, options: ExportOptions<'_>) -> Result<ExportReport, ArchiveError> {
     let workspace_dir = data.workspace_cache_dir_of(&options.identity.workspace);
     let view_dir = workspace_dir.join(VIEWS_DIR).join(options.view);
+    let group_dir = data.group_index_dir_of(&options.identity.group);
+    let db_dir = group_db_dir_in(&group_dir);
+    if !db_dir.is_dir() {
+        return Err(ArchiveError::MissingIndex {
+            view: options.view.to_string(),
+            path: db_dir,
+        });
+    }
+    // Take the group lock before reading the file map: a scan that advanced the index between the
+    // map read and this lock would leave the archive with an older map than its database.
+    let _lock =
+        crate::store_lock::try_acquire_lock_as(&group_dir, crate::store::LockHolder::Maintenance).map_err(|error| {
+            ArchiveError::Busy {
+                path: group_dir.clone(),
+                reason: error.to_string(),
+            }
+        })?;
     let index = crate::store::read_index(&view_dir)
         .map_err(|_error| ArchiveError::MissingIndex {
             view: options.view.to_string(),
@@ -526,22 +546,6 @@ pub fn export_archive(data: &DataRoot, dest: &Path, options: ExportOptions<'_>) 
     }
     let view_bytes = rmp_serde::to_vec_named(&index)
         .map_err(|error| ArchiveError::Manifest(format!("serialize the file map: {error}")))?;
-
-    let group_dir = data.group_index_dir_of(&options.identity.group);
-    let db_dir = group_db_dir_in(&group_dir);
-    if !db_dir.is_dir() {
-        return Err(ArchiveError::MissingIndex {
-            view: options.view.to_string(),
-            path: db_dir,
-        });
-    }
-    let _lock =
-        crate::store_lock::try_acquire_lock_as(&group_dir, crate::store::LockHolder::Maintenance).map_err(|error| {
-            ArchiveError::Busy {
-                path: group_dir.clone(),
-                reason: error.to_string(),
-            }
-        })?;
 
     let mut entry_sources: Vec<EntrySource> = Vec::new();
     let mut entries = Vec::new();
@@ -755,6 +759,12 @@ pub(super) fn read_manifest<R: Read>(
 
 /// Refuse a listing with a bad name, a bad digest, a repeated name or more bytes than `limits` allow.
 fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), ArchiveError> {
+    let items = manifest.blobs.len().saturating_add(manifest.entries.len());
+    if items > MAX_ARCHIVE_ITEMS {
+        return Err(ArchiveError::Manifest(format!(
+            "it lists {items} items, more than the {MAX_ARCHIVE_ITEMS} an archive may hold"
+        )));
+    }
     safe_id("workspace id", &manifest.workspace_id)?;
     safe_id("group id", &manifest.group_id)?;
     safe_id("view", &manifest.view)?;
