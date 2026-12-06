@@ -34,7 +34,7 @@ impl Workspace {
             config.resources.embed_batch_size,
             config.resources.onnx_provider,
         )
-        .map(Arc::new)?;
+        .map(|embedder| Arc::new(embedder.with_pools(self.pools())))?;
         Ok(Arc::clone(self.embedder.get_or_init(|| loaded)))
     }
 

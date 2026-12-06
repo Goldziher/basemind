@@ -182,7 +182,7 @@ fn process_doc(
     let _extraction_budget = crate::doc_budget::admit(
         doc_stat(&abs, follow_symlinks).map_or(0, |meta| meta.len()),
         &mime_type,
-        crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+        crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
     );
     let (bytes, size_bytes, mtime) =
         match read_working_tree(root, file_rel, filters.doc_max_file_bytes, follow_symlinks) {
@@ -217,7 +217,7 @@ fn process_doc(
     // frees nothing and admitting it anyway is how the ceiling stopped meaning anything (a 7 MB ~keep
     // docx measured 12 GB). Skip it with a logged reason; this is a verdict on the file, not a ~keep
     // retry, and costs one header read. ~keep
-    let gate = crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb);
+    let gate = crate::memory_probe::scan_gate(config.resources.max_footprint_mb);
     let estimated = crate::extract::doc_cost::estimate_peak_bytes(&bytes, &mime_type);
     if gate.exceeds_budget(estimated) {
         tracing::warn!(

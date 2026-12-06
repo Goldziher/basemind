@@ -5,8 +5,13 @@
 //! `block_on`s these from its own threads. Document extraction and the vector stores never share a
 //! blocking pool: an extraction past its deadline is abandoned while its blocking work keeps its
 //! thread, and a pool shared with lance's file reads would let hung parses queue every search.
+//!
+//! An engine built with `EngineBuilder::extract_threads` or `EngineBuilder::store_blocking_threads`
+//! builds its own runtime with that width; without one, the process defaults below apply and the
+//! extraction runtime stays the lazily built static (ADR-0050 decisions 6 and 7).
 
-use std::sync::OnceLock;
+#[cfg(feature = "documents")]
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use tokio::runtime::Runtime;
@@ -39,34 +44,52 @@ pub const STORE_BLOCKING_THREADS: usize = 64;
 pub const STORE_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
 /// Worker threads: the futures themselves run on the thread that blocks on them, so the workers
-/// only carry spawned tasks and the IO and timer drivers.
-fn worker_threads() -> usize {
+/// only carry spawned tasks and the IO and timer drivers. `0` takes the platform default.
+#[cfg(feature = "documents")]
+fn worker_threads(configured: usize) -> usize {
+    if configured != 0 {
+        return configured;
+    }
     std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4))
 }
 
-/// The document-extraction runtime, or why it could not be built (thread exhaustion). The failure is
-/// kept, so every later caller fails fast the same way instead of retrying the build.
+/// The document-extraction runtime: the engine in scope's own, or the process default.
 ///
 /// # Errors
 ///
 /// [`RetrievalError::Runtime`] when the runtime could not be built.
-pub(crate) fn extraction() -> Result<&'static Runtime, RetrievalError> {
-    static RUNTIME: OnceLock<Result<Runtime, String>> = OnceLock::new();
+#[cfg(feature = "documents")]
+pub(crate) fn extraction() -> Result<Arc<Runtime>, RetrievalError> {
+    match crate::engine::pools::current() {
+        Some(pools) => pools.extraction_runtime(),
+        None => process_extraction(),
+    }
+}
+
+/// The process-default extraction runtime, or why it could not be built (thread exhaustion). The
+/// failure is kept, so every later caller fails fast the same way instead of retrying the build.
+#[cfg(feature = "documents")]
+pub(crate) fn process_extraction() -> Result<Arc<Runtime>, RetrievalError> {
+    static RUNTIME: OnceLock<Result<Arc<Runtime>, String>> = OnceLock::new();
     RUNTIME
-        .get_or_init(|| {
-            // Capped: the default is one worker per core plus a 512-thread blocking pool, on top of
-            // the scanner's own per-core rayon pool that drives it.
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(worker_threads())
-                .max_blocking_threads(EXTRACTION_BLOCKING_THREADS)
-                .thread_keep_alive(KEEP_ALIVE)
-                .thread_name("basemind-extract")
-                .enable_all()
-                .build()
-                .map_err(|e| format!("build the extraction runtime: {e}"))
-        })
-        .as_ref()
-        .map_err(|reason| RetrievalError::Runtime(reason.clone()))
+        .get_or_init(|| build_extraction(0).map(Arc::new))
+        .clone()
+        .map_err(RetrievalError::Runtime)
+}
+
+/// An extraction runtime with `workers` worker threads (`0` = platform default).
+#[cfg(feature = "documents")]
+pub(crate) fn build_extraction(workers: usize) -> Result<Runtime, String> {
+    // Capped: the default is one worker per core plus a 512-thread blocking pool, on top of
+    // the scanner's own per-core rayon pool that drives it.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads(workers))
+        .max_blocking_threads(EXTRACTION_BLOCKING_THREADS)
+        .thread_keep_alive(KEEP_ALIVE)
+        .thread_name("basemind-extract")
+        .enable_all()
+        .build()
+        .map_err(|e| format!("build the extraction runtime: {e}"))
 }
 
 /// A runtime for one vector store, owned by it and shut down when it is dropped: the tasks lance
@@ -75,12 +98,16 @@ pub(crate) fn extraction() -> Result<&'static Runtime, RetrievalError> {
 /// current-thread runtime runs those tasks only inside the store's own `block_on`s, so shutting it
 /// down drops every one of them on the dropping thread.
 ///
+/// The blocking cap is the engine in scope's, else [`STORE_BLOCKING_THREADS`].
+///
 /// # Errors
 ///
 /// [`RetrievalError::Runtime`] when the runtime could not be built (thread exhaustion).
 pub(crate) fn store() -> Result<Runtime, RetrievalError> {
+    let blocking_threads =
+        crate::engine::pools::current().map_or(STORE_BLOCKING_THREADS, |pools| pools.store_blocking_threads());
     tokio::runtime::Builder::new_current_thread()
-        .max_blocking_threads(STORE_BLOCKING_THREADS)
+        .max_blocking_threads(blocking_threads)
         .thread_keep_alive(KEEP_ALIVE)
         .thread_name("basemind-lance")
         .enable_all()

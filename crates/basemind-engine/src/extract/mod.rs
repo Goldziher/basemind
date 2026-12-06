@@ -38,6 +38,8 @@ pub mod l2;
 pub mod l3;
 pub mod locals;
 mod metrics;
+#[cfg(test)]
+mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
@@ -195,7 +197,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call (`it('adds', adds)`) records `is_test`.
 /// - 26: a symbol records whether it is `exported`, and a definition nested in a function body is
 ///   kept as its container's child instead of dropped with the function's local bindings.
-pub const EXTRACT_EPOCH: u16 = 26;
+/// - 27: Kotlin, PHP, Ruby, Scala and Swift gain override queries: call sites, constructor
+///   invocations, implementations and, where the grammar has one, imports.
+pub const EXTRACT_EPOCH: u16 = 27;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

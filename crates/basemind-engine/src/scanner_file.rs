@@ -49,26 +49,35 @@ const LARGE_FILE_ADMIT_BYTES: usize = 1024 * 1024;
 #[cfg(test)]
 pub(crate) const TEST_PANIC_FILE: &str = "basemind-test-panic.rs";
 
-/// Process-wide rayon pool the scanner runs its per-file `par_iter` on: sized like the default global
-/// pool but with a much larger per-worker stack (see [`SCANNER_STACK_SIZE`]). Lazily built once.
+/// The process-default rayon pool the scanner runs its per-file `par_iter` on: sized like the
+/// default global pool but with a much larger per-worker stack (see [`SCANNER_STACK_SIZE`]).
+/// Lazily built once.
 ///
 /// `scan_threads` caps the pool from `[resources].scan_threads`: `0` (auto) keeps rayon's default
 /// (one worker per logical CPU); a non-zero value pins the worker count so the scan cannot saturate
-/// every core on a shared machine. The pool is built on first call and its size is then fixed for the
-/// process — the first caller's `scan_threads` wins, mirroring [`crate::embeddings::embed_pool`], and
-/// a later scan asking for another width logs once at `warn` which width applies.
-/// Concurrent first scans share one build; a build the OS refuses (no thread can be spawned) is
-/// returned and retried on the next call.
-pub(crate) fn scanner_pool(scan_threads: usize) -> Result<&'static rayon::ThreadPool, ScanError> {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+/// every core on a shared machine. The pool is built on first call and its size is then fixed for
+/// the process — the first caller's `scan_threads` wins, mirroring
+/// [`crate::embeddings::embed_pool`], and a later scan asking for another width logs once at `warn`
+/// which width applies. An engine built with its own width does not read this pool (ADR-0050
+/// decision 7). Concurrent first scans share one build; a build the OS refuses (no thread can be
+/// spawned) is returned and retried on the next call.
+pub(crate) fn scanner_pool(scan_threads: usize) -> Result<std::sync::Arc<rayon::ThreadPool>, ScanError> {
+    static POOL: std::sync::OnceLock<std::sync::Arc<rayon::ThreadPool>> = std::sync::OnceLock::new();
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let pool = crate::thread_pool::built_once(&POOL, || build_scanner_pool(scan_threads, SCANNER_STACK_SIZE))
-        .map_err(ScanError::from)?;
+    let pool = crate::thread_pool::built_once(&POOL, || {
+        build_scanner_pool(scan_threads, SCANNER_STACK_SIZE).map(std::sync::Arc::new)
+    })
+    .map_err(ScanError::from)?;
     crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "scanner", scan_threads, pool);
-    Ok(pool)
+    Ok(std::sync::Arc::clone(pool))
 }
 
-fn build_scanner_pool(
+/// The scan pool the engine in scope owns, else the process default (ADR-0050 decision 7).
+pub(crate) fn scan_pool(scan_threads: usize) -> Result<std::sync::Arc<rayon::ThreadPool>, ScanError> {
+    crate::engine::pools::current_scan_pool(scan_threads)
+}
+
+pub(crate) fn build_scanner_pool(
     scan_threads: usize,
     stack_size: usize,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
@@ -89,7 +98,7 @@ fn build_scanner_pool(
 /// `max_workers` caps how many of `pool`'s threads this call may spread across; `0` uses the
 /// whole pool. A non-zero value is the drive loop's actuating response to sustained memory pressure,
 /// and the embedding pass's match to the embed pool's width — see [`crate::scanner_drive`]. The
-/// rayon pool itself is process-global and fixed at first use; this narrows a single call, not it.
+/// rayon pool is the engine's own when it sets a width, else the process-global one fixed at first use; this narrows a single call, not it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_candidates(
     candidates: &[String],
@@ -279,6 +288,9 @@ fn process_file(
     index_batch: &mut WorkerIndexBatch<'_>,
     embed: EmbedMode,
 ) -> FileResult {
+    // The engine's pools and probe are thread-local; a rayon worker starts outside the scope the
+    // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
+    let _engine_pools = crate::engine::pools::enter(&filters.pools);
     #[cfg(not(feature = "documents"))]
     {
         let _ = (config, scope);
@@ -507,7 +519,7 @@ fn process_file(
             // Placed BEFORE `index_batch.stage`: parking with a Fjall batch open would turn a ~keep
             // memory problem into a liveness one. ~keep
             if bytes.len() >= LARGE_FILE_ADMIT_BYTES {
-                crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).admit();
+                crate::memory_probe::scan_gate(config.resources.max_footprint_mb).admit();
             }
             match extract::extract_l1_l2(lang, &bytes, want_l2 || stale_had_l2) {
                 Ok(pair) => pair,

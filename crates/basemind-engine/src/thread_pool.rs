@@ -8,12 +8,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-/// The pool in `cell`, built by `build` when `cell` is still empty. Concurrent first callers wait
-/// for one build and share its pool; an `Err` from `build` is returned and leaves `cell` empty.
-pub(crate) fn built_once<E>(
-    cell: &'static OnceLock<rayon::ThreadPool>,
-    build: impl FnOnce() -> Result<rayon::ThreadPool, E>,
-) -> Result<&'static rayon::ThreadPool, E> {
+/// The value in `cell`, built by `build` when `cell` is still empty. Concurrent first callers wait
+/// for one build and share its value; an `Err` from `build` is returned and leaves `cell` empty.
+pub(crate) fn built_once<E, T>(
+    cell: &'static OnceLock<T>,
+    build: impl FnOnce() -> Result<T, E>,
+) -> Result<&'static T, E> {
     static BUILDING: Mutex<()> = Mutex::new(());
     if let Some(pool) = cell.get() {
         return Ok(pool);

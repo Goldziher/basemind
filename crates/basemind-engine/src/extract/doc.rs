@@ -491,7 +491,7 @@ impl DocConfig {
 ///
 /// A failed build (thread exhaustion) surfaces as an [`ExtractError`] for the file at hand instead of
 /// panicking a scan worker; the failure is cached, so later files fail fast the same way.
-fn extraction_runtime() -> Result<&'static tokio::runtime::Runtime, ExtractError> {
+fn extraction_runtime() -> Result<std::sync::Arc<tokio::runtime::Runtime>, ExtractError> {
     crate::lance::runtime::extraction().map_err(|error| ExtractError::Document(error.to_string()))
 }
 

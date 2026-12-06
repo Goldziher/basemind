@@ -23,9 +23,15 @@ pub struct LanceCell {
     opening: Mutex<()>,
     /// When the last open failed, and why.
     failed: Mutex<Option<(Instant, String)>>,
+    /// The engine whose blocking cap the store's runtime takes (ADR-0050 decision 7).
+    pools: OnceLock<Arc<crate::engine::pools::EnginePools>>,
 }
 
 impl LanceCell {
+    /// Take `pools` as the engine whose blocking cap the store's runtime uses.
+    pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
+        let _ = self.pools.set(pools);
+    }
     /// The store, when an open has succeeded.
     #[cfg_attr(not(feature = "memory"), allow(dead_code, reason = "read only by the memory store"))]
     pub(crate) fn get(&self) -> Option<&Arc<LanceStore>> {
@@ -55,6 +61,9 @@ impl LanceCell {
         if let Some(recent) = self.recent_failure() {
             return Err(recent);
         }
+        // The store's runtime takes this engine's blocking cap. ~keep
+        let pools = self.pools.get().cloned();
+        let _scope = pools.as_ref().map(crate::engine::pools::enter);
         match open() {
             Ok(store) => Ok(Arc::clone(self.store.get_or_init(|| store))),
             Err(reason) => {
