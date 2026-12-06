@@ -124,6 +124,23 @@ impl HistoryAt<'_> {
         self.db.resolved_file_stats(ord, &mut PathCache::new())
     }
 
+    /// [`HistoryAt::file_stats_of`] for several shas with one path cache: a caller that needs the
+    /// statistics of a whole window does not re-resolve every path id per commit.
+    pub fn file_stats_for(&self, shas: &[String]) -> Vec<Vec<FileStat>> {
+        let mut cache = PathCache::new();
+        shas.iter()
+            .map(|sha| {
+                let Some(ord) = keys::sha_hex_to_raw(sha).and_then(|sha20| self.db.ord_for_sha(&sha20)) else {
+                    return Vec::new();
+                };
+                if !self.reach.contains(ord) {
+                    return Vec::new();
+                }
+                self.db.resolved_file_stats(ord, &mut cache)
+            })
+            .collect()
+    }
+
     /// How many commits this head reaches: the length of the newest-first list the paged reads
     /// skip into.
     pub fn commit_count(&self) -> usize {
@@ -288,6 +305,68 @@ impl LocalDb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(root: &std::path::Path, args: &[&str]) -> String {
+        let out = crate::testing::git_command()
+            .args(args)
+            .current_dir(root)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@e.x")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@e.x")
+            .output()
+            .expect("git in PATH");
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8(out.stdout).expect("utf8")
+    }
+
+    /// The batched read shares one path cache across commits; it must still return exactly the rows
+    /// `file_stats_of` returns for each one, the rename's source included.
+    #[test]
+    fn batched_file_stats_read_the_same_rows_as_one_commit_at_a_time() {
+        let repo_dir = tempfile::tempdir().expect("tempdir");
+        let root = repo_dir.path();
+        git(root, &["init", "-q"]);
+        git(root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        git(root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a.rs"), "one\ntwo\n").expect("write");
+        git(root, &["add", "a.rs"]);
+        git(root, &["commit", "-qm", "c1"]);
+        std::fs::write(root.join("a.rs"), "one\ntwo\nthree\n").expect("write");
+        git(root, &["add", "a.rs"]);
+        git(root, &["commit", "-qm", "c2"]);
+        git(root, &["mv", "a.rs", "b.rs"]);
+        git(root, &["commit", "-qm", "move"]);
+        std::fs::write(root.join("b.rs"), "one\ntwo\nthree\nfour\n").expect("write");
+        git(root, &["add", "b.rs"]);
+        git(root, &["commit", "-qm", "c4"]);
+
+        let index_dir = tempfile::tempdir().expect("index dir");
+        let index = GitHistoryIndex::open(index_dir.path()).expect("open the index");
+        let repo = crate::git::Repo::discover(root).expect("discover");
+        crate::git_history::builder::sync(&index, &repo, index_dir.path()).expect("sync");
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let view = index.at(head.trim()).expect("an ordered tip");
+        let shas: Vec<String> = view
+            .recent_commits(0, 10, false)
+            .into_iter()
+            .map(|commit| commit.sha)
+            .collect();
+        assert_eq!(shas.len(), 4);
+
+        let batched = view.file_stats_for(&shas);
+        assert_eq!(batched.len(), shas.len());
+        for (i, sha) in shas.iter().enumerate() {
+            assert_eq!(batched[i], view.file_stats_of(sha), "commit {i} differs");
+        }
+        let rel = RelPath::from("b.rs");
+        assert_eq!(batched[0][0].path, rel);
+        assert_eq!((batched[0][0].added, batched[0][0].removed), (1, 0));
+        assert_eq!(batched[1][0].path, rel);
+        assert_eq!(batched[1][0].renamed_from, Some(RelPath::from("a.rs")));
+        assert_eq!(batched[2][0].path, RelPath::from("a.rs"));
+        assert!(batched[3].is_empty(), "the root commit has no statistics");
+    }
 
     #[test]
     fn a_posting_whose_head_does_not_decode_is_an_error_not_a_short_history() {

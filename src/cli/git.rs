@@ -266,7 +266,7 @@ pub enum GitCmd {
         #[arg(long)]
         sort: Option<String>,
         /// A mailmap file, repo-relative, folding the emails one person committed under onto the
-        /// email that person is known by in `ownership` and `authors`.
+        /// email that person is known by in `ownership` and `authors` (file rows only).
         #[arg(long)]
         mailmap: Option<String>,
     },

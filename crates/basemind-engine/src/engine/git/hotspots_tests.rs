@@ -20,6 +20,15 @@ fn commit(time: i64, email: &str, files: &[&str]) -> CommitInfo {
     }
 }
 
+fn stat(path: &str, added: u32, removed: u32, renamed_from: Option<&str>) -> FileStat {
+    FileStat {
+        path: RelPath::from(path),
+        added,
+        removed,
+        renamed_from: renamed_from.map(RelPath::from),
+    }
+}
+
 fn signals(commits: u32, lines: u32) -> Signals {
     Signals {
         commits,
@@ -165,6 +174,95 @@ fn the_walk_stops_at_its_cap_and_says_so() {
     );
     assert_eq!(window.commits, 10);
     assert_eq!(window.truncated_reason, Some("commit_cap"));
+}
+
+#[test]
+fn a_file_renamed_in_the_window_counts_both_paths_under_its_newest_one() {
+    let day = SECS_PER_DAY;
+    let named = |sha: &str, time: i64, email: &str, files: &[&str]| CommitInfo {
+        sha: sha.to_string(),
+        ..commit(time, email, files)
+    };
+    // Newest first: `a.rs` is renamed to `b.rs` in the middle commit, after an older commit that
+    // still wrote `a.rs` and before the newest one that wrote `b.rs`.
+    let history = [
+        named("c3", 100 * day, "a@x", &["b.rs"]),
+        named("c2", 99 * day, "b@x", &["a.rs", "b.rs"]),
+        named("c1", 98 * day, "c@x", &["a.rs"]),
+    ];
+    let mut window = collect_window(
+        |skip, take| history.iter().skip(skip).take(take).cloned().collect(),
+        committed_when_authored,
+        100 * day,
+        7 * day,
+        INDEXED_COMMIT_CAP,
+        false,
+        true,
+    );
+    let stats = [
+        vec![stat("b.rs", 10, 0, None)],
+        vec![stat("b.rs", 0, 0, Some("a.rs"))],
+        vec![stat("a.rs", 5, 2, None)],
+    ];
+    let mut stats = stats.into_iter();
+    window.tally_lines(|_| stats.next().unwrap_or_default());
+
+    assert!(
+        !window.per_path.contains_key(&RelPath::from("a.rs")),
+        "the old path is folded away: {:?}",
+        window.per_path.keys().collect::<Vec<_>>()
+    );
+    let (commits, authors) = &window.per_path[&RelPath::from("b.rs")];
+    assert_eq!(*commits, 3, "the rename's old-path commit is counted");
+    assert_eq!(authors.len(), 3, "with its author");
+    assert_eq!(
+        window.lines_changed[&RelPath::from("b.rs")],
+        17,
+        "10 + 0 + (5 added + 2 removed), from the same commits"
+    );
+}
+
+#[test]
+fn symbol_rows_refuse_the_file_only_arguments_that_would_do_nothing() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(root.join("a.rs"), "fn a() {}\n").expect("write");
+    git(root, &["add", "a.rs"]);
+    git(root, &["commit", "-qm", "c1"]);
+    let repo = std::sync::Arc::new(crate::git::Repo::discover(root).expect("repo"));
+    let cache_dir = tempfile::tempdir().expect("cache dir");
+    let ws = workspace_over(root, cache_dir.path(), repo, None);
+    let symbol_params = |sort: Option<&str>, mailmap: Option<&str>| HotspotsParams {
+        since: None,
+        until: None,
+        rev: None,
+        path: None,
+        limit: None,
+        granularity: Some("symbol".to_string()),
+        sort: sort.map(str::to_string),
+        mailmap: mailmap.map(RelPath::from),
+    };
+
+    let error = ws
+        .git_hotspots(symbol_params(Some("lines"), None))
+        .expect_err("`sort` ranks file rows")
+        .to_string();
+    assert!(
+        error.contains("`sort`") && error.contains("granularity: symbol"),
+        "{error}"
+    );
+
+    let error = ws
+        .git_hotspots(symbol_params(None, Some("mailmap.txt")))
+        .expect_err("`mailmap` folds file ownership")
+        .to_string();
+    assert!(
+        error.contains("`mailmap`") && error.contains("granularity: symbol"),
+        "{error}"
+    );
 }
 
 #[test]

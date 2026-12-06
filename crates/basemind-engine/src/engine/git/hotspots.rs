@@ -116,8 +116,9 @@ pub(super) struct Window {
     keep_shas: bool,
     /// Whether the window was walked live (no git-history index answered for HEAD).
     pub(super) partial: bool,
-    /// Per commit in the window, its author time and the files it changed; kept only when asked
-    /// (`git cochange` pairs files within a commit).
+    /// Per commit in the window, its author time and the files it changed; kept when asked
+    /// (`git cochange` pairs files within a commit) and by the line tally, which rebuilds the
+    /// per-path counts from them.
     pub(super) commit_files: Vec<(i64, Vec<RelPath>)>,
     /// The sha of each commit of [`Window::commit_files`], in the same order.
     pub(super) commit_shas: Vec<String>,
@@ -152,7 +153,9 @@ impl Window {
 
     /// Tally each path's added and removed lines from `stats_of`, which gives a commit's file
     /// statistics by sha; the calls arrive in [`Window::commit_shas`] order, so a file moved in the
-    /// window can be followed from its old path to its newest. Call it once, after the walk.
+    /// window can be followed from its old path to its newest, and rebuild the per-path commit and
+    /// author counts under those newest paths. Call it once, after the walk, with the walk's files
+    /// kept ([`Window::commit_files`] and [`Window::commit_authors`]).
     pub(super) fn tally_lines(&mut self, mut stats_of: impl FnMut(&str) -> Vec<FileStat>) {
         let mut renamed_to: AHashMap<RelPath, RelPath> = AHashMap::new();
         let mut lines: AHashMap<RelPath, u64> = AHashMap::new();
@@ -169,6 +172,23 @@ impl Window {
             .into_iter()
             .map(|(path, lines)| (path, u32::try_from(lines).unwrap_or(u32::MAX)))
             .collect();
+        // Rebuild the per-path counts: a file renamed in the window must count its old-path commits
+        // under its newest path, and a rename commit lists both the source and the destination, so
+        // folding the counts `add` made would count that commit twice. `renamed_to` is complete and
+        // already transitive after the newest-first walk above.
+        debug_assert_eq!(self.commit_files.len(), self.commit_shas.len());
+        let mut per_path: AHashMap<RelPath, (u32, AHashMap<String, u32>)> = AHashMap::new();
+        for ((_, files), author) in self.commit_files.iter().zip(&self.commit_authors) {
+            let mut named: Vec<&RelPath> = files.iter().map(|path| renamed_to.get(path).unwrap_or(path)).collect();
+            named.sort_unstable();
+            named.dedup();
+            for path in named {
+                let (commits, authors) = per_path.entry(path.clone()).or_default();
+                *commits += 1;
+                *authors.entry(author.clone()).or_default() += 1;
+            }
+        }
+        self.per_path = per_path;
     }
 }
 
@@ -189,7 +209,8 @@ fn collect_window(
     let mut window = Window {
         start: end.saturating_sub(span),
         end,
-        keep_files,
+        // The line tally rebuilds the per-path counts from each commit's files, so it keeps them.
+        keep_files: keep_files || lines,
         keep_shas: keep_files || lines,
         ..Window::default()
     };
@@ -267,7 +288,9 @@ pub(super) fn indexed_window(
         window.follow_renames(|sha| index.file_stats_of(sha));
     }
     if lines {
-        window.tally_lines(|sha| index.file_stats_of(sha));
+        let stats = index.file_stats_for(&window.commit_shas);
+        let mut stats = stats.into_iter();
+        window.tally_lines(|_| stats.next().unwrap_or_default());
     }
     Some(window)
 }
@@ -613,6 +636,11 @@ fn run_hotspots(ws: &Workspace, p: HotspotsParams, every_row: bool) -> Result<Ho
     if granularity == Granularity::Symbol && p.sort.is_some() {
         return Err(EngineError::invalid_argument(
             "`git_hotspots`: `sort` ranks file rows; omit it with `granularity: symbol`",
+        ));
+    }
+    if granularity == Granularity::Symbol && p.mailmap.is_some() {
+        return Err(EngineError::invalid_argument(
+            "`git_hotspots`: `mailmap` folds file ownership; omit it with `granularity: symbol`",
         ));
     }
 

@@ -530,7 +530,7 @@ top 10% of the files changed in the window; each row also carries `lines_changed
 window's commits added and removed (a moved file's earlier commits count under its newest path).
 Rows rank by how many signals they share, then by commits, or by `lines_changed` with `--sort
 lines`. `--mailmap <path>` folds the emails one person committed under onto the one that person is
-known by, in `ownership` and `authors`. With `--granularity symbol`, per function-like symbol
+known by, in `ownership` and `authors` (file rows only). With `--granularity symbol`, per function-like symbol
 of those files, the commits that changed its body and their authors (a walk of at most the 50
 newest commits touching the file, flagged when capped), lines, params, the deepest nesting and the
 cyclomatic count, again listing the symbols with two or more factors in their top slice; each row

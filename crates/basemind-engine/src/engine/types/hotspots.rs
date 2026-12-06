@@ -34,7 +34,8 @@ pub struct HotspotsParams {
     #[serde(default)]
     pub sort: Option<String>,
     /// A mailmap file, repo-relative, folding the emails one person committed under onto the email
-    /// that person is known by in `ownership` and `authors`. Absent, every commit email stands alone.
+    /// that person is known by in `ownership` and `authors`. File rows only. Absent, every commit
+    /// email stands alone.
     #[serde(default)]
     pub mailmap: Option<RelPath>,
 }

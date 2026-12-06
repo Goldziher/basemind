@@ -98,7 +98,8 @@ carries `lines_changed`, the lines the window's commits added and removed, count
 counts them (a file moved inside the window counts its earlier commits under its newest path).
 Rows rank by how many signals they share, then by commits; `--sort lines` ranks by `lines_changed`
 instead, then commits. `--mailmap <path>` folds the emails one person committed under onto the
-email that person is known by in `ownership` and `authors`. When no git-history index answers for
+email that person is known by in `ownership` and `authors` (file rows only; refused with
+`--granularity symbol`). When no git-history index answers for
 HEAD the window is walked live and the answer sets `partial`. The window ends at
 HEAD's commit time, or at the end of the UTC day `--until YYYY-MM-DD` names, or at the commit time of
 `--rev <revision>` (not both); lines, symbols, the longest function and importers are then still read

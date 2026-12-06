@@ -25,6 +25,9 @@ impl Mailmap {
     pub(super) fn parse(text: &[u8]) -> Self {
         let mut canonical = AHashMap::new();
         for line in String::from_utf8_lossy(text).lines() {
+            if line.trim_start().starts_with('#') {
+                continue;
+            }
             let emails: Vec<String> = line
                 .split('<')
                 .filter_map(|part| part.split_once('>').map(|(email, _)| email.trim().to_lowercase()))
@@ -115,6 +118,22 @@ mod tests {
         assert_eq!(
             mailmap.canonical("unknown@email.example".to_string()),
             "unknown@email.example"
+        );
+    }
+
+    #[test]
+    fn a_comment_line_with_two_emails_aliases_nothing() {
+        let mailmap = Mailmap::parse(b"# <canonical@x> <commented@x>\n  # <other@x> <also@x>\n<new@x> <old@x>\n");
+        assert_eq!(
+            mailmap.canonical("commented@x".to_string()),
+            "commented@x",
+            "an alias on a comment line is not an alias"
+        );
+        assert_eq!(mailmap.canonical("also@x".to_string()), "also@x");
+        assert_eq!(
+            mailmap.canonical("old@x".to_string()),
+            "new@x",
+            "a real entry after the comments still applies"
         );
     }
 
