@@ -594,3 +594,105 @@ fn file_granularity_is_the_default_and_the_symbol_answer_leaves_it_alone() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains("`file` or `symbol`"), "{stderr}");
 }
+
+/// Ten one-line files, a three-line function fixed in five commits, and one commit writing a
+/// 400-line file of five functions. Both files are hotspots.
+fn build_rewrite_and_fix_and_scan() -> TempDir {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 400);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 400);
+    commit(root, &[("README", "r\n".to_string())], "a@x", 400);
+    for i in 0..10 {
+        commit(
+            root,
+            &[(&format!("sub/s{i}.rs"), format!("pub const S{i}: u32 = {i};\n"))],
+            "a@x",
+            20,
+        );
+    }
+    let mut rewrite = String::new();
+    for i in 0..5 {
+        rewrite.push_str(&function(&format!("f{i}"), 78));
+    }
+    rewrite.push_str(&"// filler\n".repeat(10));
+    assert_eq!(rewrite.lines().count(), 400);
+    commit(root, &[("rewrite.rs", rewrite)], "a@x", 15);
+    for round in 0..5 {
+        commit(root, &[("fix.rs", changing_function(round))], "a@x", 5 - round as i64);
+    }
+    scan(root);
+    dir
+}
+
+/// A function whose body is `round`, so every commit changes its one line.
+fn changing_function(round: usize) -> String {
+    format!("pub fn fix() -> usize {{\n    {round}\n}}\n")
+}
+
+#[test]
+fn a_row_carries_lines_changed_and_sort_lines_ranks_the_rewrite_above_the_fix() {
+    let dir = build_rewrite_and_fix_and_scan();
+    let root = dir.path();
+
+    let by_commits = json(&hotspots(root, &["--since", "30d"]));
+    assert_eq!(paths(&by_commits), ["fix.rs", "rewrite.rs"], "{by_commits}");
+    let rewrite = &by_commits["files"][1];
+    assert_eq!(rewrite["lines_changed"], 400, "{by_commits}");
+    // The 400-line rewrite is in the top slice of lines and symbols; the fix, of commits and lines.
+    assert!(
+        rewrite["signals"]
+            .as_array()
+            .is_some_and(|signals| signals.iter().any(|signal| signal == "lines")),
+        "{by_commits}"
+    );
+
+    let by_lines = json(&hotspots(root, &["--since", "30d", "--sort", "lines"]));
+    assert_eq!(paths(&by_lines), ["rewrite.rs", "fix.rs"], "{by_lines}");
+    assert_eq!(by_lines["files"][0]["lines_changed"], 400, "{by_lines}");
+    let fix = &by_lines["files"][1];
+    assert_eq!(fix["commits"], 5, "{by_lines}");
+    assert_eq!(fix["lines_changed"], 11, "{by_lines}");
+
+    let refused = hotspots(root, &["--sort", "size"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("`--sort` must be `commits` or `lines`"), "{stderr}");
+
+    let symbol_sort = hotspots(root, &["--granularity", "symbol", "--sort", "lines"]);
+    assert!(!symbol_sort.status.success());
+    let stderr = String::from_utf8_lossy(&symbol_sort.stderr);
+    assert!(stderr.contains("`--sort` ranks file rows"), "{stderr}");
+}
+
+fn churn(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .args(["--root", root.to_str().unwrap(), "--json", "git", "churn"])
+        .args(args)
+        .output()
+        .expect("run basemind git churn")
+}
+
+/// Two people whose emails differ only by one having moved mailboxes, the mailmap folding them.
+#[test]
+fn a_mailmap_folds_the_emails_of_one_person_in_churn_ownership() {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 400);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 400);
+    commit(root, &[("README", "r\n".to_string())], "a@x", 400);
+    commit(root, &[("a.rs", "pub const A: u32 = 1;\n".to_string())], "old@x", 10);
+    commit(root, &[("a.rs", "pub const A: u32 = 2;\n".to_string())], "new@x", 5);
+    std::fs::write(root.join(".mailmap"), "New Name <new@x> <old@x>\n").unwrap();
+    scan(root);
+
+    let unfolded = json(&churn(root, &["--top-k", "1"]));
+    assert_eq!(unfolded["files"][0]["ownership"]["bus_factor"], 2, "{unfolded}");
+    let folded = json(&churn(root, &["--top-k", "1", "--mailmap", ".mailmap"]));
+    let ownership = &folded["files"][0]["ownership"];
+    assert_eq!(ownership["top_author"], "new@x", "{folded}");
+    assert_eq!(ownership["top_share"], 100, "{folded}");
+    assert_eq!(ownership["bus_factor"], 1, "{folded}");
+}
