@@ -175,6 +175,7 @@ Observability and hardening:
 
 ### Fixed
 
+- A `tools/call` (or `prompts/get`, `resources/read`, `completion/complete`, a list request) with malformed params is answered `-32602 Invalid params` naming the bad field, not `-32601 Method not found`; a method MCP does not define still gets `-32601` (#792)
 - `code_search` refuses an empty or blank `query` with `invalid_argument` on every lane (CLI exit 2), as `code_grep`, `docs_search` and `memory_search` do, instead of returning an empty success (#791)
 - `memory_save` and `memory put` refuse an empty, blank or NUL-bearing key with `invalid_argument` instead of storing a note under `""` (#790)
 - A hook Cursor launches through the literal `$HOME/.cursor/plugins/local/basemind` fallback exports that root as `CURSOR_PLUGIN_ROOT`, so `session-start` and `inbox-notify` keep Cursor's host detection when the host sets no root; `subagent-start` is executable and a ranged `Read` is counted as allowed instead of bypassing the read counter (#533)
