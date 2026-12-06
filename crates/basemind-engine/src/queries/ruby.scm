@@ -5,8 +5,8 @@
 ;; Calls: a method call's callee is the method's name. Ruby constructs through `Class.new`, so a
 ;; constructor call is the `new` method on the class, and the class definition is not named by it;
 ;; the query cannot compare the method's text to report the receiver name instead. Mixins
-;; (`include SomeModule`) are not captured as implementations either: no query predicate runs, so
-;; `include` cannot be told apart from any other call.
+;; (`include`/`extend`/`prepend SomeModule`) are implementations, and `require`/`require_relative`
+;; are imports, told apart by the text predicates the query engine evaluates.
 
 ;; section: symbols
 
@@ -21,6 +21,8 @@
 (class name: (scope_resolution name: (constant) @symbol.name)) @symbol.class
 
 (singleton_class value: (constant) @symbol.name) @symbol.class
+
+(singleton_class value: (scope_resolution name: (constant) @symbol.name)) @symbol.class
 
 (module name: (constant) @symbol.name) @symbol.module
 
@@ -40,5 +42,18 @@
   name: (constant) @impl.implementor
   superclass: (superclass
     (scope_resolution name: (constant) @impl.trait_name))) @impl.range
+
+;; `include`/`extend`/`prepend SomeModule` compose the module into the class.
+(call
+  method: (identifier) @_mixin
+  arguments: (argument_list (constant) @impl.trait_name)
+  (#any-of? @_mixin "include" "extend" "prepend")) @impl.range
+
+;; section: imports
+
+(call
+  method: (identifier) @_require
+  arguments: (argument_list (string (string_content) @import.module))
+  (#any-of? @_require "require" "require_relative")) @import.range
 
 ;; A singleton class (`class << self`) has no named implementor.

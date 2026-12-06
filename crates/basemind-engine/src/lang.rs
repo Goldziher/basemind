@@ -755,8 +755,8 @@ fn classify_combined_l1(lang: LangId) -> Result<ClassifiedOutcome, LangError> {
 /// - **Override ring** ([`OVERRIDE_LANGUAGES`], 17 today, pre-fetched, plus
 ///   [`LAZY_OVERRIDE_LANGUAGES`], fetched on first use): hand-written
 ///   `src/queries/<lang>.scm` with full symbol/import/call/doc sections.
-/// - **TSLP `tags.scm` ring** (~100 grammars in the published bundle — e.g. kotlin,
-///   swift, cpp, scala, solidity): adapted on the fly via `adapt_tslp_tags`.
+/// - **TSLP `tags.scm` ring** (~100 grammars in the published bundle — e.g. dart,
+///   elixir, lua, solidity): adapted on the fly via `adapt_tslp_tags`.
 ///   Best-effort symbol/call/implementation extraction; no import/doc sections.
 /// - **Detect-only ring** (the remaining grammars — JSON, YAML, TOML, …): the file
 ///   is detected, parsed, and listed by `list_files`, but extraction yields empty

@@ -85,4 +85,4 @@
 ;; section: imports
 
 (namespace_use_declaration
-  (namespace_use_clause [(name) (qualified_name)] @import.module)) @import.range
+  (namespace_use_clause . [(name) (qualified_name)] @import.module)) @import.range

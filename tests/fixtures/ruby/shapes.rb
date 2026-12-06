@@ -1,4 +1,5 @@
 require 'json'
+require_relative 'shapes'
 
 module Geometry
   class Shape
@@ -8,6 +9,8 @@ module Geometry
   end
 
   class Circle < Shape
+    include Comparable
+
     def initialize(radius)
       @radius = radius
     end
@@ -22,6 +25,12 @@ module Geometry
 
     def describe(shape)
       shape.area
+    end
+  end
+
+  class Arc < Geometry::Shape
+    def area
+      Math::PI * 2.0
     end
   end
 

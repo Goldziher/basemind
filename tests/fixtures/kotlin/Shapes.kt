@@ -14,6 +14,8 @@ class Circle(val radius: Double) : Base(0), Shape {
     fun scaled(factor: Double): Circle = Circle(radius * factor)
 }
 
+class Delegating(private val shape: Shape) : Shape by shape
+
 object Helper {
     fun make(radius: Double): Shape = Circle(radius)
 

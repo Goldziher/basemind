@@ -3,11 +3,20 @@
 namespace Geometry;
 
 use Geometry\Shapes\Shape;
+use Geometry\Shapes\Base as BaseAlias;
 use function strlen;
 
 interface Shape
 {
     public function area(): float;
+}
+
+trait Named
+{
+    public function name(): string
+    {
+        return 'named';
+    }
 }
 
 abstract class Base
@@ -17,6 +26,8 @@ abstract class Base
 
 class Circle extends Base implements Shape
 {
+    use Named;
+
     private float $radius;
 
     public function __construct(float $radius)

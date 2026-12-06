@@ -1,7 +1,7 @@
 //! Coverage for the TSLP `tags.scm` fallback: scans a fixture in a language with no basemind
-//! override but with an upstream vendored tags.scm (kotlin, csharp), and asserts that the
-//! `adapt_tslp_tags` adapter produces queries that the extractor consumes — symbols and call
-//! sites land in the index instead of dropping silently.
+//! override but with an upstream vendored tags.scm (lua), and asserts that the `adapt_tslp_tags`
+//! adapter produces queries that the extractor consumes — symbols and call sites land in the index
+//! instead of dropping silently.
 
 use std::fs;
 
@@ -46,49 +46,31 @@ fn count_calls(store: &Store, root: &std::path::Path, rel: &str, needle: &str) -
 }
 
 #[test]
-fn kotlin_fallback_yields_symbols() {
-    let (_dir, store) = scan_fixture("sample.kt");
-    let entry = store.lookup("sample.kt").expect("indexed");
-    assert_eq!(entry.language, "kotlin");
-
-    let hits = basemind::query::search_symbols(&store, "Greeter", None).expect("search");
+fn lua_fallback_yields_symbols() {
     assert!(
-        !hits.is_empty(),
-        "kotlin fallback: expected `Greeter` class symbol from TSLP tags.scm"
+        !basemind::lang::has_override("lua"),
+        "lua must exercise the TSLP fallback, not an override"
+    );
+    let (_dir, store) = scan_fixture("sample.lua");
+    let entry = store.lookup("sample.lua").expect("indexed");
+    assert_eq!(entry.language, "lua");
+
+    let greeter_hits = basemind::query::search_symbols(&store, "Greeter", None).expect("search");
+    assert!(
+        !greeter_hits.is_empty(),
+        "lua fallback: expected `Greeter` function symbol from TSLP tags.scm"
     );
 
     let hello_hits = basemind::query::search_symbols(&store, "hello", None).expect("search");
-    assert!(
-        !hello_hits.is_empty(),
-        "kotlin fallback: expected `hello` function symbol"
-    );
+    assert!(!hello_hits.is_empty(), "lua fallback: expected `hello` function symbol");
 }
 
 #[test]
-fn kotlin_fallback_yields_calls() {
-    let (dir, store) = scan_fixture("sample.kt");
-    let matches = count_calls(&store, dir.path(), "sample.kt", "greet");
+fn lua_fallback_yields_calls() {
+    let (dir, store) = scan_fixture("sample.lua");
+    let matches = count_calls(&store, dir.path(), "sample.lua", "hello");
     assert!(
         matches >= 1,
-        "kotlin fallback: expected ≥ 1 call to `greet`, found {matches}"
-    );
-}
-
-#[test]
-fn csharp_fallback_yields_symbols() {
-    let (_dir, store) = scan_fixture("sample.cs");
-    let entry = store.lookup("sample.cs").expect("indexed");
-    assert_eq!(entry.language, "csharp");
-
-    let hits = basemind::query::search_symbols(&store, "Greeter", None).expect("search");
-    assert!(
-        !hits.is_empty(),
-        "csharp fallback: expected `Greeter` class symbol from TSLP tags.scm"
-    );
-
-    let hello_hits = basemind::query::search_symbols(&store, "Hello", None).expect("search");
-    assert!(
-        !hello_hits.is_empty(),
-        "csharp fallback: expected `Hello` method symbol"
+        "lua fallback: expected ≥ 1 call to `hello`, found {matches}"
     );
 }

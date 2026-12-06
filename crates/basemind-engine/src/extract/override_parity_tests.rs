@@ -4,6 +4,8 @@
 //! implementation rows of every language to the fixture.
 
 use super::{Call, FileMapL1, SymbolKind};
+use crate::lang::{QueryKind, extract_section, language, try_get_query, tslp_tags_adapted, with_parser};
+use tree_sitter::{Query, Tree};
 
 const KOTLIN: &str = include_str!("../../../../tests/fixtures/kotlin/Shapes.kt");
 const PHP: &str = include_str!("../../../../tests/fixtures/php/Shapes.php");
@@ -44,6 +46,75 @@ fn call_at<'a>(calls: &'a [Call], callee: &str, row: u32) -> &'a Call {
         .unwrap_or_else(|| panic!("no call to {callee} on row {row}: {calls:?}"))
 }
 
+/// The `symbol.name` captures a query yields on `source`, as `(start byte, end byte)` spans. The
+/// override refines kinds the fallback guessed (a Kotlin `interface` is a `class_declaration`, a
+/// PHP method a `function`), so parity is over the captured declaration names; the outline tests
+/// below pin the kinds.
+fn name_captures(query: &Query, tree: &Tree, source: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    super::query_walk::for_each_match(query, tree.root_node(), source.as_bytes(), |m| {
+        for cap in m.captures() {
+            if super::capture_name(query, cap.index) == "symbol.name" {
+                out.push((cap.node.start_byte(), cap.node.end_byte()));
+            }
+        }
+    })
+    .expect("query walk");
+    out.sort();
+    out
+}
+
+/// The override's symbol section is a superset of what the adapted TSLP tags extracted: every
+/// declaration name the fallback found is still named.
+fn assert_symbols_keep_the_fallback(lang: &'static str, source: &str) {
+    let adapted = tslp_tags_adapted(lang).unwrap_or_else(|| panic!("TSLP ships a {lang} tags.scm"));
+    let grammar = language(lang).expect("the grammar loads");
+    let tree = with_parser(lang, |p| p.parse(source, None))
+        .expect("the parser loads")
+        .expect("the fixture parses");
+    let fallback_src = extract_section(&adapted, QueryKind::Symbols.name()).expect("fallback section");
+    let fallback = Query::new(&grammar, &fallback_src).expect("the fallback compiles");
+    let ours = try_get_query(lang, QueryKind::Symbols)
+        .expect("the override compiles")
+        .expect("the override has a symbols section");
+    let (want, got) = (
+        name_captures(&fallback, &tree, source),
+        name_captures(&ours, &tree, source),
+    );
+    assert!(!want.is_empty(), "the fixture exercises the {lang} fallback");
+    assert!(!got.is_empty(), "the override names {lang} declarations");
+    let missing: Vec<_> = want.iter().filter(|span| !got.contains(span)).collect();
+    assert!(
+        missing.is_empty(),
+        "{lang} symbols lost fallback declarations: {missing:?}"
+    );
+}
+
+#[test]
+fn kotlin_symbols_keep_what_the_tslp_fallback_extracted() {
+    assert_symbols_keep_the_fallback("kotlin", KOTLIN);
+}
+
+#[test]
+fn php_symbols_keep_what_the_tslp_fallback_extracted() {
+    assert_symbols_keep_the_fallback("php", PHP);
+}
+
+#[test]
+fn ruby_symbols_keep_what_the_tslp_fallback_extracted() {
+    assert_symbols_keep_the_fallback("ruby", RUBY);
+}
+
+#[test]
+fn scala_symbols_keep_what_the_tslp_fallback_extracted() {
+    assert_symbols_keep_the_fallback("scala", SCALA);
+}
+
+#[test]
+fn swift_symbols_keep_what_the_tslp_fallback_extracted() {
+    assert_symbols_keep_the_fallback("swift", SWIFT);
+}
+
 #[test]
 fn kotlin_outline_lists_its_declarations() {
     let l1 = outline("kotlin", KOTLIN);
@@ -52,6 +123,7 @@ fn kotlin_outline_lists_its_declarations() {
         ("Base", SymbolKind::Class),
         ("Circle", SymbolKind::Class),
         ("Helper", SymbolKind::Class),
+        ("Delegating", SymbolKind::Class),
         ("area", SymbolKind::Method),
         ("scaled", SymbolKind::Method),
         ("radius", SymbolKind::Field),
@@ -71,8 +143,8 @@ fn kotlin_calls_name_the_invoked_function_and_constructor() {
         l1.symbols
     );
     assert_eq!(call_at(&calls, "Circle", 13).start_col, 41);
-    call_at(&calls, "area", 24);
-    call_at(&calls, "println", 24);
+    call_at(&calls, "area", 26);
+    call_at(&calls, "println", 26);
     assert!(
         calls.iter().any(|c| c.callee == "Base"),
         "the `: Base(0)` constructor: {calls:?}"
@@ -82,7 +154,10 @@ fn kotlin_calls_name_the_invoked_function_and_constructor() {
 #[test]
 fn kotlin_delegation_specifiers_are_implementations() {
     let l1 = outline("kotlin", KOTLIN);
-    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+    assert_eq!(
+        implementations(&l1),
+        [("Circle", "Base"), ("Circle", "Shape"), ("Delegating", "Shape")]
+    );
 }
 
 #[test]
@@ -98,9 +173,11 @@ fn php_outline_lists_its_declarations() {
     for (name, kind) in [
         ("Geometry", SymbolKind::Module),
         ("Shape", SymbolKind::Interface),
+        ("Named", SymbolKind::Trait),
         ("Base", SymbolKind::Class),
         ("Circle", SymbolKind::Class),
         ("area", SymbolKind::Method),
+        ("name", SymbolKind::Method),
         ("radius", SymbolKind::Field),
         ("make", SymbolKind::Function),
     ] {
@@ -117,22 +194,39 @@ fn php_calls_name_the_invoked_function_and_created_class() {
         "the call resolves to the class: {:?}",
         l1.symbols
     );
-    assert_eq!(call_at(&calls, "Circle", 33).start_col, 19);
-    call_at(&calls, "area", 38);
+    assert_eq!(call_at(&calls, "Circle", 44).start_col, 19);
+    call_at(&calls, "area", 49);
     assert_eq!(calls.iter().filter(|c| c.callee == "area").count(), 2, "{calls:?}");
 }
 
 #[test]
 fn php_base_and_interface_clauses_are_implementations() {
     let l1 = outline("php", PHP);
-    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+    assert_eq!(
+        implementations(&l1),
+        [("Circle", "Base"), ("Circle", "Named"), ("Circle", "Shape")]
+    );
 }
 
 #[test]
 fn php_namespace_use_clauses_are_imports() {
     let l1 = outline("php", PHP);
-    let raws: Vec<_> = l1.imports.iter().map(|i| i.raw.as_str()).collect();
-    assert_eq!(raws, ["use Geometry\\Shapes\\Shape;", "use function strlen;"]);
+    let pairs: Vec<_> = l1
+        .imports
+        .iter()
+        .map(|i| (i.module.as_deref(), i.raw.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (Some("Geometry\\Shapes\\Shape"), "use Geometry\\Shapes\\Shape;"),
+            (
+                Some("Geometry\\Shapes\\Base"),
+                "use Geometry\\Shapes\\Base as BaseAlias;"
+            ),
+            (Some("strlen"), "use function strlen;"),
+        ]
+    );
 }
 
 #[test]
@@ -142,6 +236,7 @@ fn ruby_outline_lists_its_declarations() {
         ("Geometry", SymbolKind::Module),
         ("Shape", SymbolKind::Class),
         ("Circle", SymbolKind::Class),
+        ("Arc", SymbolKind::Class),
         ("area", SymbolKind::Method),
         ("scaled", SymbolKind::Method),
         ("make", SymbolKind::Method),
@@ -159,16 +254,36 @@ fn ruby_calls_name_the_invoked_method() {
         "the call resolves to the method: {:?}",
         l1.symbols
     );
-    assert_eq!(call_at(&calls, "area", 23).start_col, 12);
-    call_at(&calls, "raise", 5);
+    assert_eq!(call_at(&calls, "area", 26).start_col, 12);
+    call_at(&calls, "raise", 6);
     // Ruby constructs through `Class.new`, so the constructor call is the `new` method.
     assert_eq!(calls.iter().filter(|c| c.callee == "new").count(), 2, "{calls:?}");
 }
 
 #[test]
-fn ruby_superclass_is_an_implementation() {
+fn ruby_superclass_and_mixins_are_implementations() {
     let l1 = outline("ruby", RUBY);
-    assert_eq!(implementations(&l1), [("Circle", "Shape")]);
+    assert_eq!(
+        implementations(&l1),
+        [("Arc", "Shape"), ("Circle", "Comparable"), ("Circle", "Shape")]
+    );
+}
+
+#[test]
+fn ruby_require_calls_are_imports() {
+    let l1 = outline("ruby", RUBY);
+    let pairs: Vec<_> = l1
+        .imports
+        .iter()
+        .map(|i| (i.module.as_deref(), i.raw.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            (Some("json"), "require 'json'"),
+            (Some("shapes"), "require_relative 'shapes'"),
+        ]
+    );
 }
 
 #[test]
@@ -180,6 +295,7 @@ fn scala_outline_lists_its_declarations() {
         ("Base", SymbolKind::Class),
         ("Circle", SymbolKind::Class),
         ("Helper", SymbolKind::Class),
+        ("Arc", SymbolKind::Class),
         ("area", SymbolKind::Function),
         ("scaled", SymbolKind::Function),
         ("radius", SymbolKind::Field),
@@ -198,7 +314,7 @@ fn scala_calls_name_the_invoked_function_and_constructed_type() {
         l1.symbols
     );
     assert_eq!(call_at(&calls, "Circle", 15).start_col, 38);
-    call_at(&calls, "toString", 21);
+    call_at(&calls, "toString", 25);
     // `new Circle(..)` in `scaled` and `make`, and `Circle(..)` (the companion apply) in `apply`. ~keep
     assert_eq!(calls.iter().filter(|c| c.callee == "Circle").count(), 3, "{calls:?}");
 }
@@ -206,7 +322,15 @@ fn scala_calls_name_the_invoked_function_and_constructed_type() {
 #[test]
 fn scala_extends_clause_is_an_implementation() {
     let l1 = outline("scala", SCALA);
-    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+    assert_eq!(
+        implementations(&l1),
+        [
+            ("Arc", "Base"),
+            ("Arc", "Shape"),
+            ("Circle", "Base"),
+            ("Circle", "Shape"),
+        ]
+    );
 }
 
 #[test]
@@ -225,6 +349,7 @@ fn swift_outline_lists_its_declarations() {
         ("Circle", SymbolKind::Class),
         ("id", SymbolKind::Field),
         ("radius", SymbolKind::Field),
+        ("index", SymbolKind::Method),
         ("init", SymbolKind::Constructor),
         ("area", SymbolKind::Method),
         ("scaled", SymbolKind::Method),
@@ -243,8 +368,8 @@ fn swift_calls_name_the_invoked_function_and_constructed_type() {
         "the call resolves to the class: {:?}",
         l1.symbols
     );
-    assert_eq!(call_at(&calls, "Circle", 27).start_col, 15);
-    call_at(&calls, "init", 19);
+    assert_eq!(call_at(&calls, "Circle", 29).start_col, 15);
+    call_at(&calls, "init", 21);
     assert_eq!(calls.iter().filter(|c| c.callee == "Circle").count(), 2, "{calls:?}");
 }
 

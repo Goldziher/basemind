@@ -2,6 +2,8 @@ import Foundation
 
 protocol Shape {
     func area() -> Double
+    init()
+    subscript(index: Int) -> Double { get }
 }
 
 class Base {
@@ -26,6 +28,10 @@ class Circle: Base, Shape {
 
     func scaled(factor: Double) -> Circle {
         return Circle(radius: radius * factor)
+    }
+
+    subscript(index: Int) -> Double {
+        return radius * Double(index)
     }
 }
 

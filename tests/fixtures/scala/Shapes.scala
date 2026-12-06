@@ -16,6 +16,10 @@ class Circle(val radius: Double) extends Base(0) with Shape {
   def apply(factor: Double): Circle = Circle(radius * factor)
 }
 
+class Arc(val radius: Double) extends geometry.Base(0) with Shape {
+  def area: Double = Pi * radius * radius
+}
+
 object Helper {
   def make(radius: Double): Shape = new Circle(radius)
 

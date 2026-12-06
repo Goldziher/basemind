@@ -20,8 +20,15 @@
 
 (class_body (function_declaration name: (simple_identifier) @symbol.name) @symbol.method)
 
+(class_body (subscript_declaration (parameter (simple_identifier) @symbol.name)) @symbol.method)
+
 (protocol_body
   (protocol_function_declaration name: (simple_identifier) @symbol.name) @symbol.method)
+
+(protocol_body
+  (subscript_declaration (parameter (simple_identifier) @symbol.name)) @symbol.method)
+
+(protocol_body (init_declaration "init" @symbol.name) @symbol.constructor)
 
 (class_body (init_declaration "init" @symbol.name) @symbol.constructor)
 

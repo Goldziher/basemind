@@ -71,6 +71,14 @@
 (extends_clause
   (applied_constructor_type (type_identifier) @impl.trait_name)) @impl.range
 
+;; A qualified type (`geometry.Base(0)`): its last segment names the parent.
+(extends_clause
+  (stable_type_identifier (type_identifier) @impl.trait_name)) @impl.range
+
+(extends_clause
+  (applied_constructor_type
+    (stable_type_identifier (type_identifier) @impl.trait_name))) @impl.range
+
 ;; section: imports
 
 ;; One row per declaration; the several `path:` segments are not a single dotted node, so the
