@@ -305,6 +305,20 @@ pub(super) fn interrupted(
     )))
 }
 
+/// The exit for a pass the operator's workspace index cap stopped (ADR-0061): the completed files
+/// are kept and the next pass with a higher cap reuses them, so the message names the setting.
+pub(super) fn capped(
+    out: &mut impl std::io::Write,
+    report: &basemind::scanner::ScanReport,
+    verbosity: Verbosity,
+) -> Result<()> {
+    render::render_summary(out, &report.stats, verbosity);
+    Err(basemind::cli::exit::CliExit::capped(
+        "scan stopped at the workspace index byte cap: files already indexed are committed but the \
+         index is incomplete; raise BASEMIND_WORKSPACE_MAX_INDEX_MB (or the cap in settings.toml) and rerun",
+    ))
+}
+
 pub(super) fn cmd_scan(
     root: &std::path::Path,
     args: &ScanArgs,
@@ -354,6 +368,9 @@ pub(super) fn cmd_scan(
         if report.cancelled {
             return interrupted(&mut out, &report, verbosity, "scan --staged");
         }
+        if report.cap_hit {
+            return capped(&mut out, &report, verbosity);
+        }
         return output.summary(&mut out, root, &report, started, None, None);
     }
     if let Some(rev_spec) = &args.rev {
@@ -379,6 +396,9 @@ pub(super) fn cmd_scan(
         if report.cancelled {
             return interrupted(&mut out, &report, verbosity, "scan --rev");
         }
+        if report.cap_hit {
+            return capped(&mut out, &report, verbosity);
+        }
         return output.summary(&mut out, root, &report, started, None, None);
     }
 
@@ -401,6 +421,9 @@ pub(super) fn cmd_scan(
     .context("scan")?;
     if report.cancelled {
         return interrupted(&mut out, &report, verbosity, "scan");
+    }
+    if report.cap_hit {
+        return capped(&mut out, &report, verbosity);
     }
     // A from-scratch git-history build is minutes on a deep history: it goes to the background
     // worker with the vectors, and only an append runs before the scan returns.

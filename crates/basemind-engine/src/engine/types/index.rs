@@ -61,6 +61,14 @@ pub struct StatusResponse {
     /// the last scan finished cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degraded: Option<String>,
+    /// The index cap, when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_caps: Option<WorkspaceCapStatus>,
+    /// The workspace's last full scan when it was cut short (daemon shutdown, the footprint ceiling,
+    /// the disk filling, or the operator's workspace byte cap): the reason, how many candidates it
+    /// covered of how many it saw, and how many it left out. Absent when the last scan finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_scan: Option<PartialScanStatus>,
     /// Files whose precise resolution engine gave up on the last scan, per reason, with the first
     /// few paths. Their references, callers and definitions are name-only, not proven. Absent when
     /// none did (or the index predates the summary), so a healthy index answers as before.
@@ -205,6 +213,43 @@ pub struct StatusResponse {
     /// field existed, and while a writer holds the store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Box<crate::index_provenance::Provenance>>,
+}
+
+/// The workspace's index and vector bytes against the operator's per-workspace caps
+/// (`BASEMIND_WORKSPACE_MAX_INDEX_MB` / `BASEMIND_WORKSPACE_MAX_VECTOR_MB`; ADR-0061). Absent when
+/// no cap is set, so an uncapped report is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct WorkspaceCapStatus {
+    /// Bytes of the workspace's views and its repository group's code index.
+    pub index_bytes: u64,
+    /// The index cap in bytes, when one is set. A pass that reaches it ends partial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_cap_bytes: Option<u64>,
+    /// Bytes of the workspace's vector stores and its repository group's retrieval stores.
+    pub vector_bytes: u64,
+    /// The vector cap in bytes, when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_cap_bytes: Option<u64>,
+    /// Whether a set cap is exceeded right now.
+    pub over_cap: bool,
+}
+
+/// What a cut-short full scan left out, from the workspace's status sidecar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct PartialScanStatus {
+    /// Why the pass stopped: `cancelled`, `footprint ceiling`, `purge failed: …`, or the workspace
+    /// byte cap and the setting that raises it.
+    pub reason: String,
+    /// Candidates the pass covered. A workspace-byte-cap stop reports the candidates the file map
+    /// holds (a pass that starts over the cap indexes nothing but must not report zero coverage);
+    /// a cancelled or aborted pass reports the candidates this pass reached.
+    pub done: usize,
+    /// Candidates the walk saw.
+    pub total: usize,
+    /// `total - done`: for a cap stop, files left out of the code map; for a cancel, candidates this
+    /// pass did not reach. Index again with the cap raised (or after the cause clears) to cover
+    /// them; the files already indexed are reused, not re-extracted.
+    pub omitted: usize,
 }
 
 /// The outline cache a read stack reads through. When `shared`, the bytes are one daemon-wide pool

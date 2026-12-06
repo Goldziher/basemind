@@ -149,3 +149,4 @@ them.
 | [0058](0058-impact-buckets-order-and-gate.md) | `code impact`: buckets, order of work and `--fail-above` | Accepted |
 | [0059](0059-impact-dependents-from-revision-indexes.md) | `code impact`: changed symbols' dependents come from the index of their revision | Proposed |
 | [0060](0060-symbol-granularity-hotspots.md) | `git hotspots --granularity symbol`: per-symbol churn, percentiles, no composite score | Accepted |
+| [0061](0061-workspace-byte-cap-cuts-the-scan.md) | A workspace byte cap bounds the scan, and the code map is what it cuts | Proposed |

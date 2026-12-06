@@ -458,13 +458,13 @@ impl WorkspacePool {
         if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
             self.cleanup_signal.notify_one();
         }
-        if !incremental && !report.cancelled {
+        if !incremental && !report.cancelled && !report.cap_hit {
             entry.rebuild_pending.store(false, std::sync::atomic::Ordering::Release);
             store.index_rebuild_needed = false;
             let generation = entry.full_scan_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
             *entry.last_full.lock().unwrap_or_else(PoisonError::into_inner) = Some((generation, mode, report.stats));
         }
-        Ok((report.stats, report.cancelled))
+        Ok((report.stats, report.cancelled || report.cap_hit))
     }
 
     /// A daemon-hosted session's scan of `root`: [`Self::rescan_as`] under the pool's own drain token,

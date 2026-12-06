@@ -8,7 +8,8 @@ use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::files::SizedFile;
 use crate::engine::types::index::{
-    IndexRescanParams, IndexStatusParams, LargeFiles, RescanResponse, ScanPhase, StatusResponse, WatchStatus,
+    IndexRescanParams, IndexStatusParams, LargeFiles, PartialScanStatus, RescanResponse, ScanPhase, StatusResponse,
+    WatchStatus, WorkspaceCapStatus,
 };
 use crate::engine::workspace::Workspace;
 use crate::scanner::{EmbedMode, ScanReport, ScanStats};
@@ -200,6 +201,8 @@ impl Workspace {
                 most_imported: Vec::new(),
                 cache_dir: self.cache_dir(),
                 workspace_id: self.identity.workspace.to_string(),
+                workspace_caps: workspace_cap_status(&self.workspace_cache_dir()),
+                partial_scan: None,
                 group_id: self.identity.group.to_string(),
                 last_root: self.last_root(),
                 grammar_dir: grammar_dir(),
@@ -235,6 +238,7 @@ impl Workspace {
         let rescan_needed = store.rescan_owed();
         let note = index_note(rescan_needed, file_count, blob_count);
         let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
+        let cache_dir_path = self.workspace_cache_dir();
         Ok(StatusResponse {
             file_count,
             blob_count,
@@ -271,6 +275,8 @@ impl Workspace {
             workspace_id: self.identity.workspace.to_string(),
             group_id: self.identity.group.to_string(),
             last_root: self.last_root(),
+            workspace_caps: workspace_cap_status(&cache_dir_path),
+            partial_scan: partial_scan_status(last_scan.as_ref()),
             grammar_dir: grammar_dir(),
             schema_version: crate::extract::SCHEMA_VER,
             root: self.root.display().to_string(),
@@ -448,6 +454,44 @@ fn blob_divergence_note(file_count: usize, blob_count: usize) -> Option<String> 
     } else {
         None
     }
+}
+
+/// The workspace's bytes against the operator's workspace caps, measured from its cache dir. `None`
+/// when no cap is set, so an uncapped status report is byte-for-byte what it was (ADR-0061).
+fn workspace_cap_status(cache_dir: &std::path::Path) -> Option<WorkspaceCapStatus> {
+    workspace_cap_status_with(cache_dir, crate::store_gc_workspace_cap::WorkspaceCaps::current())
+}
+
+/// [`workspace_cap_status`] with explicit caps, so a test needs no process-wide setting.
+fn workspace_cap_status_with(
+    cache_dir: &std::path::Path,
+    caps: crate::store_gc_workspace_cap::WorkspaceCaps,
+) -> Option<WorkspaceCapStatus> {
+    if !caps.is_set() {
+        return None;
+    }
+    let usage = crate::store_gc_workspace_cap::workspace_usage(cache_dir).ok()?;
+    Some(WorkspaceCapStatus {
+        index_bytes: usage.index_bytes,
+        index_cap_bytes: caps.index_bytes,
+        vector_bytes: usage.vector_bytes,
+        vector_cap_bytes: caps.vector_bytes,
+        over_cap: caps.exceeded_by(usage),
+    })
+}
+
+/// The partial-scan block of the status sidecar: why the last full pass stopped and how many files
+/// it left out. `None` for a scan that finished.
+fn partial_scan_status(status: Option<&crate::store::StatusSidecar>) -> Option<PartialScanStatus> {
+    let status = status.filter(|status| status.partial);
+    let done = status.and_then(|status| status.progress_done).unwrap_or(0);
+    let total = status.and_then(|status| status.progress_total).unwrap_or(0);
+    status.map(|status| PartialScanStatus {
+        reason: status.partial_reason.clone().unwrap_or_default(),
+        done,
+        total,
+        omitted: total.saturating_sub(done),
+    })
 }
 
 #[cfg(test)]
@@ -807,5 +851,65 @@ mod tests {
         let (notice, progress) = state(&ws);
         assert_ne!(notice, Some("rescanning"), "no pass holds the mark");
         assert_eq!(progress, None, "no scan runs, so there is nothing to report");
+    }
+
+    /// The byte-cap block is absent when no cap is set, so an uncapped report is unchanged
+    /// (ADR-0061); with a cap it reports the measured bytes, the cap and whether it is exceeded.
+    #[test]
+    fn workspace_cap_status_is_absent_without_a_cap_and_names_the_cap_with_one() {
+        use crate::store_gc_workspace_cap::WorkspaceCaps;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cache = dir.path().join("workspace");
+        std::fs::create_dir_all(cache.join(crate::store::VIEWS_DIR).join("working")).expect("views");
+        std::fs::write(
+            cache
+                .join(crate::store::VIEWS_DIR)
+                .join("working")
+                .join("index.msgpack"),
+            vec![1u8; 4096],
+        )
+        .expect("index");
+
+        assert_eq!(workspace_cap_status_with(&cache, WorkspaceCaps::NONE), None);
+
+        let caps = WorkspaceCaps {
+            index_bytes: Some(2048),
+            vector_bytes: Some(4096),
+        };
+        let status = workspace_cap_status_with(&cache, caps).expect("a cap is reported");
+        assert!(status.index_bytes >= 4096, "{status:?}");
+        assert_eq!(status.index_cap_bytes, Some(2048));
+        assert_eq!(status.vector_cap_bytes, Some(4096));
+        assert!(status.over_cap, "4096 index bytes are past a 2048-byte cap");
+    }
+
+    #[test]
+    fn partial_scan_status_counts_the_files_a_cut_scan_left_out() {
+        let sidecar = crate::store::StatusSidecar {
+            schema_ver: crate::store::STATUS_SIDECAR_SCHEMA_VER,
+            file_count: 2,
+            blob_count: 2,
+            scanned_unix: 0,
+            resolve_complete: false,
+            partial: true,
+            partial_reason: Some("workspace index cap of 6144 bytes".to_string()),
+            progress_done: Some(2),
+            progress_total: Some(5),
+            resolution_degraded: None,
+        };
+        let status = partial_scan_status(Some(&sidecar)).expect("a partial scan is reported");
+        assert_eq!(status.done, 2);
+        assert_eq!(status.total, 5);
+        assert_eq!(status.omitted, 3, "the files left out of the code map");
+        assert!(status.reason.contains("workspace index cap"));
+
+        let complete = crate::store::StatusSidecar {
+            partial: false,
+            resolve_complete: true,
+            ..sidecar
+        };
+        assert_eq!(partial_scan_status(Some(&complete)), None);
+        assert_eq!(partial_scan_status(None), None);
     }
 }

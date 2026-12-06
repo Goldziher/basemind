@@ -889,25 +889,6 @@ impl Store {
         self.hash_refs.distinct()
     }
 
-    /// Refresh the cheap `status.json` sidecar for a shell statusline (see [`StatusSidecar`]).
-    ///
-    /// A no-op for non-working views: the statusline only ever reflects the working view, and writing
-    /// from a `staged`/`rev-*` scan would clobber it with the wrong counts. Best-effort — a failed
-    /// write is swallowed by [`write_status_sidecar`], so it never affects a scan's success.
-    ///
-    /// Keeps the completeness fields the last full scan recorded: an incremental update refreshes
-    /// counts but must not mark a partial or unresolved index healthy.
-    pub fn write_status_sidecar(&self) {
-        let health = read_status_sidecar(&self.basemind_dir).map_or_else(ScanHealth::complete, |s| s.health());
-        self.write_status_sidecar_with(&health);
-    }
-
-    /// [`Self::write_status_sidecar`] recording `health` — what a full scan states about itself.
-    pub fn write_status_sidecar_with(&self, health: &ScanHealth) {
-        let resolution = read_status_sidecar(&self.basemind_dir).and_then(|sidecar| sidecar.resolution_degraded);
-        self.write_status_sidecar_with_resolution(health, resolution.as_ref());
-    }
-
     /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is
     /// released first. While any other handle on the group database stays open in this process (a
     /// clone, or another view of the group) the reopen would only hand that same database back, so
