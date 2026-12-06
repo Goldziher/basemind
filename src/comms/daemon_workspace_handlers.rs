@@ -83,12 +83,13 @@ impl Broker {
                 removed: stats.removed,
                 elapsed_ms: started.elapsed().as_millis() as u64,
             },
-            Ok(Err(conflict @ crate::comms::workspace_pool::WorkspacePoolError::IdentityConflict { .. })) => {
-                CommsResponse::Error {
-                    code: "invalid_identity".to_string(),
-                    message: conflict.to_string(),
-                }
-            }
+            Ok(Err(
+                conflict @ (crate::comms::workspace_pool::WorkspacePoolError::IdentityConflict { .. }
+                | crate::comms::workspace_pool::WorkspacePoolError::RootConflict { .. }),
+            )) => CommsResponse::Error {
+                code: "invalid_identity".to_string(),
+                message: conflict.to_string(),
+            },
             Ok(Err(error)) => CommsResponse::Error {
                 code: "rescan_failed".to_string(),
                 message: error.to_string(),
