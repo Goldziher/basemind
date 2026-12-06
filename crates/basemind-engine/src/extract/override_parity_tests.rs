@@ -1,0 +1,262 @@
+//! The Kotlin, PHP, Ruby, Scala and Swift overrides (`src/queries/<lang>.scm`) replace the adapted
+//! TSLP `tags.scm` fallback for every section. Each fixture exercises a class, an interface or base
+//! and a call site, and the tests hold the outline, the calls (callee and position) and the
+//! implementation rows of every language to the fixture.
+
+use super::{Call, FileMapL1, SymbolKind};
+
+const KOTLIN: &str = include_str!("../../../../tests/fixtures/kotlin/Shapes.kt");
+const PHP: &str = include_str!("../../../../tests/fixtures/php/Shapes.php");
+const RUBY: &str = include_str!("../../../../tests/fixtures/ruby/shapes.rb");
+const SCALA: &str = include_str!("../../../../tests/fixtures/scala/Shapes.scala");
+const SWIFT: &str = include_str!("../../../../tests/fixtures/swift/Shapes.swift");
+
+fn outline(lang: &'static str, source: &str) -> FileMapL1 {
+    super::l1::extract_l1(lang, source.as_bytes()).expect("the fixture outlines")
+}
+
+fn calls(lang: &'static str, source: &str) -> Vec<Call> {
+    super::l2::extract_l2(lang, source.as_bytes())
+        .expect("the fixture's calls extract")
+        .calls
+}
+
+fn has(l1: &FileMapL1, name: &str, kind: SymbolKind) -> bool {
+    l1.symbols.iter().any(|s| s.name == name && s.kind == kind)
+}
+
+/// The `(implementor, interface)` rows, sorted so a test names them as a set.
+fn implementations(l1: &FileMapL1) -> Vec<(&str, &str)> {
+    let mut pairs: Vec<(&str, &str)> = l1
+        .implementations
+        .iter()
+        .map(|i| (i.impl_type.as_str(), i.trait_name.as_str()))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// The call at `callee` on the 0-based `row`, panicking with the whole list when it is not there.
+fn call_at<'a>(calls: &'a [Call], callee: &str, row: u32) -> &'a Call {
+    calls
+        .iter()
+        .find(|c| c.callee == callee && c.start_row == row)
+        .unwrap_or_else(|| panic!("no call to {callee} on row {row}: {calls:?}"))
+}
+
+#[test]
+fn kotlin_outline_lists_its_declarations() {
+    let l1 = outline("kotlin", KOTLIN);
+    for (name, kind) in [
+        ("Shape", SymbolKind::Interface),
+        ("Base", SymbolKind::Class),
+        ("Circle", SymbolKind::Class),
+        ("Helper", SymbolKind::Class),
+        ("area", SymbolKind::Method),
+        ("scaled", SymbolKind::Method),
+        ("radius", SymbolKind::Field),
+        ("main", SymbolKind::Function),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+}
+
+#[test]
+fn kotlin_calls_name_the_invoked_function_and_constructor() {
+    let l1 = outline("kotlin", KOTLIN);
+    let calls = calls("kotlin", KOTLIN);
+    assert!(
+        has(&l1, "Circle", SymbolKind::Class),
+        "the call resolves to the class: {:?}",
+        l1.symbols
+    );
+    assert_eq!(call_at(&calls, "Circle", 13).start_col, 41);
+    call_at(&calls, "area", 24);
+    call_at(&calls, "println", 24);
+    assert!(
+        calls.iter().any(|c| c.callee == "Base"),
+        "the `: Base(0)` constructor: {calls:?}"
+    );
+}
+
+#[test]
+fn kotlin_delegation_specifiers_are_implementations() {
+    let l1 = outline("kotlin", KOTLIN);
+    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+}
+
+#[test]
+fn kotlin_import_header_is_an_import() {
+    let l1 = outline("kotlin", KOTLIN);
+    let modules: Vec<_> = l1.imports.iter().map(|i| i.module.as_deref()).collect();
+    assert_eq!(modules, [Some("kotlin.math.PI")]);
+}
+
+#[test]
+fn php_outline_lists_its_declarations() {
+    let l1 = outline("php", PHP);
+    for (name, kind) in [
+        ("Geometry", SymbolKind::Module),
+        ("Shape", SymbolKind::Interface),
+        ("Base", SymbolKind::Class),
+        ("Circle", SymbolKind::Class),
+        ("area", SymbolKind::Method),
+        ("radius", SymbolKind::Field),
+        ("make", SymbolKind::Function),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+}
+
+#[test]
+fn php_calls_name_the_invoked_function_and_created_class() {
+    let l1 = outline("php", PHP);
+    let calls = calls("php", PHP);
+    assert!(
+        has(&l1, "Circle", SymbolKind::Class),
+        "the call resolves to the class: {:?}",
+        l1.symbols
+    );
+    assert_eq!(call_at(&calls, "Circle", 33).start_col, 19);
+    call_at(&calls, "area", 38);
+    assert_eq!(calls.iter().filter(|c| c.callee == "area").count(), 2, "{calls:?}");
+}
+
+#[test]
+fn php_base_and_interface_clauses_are_implementations() {
+    let l1 = outline("php", PHP);
+    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+}
+
+#[test]
+fn php_namespace_use_clauses_are_imports() {
+    let l1 = outline("php", PHP);
+    let raws: Vec<_> = l1.imports.iter().map(|i| i.raw.as_str()).collect();
+    assert_eq!(raws, ["use Geometry\\Shapes\\Shape;", "use function strlen;"]);
+}
+
+#[test]
+fn ruby_outline_lists_its_declarations() {
+    let l1 = outline("ruby", RUBY);
+    for (name, kind) in [
+        ("Geometry", SymbolKind::Module),
+        ("Shape", SymbolKind::Class),
+        ("Circle", SymbolKind::Class),
+        ("area", SymbolKind::Method),
+        ("scaled", SymbolKind::Method),
+        ("make", SymbolKind::Method),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+}
+
+#[test]
+fn ruby_calls_name_the_invoked_method() {
+    let l1 = outline("ruby", RUBY);
+    let calls = calls("ruby", RUBY);
+    assert!(
+        has(&l1, "area", SymbolKind::Method),
+        "the call resolves to the method: {:?}",
+        l1.symbols
+    );
+    assert_eq!(call_at(&calls, "area", 23).start_col, 12);
+    call_at(&calls, "raise", 5);
+    // Ruby constructs through `Class.new`, so the constructor call is the `new` method.
+    assert_eq!(calls.iter().filter(|c| c.callee == "new").count(), 2, "{calls:?}");
+}
+
+#[test]
+fn ruby_superclass_is_an_implementation() {
+    let l1 = outline("ruby", RUBY);
+    assert_eq!(implementations(&l1), [("Circle", "Shape")]);
+}
+
+#[test]
+fn scala_outline_lists_its_declarations() {
+    let l1 = outline("scala", SCALA);
+    for (name, kind) in [
+        ("geometry", SymbolKind::Module),
+        ("Shape", SymbolKind::Interface),
+        ("Base", SymbolKind::Class),
+        ("Circle", SymbolKind::Class),
+        ("Helper", SymbolKind::Class),
+        ("area", SymbolKind::Function),
+        ("scaled", SymbolKind::Function),
+        ("radius", SymbolKind::Field),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+}
+
+#[test]
+fn scala_calls_name_the_invoked_function_and_constructed_type() {
+    let l1 = outline("scala", SCALA);
+    let calls = calls("scala", SCALA);
+    assert!(
+        has(&l1, "Circle", SymbolKind::Class),
+        "the call resolves to the class: {:?}",
+        l1.symbols
+    );
+    assert_eq!(call_at(&calls, "Circle", 15).start_col, 38);
+    call_at(&calls, "toString", 21);
+    // `new Circle(..)` in `scaled` and `make`, and `Circle(..)` (the companion apply) in `apply`. ~keep
+    assert_eq!(calls.iter().filter(|c| c.callee == "Circle").count(), 3, "{calls:?}");
+}
+
+#[test]
+fn scala_extends_clause_is_an_implementation() {
+    let l1 = outline("scala", SCALA);
+    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+}
+
+#[test]
+fn scala_import_declaration_is_an_import() {
+    let l1 = outline("scala", SCALA);
+    let raws: Vec<_> = l1.imports.iter().map(|i| i.raw.as_str()).collect();
+    assert_eq!(raws, ["import scala.math.Pi"]);
+}
+
+#[test]
+fn swift_outline_lists_its_declarations() {
+    let l1 = outline("swift", SWIFT);
+    for (name, kind) in [
+        ("Shape", SymbolKind::Interface),
+        ("Base", SymbolKind::Class),
+        ("Circle", SymbolKind::Class),
+        ("id", SymbolKind::Field),
+        ("radius", SymbolKind::Field),
+        ("init", SymbolKind::Constructor),
+        ("area", SymbolKind::Method),
+        ("scaled", SymbolKind::Method),
+        ("make", SymbolKind::Function),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+}
+
+#[test]
+fn swift_calls_name_the_invoked_function_and_constructed_type() {
+    let l1 = outline("swift", SWIFT);
+    let calls = calls("swift", SWIFT);
+    assert!(
+        has(&l1, "Circle", SymbolKind::Class),
+        "the call resolves to the class: {:?}",
+        l1.symbols
+    );
+    assert_eq!(call_at(&calls, "Circle", 27).start_col, 15);
+    call_at(&calls, "init", 19);
+    assert_eq!(calls.iter().filter(|c| c.callee == "Circle").count(), 2, "{calls:?}");
+}
+
+#[test]
+fn swift_inheritance_specifiers_are_implementations() {
+    let l1 = outline("swift", SWIFT);
+    assert_eq!(implementations(&l1), [("Circle", "Base"), ("Circle", "Shape")]);
+}
+
+#[test]
+fn swift_import_declaration_is_an_import() {
+    let l1 = outline("swift", SWIFT);
+    let modules: Vec<_> = l1.imports.iter().map(|i| i.module.as_deref()).collect();
+    assert_eq!(modules, [Some("Foundation")]);
+}

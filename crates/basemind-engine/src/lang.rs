@@ -81,7 +81,7 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
 /// Languages with a hand-written override that is not pre-fetched: their grammar is downloaded on
 /// first use of a matching file, like any other pack grammar, so a first scan does not grow for
 /// users who never open them.
-pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp"];
+pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp", "kotlin", "php", "ruby", "scala", "swift"];
 
 /// Back-compat alias used by `basemind lang install` and tests that pre-warm the cache.
 pub const SUPPORTED_LANGUAGES: &[LangId] = OVERRIDE_LANGUAGES;
@@ -106,6 +106,11 @@ fn override_query_source(lang: LangId) -> Option<&'static str> {
         "proto" => include_str!("queries/proto.scm"),
         "starlark" => include_str!("queries/starlark.scm"),
         "csharp" => include_str!("queries/csharp.scm"),
+        "kotlin" => include_str!("queries/kotlin.scm"),
+        "php" => include_str!("queries/php.scm"),
+        "ruby" => include_str!("queries/ruby.scm"),
+        "scala" => include_str!("queries/scala.scm"),
+        "swift" => include_str!("queries/swift.scm"),
         "c" => include_str!("queries/c.scm"),
         "cpp" => include_str!("queries/cpp.scm"),
         _ => return None,
@@ -747,7 +752,7 @@ fn classify_combined_l1(lang: LangId) -> Result<ClassifiedOutcome, LangError> {
 /// and `Err` only on a compile error in source we do have.
 ///
 /// Language coverage is three concentric rings over TSLP's ~306-grammar registry:
-/// - **Override ring** ([`OVERRIDE_LANGUAGES`], 15 today, pre-fetched, plus
+/// - **Override ring** ([`OVERRIDE_LANGUAGES`], 17 today, pre-fetched, plus
 ///   [`LAZY_OVERRIDE_LANGUAGES`], fetched on first use): hand-written
 ///   `src/queries/<lang>.scm` with full symbol/import/call/doc sections.
 /// - **TSLP `tags.scm` ring** (~100 grammars in the published bundle — e.g. kotlin,
