@@ -488,7 +488,7 @@ where
     F: Future<Output = Result<S, E>>,
     E: ReconnectError,
 {
-    let mut input = BufReader::new(input).lines();
+    let mut input = HostLines::new(input);
     let mut state = SessionState::default();
     let mut connected_before = false;
     loop {
@@ -539,10 +539,17 @@ where
         let mut backend = BufReader::new(read_half).lines();
         loop {
             tokio::select! {
-                read = input.next_line() => {
-                    let Some(mut client_line) = read? else {
+                read = input.next_frame() => {
+                    let Some(frame) = read? else {
                         write_half.shutdown().await?;
                         return Ok(());
+                    };
+                    let mut client_line = match frame {
+                        HostFrame::Line(line) => line,
+                        HostFrame::Rejected(reply) => {
+                            write_lines(&mut output, vec![reply]).await?;
+                            continue;
+                        }
                     };
                     client_line.push('\n');
                     let client_line = state.observe_client(&client_line);
@@ -598,6 +605,11 @@ where
         write_lines(&mut output, state.drain_restart_errors()).await?;
     }
 }
+
+/// Reading the host's lines, answering the ones that cannot be relayed.
+#[path = "stdio_relay_host.rs"]
+mod host;
+use host::{HostFrame, HostLines};
 
 /// Obtaining a backend, and answering the host while there is none.
 #[path = "stdio_relay_reconnect.rs"]

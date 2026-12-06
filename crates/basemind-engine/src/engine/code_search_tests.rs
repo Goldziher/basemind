@@ -617,3 +617,36 @@ fn the_graph_signal_lifts_a_called_definition_and_reaches_the_debug_contribution
     assert!(lifted[0].signals.is_some_and(|signals| signals.in_degree > 0.0));
     assert_eq!(lifted[1].signals.map(|signals| signals.in_degree), Some(0.0));
 }
+
+/// An empty or blank query is the caller's mistake on every lane, not "nothing matches".
+#[test]
+fn code_search_rejects_blank_query() {
+    use crate::engine::types::search::CodeSearchParams;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.rs"), BODY).unwrap();
+    let ws = read_only_workspace(scanned(dir.path()), dir.path());
+    for query in ["", "   "] {
+        for lane in [None, Some("hybrid"), Some("keyword"), Some("semantic")] {
+            let params = CodeSearchParams {
+                query: query.to_string(),
+                lane: lane.map(str::to_string),
+                path: None,
+                language: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                changed: None,
+                near_path: None,
+                near_line: None,
+                near_symbol: None,
+                snippet_lines: None,
+            };
+            let refused = ws.code_search(params, &|| false).expect_err("a blank query is refused");
+            assert!(
+                matches!(&refused, EngineError::InvalidArgument(message) if message.contains("`query` is empty")),
+                "{query:?} on {lane:?}: {refused:?}"
+            );
+        }
+    }
+}

@@ -74,6 +74,21 @@
 (type_list
   (type_identifier) @impl.trait_name) @impl.range
 
+;; `class Child extends Base`, `extends Base<T>`, `extends pkg.Base` and `extends pkg.Base<T>`: the
+;; superclass is an inheritance edge as an `implements` entry is, named by its last segment.
+(class_declaration
+  name: (identifier) @impl.implementor
+  (superclass (type_identifier) @impl.trait_name)) @impl.range
+(class_declaration
+  name: (identifier) @impl.implementor
+  (superclass (generic_type (type_identifier) @impl.trait_name))) @impl.range
+(class_declaration
+  name: (identifier) @impl.implementor
+  (superclass (scoped_type_identifier (type_identifier) @impl.trait_name .))) @impl.range
+(class_declaration
+  name: (identifier) @impl.implementor
+  (superclass (generic_type (scoped_type_identifier (type_identifier) @impl.trait_name .)))) @impl.range
+
 ;; section: routes
 ;;
 ;; HTTP routes (ADR-0048, `src/extract/http.rs`). Spring MVC: a `@GetMapping("/{id}")` (or

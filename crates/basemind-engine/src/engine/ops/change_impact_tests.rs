@@ -345,7 +345,7 @@ mod scanned {
 
     /// A repo whose head `src/a.ts` calls `target` `calls` times through a local `target` binding
     /// before the one call that reaches the exported function. Every site shares the definition's
-    /// content, so the name scan meets them in source order: the caller waits past the first page.
+    /// content, so the name scan meets them in source order, with the caller last.
     #[cfg(feature = "code-intel-js")]
     fn shadowed_calls_fixture(calls: usize) -> (tempfile::TempDir, Workspace, u32) {
         crate::store::init_isolated_cache();
@@ -404,18 +404,21 @@ mod scanned {
 
     #[cfg(feature = "code-intel-js")]
     #[test]
-    fn callers_after_a_page_of_non_caller_hits_are_not_lost() {
+    fn a_caller_after_many_non_caller_sites_is_ranked_onto_the_first_page() {
         let calls = 250;
         let (_dir, ws, real_line) = shadowed_calls_fixture(calls);
         let path = RelPath::from("src/a.ts");
         let first = first_page(&ws, &path, "target", 1);
-        assert_eq!(first.hits.len(), 201, "the first page is full of non-caller sites");
+        assert_eq!(first.hits.len(), 201, "the first page is full");
         let grades: Vec<&str> = first.hits.iter().map(|hit| hit.resolution.as_str()).collect();
         assert!(
-            first.hits.iter().all(|hit| !is_caller(hit.resolution)),
-            "the caller is past the first page, not on it: {grades:?}"
+            first
+                .hits
+                .iter()
+                .any(|hit| is_caller(hit.resolution) && hit.line == real_line),
+            "the proven caller ranks onto the first page: {grades:?}"
         );
-        assert!(first.next_cursor.is_some(), "the caller waits on a later page");
+        assert!(first.next_cursor.is_some(), "the non-caller sites wait on later pages");
         let changes = ws.change_impact("HEAD~1..HEAD").expect("impact");
         let target = changes
             .symbols

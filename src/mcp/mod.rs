@@ -19,6 +19,7 @@ mod background;
 pub(crate) mod background_pool;
 mod cli_only;
 mod completions;
+mod custom_request;
 pub mod lead_tools;
 #[cfg(test)]
 pub(crate) use crate::engine::cursor;

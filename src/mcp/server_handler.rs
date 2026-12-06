@@ -132,6 +132,19 @@ impl ServerHandler for BasemindServer {
         self.call_tool_in(request, context).instrument(span).await
     }
 
+    /// A request rmcp could not type: a standard method with malformed params is `-32602 Invalid
+    /// params` rather than the default `-32601`; see [`super::custom_request`].
+    async fn on_custom_request(
+        &self,
+        request: rmcp::model::CustomRequest,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CustomResult, rmcp::ErrorData> {
+        Err(super::custom_request::untyped_request_error(
+            &request.method,
+            request.params.as_ref(),
+        ))
+    }
+
     /// SEP-2663 `tasks/get`: report the current state of a spawned task. Thin delegation to the
     /// `TaskManager`; an unknown `task_id` surfaces as `-32602 Invalid params`.
     async fn get_task(

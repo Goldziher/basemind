@@ -31,9 +31,16 @@ the rows per grade, before any filter.
   the name): the answer carries that `definition`, and `resolved_total` counts the hits proven to
   bind to it. When resolution could not run, `resolved_total` is absent and `resolution_note` says
   why: `unsupported for <language>`, `no resolution facts for this file`, or
-  `no resolution facts for this definition`.
+  `no resolution facts for this definition`. Only call sites in files of a language that can call the
+  definition are listed (JavaScript, TypeScript and TSX are one family, as are C, C++ and Objective-C,
+  and Java, Kotlin and Scala; every other language is its own), so a Go definition lists no Python
+  call of the same name. The rows are ranked `same_file`, `imported`, `path_match`, `name_unique`,
+  `scope_resolved`, `name_only`, `elsewhere`, then by path and line, and paged by offset: a page is a
+  prefix of a longer one and `total` is the same on every page.
 - **Precision on request.** `resolution` filters rows by grade, comma-separated:
-  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`).
+  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`). On
+  a pinned call the filter is applied before the page is cut and `total` counts the rows it admits;
+  `resolution_counts` still counts every row before the filter.
 - **Why the default keeps unresolved rows.** Resolution cannot see through a module-object import
   (`from pkg import mod`, then `mod.f()`) or an unresolvable path alias. Dropping those rows would
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
