@@ -161,9 +161,10 @@ fn changed_nothing(
     }
     #[cfg(feature = "documents")]
     {
-        // `docs_indexed` covers the degraded and text-fallback subsets; a timed-out document
-        // writes a tombstone.
-        stats.docs_indexed == 0 && stats.doc_timeouts == 0 && doc_removed.is_empty()
+        // `docs_indexed` covers the degraded and text-fallback subsets. An extraction failure is
+        // gated too: a document that timed out or hit the worker limit writes a tombstone that
+        // only a file-map flush persists, and `doc_timeouts` is one arm of `extract_failed`.
+        stats.docs_indexed == 0 && stats.extract_failed == 0 && doc_removed.is_empty()
     }
     #[cfg(not(feature = "documents"))]
     {
