@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking, embedders:** the engine's internal modules are now crate-private rather than merely `doc(hidden)`. `basemind_engine::store`, `scanner`, `index`, `git`, `config` and every other non-facade module exist only with the `unstable-internals` feature, which the `basemind` crate enables; import from `basemind_engine::api` (or its `api::types` re-exports) instead. `Store` and `Workspace` keep their fields `pub` only behind that feature and gain `Store::root`/`basemind_dir`/`view` and `Workspace::root`/`config`; `Repo` is no longer reachable from the facade. The `*Response` types of `api::types` are `#[non_exhaustive]`, so a downstream struct literal must be replaced by the operation that produces the answer or by its `Deserialize` path. `cargo doc -p basemind-engine` lists only `api`, `events` and `retrieval_wiring` by default; CI asserts it and that `--features unstable-internals` restores the rest.
 - `git::GitProvider` is no longer public. It had one implementation (`Repo`) and no consumer — the git operations, the history-index builder and `ChangeScope` call `Repo` directly — so a public extension point nothing exercised promised more than it delivered. It stays a crate-private seam for tests, and `BlameOpts`/`TreeEntry` remain public (#551)
 
+### Fixed
+
+- `git diff FILE --structural` text output lists the added and removed symbols by name and kind instead of one empty `@@ -0,0 +0,0 @@` hunk per symbol, and a pure-add or pure-delete hunk prints `+` / `-` markers on its lines (#780)
+
 ### Added
 
 Embedding basemind as a library (`basemind-engine`):
