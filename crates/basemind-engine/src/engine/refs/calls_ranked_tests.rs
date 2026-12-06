@@ -4,7 +4,9 @@
 
 use super::tests::{local_index, scan_fixture};
 use crate::engine::cursor::Cursor;
-use crate::engine::types::refs::{FindCallersParams, FindCallersResponse, Resolution, ResolutionFilter};
+use crate::engine::types::refs::{FindCallersParams, FindCallersResponse, ResolutionFilter};
+#[cfg(feature = "code-intel-stack")]
+use crate::engine::types::refs::Resolution;
 use crate::path::RelPath;
 
 fn write(root: &std::path::Path, name: &str, text: &str) {
@@ -102,6 +104,9 @@ fn entries_fixture(copies: usize) -> Fixture {
     Fixture::new(&all)
 }
 
+/// The proven/filtered provenance these page over is produced by the stack-graph engine, which
+/// the default-feature engine test build compiles out.
+#[cfg(feature = "code-intel-stack")]
 #[test]
 fn a_resolution_filter_fills_the_first_page_and_totals_the_filtered_rows() {
     let fixture = entries_fixture(300);
@@ -117,6 +122,9 @@ fn a_resolution_filter_fills_the_first_page_and_totals_the_filtered_rows() {
     assert!(totals.iter().all(|total| *total == 1), "{totals:?}");
 }
 
+/// The proven/filtered provenance these page over is produced by the stack-graph engine, which
+/// the default-feature engine test build compiles out.
+#[cfg(feature = "code-intel-stack")]
 #[test]
 fn walking_every_page_with_a_filter_matches_filtering_the_unpaged_list() {
     let fixture = entries_fixture(30);
@@ -137,6 +145,9 @@ fn walking_every_page_with_a_filter_matches_filtering_the_unpaged_list() {
     assert!(totals.iter().all(|total| *total == 30), "{totals:?}");
 }
 
+/// The proven/filtered provenance these page over is produced by the stack-graph engine, which
+/// the default-feature engine test build compiles out.
+#[cfg(feature = "code-intel-stack")]
 #[test]
 fn the_first_page_is_a_prefix_of_a_longer_page() {
     let mut all = files(&[("z_def.py", "def ip(x):\n    return x\n\ndef use():\n    return ip(1)\n")]);
@@ -183,6 +194,9 @@ fn total_is_the_same_on_every_page_and_every_row_is_listed_once() {
     assert!(totals.len() > 1 && totals.iter().all(|total| *total == 26), "{totals:?}");
 }
 
+/// The proven/filtered provenance these page over is produced by the stack-graph engine, which
+/// the default-feature engine test build compiles out.
+#[cfg(feature = "code-intel-stack")]
 #[test]
 fn a_same_file_caller_ranks_ahead_of_name_only_rows() {
     let fixture = entries_fixture(40);
