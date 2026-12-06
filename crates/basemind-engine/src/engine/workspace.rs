@@ -235,6 +235,7 @@ impl Workspace {
             token_estimate: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder_loading: Mutex::new(()),
+            #[cfg(feature = "code-search")]
             lance: Default::default(),
             #[cfg(feature = "memory")]
             memory_lance: Default::default(),
