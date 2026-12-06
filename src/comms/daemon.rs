@@ -30,7 +30,7 @@ use super::agents_hub::AgentHub;
 use super::git_history_ops::HistoryEntry;
 use super::protocol::{CommsOut, CommsRequest, CommsResponse};
 use super::v2::api::{Principal, RepoKey};
-use super::workspace_pool::{self, WorkspacePool};
+use super::workspace_pool::WorkspacePool;
 use crate::registry::Registry as MachineRegistry;
 
 /// Idle window after which a daemon with no connected links and no work in flight self-terminates.
@@ -246,7 +246,7 @@ impl Broker {
     /// owns the registry as its sole writer; the coordination tools read/mutate through it. Tests
     /// inject an isolated registry here.
     pub fn with_registry(agents: AgentHub, machine_registry: MachineRegistry) -> Self {
-        let workspaces = Arc::new(WorkspacePool::new(workspace_pool::DEFAULT_HOT_CAP));
+        let workspaces = Arc::new(WorkspacePool::from_engine_config());
         // Adopt the pool's drain token so `begin_drain`'s cancel reaches BOTH dispatch paths: the
         // socket path (which clones `self.scan_cancel` into `pool.rescan`) and the in-process host
         // seam (`WorkspacePool::host_rescan`, which uses the pool's own copy). One flag, every scan.

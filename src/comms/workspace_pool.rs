@@ -1,290 +1,210 @@
-//! The daemon's hot-index pool: the machinery that lets the broker be the machine's **sole fjall
-//! writer**.
+//! The daemon's hot-index pool, transport shell: the hosted READ STACKS the engine's synchronous
+//! pool keeps warm, the notification its cleanup task waits on, and the daemon wiring.
 //!
 //! Front-ends (`basemind serve`) open each workspace's store *read-only* and forward every write
-//! (scan / rescan) to the daemon over the socket. The daemon runs those scans through this pool so
-//! exactly one process ever holds a workspace's exclusive index lock — dissolving the multi-session
-//! single-holder problem where a second read-write session would degrade to read-only.
+//! (scan / rescan) to the daemon over the socket. The daemon runs those scans through the engine's
+//! [`WorkspacePool`](basemind_engine::engine::workspace_pool::WorkspacePool), which keeps each hot
+//! workspace's read-write store open behind its own lock (the machine's sole fjall writer). That
+//! core lives in `basemind-engine`; this module is its shell and delegates to it.
 //!
-//! Each hot workspace is an [`WorkspaceEntry`] holding an open read-write [`Store`] behind its own
-//! `Mutex`. The outer map lock is held only for lookup / insertion / LRU bookkeeping — never across
-//! a scan — so scans of distinct workspaces run concurrently while concurrent scans of the *same*
-//! workspace serialize on that workspace's store lock (one writer, no double-open). The pool is
-//! bounded: opening a cold workspace past the cap evicts the least-recently-used entry.
+//! What stays here is everything that is neither synchronous nor engine-shaped: the O(corpus) read
+//! stack each hosted workspace builds over its writer entry (`tokio::sync::Mutex` slots, the build
+//! gate, the host's git history), the `tokio::sync::Notify` the cleanup task waits on, and the
+//! per-connection guard a live rmcp session pins. The core asks this shell, through
+//! [`HostedStacks`], whether a workspace is pinned by a live connection and tells it when an entry
+//! leaves the pool.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::ops::Deref;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use ahash::AHashMap;
-use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
-use crate::config::{self, Config};
-use crate::scanner::{self, EmbedMode, ScanCancel, ScanSource, ScanStats};
-use crate::store::{self, LockHolder, Store, VIEW_WORKING};
-use crate::workspace_target::WorkspaceTarget;
+use basemind_engine::engine::workspace_pool::WorkspacePool as EnginePool;
+#[cfg(test)]
+use basemind_engine::scanner::ScanCancel;
+#[cfg(test)]
+use basemind_engine::store;
 
-pub(crate) use crate::pool_config::DEFAULT_HOT_CAP;
-use crate::pool_config::{PoolConfig, warm_read_stack_cap_from};
+pub use basemind_engine::engine::workspace_pool::{
+    AccessedWorkspace, CleanupSignal, DEFAULT_HOT_CAP, HostedStacks, WorkspaceEntry, WorkspacePoolError,
+};
+pub use basemind_engine::pool_config::PoolConfig;
 
-/// Env override for [`DEFAULT_WARM_READ_STACK_CAP`](crate::pool_config::DEFAULT_WARM_READ_STACK_CAP). Zero or unparseable falls back to the default.
-///
-/// A const + env knob rather than a `[resources]` config key: the pool is machine-global and is
-/// built before any workspace is known ([`super::daemon::Broker::with_registry`]), so a
-/// per-workspace config key would have no answer to "which workspace's number governs the shared
-/// daemon". This mirrors the other machine-global daemon knobs
-/// ([`crate::daemon_lock::MAX_LIVE_DAEMONS_ENV`], `WORKSPACE_HOT_TTL`). The engine's
-/// [`PoolConfig`] reads no environment variable: this layer reads it and passes the number in.
-pub(crate) const WARM_READ_STACK_CAP_ENV: &str = "BASEMIND_WARM_READ_STACKS";
+pub(crate) use crate::workspace_target::WorkspaceTarget;
 
-/// The effective warm-stack cap: [`DEFAULT_WARM_READ_STACK_CAP`](crate::pool_config::DEFAULT_WARM_READ_STACK_CAP) unless [`WARM_READ_STACK_CAP_ENV`]
-/// overrides it.
-pub(crate) fn warm_read_stack_cap() -> usize {
-    warm_read_stack_cap_from(std::env::var(WARM_READ_STACK_CAP_ENV).ok().as_deref())
+/// One workspace's hosted read stack state: the stack itself, the config digest it was built from,
+/// and how many relay connections are served from it.
+#[derive(Default)]
+pub(crate) struct StackSlot {
+    slot: tokio::sync::Mutex<Option<crate::mcp::HostedReadStack>>,
+    digest: Mutex<Option<String>>,
+    active_conns: AtomicUsize,
 }
 
-/// Failure opening or scanning a workspace through the pool. Surfaced to the dispatch layer, which
-/// maps it to a [`CommsResponse::Error`](super::protocol::CommsResponse::Error) rather than tearing
-/// down the link.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum WorkspacePoolError {
-    /// The workspace's read-write store could not be opened (e.g. the index lock is held by another
-    /// process that has not yet migrated to the daemon-as-writer model).
-    #[error("open workspace store: {0}")]
-    Store(#[from] store::StoreError),
-    /// The scan itself failed.
-    #[error("scan workspace: {0}")]
-    Scan(#[from] scanner::ScanError),
-    /// The workspace config could not be loaded (a genuine parse/IO error; a missing file falls
-    /// back to defaults and never reaches here).
-    #[error("load workspace config: {0}")]
-    Config(#[from] config::ConfigError),
-    /// The root is not a project basemind will index (issue #62). `message` is the full
-    /// operator-facing guidance from [`config::root_guard::refusal_message`], carried verbatim so
-    /// the daemon's generic `Err` arm relays the real explanation instead of a status word;
-    /// `root` stays a structured field so a caller can key on the path without parsing the prose.
-    #[error("{message}")]
-    RootRefused { root: PathBuf, message: String },
-    /// The request named a workspace id already hot under a different identity: the entry is keyed
-    /// by the workspace id, so serving it would answer from another group's index and memory
-    /// (or from the root-derived group where the caller named its own). Refused, not reused.
-    #[error(
-        "workspace id `{workspace}` is already open with group id `{open_group}`, so the request's group id \
-         `{requested_group}` cannot share it; restart the daemon or name a different workspace id"
-    )]
-    IdentityConflict {
-        workspace: String,
-        open_group: String,
-        requested_group: String,
-    },
-}
+impl StackSlot {
+    /// The config digest the current stack was built from, for a later connection that must tell a
+    /// superseded stack from a current one.
+    pub(crate) fn digest(&self) -> Option<String> {
+        self.digest.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
 
-/// One hot workspace: an open read-write store plus the resolved config and LRU bookkeeping.
-struct WorkspaceEntry {
-    /// The open read-write store. Behind its own lock so concurrent scans of the SAME workspace
-    /// serialize here (one writer) while different workspaces proceed in parallel.
-    store: Mutex<Store>,
-    /// The writer store's index handle, cloned at open and after a reopen. A hosted read store
-    /// borrows it per call ([`Store::index_source`]) instead of waiting on a scan for the store
-    /// lock (fjall's directory lock admits one holder per database, so a second open is not an
-    /// option). Cleared before a reopen and on eviction, so no read takes the handle afterwards.
-    index: std::sync::RwLock<Option<crate::index::IndexDb>>,
-    /// Resolved config for this workspace, replaced in place when `basemind.toml` changes on disk
-    /// (see [`WorkspacePool::refresh_config`]). A scan takes a snapshot, so one scan never sees a
-    /// config change halfway through.
-    config: std::sync::RwLock<std::sync::Arc<Config>>,
-    /// Stamp of the config file the current `config` was loaded from.
-    config_stamp: Mutex<config::daemon::ConfigStamp>,
-    /// Canonical workspace root.
-    root: PathBuf,
-    /// The names this workspace's cache directory, lock and group open under: a caller-supplied id
-    /// each, else the derivation from the root.
-    identity: crate::workspace_id::StoreIdentity,
-    /// The pool key: [`identity`](Self::identity)'s workspace id (the blake3 of the canonical root
-    /// when none was supplied).
-    key: String,
-    /// Last time a request touched this entry; drives LRU eviction and the statusline idle report.
-    last_used: Mutex<Instant>,
-    /// Monotonic count of COMPLETED (non-cancelled) full scans of this workspace. A full-rescan
-    /// request captures it before blocking on the store lock; if it advanced while the request
-    /// waited, an identical-or-stronger full scan just walked the same tree and the queued one is
-    /// redundant. This is what stops N sessions' back-to-back full rescans (issue #44) from
-    /// re-walking a monorepo N times.
-    full_scan_gen: std::sync::atomic::AtomicU64,
-    /// Set at open when the fjall index was wiped or is empty over a populated file map; every
-    /// rescan runs full until one completes, which clears it. Without it the daemon would keep
-    /// serving empty reference reads for a workspace nobody asked to rescan.
-    rebuild_pending: std::sync::atomic::AtomicBool,
-    /// The most recent completed full scan: (generation, embed mode, stats). Served to coalesced
-    /// requests instead of re-scanning; an `Inline` result satisfies a `Deferred` request but not
-    /// vice versa.
-    last_full: Mutex<Option<(u64, EmbedMode, ScanStats)>>,
-    /// The daemon-hosted shared read stack for this workspace, built on the first relay connection
-    /// and shared (by `Arc`) across every connection thereafter — so the heavy read state (in-RAM
-    /// `MapCache`, LanceDB, ONNX, git caches) is resident once per workspace, not once per client.
-    /// `None` until the first relay connection; a pure comms build without any relay client never
-    /// pays for it.
-    ///
-    /// A `Mutex<Option<_>>` rather than a `OnceCell`: it keeps the build-once-under-concurrency
-    /// property (the lock is held across the build, so racing callers await the one build) while
-    /// staying RESETTABLE, which a `OnceCell` behind an `Arc` is not. Resettable is the whole point
-    /// — the stack is the O(corpus) half of a hot workspace and must be sheddable independently of
-    /// the store handle it sits next to (see [`WorkspacePool::evict_idle_read_stacks`]).
-    #[cfg(all(feature = "comms", any(unix, windows)))]
-    serve_state: tokio::sync::Mutex<Option<crate::mcp::HostedReadStack>>,
-    /// [`config::rules::read_stack_digest`] of the config the stack in `serve_state` was built from,
-    /// so a later connection can tell a stack built under superseded settings from a current one.
-    #[cfg(all(feature = "comms", any(unix, windows)))]
-    serve_digest: Mutex<Option<String>>,
-    /// Count of relay connections currently being served against this workspace's shared read
-    /// stack. Eviction (LRU + idle sweep) skips any entry with a live connection so a hosted
-    /// workspace is never dropped from under an in-flight rmcp session.
-    active_conns: std::sync::atomic::AtomicUsize,
-    /// Count of in-flight operations (scans, store reads / writes) holding this entry's store.
-    /// Eviction skips a busy entry: dropping it from the map while its `Arc` lives on in a scan would
-    /// leave the store's index lock held, so the next open of the same root would fail on the lock.
-    busy: std::sync::atomic::AtomicUsize,
-}
+    /// Record the digest of the config the stack was built from.
+    pub(crate) fn set_digest(&self, digest: String) {
+        *self.digest.lock().unwrap_or_else(PoisonError::into_inner) = Some(digest);
+    }
 
-/// RAII marker for one in-flight operation on a [`WorkspaceEntry`]; see [`WorkspaceEntry::busy`].
-struct BusyGuard(std::sync::Arc<WorkspaceEntry>);
+    /// Connections currently served from this stack.
+    pub(crate) fn live_conns(&self) -> usize {
+        self.active_conns.load(Ordering::Acquire)
+    }
 
-impl Drop for BusyGuard {
-    fn drop(&mut self) {
-        self.0.busy.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    /// Whether a stack is held.
+    pub(crate) fn warm(&self) -> bool {
+        self.slot.try_lock().is_ok_and(|slot| slot.is_some())
     }
 }
 
-impl WorkspaceEntry {
-    /// Mark the entry busy until the returned guard drops.
-    fn begin_busy(self: &std::sync::Arc<Self>) -> BusyGuard {
-        self.busy.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        BusyGuard(std::sync::Arc::clone(self))
+/// The hosted read stacks of every hot workspace, keyed by workspace id. A workspace can leave the
+/// core's map and this one independently (a stack is shed on a shorter clock); the core's eviction
+/// tells this map through [`HostedStacks::evicted`].
+#[derive(Default)]
+pub(crate) struct ReadStacks {
+    map: Mutex<AHashMap<String, Arc<StackSlot>>>,
+}
+
+impl ReadStacks {
+    /// The slot for `key`, created on first use.
+    pub(crate) fn slot(&self, key: &str) -> Arc<StackSlot> {
+        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(map.entry(key.to_owned()).or_default())
     }
 
-    /// Whether eviction may drop this entry: no live relay connection and no in-flight operation.
-    fn evictable(&self) -> bool {
-        use std::sync::atomic::Ordering::Acquire;
-        self.active_conns.load(Acquire) == 0 && self.busy.load(Acquire) == 0
+    /// The slot for `key` if it exists, without creating one.
+    pub(crate) fn get(&self, key: &str) -> Option<Arc<StackSlot>> {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
     }
 
-    /// The writer's current index handle.
-    fn index(&self) -> Option<crate::index::IndexDb> {
-        self.index.read().unwrap_or_else(PoisonError::into_inner).clone()
+    /// Number of workspaces currently holding a warm hosted read stack.
+    #[cfg(test)]
+    pub(crate) fn warm(&self) -> usize {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|slot| slot.warm())
+            .count()
     }
 
-    /// Stop lending the writer's handle: a hosted read from here on finds no index, and the only
-    /// clones left are those of reads already in flight.
-    fn revoke_index(&self) {
-        *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
+    /// Every slot currently tracked, for the trim and the drain.
+    pub(crate) fn slots(&self) -> Vec<(String, Arc<StackSlot>)> {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(key, slot)| (key.clone(), Arc::clone(slot)))
+            .collect()
+    }
+}
+
+impl HostedStacks for ReadStacks {
+    fn live_conns(&self, key: &str) -> usize {
+        self.get(key).map_or(0, |slot| slot.live_conns())
     }
 
-    /// [`revoke_index`](Self::revoke_index) for an entry the pool dropped from RAM, which the
-    /// [`events`](crate::events) sink hears of as [`Evicted`](crate::events::EngineEvent::Evicted).
-    fn revoke_evicted(&self, events: &crate::events::Sink) {
-        self.revoke_index();
-        let workspace = self.identity.workspace.clone();
-        events.emit(|| crate::events::EngineEvent::Evicted { workspace });
+    fn warm(&self, key: &str) -> bool {
+        self.get(key).is_some_and(|slot| slot.warm())
     }
 
-    /// Snapshot of the current config.
-    fn config(&self) -> std::sync::Arc<Config> {
-        self.config.read().unwrap_or_else(PoisonError::into_inner).clone()
+    fn evicted(&self, key: &str) {
+        self.map.lock().unwrap_or_else(PoisonError::into_inner).remove(key);
     }
 
-    /// Read the last-used instant, recovering from a poisoned lock (a panic mid-scan must not
-    /// wedge the whole pool).
-    fn last_used(&self) -> Instant {
-        *self.last_used.lock().unwrap_or_else(PoisonError::into_inner)
+    fn shed(&self, key: &str) -> bool {
+        let Some(slot) = self.get(key) else {
+            return false;
+        };
+        let Ok(mut held) = slot.slot.try_lock() else {
+            return false;
+        };
+        held.take().is_some()
     }
 
-    /// Stamp this entry as used now.
-    fn touch(&self) {
-        *self.last_used.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    fn config_changed(&self, key: &str) {
+        let Some(slot) = self.get(key) else {
+            return;
+        };
+        if slot.live_conns() != 0 {
+            return;
+        }
+        if let Ok(mut held) = slot.slot.try_lock() {
+            *held = None;
+        }
+    }
+}
+
+/// The daemon's cleanup signal: the engine core raises it after a pass that displaced artifacts and
+/// the daemon's cleanup task waits on the `Notify`.
+struct NotifySignal(Arc<tokio::sync::Notify>);
+
+impl CleanupSignal for NotifySignal {
+    fn notify(&self) {
+        self.0.notify_one();
     }
 }
 
 /// RAII guard for one live relay connection to a hosted workspace. Held for the lifetime of the
-/// rmcp session; its [`Drop`] decrements the workspace's `active_conns` so the eviction sweep can
-/// reclaim the entry once the last connection drains. Created by
-/// [`WorkspacePool::begin_conn`](WorkspacePool::begin_conn).
-#[cfg(all(feature = "comms", any(unix, windows)))]
+/// rmcp session; its [`Drop`] decrements the workspace's live-connection count so the eviction
+/// sweep can reclaim the entry once the last connection drains.
 pub(crate) struct ServeConnGuard {
-    entry: std::sync::Arc<WorkspaceEntry>,
+    entry: Arc<WorkspaceEntry>,
+    slot: Arc<StackSlot>,
 }
 
-#[cfg(all(feature = "comms", any(unix, windows)))]
 impl Drop for ServeConnGuard {
     fn drop(&mut self) {
         // A session uses its workspace until it ends, so the idle clocks start here, not at the
         // connect: a long session must not leave a stack that looks as old as the session.
         self.entry.touch();
-        self.entry
-            .active_conns
-            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        self.slot.active_conns.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-/// A snapshot row describing one workspace the daemon currently holds hot. Returned to the
-/// statusline via the [`AccessedPaths`](super::protocol::CommsRequest::AccessedPaths) RPC.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AccessedWorkspace {
-    /// Canonical workspace root.
-    pub root: PathBuf,
-    /// The workspace's id: the caller-supplied one, else the root-derived key.
-    pub key: String,
-    /// Seconds since this workspace was last touched.
-    pub idle_secs: u64,
+/// The daemon's pool: the engine's synchronous core plus the hosted read stacks, the cleanup signal
+/// and the response rendering the daemon wires around it.
+pub(crate) struct WorkspacePool {
+    core: EnginePool,
+    stacks: Arc<ReadStacks>,
+    cleanup: Arc<tokio::sync::Notify>,
 }
 
-/// The bounded pool of hot read-write workspaces owned by the daemon.
-pub(crate) struct WorkspacePool {
-    /// Hot entries keyed by [`store::workspace_key`]. The lock guards the map structure only —
-    /// scans run against a cloned `Arc<WorkspaceEntry>` after the lock is released.
-    map: Mutex<AHashMap<String, std::sync::Arc<WorkspaceEntry>>>,
-    /// Serializes COLD opens against each other. fjall's index lock is exclusive, so two threads
-    /// opening the SAME cold workspace concurrently would leave the loser failing on the lock — not
-    /// merely losing the insert race — because the failure happens inside `Store::open`, before the
-    /// post-open "prefer the stored entry" reconciliation can run. Holding this across the open (with
-    /// a re-check under it) guarantees exactly one opener per key. Opens are one-time-per-workspace
-    /// and fast, so serializing them across workspaces too is a non-issue; it never wraps a scan.
-    open_lock: Mutex<()>,
-    /// The pool's bounds: hot entries (opening past the cap evicts the least-recently-used), warm
-    /// read stacks and the read stack's idle clock.
-    config: PoolConfig,
-    /// The broker's drain token, shared so a hosted session's rescan ([`Self::rescan_as`]) cancels on
-    /// drain exactly like the socket path does. The broker adopts this token (see [`Self::scan_cancel`]) rather
-    /// than holding a separate one, so `begin_drain` trips a single flag that every scan path — socket
-    /// or hosted — observes at per-file granularity.
-    scan_cancel: ScanCancel,
-    /// Where this pool's scans and evictions report: the engine's sink when the host installs one,
-    /// else the process default. Until #559 wires an engine sink into the pool this is read per emit,
-    /// so a process default installed later still reaches it.
-    events: crate::events::Sink,
-    /// Raised whenever a completed pass displaced artifacts (tier migration or epoch re-extraction),
-    /// so the daemon reclaims the orphaned blobs promptly instead of waiting out the maintenance
-    /// interval. A stored permit coalesces any number of passes into one wake-up.
-    cleanup_signal: std::sync::Arc<tokio::sync::Notify>,
-    /// Held shared by every scan this pool runs, exclusively by the blob sweep.
-    blob_gc: std::sync::Arc<crate::blob_gc_gate::BlobGcGate>,
-    /// Tells the gate this pool takes its shared side around every scan, which lets a
-    /// [`GcScheduler`](crate::gc_scheduler::GcScheduler) start on it.
-    _gate_host: crate::blob_gc_gate::GateRegistration,
-    /// The decoded-outline cache every hosted read stack shares: outlines are keyed by content, so
-    /// the worktrees of a repository decode a file they hold in common once, under one budget.
-    #[cfg(all(feature = "comms", any(unix, windows)))]
-    outlines: std::sync::Arc<crate::engine::l1_shared::SharedOutlines>,
+impl Deref for WorkspacePool {
+    type Target = EnginePool;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
 }
 
 impl WorkspacePool {
-    /// Construct an empty pool bounded at `cap` hot workspaces, with the warm read-stack cap from
-    /// [`WARM_READ_STACK_CAP_ENV`] and the default idle clock.
+    /// Construct an empty pool bounded at `cap` hot workspaces, with the default warm read-stack
+    /// cap and idle clock.
+    #[cfg(test)]
     pub(crate) fn new(cap: usize) -> Self {
-        Self::with_config(
-            PoolConfig::default()
-                .with_hot_cap(cap)
-                .with_warm_read_stack_cap(warm_read_stack_cap()),
-        )
+        Self::with_config(PoolConfig::default().with_hot_cap(cap))
+    }
+
+    /// The pool the installed [`EngineConfig`](crate::engine::EngineConfig) bounds: the daemon's one
+    /// construction, so the caps the CLI read from the environment and the user settings reach it.
+    pub(crate) fn from_engine_config() -> Self {
+        Self::with_config(crate::config::engine::current().pool)
     }
 
     /// Construct an empty pool bounded by `config`.
@@ -293,485 +213,321 @@ impl WorkspacePool {
     /// build slots ([`PoolConfig::build_slots`]). Both are process-wide and the first pool built
     /// decides them: one gate serves every workspace in the process, and resizing it under work it
     /// already admitted would break the bound. A later pool with a different `scan_slots` or
-    /// `build_slots` serves its own workspaces under the first pool's counts. This stays the
-    /// contract until the pool moves into the engine (#559), which can then own one gate per pool.
+    /// `build_slots` serves its own workspaces under the first pool's counts.
     pub(crate) fn with_config(config: PoolConfig) -> Self {
         crate::comms::scan_slots::configure(&config);
         crate::mcp::background_pool::configure_build_slots(config.build_slots);
-        let blob_gc = std::sync::Arc::<crate::blob_gc_gate::BlobGcGate>::default();
-        Self {
-            map: Mutex::new(AHashMap::new()),
-            open_lock: Mutex::new(()),
-            config,
-            scan_cancel: ScanCancel::new(),
-            events: crate::events::Sink::process_default(),
-            cleanup_signal: std::sync::Arc::new(tokio::sync::Notify::new()),
-            _gate_host: blob_gc.register_host(),
-            blob_gc,
-            #[cfg(all(feature = "comms", any(unix, windows)))]
-            outlines: std::sync::Arc::default(),
-        }
+        let stacks = Arc::new(ReadStacks::default());
+        let cleanup = Arc::new(tokio::sync::Notify::new());
+        let mut core = EnginePool::with_config(config);
+        core.set_hosted(Arc::clone(&stacks) as Arc<dyn HostedStacks>);
+        core.set_cleanup_signal(Arc::new(NotifySignal(Arc::clone(&cleanup))));
+        Self { core, stacks, cleanup }
     }
 
-    /// Send this pool's scan and eviction events to `sink` in place of the process default. The
-    /// host calls it once, before the pool serves work.
-    // A daemon host does not build an engine yet, so nothing in this crate calls it until the pool
-    // moves into the engine (#559); the tests and that host seam use it today.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the daemon installs no engine sink until #559")
-    )]
-    pub(crate) fn set_events(&mut self, sink: crate::events::Sink) {
-        self.events = sink;
-    }
-
-    /// The outline cache the pool's hosted read stacks share.
-    #[cfg(all(feature = "comms", any(unix, windows)))]
-    pub(crate) fn shared_outlines(&self) -> std::sync::Arc<crate::engine::l1_shared::SharedOutlines> {
-        std::sync::Arc::clone(&self.outlines)
-    }
-
-    /// The gate the blob sweep must hold exclusively (see [`crate::blob_gc_gate`]).
-    pub(crate) fn blob_gc_gate(&self) -> std::sync::Arc<crate::blob_gc_gate::BlobGcGate> {
-        std::sync::Arc::clone(&self.blob_gc)
-    }
-
-    /// The signal raised after a pass that displaced artifacts; the daemon's cleanup task waits on it.
-    pub(crate) fn cleanup_signal(&self) -> std::sync::Arc<tokio::sync::Notify> {
-        std::sync::Arc::clone(&self.cleanup_signal)
-    }
-
-    /// The pool's drain token, for the broker to adopt as its own so a single `cancel()` stops
-    /// scans on both the socket dispatch path and the in-process host seam.
-    pub(crate) fn scan_cancel(&self) -> ScanCancel {
-        self.scan_cancel.clone()
-    }
-
-    /// Lock the map, recovering from poisoning.
-    fn lock_map(&self) -> std::sync::MutexGuard<'_, AHashMap<String, std::sync::Arc<WorkspaceEntry>>> {
-        self.map.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Scan (or incrementally rescan) `root`, opening it into the pool if cold. Returns the scan
-    /// stats. The scan runs OUTSIDE the map lock; only bookkeeping is done under it.
-    ///
-    /// `full` forces a complete working-tree scan and overrides `paths`. Otherwise, a non-empty
-    /// `paths` drives an incremental rescan of just those files; `None`/empty falls back to a full
-    /// working-tree scan.
-    ///
-    /// `embed` picks the embed mode. The default fast pass is [`EmbedMode::Deferred`] — code map +
-    /// keyword lane, no ONNX — so the boot handshake is never blocked on the embedder. Front-ends
-    /// request `embed == true` for the detached vector-fill follow-up: an [`EmbedMode::Inline`] pass
-    /// so documents and code chunks get their LanceDB vectors. The daemon is the sole fjall writer,
-    /// so this embed write must be owned here (a `Deferred`-only daemon would leave `search_documents`
-    /// permanently empty for repo documents).
-    ///
-    /// `cancel` is the broker's drain token: a draining daemon trips it so a mid-flight scan stops
-    /// at per-file granularity instead of pinning the runtime shutdown. The returned `bool` reports
-    /// whether the pass was cancelled — the dispatch layer must surface a cancelled partial pass as
-    /// an error, never as a completed rescan.
-    pub(crate) fn rescan(
-        &self,
-        target: impl Into<WorkspaceTarget>,
-        paths: Option<Vec<PathBuf>>,
-        full: bool,
-        embed: bool,
-        cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        self.rescan_as(target, paths, full, embed, false, cancel)
-    }
-
-    /// [`rescan`](Self::rescan), saying whether `paths` were named by a person or an agent
-    /// (`verify`) or seen changing by a watcher: only named paths have their blobs validated.
-    ///
-    /// Returns the scan's transient buffers to the OS once it ends (see
-    /// [`crate::allocator::release_unused_memory`]), so a rescan's high-water mark does not stay resident.
-    pub(crate) fn rescan_as(
-        &self,
-        target: impl Into<WorkspaceTarget>,
-        paths: Option<Vec<PathBuf>>,
-        full: bool,
-        embed: bool,
-        verify: bool,
-        cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        let target = target.into();
-        let _span =
-            crate::spans::op_in_view_of("rescan", &target.identity.workspace, crate::store::VIEW_WORKING).entered();
-        let outcome = self.scan_workspace(&target, paths, full, embed, verify, cancel);
-        // The scan stopped itself at the footprint hard ceiling: shed every hosted read stack with
-        // no live connection too, then hand the pages back below. A rebuild reads the same blobs.
-        if let Ok((stats, _)) = &outcome
-            && stats.footprint_ceiling_hit
-        {
-            let dropped = self.evict_idle_read_stacks(Duration::ZERO);
-            tracing::warn!(dropped, "footprint hard ceiling hit: shed idle hosted read stacks");
-        }
-        crate::allocator::release_unused_memory();
-        outcome
-    }
-
-    fn scan_workspace(
-        &self,
-        target: &WorkspaceTarget,
-        paths: Option<Vec<PathBuf>>,
-        full: bool,
-        embed: bool,
-        verify: bool,
-        cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        // Taken here, not by the callers: every way into a scan passes through this function.
-        let _scanning = self.blob_gc.scanning();
-        let entry = self.get_or_open(target)?;
-        entry.touch();
-        let _busy = entry.begin_busy();
-
-        let mode = if embed { EmbedMode::Inline } else { EmbedMode::Deferred };
-        let config = entry.config();
-        let rebuild_pending = entry.rebuild_pending.load(std::sync::atomic::Ordering::Acquire);
-        let gen_before = entry.full_scan_gen.load(std::sync::atomic::Ordering::Acquire);
-        let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = full || rebuild_pending || store.needs_full_scan();
-        let incremental = matches!(paths, Some(ref p) if !full && !p.is_empty());
-        if !incremental {
-            let last = entry.last_full.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((generation, last_mode, stats)) = *last
-                && generation > gen_before
-                && (last_mode == EmbedMode::Inline || mode == EmbedMode::Deferred)
-            {
-                return Ok((stats, false));
-            }
-        }
-        if cancel.is_cancelled() {
-            return Ok((ScanStats::default(), true));
-        }
-        // The daemon owns the embedding engine for forwarded and hosted passes alike: a full Inline
-        // pass releases only an engine it loaded and no search used (see `EmbedPass`).
-        #[cfg(feature = "intelligence")]
-        let _embed_pass = (matches!(mode, EmbedMode::Inline) && !incremental).then(crate::embeddings::begin_embed_pass);
-        let scanned = if incremental {
-            let paths = paths.as_deref().unwrap_or_default();
-            let (root, observer) = (&entry.root, &mut scanner::NullObserver);
-            if verify {
-                scanner::scan_named_paths_with_observer_with_sink(
-                    &self.events,
-                    root,
-                    &mut store,
-                    &config,
-                    paths,
-                    mode,
-                    cancel,
-                    observer,
-                    crate::retrieval_wiring::backend(),
-                )
-            } else {
-                scanner::scan_paths_with_observer_with_sink(
-                    &self.events,
-                    root,
-                    &mut store,
-                    &config,
-                    paths,
-                    mode,
-                    cancel,
-                    observer,
-                    crate::retrieval_wiring::backend(),
-                )
-            }
-        } else {
-            scanner::scan_with_observer_with_sink(
-                &self.events,
-                &entry.root,
-                &mut store,
-                &config,
-                ScanSource::WorkingTree,
-                mode,
-                cancel,
-                &mut scanner::NullObserver,
-                crate::retrieval_wiring::backend(),
-            )
-        };
-        // Before the scan's error propagates: a poisoned handle fails every later commit for the life
-        // of the daemon, so it has to be replaced whether or not this pass got to report it.
-        self.recover_poisoned_index(&entry, &mut store);
-        let report = scanned?;
-        if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
-            self.cleanup_signal.notify_one();
-        }
-        if !incremental && !report.cancelled && !report.cap_hit {
-            entry.rebuild_pending.store(false, std::sync::atomic::Ordering::Release);
-            store.index_rebuild_needed = false;
-            let generation = entry.full_scan_gen.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
-            *entry.last_full.lock().unwrap_or_else(PoisonError::into_inner) = Some((generation, mode, report.stats));
-        }
-        Ok((report.stats, report.cancelled || report.cap_hit))
-    }
-
-    /// A daemon-hosted session's scan of `root`: [`Self::rescan_as`] under the pool's own drain token,
-    /// so `comms stop` / SIGTERM stops a hosted mid-scan within one file, as on the socket path. The
-    /// `bool` says the pass was cancelled: it may have flushed a file map whose resolve pass never
-    /// ran, which the caller must not present as a completed rescan.
-    pub(crate) fn hosted_rescan(
-        &self,
-        target: impl Into<WorkspaceTarget>,
-        paths: Option<Vec<PathBuf>>,
-        full: bool,
-        embed: bool,
-        verify: bool,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        self.rescan_as(target, paths, full, embed, verify, &self.scan_cancel)
-    }
-
-    /// Replace a poisoned code-index handle (a failed flush or commit; see
-    /// [`IndexDb::is_poisoned`](crate::index::IndexDb::is_poisoned)) by reopening the database,
-    /// which replays the journal into a fresh handle. When the reopen fails the entry is evicted so
-    /// the next request opens the workspace from scratch instead of serving a dead handle. Either
-    /// way the status sidecar already reads partial, so the next open schedules a full scan.
-    fn recover_poisoned_index(&self, entry: &WorkspaceEntry, store: &mut Store) {
-        if !store.index_db.as_ref().is_some_and(crate::index::IndexDb::is_poisoned) {
-            return;
-        }
-        tracing::warn!(root = %entry.root.display(), "index handle poisoned; reopening");
-        // Hosted reads borrow the handle per call, so once it is revoked the reopen waits only for the
-        // reads in flight. Another view of the group in this pool (a sibling worktree) keeps the
-        // poisoned database open; the reopen then fails and this entry is evicted. ~keep
-        entry.revoke_index();
-        match store.reopen_index_db() {
-            Ok(()) => *entry.index.write().unwrap_or_else(PoisonError::into_inner) = store.index_db.clone(),
-            Err(error) => {
-                tracing::error!(root = %entry.root.display(), %error, "index reopen failed; evicting the workspace");
-                let mut map = self.lock_map();
-                if map
-                    .get(&entry.key)
-                    .is_some_and(|current| std::ptr::eq(std::sync::Arc::as_ptr(current), entry))
-                {
-                    map.remove(&entry.key);
-                }
-            }
-        }
-    }
-
-    /// Run `f` against a workspace's open read-write [`Store`], opening it into the pool if cold.
+    /// Run `f` against a workspace's open read-write store, opening it if cold. Test seam: the
+    /// daemon reads through hosted stacks and the engine's operations instead.
     #[cfg(test)]
     pub(crate) fn with_workspace<R>(
         &self,
         target: impl Into<WorkspaceTarget>,
-        f: impl FnOnce(&Store) -> R,
+        f: impl FnOnce(&crate::store::Store) -> R,
     ) -> Result<R, WorkspacePoolError> {
         let entry = self.get_or_open(target)?;
         let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f(&store))
     }
 
-    /// Reload `entry`'s config when its `basemind.toml` changed on disk since it was loaded.
-    ///
-    /// The stamp is advanced before the reload, so a file that fails to parse is reported once per
-    /// edit rather than once per request, and the previous config stays in force until a good one
-    /// lands. A hosted read stack with no live connection is dropped, when the edit changes what a scan
-    /// reads or the watcher's debounce, so its next build picks the new config up; live sessions keep
-    /// theirs until they reconnect, and the first connection after they leave rebuilds a stack whose
-    /// recorded digest no longer matches ([`WorkspacePool::serve_conn`]). The scanner's thread pool is sized
-    /// once per process, so a changed `scan_threads` only warns.
-    fn refresh_config(&self, entry: &WorkspaceEntry) {
-        let now = config::daemon::ConfigStamp::of(&entry.root);
-        {
-            let mut stamp = entry.config_stamp.lock().unwrap_or_else(PoisonError::into_inner);
-            if *stamp == now {
-                return;
-            }
-            *stamp = now;
-        }
-        let new = match config::daemon::load_daemon(&entry.root) {
-            Ok(new) => new,
-            Err(error) => {
-                tracing::warn!(root = %entry.root.display(), %error, "config changed but does not load; keeping the previous config");
-                return;
+    /// The hosted read stacks, for the daemon's own tests and sweeps.
+    #[cfg(test)]
+    pub(crate) fn stacks(&self) -> &ReadStacks {
+        &self.stacks
+    }
+
+    /// The signal raised after a pass that displaced artifacts; the daemon's cleanup task waits on it.
+    pub(crate) fn cleanup_signal(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.cleanup)
+    }
+
+    /// Number of workspaces currently holding a warm hosted read stack. Exposed for tests: it is the
+    /// quantity the warm cap bounds, and it is deliberately NOT [`Self::len`] — the two diverge on
+    /// purpose.
+    #[cfg(test)]
+    pub(crate) fn warm_read_stacks(&self) -> usize {
+        self.stacks.warm()
+    }
+
+    /// Register one relay connection against `root`, returning a guard that decrements the
+    /// live-count on drop. While any guard is held, eviction (LRU + idle sweep) skips this
+    /// workspace, so its shared read stack is never dropped from under an in-flight rmcp session.
+    #[cfg(test)]
+    pub(crate) fn begin_conn(&self, target: impl Into<WorkspaceTarget>) -> Result<ServeConnGuard, WorkspacePoolError> {
+        Ok(self.register_conn(self.get_or_open(target)?))
+    }
+
+    fn register_conn(&self, entry: Arc<WorkspaceEntry>) -> ServeConnGuard {
+        entry.touch();
+        let slot = self.stacks.slot(entry.key());
+        slot.active_conns.fetch_add(1, Ordering::AcqRel);
+        ServeConnGuard { entry, slot }
+    }
+
+    /// Build (or fetch) the daemon-hosted shared read stack for `root`, opening the workspace into
+    /// the pool if cold. The first caller builds it on a blocking thread and starts the
+    /// workspace's single freshness warden; every later caller gets the same `Arc`. Concurrent
+    /// callers all await the one build, because the slot lock is held across it.
+    #[cfg(test)]
+    pub(crate) async fn get_or_build_serve_state(
+        self: &Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+        git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory> + Send + 'static,
+    ) -> anyhow::Result<crate::mcp::ServedWorkspace> {
+        let (shared, _conn) = self.serve_conn(target, git_history).await?;
+        Ok(shared)
+    }
+
+    /// [`Self::get_or_build_serve_state`] for a connection that will be served from the stack: the
+    /// connection is registered on the entry before the slot lock is released, so no eviction or
+    /// trim can drop the stack between handing it out and the session pinning it.
+    pub(crate) async fn serve_conn(
+        self: &Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+        git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory> + Send + 'static,
+    ) -> anyhow::Result<(crate::mcp::ServedWorkspace, ServeConnGuard)> {
+        let target = target.into();
+        let (entry, conn) = loop {
+            let entry = self.get_or_open_async(&target).await.map_err(anyhow::Error::new)?;
+            let conn = self.register_conn(Arc::clone(&entry));
+            // Evicted between the open and the pin: open it again rather than serve a detached entry.
+            if self
+                .entry(entry.key())
+                .is_some_and(|current| Arc::ptr_eq(&current, &entry))
+            {
+                break (entry, conn);
             }
         };
-        let old = entry.config();
-        if old.resources.scan_threads != new.resources.scan_threads {
-            tracing::warn!(
-                root = %entry.root.display(),
-                "config changed: resources.scan_threads is fixed for the process lifetime; restart the daemon for it to take effect"
-            );
+        let slot = self.stacks.slot(entry.key());
+        let (shared, built, conn) = {
+            let mut held = slot.slot.lock().await;
+            // A stack built under settings an edit has since changed is dropped once this connection is
+            // the only one on it; sessions still holding it keep it until they leave.
+            let superseded =
+                slot.digest().as_deref() != Some(crate::config::rules::read_stack_digest(&entry.config()).as_str());
+            if superseded && slot.live_conns() == 1 {
+                *held = None;
+            }
+            match held.as_ref() {
+                Some(hosted) => (hosted.shared(), false, conn),
+                None => {
+                    let (pool, building, target_buf, slot_for_build) =
+                        (Arc::clone(self), Arc::clone(&entry), target.clone(), Arc::clone(&slot));
+                    let hosted = crate::comms::read_stack_gate::run_gated_build(
+                        crate::comms::read_stack_gate::READ_STACK_BUILD_GATE.clone(),
+                        crate::comms::read_stack_gate::READ_STACK_BUILD_GATE_WAIT,
+                        move || pool.host_read_stack(&building, &slot_for_build, &target_buf, git_history),
+                    )
+                    .await??;
+                    let shared = hosted.shared();
+                    *held = Some(hosted);
+                    (shared, true, conn)
+                }
+            }
+        };
+        // Only an admission can push the warm set over the cap, and the stateless HTTP front-end
+        // resolves a stack on every request — so trimming on the cache-hit path would walk the pool
+        // once per request to discover there is nothing to do. ~keep
+        if built {
+            self.trim_warm_read_stacks(entry.key());
         }
-        tracing::info!(root = %entry.root.display(), stamp = %now, "config changed; reloaded");
-        #[cfg_attr(not(all(feature = "comms", any(unix, windows))), allow(unused_variables))]
-        let stack_inputs_changed = config::rules::read_stack_digest(&old) != config::rules::read_stack_digest(&new);
-        *entry.config.write().unwrap_or_else(PoisonError::into_inner) = std::sync::Arc::new(new);
-        // A rebuilt stack owes a whole-tree catch-up pass, so an edit that changes nothing a scan reads
-        // (a new file holding the defaults, an `[mcp]` tweak) must not shed it: the daemon would report
-        // `rescanning` for a pass over the whole repository that finds nothing to do.
-        #[cfg(all(feature = "comms", any(unix, windows)))]
-        if stack_inputs_changed
-            && entry.active_conns.load(std::sync::atomic::Ordering::Acquire) == 0
-            && let Ok(mut slot) = entry.serve_state.try_lock()
-        {
-            *slot = None;
-        }
+        Ok((shared, conn))
     }
 
-    /// Refuse a hot entry opened under another identity than `target`'s: the workspace id names the
-    /// cache directory and lock, so a second group id cannot be opened beside it, and serving this
-    /// entry would answer from another group's index and memory.
-    fn check_identity(entry: &WorkspaceEntry, target: &WorkspaceTarget) -> Result<(), WorkspacePoolError> {
-        if entry.identity == target.identity {
-            return Ok(());
-        }
-        Err(WorkspacePoolError::IdentityConflict {
-            workspace: target.identity.workspace.to_string(),
-            open_group: entry.identity.group.to_string(),
-            requested_group: target.identity.group.to_string(),
-        })
+    /// Open `entry`'s read side for the daemon to host: a read-only store over the file map the
+    /// writer flushed, borrowing the writer's index handle, plus the workspace's config, repository,
+    /// git cache and git-history index. Blocking (the store open reads the file map).
+    fn host_read_stack(
+        self: &Arc<Self>,
+        entry: &WorkspaceEntry,
+        slot: &StackSlot,
+        target: &WorkspaceTarget,
+        git_history: impl FnOnce(&Path) -> Option<crate::comms::git_history_ops::HostedHistory>,
+    ) -> anyhow::Result<crate::mcp::HostedReadStack> {
+        use anyhow::Context as _;
+
+        let root = target.root.as_path();
+        let config = entry.config();
+        slot.set_digest(crate::config::rules::read_stack_digest(&config));
+        let store = self.hosted_store(entry).context("open hosted read stack store")?;
+        let repo = crate::git::Repo::discover(root).ok().map(Arc::new);
+        let git_cache = Arc::new(
+            crate::git_cache::GitCache::open_shared(
+                &store.basemind_dir,
+                &crate::git_history::shared_history_basemind_dir(root),
+                crate::mcp::HOSTED_GIT_CACHE_MEM,
+                true,
+            )
+            .context("open hosted git cache")?,
+        );
+        let history = if repo.is_some() && crate::git_history::index_enabled() {
+            git_history(root)
+        } else {
+            None
+        };
+        Ok(crate::mcp::HostedReadStack::start(
+            store,
+            config,
+            repo,
+            git_cache,
+            history,
+            Arc::clone(self),
+        ))
     }
 
-    /// Fetch the entry for `target`, opening it read-write and inserting it (evicting LRU past the
-    /// cap) if cold. The returned `Arc` lets the caller run the scan after the map lock is dropped.
-    ///
-    /// The map key is the target's workspace id: the root-derived [`store::workspace_key`] when the
-    /// caller supplied none, which canonicalizes internally, so two spellings of one repo
-    /// (`/tmp/x` and `/private/tmp/x`, `/repo` and `/repo/..//repo`) collapse to one entry. Two
-    /// caller-supplied ids at one root are two entries, each with its own cache directory and lock.
-    /// An id names one workspace, so a request naming an id already hot with the SAME identity is
-    /// served that entry. A request naming it with a DIFFERENT group id is refused
-    /// ([`WorkspacePoolError::IdentityConflict`]) — one workspace id names one cache directory and
-    /// lock, so a second group's entry could not be opened beside it, and serving the hot one would
-    /// answer from the wrong group index.
-    /// The entry's `root`, however, is the resolved path, because that is what gets opened and
-    /// reported.
-    fn get_or_open(
-        &self,
+    /// A fresh read-only store for a hosted `root` after the writer scanned it: the file map the
+    /// scan flushed, borrowing the writer's index handle per call.
+    pub(crate) fn read_store(
+        self: &Arc<Self>,
         target: impl Into<WorkspaceTarget>,
-    ) -> Result<std::sync::Arc<WorkspaceEntry>, WorkspacePoolError> {
+    ) -> Result<crate::store::Store, WorkspacePoolError> {
+        let target = target.into();
+        let entry = self.get_or_open(&target)?;
+        Ok(self.hosted_store(&entry)?)
+    }
+
+    /// A read-only store over `entry`'s file map whose index reads borrow the handle of the
+    /// workspace's current pool entry, looked up per call (ADR-0042). The store holds no handle, so
+    /// a poisoned-handle reopen or an eviction is never kept from releasing the database by a
+    /// hosted stack, and a stack that outlives its entry reads the entry that replaced it.
+    fn hosted_store(self: &Arc<Self>, entry: &WorkspaceEntry) -> Result<crate::store::Store, crate::store::StoreError> {
+        let mut read = crate::store::Store::open_read_only_no_index_with_identity(
+            &entry.root,
+            crate::store::VIEW_WORKING,
+            entry.identity.clone(),
+        )?;
+        let (pool, key) = (Arc::downgrade(self), entry.key().to_owned());
+        read.index_source = Some(Arc::new(move || pool.upgrade()?.index_of(&key)));
+        Ok(read)
+    }
+
+    /// Drop least-recently-used hosted read stacks until at most [`PoolConfig::warm_read_stack_cap`]
+    /// stay warm, leaving every workspace's hot store entry in place. `just_built` is never a victim:
+    /// the caller that paid for the build must be served from it.
+    ///
+    /// Non-blocking by construction: a slot whose lock is held is one being built or handed out
+    /// right now, i.e. the most-recently-used, so skipping it is both cheaper and more correct than
+    /// waiting for it.
+    fn trim_warm_read_stacks(&self, just_built: &str) {
+        let cap = self.config.warm_read_stack_cap;
+        let mut warm = 0usize;
+        let mut evictable = Vec::new();
+        for entry in self.entries() {
+            let Some(slot) = self.stacks.get(entry.key()) else {
+                continue;
+            };
+            if !slot.warm() {
+                continue;
+            }
+            warm += 1;
+            if entry.key() != just_built && slot.live_conns() == 0 {
+                evictable.push((entry.last_used(), Arc::clone(&slot)));
+            }
+        }
+        let Some(mut over) = warm.checked_sub(cap).filter(|over| *over > 0) else {
+            return;
+        };
+        evictable.sort_by_key(|(last_used, _)| *last_used);
+        let mut shed = false;
+        for (_, slot) in evictable {
+            if over == 0 {
+                break;
+            }
+            if let Ok(mut held) = slot.slot.try_lock()
+                && held.take().is_some()
+            {
+                over -= 1;
+                shed = true;
+                tracing::info!(cap, "daemon: shed a warm read stack over the cap");
+            }
+        }
+        if shed {
+            crate::allocator::release_unused_memory();
+        }
+    }
+
+    /// Drop every hosted read stack, live sessions or not, and return the count dropped. For the
+    /// drain: a stack holds this pool and the broker as its hosts, so one left in its slot keeps
+    /// both, and every store they hold, alive past the daemon's exit from its serve loop.
+    pub(crate) async fn shed_read_stacks(&self) -> usize {
+        let mut dropped = 0;
+        for (_, slot) in self.stacks.slots() {
+            // A slot held this long is mid-build; the runtime teardown cancels that build. ~keep
+            let Ok(mut held) = tokio::time::timeout(Duration::from_secs(1), slot.slot.lock()).await else {
+                continue;
+            };
+            if held.take().is_some() {
+                dropped += 1;
+            }
+        }
+        dropped
+    }
+
+    /// Async front for the core's `get_or_open`: a hot entry is served inline, a cold one is opened
+    /// on a blocking thread so the journal replay / seed clone never stalls an async worker (and
+    /// the `open_lock` wait never parks one).
+    async fn get_or_open_async(
+        self: &Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+    ) -> Result<Arc<WorkspaceEntry>, WorkspacePoolError> {
         let target = target.into();
         let key = target.key().to_owned();
-        {
-            let hit = self.lock_map().get(&key).cloned();
-            if let Some(entry) = hit {
-                Self::check_identity(&entry, &target)?;
-                self.refresh_config(&entry);
-                return Ok(entry);
-            }
+        if let Some(entry) = self.entry(&key) {
+            EnginePool::check_identity(&entry, &target)?;
+            self.refresh_config(&entry);
+            return Ok(entry);
         }
-        let _opening = self.open_lock.lock().unwrap_or_else(PoisonError::into_inner);
-        {
-            let map = self.lock_map();
-            if let Some(entry) = map.get(&key) {
-                Self::check_identity(entry, &target)?;
-                return Ok(entry.clone());
-            }
-        }
-        // The daemon's choke point for issue #62: relay, HTTP, `host_read_stack`, `begin_conn` and
-        // every forwarded rescan funnel through here, so refusing a non-project root here is what
-        // actually stops the daemon opening `/` read-write and walking the whole filesystem.
-        //
-        // `root` arrives straight off the wire (`hello.root`), so everything below uses the
-        // RESOLVED path the guard returns — never the raw one. Opening the raw path is how a client
-        // sending `/..` got `/` opened read-write past a guard that had approved something else.
-        let resolved = match config::root_guard::workspace_root_verdict_at(&target.root, &target.cache_dir()) {
-            Ok(resolved) => resolved,
-            Err(refusal) => {
-                return Err(WorkspacePoolError::RootRefused {
-                    root: target.root.clone(),
-                    message: config::root_guard::refusal_message(&target.root, refusal),
-                });
-            }
-        };
-        let config_stamp = config::daemon::ConfigStamp::of(&resolved);
-        let config = config::daemon::load_daemon(&resolved)?;
-        let store = Store::open_with_identity(&resolved, VIEW_WORKING, LockHolder::Daemon, target.identity.clone())?;
-        let rebuild_pending = store.index_rebuild_needed;
-        if rebuild_pending {
-            tracing::warn!(root = %resolved.display(), "index is empty over a populated file map; scheduling a full rebuild");
-            store.mark_status_health(&crate::store::ScanHealth::partial("index rebuilding", 0, 0));
-        }
-        let entry = std::sync::Arc::new(WorkspaceEntry {
-            index: std::sync::RwLock::new(store.index_db.clone()),
-            store: Mutex::new(store),
-            config: std::sync::RwLock::new(std::sync::Arc::new(config)),
-            config_stamp: Mutex::new(config_stamp),
-            root: resolved,
-            identity: target.identity,
-            key: key.clone(),
-            last_used: Mutex::new(Instant::now()),
-            full_scan_gen: std::sync::atomic::AtomicU64::new(0),
-            rebuild_pending: std::sync::atomic::AtomicBool::new(rebuild_pending),
-            last_full: Mutex::new(None),
-            #[cfg(all(feature = "comms", any(unix, windows)))]
-            serve_state: tokio::sync::Mutex::new(None),
-            #[cfg(all(feature = "comms", any(unix, windows)))]
-            serve_digest: Mutex::new(None),
-            active_conns: std::sync::atomic::AtomicUsize::new(0),
-            busy: std::sync::atomic::AtomicUsize::new(0),
-        });
-
-        // Victims are dropped AFTER the map lock is released: the last `Arc` to an entry closes its
-        // fjall database, which must not happen while every other request waits on the map.
-        let mut evicted = Vec::new();
-        let mut map = self.lock_map();
-        while map.len() >= self.config.hot_cap {
-            // ~keep Only evict entries with no live relay connection and no in-flight scan or store op
-            // ~keep — a hosted workspace must not be dropped from under an rmcp session, and a scanning
-            // ~keep one still holds its index lock. If every entry is busy, exceed the cap rather than
-            // ~keep evict an active one (the sweep reclaims it once it drains).
-            let victim = map
-                .values()
-                .filter(|e| e.evictable())
-                .min_by_key(|e| e.last_used())
-                .map(|e| e.key.clone());
-            match victim.and_then(|key| map.remove(&key)) {
-                Some(entry) => evicted.push(entry),
-                None => break,
-            }
-        }
-        map.insert(key, entry.clone());
-        drop(map);
-        evicted.iter().for_each(|victim| victim.revoke_evicted(&self.events));
-        drop(evicted);
+        let pool = Arc::clone(self);
+        let entry = tokio::task::spawn_blocking(crate::spans::carry(move || pool.get_or_open(&target)))
+            .await
+            .map_err(|join| {
+                WorkspacePoolError::Store(crate::store::StoreError::Io {
+                    path: std::path::PathBuf::new(),
+                    source: std::io::Error::other(format!("workspace open task failed: {join}")),
+                })
+            })??;
+        self.spawn_pending_rebuild(&entry);
         Ok(entry)
     }
 
-    /// Snapshot the hot workspaces for the statusline, most-recently-used first.
-    pub(crate) fn accessed(&self) -> Vec<AccessedWorkspace> {
-        let map = self.lock_map();
-        let mut rows: Vec<AccessedWorkspace> = map
-            .values()
-            .map(|e| AccessedWorkspace {
-                root: e.root.clone(),
-                key: e.key.clone(),
-                idle_secs: e.last_used().elapsed().as_secs(),
-            })
-            .collect();
-        rows.sort_by_key(|r| r.idle_secs);
-        rows
-    }
-
-    /// Evict every entry idle for at least `idle`, returning the count dropped. The staleness
-    /// collector calls this to shed cold workspaces from RAM (their on-disk cache survives).
-    pub(crate) fn evict_idle(&self, idle: Duration) -> usize {
-        let mut map = self.lock_map();
-        let stale: Vec<String> = map
-            .values()
-            .filter(|e| e.last_used().elapsed() >= idle && e.evictable())
-            .map(|e| e.key.clone())
-            .collect();
-        let removed: Vec<_> = stale.iter().filter_map(|key| map.remove(key)).collect();
-        drop(map);
-        removed.iter().for_each(|entry| entry.revoke_evicted(&self.events));
-        let count = removed.len();
-        drop(removed);
-        count
-    }
-
-    /// Number of hot workspaces currently held. Exposed for tests and diagnostics.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.lock_map().len()
+    /// Start the full scan a freshly opened workspace owes when its index was wiped or is empty over
+    /// a populated file map, detached on a scan slot: the open must not wait on a whole-tree scan. The
+    /// entry's `rebuild_pending` flag makes a racing client rescan run full too, and the scan coalesces.
+    /// The flag is read again once the slot is held, so a rebuild queued behind an earlier one that
+    /// cleared it does not walk the tree twice.
+    fn spawn_pending_rebuild(self: &Arc<Self>, entry: &Arc<WorkspaceEntry>) {
+        if !entry.rebuild_pending() {
+            return;
+        }
+        let pool = Arc::clone(self);
+        let entry = Arc::clone(entry);
+        let span = crate::spans::op_in_view_of("rebuild", &entry.identity.workspace, crate::store::VIEW_WORKING);
+        let rebuild = move || {
+            if !entry.rebuild_pending() {
+                return;
+            }
+            let target = WorkspaceTarget {
+                root: entry.root.clone(),
+                identity: entry.identity.clone(),
+            };
+            if let Err(error) = pool.rescan(&target, None, true, false, &pool.scan_cancel()) {
+                tracing::warn!(root = %entry.root.display(), %error, "index rebuild scan failed");
+            }
+        };
+        tokio::spawn(
+            crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), rebuild)
+                .instrument(span),
+        );
     }
 }
-
-#[cfg(all(feature = "comms", any(unix, windows)))]
-#[path = "workspace_pool_read_stack.rs"]
-mod read_stack;
 
 #[cfg(test)]
 #[path = "workspace_pool_tests.rs"]

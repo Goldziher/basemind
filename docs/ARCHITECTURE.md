@@ -974,12 +974,16 @@ Other bounds that are not `[resources]` keys:
   memory, not "GPU" memory.
 
 `[resources]` bounds **one** read stack. The daemon holds several, and that multiplier is its own
-bound (`src/comms/workspace_pool.rs`). A hot pool entry is an open `Store` handle, capped at 4
-(`DEFAULT_HOT_CAP`); a *warm read stack* is the O(corpus) structure `max_map_cache_mb` governs, and
-it is capped separately and far lower. Decoded outlines are not part of that per-stack cost: they
-are keyed by content hash and read from the one content-addressed blob directory, so every hosted
-stack reads them from a single shared cache under one `max_map_cache_mb` ceiling, and the worktrees
-of a repository decode each shared file once:
+bound. The synchronous core of that pool lives in the engine
+(`crates/basemind-engine/src/engine/workspace_pool.rs`); the `basemind` crate's
+`src/comms/workspace_pool.rs` is its transport shell (hosted read stacks, the cleanup signal and the
+daemon wiring). A hot pool entry is an open `Store` handle, capped at 4 (`DEFAULT_HOT_CAP`); a
+*warm read stack* is the O(corpus) structure `max_map_cache_mb` governs, and it is capped separately
+and far lower. Decoded outlines are not part of that per-stack cost: they are keyed by content hash
+and read from the one content-addressed blob directory, so every hosted stack reads them from a
+single shared cache under one `max_map_cache_mb` ceiling, and the worktrees of a repository decode
+each shared file once. Every bound is a field of `EngineConfig::pool` (`PoolConfig`), which the CLI
+fills from the environment and the engine reads without touching it:
 
 | Knob | Default | Purpose |
 |---|---|---|
@@ -990,8 +994,7 @@ The pool also sizes the two work bounds the daemon admits against: `PoolConfig::
 (default 4, one per concurrent rescan) and `PoolConfig::build_slots` (one per four cores, clamped
 1–3, for hosted read-stack builds). Both are process-wide and the first pool built fixes them: one
 gate serves every workspace in the process, so a later pool with different counts runs under the
-first pool's counts. That stays the contract until the pool moves into the engine (#559), which can
-own one gate per pool.
+first pool's counts.
 
 Both warm-stack knobs are machine-global, so they are constants with an env override rather than
 `[resources]` keys: the pool is built before any workspace is known, and a per-workspace config key

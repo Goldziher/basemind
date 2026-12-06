@@ -131,7 +131,7 @@ async fn a_catch_up_over_an_unchanged_tree_extracts_nothing() {
     pool.rescan(workspace.path(), None, false, false, &ScanCancel::default())
         .expect("scan workspace");
     let entry = pool.get_or_open(workspace.path()).expect("hot entry");
-    let before = entry.full_scan_gen.load(Ordering::Acquire);
+    let before = entry.full_scan_gen();
 
     let shared = hosted_stack(&pool, workspace.path()).await;
     assert_eq!(
@@ -140,11 +140,11 @@ async fn a_catch_up_over_an_unchanged_tree_extracts_nothing() {
         "an unchanged pass publishes nothing, so no session's cursor is cut short"
     );
     assert_eq!(
-        entry.full_scan_gen.load(Ordering::Acquire),
+        entry.full_scan_gen(),
         before + 1,
         "building the stack ran one whole-tree pass"
     );
-    let last = *entry.last_full.lock().unwrap_or_else(PoisonError::into_inner);
+    let last = entry.last_full();
     let (_, _, stats) = last.expect("the pass recorded its stats");
     assert_eq!(
         (stats.scanned, stats.updated, stats.removed, stats.skipped_unchanged),
@@ -156,7 +156,7 @@ async fn a_catch_up_over_an_unchanged_tree_extracts_nothing() {
 /// Whether `pool`'s hosted stack for `root` is still built.
 fn stack_is_built(pool: &WorkspacePool, root: &std::path::Path) -> bool {
     let entry = pool.get_or_open(root).expect("hot entry");
-    entry.serve_state.try_lock().expect("the stack slot is free").is_some()
+    pool.stacks().get(entry.key()).is_some_and(|slot| slot.warm())
 }
 
 /// A config file appearing, or an edit that changes nothing a scan or the watcher reads, keeps the
@@ -229,9 +229,10 @@ async fn a_connection_after_a_config_edit_never_reuses_a_stack_built_under_the_o
             .await
             .expect("second session");
         let entry = pool.get_or_open(workspace.path()).expect("entry");
+        let digest = pool.stacks().get(entry.key()).and_then(|slot| slot.digest());
         assert_eq!(
-            entry.serve_digest.lock().expect("digest").as_deref(),
-            Some(config::rules::read_stack_digest(&entry.config()).as_str()),
+            digest.as_deref(),
+            Some(crate::config::rules::read_stack_digest(&entry.config()).as_str()),
             "the rebuilt stack records the current config"
         );
         drop(conn);

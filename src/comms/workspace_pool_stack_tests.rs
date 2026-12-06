@@ -4,9 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{
-    DEFAULT_HOT_CAP, WorkspacePool, hosted_stack, no_history, settled, warm_read_stack_cap, workspace_with_sources,
-};
+use super::{DEFAULT_HOT_CAP, WorkspacePool, hosted_stack, no_history, settled, workspace_with_sources};
 
 /// A sweep that runs the moment a stack is handed out must find it pinned. When the pin was a
 /// second step, a trim or idle sweep in between dropped the stack under the session, which then
@@ -221,10 +219,13 @@ async fn idle_eviction_stops_hosted_watcher_and_releases_read_stack() {
 /// A stopping watcher hands its OS stream back and releases the stack on its own thread, so how
 /// long that takes is up to the scheduler; the bound here is a hang guard, not a deadline.
 fn only_watcher_exited(pool: &WorkspacePool) -> impl std::future::Future<Output = ()> + use<> {
-    let entries: Vec<Arc<super::super::WorkspaceEntry>> = pool.lock_map().values().cloned().collect();
+    let entries = pool.entries();
     assert_eq!(entries.len(), 1, "one hosted workspace");
-    let slot = entries[0].serve_state.try_lock().expect("the stack slot is free");
-    let exited = slot.as_ref().expect("a hosted stack").watcher_exited();
+    let stacks = pool.stacks();
+    let stack_slot = stacks.get(entries[0].key()).expect("a stack slot");
+    let held = stack_slot.slot.try_lock().expect("the stack slot is free");
+    let exited = held.as_ref().expect("a hosted stack").watcher_exited();
+    drop(held);
     async move {
         tokio::time::timeout(Duration::from_secs(120), exited.wait())
             .await
@@ -255,7 +256,7 @@ async fn the_idle_sweep_uses_the_read_stack_ttl_the_pool_was_configured_with() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shedding_a_read_stack_over_the_cap_releases_memory() {
     crate::store::init_isolated_cache();
-    let workspaces = warm_read_stack_cap() + 1;
+    let workspaces = crate::config::engine::current().pool.warm_read_stack_cap + 1;
     let pool = Arc::new(WorkspacePool::new(workspaces.max(DEFAULT_HOT_CAP)));
     let roots: Vec<tempfile::TempDir> = (0..workspaces).map(|_| workspace_with_sources()).collect();
 

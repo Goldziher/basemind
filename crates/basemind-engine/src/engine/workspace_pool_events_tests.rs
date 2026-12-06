@@ -1,5 +1,5 @@
 //! The pool reports a workspace it drops from RAM to the sink it owns. Included from
-//! `workspace_pool_tests.rs`, whose fixtures `super` resolves to.
+//! `workspace_pool.rs`, whose fixtures `super` resolves to.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -38,12 +38,12 @@ fn an_idle_sweep_reports_each_workspace_it_drops() {
     let recorder = std::sync::Arc::new(Recorder::default());
     let mut pool = WorkspacePool::new(DEFAULT_HOT_CAP);
     pool.set_events(Sink::fixed(recorder.clone()));
-    let workspace = workspace_with_sources();
+    let workspace = super::tests::workspace_with_sources();
     let id = WorkspaceId::from_root(workspace.path());
     drop(pool.get_or_open(workspace.path()).expect("open workspace"));
     assert_eq!(evictions_of(&recorder.recorded(), &id), 0, "nothing evicted yet");
 
-    assert_eq!(pool.evict_idle(Duration::ZERO), 1);
+    assert_eq!(pool.evict_idle(std::time::Duration::ZERO), 1);
 
     assert_eq!(
         evictions_of(&recorder.recorded(), &id),
