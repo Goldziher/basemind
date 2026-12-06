@@ -108,6 +108,10 @@ When to use: you need the types that implement a trait, interface or base class.
 Returns: each implementing type with its path and line, the same rows as
 `code refs <name> --relation implementations`.
 
+A base defined in more than one language is answered across every family; add
+`--path <file>` (and `--line` when several definitions there share the name) to
+`code refs --relation implementations` to scope the rows to one definition's family.
+
 Example:
   basemind code implementations Drawable
 

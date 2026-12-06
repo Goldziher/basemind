@@ -2,7 +2,8 @@
 //!
 //! Mirrors the structure of `calls.rs`: a full-partition scan over
 //! `implementations_by_trait` with a `memmem` case-sensitive substring filter,
-//! bounded by `scan_cap = limit * 8`, with optional language filtering, over the session's index.
+//! bounded by `scan_cap = limit * 8`, with optional language and language-family filtering, over
+//! the session's index.
 
 use std::ops::Bound;
 
@@ -17,8 +18,9 @@ use crate::engine::types::LifecycleNotice;
 use crate::engine::types::refs::{FindImplementationsParams, FindImplementationsResponse, ImplementationHit};
 use crate::path::RelPath;
 
-/// The language filters of an implementation scan: the exact language `code_refs` was asked for,
-/// and the family the pinned (or uniquely defined) base belongs to.
+/// The language filters of an implementation scan: an exact language (the engine parameter keeps
+/// the axis the index filter already had; `code_refs` itself passes none) and the family the pinned
+/// or uniquely defined base belongs to.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ImplLanguage<'a> {
     pub language: Option<&'a str>,
@@ -133,10 +135,16 @@ fn external_base_note(
     )]
 }
 
-/// The language family every exact definition of `name` belongs to, and the note an unpinned name
-/// defined in several families carries. `None` for the family when the name has no definition (an
-/// external base), when its definitions span families, or under a substring match, where the
-/// matched names are not one definition.
+/// How many definitions of one name are sampled to decide a family. A name with more is answered
+/// unscoped: narrowing on a sample could drop another family's rows with nothing to show for it.
+const DEFINITIONS_SAMPLE_MAX: usize = 32;
+
+/// The language family a unique exact definition of `name` belongs to, and the note an unpinned name
+/// with definitions in several families carries. `None` for the family when the name has no
+/// definition (an external base), is defined more than once, its definitions span one family
+/// without naming which, or under a substring match, where the matched names are not one
+/// definition. Only a unique definition is inferred from, so a caller who did not pin the base is
+/// never narrowed to a subset the answer does not name.
 fn definition_family(
     idx: &dyn crate::index::view::IndexView,
     cache: &MapCache,
@@ -146,31 +154,33 @@ fn definition_family(
     if matching != Matching::Exact {
         return (None, None);
     }
-    let definitions = idx.symbols_by_name_lookup(name, 33);
+    let definitions = idx.symbols_by_name_lookup(name, DEFINITIONS_SAMPLE_MAX + 1);
     let mut families: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for (_, _, path, _) in &definitions {
         if let Some(language) = cache.language_of(path) {
             families.insert(language_family(language));
         }
     }
-    match families.len() {
-        0 => (None, None),
-        1 => (families.into_iter().next().map(str::to_string), None),
-        _ => (
+    if families.len() > 1 {
+        return (
             None,
             Some(format!(
                 "`{name}` is defined in more than one language family ({}), so implementations from every \
                  family are listed; pass `path` to scope them to one definition",
                 families.into_iter().collect::<Vec<_>>().join(", ")
             )),
-        ),
+        );
     }
+    if definitions.len() == 1 {
+        return (families.into_iter().next().map(str::to_string), None);
+    }
+    (None, None)
 }
 
-/// The Fjall `implementations_by_trait` scan. The two environment lookups it needs — whether a file
-/// is of the requested language, and a hit's `(row, col)` — are injected, because the session
-/// answers them from its in-RAM map while the daemon answers them from its store, and both must
-/// run this exact loop.
+/// The Fjall `implementations_by_trait` scan. The three environment lookups it needs — whether a
+/// file is of the requested language, whether it is in the requested family, and a hit's
+/// `(row, col)` — are injected, because the session answers them from its in-RAM map while the
+/// daemon answers them from its store, and both must run this exact loop.
 #[allow(
     clippy::too_many_arguments,
     reason = "one scan loop shared by the session and the daemon, which differ in the two injected lookups"

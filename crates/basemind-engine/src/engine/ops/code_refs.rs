@@ -65,7 +65,8 @@ impl Relation {
 
 /// The argument shapes `code_refs` accepts, quoted in every shape error.
 const REFS_SHAPES: &str = "accepted shapes: {name} (call sites of a name), {name, path} (callers of the definition in \
-     that file; add `line` when several there share the name), {name, relation:\"implementations\"}, \
+     that file; add `line` when several there share the name), {name, relation:\"implementations\", path?, line?} (implementors, scoped to the pinned base's \
+     language family), \
      {name, relation:\"importers\"} (files whose imports name it), {path, relation:\"importers\", depth?} (files \
      importing that file, `depth` hops deep), {name, relation:\"definition\", path, line} (the definition a \
      reference binds to), {relation:\"cycles\", path?} (import cycles, or the one holding that file); a \

@@ -12,7 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `code_refs` relation `implementations` is scoped to the definition's language family: `path` (and `line`) pins the base, a name every definition of which falls in one family is scoped to it, and a name defined in several families lists them all with a `notes` entry. A Java interface no longer collects a TypeScript class that spells its name (#839)
 
 ### Changed
 
@@ -191,6 +190,7 @@ Observability and hardening:
 
 ### Fixed
 
+- `code_refs` relation `implementations` is scoped to the definition's language family: `path` (and `line`) pins the base, a unique definition's family is applied without a pin, and a name defined in several families lists them all with a `notes` entry. A Java interface no longer collects a TypeScript class that spells its name (#839)
 - Concurrent read-only CLI queries no longer exit busy (3) or answer from a degraded path when no daemon serves the workspace (#781). A forwardable command starts the daemon first (unless `BASEMIND_NO_AUTOSPAWN` is set) so every concurrent call is served by the one process that holds the index; with autospawn off, a one-shot query waits up to 15 s for another one-shot query's group lock and git-history index instead of reading around them, and only a lock still held after the wait (a `serve`, a scan) is answered from blobs. A `git_*` answer that was walked live because another process holds the git-history index now carries a `notice` saying so, instead of only a log line.
 - `code_refs` callers of a pinned definition (`path`) ignore call sites in files of a language that cannot call it (JavaScript, TypeScript and TSX are one family; so are C, C++ and Objective-C, and Java, Kotlin and Scala), so a Go definition no longer collects Python calls of the same name or inflates `total` (#766)
 - Java: `class Child extends Base`, `extends Base<T>`, `extends pkg.Base` and `extends pkg.Base<T>` are implementations of `Base`, and an empty `code_refs --relation implementations` answer for a name defined nowhere in the index carries a note that implementations of external bases are matched by textual name only (#766)

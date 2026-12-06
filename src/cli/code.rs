@@ -172,8 +172,8 @@ pub enum CodeCmd {
         /// What to list (default callers).
         #[arg(long, value_enum)]
         relation: Option<RefsRelation>,
-        /// File defining the name (pins one definition); for `definition`, the file holding the
-        /// reference.
+        /// File defining the name (pins one definition; for `implementations`, scopes the rows
+        /// to its language family); for `definition`, the file holding the reference.
         #[arg(long)]
         path: Option<String>,
         /// With `--path`: a 1-based line inside the definition meant, when several share the name.
