@@ -87,6 +87,15 @@ fn receiver_at(source: &[u8], start: u32, callee: &str) -> Option<(String, u32)>
     if begin == end {
         return None;
     }
+    // A receiver that is itself the field of a longer selector (`x.y.New()`) is a struct field, not
+    // a package-qualified call.
+    let mut outer = begin;
+    while outer > 0 && matches!(source[outer - 1], b' ' | b'\t') {
+        outer -= 1;
+    }
+    if outer > 0 && source[outer - 1] == b'.' {
+        return None;
+    }
     Some((
         String::from_utf8_lossy(&source[begin..end]).into_owned(),
         u32::try_from(begin).ok()?,

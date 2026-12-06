@@ -91,6 +91,10 @@ fn packages() -> Vec<(&'static str, &'static str)> {
             "shadow.go",
             "package main\n\nimport \"x/b\"\n\ntype Builder struct{}\n\nfunc shadow(db *Builder) { db.New() }\n",
         ),
+        (
+            "chained.go",
+            "package main\n\nimport \"x/log\"\n\ntype Logger struct{}\n\nfunc (Logger) New() {}\n\ntype S struct{ log Logger }\n\nfunc (s S) Run() { s.log.New() }\n",
+        ),
         ("b/use.go", "package b\n\nimport \"x/b\"\n\nfunc use() { b.New() }\n"),
     ]
 }
@@ -121,6 +125,13 @@ fn a_local_variable_named_like_a_package_stays_name_only() {
 
 /// A parameter or local that shadows an import of the same name is still a variable: the file binds
 /// it, so the name coincidence is no proof of a package call.
+/// A receiver that is itself a selector field (`s.log.New()`) is a struct field, not a package.
+#[test]
+fn a_field_receiver_stays_name_only_even_when_the_file_imports_that_name() {
+    let fixture = Fixture::new(&packages());
+    assert_eq!(fixture.grade(A, "chained.go", "log.New", "New"), Resolution::NameOnly);
+}
+
 #[test]
 fn a_shadowing_local_stays_name_only_even_when_the_file_imports_that_name() {
     let fixture = Fixture::new(&packages());
