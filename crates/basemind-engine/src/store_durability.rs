@@ -97,7 +97,6 @@ impl Store {
     /// Whether this store was opened holding the workspace lock, or has taken it since: only then
     /// may this process create or rebuild the workspace's vector store.
     #[cfg(any(test, feature = "code-search"))]
-    #[cfg_attr(not(test), allow(dead_code, reason = "read by the store's integrity tests"))]
     pub(crate) fn holds_writer_lock(&self) -> bool {
         self._lock.is_some()
     }

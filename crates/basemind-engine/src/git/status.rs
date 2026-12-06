@@ -15,33 +15,6 @@ const ENTRIES_PER_THREAD: usize = 16_384;
 /// The most comparison threads one status call may start, however large the index.
 const MAX_THREADS: usize = 4;
 
-/// Fold one staged tree/index change into `out`, under the staged counters.
-pub(super) fn classify_tree_index(change: &gix::diff::index::Change, out: &mut super::WorkingTreeStatus) {
-    use gix::diff::index::Change as C;
-    match change {
-        C::Addition { location, .. } => {
-            if let Some(p) = super::decode_path(location) {
-                out.staged_added.push(p);
-            }
-        }
-        C::Deletion { location, .. } => {
-            if let Some(p) = super::decode_path(location) {
-                out.staged_deleted.push(p);
-            }
-        }
-        C::Modification { location, .. } => {
-            if let Some(p) = super::decode_path(location) {
-                out.staged_modified.push(p);
-            }
-        }
-        C::Rewrite { location, .. } => {
-            if let Some(p) = super::decode_path(location) {
-                out.staged_modified.push(p);
-            }
-        }
-    }
-}
-
 /// Threads the index-to-worktree comparison of an index of `entries` entries may use.
 pub(super) fn thread_limit(entries: usize) -> usize {
     (entries / ENTRIES_PER_THREAD).clamp(1, MAX_THREADS)
