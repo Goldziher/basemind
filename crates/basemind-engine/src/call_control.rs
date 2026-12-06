@@ -1,4 +1,4 @@
-//! Per-call cancellation and deadlines, at the core layer so the scanner and a [`SourceTree`] can
+//! Per-call cancellation and deadlines, at the core layer so the scanner and a [`crate::source_tree::SourceTree`] can
 //! honour the same token as an engine call. The engine adds [`check`](CallControl::check), which
 //! maps a stopped call to its own error type (`crate::engine::call_control`).
 //!

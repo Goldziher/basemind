@@ -31,10 +31,10 @@
 //!
 //! `drive_chunks_governed` is a plain serial loop; all parallelism lives inside the caller's
 //! `process` closure (rayon), which satisfies the scanner pipeline's rayon-only rule — see
-//! `.ai-rulez/context/scanner-pipeline.md`. [`drive_chunks_pipelined`] adds exactly one scoped
+//! `.ai-rulez/context/scanner-pipeline.md`. `drive_chunks_pipelined` adds exactly one scoped
 //! thread and a rendezvous channel to overlap the serial `absorb` with the next chunk's `process`;
-//! [`drive_chunks_staged`] does the same for a caller whose final step on the results is not `Send`.
-//! [`drive_epoch`], which the primary scan uses, also starts the next chunk before the
+//! `drive_chunks_staged` does the same for a caller whose final step on the results is not `Send`.
+//! `drive_epoch`, which the primary scan uses, also starts the next chunk before the
 //! previous one has finished, so the tail of a chunk does not leave workers idle.
 
 /// Where to cut one chunk: a count bound and a weight bound, applied together.
@@ -206,7 +206,7 @@ where
     })
 }
 
-/// [`drive_chunks_pipelined`] for a caller whose last step on a chunk's results is not `Send`.
+/// `drive_chunks_pipelined` for a caller whose last step on a chunk's results is not `Send`.
 ///
 /// The results of chunk N are staged on one dedicated scoped thread (`stage` borrows them, state
 /// `S` is built by `open` on that thread) while chunk N+1 is processed on the calling thread. The
@@ -289,7 +289,7 @@ pub(crate) struct ChunkPlan<P> {
     pub(crate) overlap: bool,
 }
 
-/// Most chunks processing at once in [`drive_epoch`]: the one that is finishing and the
+/// Most chunks processing at once in `drive_epoch`: the one that is finishing and the
 /// one that fills the workers it leaves idle.
 pub(crate) const OVERLAP_DEPTH: usize = 2;
 

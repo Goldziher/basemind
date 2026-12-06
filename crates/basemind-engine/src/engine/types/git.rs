@@ -539,6 +539,7 @@ pub struct GitCommitHit {
 
 /// Response of `git_log` with `rev`: one commit with its whole message and changed-file list.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct GitShowResponse {
     pub commit: GitCommitHit,
     /// The files the commit changed, each path with how.
@@ -553,6 +554,7 @@ pub struct GitShowResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct SearchGitHistoryResponse {
     /// Matching commits, newest first. A message's body is not listed: `git_log {rev}` shows it.
     pub commits: Vec<CommitView>,
@@ -609,6 +611,7 @@ pub struct WorkingTreeStatusView {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct RecentChangesResponse {
     /// One `{sha, author, date, subject}` row per commit, newest first.
     pub commits: Vec<CommitView>,
@@ -652,6 +655,7 @@ pub struct RecentChangesResponse {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct CommitsTouchingResponse {
     pub commits: Vec<CommitView>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -678,6 +682,7 @@ pub struct DiffSymbolView {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct DiffOutlineResponse {
     pub path: RelPath,
     pub rev: String,
@@ -693,6 +698,7 @@ pub struct DiffOutlineResponse {
 pub use super::git_blame::{BlameHunkView, BlameHunks, BlameResponse, BlameSymbolResponse};
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindCommitsByPathResponse {
     /// Commits this page inspected, newest first from where its cursor starts.
     pub window_inspected: u32,
@@ -769,6 +775,7 @@ pub struct HotFileEntry {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct HotFilesResponse {
     pub window_inspected: u32,
     pub total_files_changed: u32,
@@ -798,6 +805,7 @@ pub struct HunkView {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct DiffFileResponse {
     pub path: RelPath,
     /// Full sha of the old side.
@@ -882,6 +890,7 @@ impl<'de> Deserialize<'de> for SymbolHistoryEntry {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct SymbolHistoryResponse {
     /// The kind the symbol was pinned to, when `kind` was resolved; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]

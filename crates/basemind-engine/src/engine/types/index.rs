@@ -370,6 +370,7 @@ impl From<&crate::scan_phase_peaks::PhasePeak> for ScanPhase {
 
 /// Response of `index_rescan`.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct RescanResponse {
     pub scanned: usize,
     pub updated: usize,

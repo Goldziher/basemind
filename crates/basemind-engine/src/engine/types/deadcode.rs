@@ -122,6 +122,7 @@ pub struct DeadcodeCoverage {
 
 /// The answer of `basemind code deadcode`.
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct DeadcodeResponse {
     /// Findings per kind and tier, after the `path`, `kind` and `tier` filters and before `limit`.
     pub counts: BTreeMap<String, TierCounts>,

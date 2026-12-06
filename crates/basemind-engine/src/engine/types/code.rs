@@ -49,6 +49,7 @@ pub struct CodeOutlineParams {
 
 /// Response of `code_outline`.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct OutlineResponse {
     pub path: RelPath,
     pub language: String,
@@ -253,6 +254,7 @@ pub struct ExpandParams {
 
 /// Response from the `expand` MCP tool.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct ExpandResponse {
     /// Repo-relative path of the file that was read.
     pub path: String,
@@ -287,6 +289,7 @@ pub struct ExpandResponse {
 
 /// Response of a `code_read` line-span read.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct ReadSpanResponse {
     pub path: String,
     /// 1-based first line returned.
@@ -471,6 +474,7 @@ impl<'de> serde::Deserialize<'de> for SearchHitView {
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct SearchResponse {
     /// Matching symbols in the corpus, across every page. Written only beside a `next_cursor`: a
     /// page without one lists every match.

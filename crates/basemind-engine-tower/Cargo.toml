@@ -19,7 +19,7 @@ publish = false
 [workspace]
 
 [dependencies]
-basemind-engine = { path = "../basemind-engine", features = ["code-search"] }
+basemind-engine = { path = "../basemind-engine", features = ["code-search", "unstable-internals"] }
 tokio = { version = "1", default-features = false, features = ["rt"] }
 tower = { version = "0.5", default-features = false, features = ["util", "timeout", "load-shed"] }
 
