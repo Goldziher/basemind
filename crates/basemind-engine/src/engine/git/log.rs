@@ -87,6 +87,7 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
             || p.line.is_some()
             || p.since.is_some()
             || p.until.is_some()
+            || p.follow_moves
         {
             return Err(shape_error("`rev` shows one commit and combines with no other filter"));
         }
@@ -104,7 +105,7 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
                 "`symbol` history does not combine with `query` or `author`",
             ));
         }
-        return super::file::run_symbol_history(
+        return super::symbol_history::run_symbol_history(
             ws,
             SymbolHistoryParams {
                 path,
@@ -113,6 +114,7 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
                 line: p.line,
                 limit: p.limit,
                 hash_mode: p.hash_mode,
+                follow_moves: p.follow_moves,
                 cursor: p.cursor,
                 max_tokens,
                 encoding: p.encoding,
@@ -123,6 +125,11 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
     if p.hash_mode.is_some() {
         return Err(shape_error(
             "`hash_mode` picks how `symbol` history compares bodies and needs it",
+        ));
+    }
+    if p.follow_moves {
+        return Err(shape_error(
+            "`follow_moves` follows a `symbol` to another file and needs it",
         ));
     }
     if p.line.is_some() {
@@ -451,6 +458,21 @@ pub(super) fn walk_cursor(
     Ok((snapshot & !LIVE_WALK == head_snapshot_id(head) & !LIVE_WALK).then_some((packed, Some(snapshot))))
 }
 
+/// [`walk_cursor`] for a list whose pages may read a different file than the first one: the
+/// segment the cursor carries (a file rename or a definition moved to another file), if any.
+pub(super) type WalkCursor = (u64, Option<u32>, Option<crate::engine::cursor::Segment>);
+
+pub(super) fn walk_cursor_at(
+    cursor: Option<&crate::engine::cursor::Cursor>,
+    head: &str,
+) -> Result<Option<WalkCursor>, EngineError> {
+    let Some(cursor) = cursor else {
+        return Ok(Some((0, None, None)));
+    };
+    let (packed, snapshot, segment) = cursor.decode_in_memory_at()?;
+    Ok((snapshot & !LIVE_WALK == head_snapshot_id(head) & !LIVE_WALK).then_some((packed, Some(snapshot), segment)))
+}
+
 /// One page of a newest-first history, and the cursor snapshot that says which list it was cut from:
 /// the git-history index's page when it returned one, the live walk's otherwise.
 ///
@@ -699,6 +721,7 @@ mod tests {
             author_time_unix: 0,
             body: String::new(),
             files: Vec::new(),
+            old_path: None,
         }
     }
 

@@ -58,6 +58,13 @@ pub struct GitLogParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub hash_mode: Option<String>,
+    /// With `symbol`: follow a definition that moved to another file in the same commit (paired by
+    /// an equal body fingerprint) as well as one whose file was renamed. Off by default; accepted on
+    /// the wire, kept out of the advertised schema (ADR-0022 byte ceiling); the CLI sets it with
+    /// `--follow-moves`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(skip)]
+    pub follow_moves: bool,
 }
 
 /// Arguments of `git_blame`.
@@ -280,6 +287,10 @@ pub struct SymbolHistoryParams {
     /// useful when i18n string churn dominates).
     #[serde(default)]
     pub hash_mode: Option<String>,
+    /// Follow a definition moved to another file in the same commit (paired by an equal body
+    /// fingerprint), not just a file renamed under it.
+    #[serde(default)]
+    pub follow_moves: bool,
     /// Token budget for the returned history entries.
     #[serde(default)]
     pub max_tokens: Option<u32>,
@@ -860,7 +871,7 @@ pub struct DiffFileResponse {
 /// change whose summary itself starts with `[` is marked `[modified]`, so a marker is never read out
 /// of a summary. When it was written is `git_log {rev}`'s answer: a date on every row costs the
 /// list the value gate's locating floor (ADR-0052).
-#[derive(Debug, schemars::JsonSchema)]
+#[derive(Debug, Clone, schemars::JsonSchema)]
 pub struct SymbolHistoryEntry {
     pub sha: String,
     pub summary: String,
@@ -909,6 +920,11 @@ pub struct SymbolHistoryResponse {
     /// then an error instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unmatched: Option<String>,
+    /// Why the history stops where it does, when a later page will not reach further: a definition
+    /// that disappeared from another file in the boundary commit (a move), which `follow_moves`
+    /// (CLI `--follow-moves`) follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     /// Entries were dropped to fit `max_tokens`; `next_cursor` continues with them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,

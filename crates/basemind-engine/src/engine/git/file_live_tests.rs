@@ -7,7 +7,11 @@ use std::process::Command;
 use std::sync::Arc;
 
 use super::*;
+use crate::engine::types::SPAN_LIMIT;
+use crate::engine::types::git::{SymbolHistoryParams, SymbolHistoryResponse};
 use crate::path::RelPath;
+
+use super::super::symbol_history::run_symbol_history;
 
 const STEADY_RS: &str = "pub fn stable() -> u32 {\n    7\n}\n\npub fn churn() -> u32 {\n    0\n}\n";
 
@@ -103,17 +107,29 @@ fn workspace_over(root: &Path, cache: &Path) -> Workspace {
 }
 
 fn history(ws: &Workspace, name: &str) -> Result<SymbolHistoryResponse, EngineError> {
+    history_at(ws, "src/steady.rs", name, false, None, None)
+}
+
+fn history_at(
+    ws: &Workspace,
+    path: &str,
+    name: &str,
+    follow_moves: bool,
+    limit: Option<u32>,
+    cursor: Option<crate::engine::cursor::Cursor>,
+) -> Result<SymbolHistoryResponse, EngineError> {
     run_symbol_history(
         ws,
         SymbolHistoryParams {
-            path: RelPath::from("src/steady.rs"),
+            path: RelPath::from(path),
             name: name.to_string(),
             kind: None,
             line: None,
-            limit: None,
+            limit,
             hash_mode: None,
+            follow_moves,
             max_tokens: None,
-            cursor: None,
+            cursor,
             encoding: Default::default(),
         },
     )
@@ -389,6 +405,7 @@ fn a_same_named_definition_inserted_above_does_not_change_the_commits_listed() {
             line: Some(8),
             limit: None,
             hash_mode: None,
+            follow_moves: false,
             max_tokens: None,
             cursor: None,
             encoding: Default::default(),
@@ -399,5 +416,191 @@ fn a_same_named_definition_inserted_above_does_not_change_the_commits_listed() {
     assert_eq!(
         changes(&response),
         [("modified", "change B"), ("introduced", "introduce")]
+    );
+}
+
+/// A repository whose `src/steady.rs` is edited, renamed to `src/moved.rs`, then edited again: the
+/// edits are both sides of a rename whose commit itself changed only the name.
+fn renamed_history(root: &Path) -> String {
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["config", "diff.renames", "true"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/steady.rs"), STEADY_RS).unwrap();
+    git(root, &["add", "-A"]);
+    git_at(root, &["commit", "-qm", "introduce"], 1_000);
+    std::fs::write(root.join("src/steady.rs"), STEADY_RS.replace("    7\n", "    8\n")).unwrap();
+    git_at(root, &["commit", "-qam", "edit before"], 2_000);
+    git(root, &["mv", "src/steady.rs", "src/moved.rs"]);
+    git_at(root, &["commit", "-qam", "rename steady"], 3_000);
+    std::fs::write(root.join("src/moved.rs"), STEADY_RS.replace("    7\n", "    9\n")).unwrap();
+    git_at(root, &["commit", "-qam", "edit after"], 4_000);
+    git_output(root, &["rev-parse", "HEAD~1"])
+}
+
+/// `git <args>` in `root`, returning its trimmed stdout.
+fn git_output(root: &Path, args: &[&str]) -> String {
+    let output = git_command(root, args).output().expect("git in PATH");
+    assert!(output.status.success(), "git {args:?} failed");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A symbol's history follows its file across a rename: both edits and the introduction are
+/// listed, and the rename itself is not an introduction or a removal.
+#[test]
+fn a_symbol_history_follows_its_file_across_a_rename() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    let rename = renamed_history(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let response = history_at(&ws, "src/moved.rs", "stable", false, None, None)
+        .expect("`stable` has a history on both sides of the rename");
+    assert_eq!(
+        changes(&response),
+        [
+            ("modified", "edit after"),
+            ("modified", "edit before"),
+            ("introduced", "introduce"),
+        ],
+        "note: {:?}",
+        response.notes
+    );
+
+    // Paging with a limit of one crosses the rename: every page continues where the last stopped,
+    // and the pages list each change once.
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = history_at(&ws, "src/moved.rs", "stable", false, Some(1), cursor).expect("a page of the history");
+        seen.extend(
+            changes(&page)
+                .into_iter()
+                .map(|(change, summary)| (change, summary.to_string())),
+        );
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let expected: Vec<(&str, &str)> = vec![
+        ("modified", "edit after"),
+        ("modified", "edit before"),
+        ("introduced", "introduce"),
+    ];
+    assert_eq!(
+        seen,
+        expected
+            .into_iter()
+            .map(|(change, summary)| (change, summary.to_string()))
+            .collect::<Vec<_>>()
+    );
+
+    // The rename commit records the path it came from on the commit itself.
+    let repo = ws.repo.as_ref().expect("a repository");
+    assert_eq!(
+        repo.renamed_from(&rename, &RelPath::from("src/moved.rs"))
+            .expect("rename detection"),
+        Some(RelPath::from("src/steady.rs")),
+        "the rename commit names its source"
+    );
+    let head = repo.info().expect("repo info").head_sha.expect("a head");
+    let span = repo
+        .touching_span(&head, &RelPath::from("src/moved.rs"), 0, 10, 100)
+        .expect("a path walk");
+    let rename_commit = span
+        .commits
+        .iter()
+        .find(|(_, commit)| commit.sha == rename)
+        .expect("the rename commit is in the path's history");
+    assert_eq!(
+        rename_commit.1.old_path.as_ref(),
+        Some(&RelPath::from("src/steady.rs")),
+        "a path walk records the rename source on the commit"
+    );
+}
+
+/// A repository where `stable` lives in `src/lib.rs`, whose body is edited, then moved to
+/// `src/other.rs`, whose body is edited again.
+fn moved_symbol_history(root: &Path) {
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/lib.rs"),
+        "pub fn stable() -> u32 {\n    7\n}\n\npub fn keep() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/other.rs"), "pub fn untouched() -> u32 {\n    0\n}\n").unwrap();
+    git(root, &["add", "-A"]);
+    git_at(root, &["commit", "-qm", "introduce"], 1_000);
+    std::fs::write(
+        root.join("src/lib.rs"),
+        "pub fn stable() -> u32 {\n    8\n}\n\npub fn keep() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    git_at(root, &["commit", "-qam", "edit before"], 2_000);
+    // Move the definition: lib.rs keeps `keep`, other.rs gains `stable`.
+    std::fs::write(root.join("src/lib.rs"), "pub fn keep() -> u32 {\n    1\n}\n").unwrap();
+    std::fs::write(
+        root.join("src/other.rs"),
+        "pub fn untouched() -> u32 {\n    0\n}\n\npub fn stable() -> u32 {\n    8\n}\n",
+    )
+    .unwrap();
+    git_at(root, &["commit", "-qam", "move stable"], 3_000);
+    std::fs::write(
+        root.join("src/other.rs"),
+        "pub fn untouched() -> u32 {\n    0\n}\n\npub fn stable() -> u32 {\n    9\n}\n",
+    )
+    .unwrap();
+    git_at(root, &["commit", "-qam", "edit after"], 4_000);
+}
+
+#[test]
+fn follow_moves_follows_a_definition_into_another_file() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    moved_symbol_history(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let followed = history_at(&ws, "src/other.rs", "stable", true, None, None)
+        .expect("`stable` has a history on both sides of the move");
+    assert_eq!(
+        changes(&followed),
+        [
+            ("modified", "edit after"),
+            ("modified", "edit before"),
+            ("introduced", "introduce"),
+        ],
+        "note: {:?}",
+        followed.notes
+    );
+}
+
+#[test]
+fn without_follow_moves_the_history_ends_at_the_move_and_says_so() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    moved_symbol_history(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let stopped =
+        history_at(&ws, "src/other.rs", "stable", false, None, None).expect("`stable` has a history where it moved to");
+    assert_eq!(
+        changes(&stopped),
+        [("modified", "edit after"), ("introduced", "move stable")],
+        "off by default, the older side of the move is not walked"
+    );
+    let note = stopped.notes.expect("the answer says why it stops");
+    assert!(
+        note.contains("follow_moves") && note.contains("src/lib.rs"),
+        "the note names the flag and the file the definition came from: {note}"
     );
 }

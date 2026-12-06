@@ -17,6 +17,7 @@ fn commit(time: i64, email: &str, files: &[&str]) -> CommitInfo {
             .iter()
             .map(|path| (RelPath::from(*path), ChangeKind::Modified))
             .collect(),
+        old_path: None,
     }
 }
 

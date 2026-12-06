@@ -62,6 +62,7 @@ pub(super) fn build_commit_info(local: &gix::Repository, id: gix::ObjectId, incl
         author_time_unix,
         body,
         files,
+        old_path: None,
     })
 }
 
@@ -228,6 +229,59 @@ pub(super) fn commit_touches_path(local: &gix::Repository, commit_id: gix::Objec
 fn entry_ident_at(tree: &gix::Tree<'_>, components: &[&[u8]]) -> Option<(gix::ObjectId, gix::object::tree::EntryMode)> {
     let entry = tree.lookup_entry(components.iter().copied()).ok().flatten()?;
     Some((entry.object_id(), entry.mode()))
+}
+
+/// The path `rel` had before `commit_id` renamed it, when that commit renamed the file into `rel`:
+/// `rel` is present in the commit's tree and absent from at least one parent's, and the parent-to-
+/// commit diff pairs the appearance with a deletion as a rewrite. `None` for an ordinary change
+/// (the file is in every parent) without running the diff, so a path's history pays the rename
+/// detection only on the commits that created its name.
+///
+/// A copy is not a rename: `copy: true` rewrites name their source as still present.
+pub(super) fn renamed_from(
+    local: &gix::Repository,
+    commit_id: gix::ObjectId,
+    rel: &[u8],
+) -> Option<crate::path::RelPath> {
+    let components: Vec<&[u8]> = rel.split(|&b| b == b'/').filter(|c| !c.is_empty()).collect();
+    if components.is_empty() {
+        return None;
+    }
+    let commit = local.find_commit(commit_id).ok()?;
+    let tree = commit.tree().ok()?;
+    entry_ident_at(&tree, &components)?;
+    for parent in readable_parent_trees(local, &commit) {
+        if entry_ident_at(&parent, &components).is_some() {
+            continue;
+        }
+        let mut platform = parent.changes().ok()?;
+        // A history that follows names does not take the checkout's `diff.renames` setting into
+        // account: the walk is about the file, and git's defaults are rename tracking on.
+        platform.options(|options| {
+            options.track_rewrites(Some(gix::diff::Rewrites::default()));
+        });
+        let mut source = None;
+        let _ = platform.for_each_to_obtain_tree(&tree, |change| {
+            if let gix::object::tree::diff::Change::Rewrite {
+                location,
+                source_location,
+                source_entry_mode,
+                copy: false,
+                ..
+            } = &change
+                && !source_entry_mode.is_tree()
+                && <gix::bstr::BStr as AsRef<[u8]>>::as_ref(*location) == rel
+            {
+                source = decode_path(source_location);
+                return Ok(gix::object::tree::diff::Action::Break(()));
+            }
+            Ok(gix::object::tree::diff::Action::Continue(()))
+        });
+        if source.is_some() {
+            return source;
+        }
+    }
+    None
 }
 
 /// Line-diff between two byte buffers using the histogram algorithm + slider heuristics.
@@ -519,8 +573,9 @@ impl Repo {
             #[cfg(test)]
             TOUCHING_TESTS.with(|tests| tests.set(tests.get() + 1));
             if commit_touches_path(&local, id, rel.as_bytes())
-                && let Some(commit) = build_commit_info(&local, id, false)
+                && let Some(mut commit) = build_commit_info(&local, id, false)
             {
+                commit.old_path = renamed_from(&local, id, rel.as_bytes());
                 found.commits.push((position, commit));
                 if found.commits.len() >= take {
                     break;

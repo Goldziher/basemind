@@ -46,6 +46,17 @@ same-named definitions, so a history that used to follow another definition afte
 above it now lists the commits of the definition asked for. Nothing is rebuilt; the commits listed
 for such a symbol can change.
 
+## Symbol history follows renames
+
+`git_log` with a symbol follows its file across a rename: a path's history used to end at the commit
+that renamed the file, and now continues with the file's earlier commits (the rename commit itself is
+not listed as an introduction). The cursor names the file the walk has followed back to, so paging is
+stable across it. A definition moved to another file is followed with `follow_moves` (CLI
+`--follow-moves`), off by default: it pairs a definition that appears with one that disappeared from
+another file in the same commit, by an equal body fingerprint. Without it the history ends at the
+move and the answer's `notes` names the file it came from. Nothing is rebuilt: the git-history index
+is not consulted for rename pairs, which are detected on demand from the commit at the boundary.
+
 ## Structural symbol history
 
 Symbol history in `structural` and `structural_loose` mode now counts an operator or keyword change

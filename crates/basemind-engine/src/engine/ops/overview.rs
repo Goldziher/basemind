@@ -271,6 +271,7 @@ impl Workspace {
             encoding: Default::default(),
             files: false,
             hash_mode: None,
+            follow_moves: false,
         };
         let Ok(GitLogResult::Recent(log)) = self.git_log(params) else {
             return None;

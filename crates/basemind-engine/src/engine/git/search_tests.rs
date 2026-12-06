@@ -433,6 +433,7 @@ fn a_search_path_drops_empty_components_and_keeps_the_directory_marker() {
             crate::path::RelPath::from("src/config/loader.rs"),
             crate::git::ChangeKind::Modified,
         )],
+        old_path: None,
     };
     assert!(touches(
         &changed,
