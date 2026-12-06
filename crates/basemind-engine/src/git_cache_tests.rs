@@ -14,7 +14,6 @@ fn commits(sha: &str, body_len: usize) -> Arc<Vec<CommitInfo>> {
         author_time_unix: 0,
         body: "b".repeat(body_len),
         files: vec![(RelPath::from("src/git_cache.rs"), ChangeKind::Modified)],
-        old_path: None,
     }])
 }
 

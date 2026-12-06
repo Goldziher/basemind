@@ -53,15 +53,15 @@ pub struct GitLogParams {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub files: bool,
     /// With `symbol`: how a body change is detected, `normalized` (default), `structural` or
-    /// `structural_loose`. Accepted on the wire, kept out of the advertised schema (ADR-0022 byte
-    /// ceiling); the CLI sets it with `--hash-mode`.
+    /// `structural_loose`. CLI-only: kept out of the advertised schema (ADR-0022 byte ceiling) and
+    /// refused on the wire; the CLI sets it with `--hash-mode`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub hash_mode: Option<String>,
     /// With `symbol`: follow a definition that moved to another file in the same commit (paired by
-    /// an equal body fingerprint) as well as one whose file was renamed. Off by default; accepted on
-    /// the wire, kept out of the advertised schema (ADR-0022 byte ceiling); the CLI sets it with
-    /// `--follow-moves`.
+    /// an equal body fingerprint) as well as one whose file was renamed. Off by default. CLI-only:
+    /// kept out of the advertised schema (ADR-0022 byte ceiling) and refused on the wire; the CLI
+    /// sets it with `--follow-moves`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(skip)]
     pub follow_moves: bool,

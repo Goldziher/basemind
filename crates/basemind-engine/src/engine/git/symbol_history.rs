@@ -124,9 +124,19 @@ impl Walk<'_> {
         let span_ran_out = next_touching.is_none() && found.resume.is_some();
         let older = next_touching.or_else(|| found.resume.clone());
         // The transition commit itself touches the file it moved the definition out of; it is the
-        // state before the move, not a change.
+        // state before the move, not a change. Commits newer than it belong to the other file's
+        // present, not this one's history: the walk starts strictly older than the anchor. When the
+        // window starts past the anchor (a later page), the anchor is not in it and the commits are
+        // kept only when they are its ancestors.
         if let Some(anchor) = &seg.anchor {
-            commits.retain(|(_, commit)| &commit.sha != anchor);
+            match commits.iter().position(|(_, commit)| &commit.sha == anchor) {
+                Some(at) => {
+                    commits.drain(..=at);
+                }
+                None => {
+                    commits.retain(|(_, commit)| &commit.sha != anchor && self.repo.is_ancestor(&commit.sha, anchor))
+                }
+            }
         }
 
         let seed_sha = if commits.is_empty() {
@@ -270,7 +280,12 @@ impl Walk<'_> {
             .repo
             .commit_files_uncached(&commit.sha)
             .map_err(|e| EngineError::internal(format!("changed files: {e}")))?;
+        let seg_lang = detect_lang(self.ws, &seg.path);
         let mut checked = 0usize;
+        // A body alone is not an identity: identical boilerplate in another language, or another
+        // kind of definition, is not this one. A same-named candidate wins over an earlier
+        // fingerprint match in another file.
+        let mut fallback: Option<Seg> = None;
         for (path, kind) in files {
             if path == seg.path || kind == crate::git::ChangeKind::Deleted || checked == MOVE_FILES_MAX {
                 continue;
@@ -279,6 +294,9 @@ impl Walk<'_> {
             let Some(lang) = detect_lang(self.ws, &path) else {
                 continue;
             };
+            if Some(lang) != seg_lang {
+                continue;
+            }
             let Some((parent_bytes, parent_oid)) = self
                 .repo
                 .read_blob_at_rev_with_oid(&parent, &path)
@@ -292,6 +310,9 @@ impl Walk<'_> {
             };
             let symbols = &parent_entry.map.symbols;
             for symbol in symbols {
+                if seg.kind.is_some_and(|kind| symbol.kind != kind) {
+                    continue;
+                }
                 if symbol_body_fingerprint(&parent_entry, symbol, lang, self.hash_mode).as_deref() != Some(fp) {
                     continue;
                 }
@@ -302,17 +323,21 @@ impl Walk<'_> {
                     .iter()
                     .filter(|candidate| candidate.name == symbol.name && candidate.kind == symbol.kind)
                     .collect();
-                return Ok(Some(Seg {
-                    path,
+                let home = Seg {
+                    path: path.clone(),
                     name: symbol.name.clone(),
                     kind: Some(symbol.kind),
                     occurrence: occurrence_of(symbols, &same_name, symbol),
                     signature: Some(signature_key(symbols, &same_name, symbol)),
                     anchor: Some(commit.sha.clone()),
-                }));
+                };
+                if home.name == seg.name {
+                    return Ok(Some(home));
+                }
+                fallback.get_or_insert(home);
             }
         }
-        Ok(None)
+        Ok(fallback)
     }
 
     /// Whether the definition `symbol` (same name, kind and body) is still in `path` at `rev`. A

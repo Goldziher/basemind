@@ -721,7 +721,6 @@ mod tests {
             author_time_unix: 0,
             body: String::new(),
             files: Vec::new(),
-            old_path: None,
         }
     }
 

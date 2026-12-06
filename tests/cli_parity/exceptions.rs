@@ -132,27 +132,27 @@ pub fn all() -> Vec<Exception> {
         cli_only(
             "git log",
             "hash_mode",
-            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+            "CLI-only; kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
             "git log",
             "follow_moves",
-            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+            "CLI-only; kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
             "git symbol-history",
             "hash_mode",
-            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+            "CLI-only; kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
             "git symbol-history",
             "follow_moves",
-            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+            "CLI-only; kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
             "code outline",
             "metrics",
-            "accepted on the wire but kept out of the advertised schema (ADR-0022 byte ceiling)",
+            "CLI-only; kept out of the advertised schema (ADR-0022 byte ceiling)",
         ),
         cli_only(
             "agent inbox",

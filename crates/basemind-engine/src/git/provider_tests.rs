@@ -120,7 +120,6 @@ fn linear_history() -> LinearHistory {
         author_time_unix: 0,
         body: String::new(),
         files: vec![(RelPath::from("a.rs"), ChangeKind::Added)],
-        old_path: None,
     };
     let blobs = |text: &[u8]| BTreeMap::from([(RelPath::from("a.rs"), text.to_vec())]);
     LinearHistory {

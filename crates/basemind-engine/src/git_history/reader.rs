@@ -289,7 +289,6 @@ impl LocalDb {
             author_time_unix: meta.author_time_unix,
             body: String::new(),
             files,
-            old_path: None,
         }
     }
 

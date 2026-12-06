@@ -253,6 +253,32 @@ mod tests {
         assert_eq!(snapshot_id, 7);
     }
 
+    /// A cursor from before the payload carried a history segment decodes with none, not an error.
+    #[test]
+    fn an_old_format_cursor_decodes_without_a_segment() {
+        let c = Cursor::encode_in_memory(42, 7);
+        assert_eq!(c.decode_in_memory_at().expect("decode"), (42, 7, None));
+    }
+
+    /// The segment a symbol history follows a rename or move into survives the wire.
+    #[test]
+    fn a_cursor_carrying_a_history_segment_roundtrips() {
+        let segment = Segment {
+            path: crate::path::RelPath::from("src/lib.rs"),
+            name: "stable".to_string(),
+            kind: Some("function".to_string()),
+            occurrence: 1,
+            signature: Some(("fn stable()".to_string(), Some("A".to_string()), 0)),
+            anchor: Some("abc123".to_string()),
+        };
+        let c = Cursor::encode_in_memory_at(3, 7, Some(segment.clone()));
+        assert_eq!(
+            c.decode_in_memory_at().expect("decode"),
+            (3, 7, Some(segment)),
+            "the file, name and anchor the walk stopped on come back"
+        );
+    }
+
     #[test]
     fn prefix_upper_bound_increments_last_byte() {
         assert_eq!(prefix_upper_bound(b"prefix\x01"), Some(b"prefix\x02".to_vec()));

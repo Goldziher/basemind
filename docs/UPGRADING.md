@@ -41,10 +41,11 @@ findings; one run with `--tier medium` may. Nothing is rebuilt.
 
 ## Symbol history follows a signature
 
-`git_log` with a symbol identifies the definition by its signature as well as its position among the
-same-named definitions, so a history that used to follow another definition after one was inserted
-above it now lists the commits of the definition asked for. Nothing is rebuilt; the commits listed
-for such a symbol can change.
+`git_log` with a symbol identifies the definition by its signature and by its container's qualified
+name (the enclosing type or module) as well as its position among the same-named definitions. Two
+same-signature methods in different containers are told apart, so a history that used to follow
+whichever same-signature method came first can now list a different set of commits for an existing
+method; the `symbol_id` a call pins is unchanged. Nothing is rebuilt.
 
 ## Symbol history follows renames
 

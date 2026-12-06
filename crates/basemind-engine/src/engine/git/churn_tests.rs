@@ -13,7 +13,6 @@ fn commit(email: &str, files: &[(&str, ChangeKind)]) -> CommitInfo {
         author_time_unix: 0,
         body: String::new(),
         files: files.iter().map(|(path, kind)| (RelPath::from(*path), *kind)).collect(),
-        old_path: None,
     }
 }
 

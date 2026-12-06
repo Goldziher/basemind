@@ -78,8 +78,8 @@ Comments, whitespace, brackets, commas, semicolons and line ends never count in 
 Symbol history follows the file across a rename: when the commits touching `path` run out at a commit
 that renamed an older file into it, the walk continues with that file's earlier commits, and the
 cursor carries the file so the pages stay in one list. A definition moved to a *different* file is
-followed only with `follow_moves` (`git_log`'s wire field, kept out of its schema; CLI
-`--follow-moves`): the definition that appears is paired with one that disappeared in the same
+followed only with `follow_moves` (`git_log` has no such field; CLI `--follow-moves`): the definition
+that appears is paired with one that disappeared in the same
 commit with an equal body fingerprint. Off by default; the history then ends at the move and `notes`
 names the file the definition came from.
 

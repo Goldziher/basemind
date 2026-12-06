@@ -145,13 +145,6 @@ pub struct CommitInfo {
     /// branch was changed by that branch's own commits). A root commit, or a shallow clone's boundary
     /// commit, lists every file it holds as added. Empty when `include_files = false` was used.
     pub files: Vec<(crate::path::RelPath, ChangeKind)>,
-    /// The path this commit renamed the file named by the walk to, set only by a path-scoped walk
-    /// (`touching_span`) when the commit also has the file's previous name. `None` for a commit
-    /// that did not rename the file, and for an answer from the git-history index, whose stored
-    /// commit metadata does not carry it; symbol history detects a rename at the boundary on
-    /// demand instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_path: Option<crate::path::RelPath>,
 }
 
 /// One contiguous diff hunk between two file revisions. Line counts are 1-based.

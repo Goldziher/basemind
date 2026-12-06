@@ -62,7 +62,6 @@ pub(super) fn build_commit_info(local: &gix::Repository, id: gix::ObjectId, incl
         author_time_unix,
         body,
         files,
-        old_path: None,
     })
 }
 
@@ -232,10 +231,11 @@ fn entry_ident_at(tree: &gix::Tree<'_>, components: &[&[u8]]) -> Option<(gix::Ob
 }
 
 /// The path `rel` had before `commit_id` renamed it, when that commit renamed the file into `rel`:
-/// `rel` is present in the commit's tree and absent from at least one parent's, and the parent-to-
-/// commit diff pairs the appearance with a deletion as a rewrite. `None` for an ordinary change
-/// (the file is in every parent) without running the diff, so a path's history pays the rename
-/// detection only on the commits that created its name.
+/// `rel` is present in the commit's tree and absent from every readable parent's, and the parent-to-
+/// commit diff pairs the appearance with a deletion as a rewrite. A merge that took the path from
+/// one branch did not rename it into the merge, whatever the other branch deleted. `None` for an
+/// ordinary change (the file is in every parent) without running the diff, so a path's history pays
+/// the rename detection only on the commits that created its name.
 ///
 /// A copy is not a rename: `copy: true` rewrites name their source as still present.
 pub(super) fn renamed_from(
@@ -250,10 +250,20 @@ pub(super) fn renamed_from(
     let commit = local.find_commit(commit_id).ok()?;
     let tree = commit.tree().ok()?;
     entry_ident_at(&tree, &components)?;
-    for parent in readable_parent_trees(local, &commit) {
-        if entry_ident_at(&parent, &components).is_some() {
-            continue;
-        }
+    let parents = readable_parent_trees(local, &commit);
+    if parents.is_empty() {
+        return None;
+    }
+    // A merge that already has the path from one branch took it from there, not by a rename. The
+    // diff against a branch that lacks the path would pair its appearance with that branch's own
+    // unrelated deletion, so the path must be absent from every readable parent before the diff.
+    if parents
+        .iter()
+        .any(|parent| entry_ident_at(parent, &components).is_some())
+    {
+        return None;
+    }
+    for parent in &parents {
         let mut platform = parent.changes().ok()?;
         // A history that follows names does not take the checkout's `diff.renames` setting into
         // account: the walk is about the file, and git's defaults are rename tracking on.
@@ -573,9 +583,8 @@ impl Repo {
             #[cfg(test)]
             TOUCHING_TESTS.with(|tests| tests.set(tests.get() + 1));
             if commit_touches_path(&local, id, rel.as_bytes())
-                && let Some(mut commit) = build_commit_info(&local, id, false)
+                && let Some(commit) = build_commit_info(&local, id, false)
             {
-                commit.old_path = renamed_from(&local, id, rel.as_bytes());
                 found.commits.push((position, commit));
                 if found.commits.len() >= take {
                     break;

@@ -499,27 +499,13 @@ fn a_symbol_history_follows_its_file_across_a_rename() {
             .collect::<Vec<_>>()
     );
 
-    // The rename commit records the path it came from on the commit itself.
+    // The rename commit names the path it came from.
     let repo = ws.repo.as_ref().expect("a repository");
     assert_eq!(
         repo.renamed_from(&rename, &RelPath::from("src/moved.rs"))
             .expect("rename detection"),
         Some(RelPath::from("src/steady.rs")),
         "the rename commit names its source"
-    );
-    let head = repo.info().expect("repo info").head_sha.expect("a head");
-    let span = repo
-        .touching_span(&head, &RelPath::from("src/moved.rs"), 0, 10, 100)
-        .expect("a path walk");
-    let rename_commit = span
-        .commits
-        .iter()
-        .find(|(_, commit)| commit.sha == rename)
-        .expect("the rename commit is in the path's history");
-    assert_eq!(
-        rename_commit.1.old_path.as_ref(),
-        Some(&RelPath::from("src/steady.rs")),
-        "a path walk records the rename source on the commit"
     );
 }
 
@@ -603,4 +589,267 @@ fn without_follow_moves_the_history_ends_at_the_move_and_says_so() {
         note.contains("follow_moves") && note.contains("src/lib.rs"),
         "the note names the flag and the file the definition came from: {note}"
     );
+}
+
+/// [`moved_symbol_history`] with the file the definition left edited after the move: the edits on
+/// both sides of the move must still pair as before/after, with no removal on the old file.
+fn moved_symbol_history_edited_source_after(root: &Path) {
+    moved_symbol_history(root);
+    std::fs::write(root.join("src/lib.rs"), "pub fn keep() -> u32 {\n    2\n}\n").unwrap();
+    git_at(root, &["commit", "-qam", "edit source after"], 5_000);
+}
+
+/// A moved definition's history walks only the commits before the move on the file it came from: a
+/// commit that touched that file after the move is the other file's state, not a removal.
+#[test]
+fn a_source_edit_after_the_move_is_not_reported_on_the_file_it_came_from() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    moved_symbol_history_edited_source_after(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let followed = history_at(&ws, "src/other.rs", "stable", true, None, None)
+        .expect("`stable` has a history on both sides of the move");
+    assert_eq!(
+        changes(&followed),
+        [
+            ("modified", "edit after"),
+            ("modified", "edit before"),
+            ("introduced", "introduce"),
+        ],
+        "nothing after the move is compared against the pre-move file: note: {:?}",
+        followed.notes
+    );
+}
+
+/// A TypeScript definition moves from `src/lib.ts` to `src/other.ts` while an identical JavaScript
+/// body disappears from `src/decoy.js` in the same commit: only the language tells them apart.
+fn cross_language_move_history(root: &Path) {
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let lib = "function stable() {\n    return 1;\n}\n\nfunction keep() {\n    return 0;\n}\n";
+    let decoy = "function stable() {\n    return 2;\n}\n";
+    std::fs::write(root.join("src/lib.ts"), lib).unwrap();
+    std::fs::write(root.join("src/decoy.js"), decoy).unwrap();
+    std::fs::write(root.join("src/other.ts"), "function untouched() {\n    return 0;\n}\n").unwrap();
+    git(root, &["add", "-A"]);
+    git_at(root, &["commit", "-qm", "introduce"], 1_000);
+    std::fs::write(root.join("src/decoy.js"), decoy.replace("return 2;", "return 8;")).unwrap();
+    git_at(root, &["commit", "-qam", "decoy tweak"], 2_000);
+    std::fs::write(root.join("src/lib.ts"), lib.replace("return 1;", "return 8;")).unwrap();
+    git_at(root, &["commit", "-qam", "edit before"], 3_000);
+    std::fs::write(root.join("src/lib.ts"), "function keep() {\n    return 0;\n}\n").unwrap();
+    std::fs::write(
+        root.join("src/other.ts"),
+        "function untouched() {\n    return 0;\n}\n\nfunction stable() {\n    return 8;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/decoy.js"), "function stable() {\n    return 9;\n}\n").unwrap();
+    git_at(root, &["commit", "-qam", "move stable"], 4_000);
+    std::fs::write(
+        root.join("src/other.ts"),
+        "function untouched() {\n    return 0;\n}\n\nfunction stable() {\n    return 9;\n}\n",
+    )
+    .unwrap();
+    git_at(root, &["commit", "-qam", "edit after"], 5_000);
+}
+
+/// An identical body in another language is not the definition that moved: the walk follows the
+/// TypeScript file, not the JavaScript body that disappeared in the same commit.
+#[test]
+fn a_move_is_not_followed_to_an_identical_body_in_another_language() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    cross_language_move_history(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let followed = history_at(&ws, "src/other.ts", "stable", true, None, None)
+        .expect("`stable` has a history on both sides of the move");
+    assert_eq!(
+        changes(&followed),
+        [
+            ("modified", "edit after"),
+            ("modified", "edit before"),
+            ("introduced", "introduce"),
+        ],
+        "the JavaScript body is not this definition: note: {:?}",
+        followed.notes
+    );
+}
+
+/// A merge that already has the path from one branch did not create it by rename, even when the
+/// other branch deleted a file similar enough to pair with it.
+fn merge_with_a_similar_deletion(root: &Path) -> String {
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/lib.rs"), "pub fn keep() -> u32 {\n    0\n}\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "init"]);
+    let body = "pub fn stable() -> u32 {\n    8\n}\n";
+    git(root, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(root.join("src/old.rs"), body).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "side adds old"]);
+    git(root, &["checkout", "-q", "-"]);
+    std::fs::write(root.join("src/new.rs"), body).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "main adds new"]);
+    git(root, &["merge", "--no-commit", "--no-ff", "side"]);
+    git(root, &["rm", "-q", "-f", "src/old.rs"]);
+    git(root, &["commit", "-qm", "merge"]);
+    git_output(root, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_merge_that_keeps_the_path_is_not_a_rename_into_it() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    let merge = merge_with_a_similar_deletion(root);
+    let ws = workspace_over(root, cache_dir.path());
+    let repo = ws.repo.as_ref().expect("a repository");
+
+    assert_eq!(
+        repo.renamed_from(&merge, &RelPath::from("src/new.rs"))
+            .expect("rename detection"),
+        None,
+        "the merge took `src/new.rs` from one branch; the other branch's deletion is not its source"
+    );
+}
+
+/// A copy leaves its source in place, and a swap leaves both paths in place: neither is a rename
+/// into the path.
+#[test]
+fn a_copy_or_a_swap_is_not_a_rename() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    crate::store::init_isolated_cache();
+    let _ = crate::lang::ensure_grammars().expect("grammar bootstrap");
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/a.rs"), "pub fn a() -> u32 {\n    0\n}\n").unwrap();
+    std::fs::write(root.join("src/b.rs"), "pub fn b() -> u32 {\n    1\n}\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "init"]);
+    std::fs::copy(root.join("src/a.rs"), root.join("src/copy.rs")).unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "copy"]);
+    let copy = git_output(root, &["rev-parse", "HEAD"]);
+    std::fs::write(root.join("src/a.rs"), "pub fn b() -> u32 {\n    1\n}\n").unwrap();
+    std::fs::write(root.join("src/b.rs"), "pub fn a() -> u32 {\n    0\n}\n").unwrap();
+    git(root, &["commit", "-qam", "swap"]);
+    let swap = git_output(root, &["rev-parse", "HEAD"]);
+    let ws = workspace_over(root, cache_dir.path());
+    let repo = ws.repo.as_ref().expect("a repository");
+
+    assert_eq!(
+        repo.renamed_from(&copy, &RelPath::from("src/copy.rs"))
+            .expect("copy detection"),
+        None,
+        "the source of a copy stays where it was"
+    );
+    assert_eq!(
+        repo.renamed_from(&swap, &RelPath::from("src/a.rs"))
+            .expect("swap detection"),
+        None,
+        "both paths exist in the parent, so neither was renamed"
+    );
+    assert_eq!(
+        repo.renamed_from(&swap, &RelPath::from("src/b.rs"))
+            .expect("swap detection"),
+        None,
+        "both paths exist in the parent, so neither was renamed"
+    );
+}
+
+/// Paging with a limit of one follows the move across pages: the cursor carries the file the walk
+/// followed back to, so the next page reads the pre-move file.
+#[test]
+fn follow_moves_pages_across_the_move_in_the_source_file() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    moved_symbol_history(root);
+    let ws = workspace_over(root, cache_dir.path());
+
+    let mut seen = Vec::new();
+    let mut cursor = None;
+    let mut first_cursor = None;
+    loop {
+        let page = history_at(&ws, "src/other.rs", "stable", true, Some(1), cursor).expect("a page");
+        if first_cursor.is_none() {
+            first_cursor = page.next_cursor.clone();
+        }
+        seen.extend(
+            changes(&page)
+                .into_iter()
+                .map(|(change, summary)| (change, summary.to_string())),
+        );
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let expected = [
+        ("modified", "edit after"),
+        ("modified", "edit before"),
+        ("introduced", "introduce"),
+    ];
+    assert_eq!(
+        seen,
+        expected
+            .into_iter()
+            .map(|(change, summary)| (change, summary.to_string()))
+            .collect::<Vec<_>>()
+    );
+
+    let (_, _, segment) = first_cursor
+        .expect("the first page continues")
+        .decode_in_memory_at()
+        .expect("decode");
+    assert_eq!(
+        segment.expect("the cursor names the file it followed").path,
+        RelPath::from("src/lib.rs"),
+        "the page after the first reads the pre-move file"
+    );
+}
+
+/// A cursor minted before the walk carried a segment (the old in-memory shape) still decodes and
+/// resumes the history.
+#[test]
+fn an_old_format_cursor_resumes_a_history() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let root = repo_dir.path();
+    let ws = unscanned(root, cache_dir.path());
+    for (seconds, value) in [(2_000, "8"), (3_000, "9")] {
+        std::fs::write(
+            root.join("src/steady.rs"),
+            STEADY_RS.replace("    7\n", &format!("    {value}\n")),
+        )
+        .unwrap();
+        git_at(root, &["commit", "-qam", &format!("value {value}")], seconds);
+    }
+    // The snapshot a page's cursor carries is the list the walk paged, index or live; reuse it so
+    // this old-format (no-segment) cursor is held to the same list.
+    let first = history_at(&ws, "src/steady.rs", "stable", false, Some(1), None).expect("a page");
+    let (_, snapshot, _) = first
+        .next_cursor
+        .expect("the first page continues")
+        .decode_in_memory_at()
+        .expect("decode");
+    // Offset 2 is the oldest of the three commits touching the file: the introduction.
+    let cursor = crate::engine::cursor::Cursor::encode_in_memory(2, snapshot);
+    let page = history_at(&ws, "src/steady.rs", "stable", false, None, Some(cursor)).expect("a page");
+    assert_eq!(changes(&page), [("introduced", "init")]);
 }
