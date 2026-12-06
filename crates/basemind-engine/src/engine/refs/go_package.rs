@@ -5,9 +5,9 @@
 //! reaches; a pinned definition in another package's directory is therefore not called, and the
 //! row is `elsewhere` rather than `name_only`.
 //!
-//! Only `name_only` rows are graded, and a receiver the file binds locally (a parameter, a local, a
-//! field) is not graded even when its name matches an import: the locals query records that binding,
-//! so the name coincidence is never taken for a package.
+//! Only `name_only` rows are graded. A receiver the file binds as a parameter or local is skipped
+//! through the locals binding, and a receiver that is itself a selector field is skipped lexically,
+//! so a name coinciding with an import is never taken for a package.
 
 use ahash::AHashMap;
 
@@ -39,7 +39,8 @@ pub(crate) fn grade_go_package_calls(
         let Some((receiver, receiver_start)) = receiver else {
             continue;
         };
-        // A parameter, local or field recorded at the receiver is a variable, not a package.
+        // A parameter or local recorded at the receiver is a variable, not a package. A selector
+        // field (`s.log.New()`) never reaches here: `receiver_at` refuses it lexically.
         if sources.binding(idx, &hit.path, receiver_start, &receiver).is_some() {
             continue;
         }

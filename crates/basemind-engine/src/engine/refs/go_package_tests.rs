@@ -123,8 +123,6 @@ fn a_local_variable_named_like_a_package_stays_name_only() {
     assert_eq!(fixture.grade(A, "local.go", "b.New", "New"), Resolution::NameOnly);
 }
 
-/// A parameter or local that shadows an import of the same name is still a variable: the file binds
-/// it, so the name coincidence is no proof of a package call.
 /// A receiver that is itself a selector field (`s.log.New()`) is a struct field, not a package.
 #[test]
 fn a_field_receiver_stays_name_only_even_when_the_file_imports_that_name() {
@@ -132,6 +130,8 @@ fn a_field_receiver_stays_name_only_even_when_the_file_imports_that_name() {
     assert_eq!(fixture.grade(A, "chained.go", "log.New", "New"), Resolution::NameOnly);
 }
 
+/// A parameter or local that shadows an import of the same name is still a variable: the file binds
+/// it, so the name coincidence is no proof of a package call.
 #[test]
 fn a_shadowing_local_stays_name_only_even_when_the_file_imports_that_name() {
     let fixture = Fixture::new(&packages());
