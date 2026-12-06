@@ -29,7 +29,7 @@ unquoted backslash as an escape, and PowerShell takes `'C:\work\checkout'` as wr
   each worktree has its own.
   `basemind doctor --root /work/checkout` prints the root it resolved.
 - A root must be a git repository or hold a `basemind.toml` (`basemind manual indexing`); a scan
-  refuses any other directory, and a query refuses it before opening a workspace folder, as does a
+  refuses any other directory, and a query refuses it before opening a workspace directory, as does a
   daemon a query is forwarded to. A `--root` that does not exist is refused the same way.
 - Path arguments are relative to the root, not to the shell's directory: `src/lib.rs` is
   `<root>/src/lib.rs` wherever the command runs. Write them with forward slashes.

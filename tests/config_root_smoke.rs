@@ -337,3 +337,39 @@ fn query_with_a_non_project_root_is_refused_and_creates_no_cache_dir() {
         "a refused root must create no workspace directory: {stderr}"
     );
 }
+
+/// `admin tokens` counts stdin and needs no workspace, so a non-project (even missing) root must
+/// not refuse it: benchmarks and eval gates pipe text through it from anywhere.
+#[cfg(feature = "tokenizer")]
+#[test]
+fn admin_tokens_runs_outside_a_project() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .args([
+            "--root",
+            tmp.path().join("missing").to_str().expect("utf-8"),
+            "admin",
+            "tokens",
+            "--stdin",
+        ])
+        .env("BASEMIND_DATA_HOME", tmp.path().join("data"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn basemind");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"hello world")
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().is_ok(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

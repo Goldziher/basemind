@@ -478,7 +478,14 @@ fn run() -> Result<()> {
         Some(p) => p.canonicalize().unwrap_or(p),
         None => std::env::current_dir().context("read the current directory (pass --root to name the repository)")?,
     };
-    let root = basemind::config::discover_root_with_basemind(&start);
+    // Only widen a root that is a directory. A missing `--root` must reach the verdict as the path
+    // the caller named: widening it would let a typo under a `basemind.toml` ancestor resolve to
+    // that ancestor and query the wrong workspace instead of failing.
+    let root = if start.is_dir() {
+        basemind::config::discover_root_with_basemind(&start)
+    } else {
+        start.clone()
+    };
     if root != start {
         tracing::info!(
             resolved_root = %root.display(),
