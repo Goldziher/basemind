@@ -149,6 +149,18 @@ inherit .members
   edge @name.dot -> @declaration.members
 }
 
+; `namespace Geo;` puts the types after it in Geo: the namespace is a definition of its name whose
+; members are the members of the file.
+(compilation_unit (file_scoped_namespace_declaration name: (identifier) @name)) @unit {
+  node @name.def
+  node @name.dot
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @unit.members -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @unit.members
+}
+
 ; `class D : B`: the members of D continue into the members of B.
 [
   (class_declaration (base_list (identifier) @base)) @declaration
@@ -319,6 +331,31 @@ inherit .members
   edge @name.ref -> @name.dot
   edge @name.dot -> @name.object
   edge @name.object -> @name.scope
+}
+
+; `A.B.C`: each name is looked up through the chain of names to its left.
+(member_access_expression name: (identifier) @name) @expr {
+  node @expr.chain_name
+  node @expr.chain_dot
+  attr (@expr.chain_name) push_node = @name
+  attr (@expr.chain_dot) push_symbol = "."
+  edge @expr.chain_name -> @expr.chain_dot
+}
+
+(member_access_expression expression: (identifier) name: (identifier) @name) @expr {
+  edge @expr.chain_dot -> @name.object
+}
+
+(member_access_expression
+  expression: (member_access_expression) @inner
+  name: (identifier) @name) @expr {
+  node @name.ref
+  node @name.dot
+  attr (@name.ref) node_reference = @name
+  attr (@name.dot) push_symbol = "."
+  edge @name.ref -> @name.dot
+  edge @name.dot -> @inner.chain_name
+  edge @expr.chain_dot -> @inner.chain_name
 }
 
 (member_access_expression expression: "this" name: (identifier) @name) {
