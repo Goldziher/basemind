@@ -9,6 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use basemind::config::ConfigV1;
+use basemind::data_root::DataRoot;
+use basemind::engine::{Engine, EngineConfig};
+use basemind::scanner::{EmbedMode, ScanSource};
+use basemind::store::{Store, VIEW_WORKING};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -72,8 +77,23 @@ fn repo() -> TempDir {
 }
 
 fn scan(root: &Path, home: &Path) -> Value {
-    let output = run_ok(cli(home).args(["--root", root.to_str().expect("utf8 root"), "scan", "--json"]));
+    scan_with(root, home, &[])
+}
+
+fn scan_with(root: &Path, home: &Path, extra: &[&str]) -> Value {
+    let mut command = cli(home);
+    command.args(["--root", root.to_str().expect("utf8 root"), "scan", "--json"]);
+    command.args(extra);
+    let output = run_ok(&mut command);
     serde_json::from_slice(&output.stdout).expect("scan json")
+}
+
+fn status(root: &Path, home: &Path, extra: &[&str]) -> Value {
+    let mut command = cli(home);
+    command.args(["--root", root.to_str().expect("utf8 root"), "status", "--json"]);
+    command.args(extra);
+    let output = run_ok(&mut command);
+    serde_json::from_slice(&output.stdout).expect("status json")
 }
 
 fn export(root: &Path, home: &Path, archive: &Path) -> Value {
@@ -193,6 +213,25 @@ fn group_dir(home: &Path) -> PathBuf {
     entries.next().expect("one group").path()
 }
 
+/// The first file named `name` anywhere under `root`.
+fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(path),
+                Ok(kind) if kind.is_file() && entry.file_name() == name => return Some(path),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn an_imported_index_reports_every_file_unchanged_on_the_first_scan() {
     let homes = homes();
@@ -210,6 +249,123 @@ fn an_imported_index_reports_every_file_unchanged_on_the_first_scan() {
         "{}",
         String::from_utf8_lossy(&imported.stderr)
     );
+    let second = scan(repo.path(), &homes.target);
+    assert_eq!(second["updated"], 0, "{second}");
+    assert_eq!(second["removed"], 0, "{second}");
+    assert_eq!(second["skipped_unchanged"], 2, "{second}");
+}
+
+#[test]
+fn an_import_under_another_workspace_id_rebinds_the_view_and_scans_unchanged() {
+    let homes = homes();
+    let repo = repo();
+    let first = scan(repo.path(), &homes.source);
+    assert_eq!(first["updated"], 2, "{first}");
+    let archive = homes._source.path().join("seed.tar");
+    export(repo.path(), &homes.source, &archive);
+    let imported_ids = ["--workspace-id", "imported-ws", "--group-id", "imported-group"];
+
+    let imported = import(repo.path(), &homes.target, &archive, &imported_ids);
+    assert!(
+        imported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+
+    // The imported map says where it came from before any scan touches it.
+    let before = status(repo.path(), &homes.target, &imported_ids);
+    assert_eq!(before["workspace_id"], "imported-ws", "{before}");
+    assert_eq!(before["group_id"], "imported-group", "{before}");
+    assert_eq!(before["file_count"], 2, "{before}");
+    assert_eq!(before["provenance"]["origin"], "imported", "{before}");
+    let history = before["provenance"]["history"].as_array().expect("provenance history");
+    assert!(
+        history
+            .iter()
+            .any(|step| step["origin"] == "imported" && step["archive_digest"].is_string()),
+        "an imported pass should name the archive: {before}"
+    );
+
+    // The rebind moved the view record from the exporter's id to the target's, so a scan under the
+    // target ids finds the imported map instead of rebuilding it.
+    let second = scan_with(repo.path(), &homes.target, &imported_ids);
+    assert_eq!(second["updated"], 0, "{second}");
+    assert_eq!(second["removed"], 0, "{second}");
+    assert_eq!(second["skipped_unchanged"], 2, "{second}");
+
+    let after = status(repo.path(), &homes.target, &imported_ids);
+    assert_eq!(after["file_count"], 2, "{after}");
+    assert_eq!(after["provenance"]["origin"], "imported", "{after}");
+
+    // The import lives under the target id only; the root-derived workspace is untouched.
+    let default = status(repo.path(), &homes.target, &[]);
+    assert_eq!(default["file_count"], 0, "{default}");
+}
+
+#[test]
+fn an_export_of_an_incremental_index_applies_and_rebases_its_delta_log() {
+    let homes = homes();
+    let repo = repo();
+    // A delta log is appended by a store that already holds a base map, so the full and incremental
+    // passes share one open store (a fresh CLI `rescan` writes the base again).
+    let mut engine_config = EngineConfig::default();
+    engine_config.data_root = DataRoot::new(&homes.source);
+    engine_config.trust.allow_any_root = true;
+    let _engine = Engine::new(engine_config).expect("in-process engine on the source data home");
+    let config = ConfigV1::with_defaults();
+    let mut store = Store::open(repo.path(), VIEW_WORKING).expect("open source store");
+    let first = basemind::scanner::scan(
+        repo.path(),
+        &mut store,
+        &config,
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        basemind::scan_retrieval::Retrieval::none(),
+    )
+    .expect("full scan");
+    assert_eq!(first.stats.updated, 2, "{first:?}");
+
+    // An incremental pass writes the changed entry to `index.delta` instead of the base map.
+    let alpha = repo.path().join("src/alpha.rs");
+    fs::write(
+        &alpha,
+        "pub fn alpha(n: i32) -> i32 {\n    n + 100\n}\n\npub struct Beta {\n    pub x: i32,\n}\n",
+    )
+    .expect("edit alpha");
+    let rescanned = basemind::scanner::scan_paths(
+        repo.path(),
+        &mut store,
+        &config,
+        &[alpha],
+        EmbedMode::Deferred,
+        basemind::scan_retrieval::Retrieval::none(),
+    )
+    .expect("incremental scan");
+    assert_eq!(rescanned.stats.updated, 1, "{rescanned:?}");
+    drop(store);
+
+    let delta = find_file(&homes.source, "index.delta").expect("the incremental scan wrote a delta log");
+    assert!(
+        fs::metadata(&delta).expect("delta metadata").len() > 0,
+        "the delta log is empty at {}",
+        delta.display()
+    );
+
+    // The export applies the log into one base map, so the archive's base carries the edited entry
+    // and no log stamped with the exporter's base.
+    let archive = homes._source.path().join("seed.tar");
+    export(repo.path(), &homes.source, &archive);
+    let imported = import(repo.path(), &homes.target, &archive, &[]);
+    assert!(
+        imported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&imported.stderr)
+    );
+    assert!(
+        find_file(&homes.target, "index.delta").is_none(),
+        "the import carried a log stamped with the exporter's base"
+    );
+
     let second = scan(repo.path(), &homes.target);
     assert_eq!(second["updated"], 0, "{second}");
     assert_eq!(second["removed"], 0, "{second}");
