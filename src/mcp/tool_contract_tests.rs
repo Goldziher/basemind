@@ -715,3 +715,57 @@ mod single_payload {
         assert_eq!(single_payload(bare).structured_content, Some(json!({ "total": 1 })));
     }
 }
+
+/// A malformed request for a standard MCP method falls through rmcp's untagged request union to
+/// the catch-all. The method exists, so the answer is invalid params naming the shape, never
+/// "method not found" (which a client reads as "this server has no tools"). A method this server
+/// does not implement keeps the default.
+#[test]
+fn tools_call_with_malformed_params_is_invalid_params() {
+    use rmcp::model::{CustomRequest, ErrorCode};
+    let error = |method: &str, params: Option<Value>| {
+        super::server_handler::custom_request_error(&CustomRequest::new(method, params))
+    };
+
+    let missing_name = error("tools/call", Some(serde_json::json!({"arguments": {}})));
+    assert_eq!(missing_name.code, ErrorCode::INVALID_PARAMS, "{missing_name:?}");
+    assert!(missing_name.message.contains("`name`"), "{missing_name:?}");
+
+    for (method, params) in [
+        (
+            "tools/call",
+            Some(serde_json::json!({"name": "code_symbols", "arguments": [1]})),
+        ),
+        (
+            "tools/call",
+            Some(serde_json::json!({"name": "code_symbols", "arguments": "x"})),
+        ),
+        ("tools/call", None),
+        ("tools/call", Some(Value::Null)),
+        ("tools/list", Some(serde_json::json!({"cursor": 1}))),
+        ("resources/read", Some(serde_json::json!({"uri": 7}))),
+        ("prompts/get", Some(serde_json::json!({"name": 3}))),
+        ("completion/complete", Some(serde_json::json!({}))),
+        ("initialize", Some(serde_json::json!({}))),
+        ("tasks/get", Some(serde_json::json!({}))),
+        ("tasks/update", Some(serde_json::json!({}))),
+        ("tasks/cancel", Some(serde_json::json!({}))),
+        ("server/discover", Some(serde_json::json!([]))),
+        ("server/discover", Some(serde_json::json!({"_meta": 5}))),
+    ] {
+        let refused = error(method, params);
+        assert_eq!(refused.code, ErrorCode::INVALID_PARAMS, "{method}: {refused:?}");
+    }
+
+    // A well-formed standard request never reaches the catch-all; if its params do parse, the
+    // helper leaves the catch-all's answer in place rather than inventing one.
+    let discover = error(
+        "server/discover",
+        Some(serde_json::json!({"_meta": {"progressToken": 1}})),
+    );
+    assert_eq!(discover.code, ErrorCode::METHOD_NOT_FOUND, "{discover:?}");
+
+    // A method this server does not implement keeps -32601.
+    let unknown = error("basemind/does-not-exist", Some(serde_json::json!({})));
+    assert_eq!(unknown.code, ErrorCode::METHOD_NOT_FOUND);
+}

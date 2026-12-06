@@ -1,12 +1,15 @@
 //! `ServerHandler` trait implementation for [`BasemindServer`], split out of `mod.rs` to keep both
-//! files under the 1000-line module cap. Behavior is unchanged: this is the same `#[tool_handler]`
-//! impl the macro would generate around the hand-written `list_tools` / `call_tool` / `get_tool` /
-//! prompt / completion overrides.
+//! files under the 1000-line module cap. This is the same `#[tool_handler]` impl the macro would
+//! generate around the hand-written `list_tools` / `call_tool` / `get_tool` / prompt / completion
+//! overrides, plus `on_custom_request`, which turns a malformed standard request into invalid
+//! params instead of the default method-not-found.
 
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CacheScope, CompleteRequestParams, CompleteResult, GetPromptRequestParams, GetPromptResponse, ListPromptsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CacheScope, CallToolRequestParams, CancelTaskParams, CompleteRequestParams, CompleteResult, CustomRequest,
+    DiscoverRequestParams, ErrorCode, GetPromptRequestParams, GetPromptResponse, GetTaskParams,
+    InitializeRequestParams, ListPromptsResult, PaginatedRequestParams, ReadResourceRequestParams, ServerCapabilities,
+    ServerConfig, UpdateTaskParams,
 };
 use rmcp::tool_handler;
 use tracing::Instrument;
@@ -86,6 +89,87 @@ impl BasemindServer {
     }
 }
 
+/// The error a request that fell through to rmcp's catch-all gets.
+///
+/// rmcp's `ClientRequest` is an untagged union whose last variant is [`CustomRequest`], so a
+/// standard method whose params do not deserialize (a `tools/call` with no `name`, or
+/// `arguments` that is not an object) arrives here instead of at its typed handler. The method
+/// exists and only its params are invalid: answer `-32602` naming the shape the method takes, not
+/// `-32601`, which a client reads as "this server does not support tools". A genuinely unknown
+/// method keeps `-32601`.
+pub(super) fn custom_request_error(request: &CustomRequest) -> rmcp::ErrorData {
+    let Some(detail) = invalid_params_detail(&request.method, request.params.as_ref()) else {
+        return rmcp::ErrorData::new(ErrorCode::METHOD_NOT_FOUND, request.method.clone(), None);
+    };
+    rmcp::ErrorData::invalid_params(format!("`{}`: {detail}", request.method), None)
+}
+
+/// Why a standard method's params did not deserialize, or `None` for a method this server does not
+/// know (or params that do parse, which never reach the catch-all in practice).
+fn invalid_params_detail(method: &str, params: Option<&serde_json::Value>) -> Option<String> {
+    let params = params.cloned().unwrap_or(serde_json::Value::Null);
+    let (parsed, shape): (Result<(), serde_json::Error>, &str) = match method {
+        "tools/call" => (
+            serde_json::from_value::<CallToolRequestParams>(params).map(|_| ()),
+            "an object with `name` and an optional `arguments` object",
+        ),
+        "tools/list" | "prompts/list" | "resources/list" | "resources/templates/list" => (
+            serde_json::from_value::<Option<PaginatedRequestParams>>(params).map(|_| ()),
+            "an optional cursor object",
+        ),
+        "resources/read" => (
+            serde_json::from_value::<ReadResourceRequestParams>(params).map(|_| ()),
+            "an object with a `uri` string",
+        ),
+        "prompts/get" => (
+            serde_json::from_value::<GetPromptRequestParams>(params).map(|_| ()),
+            "an object with a `name` string and optional `arguments`",
+        ),
+        "completion/complete" => (
+            serde_json::from_value::<CompleteRequestParams>(params).map(|_| ()),
+            "an object with `ref` and `argument`",
+        ),
+        "initialize" => (
+            serde_json::from_value::<InitializeRequestParams>(params).map(|_| ()),
+            "an object with `protocolVersion`, `capabilities` and `clientInfo`",
+        ),
+        "tasks/get" => (
+            serde_json::from_value::<GetTaskParams>(params).map(|_| ()),
+            "an object with a `taskId` string",
+        ),
+        "tasks/update" => (
+            serde_json::from_value::<UpdateTaskParams>(params).map(|_| ()),
+            "an object with a `taskId` string and `inputResponses`",
+        ),
+        "tasks/cancel" => (
+            serde_json::from_value::<CancelTaskParams>(params).map(|_| ()),
+            "an object with a `taskId` string",
+        ),
+        "server/discover" => {
+            let serde_json::Value::Object(mut map) = params else {
+                return Some(
+                    "params are required; `server/discover` takes an object with no fields (an optional `_meta`)"
+                        .to_owned(),
+                );
+            };
+            // `DiscoverRequestParams` is a zero-field struct, so its own deserializer accepts an
+            // array or null; validate the wire shape the transport requires instead.
+            let meta = map.remove("_meta");
+            let parsed = serde_json::from_value::<DiscoverRequestParams>(serde_json::Value::Object(map))
+                .map(|_| ())
+                .and_then(|()| match meta {
+                    None => Ok(()),
+                    Some(meta) => serde_json::from_value::<Option<rmcp::model::RequestMetaObject>>(meta).map(|_| ()),
+                });
+            (parsed, "an object with no fields (an optional `_meta`)")
+        }
+        _ => return None,
+    };
+    parsed
+        .err()
+        .map(|error| format!("invalid params ({error}); it takes {shape}"))
+}
+
 /// The W3C `traceparent` a request carries in its `_meta`: the params' own map first, then the one
 /// the transport lifted into the request context. `None` when neither holds one.
 fn traceparent_of<'a>(
@@ -130,6 +214,17 @@ impl ServerHandler for BasemindServer {
             crate::trace_context::set_parent(&span, traceparent);
         }
         self.call_tool_in(request, context).instrument(span).await
+    }
+
+    /// The catch-all rmcp's untagged request union sends a standard method to when its params do
+    /// not deserialize. Answer invalid params, not the catch-all's method-not-found (see
+    /// `custom_request_error`); a method this server does not know keeps that default.
+    async fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CustomResult, rmcp::ErrorData> {
+        Err(custom_request_error(&request))
     }
 
     /// SEP-2663 `tasks/get`: report the current state of a spawned task. Thin delegation to the
