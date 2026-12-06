@@ -73,6 +73,15 @@
 
 (type_list
   (type_identifier) @impl.trait_name) @impl.range
+;; A generic (`implements Handler<Event>`), a qualified (`implements pkg.Handler`) and a generic
+;; qualified interface named by its last segment. The implementor is inferred from the declaration
+;; the range belongs to, as for the bare name above.
+(type_list
+  (generic_type (type_identifier) @impl.trait_name)) @impl.range
+(type_list
+  (scoped_type_identifier (type_identifier) @impl.trait_name .)) @impl.range
+(type_list
+  (generic_type (scoped_type_identifier (type_identifier) @impl.trait_name .))) @impl.range
 
 ;; `class Child extends Base`, `extends Base<T>`, `extends pkg.Base` and `extends pkg.Base<T>`: the
 ;; superclass is an inheritance edge as an `implements` entry is, named by its last segment.
