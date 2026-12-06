@@ -1,33 +1,46 @@
-//! A portable archive of the content-addressed blob store, to seed another data home.
+//! A portable archive of one workspace's index, file map and blobs, to seed another data home.
 //!
 //! A first scan of a large repository is expensive, and a CI job, a container image or an air-gapped
-//! install often starts with an empty data home. `basemind index export` writes the blobs of this
-//! binary's namespace to a tar; `basemind index import` reads one into the current data home, so the
-//! first scan finds every blob it needs already in place and extracts nothing.
+//! install often starts with an empty data home. `basemind index export` writes one workspace's group
+//! index, its view's file map and the blobs those maps reference to a tar; `basemind index import`
+//! reads one into the current data home and attaches the index to a target workspace, so the first
+//! scan finds every file unchanged instead of walking, hashing and rebuilding the index.
 //!
 //! Layout (versioned by [`ARCHIVE_LAYOUT`], apart from the on-disk formats): a `manifest.json` entry
-//! first, then one `blobs/<name>` entry per blob, where `<name>` is the blob file name
-//! (`<64 hex>.<tier>.msgpack`) whatever layout the exporting data home shards its namespace in. The
-//! manifest stamps the archive with the format constants it was written under and lists every blob
-//! with its size and BLAKE3 digest.
+//! first, then the entries the manifest lists:
 //!
-//! An archive is untrusted input to a content-addressed cache, so an import:
+//! - `group/index.fjall/...`: the files of the workspace group's Fjall index, relative to its
+//!   database directory, so an archive attaches to whichever release-minor namespace the importing
+//!   binary uses. `group/lance/...` and `group/code-lance/...` are its vector stores.
+//! - `view/index.msgpack`: the workspace view's file map, written as one base file (its delta log is
+//!   applied before export, so the archive never needs the log's base stamp).
+//! - `blobs/<name>`: every blob referenced by the file map (`<64 hex>.<tier>.msgpack`), whatever
+//!   layout the exporting data home shards its namespace in.
+//!
+//! The manifest stamps the archive with the format constants it was written under, the workspace and
+//! group ids, the view name, the embedding model key, and every entry with its size and BLAKE3
+//! digest. Vectors are included by default (the group's `lance/` and `code-lance/` stores); an import
+//! refuses an archive whose embedding model key differs from the target's unless `--no-vectors`
+//! excludes them.
+//!
+//! An archive is untrusted input, so an import:
 //! - compares the stamps first and refuses a mismatch, naming both sides, before it touches the disk;
-//! - accepts only regular entries named `manifest.json` or `blobs/<valid blob name>`, rejecting any
-//!   other path, and a path with a `..`, root or prefix component with its own error;
+//! - compares the embedding model key before staging when vectors are included;
+//! - accepts only regular entries named `manifest.json`, `view/index.msgpack`, `group/<safe path>` or
+//!   `blobs/<valid blob name>`, rejecting any other path and a path with a `..`, root or prefix
+//!   component with its own error;
 //! - bounds the bytes it reads ([`ImportLimits::max_bytes`]) and refuses an entry whose size differs
 //!   from the manifest's before reading it;
-//! - verifies each blob against the manifest digest and that it is a blob envelope of this binary's
-//!   schema, staging it outside the namespace;
-//! - places blobs only after every one has been verified, never replacing a blob already present, so a
-//!   failure leaves the namespace untouched.
+//! - verifies every entry against its manifest digest and every blob against the blob envelope of
+//!   this binary's schema, staging all of them under the data home;
+//! - refuses a target workspace or group that already holds data, and only then renames the staged
+//!   group and view into place, so a failure leaves the data home as it was.
 //!
 //! A blob's name is the hash of the *source file* it was extracted from, not of its own bytes, so the
 //! archive cannot prove the name matches the content: the manifest digest guards the transfer
-//! against damage, and the envelope check guards the cache against a blob no reader accepts. The
-//! index, file maps and vectors are not part of this layout version.
+//! against damage, and the envelope check guards the cache against a blob no reader accepts.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -38,21 +51,27 @@ use crate::hashing;
 use crate::store_blob_codec::envelope_prefix;
 use crate::store_blob_layout::{blob_files, blob_path};
 use crate::store_gc::blob_stem;
+use crate::store_layout::{GROUP_CODE_LANCE_DIR, GROUP_LANCE_DIR, VIEWS_DIR, group_db_dir_in};
+use crate::workspace_id::StoreIdentity;
 
 /// The version of the archive layout: the entry names and the manifest fields. Bumped only when an
 /// archive of an older layout could no longer be read.
-pub const ARCHIVE_LAYOUT: u32 = 1;
+pub const ARCHIVE_LAYOUT: u32 = 2;
 
-/// The default bound on the blob bytes one import reads: 32 GiB.
+/// The default bound on the bytes one import reads: 32 GiB.
 pub const DEFAULT_MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
 /// The name of the manifest entry, the first of an archive.
 const MANIFEST_NAME: &str = "manifest.json";
 /// The directory prefix of a blob entry.
 const BLOB_PREFIX: &str = "blobs/";
+/// The directory prefix of a group-directory entry.
+const GROUP_PREFIX: &str = "group/";
+/// The one entry of a view: its file map.
+const VIEW_MAP_ENTRY: &str = "view/index.msgpack";
 /// The most bytes a manifest may take: far above a million-blob listing, far below memory trouble.
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
-/// The prefix of the directory an import stages blobs in, under the cache directory.
+/// The prefix of the directory an import stages in, under the data home.
 const STAGING_PREFIX: &str = ".import-";
 /// The mode of an archive entry.
 const ENTRY_MODE: u32 = 0o644;
@@ -62,12 +81,32 @@ const ENTRY_MODE: u32 = 0o644;
 pub struct Manifest {
     /// The archive layout ([`ARCHIVE_LAYOUT`]).
     pub archive_layout: u32,
-    /// The blob schema of the namespace the blobs belong to (`extract::SCHEMA_VER`).
-    pub blob_schema: u16,
-    /// The extract epoch the exporting binary ran (`extract::EXTRACT_EPOCH`).
+    /// The blob format of the namespace the blobs belong to.
+    pub blob_format: u16,
+    /// The group index's on-disk layout.
+    pub index_format: u32,
+    /// The git-cache payload format.
+    pub git_cache_format: u16,
+    /// The git-history store format.
+    pub git_history_format: u32,
+    /// The extract epoch the exporting binary ran.
     pub extract_epoch: u16,
+    /// The resolution epoch the exporting binary ran.
+    pub resolve_epoch: u16,
+    /// The embedding model key of the vectors the archive carries (or would carry).
+    pub model_key: String,
+    /// Whether the archive carries the group's vector stores.
+    pub vectors: bool,
+    /// The workspace id the archive was exported from.
+    pub workspace_id: String,
+    /// The repository group id the archive was exported from.
+    pub group_id: String,
+    /// The view the file map belongs to (`working` by default).
+    pub view: String,
     /// Every blob of the archive, in name order.
     pub blobs: Vec<ManifestBlob>,
+    /// The group files and the view file map, in path order.
+    pub entries: Vec<ManifestEntry>,
 }
 
 /// One blob of a [`Manifest`].
@@ -81,10 +120,34 @@ pub struct ManifestBlob {
     pub blake3: String,
 }
 
+/// One group-index file or the view file map of a [`Manifest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestEntry {
+    /// The archive-relative path (`group/...` or [`VIEW_MAP_ENTRY`]).
+    pub path: String,
+    /// The entry's size in bytes.
+    pub size: u64,
+    /// The hex BLAKE3 digest of the entry's bytes.
+    pub blake3: String,
+}
+
+/// What to export.
+#[derive(Debug, Clone)]
+pub struct ExportOptions<'a> {
+    /// The workspace and group identities whose index is exported.
+    pub identity: &'a StoreIdentity,
+    /// The view whose file map is exported.
+    pub view: &'a str,
+    /// Include the group's vector stores.
+    pub include_vectors: bool,
+    /// The embedding model key to stamp on the archive.
+    pub model_key: String,
+}
+
 /// Bounds an import holds an archive to.
 #[derive(Debug, Clone, Copy)]
 pub struct ImportLimits {
-    /// The most blob bytes the import reads, by the manifest's sizes and by what it reads.
+    /// The most bytes the import reads, by the manifest's sizes and by what it reads.
     pub max_bytes: u64,
 }
 
@@ -96,15 +159,36 @@ impl Default for ImportLimits {
     }
 }
 
+/// Where an import attaches the archive.
+#[derive(Debug, Clone)]
+pub struct ImportOptions<'a> {
+    /// The target workspace id, a directory name.
+    pub workspace: &'a str,
+    /// The target group id, a directory name.
+    pub group: &'a str,
+    /// The target view name.
+    pub view: &'a str,
+    /// The target's embedding model key, compared when the archive carries vectors.
+    pub model_key: &'a str,
+    /// Leave the vector payload out, also lifting the embedding-model check.
+    pub exclude_vectors: bool,
+    /// The archive's byte bound.
+    pub limits: ImportLimits,
+}
+
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExportReport {
     /// Blobs written to the archive.
     pub blobs: usize,
-    /// Bytes of those blobs.
+    /// Group and view entries written to the archive.
+    pub entries: usize,
+    /// Bytes of those blobs and entries.
     pub bytes: u64,
-    /// Files of the namespace left out: not a blob envelope of this binary's schema.
+    /// Blobs of the namespace left out: not referenced by the file map.
     pub skipped: usize,
+    /// Whether the vector stores were included.
+    pub vectors: bool,
 }
 
 /// What an import placed.
@@ -114,8 +198,12 @@ pub struct ImportReport {
     pub imported: usize,
     /// Blobs the namespace already held, left as they were.
     pub already_present: usize,
+    /// Group files and the view file map placed.
+    pub entries: usize,
     /// Bytes of the blobs placed.
     pub bytes: u64,
+    /// Whether the vector payload was placed.
+    pub vectors: bool,
 }
 
 /// Why an export or import failed.
@@ -170,11 +258,62 @@ pub enum ArchiveError {
         /// What is wrong.
         reason: String,
     },
-    /// Blobs the manifest lists are not in the archive.
-    #[error("archive is incomplete: {missing} blob(s) the manifest lists are absent")]
+    /// An entry does not match what the manifest says of it.
+    #[error("archive entry `{path}` is refused: {reason}")]
+    BadEntry {
+        /// The entry's path.
+        path: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Items the manifest lists are not in the archive.
+    #[error("archive is incomplete: {missing} item(s) the manifest lists are absent")]
     Incomplete {
         /// How many.
         missing: usize,
+    },
+    /// The workspace has no index to export.
+    #[error("this workspace has no {view} index at {}: run `basemind scan` first", path.display())]
+    MissingIndex {
+        /// The view.
+        view: String,
+        /// Where the index would be.
+        path: PathBuf,
+    },
+    /// The workspace owes a rebuild, so its file map does not describe the tree.
+    #[error("the {0} index owes a rebuild: run `basemind scan` before exporting it")]
+    RebuildPending(String),
+    /// The group is held by another writer.
+    #[error("cannot read the index at {}: {reason}", path.display())]
+    Busy {
+        /// The group directory.
+        path: PathBuf,
+        /// The lock contention.
+        reason: String,
+    },
+    /// The target workspace or group already holds data.
+    #[error("{} already holds an index; import into a fresh data home, or remove it first", path.display())]
+    TargetOccupied {
+        /// The directory.
+        path: PathBuf,
+    },
+    /// The archive's vectors were built with another embedding model.
+    #[error(
+        "archive vectors were built with embedding model `{archive}`, this workspace embeds with `{local}`; import with `--no-vectors` to leave the vector payload out"
+    )]
+    VectorModelMismatch {
+        /// The archive's model key.
+        archive: String,
+        /// The target's model key.
+        local: String,
+    },
+    /// The archive's file map belongs to another view.
+    #[error("archive holds the `{archive}` view, and this import targets `{target}`; import with `--view {archive}`")]
+    ViewMismatch {
+        /// The archive's view.
+        archive: String,
+        /// The target view.
+        target: String,
     },
 }
 
@@ -191,6 +330,35 @@ fn io_error(context: &'static str, path: &Path) -> impl Fn(std::io::Error) -> Ar
 pub fn is_blob_name(name: &str) -> bool {
     blob_stem(name)
         .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// Whether `path` is a safe archive-relative path: non-empty, `/`-separated, no `..`, root or
+/// prefix component, and no backslash a Windows separator could read as one.
+pub(super) fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains('\\')
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// Whether `id` is a safe directory name, matching the engine's validated workspace and group ids.
+pub(super) fn safe_id(what: &'static str, id: &str) -> Result<(), ArchiveError> {
+    let allowed = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-');
+    if id.is_empty() || id.chars().count() > 128 || !id.chars().all(allowed) || matches!(id, "." | "..") {
+        return Err(ArchiveError::Manifest(format!(
+            "{what} must be 1 to 128 characters of lowercase letters, digits, `.`, `_` and `-`, and not `.` or `..`"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `path` is a vector-store entry the import may leave out.
+pub(super) fn is_vector_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(GROUP_PREFIX) else {
+        return false;
+    };
+    rest.starts_with(&format!("{GROUP_LANCE_DIR}/")) || rest.starts_with(&format!("{GROUP_CODE_LANCE_DIR}/"))
 }
 
 /// Why `bytes` is not a blob envelope of this binary's schema, or `None` when it is one.
@@ -212,11 +380,15 @@ fn blake3_hex(bytes: &[u8]) -> String {
 }
 
 /// The stamps this binary writes and accepts.
-fn local_stamps() -> [(&'static str, u32); 3] {
+fn local_stamps() -> [(&'static str, u32); 7] {
     [
         ("archive layout", ARCHIVE_LAYOUT),
-        ("blob schema", u32::from(crate::extract::SCHEMA_VER)),
+        ("blob format", u32::from(crate::version::BLOB_FORMAT)),
+        ("index format", crate::version::INDEX_FORMAT),
+        ("git-cache format", u32::from(crate::version::GIT_CACHE_FORMAT)),
+        ("git-history format", crate::version::GIT_HISTORY_FORMAT),
         ("extract epoch", u32::from(crate::extract::EXTRACT_EPOCH)),
+        ("resolve epoch", u32::from(crate::intel::model::RESOLVE_EPOCH)),
     ]
 }
 
@@ -224,8 +396,12 @@ fn local_stamps() -> [(&'static str, u32); 3] {
 pub fn check_compatible(manifest: &Manifest) -> Result<(), ArchiveError> {
     let archive = [
         manifest.archive_layout,
-        u32::from(manifest.blob_schema),
+        u32::from(manifest.blob_format),
+        manifest.index_format,
+        u32::from(manifest.git_cache_format),
+        manifest.git_history_format,
         u32::from(manifest.extract_epoch),
+        u32::from(manifest.resolve_epoch),
     ];
     for ((what, local), archive) in local_stamps().into_iter().zip(archive) {
         if archive != local {
@@ -233,6 +409,17 @@ pub fn check_compatible(manifest: &Manifest) -> Result<(), ArchiveError> {
         }
     }
     Ok(())
+}
+
+/// Refuse an archive whose vectors were built with another embedding model.
+pub(super) fn check_model(manifest: &Manifest, local: &str, exclude_vectors: bool) -> Result<(), ArchiveError> {
+    if !manifest.vectors || exclude_vectors || manifest.model_key == local {
+        return Ok(());
+    }
+    Err(ArchiveError::VectorModelMismatch {
+        archive: manifest.model_key.clone(),
+        local: local.to_string(),
+    })
 }
 
 fn append_entry(builder: &mut tar::Builder<impl Write>, name: &str, bytes: &[u8]) -> std::io::Result<()> {
@@ -244,7 +431,7 @@ fn append_entry(builder: &mut tar::Builder<impl Write>, name: &str, bytes: &[u8]
     builder.append_data(&mut header, name, bytes)
 }
 
-/// Every blob file of the namespace `namespace`, by name, in either layout.
+/// Every blob file of the namespace, by name, in either layout.
 fn namespace_blobs(namespace: &Path) -> Result<BTreeMap<String, PathBuf>, ArchiveError> {
     let mut found = BTreeMap::new();
     for path in blob_files(namespace).map_err(io_error("list blobs under", namespace))? {
@@ -258,40 +445,215 @@ fn namespace_blobs(namespace: &Path) -> Result<BTreeMap<String, PathBuf>, Archiv
     Ok(found)
 }
 
-/// Write the blobs of this binary's namespace of `data` to the archive `dest`, replacing it whole
-/// and atomically. Blobs that are not envelopes of this binary's schema are left out and counted.
-pub fn export_archive(data: &DataRoot, dest: &Path) -> Result<ExportReport, ArchiveError> {
-    let mut sources = Vec::new();
+/// Every regular file under `root`, as `(path relative to root, absolute path)`, sorted by path.
+fn tree_files(root: &Path) -> Result<Vec<(PathBuf, PathBuf)>, ArchiveError> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).map_err(io_error("list directory", &dir))?;
+        for entry in entries {
+            let entry = entry.map_err(io_error("list directory", &dir))?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(io_error("read file type of", &path))?;
+            if file_type.is_dir() {
+                stack.push(path);
+            } else if file_type.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|_| ArchiveError::Manifest(format!("{} is outside {}", path.display(), root.display())))?
+                    .to_path_buf();
+                files.push((relative, path));
+            }
+        }
+    }
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    Ok(files)
+}
+
+fn record(path: PathBuf, size: u64, blake3: String) -> ManifestEntry {
+    ManifestEntry {
+        path: path.to_string_lossy().replace('\\', "/"),
+        size,
+        blake3,
+    }
+}
+
+/// An archive entry staged for writing: its manifest record, the file it came from and, for the
+/// file map, the bytes already in memory.
+struct EntrySource {
+    record: ManifestEntry,
+    source: PathBuf,
+    bytes: Vec<u8>,
+}
+
+fn add_entry(
+    relative: PathBuf,
+    source: PathBuf,
+    bytes: Vec<u8>,
+    entries: &mut Vec<ManifestEntry>,
+    sources: &mut Vec<EntrySource>,
+    total: &mut u64,
+) -> Result<(), ArchiveError> {
+    let payload = if bytes.is_empty() {
+        std::fs::read(&source).map_err(io_error("read index entry", &source))?
+    } else {
+        bytes.clone()
+    };
+    let record = record(relative, payload.len() as u64, blake3_hex(&payload));
+    *total = total.saturating_add(record.size);
+    entries.push(record.clone());
+    sources.push(EntrySource { record, source, bytes });
+    Ok(())
+}
+
+/// Write the workspace `options.identity` names to the archive `dest`, replacing it whole and
+/// atomically: its group index, its view's file map and the blobs that map references, plus the
+/// group's vector stores unless `include_vectors` is off.
+pub fn export_archive(data: &DataRoot, dest: &Path, options: ExportOptions<'_>) -> Result<ExportReport, ArchiveError> {
+    let workspace_dir = data.workspace_cache_dir_of(&options.identity.workspace);
+    let view_dir = workspace_dir.join(VIEWS_DIR).join(options.view);
+    let index = crate::store::read_index(&view_dir)
+        .map_err(|_error| ArchiveError::MissingIndex {
+            view: options.view.to_string(),
+            path: view_dir.clone(),
+        })?
+        .ok_or_else(|| ArchiveError::MissingIndex {
+            view: options.view.to_string(),
+            path: view_dir.join(crate::store::INDEX_FILE),
+        })?;
+    if index.rebuild_pending {
+        return Err(ArchiveError::RebuildPending(options.view.to_string()));
+    }
+    let view_bytes = rmp_serde::to_vec_named(&index)
+        .map_err(|error| ArchiveError::Manifest(format!("serialize the file map: {error}")))?;
+
+    let group_dir = data.group_index_dir_of(&options.identity.group);
+    let db_dir = group_db_dir_in(&group_dir);
+    if !db_dir.is_dir() {
+        return Err(ArchiveError::MissingIndex {
+            view: options.view.to_string(),
+            path: db_dir,
+        });
+    }
+    let _lock =
+        crate::store_lock::try_acquire_lock_as(&group_dir, crate::store::LockHolder::Maintenance).map_err(|error| {
+            ArchiveError::Busy {
+                path: group_dir.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+
+    let mut entry_sources: Vec<EntrySource> = Vec::new();
+    let mut entries = Vec::new();
+    let mut total: u64 = 0;
+    for (relative, source) in tree_files(&db_dir)? {
+        add_entry(
+            Path::new(GROUP_PREFIX).join(relative),
+            source,
+            Vec::new(),
+            &mut entries,
+            &mut entry_sources,
+            &mut total,
+        )?;
+    }
+    add_entry(
+        PathBuf::from(VIEW_MAP_ENTRY),
+        view_dir.join(crate::store::INDEX_FILE),
+        view_bytes,
+        &mut entries,
+        &mut entry_sources,
+        &mut total,
+    )?;
+
+    let mut vectors = false;
+    if options.include_vectors {
+        for dir in [GROUP_LANCE_DIR, GROUP_CODE_LANCE_DIR] {
+            let root = group_dir.join(dir);
+            if !root.is_dir() {
+                continue;
+            }
+            for (relative, source) in tree_files(&root)? {
+                vectors = true;
+                add_entry(
+                    Path::new(GROUP_PREFIX).join(dir).join(relative),
+                    source,
+                    Vec::new(),
+                    &mut entries,
+                    &mut entry_sources,
+                    &mut total,
+                )?;
+            }
+        }
+    }
+
+    let mut referenced: HashSet<String> = index.files.values().map(|entry| entry.hash_hex.clone()).collect();
+    referenced.extend(index.doc_files.values().map(|entry| entry.hash_hex.clone()));
+    referenced.extend(index.rebuild_pins.iter().cloned());
     let mut blobs = Vec::new();
+    let mut blob_sources: Vec<PathBuf> = Vec::new();
+    let mut found: HashSet<String> = HashSet::new();
     let mut skipped = 0;
     for (name, path) in namespace_blobs(&data.global_blobs_dir())? {
-        let bytes = std::fs::read(&path).map_err(io_error("read blob", &path))?;
-        if envelope_refusal(&path, &bytes).is_some() {
+        let Some(stem) = blob_stem(&name) else {
+            skipped += 1;
+            continue;
+        };
+        if !referenced.contains(stem) {
             skipped += 1;
             continue;
         }
+        let bytes = std::fs::read(&path).map_err(io_error("read blob", &path))?;
+        if let Some(reason) = envelope_refusal(&path, &bytes) {
+            return Err(ArchiveError::BadBlob { name, reason });
+        }
+        total = total.saturating_add(bytes.len() as u64);
         blobs.push(ManifestBlob {
-            name,
+            name: name.clone(),
             size: bytes.len() as u64,
             blake3: blake3_hex(&bytes),
         });
-        sources.push(path);
+        blob_sources.push(path);
+        found.insert(stem.to_string());
     }
+    if let Some(missing) = referenced.iter().find(|stem| !found.contains(*stem)) {
+        return Err(ArchiveError::BadBlob {
+            name: missing.clone(),
+            reason: "the file map references it, but the blob store does not hold it".to_string(),
+        });
+    }
+
     let manifest = Manifest {
         archive_layout: ARCHIVE_LAYOUT,
-        blob_schema: crate::extract::SCHEMA_VER,
+        blob_format: crate::version::BLOB_FORMAT,
+        index_format: crate::version::INDEX_FORMAT,
+        git_cache_format: crate::version::GIT_CACHE_FORMAT,
+        git_history_format: crate::version::GIT_HISTORY_FORMAT,
         extract_epoch: crate::extract::EXTRACT_EPOCH,
+        resolve_epoch: crate::intel::model::RESOLVE_EPOCH,
+        model_key: options.model_key,
+        vectors,
+        workspace_id: options.identity.workspace.as_str().to_string(),
+        group_id: options.identity.group.as_str().to_string(),
+        view: options.view.to_string(),
         blobs,
+        entries,
     };
-    write_archive(dest, &manifest, &sources)?;
+    write_archive(dest, &manifest, &blob_sources, &entry_sources)?;
     Ok(ExportReport {
         blobs: manifest.blobs.len(),
-        bytes: manifest.blobs.iter().map(|blob| blob.size).sum(),
+        entries: manifest.entries.len(),
+        bytes: total,
         skipped,
+        vectors,
     })
 }
 
-fn write_archive(dest: &Path, manifest: &Manifest, sources: &[PathBuf]) -> Result<(), ArchiveError> {
+fn write_archive(
+    dest: &Path,
+    manifest: &Manifest,
+    blob_sources: &[PathBuf],
+    entry_sources: &[EntrySource],
+) -> Result<(), ArchiveError> {
     let dir = dest
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -303,7 +665,21 @@ fn write_archive(dest: &Path, manifest: &Manifest, sources: &[PathBuf]) -> Resul
         let manifest_json =
             serde_json::to_vec(manifest).map_err(|error| ArchiveError::Manifest(format!("serialize: {error}")))?;
         append_entry(&mut builder, MANIFEST_NAME, &manifest_json).map_err(&write_err)?;
-        for (record, source) in manifest.blobs.iter().zip(sources) {
+        for entry in entry_sources {
+            let payload = if entry.bytes.is_empty() {
+                std::fs::read(&entry.source).map_err(io_error("read index entry", &entry.source))?
+            } else {
+                entry.bytes.clone()
+            };
+            if payload.len() as u64 != entry.record.size || blake3_hex(&payload) != entry.record.blake3 {
+                return Err(ArchiveError::BadEntry {
+                    path: entry.record.path.clone(),
+                    reason: "it changed while the archive was written".to_string(),
+                });
+            }
+            append_entry(&mut builder, &entry.record.path, &payload).map_err(&write_err)?;
+        }
+        for (record, source) in manifest.blobs.iter().zip(blob_sources) {
             let bytes = std::fs::read(source).map_err(io_error("read blob", source))?;
             if bytes.len() as u64 != record.size || blake3_hex(&bytes) != record.blake3 {
                 return Err(ArchiveError::BadBlob {
@@ -340,8 +716,11 @@ fn unexpected(path: &str, reason: &'static str) -> ArchiveError {
     }
 }
 
-/// Read and check the manifest, the first entry of the archive, and bound the blobs it lists.
-fn read_manifest<R: Read>(entries: &mut tar::Entries<'_, R>, limits: ImportLimits) -> Result<Manifest, ArchiveError> {
+/// Read and check the manifest, the first entry of the archive, and bound what it lists.
+pub(super) fn read_manifest<R: Read>(
+    entries: &mut tar::Entries<'_, R>,
+    limits: ImportLimits,
+) -> Result<Manifest, ArchiveError> {
     let mut entry = entries
         .next()
         .ok_or_else(|| ArchiveError::Manifest("the archive is empty".to_string()))?
@@ -376,6 +755,9 @@ fn read_manifest<R: Read>(entries: &mut tar::Entries<'_, R>, limits: ImportLimit
 
 /// Refuse a listing with a bad name, a bad digest, a repeated name or more bytes than `limits` allow.
 fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), ArchiveError> {
+    safe_id("workspace id", &manifest.workspace_id)?;
+    safe_id("group id", &manifest.group_id)?;
+    safe_id("view", &manifest.view)?;
     let mut names = HashSet::new();
     let mut total: u64 = 0;
     for blob in &manifest.blobs {
@@ -401,124 +783,62 @@ fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), Archiv
                 limit: limits.max_bytes,
             })?;
     }
+    let mut paths = HashSet::new();
+    let (mut has_view, mut has_group) = (false, false);
+    for entry in &manifest.entries {
+        let bad = |reason: &str| ArchiveError::BadEntry {
+            path: entry.path.clone(),
+            reason: reason.to_string(),
+        };
+        if !safe_relative(&entry.path) {
+            return Err(ArchiveError::UnsafePath(entry.path.clone()));
+        }
+        if hashing::from_hex(&entry.blake3).is_none_or(|_| entry.blake3.bytes().any(|b| b.is_ascii_uppercase())) {
+            return Err(bad(
+                "the manifest gives it a digest that is not 64 lowercase hex digits",
+            ));
+        }
+        if !paths.insert(entry.path.as_str()) {
+            return Err(bad("the manifest lists it twice"));
+        }
+        if entry.path == VIEW_MAP_ENTRY {
+            has_view = true;
+        } else if let Some(rest) = entry.path.strip_prefix(GROUP_PREFIX) {
+            if rest.is_empty() {
+                return Err(bad("it names the group directory, not a file in it"));
+            }
+            if is_vector_path(&entry.path) && !manifest.vectors {
+                return Err(bad("the manifest says the archive carries no vectors"));
+            }
+            has_group = true;
+        } else {
+            return Err(bad(
+                "it is not `view/index.msgpack`, `group/<path>` or `blobs/<blob file name>`",
+            ));
+        }
+        total = total
+            .checked_add(entry.size)
+            .filter(|total| *total <= limits.max_bytes)
+            .ok_or(ArchiveError::TooLarge {
+                limit: limits.max_bytes,
+            })?;
+    }
+    if !has_view {
+        return Err(ArchiveError::Manifest(format!(
+            "the manifest lists no `{VIEW_MAP_ENTRY}`"
+        )));
+    }
+    if !has_group {
+        return Err(ArchiveError::Manifest(
+            "the manifest lists no `group/` index files".to_string(),
+        ));
+    }
     Ok(())
 }
 
-/// Read the archive `src` into the blob namespace of `data`.
-///
-/// Every check, the stamp comparison first, runs before a blob reaches the namespace; a failure
-/// leaves it as it was.
-pub fn import_archive(data: &DataRoot, src: &Path, limits: ImportLimits) -> Result<ImportReport, ArchiveError> {
-    let file = std::fs::File::open(src).map_err(io_error("open archive", src))?;
-    let mut archive = tar::Archive::new(std::io::BufReader::new(file));
-    let mut entries = archive
-        .entries()
-        .map_err(|error| ArchiveError::Manifest(format!("read: {error}")))?;
-    let manifest = read_manifest(&mut entries, limits)?;
-    let listed: HashMap<&str, &ManifestBlob> = manifest.blobs.iter().map(|blob| (blob.name.as_str(), blob)).collect();
-
-    let cache = data.cache_dir();
-    std::fs::create_dir_all(&cache).map_err(io_error("create cache directory", &cache))?;
-    let staging = tempfile::Builder::new()
-        .prefix(STAGING_PREFIX)
-        .tempdir_in(&cache)
-        .map_err(io_error("create import staging in", &cache))?;
-
-    let mut staged: Vec<&ManifestBlob> = Vec::new();
-    let mut seen = HashSet::new();
-    for entry in entries {
-        let mut entry = entry.map_err(io_error("read archive", src))?;
-        let path = entry.path().map_err(io_error("read entry path in", src))?.into_owned();
-        let name = entry_name(&path)?;
-        let shown = name.as_str();
-        if !entry.header().entry_type().is_file() {
-            return Err(unexpected(shown, "only regular files are allowed"));
-        }
-        let blob_name = shown
-            .strip_prefix(BLOB_PREFIX)
-            .filter(|blob| is_blob_name(blob))
-            .ok_or_else(|| unexpected(shown, "it is not `blobs/<blob file name>`"))?;
-        let record = *listed
-            .get(blob_name)
-            .ok_or_else(|| unexpected(shown, "the manifest does not list it"))?;
-        if !seen.insert(blob_name.to_string()) {
-            return Err(unexpected(shown, "it appears twice"));
-        }
-        let bad = |reason: String| ArchiveError::BadBlob {
-            name: record.name.clone(),
-            reason,
-        };
-        if entry.size() != record.size {
-            return Err(bad(format!(
-                "it is {} bytes, the manifest says {}",
-                entry.size(),
-                record.size
-            )));
-        }
-        let mut bytes = Vec::new();
-        entry
-            .by_ref()
-            .take(record.size)
-            .read_to_end(&mut bytes)
-            .map_err(io_error("read archive", src))?;
-        if bytes.len() as u64 != record.size {
-            return Err(bad("the archive ends inside it".to_string()));
-        }
-        if blake3_hex(&bytes) != record.blake3 {
-            return Err(bad("its content does not match the manifest digest".to_string()));
-        }
-        if let Some(reason) = envelope_refusal(&path, &bytes) {
-            return Err(bad(reason));
-        }
-        let target = staging.path().join(&record.name);
-        std::fs::write(&target, &bytes).map_err(io_error("stage blob", &target))?;
-        staged.push(record);
-    }
-    if staged.len() != manifest.blobs.len() {
-        return Err(ArchiveError::Incomplete {
-            missing: manifest.blobs.len() - staged.len(),
-        });
-    }
-    place(data, staging.path(), &staged)
-}
-
-/// Move the verified blobs of `staging` into the namespace, leaving a blob already there alone.
-fn place(data: &DataRoot, staging: &Path, staged: &[&ManifestBlob]) -> Result<ImportReport, ArchiveError> {
-    let namespace = data.global_blobs_dir();
-    let mut report = ImportReport {
-        imported: 0,
-        already_present: 0,
-        bytes: 0,
-    };
-    for record in staged {
-        let Some(stem) = blob_stem(&record.name) else {
-            continue;
-        };
-        let suffix = &record.name[stem.len()..];
-        let target = blob_path(&namespace, stem, suffix);
-        let from = staging.join(&record.name);
-        let dir = target.parent().unwrap_or(&namespace);
-        std::fs::create_dir_all(dir).map_err(io_error("create blob directory", dir))?;
-        match std::fs::hard_link(&from, &target) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                report.already_present += 1;
-                continue;
-            }
-            Err(_) => {
-                let bytes = std::fs::read(&from).map_err(io_error("read staged blob", &from))?;
-                crate::store_blob::write_blob_bytes(target.clone(), &bytes).map_err(|error| ArchiveError::Io {
-                    context: "place blob",
-                    path: target.clone(),
-                    source: std::io::Error::other(error.to_string()),
-                })?;
-            }
-        }
-        report.imported += 1;
-        report.bytes += record.size;
-    }
-    Ok(report)
-}
+#[path = "index_archive_import.rs"]
+mod import;
+pub use import::import_archive;
 
 #[cfg(test)]
 #[path = "index_archive_tests.rs"]
