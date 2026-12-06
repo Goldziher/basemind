@@ -15,7 +15,6 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 
 use super::context::CliContext;
-use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::memory::{
     ImportPolicy, MemoryClearParams, MemoryDeleteParams, MemoryExportParams, MemoryImportParams, MemorySaveParams,
@@ -166,11 +165,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             };
             (
                 "memory_save",
-                tools
-                    .call("memory_save", p, async |s, p| {
-                        s.op_unpaged(p, Workspace::memory_save).await
-                    })
-                    .await,
+                tools.call("memory_save", p, async |s, p| s.op_unpaged(p).await).await,
             )
         }
         MemoryCmd::Search {
@@ -187,9 +182,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             };
             (
                 "memory_search",
-                tools
-                    .call("memory_search", p, async |s, p| s.op(p, Workspace::memory_search).await)
-                    .await,
+                tools.call("memory_search", p, async |s, p| s.op(p).await).await,
             )
         }
         MemoryCmd::Get { key, individual } => {
@@ -199,9 +192,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             };
             (
                 "memory_search",
-                tools
-                    .call("memory_search", p, async |s, p| s.op(p, Workspace::memory_search).await)
-                    .await,
+                tools.call("memory_search", p, async |s, p| s.op(p).await).await,
             )
         }
         MemoryCmd::List {
@@ -220,9 +211,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             };
             (
                 "memory_search",
-                tools
-                    .call("memory_search", p, async |s, p| s.op(p, Workspace::memory_search).await)
-                    .await,
+                tools.call("memory_search", p, async |s, p| s.op(p).await).await,
             )
         }
         MemoryCmd::Delete { key, individual } => {
@@ -233,9 +222,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             (
                 "memory_delete",
                 tools
-                    .call("memory_delete", p, async |s, p| {
-                        s.cli_op("memory_delete", p, Workspace::memory_delete).await
-                    })
+                    .call("memory_delete", p, async |s, p| s.cli_request(p).await)
                     .await,
             )
         }
@@ -247,7 +234,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
                 "memory_clear",
                 tools
                     .call("memory_clear", MemoryClearParams {}, async |s, p| {
-                        s.cli_op("memory_clear", p, Workspace::memory_clear).await
+                        s.cli_request(p).await
                     })
                     .await,
             )
@@ -279,9 +266,7 @@ pub async fn run(tools: &CliContext, cmd: MemoryCmd, opts: &Emit, out: &mut impl
             (
                 "memory_import",
                 tools
-                    .call("memory_import", p, async |s, p| {
-                        s.cli_op("memory_import", p, Workspace::memory_import).await
-                    })
+                    .call("memory_import", p, async |s, p| s.cli_request(p).await)
                     .await,
             )
         }
@@ -308,9 +293,7 @@ async fn export(
         visibility: visibility(individual).unwrap_or_default(),
     };
     let result = tools
-        .call("memory_export", p, async |s, p| {
-            s.cli_op("memory_export", p, Workspace::memory_export).await
-        })
+        .call("memory_export", p, async |s, p| s.cli_request(p).await)
         .await;
     let reply = super::render::result_to_value(&run_tool("memory_export", result)?)?;
     let content = reply["content"]

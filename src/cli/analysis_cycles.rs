@@ -6,7 +6,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::graph::{CyclesParams, RUST_CYCLE_NOTE};
 
 use super::super::context::CliContext;
@@ -54,11 +53,7 @@ pub(super) async fn call(tools: &CliContext, args: CyclesArgs) -> Result<CallToo
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
     };
-    tools
-        .call("code_cycles", p, async |s, p| {
-            s.cli_op("code_cycles", p, Workspace::code_cycles).await
-        })
-        .await
+    tools.call("code_cycles", p, async |s, p| s.cli_request(p).await).await
 }
 
 /// `--fail-on-cycle`: exit 1 on a listed cycle other than one among Rust modules of one crate.

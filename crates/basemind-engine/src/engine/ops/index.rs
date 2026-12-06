@@ -127,6 +127,11 @@ pub trait RescanProgress {
     fn finished(&mut self, _scanned: usize) {}
 }
 
+/// A rescan that reports no progress: the library's [`Workspace::rescan_own`] shape.
+struct NoRescanProgress;
+
+impl RescanProgress for NoRescanProgress {}
+
 /// The installed document-extraction isolation, as `index_status` reports it.
 fn document_isolation() -> Option<String> {
     Some(crate::config::engine::with(|engine| {
@@ -324,6 +329,13 @@ impl Workspace {
         }
         progress.finished(stats.scanned);
         Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
+    }
+
+    /// `index_rescan` in this workspace's own store, reporting no progress: the shape
+    /// [`Workspace::call`](Self::call) runs. A host that streams progress calls
+    /// [`index_rescan`](Self::index_rescan) with its own [`RescanProgress`].
+    pub fn rescan_own(&self, p: IndexRescanParams) -> Result<RescanResponse, EngineError> {
+        self.index_rescan(p, &mut NoRescanProgress, Self::rescan_own_store)
     }
 
     /// The scan of [`index_rescan`](Self::index_rescan) in this workspace's own store: an embedding

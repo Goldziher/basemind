@@ -9,7 +9,6 @@ use clap::Args;
 use super::context::CliContext;
 use super::render::{Emit, emit};
 use super::run_tool;
-use crate::engine::Workspace;
 use crate::engine::types::overview::OverviewParams;
 
 #[derive(Args, Debug)]
@@ -29,11 +28,7 @@ pub(super) async fn run(tools: &CliContext, args: OverviewArgs, opts: &Emit, out
         sections: args.sections,
         limit: args.limit,
     };
-    let result = tools
-        .call("overview", p, async |s, p| {
-            s.cli_op("overview", p, Workspace::overview).await
-        })
-        .await;
+    let result = tools.call("overview", p, async |s, p| s.cli_request(p).await).await;
     let r = run_tool("overview", result)?;
     emit("overview", &r, opts, out)
 }

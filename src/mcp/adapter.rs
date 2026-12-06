@@ -15,6 +15,7 @@ use tracing::Instrument;
 
 use super::ServerState;
 use crate::dispatch;
+use crate::engine::api::Operation;
 use crate::engine::paging::{Paged, ToolArgs};
 use crate::engine::{EngineError, Workspace};
 
@@ -55,24 +56,63 @@ async fn blocking_answer(
     .unwrap_or_else(|join| Err(dispatch::task_failed(&join)))
 }
 
-/// A verb-tool call ([`dispatch::paged_call`]) on a blocking thread, with the server's telemetry
-/// writer. One `spawn_blocking` for the whole call.
-pub(super) async fn call<P, R, O>(state: &ServerState, p: P, op: O) -> Result<CallToolResult, McpError>
+/// A verb-tool call ([`dispatch::paged_request`]) on a blocking thread, with the server's telemetry
+/// writer. The operation is dispatched through [`Workspace::call`]. One `spawn_blocking` for the
+/// whole call.
+pub(super) async fn call<T>(state: &ServerState, p: T) -> Result<CallToolResult, McpError>
 where
-    P: Paged + Send + 'static,
-    R: Serialize + 'static,
-    O: FnOnce(&Workspace, P) -> Result<R, EngineError> + Send + 'static,
+    T: Operation + Paged + Send + 'static,
+{
+    call_with_cancel(state, p, None).await
+}
+
+/// [`call`] for a read whose body checks the request's cancellation token: `code_grep`,
+/// `code_search` and `docs_search`.
+pub(super) async fn call_cancellable<T>(state: &ServerState, p: T) -> Result<CallToolResult, McpError>
+where
+    T: Operation + Paged + Send + 'static,
+{
+    let cancel: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(super::tools::read_cancel_check());
+    call_with_cancel(state, p, Some(cancel)).await
+}
+
+async fn call_with_cancel<T>(
+    state: &ServerState,
+    p: T,
+    cancel: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+) -> Result<CallToolResult, McpError>
+where
+    T: Operation + Paged + Send + 'static,
 {
     let ws = Arc::clone(&state.shared);
     let telemetry = Arc::clone(&state.telemetry);
-    let span = crate::spans::op(P::TOOL, &ws.root);
-    blocking_answer(move || dispatch::paged_call(&ws, &telemetry, p, op))
+    let span = crate::spans::op(T::NAME, &ws.root);
+    blocking_answer(move || dispatch::paged_request(&ws, &telemetry, p, cancel))
         .instrument(span)
         .await
 }
 
-/// [`call`] for a verb tool that pages nothing ([`dispatch::unpaged_call`]).
-pub(super) async fn call_unpaged<P, R, O>(state: &ServerState, p: P, op: O) -> Result<CallToolResult, McpError>
+/// [`call`] for a verb tool that pages nothing ([`dispatch::unpaged_request`]).
+pub(super) async fn call_unpaged<T>(state: &ServerState, p: T) -> Result<CallToolResult, McpError>
+where
+    T: Operation + ToolArgs + Serialize + Send + 'static,
+{
+    let ws = Arc::clone(&state.shared);
+    let telemetry = Arc::clone(&state.telemetry);
+    let span = crate::spans::op(T::NAME, &ws.root);
+    blocking_answer(move || dispatch::unpaged_request(&ws, &telemetry, p))
+        .instrument(span)
+        .await
+}
+
+/// [`call_unpaged`] for a body the table does not describe (`index_status`, whose answer this
+/// adapter completes with its own admission lanes).
+pub(super) async fn call_unpaged_custom<P, R, O>(
+    state: &ServerState,
+    name: &'static str,
+    p: P,
+    op: O,
+) -> Result<CallToolResult, McpError>
 where
     P: ToolArgs + Serialize + Send + 'static,
     R: Serialize + 'static,
@@ -80,8 +120,21 @@ where
 {
     let ws = Arc::clone(&state.shared);
     let telemetry = Arc::clone(&state.telemetry);
-    let span = crate::spans::op(P::TOOL, &ws.root);
+    let span = crate::spans::op(name, &ws.root);
     blocking_answer(move || dispatch::unpaged_call(&ws, &telemetry, p, op))
+        .instrument(span)
+        .await
+}
+
+/// Run the operation `p` for a CLI-only command (`git churn`, `code chunk`): no MCP tool, so no
+/// cursor binding and no telemetry row ([`dispatch::request_call`]).
+pub(super) async fn run_request<T>(state: &ServerState, p: T) -> Result<CallToolResult, McpError>
+where
+    T: Operation + Send + 'static,
+{
+    let ws = Arc::clone(&state.shared);
+    let span = crate::spans::op(T::NAME, &ws.root);
+    blocking_answer(move || dispatch::request_call(&ws, p))
         .instrument(span)
         .await
 }

@@ -9,8 +9,15 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
 
 use crate::dispatch::LocalEngine;
-use crate::engine::Workspace;
 use crate::engine::savings::estimate_from_text;
+use crate::engine::types::code::{CodeOutlineParams, CodeReadParams, CodeSymbolsParams};
+use crate::engine::types::explain::ExplainParams;
+use crate::engine::types::files::FindFilesToolParams;
+use crate::engine::types::git::{GitBlameParams, GitDiffParams, GitLogParams};
+use crate::engine::types::grep::CodeGrepParams;
+use crate::engine::types::refs::CodeRefsParams;
+use crate::engine::types::search::DocsSearchParams;
+use crate::engine::types::task_context::TaskContextParams;
 use crate::mcp::params::parse_args;
 use crate::mcp::tokens::count_tokens;
 
@@ -31,32 +38,30 @@ async fn call(server: &LocalEngine, mode: EvalMode, args: Value) -> Result<Strin
     let bad_args = |message: String| anyhow!("invalid args for mode `{}`: {message}", mode.as_str());
     let result: CallToolResult = match mode {
         EvalMode::GitSearch | EvalMode::GitPath | EvalMode::GitSymbol => {
-            server.op(parse_args(args).map_err(bad_args)?, Workspace::git_log).await
+            server.op(parse_args::<GitLogParams>(args).map_err(bad_args)?).await
         }
         EvalMode::Blame | EvalMode::BlameSymbol => {
-            server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::git_blame)
-                .await
+            server.op(parse_args::<GitBlameParams>(args).map_err(bad_args)?).await
         }
         EvalMode::Diff | EvalMode::DiffStructural => {
             server
-                .op_unpaged(parse_args(args).map_err(bad_args)?, Workspace::git_diff)
+                .op_unpaged(parse_args::<GitDiffParams>(args).map_err(bad_args)?)
                 .await
         }
-        EvalMode::Docs => server.docs_search(parse_args(args).map_err(bad_args)?).await,
+        EvalMode::Docs => server.op(parse_args::<DocsSearchParams>(args).map_err(bad_args)?).await,
         EvalMode::Symbols => {
             server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::code_symbols)
+                .op(parse_args::<CodeSymbolsParams>(args).map_err(bad_args)?)
                 .await
         }
         EvalMode::Outline => {
             server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::code_outline)
+                .op(parse_args::<CodeOutlineParams>(args).map_err(bad_args)?)
                 .await
         }
         EvalMode::Read => {
             server
-                .op_unpaged(parse_args(args).map_err(bad_args)?, Workspace::code_read)
+                .op_unpaged(parse_args::<CodeReadParams>(args).map_err(bad_args)?)
                 .await
         }
         EvalMode::References
@@ -64,28 +69,22 @@ async fn call(server: &LocalEngine, mode: EvalMode, args: Value) -> Result<Strin
         | EvalMode::Dependents
         | EvalMode::Implementations
         | EvalMode::Impact
-        | EvalMode::Cycles => {
-            server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::code_refs)
-                .await
-        }
+        | EvalMode::Cycles => server.op(parse_args::<CodeRefsParams>(args).map_err(bad_args)?).await,
         EvalMode::Grep | EvalMode::GrepChanged | EvalMode::ReadAround => {
-            server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::code_grep)
-                .await
+            server.op(parse_args::<CodeGrepParams>(args).map_err(bad_args)?).await
         }
         EvalMode::Find | EvalMode::FindLarge => {
             server
-                .op(parse_args(args).map_err(bad_args)?, Workspace::find_files)
+                .op(parse_args::<FindFilesToolParams>(args).map_err(bad_args)?)
                 .await
         }
         EvalMode::Explain => {
-            let p = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
-            server.cli_op("code_explain", p, Workspace::code_explain).await
+            let p: ExplainParams = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
+            server.cli_request(p).await
         }
         EvalMode::Context => {
-            let p = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
-            server.cli_op("code_context", p, Workspace::task_context).await
+            let p: TaskContextParams = serde_json::from_value(args).map_err(|e| bad_args(e.to_string()))?;
+            server.cli_request(p).await
         }
     }
     .map_err(|e| anyhow!("{}: {e}", mode.tool_key()))?;

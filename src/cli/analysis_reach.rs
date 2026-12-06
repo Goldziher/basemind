@@ -76,8 +76,6 @@ pub(super) async fn call_untested(tools: &CliContext, args: UntestedArgs) -> Res
         limit: args.limit,
     };
     tools
-        .call("code_untested", p, async |s, p| {
-            s.cli_op("code_untested", p, Workspace::code_untested).await
-        })
+        .call("code_untested", p, async |s, p| s.cli_request(p).await)
         .await
 }

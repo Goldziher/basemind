@@ -6,6 +6,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::engine::types::grep::CodeGrepParams;
+use crate::engine::types::search::{CodeSearchParams, DocsSearchParams, GetChunkParams};
 
 fn workspace(root: &Path) -> Workspace {
     crate::store::init_isolated_cache();
@@ -86,10 +88,60 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
             direct(ws, n, p, Workspace::code_symbols)
         }),
         row("code_grep", json!({"pattern": "fn"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::code_grep)
+            let params: CodeGrepParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                ws.code_grep_until(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
+        }),
+        row("code_search", json!({"query": "main"}), |ws, n, p| {
+            let params: CodeSearchParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                ws.code_search(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
         }),
         row("code_refs", json!({"name": "main"}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_refs)
+        }),
+        row("find_files", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::find_files)
+        }),
+        row("docs_search", json!({"query": "readme"}), |ws, n, p| {
+            let params: DocsSearchParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                ws.docs_search(params, &|| false)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
+        }),
+        row("git_log", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_log)),
+        row("git_blame", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_blame)
+        }),
+        row("git_diff", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_diff)),
+        row("memory_save", json!({"key": "k", "value": "v"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_save)
+        }),
+        row("memory_search", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_search)
+        }),
+        row("index_status", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::index_status)
+        }),
+        row("index_rescan", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::rescan_own)
+        }),
+        row("git_churn", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_churn)
+        }),
+        row("git_hotspots", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_hotspots)
+        }),
+        row("git_by_path", json!({"pattern": "src"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_by_path)
         }),
         row("code_cycles", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_cycles)
@@ -106,26 +158,57 @@ fn table() -> Vec<(&'static str, Value, Direct)> {
         row("code_migration_check", json!({}), |ws, n, p| {
             direct(ws, n, p, Workspace::code_migration_check)
         }),
-        row("find_files", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::find_files)
+        row("code_path", json!({"from": "a", "to": "b"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_path)
+        }),
+        row("code_contracts", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_contracts)
+        }),
+        row("code_safe_delete", json!({"symbol": "main"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_safe_delete)
+        }),
+        row(
+            "code_rename_plan",
+            json!({"symbol": "main", "new_name": "entry"}),
+            |ws, n, p| direct(ws, n, p, Workspace::code_rename_plan),
+        ),
+        row(
+            "code_signature_check",
+            json!({"symbol": "main", "new_signature": "fn main()"}),
+            |ws, n, p| direct(ws, n, p, Workspace::code_signature_check),
+        ),
+        row("code_context", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::task_context)
+        }),
+        row("code_untested", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::code_untested)
+        }),
+        row("git_symbol_diff", json!({"base": "HEAD"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::symbol_diff)
+        }),
+        row("git_cochange", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::git_cochange)
         }),
         row("overview", json!({}), |ws, n, p| direct(ws, n, p, Workspace::overview)),
-        row("index_status", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::index_status)
+        row("code_chunk", json!({"path": "src/lib.rs"}), |ws, n, p| {
+            let params: GetChunkParams = serde_json::from_value(p.clone()).expect("params");
+            settled(
+                n,
+                ws.code_chunk(params)
+                    .map(|answer| serde_json::to_value(answer).expect("answer serializes")),
+            )
         }),
-        row("git_log", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_log)),
-        row("git_blame", json!({"path": "src/lib.rs"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_blame)
+        row("memory_delete", json!({"key": "k"}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_delete)
         }),
-        row("git_diff", json!({}), |ws, n, p| direct(ws, n, p, Workspace::git_diff)),
-        row("git_churn", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_churn)
+        row("memory_clear", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_clear)
         }),
-        row("git_hotspots", json!({}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_hotspots)
+        row("memory_export", json!({}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_export)
         }),
-        row("git_by_path", json!({"pattern": "src"}), |ws, n, p| {
-            direct(ws, n, p, Workspace::git_by_path)
+        row("memory_import", json!({"content": ""}), |ws, n, p| {
+            direct(ws, n, p, Workspace::memory_import)
         }),
     ]
 }

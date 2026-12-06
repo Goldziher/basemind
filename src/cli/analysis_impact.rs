@@ -7,7 +7,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::graph::ImpactParams;
 use crate::path::RelPath;
 
@@ -88,11 +87,7 @@ pub(super) async fn call(tools: &CliContext, args: ImpactArgs) -> Result<CallToo
             None => p.symbol = Some(target),
         }
     }
-    tools
-        .call("code_impact", p, async |s, p| {
-            s.cli_op("code_impact", p, Workspace::code_impact).await
-        })
-        .await
+    tools.call("code_impact", p, async |s, p| s.cli_request(p).await).await
 }
 
 /// `--fail-above <limit>`: exit 1 when the report counts more impacted files than `limit`.

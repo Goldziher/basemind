@@ -52,8 +52,11 @@ let request: Request = serde_json::from_str(r#"{"op": "code_outline", "params": 
 let response = workspace.call(request, &CallControl::none())?;
 ```
 
-`code_search`, `docs_search`, `code_chunk` and the memory operations are not in it yet: their
-signatures depend on a build's features.
+Every operation the MCP surface and the CLI reach is in the table, including `code_search`,
+`docs_search`, `code_chunk` and the memory operations. A build without the feature that backs one of
+them answers that call with `EngineError::feature_missing`, as the tool does. The operation's
+parameter type implements `Operation`, which names its result type: a Rust host with the parameters
+can build the request with `request()` and read the answer with `take()`.
 
 ## License
 

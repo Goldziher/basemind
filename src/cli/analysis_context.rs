@@ -5,7 +5,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::task_context::TaskContextParams;
 
 use super::super::context::CliContext;
@@ -42,9 +41,5 @@ pub(super) async fn call(tools: &CliContext, args: ContextArgs) -> Result<CallTo
         estimate: args.estimate,
         if_none_match: args.if_none_match,
     };
-    tools
-        .call("code_context", p, async |s, p| {
-            s.cli_op("code_context", p, Workspace::task_context).await
-        })
-        .await
+    tools.call("code_context", p, async |s, p| s.cli_request(p).await).await
 }

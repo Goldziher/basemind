@@ -26,6 +26,7 @@ use rmcp::model::CallToolResult;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::engine::api::{CallControl, Operation};
 use crate::engine::error_kind::{ERROR_KEY, ErrorKind};
 use crate::engine::paging::{Paged, ToolArgs, bound_value};
 use crate::engine::telemetry::Telemetry;
@@ -35,8 +36,31 @@ pub(crate) use local::LocalEngine;
 pub(crate) use open::{open_git_history, open_options};
 pub(crate) use record::record_call_to;
 
-/// One engine operation: a verb tool's body over a [`Workspace`].
+/// One engine operation: a verb tool's body over a [`Workspace`]. A host that dispatches by name
+/// builds a [`Request`](crate::engine::api::Request) instead.
 pub(crate) type Op<P, R> = fn(&Workspace, P) -> Result<R, EngineError>;
+
+/// Run `p` as its operation: [`Workspace::call`] names the method, and `cancel` is consulted between
+/// steps by the bodies that check it.
+fn call_operation<T: Operation>(
+    ws: &Workspace,
+    p: T,
+    cancel: Option<&(dyn Fn() -> bool + Sync)>,
+) -> Result<T::Response, EngineError> {
+    let control = match cancel {
+        Some(check) => CallControl::with_cancel(check),
+        None => CallControl::none(),
+    };
+    let response = ws.call(p.request(), &control)?;
+    T::take(response).ok_or_else(|| EngineError::internal(format!("`{}` answered another operation", T::NAME)))
+}
+
+fn cancel_ref(cancel: &Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>) -> Option<&(dyn Fn() -> bool + Sync)> {
+    match cancel {
+        Some(check) => Some(&**check as &(dyn Fn() -> bool + Sync)),
+        None => None,
+    }
+}
 
 /// JSON-RPC code for a request the client cancelled (the LSP `RequestCancelled` code).
 pub(crate) const REQUEST_CANCELLED_CODE: i32 = -32800;
@@ -137,29 +161,8 @@ pub(crate) fn as_text(tool: &str, mut result: CallToolResult) -> CallToolResult 
     result
 }
 
-/// A verb-tool call, on the calling thread: refuse a zero `limit`, unbind the cursor, run `op`, bind
-/// the next cursor, and record the telemetry row under the tool's name.
-pub(crate) fn paged_call<P, R>(
-    ws: &Workspace,
-    telemetry: &Telemetry,
-    p: P,
-    op: impl FnOnce(&Workspace, P) -> Result<R, EngineError>,
-) -> Result<CallToolResult, McpError>
-where
-    P: Paged,
-    R: Serialize,
-{
-    let started = std::time::Instant::now();
-    let params = serde_json::to_value(&p).unwrap_or(Value::Null);
-    let result = bound_value(p, |p| op(ws, p))
-        .map(|value| as_text(P::TOOL, CallToolResult::structured(value)))
-        .map_err(mcp_error);
-    record_row(ws, telemetry, P::TOOL, &params, started, &result);
-    result
-}
-
-/// [`paged_call`] for a verb tool that pages nothing: no `limit` to refuse, no cursor to bind; the
-/// same telemetry row.
+/// A verb-tool call on the calling thread that pages nothing: no `limit` to refuse, no cursor to
+/// bind; the same telemetry row.
 pub(crate) fn unpaged_call<P, R>(
     ws: &Workspace,
     telemetry: &Telemetry,
@@ -177,8 +180,47 @@ where
     result
 }
 
+/// A verb-tool call that dispatches through [`Workspace::call`]: the same cursor binding and
+/// telemetry row as [`paged_call`], for a body whose operation is in the engine's table. `cancel` is
+/// the call's cancellation check, for the operations that consult one.
+pub(crate) fn paged_request<T>(
+    ws: &Workspace,
+    telemetry: &Telemetry,
+    p: T,
+    cancel: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+) -> Result<CallToolResult, McpError>
+where
+    T: Operation + Paged,
+{
+    let started = std::time::Instant::now();
+    let params = serde_json::to_value(&p).unwrap_or(Value::Null);
+    let result = bound_value(p, |p| call_operation(ws, p, cancel_ref(&cancel)))
+        .map(|value| as_text(T::NAME, CallToolResult::structured(value)))
+        .map_err(mcp_error);
+    record_row(ws, telemetry, T::NAME, &params, started, &result);
+    result
+}
+
+/// [`paged_request`] for a verb tool that pages nothing: no `limit` to refuse, no cursor to bind.
+pub(crate) fn unpaged_request<T>(ws: &Workspace, telemetry: &Telemetry, p: T) -> Result<CallToolResult, McpError>
+where
+    T: Operation + ToolArgs + Serialize,
+{
+    let started = std::time::Instant::now();
+    let params = serde_json::to_value(&p).unwrap_or(Value::Null);
+    let result = answer(ws, p, |ws, p| call_operation(ws, p, None)).map(|result| as_text(T::NAME, result));
+    record_row(ws, telemetry, T::NAME, &params, started, &result);
+    result
+}
+
+/// [`paged_request`] for a CLI-only command that runs an operation in the table: no cursor binding
+/// and no telemetry row, since it is not a tool call.
+pub(crate) fn request_call<T: Operation>(ws: &Workspace, p: T) -> Result<CallToolResult, McpError> {
+    answer(ws, p, |ws, p| call_operation(ws, p, None))
+}
+
 /// `op`'s answer with no cursor binding and no telemetry row, its text compact JSON: a CLI-only
-/// command is not a tool call.
+/// command that is not an operation of the table is not a tool call.
 pub(crate) fn plain_call<P, R: Serialize>(
     ws: &Workspace,
     p: P,
