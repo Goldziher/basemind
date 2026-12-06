@@ -40,7 +40,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 6: the blob records the [`ResolveEngine`] that produced it and, when a precise engine gave
 ///   up on the file, the [`DegradedReason`].
 /// - 7: Bash and C# files resolve through stack-graph rules instead of tree-sitter `locals`.
-pub const RESOLVE_EPOCH: u16 = 8;
+/// - 8: Starlark, HCL, Terraform, Go and Protocol Buffers files resolve through stack-graph rules.
+/// - 9: the stack-graph rules shadow outer declarations correctly (scope-local definitions win over
+///   the parent scope, statement order, parameters, comprehensions), so cached facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 9;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
