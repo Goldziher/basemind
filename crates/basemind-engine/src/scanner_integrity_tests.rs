@@ -926,7 +926,11 @@ fn a_store_opened_read_only_scans_through_an_index_opened_for_writing() {
     }
     let mut in_place = Store::open_read_only(root, VIEW_WORKING).expect("open read-only");
     assert!(in_place.index_db.is_none(), "the read-only open took no index handle");
-    let leftover = crate::store_layout::group_index_dir(root).join("index.fjall.discard-4242-0");
+    // The writer opens the group index under this release's namespace (`<group>/v<N>/index.fjall`),
+    // and the sweep runs in that directory: a leftover in the un-namespaced group directory is not
+    // what the open sees.
+    let leftover = crate::store_layout::group_db_dir_in(&crate::store_layout::group_index_dir(root))
+        .join("index.fjall.discard-4242-0");
     std::fs::create_dir_all(&leftover).expect("what an interrupted discard leaves");
 
     std::fs::write(root.join("alpha.rs"), b"pub fn alpha() -> u32 { 2 }\n").expect("rewrite");
