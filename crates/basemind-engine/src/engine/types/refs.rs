@@ -20,11 +20,13 @@ pub struct CodeRefsParams {
     #[serde(default)]
     #[schemars(extend("enum" = ["callers", "implementations", "importers", "definition", "cycles"]))]
     pub relation: Option<String>,
-    /// `callers`: the file defining `name`, to pin it; `definition`: the reference's file;
-    /// `importers`/`cycles`: that file alone.
+    /// `callers`/`implementations`: the file defining `name`, to pin it (and, for
+    /// `implementations`, to scope the rows to its language family); `definition`: the reference's
+    /// file; `importers`/`cycles`: that file alone.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Needs `path`: a 1-based line inside the definition (`callers`) or of the reference (`definition`).
+    /// Needs `path`: a 1-based line inside the definition (`callers`, `implementations`) or of the
+    /// reference (`definition`).
     #[serde(default)]
     pub line: Option<u32>,
     /// `definition`: 1-based column (default: where `name` is).
