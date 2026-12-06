@@ -43,13 +43,13 @@ use crate::engine::{EngineError, Workspace};
 use crate::lance::{LanceStore, MemoryHit, MemoryRow, MemoryStamps};
 
 /// Notes listed per page while looking for the ones without a current row.
-const BACKFILL_PAGE: usize = 500;
+pub(crate) const BACKFILL_PAGE: usize = 500;
 /// Notes embedded by one model call and written by one upsert.
-const BACKFILL_BATCH: usize = 32;
+pub(crate) const BACKFILL_BATCH: usize = 32;
 /// Most notes one search embeds before it answers; the next search continues.
 pub(crate) const BACKFILL_NOTES_PER_CALL: usize = if cfg!(test) { 5 } else { 256 };
 /// Once this much of a search has gone into embedding, no further batch starts.
-const BACKFILL_TIME_BUDGET: Duration = Duration::from_secs(3);
+pub(crate) const BACKFILL_TIME_BUDGET: Duration = Duration::from_secs(3);
 /// How long a namespace found level is taken to be level. Another process may have saved a note
 /// whose embedding failed, or one saved with `embed: false`; after this long a search looks again.
 const LEVEL_TTL: Duration = Duration::from_secs(300);
@@ -58,16 +58,16 @@ const LEVEL_TTL: Duration = Duration::from_secs(300);
 const LEVEL_TTL_MAX: Duration = Duration::from_secs(60 * 60);
 /// Rows fetched beyond twice the limit, and the most a search fetches while the join keeps
 /// dropping rows.
-const FETCH_SLACK: usize = 8;
+pub(crate) const FETCH_SLACK: usize = 8;
 const FETCH_MAX: usize = 4096;
 
 /// What a search by meaning says while the rows are behind the notes.
-const CATCHING_UP: &str = "the memory vector index is still catching up with the saved notes, so this search may \
+pub(crate) const CATCHING_UP: &str = "the memory vector index is still catching up with the saved notes, so this search may \
      miss some of them; later `memory_search` calls continue the work. A read by `key` or a listing by `prefix` \
      is complete";
 
 /// What `memory_search` can still do while the vector store is unavailable.
-const MEMORY_SEARCH_MEANWHILE: Option<&str> =
+pub(crate) const MEMORY_SEARCH_MEANWHILE: Option<&str> =
     Some("A read by `key` and a listing by `prefix` or with no arguments do not need it.");
 
 /// Where one namespace's rows stand against its notes in this process.
@@ -191,7 +191,7 @@ fn write_owed_stamp(path: &Path) {
 
 /// How long a namespace found level is believed level. A look after a lapse that found nothing to
 /// do waits twice as long as the one before; any work done starts over at [`LEVEL_TTL`].
-fn level_ttl(lapsed: Option<Duration>, found_work: bool) -> Duration {
+pub(crate) fn level_ttl(lapsed: Option<Duration>, found_work: bool) -> Duration {
     match lapsed {
         Some(ttl) if !found_work => ttl.saturating_mul(2).clamp(LEVEL_TTL, LEVEL_TTL_MAX),
         _ => LEVEL_TTL,
@@ -269,6 +269,9 @@ pub(crate) fn embed_note(
     updated_at: i64,
 ) -> Result<(), String> {
     let embedding = ws.embed_passage(&params.value).map_err(|error| error.to_string())?;
+    if !ws.uses_local_backend() {
+        return super::vectors_backend::backend_upsert_note(ws, params, owner, tags, updated_at, embedding);
+    }
     let lance = memory_lance_store(ws).map_err(|error| error.to_string())?;
     let row = MemoryRow {
         scope: ws.scope.clone(),
@@ -287,6 +290,12 @@ pub(crate) fn embed_note(
 /// record is the source of truth; a row that cannot be removed is logged, never an error, and the
 /// join keeps it from being served.
 pub(crate) fn delete_vector_row(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) {
+    if !ws.uses_local_backend() {
+        if let Err(error) = super::vectors_backend::backend_delete_note(ws, visibility, owner, key) {
+            tracing::warn!(%key, %error, "the note's vector row was not removed");
+        }
+        return;
+    }
     let Some(lance) = memory_lance_store_if_any(ws) else {
         return;
     };
@@ -383,13 +392,13 @@ pub(crate) fn notes_behind(notes: Vec<WireMemoryEntry>, rows: &MemoryStamps) -> 
 }
 
 /// Drops the `Running` mark of a backfill that did not reach `Level`, however it ended.
-struct RunningMark<'a> {
-    ws: &'a Workspace,
-    namespace: (u8, String),
+pub(crate) struct RunningMark<'a> {
+    pub(crate) ws: &'a Workspace,
+    pub(crate) namespace: (u8, String),
     /// How long the namespace is level for, once the pass found it level.
-    level: Option<Duration>,
+    pub(crate) level: Option<Duration>,
     /// The group's [`rows_owed`] read before the pass looked.
-    owed: u64,
+    pub(crate) owed: u64,
 }
 
 impl Drop for RunningMark<'_> {
@@ -409,6 +418,33 @@ fn backfill_marks(ws: &Workspace) -> std::sync::MutexGuard<'_, AHashMap<(u8, Str
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The claim a search takes on a namespace's rows before it looks at them.
+pub(crate) enum Claim {
+    /// Level and not owed: the caller answers "not behind" at once.
+    Level,
+    /// Another search is at it: the caller answers "behind".
+    Running,
+    /// This call owns the pass; `Some(ttl)` is the level lifetime the previous look earned, for
+    /// [`level_ttl`].
+    Started(Option<Duration>),
+}
+
+/// Claim the pass over `namespace`: whichever search gets here first runs it, and the others leave
+/// at once. `owed` is the group's [`rows_owed`] read before the look.
+pub(crate) fn claim_backfill(ws: &Workspace, namespace: &(u8, String), owed: u64) -> Claim {
+    let mut marks = backfill_marks(ws);
+    let lapsed = match marks.get(namespace) {
+        Some(Backfill::Level { until, owed: seen, .. }) if *seen == owed && Instant::now() < *until => {
+            return Claim::Level;
+        }
+        Some(Backfill::Running) => return Claim::Running,
+        Some(Backfill::Level { ttl, owed: seen, .. }) if *seen == owed => Some(*ttl),
+        Some(Backfill::Level { .. }) | None => None,
+    };
+    marks.insert(namespace.clone(), Backfill::Running);
+    Claim::Started(lapsed)
+}
+
 /// Bring one namespace's rows nearer its notes, unless they are level or another search is at it.
 /// Returns whether the rows are still behind. Best effort: a failure is logged, the namespace stays
 /// unmarked so the next search tries again, and the search that triggered it still runs over
@@ -418,18 +454,10 @@ pub(crate) fn backfill_step(ws: &Workspace, visibility: Visibility, vis_byte: u8
     // Read before the look: a save that owes a row after this has its note listed by the look or
     // its stamp read by the next search. ~keep
     let owed = rows_owed_here(ws);
-    let lapsed = {
-        let mut marks = backfill_marks(ws);
-        let lapsed = match marks.get(&namespace) {
-            Some(Backfill::Level { until, owed: seen, .. }) if *seen == owed && Instant::now() < *until => {
-                return false;
-            }
-            Some(Backfill::Running) => return true,
-            Some(Backfill::Level { ttl, owed: seen, .. }) if *seen == owed => Some(*ttl),
-            Some(Backfill::Level { .. }) | None => None,
-        };
-        marks.insert(namespace.clone(), Backfill::Running);
-        lapsed
+    let lapsed = match claim_backfill(ws, &namespace, owed) {
+        Claim::Level => return false,
+        Claim::Running => return true,
+        Claim::Started(lapsed) => lapsed,
     };
     let mut mark = RunningMark {
         ws,
@@ -456,11 +484,11 @@ pub(crate) fn backfill_step(ws: &Workspace, visibility: Visibility, vis_byte: u8
 }
 
 /// What one backfill pass did.
-struct Progress {
-    embedded: usize,
-    pruned: u64,
+pub(crate) struct Progress {
+    pub(crate) embedded: usize,
+    pub(crate) pruned: u64,
     /// Every note has a current row: nothing was left for a later call and nothing failed.
-    level: bool,
+    pub(crate) level: bool,
 }
 
 /// One bounded pass: remove the rows whose note is gone or has no text, then embed notes that have
@@ -573,14 +601,13 @@ pub(crate) mod test_hooks {
         *WHILE_EMBEDDING.lock().unwrap() = Some((scope.to_string(), hook));
     }
 
-    pub(super) fn while_embedding(ws: &Workspace) {
+    pub(crate) fn while_embedding(ws: &Workspace) {
         let hook = WHILE_EMBEDDING.lock().unwrap().take_if(|(scope, _)| *scope == ws.scope);
         if let Some((_, hook)) = hook {
             hook(ws);
         }
     }
 }
-
 /// The notes of `listed` with their whole text. A listing truncates a long value to a preview;
 /// only those notes are read again, and one deleted since the listing is left out.
 pub(crate) fn whole_notes(
@@ -685,7 +712,7 @@ pub(crate) fn truth_join(
 }
 
 /// The keys of `hits` whose row is current by `stamps`, each once, nearest first.
-fn current_keys(hits: &[MemoryHit], stamps: &AHashMap<String, Option<i64>>) -> Vec<String> {
+pub(crate) fn current_keys(hits: &[MemoryHit], stamps: &AHashMap<String, Option<i64>>) -> Vec<String> {
     let mut seen: AHashSet<&str> = AHashSet::new();
     hits.iter()
         .filter(|hit| stamps.get(&hit.key).copied().flatten() == Some(hit.updated_at))
@@ -697,7 +724,7 @@ fn current_keys(hits: &[MemoryHit], stamps: &AHashMap<String, Option<i64>>) -> V
 /// The hits [`truth_join`] can decide: those whose note was read whole, and those whose row is
 /// not current by `stamps`, which it refuses. A current hit past the notes read cannot be served
 /// yet and is not a refused row.
-fn decidable(
+pub(crate) fn decidable(
     hits: &[MemoryHit],
     stamps: &AHashMap<String, Option<i64>>,
     notes: &AHashMap<String, Option<WireMemoryEntry>>,
@@ -720,7 +747,7 @@ fn read_further(wanted: usize, limit: usize, served: usize) -> usize {
 pub(crate) const UNRELATED_DISTANCE: f32 = 1.0;
 
 /// What a search by meaning says when it left out hits past [`UNRELATED_DISTANCE`].
-fn unrelated_notice(left_out: usize) -> String {
+pub(crate) fn unrelated_notice(left_out: usize) -> String {
     format!(
         "{left_out} of the nearest notes are farther from the query than the relevance floor (distance \
          {UNRELATED_DISTANCE:.1}) and are left out: they are unlikely to be about it. A listing by `prefix` or \
@@ -742,6 +769,10 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
         Err(error @ EngineError::InvalidArgument(_)) => return Err(error),
         Err(error) => return super::lexical::search(ws, params, &error.to_string(), started),
     };
+    if !ws.uses_local_backend() {
+        let catching_up = super::vectors_backend::backend_backfill_step(ws, params.visibility, vis_byte, owner);
+        return super::vectors_backend::backend_search(ws, params, embedding, started, catching_up);
+    }
     let lance =
         memory_lance_store(ws).map_err(|unavailable| unavailable.refusal("memory_search", MEMORY_SEARCH_MEANWHILE))?;
     let catching_up = backfill_step(ws, params.visibility, vis_byte, owner);

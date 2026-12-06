@@ -214,7 +214,7 @@ fn hit_of(group: &Merged, title: Option<String>, of: Option<u32>) -> DocHit {
 
 /// Cut the page of `ranking` that `paging` names and build its hits, reading titles (and, with
 /// `paging.context`, neighbouring chunks) from `store`. The first hit is always kept.
-pub fn page(store: Option<&DocStore>, ranking: DocsRanking, paging: Paging) -> DocsPage {
+pub fn page(store: Option<&dyn PageDocs>, ranking: DocsRanking, paging: Paging) -> DocsPage {
     let Paging {
         offset,
         limit,
@@ -326,9 +326,36 @@ pub fn page(store: Option<&DocStore>, ranking: DocsRanking, paging: Paging) -> D
 type Metas = AHashMap<String, DocMeta>;
 type Neighbours = AHashMap<(String, u32), DocChunkHit>;
 
+/// What a page reads its titles and neighbouring chunks from: the local document store, or a
+/// resolver over the scan's blobs when the vectors live in a host backend. A lookup failure leaves
+/// the page without that data rather than failing it.
+pub trait PageDocs {
+    /// What the store says about each of `keys`.
+    fn documents(&self, keys: &[String]) -> Result<Vec<DocMeta>, crate::scan_retrieval::RetrievalError>;
+
+    /// The chunks `wanted` names, as `(doc_key, chunk ordinals)`.
+    fn chunks(
+        &self,
+        wanted: &[(String, Vec<u32>)],
+    ) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError>;
+}
+
+impl PageDocs for DocStore {
+    fn documents(&self, keys: &[String]) -> Result<Vec<DocMeta>, crate::scan_retrieval::RetrievalError> {
+        DocStore::documents(self, keys)
+    }
+
+    fn chunks(
+        &self,
+        wanted: &[(String, Vec<u32>)],
+    ) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError> {
+        DocStore::chunks(self, wanted)
+    }
+}
+
 /// Titles and chunk counts of the page's documents, and with `context` the chunks on either side of
 /// each group. A store error leaves the page without context rather than failing it.
-fn context_of(store: &DocStore, groups: &[Merged], context: bool) -> (Metas, Neighbours) {
+fn context_of(store: &dyn PageDocs, groups: &[Merged], context: bool) -> (Metas, Neighbours) {
     let mut keys: Vec<String> = groups.iter().map(|g| g.first.doc.clone()).collect();
     keys.sort_unstable();
     keys.dedup();

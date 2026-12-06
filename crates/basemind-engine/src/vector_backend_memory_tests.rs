@@ -220,6 +220,24 @@ fn a_host_collected_backend_is_never_swept() {
 }
 
 #[test]
+fn a_document_row_is_present_by_its_parent_key() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let doc = VectorRow {
+        parent: Some("doc".to_string()),
+        ordinal: 0,
+        ..VectorRow::new("doc\u{1}0", vec![1.0, 0.0])
+    };
+    backend
+        .upsert(&ns, Collection::Documents, RowBatch(vec![doc]))
+        .unwrap();
+
+    let present = backend.present(&ns, Collection::Documents, &[key("doc")]).unwrap();
+
+    assert_eq!(present.len(), 1, "a document is held under its doc key, not its chunk key");
+}
+
+#[test]
 fn a_large_component_does_not_overflow_the_similarity() {
     let backend = MemoryBackend::new();
     let ns = namespace("repo");
@@ -254,4 +272,65 @@ fn a_query_is_split_on_the_same_boundaries_as_a_row() {
         assert_eq!(keys(&dotted), ["file"], "fuzzy={fuzzy}");
         assert_eq!(keys(&punctuated), ["note"], "fuzzy={fuzzy}");
     }
+}
+
+/// A memory delete is located by its key and by the filter's scope, visibility and owner: a call
+/// naming another tier must not remove this row, and one naming it must.
+#[test]
+fn a_memory_delete_honours_the_filter_that_names_its_namespace() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    let row = VectorRow {
+        parent: Some("scope".to_string()),
+        visibility: Some("individual".to_string()),
+        owner: Some("alice".to_string()),
+        ..VectorRow::new("n1", vec![1.0, 0.0])
+    };
+    backend
+        .upsert(&ns, Collection::Memory, RowBatch(vec![row]))
+        .unwrap();
+    let group = Filter {
+        scope: Some("scope".to_string()),
+        visibility: Some("group".to_string()),
+        owner: Some(String::new()),
+        ..Filter::default()
+    };
+
+    backend
+        .delete(&ns, Collection::Memory, &[key("n1")], &group)
+        .expect("delete");
+    assert_eq!(
+        backend.present(&ns, Collection::Memory, &[key("n1")]).unwrap().len(),
+        1,
+        "a delete naming another tier leaves this row"
+    );
+
+    let individual = Filter {
+        visibility: Some("individual".to_string()),
+        owner: Some("alice".to_string()),
+        ..group
+    };
+    backend
+        .delete(&ns, Collection::Memory, &[key("n1")], &individual)
+        .expect("delete");
+    assert!(
+        backend.present(&ns, Collection::Memory, &[key("n1")]).unwrap().is_empty(),
+        "the matching filter deletes it"
+    );
+}
+
+/// The write histories a host reads are bounded: a long-lived backend must not retain every key it
+/// ever wrote.
+#[test]
+fn the_write_history_is_bounded() {
+    let backend = MemoryBackend::new();
+    let ns = namespace("repo");
+    for index in 0..=super::HISTORY_CAP {
+        let name = format!("k{index}");
+        backend
+            .upsert(&ns, Collection::Code, RowBatch(vec![row(&name, [1.0, 0.0], "x")]))
+            .unwrap();
+    }
+    assert_eq!(backend.upserted().len(), super::HISTORY_CAP);
+    assert_eq!(backend.upserted().last().map(|(_, key)| key.0.as_str()), Some("k4096"));
 }

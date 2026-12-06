@@ -194,6 +194,19 @@ wildcard arm.
 directory at the workspace root holds something else, as `code_read` and `code_grep` already do for
 a `rev-<sha>` view.
 
+## Keeping vectors in a host's own store
+
+By default the engine keeps code, document and memory vectors in its own LanceDB directories. A
+host can put them elsewhere with `Retrieval::backend(Arc<dyn VectorBackend>)`: `code_search`,
+`docs_search`, memory search and the scan's code and document writes then go through that backend,
+and the engine creates no `code-lance/`, `lance/` or `memory.lance/`. `EngineBuilder::retrieval`
+installs the stack on every workspace the engine opens. `Retrieval::partition` names the vector
+namespace instead of the repository group, and a backend that reports
+`VectorCapabilities::host_collected` owns its deletions, so the engine's sweeps never remove a key
+this process did not see die. [`../embedding.md`](../embedding.md) is the library guide; the in-memory
+`MemoryBackend` and `LanceBackend` are the two implementations, and both rank the same rows the same
+way for the same embedder.
+
 ## Notices
 
 An answer given before the index is ready carries a `notice` instead of, or beside, its result:

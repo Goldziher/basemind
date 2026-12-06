@@ -108,6 +108,16 @@ impl EngineBuilder {
         self
     }
 
+    /// Run every workspace's vector searches and scan writes through `retrieval` instead of this
+    /// build's own LanceDB stores. A host that supplies an in-memory backend keeps the engine from
+    /// creating a Lance directory at all.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    #[must_use]
+    pub fn retrieval(mut self, retrieval: crate::scan_retrieval::Retrieval) -> Self {
+        self.seams.retrieval = Some(retrieval);
+        self
+    }
+
     /// Size this engine's scan pool to `threads` workers (`0` = one per logical CPU) instead of the
     /// process default. The engine owns the pool, so another engine of the same process may use a
     /// different width without either waiting on the other (ADR-0050 decision 7).

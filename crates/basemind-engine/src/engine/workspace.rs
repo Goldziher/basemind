@@ -224,10 +224,12 @@ impl Workspace {
             ranked: Default::default(),
             import_graph: Default::default(),
             scope,
-            #[cfg(feature = "code-search")]
-            lance: Default::default(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            retrieval: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            vector_backend: std::sync::OnceLock::new(),
             #[cfg(any(feature = "documents", feature = "code-search"))]
             reranker: std::sync::OnceLock::new(),
             token_estimate: std::sync::OnceLock::new(),
@@ -312,8 +314,6 @@ impl Workspace {
     /// engine calls this once at open; a later call changes nothing.
     pub(crate) fn set_pools(&self, pools: Arc<crate::engine::pools::EnginePools>) {
         if self.pools.set(Arc::clone(&pools)).is_ok() {
-            #[cfg(feature = "code-search")]
-            self.lance.set_pools(pools.clone());
             #[cfg(feature = "memory")]
             self.memory_lance.set_pools(pools);
         }

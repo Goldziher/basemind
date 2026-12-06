@@ -101,9 +101,6 @@ pub struct Workspace {
         allow(dead_code, reason = "read only by memory notes, which this build lacks")
     )]
     pub scope: String,
-    /// LanceDB vector store. Lazy-init on first memory/document/code-search call.
-    #[cfg(feature = "code-search")]
-    pub lance: crate::engine::lance_cell::LanceCell,
     /// Owner of this workspace's `individual` memory notes, which is the same at every server start
     /// ([`OpenOptions::memory_owner`]).
     #[cfg(feature = "memory")]
@@ -123,6 +120,14 @@ pub struct Workspace {
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
+    /// this build's ([`crate::retrieval_wiring::backend`]).
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) retrieval: std::sync::OnceLock<crate::scan_retrieval::Retrieval>,
+    /// The vector store the searches and scan writes go through, resolved once from the retrieval
+    /// stack and the workspace's repository group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -132,7 +137,7 @@ pub struct Workspace {
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub(super) embedder_loading: Mutex<()>,
+    pub(crate) embedder_loading: Mutex<()>,
     /// True while the boot-time initial scan (auto-scan of an empty index) is running. Lets a
     /// client polling `status` distinguish "index still building" from "index empty / no matches"
     /// so the build cost is not silently folded into the first query's latency.
@@ -298,9 +303,6 @@ pub struct Workspace {
         allow(dead_code, reason = "read only by memory notes, which this build lacks")
     )]
     pub(crate) scope: String,
-    /// LanceDB vector store. Lazy-init on first memory/document/code-search call.
-    #[cfg(feature = "code-search")]
-    pub(crate) lance: crate::engine::lance_cell::LanceCell,
     /// Owner of this workspace's `individual` memory notes, which is the same at every server start
     /// ([`OpenOptions::memory_owner`]).
     #[cfg(feature = "memory")]
@@ -320,6 +322,14 @@ pub struct Workspace {
     /// Shared embedding engine. Lazy-init on first embed call ([`Workspace::shared_embedder`]).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
+    /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
+    /// this build's ([`crate::retrieval_wiring::backend`]).
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) retrieval: std::sync::OnceLock<crate::scan_retrieval::Retrieval>,
+    /// The vector store the searches and scan writes go through, resolved once from the retrieval
+    /// stack and the workspace's repository group.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -329,7 +339,7 @@ pub struct Workspace {
     pub(crate) token_estimate: std::sync::OnceLock<Arc<dyn crate::engine::tokens::TokenEstimate>>,
     /// Held by the one embedder load running, so the calls that arrive during it wait for it.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub(super) embedder_loading: Mutex<()>,
+    pub(crate) embedder_loading: Mutex<()>,
     /// True while the boot-time initial scan (auto-scan of an empty index) is running. Lets a
     /// client polling `status` distinguish "index still building" from "index empty / no matches"
     /// so the build cost is not silently folded into the first query's latency.

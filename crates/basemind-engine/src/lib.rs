@@ -405,11 +405,11 @@ internal_module!(
     pub mod upgrade_plan;
 );
 internal_module!(
-    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
     pub mod vector_backend;
 );
 internal_module!(
-    #[cfg(any(feature = "documents", feature = "code-search"))]
+    #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
     pub mod vector_backend_memory;
 );
 internal_module!(

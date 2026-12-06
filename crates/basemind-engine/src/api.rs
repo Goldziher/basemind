@@ -64,9 +64,21 @@ pub use crate::store_blob_backend::{
 pub use crate::store_layout::{PartialScan, ScanHealth};
 pub use crate::store_lock::LockMeta;
 pub use crate::store_lock_backend::{FlockLock, WorkspaceLock, WorkspaceLockGuard};
-#[cfg(any(feature = "documents", feature = "code-search"))]
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
 pub use crate::vector_backend::{
     Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorCapabilities, VectorHit, VectorNamespace,
     VectorRow,
 };
 pub use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
+
+#[cfg(all(test, feature = "memory", not(any(feature = "documents", feature = "code-search"))))]
+mod memory_only {
+    /// A `memory`-only build still exports the trait `Retrieval::backend` takes: a host implementing
+    /// it must be able to name it. This fails to compile if the facade gate forgets `memory`.
+    #[test]
+    fn the_vector_backend_trait_is_exported() {
+        fn exported<T: ?Sized>() {}
+        exported::<dyn crate::api::VectorBackend>();
+        exported::<crate::api::VectorNamespace>();
+    }
+}

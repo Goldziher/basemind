@@ -293,10 +293,11 @@ fn the_owed_set_is_written_before_the_file_map_that_claims_its_files() {
 }
 
 /// A path no rows can come of leaves the owed set instead of failing its whole batch on every
-/// scan: a blob that is gone, a document the embed policy now excludes. A document over the chunk
-/// cap keeps the vectors its blob already holds. A blob without the vectors its entry records (none,
-/// or another model's) was rewritten under other settings, so its file is extracted again. The
-/// document beside them still gets its rows.
+/// scan: a document the embed policy now excludes. A document over the chunk cap keeps the vectors
+/// its blob already holds. A blob without the vectors its entry records (none, or another model's)
+/// was rewritten under other settings, so its file is extracted again; so is a live entry whose
+/// blob reads absent (a collected blob, or a torn prefix the blob store refuses). The document
+/// beside them still gets its rows.
 #[test]
 fn a_document_no_rows_can_come_of_is_settled_and_does_not_fail_the_others() {
     let tmp = tempfile::tempdir().unwrap();
@@ -320,9 +321,10 @@ fn a_document_no_rows_can_come_of_is_settled_and_does_not_fail_the_others() {
     );
     assert_eq!(
         owed_docs(&store),
-        ["docs/other-dim.txt", "docs/vectorless.txt"],
+        ["docs/blobless.txt", "docs/other-dim.txt", "docs/vectorless.txt"],
         "extracted again"
     );
+    assert!(store.lookup_doc("docs/blobless.txt").is_none());
     assert!(store.lookup_doc("docs/other-dim.txt").is_none());
     assert!(store.lookup_doc("docs/vectorless.txt").is_none());
 }
@@ -378,14 +380,14 @@ fn a_batch_whose_blob_holds_other_vectors_is_settled_not_written() {
     assert_eq!(owed_docs(&store), ["docs/other-dim.txt"], "extracted again");
 }
 
-/// While the vector store cannot be opened nothing is looked at: a path that would be settled on
-/// sight (its blob is gone) is still owed afterwards.
+/// While the vector store cannot be opened nothing is looked at: a path whose blob is already
+/// cached is still owed afterwards, and the next pass writes it.
 #[test]
 fn nothing_is_requeued_while_the_vector_store_cannot_be_opened() {
     let tmp = tempfile::tempdir().unwrap();
     let mut store = open_store(tmp.path());
     let config = config();
-    owe_doc(&mut store, "docs/blobless.txt", None);
+    owe_doc(&mut store, "docs/good.txt", Some(&doc(2, DIM)));
     let blocker = block_vector_store(&store);
 
     lanes(&mut store, &config, usize::MAX);

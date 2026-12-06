@@ -30,6 +30,23 @@ pub use crate::store::doc_key;
 /// Keys per `doc_key IN (...)` statement of a write or a lookup.
 const KEYS_PER_STATEMENT: usize = 2_000;
 
+/// `(doc_key = 'a' AND chunk_ord IN (0, 2)) OR (doc_key = 'b' AND chunk_ord IN (1))`: the chunk
+/// rows one batch replaces, leaving a document's other chunks in place.
+fn chunk_pairs_predicate(docs: &[DocRows]) -> String {
+    docs.iter()
+        .filter(|doc| !doc.chunks.is_empty())
+        .map(|doc| {
+            let ords: Vec<String> = doc.chunks.iter().map(|chunk| chunk.chunk_ord.to_string()).collect();
+            format!(
+                "(doc_key = '{}' AND chunk_ord IN ({}))",
+                escape_sql_literal(&doc.doc_key),
+                ords.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
 /// Directory of a repository group's retrieval stores, under the group directory
 /// (`cache/groups/<group>/lance/`).
 pub const GROUP_STORE_DIR: &str = crate::store_layout::GROUP_LANCE_DIR;
@@ -382,6 +399,98 @@ impl DocStore {
                 .await
                 .context("insert docs rows")?;
             self.lance.after_commit(&table, DOCS_TABLE).await;
+            Ok(())
+        })
+        .map_err(|error| RetrievalError::store(&error))
+    }
+
+    /// Write the rows of `docs`. The chunk rows whose `(doc_key, chunk_ord)` pair is in `docs` are
+    /// replaced and a document's other chunks are left in place, so an upsert of one chunk is a
+    /// row-level update. A batch carries a document's complete chunk set when its chunk count
+    /// equals the document's stored `n_chunks` (or the document is new): only then is its metadata
+    /// row (title, keywords, chunk count) replaced too. A partial batch keeps the stored metadata.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be written.
+    pub fn upsert_rows(&self, docs: &[DocRows]) -> Result<(), RetrievalError> {
+        if docs.is_empty() {
+            return Ok(());
+        }
+        let _shared = self.gate.read();
+        let keys: Vec<String> = docs.iter().map(|doc| doc.doc_key.clone()).collect();
+        // The stored metadata says whether this batch is the whole document: a batch of fewer
+        // chunks than the document holds is a row-level update and must not rewrite its title,
+        // keywords or chunk count with the ones synthesized from the batch.
+        let existing: ahash::AHashMap<String, DocMeta> = self
+            .documents(&keys)?
+            .into_iter()
+            .map(|meta| (meta.doc_key.clone(), meta))
+            .collect();
+        let whole: Vec<DocRows> = docs
+            .iter()
+            .filter(|doc| {
+                existing
+                    .get(&doc.doc_key)
+                    .is_none_or(|meta| usize::try_from(meta.n_chunks).ok() == Some(doc.chunks.len()))
+            })
+            .cloned()
+            .collect();
+        let whole_keys: Vec<String> = whole.iter().map(|doc| doc.doc_key.clone()).collect();
+        let dim = self.lance.dim();
+        self.block_on(async {
+            // The document rows go first: a key is never present without its chunk rows.
+            let meta = self.table(DOCS_TABLE).await?;
+            if !whole_keys.is_empty()
+                && meta
+                    .count_rows(None)
+                    .await
+                    .with_context(|| format!("count {DOCS_TABLE}"))?
+                    > 0
+            {
+                for part in whole_keys.chunks(KEYS_PER_STATEMENT) {
+                    let list: Vec<String> = part
+                        .iter()
+                        .map(|key| format!("'{}'", escape_sql_literal(key)))
+                        .collect();
+                    meta.delete(&format!("doc_key IN ({})", list.join(", ")))
+                        .await
+                        .with_context(|| format!("delete {} doc rows", part.len()))?;
+                    self.lance.after_commit(&meta, DOCS_TABLE).await;
+                }
+            }
+            if docs.iter().any(|doc| !doc.chunks.is_empty()) {
+                let chunks = self.table(DOC_CHUNKS_TABLE).await?;
+                let populated = chunks
+                    .count_rows(None)
+                    .await
+                    .with_context(|| format!("count {DOC_CHUNKS_TABLE}"))?
+                    > 0;
+                for group in docs.chunks(KEYS_PER_STATEMENT) {
+                    let pairs = chunk_pairs_predicate(group);
+                    if pairs.is_empty() || !populated {
+                        continue;
+                    }
+                    chunks
+                        .delete(&pairs)
+                        .await
+                        .context("delete doc_chunks rows")?;
+                    self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
+                }
+                chunks
+                    .add(chunks_batch(dim, docs)?)
+                    .execute()
+                    .await
+                    .context("insert doc_chunks rows")?;
+                self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
+            }
+            if !whole.is_empty() {
+                meta.add(super::docs_schema::docs_batch(&whole)?)
+                    .execute()
+                    .await
+                    .context("insert docs rows")?;
+                self.lance.after_commit(&meta, DOCS_TABLE).await;
+            }
             Ok(())
         })
         .map_err(|error| RetrievalError::store(&error))

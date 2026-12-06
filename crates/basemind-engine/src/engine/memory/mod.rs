@@ -11,6 +11,7 @@ pub mod ops;
 pub mod test_support;
 pub mod transfer;
 pub mod vectors;
+mod vectors_backend;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -288,7 +289,7 @@ impl Workspace {
         Ok(MemoryListResponse {
             total: page.total as usize,
             truncated,
-            truncated_reason: truncated.then_some("scan_cap"),
+            truncated_reason: truncated.then_some("scan_cap".to_string()),
             limit_clamped,
             entries: page.entries.into_iter().map(wire_to_entry).collect(),
             next_cursor: page.next_cursor.as_deref().map(Cursor::encode_fjall),
@@ -331,7 +332,18 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::clear_core(&idx)?
         };
-        let purge = vectors::purge_every_vector_row(self);
+        // A workspace that used this build's own stores before a host backend still holds their
+        // rows, and the host purge cannot reach them: purge both, whatever the current backend.
+        let local = vectors::purge_every_vector_row(self);
+        let purge = if self.uses_local_backend() {
+            local
+        } else {
+            let host = vectors_backend::backend_purge_group(self);
+            vectors::PurgeOutcome {
+                purged: local.purged + host.purged,
+                failed: local.failed + host.failed,
+            }
+        };
         vectors::forget_backfill_marks(self);
         Ok(MemoryClearResponse {
             notes_removed,
@@ -348,7 +360,16 @@ impl Workspace {
             let idx = self.memory_index(&store)?;
             ops::delete_core(&idx, &self.scope, vis_byte, owner, &params.key)?
         };
-        let purge = vectors::purge_vector_rows(self, params.visibility, owner, &params.key);
+        let local = vectors::purge_vector_rows(self, params.visibility, owner, &params.key);
+        let purge = if self.uses_local_backend() {
+            local
+        } else {
+            let host = vectors_backend::backend_purge_note(self, params.visibility, owner, &params.key);
+            vectors::PurgeOutcome {
+                purged: local.purged + host.purged,
+                failed: local.failed + host.failed,
+            }
+        };
         Ok(MemoryDeleteResponse {
             deleted,
             vector_stores_failed: purge.failed,

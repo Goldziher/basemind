@@ -11,6 +11,8 @@
 //! MCP server (multi-thread tokio) can share the same sync API surface without each callsite
 //! worrying about runtime context.
 
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+pub mod backend;
 mod batch;
 #[cfg(feature = "documents")]
 pub mod docs;
@@ -869,6 +871,18 @@ fn content_in(hashes: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("content_hash IN ({list})")
+}
+
+/// `chunk_id IN ('a:0', 'a:1')` over `ids`: the rows of one batch, leaving its content's other
+/// chunks in place.
+#[cfg(feature = "code-search")]
+fn chunk_in(ids: &[String]) -> String {
+    let list = ids
+        .iter()
+        .map(|id| format!("'{}'", escape_sql_literal(id)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("chunk_id IN ({list})")
 }
 
 /// Single-quote escape for the simple SQL-literal predicates we use.

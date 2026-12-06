@@ -209,6 +209,10 @@ impl Workspace {
             (matches!(embed, EmbedMode::Inline) && scoped_paths.is_none()).then(crate::embeddings::begin_embed_pass);
         let (root, config) = (&self.root, &self.config);
         let events = self.events();
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = self.retrieval();
+        #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+        let retrieval = crate::retrieval_wiring::backend();
         let report = if let Some(paths) = scoped_paths {
             let scan = if named {
                 crate::scanner::scan_named_paths_with_observer_with_sink
@@ -224,7 +228,7 @@ impl Workspace {
                 embed,
                 &cancel,
                 &mut observer,
-                crate::retrieval_wiring::backend(),
+                retrieval.clone(),
             )
         } else {
             crate::scanner::scan_with_observer_with_sink(
@@ -236,7 +240,7 @@ impl Workspace {
                 embed,
                 &cancel,
                 &mut observer,
-                crate::retrieval_wiring::backend(),
+                retrieval,
             )
         };
         report.map(|report| (report, observer))

@@ -189,6 +189,17 @@ impl LanceStore {
             .map_err(|error| RetrievalError::store(&error))
     }
 
+    /// Delete and purge every memory row passing `predicate`: the host backend's clear, built from
+    /// the fields its `Filter` names.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the rows cannot be deleted or the table cannot be purged.
+    pub fn clear_memory_where(&self, predicate: &str) -> Result<u64, RetrievalError> {
+        self.purge_memory_where(predicate)
+            .map_err(|error| RetrievalError::store(&error))
+    }
+
     fn purge_memory_where(&self, predicate: &str) -> Result<u64> {
         self.inner.rt().block_on(async {
             let table = self.memory_table().await?;

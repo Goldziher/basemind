@@ -38,6 +38,9 @@ pub(super) struct Seams {
     pub(super) events: crate::events::Sink,
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(super) reranker: Option<Arc<dyn crate::embeddings::Reranker>>,
+    /// The host's retrieval stack (its vector backend and scan lanes), in place of this build's.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(super) retrieval: Option<crate::scan_retrieval::Retrieval>,
 }
 
 impl fmt::Debug for Engine {
@@ -116,6 +119,12 @@ impl Engine {
         {
             if let Some(reranker) = &self.seams.reranker {
                 workspace.set_reranker(Arc::clone(reranker));
+            }
+        }
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        {
+            if let Some(retrieval) = &self.seams.retrieval {
+                workspace.set_retrieval(retrieval.clone());
             }
         }
     }

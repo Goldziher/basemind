@@ -32,7 +32,7 @@ pub mod import_graph;
 mod index_view_tests;
 pub mod l1_cache;
 pub mod l1_shared;
-#[cfg(any(feature = "memory", feature = "code-search"))]
+#[cfg(feature = "memory")]
 pub mod lance_cell;
 pub mod manifests;
 pub mod map_cache;
@@ -69,6 +69,9 @@ pub mod tokens;
 pub mod tool_args;
 pub mod tool_names;
 pub mod types;
+#[cfg(all(test, feature = "memory", feature = "documents", feature = "code-search"))]
+#[path = "vector_backend_tests.rs"]
+mod vector_backend_tests;
 pub mod workspace;
 mod workspace_open;
 #[cfg(test)]
