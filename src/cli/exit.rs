@@ -9,11 +9,13 @@
 //! | `2`   | usage error: a bad flag (clap) or a bad argument the command rejected before doing any work (a path outside the repo, a destructive command run without `--yes`) |
 //! | `3`   | busy: another process holds the workspace writer lock (retry later, or route through the daemon) |
 //! | `4`   | unavailable: the operation needs the comms daemon and none is reachable |
+//! | `5`   | capped: the scan stopped at the workspace index byte cap; raise the cap and rerun |
 //! | `130` | interrupted (Ctrl-C); work completed before the interrupt is committed, nothing is torn |
 //!
 //! `3` is split from `1` because it is the one failure a caller should retry rather than report;
-//! `4` is split because the remedy (start the daemon) differs from every other error. `130` is the
-//! shell convention `128 + SIGINT`.
+//! `4` is split because the remedy (start the daemon) differs from every other error; `5` is split
+//! because a cap stop is neither a runtime failure nor a caller cancel — the remedy is to raise the
+//! cap. `130` is the shell convention `128 + SIGINT`.
 
 use std::fmt;
 
@@ -27,6 +29,8 @@ pub const USAGE: u8 = 2;
 pub const BUSY: u8 = 3;
 /// A required daemon is unreachable.
 pub const UNAVAILABLE: u8 = 4;
+/// The scan stopped at the workspace index byte cap.
+pub const CAPPED: u8 = 5;
 /// Interrupted by Ctrl-C.
 pub const INTERRUPTED: u8 = 130;
 
@@ -59,6 +63,12 @@ impl CliExit {
     /// Exit `4`: the daemon this operation needs cannot be reached.
     pub fn unavailable(message: impl Into<String>) -> anyhow::Error {
         Self::with_code(UNAVAILABLE, message)
+    }
+
+    /// Exit `5`: the scan stopped at the workspace index byte cap. Not a cancel and not a failure:
+    /// the files already indexed are committed, and the remedy is to raise the cap.
+    pub fn capped(message: impl Into<String>) -> anyhow::Error {
+        Self::with_code(CAPPED, message)
     }
 
     /// Exit `130`: the user interrupted the run.
@@ -159,6 +169,7 @@ mod tests {
     fn should_map_each_named_constructor_to_its_code() {
         assert_eq!(exit_code_for(&CliExit::usage("u")), USAGE);
         assert_eq!(exit_code_for(&CliExit::unavailable("d")), UNAVAILABLE);
+        assert_eq!(exit_code_for(&CliExit::capped("c")), CAPPED);
         assert_eq!(exit_code_for(&CliExit::interrupted("i")), INTERRUPTED);
     }
 }

@@ -99,18 +99,156 @@ fn a_raised_byte_cap_completes_without_re_extracting_the_files_the_cut_kept() {
 }
 
 #[test]
-fn a_workspace_never_grows_past_its_byte_cap_by_more_than_one_flush_batch() {
+fn a_workspace_never_grows_past_its_byte_cap_by_more_than_the_files_in_flight() {
     let (dir, mut store) = workspace();
     let cap = room_for_a_few_files(&store);
     let report = scan_with(dir.path(), &mut store, index_cap(cap));
     assert!(report.cap_hit);
 
+    // The cap is checked before a worker claims a file, so at most the files already in flight
+    // finish; the rest of the chunk is never started. The overshoot is those files' rows, not the
+    // corpus and not a whole flush batch per worker.
+    let workers = rayon::current_num_threads();
+    assert!(
+        report.stats.updated <= workers + 1,
+        "{} files were indexed for a cap that had room for about one, with {workers} workers",
+        report.stats.updated
+    );
     let usage = workspace_usage(&store.basemind_dir).expect("usage");
     assert!(usage.index_bytes > 0, "the pass wrote something");
     assert!(
-        usage.index_bytes <= cap + crate::scanner_index_batch::INDEX_COMMIT_BATCH_BYTES,
-        "index grew to {} bytes for a {cap}-byte cap, beyond one flush batch",
+        usage.index_bytes <= cap + 512 * 1024,
+        "index grew to {} bytes for a {cap}-byte cap, beyond the in-flight files",
         usage.index_bytes
+    );
+}
+
+#[test]
+fn a_file_staged_after_the_cap_flips_is_charged_not_silently_dropped() {
+    let (dir, store) = workspace();
+    let base = workspace_usage(&store.basemind_dir).expect("usage").index_bytes;
+    let cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, index_cap(base + 1)).expect("cap");
+    assert!(!cap.is_hit(), "nothing is charged yet");
+
+    cap.charge_index(10);
+    assert!(cap.is_hit(), "the first file's rows pass the one byte of room");
+    let after_flip = cap.charged_index_bytes();
+    assert!(
+        after_flip >= 10,
+        "the file whose boundary flipped the cap is charged in full"
+    );
+
+    // A worker already staging another file when the cap flips still commits it; its bytes are
+    // charged too, so the ledger never undercounts what reached the index.
+    cap.charge_index(20);
+    assert_eq!(cap.charged_index_bytes(), after_flip + 20);
+    let _ = (dir, store);
+}
+
+/// A workspace whose files import one another, so the resolve pass has rows to write after the
+/// drive has finished.
+fn linked_workspace() -> (tempfile::TempDir, Store) {
+    init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for i in 0..FILES {
+        let next = (i + 1) % FILES;
+        std::fs::write(
+            dir.path().join(format!("m{i}.rs")),
+            format!(
+                "use crate::m{next} as next;\npub fn f{i}() -> u32 {{ next::f{next}() + {i} }}\n\
+                 pub struct S{i} {{ x: u32 }}\n"
+            ),
+        )
+        .expect("write");
+    }
+    let store = Store::open(dir.path(), VIEW_WORKING).expect("store");
+    (dir, store)
+}
+
+#[test]
+fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
+    // The uncapped run says what the two phases write together.
+    let (full_dir, mut full_store) = linked_workspace();
+    let base_full = workspace_usage(&full_store.basemind_dir).expect("usage").index_bytes;
+    let full = scan_with(full_dir.path(), &mut full_store, WorkspaceCaps::NONE);
+    assert_eq!(full.stats.updated, FILES);
+    let growth = workspace_usage(&full_store.basemind_dir).expect("usage").index_bytes - base_full;
+    assert!(growth > 1, "the fixture must write index bytes to bound");
+
+    // One byte short of the uncapped total: the drive fits, the resolve pass does not.
+    let (dir, mut store) = linked_workspace();
+    let base = workspace_usage(&store.basemind_dir).expect("usage").index_bytes;
+    let report = scan_with(dir.path(), &mut store, index_cap(base + growth - 1));
+    assert_eq!(report.stats.updated, FILES, "the drive itself fit under the cap");
+    assert!(report.cap_hit, "the resolve pass took the index over: {report:?}");
+
+    let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
+    assert!(sidecar.partial, "the pass is recorded partial");
+    assert_eq!(sidecar.progress_done, Some(FILES));
+    assert_eq!(sidecar.progress_total, Some(FILES));
+}
+
+#[test]
+fn a_second_pass_at_the_same_cap_keeps_the_coverage_the_first_reached() {
+    let (dir, mut store) = workspace();
+    let cap = room_for_a_few_files(&store);
+    let first = scan_with(dir.path(), &mut store, index_cap(cap));
+    assert!(first.cap_hit);
+    let first_done = read_status_sidecar(&store.basemind_dir)
+        .expect("status sidecar")
+        .progress_done
+        .expect("a partial scan records its coverage");
+    assert!(first_done > 0, "the first pass indexed some files");
+
+    let second = scan_with(dir.path(), &mut store, index_cap(cap));
+    assert!(second.cap_hit);
+    let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
+    assert_eq!(
+        sidecar.progress_done,
+        Some(first_done),
+        "the pass that indexes nothing must not overwrite the coverage the index already holds"
+    );
+    assert_eq!(sidecar.progress_total, Some(FILES));
+    let summary = sidecar.degraded_summary().expect("still partial");
+    assert!(summary.contains(&format!("{first_done}/{FILES}")), "{summary}");
+}
+
+#[test]
+fn an_exceeded_vector_cap_declines_the_vectors_without_cutting_the_code_map() {
+    let (dir, mut store) = workspace();
+    std::fs::create_dir_all(store.basemind_dir.join("lance")).expect("lance dir");
+    std::fs::write(store.basemind_dir.join("lance").join("row.bin"), b"xx").expect("row");
+
+    let report = scan_with(
+        dir.path(),
+        &mut store,
+        WorkspaceCaps {
+            index_bytes: None,
+            vector_bytes: Some(1),
+        },
+    );
+    assert!(!report.cap_hit, "a vector cap is not an index cap");
+    assert!(
+        report.resolve_mode.is_some(),
+        "the resolve pass still runs under an exceeded vector cap"
+    );
+    assert_eq!(store.index.files.len(), FILES, "the code map is whole");
+    let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
+    assert!(!sidecar.partial, "a vector cap never records a partial code map");
+}
+
+#[test]
+fn the_cap_remeasures_after_a_write_outside_the_per_file_ledger() {
+    let (_dir, store) = workspace();
+    let base = workspace_usage(&store.basemind_dir).expect("usage").index_bytes;
+    let cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, index_cap(base + 4096)).expect("cap");
+    assert!(!cap.is_hit());
+
+    std::fs::create_dir_all(store.basemind_dir.join("views")).expect("views dir");
+    std::fs::write(store.basemind_dir.join("views").join("index.msgpack"), vec![0u8; 8192]).expect("map");
+    assert!(
+        cap.remeasure(),
+        "the code-map rewrite is index growth the per-file ledger never saw"
     );
 }
 

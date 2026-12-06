@@ -634,10 +634,9 @@ pub(crate) fn scan_with_observer_capped(
     // so files the drive never reached keep their entries. Vector rows are left owed. ~keep
     if let Some(reason) = filters.cap.as_ref().and_then(|cap| cap.reason()) {
         report.cap_hit = true;
-        flush_code_map(store, &ScanHealth::partial(reason, seen_count, total_candidates), false)?;
-        if let Err(error) = store.pending_vectors.persist(&store.view_dir) {
-            tracing::warn!(%error, "could not record the vector rows the cap left owed");
-        }
+        let health = crate::scanner_cap::partial_health(store, reason, &candidates);
+        flush_code_map(store, &health, false)?;
+        crate::scanner_cap::leave_vectors_owed(store);
         phase_peaks.sample_now();
         report.phase_peaks = phase_peaks.snapshot();
         report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
@@ -770,6 +769,21 @@ pub(crate) fn scan_with_observer_capped(
         return Err(error);
     }
 
+    // The code-map rewrite is index growth the per-file ledger never saw: charge it and stop before
+    // the resolve pass when it takes the pass over the cap (ADR-0061).
+    let file_map_growth = store.file_map_bytes_written() - file_map_before;
+    if filters
+        .cap
+        .as_ref()
+        .is_some_and(|cap| crate::scanner_cap::charge_file_map(store, cap, &candidates, file_map_growth))
+    {
+        report.cap_hit = true;
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = file_map_growth;
+        return Ok(report);
+    }
+
     // A token tripped after the last per-file check still stops the pass here, once the code map ~keep
     // is durable but before the resolve pass (which can run for minutes on a large repo). The ~keep
     // batch flushes still run — the completed files' entries are already recorded, and dropping ~keep
@@ -843,6 +857,16 @@ pub(crate) fn scan_with_observer_capped(
         };
         report.resolution_degraded = resolution_degraded.clone();
         finish_resolve(store, resolved, resolution_degraded.as_ref())?;
+        // The resolve pass writes rows the per-file ledger never charged: re-measure, and record the
+        // pass as capped when it took the index over (ADR-0061). Its sidecar write follows
+        // `finish_resolve`, so the cap, not `complete`, is what the next reader sees.
+        if filters
+            .cap
+            .as_ref()
+            .is_some_and(|cap| crate::scanner_cap::cap_took_index_over(store, cap, &candidates))
+        {
+            report.cap_hit = true;
+        }
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);

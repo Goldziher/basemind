@@ -240,12 +240,15 @@ pub struct PartialScanStatus {
     /// Why the pass stopped: `cancelled`, `footprint ceiling`, `purge failed: …`, or the workspace
     /// byte cap and the setting that raises it.
     pub reason: String,
-    /// Candidates the pass covered.
+    /// Candidates the pass covered. A workspace-byte-cap stop reports the candidates the file map
+    /// holds (a pass that starts over the cap indexes nothing but must not report zero coverage);
+    /// a cancelled or aborted pass reports the candidates this pass reached.
     pub done: usize,
     /// Candidates the walk saw.
     pub total: usize,
-    /// `total - done`: files left out of the code map. Index again with the cap raised (or after the
-    /// cause clears) to cover them; the files already indexed are reused, not re-extracted.
+    /// `total - done`: for a cap stop, files left out of the code map; for a cancel, candidates this
+    /// pass did not reach. Index again with the cap raised (or after the cause clears) to cover
+    /// them; the files already indexed are reused, not re-extracted.
     pub omitted: usize,
 }
 

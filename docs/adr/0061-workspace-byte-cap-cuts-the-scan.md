@@ -27,16 +27,23 @@ work that remains is to compare that ledger against a measured starting point an
    staged index rows to a running total. When the total passes the cap, no further candidate is
    started; the files already committed stay committed, the stale purge and the resolve pass are
    skipped, and the pass returns with `ScanReport::cap_hit`.
-2. **The code map may be cut.** A scan whose index cap is reached stops adding code-map rows and
-   ends partial. That is the only useful meaning of an index cap: the alternative — cut only vector
-   rows and the resolve pass, keep indexing symbols — does not bound the index. The partial record
-   names the cap and the setting that raises it, `index_status` reports the measured bytes, the cap
-   and the files left out, and every read over the cut index carries the existing
-   `index_rebuilding` notice. A later pass with a higher cap reuses the files already indexed
-   (they read `Unchanged`) and continues from there.
-3. **Vectors go first.** When the index cap is reached, or the vector cap is already exceeded, the
-   pass writes no owed vector rows and leaves those paths owed for a later pass. The resolve pass
-   is skipped next; the code map is cut only when the budget is still exhausted.
+2. **The code map may be cut, and the cut count is coverage.** A scan whose index cap is reached
+   stops adding code-map rows and ends partial. That is the only useful meaning of an index cap: the
+   alternative — cut only vector rows and the resolve pass, keep indexing symbols — does not bound
+   the index. The partial record names the cap and the setting that raises it, `index_status` reports
+   the measured bytes, the cap and the files left out, and every read over the cut index carries the
+   existing `index_rebuilding` notice. Its `done` is the number of this pass's candidates the file
+   map holds, not the number this pass touched: a pass that starts already over the cap indexes
+   nothing, and recording `0/total` would hide the files an earlier cut did keep. A later pass with a
+   higher cap reuses the files already indexed (they read `Unchanged`) and continues from there.
+3. **The index cap outranks the rest of the pass; the vector cap declines only its own flush.** The
+   drive charges each file's staged rows, then the code-map rewrite is charged as one growth step,
+   then the resolve pass runs and the workspace is re-measured. Any of the three can take the pass
+   over the cap; when it does, the pass records itself partial and writes no owed vector rows. A
+   vector cap is narrower: it is an already-exceeded check at the final vector lane, so it leaves the
+   owed rows owed but never cuts the code map or skips the resolve pass. The vector stores are
+   written by the background embedding pass, so the scan can only decline to add rows, not bound a
+   store it does not fill.
 4. **The group index is charged once to the group.** The group index is shared by the group's
    worktrees, so a pass measures it once for the workspace it scans and charges this pass's growth
    to that one total, rather than adding the shared bytes again for every worktree.
@@ -52,9 +59,15 @@ Removing a cap does not force a rebuild; the next pass fills in what a previous 
 
 The cap is a stop, not a prioritisation: within one pass the files are still processed in walk
 order, so a cut may leave a differently-sized slice than a smarter order would. The overshoot is
-bounded by the rows of one in-flight flush batch (or one very large file), not by the whole corpus.
+the rows of the files already in flight when the cap trips — at most one per scan worker, because
+the check runs before a worker claims its next file — plus whatever the code-map rewrite and the
+resolve pass write before the re-measurement records the pass partial. It is not the whole corpus.
 Incremental (watcher) passes are not capped; the next full pass enforces the cap, and a watcher
 batch is small by construction.
+
+A cap stop is its own exit status (`5`, `capped`), distinct from `1` (runtime error), `2` (usage) and
+`130` (Ctrl-C): the files already indexed are committed and the remedy is to raise the cap, not to
+retry a transient failure.
 
 ## Alternatives considered
 

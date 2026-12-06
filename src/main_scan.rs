@@ -313,7 +313,7 @@ pub(super) fn capped(
     verbosity: Verbosity,
 ) -> Result<()> {
     render::render_summary(out, &report.stats, verbosity);
-    Err(basemind::cli::exit::CliExit::interrupted(
+    Err(basemind::cli::exit::CliExit::capped(
         "scan stopped at the workspace index byte cap: files already indexed are committed but the \
          index is incomplete; raise BASEMIND_WORKSPACE_MAX_INDEX_MB (or the cap in settings.toml) and rerun",
     ))
