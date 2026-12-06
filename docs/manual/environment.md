@@ -53,7 +53,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 
 | Variable | Default | Scope | Effect |
 |---|---|---|---|
-| `BASEMIND_NO_AUTOSPAWN` | off | CLI | Connect to a running daemon but never start one, for a daemon run by a service manager. |
+| `BASEMIND_NO_AUTOSPAWN` | off | CLI | Connect to a running daemon but never start one, for a daemon run by a service manager. A CLI query otherwise starts the daemon; with this set it runs in process and queues behind other one-shot queries for up to 15 s. |
 | `BASEMIND_MAX_DAEMONS` | `8` | CLI, daemon | Ceiling on live daemons of a kind; a spawn over it is refused. |
 | `BASEMIND_DAEMON_BINARY` | the running executable | CLI | The `basemind` binary a daemon is spawned from, for a host that is not itself `basemind`. |
 | `BASEMIND_AGENT_ID` | derived from the session | CLI, hook | This checkout's agent id for messaging. |

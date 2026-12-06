@@ -60,6 +60,7 @@ pub mod savings;
 pub mod scan;
 pub mod scan_queue;
 pub mod scope;
+pub(crate) mod skip_reason;
 pub mod stale;
 pub(crate) mod symbol_id_cache;
 pub mod telemetry;

@@ -75,6 +75,24 @@ pub fn view_name_for_rev(short_sha: &str) -> String {
     format!("rev-{short_sha}")
 }
 
+/// Whether `view` names a view basemind can hold: `working`, `staged`, or `rev-<hex>` with 7 to 40
+/// hexadecimal digits of a commit id.
+pub fn is_known_view(view: &str) -> bool {
+    match view.strip_prefix("rev-") {
+        Some(sha) => (7..=40).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => view == VIEW_WORKING || view == VIEW_STAGED,
+    }
+}
+
+/// The scan command that indexes `view`.
+pub fn scan_command_for_view(view: &str) -> String {
+    match view.strip_prefix("rev-") {
+        Some(sha) => format!("basemind scan --rev {sha}"),
+        None if view == VIEW_STAGED => "basemind scan --staged".to_string(),
+        None => format!("basemind scan --view {view}"),
+    }
+}
+
 /// Stable per-workspace key: a hex blake3 hash of the **canonicalized** worktree-root path. One
 /// key per worktree root (linked git worktrees canonicalize to distinct paths and so get distinct
 /// keys — correct, since the global blob store dedups byte-identical content across them anyway).

@@ -23,9 +23,12 @@ pub struct DocCite {
     /// First source line, 1-based; text sources only.
     pub line_start: Option<u32>,
     pub line_end: Option<u32>,
-    /// Byte range in the extracted text of the document.
-    pub byte_start: u32,
-    pub byte_end: u32,
+    /// Byte range of the cited lines in the source file; text sources only (Markdown, plain text),
+    /// absent for a format whose chunks index extracted text (notebooks, Office, PDF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_start: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_end: Option<u32>,
 }
 
 /// Which chunks of which document a hit is.

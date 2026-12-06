@@ -659,3 +659,58 @@ async fn a_subdirectory_root_serves_the_workdirs_workspace() {
 
     served.stop().await;
 }
+
+/// A malformed `tools/call` reaches the server as raw JSON-RPC and must be answered
+/// `-32602 Invalid params`, not `-32601`, which a client reads as "this server has no tools".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streamable_http_answers_malformed_standard_requests_with_invalid_params() {
+    basemind::store::init_isolated_cache();
+
+    let repo = tempfile::tempdir().expect("repo tempdir");
+    git_init(repo.path());
+    std::fs::write(repo.path().join("a.rs"), b"pub fn alpha() {}\n").expect("write source");
+    let root = std::fs::canonicalize(repo.path()).expect("canonicalize repo root");
+
+    let served = serve().await;
+    let addr = served.addr.clone();
+    let bearer = format!("Bearer {}", served.token);
+    let headers = json_headers(&bearer);
+    let root_str = root.to_str().expect("utf-8 repo path");
+    let target = format!("/mcp?root={root_str}&agent=smoke");
+
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2026-07-28",
+            "capabilities": {},
+            "clientInfo": {"name": "http-smoke", "version": "0"}
+        }
+    });
+    let (status, body) = http_post(&addr, &target, init.to_string().as_bytes(), &headers).await;
+    assert_eq!(status, 200, "initialize: {body}");
+
+    for (request, code) in [
+        (
+            json!({"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"arguments": {}}}),
+            -32602,
+        ),
+        (
+            json!({"jsonrpc": "2.0", "id": 21, "method": "tools/call",
+                   "params": {"name": "code_symbols", "arguments": [1]}}),
+            -32602,
+        ),
+        (
+            json!({"jsonrpc": "2.0", "id": 22, "method": "basemind/does-not-exist", "params": {}}),
+            -32601,
+        ),
+    ] {
+        let (status, body) = http_post(&addr, &target, request.to_string().as_bytes(), &headers).await;
+        assert_eq!(status, 200, "{request}: {body}");
+        let parsed: Value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("json ({e}): {body}"));
+        assert_eq!(parsed["id"], request["id"], "the answer keeps the id: {parsed}");
+        assert_eq!(parsed["error"]["code"], code, "{request}: {parsed}");
+    }
+    served.stop().await;
+}

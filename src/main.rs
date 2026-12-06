@@ -518,7 +518,17 @@ fn run() -> Result<()> {
     };
     let _command = basemind::otel::enter_command(matches.subcommand_name());
     let outcome: Result<()> = match cli.cmd {
-        Cmd::Init(args) => basemind::cli::init::run(&basemind::config::init_root(&start), &args),
+        Cmd::Init(args) => {
+            // `init` writes its scaffold into the directory it names; it never creates one. Refuse a
+            // missing path here so the caller reads why instead of a walk error naming a missing tree.
+            if !start.is_dir() {
+                return Err(basemind::cli::exit::CliExit::usage(format!(
+                    "--root {}: no such directory",
+                    start.display()
+                )));
+            }
+            basemind::cli::init::run(&basemind::config::init_root(&start), &args)
+        }
         Cmd::Scan(args) => {
             let scan_matches = matches.subcommand_matches("scan").unwrap_or(&matches);
             cmd_scan(

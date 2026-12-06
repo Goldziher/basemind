@@ -11,7 +11,7 @@ fn keyspaces_with_tables(data_home: &Path) -> usize {
     let groups = data_home.join("cache").join("groups");
     let mut count = 0;
     for group in std::fs::read_dir(&groups).expect("group dirs").flatten() {
-        let keyspaces = group.path().join("index.fjall").join("keyspaces");
+        let keyspaces = basemind::store_layout::group_index_path_in(&group.path()).join("keyspaces");
         let Ok(entries) = std::fs::read_dir(&keyspaces) else {
             continue;
         };

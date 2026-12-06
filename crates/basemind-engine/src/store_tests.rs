@@ -107,12 +107,8 @@ fn a_read_only_open_shares_the_group_index_only_when_its_process_holds_it() {
     assert_eq!(alone.index.files.len(), 1, "the file map still serves");
 }
 
-/// A one-shot query with no handle in its process opens the group index for reading under a free
-/// group lock (ADR-0036 rule 3), writes no row doing so, and serves from blobs while another
-/// process holds the lock.
-#[test]
-fn a_query_open_reads_the_group_index_under_a_free_group_lock() {
-    use crate::index::view::IndexView as _;
+/// A scanned workspace whose writer has let go: no handle on the group database is left.
+fn scanned_workspace_without_handle() -> tempfile::TempDir {
     init_isolated_cache();
     let tmp = tempfile::tempdir().expect("tempdir");
     std::fs::write(tmp.path().join("a.rs"), b"pub fn query_open_fixture() {}\n").expect("write");
@@ -132,6 +128,16 @@ fn a_query_open_reads_the_group_index_under_a_free_group_lock() {
         crate::index::group::GroupDb::shared(&group_dir).is_none(),
         "no handle is left"
     );
+    tmp
+}
+
+/// A one-shot query with no handle in its process opens the group index for reading under a free
+/// group lock (ADR-0036 rule 3) and writes no row doing so.
+#[test]
+fn a_query_open_reads_the_group_index_under_a_free_group_lock() {
+    use crate::index::view::IndexView as _;
+    let tmp = scanned_workspace_without_handle();
+    let group_dir = crate::store_layout::group_index_dir(tmp.path());
 
     let query = Store::open_for_query(tmp.path(), VIEW_WORKING).expect("query open");
     let db = query
@@ -145,16 +151,34 @@ fn a_query_open_reads_the_group_index_under_a_free_group_lock() {
         crate::index::group::GroupDb::shared(&group_dir).is_none(),
         "the query keeps no handle"
     );
+}
+
+/// A query that finds the group lock held by another one-shot query waits for it and reads the
+/// index, instead of answering from blobs alone.
+#[test]
+fn a_query_open_waits_out_another_query() {
+    use crate::index::view::IndexView as _;
+    let tmp = scanned_workspace_without_handle();
+    let group_dir = crate::store_layout::group_index_dir(tmp.path());
 
     // A lock file description of its own contends with the query's, as another process's would. ~keep
-    let held = acquire_lock_as(&group_dir, LockHolder::Scan).expect("hold the group lock");
-    let blobs = Store::open_for_query(tmp.path(), VIEW_WORKING).expect("query open");
+    let held = acquire_lock_as(&group_dir, LockHolder::Query).expect("hold the group lock");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(held);
+    });
+    let started = std::time::Instant::now();
+    let query = Store::open_for_query(tmp.path(), VIEW_WORKING).expect("query open");
+    release.join().expect("release thread");
     assert!(
-        blobs.index_db.is_none(),
-        "a held group lock serves from blobs, without waiting"
+        started.elapsed() >= std::time::Duration::from_millis(300),
+        "the open waited for the holder instead of reading around it"
     );
-    assert_eq!(blobs.index.files.len(), 1, "the file map still serves");
-    drop((blobs, held));
+    let db = query
+        .index_db
+        .as_ref()
+        .expect("the query reads the index once the other query is done");
+    assert_eq!(db.view().symbols_by_name_lookup("query_open_fixture", 10).len(), 1);
 }
 
 /// A query open of a group no writer opened yet writes nothing and serves from blobs.
@@ -466,7 +490,7 @@ fn a_writer_open_rebuilds_a_damaged_index_and_a_read_only_open_leaves_it() {
             "flush to tables"
         );
     }
-    let index_dir = crate::store_layout::group_index_dir(root).join(crate::index::INDEX_DIR);
+    let index_dir = crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(root));
     assert!(
         damage_tables(&index_dir) > 0,
         "the fixture must hold table files to damage"
@@ -511,9 +535,10 @@ pub(super) fn rescan(root: &Path, store: &mut Store) -> Result<crate::scanner::S
     )
 }
 
-/// The schema stamp of the raw index under `dir`, after writing `write` to it if given.
-fn index_stamp(dir: &Path, write: Option<u32>) -> Option<Vec<u8>> {
-    let db = fjall::Database::builder(dir.join(crate::index::INDEX_DIR))
+/// The schema stamp of this binary's raw group index under the group directory `group_dir`, after
+/// writing `write` to it if given.
+fn index_stamp(group_dir: &Path, write: Option<u32>) -> Option<Vec<u8>> {
+    let db = fjall::Database::builder(crate::store_layout::group_index_path_in(group_dir))
         .open()
         .expect("open raw index");
     let meta = db

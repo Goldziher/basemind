@@ -77,6 +77,7 @@ impl RescanResponse {
             elapsed_ms,
             root,
             phases: stats.phases,
+            not_indexed: Vec::new(),
         }
     }
 }
@@ -239,10 +240,14 @@ impl Workspace {
             .unwrap_or_default();
         let by_lang: BTreeMap<String, usize> = by_lang_ref.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
         let file_count = store.index.files.len();
-        let blob_count = count_fm_blobs();
+        let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
+        let blob_count = status_blob_count(
+            file_count,
+            last_scan.as_ref().map(|status| status.blob_count),
+            count_fm_blobs,
+        );
         let rescan_needed = store.rescan_owed();
         let note = index_note(rescan_needed, file_count, blob_count);
-        let last_scan = crate::store::read_status_sidecar(&store.basemind_dir);
         let cache_dir_path = self.cache_dir();
         Ok(StatusResponse {
             file_count,
@@ -312,6 +317,12 @@ impl Workspace {
         let started = std::time::Instant::now();
         let scoped_paths = match p.paths {
             None => None,
+            Some(requested) if requested.is_empty() => {
+                return Err(EngineError::invalid_argument(
+                    "`index_rescan`: `paths` is empty. Name the files or directories to re-index, or omit `paths` \
+                     to rescan everything.",
+                ));
+            }
             Some(requested) => Some(crate::engine::scan::resolve_rescan_paths(&self.root, &requested).map_err(
                 |e| {
                     EngineError::invalid_argument(format!(
@@ -323,12 +334,28 @@ impl Workspace {
         let root = self.root.display().to_string();
         progress.started();
         let whole_tree = scoped_paths.is_none();
+        let named = scoped_paths.clone().unwrap_or_default();
         let stats = scan(self, scoped_paths)?;
         if whole_tree {
             self.watch_health.note_rescanned();
         }
         progress.finished(stats.scanned);
-        Ok(RescanResponse::new(stats, started.elapsed().as_millis(), root))
+        let mut response = RescanResponse::new(stats, started.elapsed().as_millis(), root);
+        response.not_indexed = self.skipped_among(&named);
+        Ok(response)
+    }
+
+    /// The files of `named` that a scan skips, each with the rule that does.
+    fn skipped_among(&self, named: &[PathBuf]) -> Vec<String> {
+        named
+            .iter()
+            .filter_map(|abs| {
+                let text = abs.strip_prefix(&self.root).ok()?.to_string_lossy().replace('\\', "/");
+                let rel = crate::path::RelPath::from(text);
+                let reason = crate::engine::skip_reason::skip_reason(&self.root, &self.config, &rel)?;
+                Some(format!("{rel}: it {reason}"))
+            })
+            .collect()
     }
 
     /// `index_rescan` in this workspace's own store, reporting no progress: the shape
@@ -434,6 +461,16 @@ fn count_fm_blobs() -> usize {
     crate::store::count_fm_blobs(&crate::store::global_blobs_dir())
 }
 
+/// The blob count `status` reports. A populated index answers from the last scan's record, so the
+/// call does not read the whole global blob namespace (every workspace on the machine); only an
+/// empty index, whose divergence note needs the count, or a workspace with no record walks it.
+fn status_blob_count(file_count: usize, recorded: Option<usize>, walk: impl FnOnce() -> usize) -> usize {
+    match recorded {
+        Some(count) if file_count > 0 => count,
+        _ => walk(),
+    }
+}
+
 /// The `status` note: that a rescan is owed (see [`crate::store::Store::rescan_owed`]), else the
 /// divergence note below.
 ///
@@ -500,6 +537,28 @@ fn partial_scan_status(status: Option<&crate::store::StatusSidecar>) -> Option<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_status_does_not_walk_the_blob_namespace_when_the_index_is_populated() {
+        let walked = std::cell::Cell::new(0);
+        let walk = || {
+            walked.set(walked.get() + 1);
+            99
+        };
+        assert_eq!(status_blob_count(5, Some(7), walk), 7);
+        assert_eq!(walked.get(), 0, "a populated index answers from the scan's record");
+        assert_eq!(
+            status_blob_count(0, Some(7), walk),
+            99,
+            "an empty index needs the divergence count"
+        );
+        assert_eq!(
+            status_blob_count(5, None, walk),
+            99,
+            "no record, no answer but the walk"
+        );
+        assert_eq!(walked.get(), 2);
+    }
 
     #[test]
     fn watch_status_is_absent_until_the_watcher_publishes() {

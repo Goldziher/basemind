@@ -1,12 +1,14 @@
 //! Typo-tolerant search over the git-history index.
 //!
-//! A query term is looked up exactly first. Only when the exact matches do not fill the page is the
+//! A query term is looked up exactly first. Only when no commit matches exactly is the
 //! term dictionary (`gh_term_dict`, the keys of `gh_term_to_ords` without their posting lists)
 //! scanned once per field for the terms near each query term: within one or two edits (a
 //! transposition counts as one), starting with the last query term, and, in the author field, holding
 //! it as a subsequence. A query term with no posting of its own may also be two indexed terms run
 //! together (`bulkconfig` → `bulk` + `config`). A commit found only through such a neighbour is
-//! flagged `fuzzy`, and the commits found exactly come first.
+//! flagged `fuzzy`. A commit that matches exactly is never listed beside a near one: the tolerant
+//! pass is a fallback for a query that found nothing. A term of digits only (a pull request number,
+//! the number of a ticket key) is never approximated: a neighbouring number is a different commit.
 //!
 //! The other filters of a [`CommitQuery`] (a path, a time range, an author beside the message
 //! terms) narrow both sets alike. Posting lists carry no term counts, so the order within each set
@@ -82,7 +84,7 @@ impl CommitFilter {
 }
 
 impl GitHistoryIndex {
-    /// The commits matching `query`, exact matches first and then the tolerant ones, each group
+    /// The commits matching `query`: the exact matches, or, when there are none, the tolerant ones,
     /// newest first, after skipping `skip` and taking at most `take`. A query with no word to
     /// search (`pattern` and `author` both empty or without a letter or digit) matches nothing.
     pub fn search_commits_fuzzy(&self, query: &CommitQuery<'_>, skip: usize, take: usize) -> Vec<SearchHit> {
@@ -97,8 +99,8 @@ impl GitHistoryIndex {
 }
 
 impl HistoryAt<'_> {
-    /// The commits this head reaches that match `query`, exact matches first and then the tolerant
-    /// ones, each group newest first, after skipping `skip` and taking at most `take`. A query with
+    /// The commits this head reaches that match `query`: the exact matches, or, when there are none,
+    /// the tolerant ones, newest first, after skipping `skip` and taking at most `take`. A query with
     /// no word to search matches nothing.
     pub fn search_commits_fuzzy(&self, query: &CommitQuery<'_>, skip: usize, take: usize) -> Vec<SearchHit> {
         let (db, reach) = self.parts();
@@ -149,6 +151,11 @@ fn edits_allowed(len: usize) -> usize {
     }
 }
 
+/// Whether `term` is digits only: an identifier, not a word that a typo or a prefix could mean.
+fn is_number(term: &[u8]) -> bool {
+    !term.is_empty() && term.iter().all(u8::is_ascii_digit)
+}
+
 /// Whether the bytes of `needle` occur in `haystack` in order, not necessarily next to each other.
 fn is_subsequence(needle: &[u8], haystack: &[u8]) -> bool {
     let mut rest = haystack.iter();
@@ -162,6 +169,9 @@ fn nearness(probe: &Probe<'_>, dictionary_term: &[u8], subsequence: bool) -> Opt
     let wanted = probe.term.as_bytes();
     if dictionary_term == wanted {
         return Some(0);
+    }
+    if is_number(wanted) {
+        return None;
     }
     if probe.last && wanted.len() >= PREFIX_MIN_LEN && dictionary_term.starts_with(wanted) {
         return Some(1);
@@ -218,12 +228,20 @@ impl LocalDb {
         }
         let mut page = Page::new(skip, take);
         let mut paths = AHashMap::new();
+        let mut exact_found = false;
         let mut exact_sorted: Vec<u32> = exact.iter().copied().collect();
         exact_sorted.sort_unstable_by(|a, b| b.cmp(a));
         for ord in exact_sorted {
-            if self.passes(ord, &filter, &mut paths) && page.add(ord, false) {
+            if !self.passes(ord, &filter, &mut paths) {
+                continue;
+            }
+            exact_found = true;
+            if page.add(ord, false) {
                 return self.hits(page.taken);
             }
+        }
+        if exact_found {
+            return self.hits(page.taken);
         }
 
         let mut tolerant = self.tolerant_ords(&clauses);

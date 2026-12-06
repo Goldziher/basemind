@@ -81,8 +81,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   start waits for the code map to load, and while a scan runs it reads every file instead of
   using the trigram prefilter; both make it slower than the ones after it.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
-  lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
-  `code-search` feature; without it the call is an error naming the feature.
+  lanes that ran and `lanes_unavailable` for the ones that did not. A blank `query` is refused as
+  `invalid_argument`, not answered as an empty page. It needs a build with the `code-search`
+  feature; without it the call is an error naming the feature.
 - `basemind code search --near-path <path> --near-symbol <name>` (or `--near-line <n>`) boosts
   the target's own file by five rank positions and the files importing it directly by two; they
   move up that many places, they are not forced to the top. In the vector lane the query

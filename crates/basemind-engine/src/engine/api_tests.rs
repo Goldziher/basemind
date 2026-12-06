@@ -502,3 +502,39 @@ fn a_call_nothing_cancels_runs() {
         .expect("index_status answers");
     assert!(matches!(response, Response::IndexStatus(_)));
 }
+
+#[test]
+fn rescanning_a_named_excluded_path_reports_why() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+    std::fs::create_dir_all(root.join("vendor")).expect("mkdir");
+    std::fs::write(root.join("vendor/x.py"), b"x = 1\n").expect("write");
+    std::fs::write(root.join("kept.py"), b"y = 2\n").expect("write");
+    std::fs::write(root.join("basemind.toml"), b"").expect("a workspace config");
+    let ws = workspace(&root);
+    let response = ws
+        .rescan_own(crate::engine::types::index::IndexRescanParams {
+            paths: Some(vec!["vendor/x.py".to_string(), "kept.py".to_string()]),
+        })
+        .expect("rescan");
+    assert_eq!(response.not_indexed.len(), 1, "{:?}", response.not_indexed);
+    assert!(
+        response.not_indexed[0].starts_with("vendor/x.py: it matches the built-in exclude `**/vendor/**`"),
+        "{:?}",
+        response.not_indexed
+    );
+}
+
+#[test]
+fn index_rescan_with_empty_paths_is_rejected_not_a_full_scan() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+    let ws = workspace(&root);
+    let error = ws
+        .rescan_own(crate::engine::types::index::IndexRescanParams {
+            paths: Some(Vec::new()),
+        })
+        .expect_err("an empty list names nothing");
+    assert!(error.to_string().contains("`paths` is empty"), "{error}");
+    assert!(matches!(error, EngineError::InvalidArgument(_)), "{error:?}");
+}

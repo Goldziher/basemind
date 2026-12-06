@@ -399,7 +399,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let cache = tmp.path().join("cache");
         for group in ["live", "gone"] {
-            let index = cache.join(GROUPS_DIR).join(group).join(crate::index::INDEX_DIR);
+            let index = crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join(group));
             fs::create_dir_all(&index).expect("mk group index");
             fs::write(index.join("journal"), b"rows").expect("write rows");
         }
@@ -411,11 +411,7 @@ mod tests {
 
         assert_eq!(report.reaped, 1);
         assert!(
-            cache
-                .join(GROUPS_DIR)
-                .join("live")
-                .join(crate::index::INDEX_DIR)
-                .exists()
+            crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join("live")).exists()
         );
         assert!(!cache.join(GROUPS_DIR).join("gone").exists());
         assert!(memory.exists(), "memory notes are not derived state");
@@ -439,7 +435,7 @@ mod tests {
     fn cache_stats_count_the_group_index() {
         use crate::store_cache_admin::{BlobStorePaths, cache_stats_in};
         let (_tmp, cache) = cache_with_groups(&["g"]);
-        let index = cache.join(GROUPS_DIR).join("g").join(crate::index::INDEX_DIR);
+        let index = crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join("g"));
         fs::create_dir_all(&index).expect("mk group index");
         fs::write(index.join("journal"), vec![7u8; 64 * 1024]).expect("write rows");
         let basemind_dir = workspace(&cache, "w", Some(r#"{"root":"/gone","updated_unix":0,"group":"g"}"#));
@@ -502,7 +498,7 @@ mod tests {
         use crate::store_cache_admin::{BlobStorePaths, CacheComponent, cache_stats_in, clear_component_in};
         for component in [CacheComponent::Lance, CacheComponent::All] {
             let (_tmp, cache) = cache_with_groups(&["g"]);
-            let index = cache.join(GROUPS_DIR).join("g").join(crate::index::INDEX_DIR);
+            let index = crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join("g"));
             fs::create_dir_all(&index).expect("mk group index");
             let basemind_dir = workspace(&cache, "w", Some(r#"{"root":"/gone","updated_unix":0,"group":"g"}"#));
             let blobs = BlobStorePaths {

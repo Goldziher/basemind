@@ -151,9 +151,7 @@ fn an_undecodable_file_map_of_a_newer_blob_layout_is_refused_not_rebuilt() {
         "the newer map is left as it was"
     );
     assert!(
-        crate::store_layout::group_index_dir(tmp.path())
-            .join(crate::index::INDEX_DIR)
-            .exists(),
+        crate::store_layout::group_index_path_in(&crate::store_layout::group_index_dir(tmp.path())).exists(),
         "and so is the group index"
     );
 }

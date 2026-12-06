@@ -168,6 +168,16 @@ pub fn run(
     process_started: Instant,
     cmd: ToolCmd,
 ) -> Result<()> {
+    if !crate::store::is_known_view(view) {
+        return Err(exit::CliExit::usage(format!(
+            "unknown view {view:?}: use `working`, `staged` or `rev-<sha>` (7 to 40 hexadecimal digits)"
+        )));
+    }
+    if view != crate::store::VIEW_WORKING && matches!(&cmd, ToolCmd::Git(git) if git::reads_only_the_repository(git)) {
+        eprintln!(
+            "basemind: --view {view} does not apply to this `git` command: it answers from HEAD and the working tree"
+        );
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -284,6 +294,24 @@ mod tests {
         )
         .expect_err("worded");
         assert_eq!(exit::exit_code_for(&worded), exit::ERROR);
+    }
+
+    #[test]
+    fn an_unknown_view_name_is_a_usage_error() {
+        for view in ["bogus", "rev-", "rev-xyz1234", "rev-abc", "Staged"] {
+            let error = run(
+                std::path::Path::new("."),
+                view,
+                None,
+                None,
+                DocumentsCliOverrides::default(),
+                false,
+                Instant::now(),
+                ToolCmd::Status,
+            )
+            .expect_err("refused before any store is opened");
+            assert_eq!(exit::exit_code_for(&error), exit::USAGE, "{view}");
+        }
     }
 
     #[test]

@@ -83,8 +83,8 @@ pub enum Forward {
     AnyView,
 }
 
-/// The backend for one CLI command: the daemon when it is up and `forward` allows it for `view`,
-/// else an in-process server. `workspace_id` / `group_id` are the caller's, when it named a
+/// The backend for one CLI command: the daemon when `forward` allows it for `view` (started first
+/// unless `BASEMIND_NO_AUTOSPAWN` forbids it), else an in-process server. `workspace_id` / `group_id` are the caller's, when it named a
 /// workspace and group instead of relying on the root-derived key.
 pub async fn build_tools(
     root: &Path,
@@ -114,6 +114,10 @@ pub async fn build_tools(
         Forward::AnyView => true,
     };
     #[cfg(all(feature = "comms", any(unix, windows)))]
+    if forwarded && !super::rescan::daemon_is_up() && !crate::comms::singleton::autospawn_disabled() {
+        spawn_daemon().await;
+    }
+    #[cfg(all(feature = "comms", any(unix, windows)))]
     if forwarded && super::rescan::daemon_is_up() {
         return Ok(CliContext {
             root: root.to_path_buf(),
@@ -125,6 +129,24 @@ pub async fn build_tools(
         root: root.to_path_buf(),
         backend: Backend::Local(Box::new(build_engine(root, view, target.identity, documents)?)),
     })
+}
+
+/// Bring a daemon up for a forwardable query, so concurrent CLI processes share the one process
+/// that holds the index instead of each opening it. Up front, not on contention: the daemon takes
+/// the same exclusive lock, and a spawn that raced the first query would lose it. A failure is not an
+/// error here: the caller checks for a daemon and falls back to the in-process engine, which queues
+/// behind other one-shot queries.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+async fn spawn_daemon() {
+    use crate::comms::singleton;
+
+    let ensured = match singleton::resolve_paths() {
+        Ok(paths) => singleton::ensure_daemon(&paths).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = ensured {
+        tracing::warn!(%error, "could not start the basemind daemon; answering in process");
+    }
 }
 
 /// LRU capacity per git-cache category for one-shot CLI invocations. Small —

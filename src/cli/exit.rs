@@ -96,10 +96,13 @@ pub fn exit_code_for(error: &anyhow::Error) -> u8 {
         if cause.is::<super::spelling::ToolUsage>() {
             return USAGE;
         }
-        if let Some(store) = cause.downcast_ref::<crate::store::StoreError>()
-            && store.is_lock_contention()
-        {
-            return BUSY;
+        if let Some(store) = cause.downcast_ref::<crate::store::StoreError>() {
+            if store.is_lock_contention() {
+                return BUSY;
+            }
+            if matches!(store, crate::store::StoreError::ViewNotScanned { .. }) {
+                return USAGE;
+            }
         }
     }
     ERROR
@@ -158,6 +161,19 @@ mod tests {
     fn should_find_the_code_through_context_layers() {
         let error = CliExit::busy("held").context("open store").context("scan");
         assert_eq!(exit_code_for(&error), BUSY);
+    }
+
+    #[test]
+    fn a_view_never_scanned_exits_usage_and_names_the_scan_to_run() {
+        for (view, command) in [
+            ("rev-0000000", "basemind scan --rev 0000000"),
+            ("staged", "basemind scan --staged"),
+        ] {
+            let error = anyhow::Error::new(crate::store::StoreError::ViewNotScanned { view: view.to_string() })
+                .context("open store (read-only)");
+            assert_eq!(exit_code_for(&error), USAGE, "{view}");
+            assert!(render(&error).contains(command), "{view}: {}", render(&error));
+        }
     }
 
     #[test]

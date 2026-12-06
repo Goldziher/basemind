@@ -31,6 +31,18 @@ fn run(args: &[&str], extra_env: &[(&str, &str)]) -> (bool, String) {
     (out.status.success(), text)
 }
 
+/// [`run`] for a command that must fail, returning its exit status with the output.
+fn run_code(args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(bin())
+        .stdin(std::process::Stdio::null())
+        .args(args)
+        .output()
+        .expect("run basemind");
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    (out.status.code(), text)
+}
+
 /// The working-view index for `root`, the artifact whose absence proves nothing was indexed.
 fn working_index(root: &Path) -> std::path::PathBuf {
     basemind::store::workspace_cache_dir(root)
@@ -202,5 +214,38 @@ fn using_the_env_hatch_once_does_not_whitelist_the_root_forever() {
     assert!(
         output.contains("unset it and this root is refused again"),
         "the refusal states the hatch's scope in plain words: {output}"
+    );
+}
+
+/// A query with a `--root` that does not exist is a usage error, and it leaves no workspace
+/// directory behind.
+#[test]
+fn query_with_missing_root_fails_and_creates_no_cache_dir() {
+    basemind::store::init_isolated_cache();
+    let parent = tempfile::tempdir().expect("tempdir");
+    let missing = parent.path().join("no-such-dir");
+
+    let (code, output) = run_code(&["--root", missing.to_str().expect("utf-8 root"), "code", "grep", "foo"]);
+    assert_eq!(code, Some(2), "a missing --root is a usage error: {output}");
+    assert!(output.contains("no-such-dir"), "the refusal names the path: {output}");
+    assert!(
+        !basemind::store::workspace_cache_dir(&missing).exists(),
+        "a refused query must not create a workspace directory"
+    );
+}
+
+/// A query on a directory that is not a project is refused, with no workspace directory created.
+#[test]
+fn query_with_a_non_project_root_fails_and_creates_no_cache_dir() {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+
+    let (code, output) = run_code(&["--root", root.to_str().expect("utf-8 root"), "code", "grep", "foo"]);
+    assert_eq!(code, Some(2), "a non-project root is a usage error: {output}");
+    assert!(output.contains("refusing to use"), "{output}");
+    assert!(
+        !basemind::store::workspace_cache_dir(&root).exists(),
+        "a refused query must not create a workspace directory"
     );
 }

@@ -32,8 +32,7 @@ pub(crate) struct RevSource {
 }
 
 impl RevSource {
-    /// The revision behind `ws`'s view, or `None` for the working and staged views, which read the
-    /// working tree.
+    /// The revision behind `ws`'s view, or `None` for the working and staged views.
     pub(crate) fn of(ws: &Workspace, tool: &str) -> Result<Option<Self>, EngineError> {
         let view = ws.store_read().view.clone();
         let Some(short) = view.strip_prefix("rev-") else {
@@ -124,10 +123,23 @@ impl ContentSource {
         if let Some(rev) = RevSource::of(ws, tool)? {
             return Ok(Some(Self::Rev(rev)));
         }
-        Ok(ws.source_tree().map(|tree| Self::Tree {
-            tree: tree.clone(),
-            max_bytes: ws.config.scan.max_file_bytes,
-        }))
+        let max_bytes = ws.config.scan.max_file_bytes;
+        if let Some(tree) = ws.source_tree() {
+            return Ok(Some(Self::Tree {
+                tree: tree.clone(),
+                max_bytes,
+            }));
+        }
+        // The staged view indexes the git index's blobs, which the working tree may have moved past.
+        if ws.store_read().view == crate::store::VIEW_STAGED
+            && let Some(repo) = &ws.repo
+        {
+            return Ok(Some(Self::Tree {
+                tree: Arc::new(crate::source_tree::StagedTree::new(repo.clone())),
+                max_bytes,
+            }));
+        }
+        Ok(None)
     }
 
     /// The content of `path`, refused past `scan.max_file_bytes`.

@@ -236,9 +236,13 @@ fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
             ));
         }
     }
+    // The agent tools are hosted by the comms session, not run by the engine, so they have no
+    // `operations!` row.
+    const SESSION_HOSTED_TOOLS: &[&str] = &["agent_post", "agent_inbox", "agent_threads"];
     for row in &rows {
         if let Some((mcp, cli)) = row.runs()
             && !operations.contains(mcp.tool)
+            && !SESSION_HOSTED_TOOLS.contains(&mcp.tool)
         {
             failures.push(format!(
                 "capability row `{cli}` runs MCP `{}`, which is not in `operations!`",

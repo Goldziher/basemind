@@ -200,7 +200,8 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 27: Kotlin, PHP, Ruby, Scala and Swift gain override queries: call sites, constructor
 ///   invocations, implementations and, where the grammar has one, imports.
 /// - 28: a Kotlin file records its `package` header as the module symbol the namespace resolvers read.
-pub const EXTRACT_EPOCH: u16 = 28;
+/// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
+pub const EXTRACT_EPOCH: u16 = 29;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
