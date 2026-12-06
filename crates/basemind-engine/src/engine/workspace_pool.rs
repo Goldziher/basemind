@@ -66,6 +66,19 @@ pub enum WorkspacePoolError {
         open_group: String,
         requested_group: String,
     },
+    /// The request's workspace id is hot under a DIFFERENT root: the entry is keyed by the id, so
+    /// serving it would scan the open entry's tree while the caller expects its own. Both paths are
+    /// named in the message, each resolved where it can be, so the operator sees what is actually
+    /// open and what was asked for. Refused, not reused.
+    #[error(
+        "workspace id `{workspace}` is already open at `{open_root}`, so the request's root `{requested_root}` \
+         cannot share it; restart the daemon or name a different workspace id"
+    )]
+    RootConflict {
+        workspace: String,
+        open_root: PathBuf,
+        requested_root: PathBuf,
+    },
 }
 
 /// The host's hosted read stacks, which the engine core never builds. The core asks them only
@@ -136,6 +149,11 @@ pub struct WorkspaceEntry {
     /// Eviction skips a busy entry: dropping it from the map while its `Arc` lives on in a scan would
     /// leave the store's index lock held, so the next open of the same root would fail on the lock.
     busy: std::sync::atomic::AtomicUsize,
+    /// Set by a scan whose poisoned index could not be reopened: the entry must leave the pool once
+    /// the scan releases the store. Evicting at the point of failure would drop it from the map
+    /// while the in-flight store's lock is still held, so a concurrent open would fail `Locked`
+    /// instead of reopening.
+    evict_after_scan: std::sync::atomic::AtomicBool,
 }
 
 /// RAII marker for one in-flight operation on a [`WorkspaceEntry`]; see [`WorkspaceEntry::busy`].
@@ -174,14 +192,6 @@ impl WorkspaceEntry {
     /// clones left are those of reads already in flight.
     fn revoke_index(&self) {
         *self.index.write().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    /// [`revoke_index`](Self::revoke_index) for an entry the pool dropped from RAM, which the
-    /// [`events`](crate::events) sink hears of as [`Evicted`](crate::events::EngineEvent::Evicted).
-    fn revoke_evicted(&self, events: &crate::events::Sink) {
-        self.revoke_index();
-        let workspace = self.identity.workspace.clone();
-        events.emit(|| crate::events::EngineEvent::Evicted { workspace });
     }
 
     /// Snapshot of the current config.
@@ -424,8 +434,32 @@ impl WorkspacePool {
         let _scanning = self.blob_gc.scanning();
         let entry = self.get_or_open(target)?;
         entry.touch();
-        let _busy = entry.begin_busy();
+        let busy_guard = entry.begin_busy();
+        let outcome = self.scan_entry(&entry, paths, full, embed, verify, cancel);
+        if entry.evict_after_scan.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            // The scan is over and its store guard is gone. Drop this scan's own handles so the
+            // entry's `Store` is released with the eviction, then retire it through the same path
+            // every other eviction takes, so the host hears it and a concurrent open of the root
+            // finds the index lock free.
+            let key = entry.key.to_owned();
+            drop(busy_guard);
+            drop(entry);
+            self.evict_and_report(&key);
+        }
+        outcome
+    }
 
+    /// One pass over `entry`'s tree. The caller opened the entry and holds its busy guard; the
+    /// store guard is released when this returns.
+    fn scan_entry(
+        &self,
+        entry: &std::sync::Arc<WorkspaceEntry>,
+        paths: Option<Vec<PathBuf>>,
+        full: bool,
+        embed: bool,
+        verify: bool,
+        cancel: &ScanCancel,
+    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let mode = if embed { EmbedMode::Inline } else { EmbedMode::Deferred };
         let config = entry.config();
         let rebuild_pending = entry.rebuild_pending();
@@ -492,7 +526,7 @@ impl WorkspacePool {
         };
         // Before the scan's error propagates: a poisoned handle fails every later commit for the life
         // of the daemon, so it has to be replaced whether or not this pass got to report it.
-        self.recover_poisoned_index(&entry, &mut store);
+        self.recover_poisoned_index(entry, &mut store);
         let report = scanned?;
         if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
             self.notify_cleanup();
@@ -529,9 +563,12 @@ impl WorkspacePool {
 
     /// Replace a poisoned code-index handle (a failed flush or commit; see
     /// [`IndexDb::is_poisoned`](crate::index::IndexDb::is_poisoned)) by reopening the database,
-    /// which replays the journal into a fresh handle. When the reopen fails the entry is evicted so
-    /// the next request opens the workspace from scratch instead of serving a dead handle. Either
-    /// way the status sidecar already reads partial, so the next open schedules a full scan.
+    /// which replays the journal into a fresh handle. When the reopen fails the entry is flagged
+    /// for eviction, which [`Self::scan_workspace`] performs once this pass has released the store:
+    /// removing it from the map here, with the store guard still held, would leave its index lock
+    /// held so a concurrent open would fail `StoreError::Locked` instead of reopening, and no
+    /// `Evicted` event would reach the host. Either way the status sidecar already reads partial,
+    /// so the next open schedules a full scan.
     fn recover_poisoned_index(&self, entry: &WorkspaceEntry, store: &mut Store) {
         if !store.index_db.as_ref().is_some_and(crate::index::IndexDb::is_poisoned) {
             return;
@@ -539,19 +576,13 @@ impl WorkspacePool {
         tracing::warn!(root = %entry.root.display(), "index handle poisoned; reopening");
         // Hosted reads borrow the handle per call, so once it is revoked the reopen waits only for the
         // reads in flight. Another view of the group in this pool (a sibling worktree) keeps the
-        // poisoned database open; the reopen then fails and this entry is evicted. ~keep
+        // poisoned database open; the reopen then fails and this entry is evicted after the pass. ~keep
         entry.revoke_index();
         match store.reopen_index_db() {
             Ok(()) => *entry.index.write().unwrap_or_else(PoisonError::into_inner) = store.index_db.clone(),
             Err(error) => {
-                tracing::error!(root = %entry.root.display(), %error, "index reopen failed; evicting the workspace");
-                let mut map = self.lock_map();
-                if map
-                    .get(&entry.key)
-                    .is_some_and(|current| std::ptr::eq(std::sync::Arc::as_ptr(current), entry))
-                {
-                    map.remove(&entry.key);
-                }
+                tracing::error!(root = %entry.root.display(), %error, "index reopen failed; evicting the workspace after this pass");
+                entry.evict_after_scan.store(true, std::sync::atomic::Ordering::Release);
             }
         }
     }
@@ -611,18 +642,31 @@ impl WorkspacePool {
         }
     }
 
-    /// Refuse a hot entry opened under another identity than `target`'s: the workspace id names the
-    /// cache directory and lock, so a second group id cannot be opened beside it, and serving this
-    /// entry would answer from another group's index and memory.
+    /// Refuse a hot entry that cannot answer `target`: another identity, or another root. The
+    /// workspace id names the cache directory and lock, so a second group id cannot be opened
+    /// beside it, and serving the entry would answer from another group's index and memory. The
+    /// same id hot under a different root would scan `entry.root` — another repository's tree —
+    /// while reporting the requested path, so the root is compared too (canonicalized, since the
+    /// entry records the resolved path it was opened at).
     pub fn check_identity(entry: &WorkspaceEntry, target: &WorkspaceTarget) -> Result<(), WorkspacePoolError> {
-        if entry.identity == target.identity {
-            return Ok(());
+        if entry.identity != target.identity {
+            return Err(WorkspacePoolError::IdentityConflict {
+                workspace: target.identity.workspace.to_string(),
+                open_group: entry.identity.group.to_string(),
+                requested_group: target.identity.group.to_string(),
+            });
         }
-        Err(WorkspacePoolError::IdentityConflict {
-            workspace: target.identity.workspace.to_string(),
-            open_group: entry.identity.group.to_string(),
-            requested_group: target.identity.group.to_string(),
-        })
+        // A root that does not canonicalize cannot be the entry's root: the entry holds a path
+        // that resolved when it opened, and a vanished path names no tree to scan.
+        let requested_root = target.root.canonicalize().unwrap_or_else(|_| target.root.clone());
+        if entry.root != requested_root {
+            return Err(WorkspacePoolError::RootConflict {
+                workspace: target.identity.workspace.to_string(),
+                open_root: entry.root.clone(),
+                requested_root,
+            });
+        }
+        Ok(())
     }
 
     /// Fetch the entry for `target`, opening it read-write and inserting it (evicting LRU past the
@@ -632,11 +676,13 @@ impl WorkspacePool {
     /// caller supplied none, which canonicalizes internally, so two spellings of one repo
     /// (`/tmp/x` and `/private/tmp/x`, `/repo` and `/repo/..//repo`) collapse to one entry. Two
     /// caller-supplied ids at one root are two entries, each with its own cache directory and lock.
-    /// An id names one workspace, so a request naming an id already hot with the SAME identity is
-    /// served that entry. A request naming it with a DIFFERENT group id is refused
-    /// ([`WorkspacePoolError::IdentityConflict`]) — one workspace id names one cache directory and
-    /// lock, so a second group's entry could not be opened beside it, and serving the hot one would
-    /// answer from the wrong group index.
+    /// An id names one workspace, so a request naming an id already hot with the SAME identity and
+    /// the same resolved root is served that entry. A request naming it with a DIFFERENT group id is
+    /// refused ([`WorkspacePoolError::IdentityConflict`]) — one workspace id names one cache directory
+    /// and lock, so a second group's entry could not be opened beside it, and serving the hot one
+    /// would answer from the wrong group index. A request naming the same id at a different root is
+    /// refused too ([`WorkspacePoolError::RootConflict`]): the entry's scans read `entry.root`, so
+    /// serving it would index another repository under the caller's identity.
     /// The entry's `root`, however, is the resolved path, because that is what gets opened and
     /// reported.
     pub fn get_or_open(
@@ -698,6 +744,7 @@ impl WorkspacePool {
             rebuild_pending: std::sync::atomic::AtomicBool::new(rebuild_pending),
             last_full: Mutex::new(None),
             busy: std::sync::atomic::AtomicUsize::new(0),
+            evict_after_scan: std::sync::atomic::AtomicBool::new(false),
         });
 
         // Victims are dropped AFTER the map lock is released: the last `Arc` to an entry closes its
@@ -733,9 +780,32 @@ impl WorkspacePool {
 
     /// Drop one entry from RAM: stop lending its index, report it, and let the host shed its stack.
     fn evict(&self, entry: &WorkspaceEntry) {
-        entry.revoke_evicted(&self.events);
+        entry.revoke_index();
+        self.report_eviction(&entry.key, &entry.identity.workspace);
+    }
+
+    /// Remove `key` from the map and evict it after a scan that could not recover its index. The
+    /// entry is dropped from the map, then closed — releasing its fjall lock — and only then
+    /// reported, so a request that opens the root next finds the lock free rather than
+    /// `StoreError::Locked`.
+    fn evict_and_report(&self, key: &str) {
+        let Some(entry) = self.lock_map().remove(key) else {
+            return;
+        };
+        entry.revoke_index();
+        let workspace = entry.identity.workspace.clone();
+        let key = entry.key.clone();
+        drop(entry);
+        self.report_eviction(&key, &workspace);
+    }
+
+    /// Tell the event sink and the host that `key` left the pool.
+    fn report_eviction(&self, key: &str, workspace: &crate::workspace_id::WorkspaceId) {
+        self.events.emit(|| crate::events::EngineEvent::Evicted {
+            workspace: workspace.clone(),
+        });
         if let Some(hosted) = self.hosted() {
-            hosted.evicted(&entry.key);
+            hosted.evicted(key);
         }
     }
 

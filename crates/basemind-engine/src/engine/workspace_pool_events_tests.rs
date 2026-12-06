@@ -51,3 +51,40 @@ fn an_idle_sweep_reports_each_workspace_it_drops() {
         "the sweep reports the workspace it dropped"
     );
 }
+
+/// A poisoned index whose reopen fails leaves the pool only AFTER the pass released its store: the
+/// host hears the eviction through the sink, and the next request reopens the root instead of
+/// meeting the dead entry's held index lock.
+#[test]
+fn a_poisoned_index_that_cannot_reopen_is_evicted_after_the_pass() {
+    store::init_isolated_cache();
+    let recorder = std::sync::Arc::new(Recorder::default());
+    let mut pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    pool.set_events(Sink::fixed(recorder.clone()));
+    let workspace = super::tests::workspace_with_sources();
+    let root = workspace.path();
+    pool.rescan(root, None, false, false, &ScanCancel::default())
+        .expect("scan the workspace");
+    let id = WorkspaceId::from_root(root);
+
+    // A second handle on the group stands in for a sibling worktree's view and makes the reopen
+    // wait out and fail (`StillOpen`), which is the poisoned path that evicts the entry.
+    let held = pool
+        .with_workspace(root, |store| store.index_db.clone())
+        .expect("hot workspace")
+        .expect("index handle");
+    held.record_commit_error(&crate::index::IndexError::Fjall(fjall::Error::Poisoned));
+
+    let failed = pool.rescan(root, None, true, false, &ScanCancel::default());
+    assert!(failed.is_err(), "the poisoned pass reports its failure: {failed:?}");
+    assert_eq!(
+        evictions_of(&recorder.recorded(), &id),
+        1,
+        "the sink hears the eviction instead of a silent map removal"
+    );
+    assert_eq!(pool.len(), 0, "the poisoned entry left the pool");
+
+    drop(held);
+    pool.rescan(root, None, false, false, &ScanCancel::default())
+        .expect("the root reopens after the eviction released its lock");
+}

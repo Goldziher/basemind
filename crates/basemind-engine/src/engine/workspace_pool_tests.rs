@@ -570,3 +570,37 @@ fn in_flight_operation_blocks_lru_eviction_and_idle_sweep() {
         "both entries are sweepable once idle"
     );
 }
+
+/// A workspace id is hot under one root only: a request carrying the same ids for another root must
+/// be refused, never served the open entry — its scan reads `entry.root`, so serving it would index
+/// another repository while reporting the requested path.
+#[test]
+fn the_same_workspace_id_under_a_different_root_is_refused() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let first = workspace_with_sources();
+    let second = workspace_with_sources();
+    let open = WorkspaceTarget::with_ids(first.path(), Some("shared-ws"), Some("group-one")).expect("first target");
+    pool.rescan(&open, None, false, false, &ScanCancel::default())
+        .expect("scan the first root");
+
+    let other = WorkspaceTarget::with_ids(second.path(), Some("shared-ws"), Some("group-one")).expect("second target");
+    match pool.rescan(&other, None, false, false, &ScanCancel::default()) {
+        Err(WorkspacePoolError::RootConflict {
+            workspace,
+            open_root,
+            requested_root,
+        }) => {
+            assert_eq!(workspace, "shared-ws");
+            assert_eq!(open_root, canonical(&first));
+            assert_eq!(requested_root, canonical(&second));
+        }
+        other => panic!("expected RootConflict, got {other:?}"),
+    }
+    assert_eq!(pool.len(), 1, "the refused request opened no second entry");
+    assert_eq!(
+        pool.with_workspace(&open, |store| store.identity.group.as_str().to_owned())
+            .expect("the hot entry is unchanged"),
+        "group-one"
+    );
+}
