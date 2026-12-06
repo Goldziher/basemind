@@ -217,6 +217,7 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     // into the engine crate (#559); its tokio runtimes are part of that debt.
     "crates/basemind-engine/src/embeddings.rs -> engine::pools",
     "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace::fields [test]",
     // The events-sink tests build an engine and open workspaces through it (#758).
     "crates/basemind-engine/src/events_tests.rs -> engine [test]",
     "crates/basemind-engine/src/events_tests.rs -> engine::handle [test]",
@@ -236,6 +237,7 @@ const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/scanner_filter.rs -> engine::pools",
     "crates/basemind-engine/src/scanner_incremental.rs -> engine::pools",
     "crates/basemind-engine/src/scanner_cap_tests.rs -> engine::types [test]",
+    "crates/basemind-engine/src/store/fields.rs -> lance",
     "crates/basemind-engine/src/store.rs -> lance",
     "crates/basemind-engine/src/store_vector_tests.rs -> lance [test]",
 ];
@@ -332,6 +334,31 @@ impl Walk<'_> {
         let mut children = BTreeSet::new();
         let mut own = Vec::new();
         for item in items {
+            // `internal_module!(pub mod x;)` is the facade's declaration form: read it as the
+            // `mod` it expands to, or the whole crate reads as empty.
+            if let syn::Item::Macro(mac) = &item
+                && mac.mac.path.is_ident("internal_module")
+                && let Some(name) = internal_module_name(&mac.mac)
+            {
+                children.insert(name.clone());
+                let mut child_path = path.clone();
+                child_path.push(name.clone());
+                let (child_file, mod_rs) = {
+                    let flat = child_dir.join(format!("{name}.rs"));
+                    if flat.exists() {
+                        (flat, false)
+                    } else {
+                        (child_dir.join(&name).join("mod.rs"), true)
+                    }
+                };
+                let parsed = parse_file(&child_file);
+                let child_gate = gate.within(&parsed.attrs);
+                self.files.insert(child_file.clone());
+                let parent = child_file.parent().expect("module file has a parent").to_path_buf();
+                let grand_dir = if mod_rs { parent.clone() } else { parent.join(&name) };
+                self.module(child_path, &child_file, child_gate, parsed.items, &grand_dir, &parent);
+                continue;
+            }
             let syn::Item::Mod(item_mod) = item else {
                 own.push(item);
                 continue;
@@ -647,6 +674,17 @@ fn forbidden_for(layer: Layer) -> &'static [&'static str] {
 
 /// The repository path of the engine crate, which holds every layer of `LAYERS` but `Root`.
 const ENGINE_CRATE: &str = "crates/basemind-engine";
+
+/// The module name a `internal_module!(pub mod name;)` invocation declares.
+fn internal_module_name(mac: &syn::Macro) -> Option<String> {
+    let text = mac.tokens.to_string();
+    let at = text.find("mod ")? + 4;
+    let name: String = text[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
 
 /// The directory of the engine crate.
 fn engine_dir(root: &Path) -> PathBuf {
