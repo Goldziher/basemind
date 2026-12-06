@@ -4,9 +4,8 @@
 use super::tests::{UNFILTERED, read_only_workspace, scanned};
 use super::*;
 
-/// More files outside the scope than the lanes rank when a scope only overfetches
-/// ([`SCOPED_OVERFETCH`] times the one hit asked for).
-const OUTSIDE: usize = SCOPED_OVERFETCH + 4;
+/// More files outside the scope than a one-hit ranking returns.
+const OUTSIDE: usize = 12;
 
 fn repository(root: &std::path::Path) {
     for i in 0..OUTSIDE {
@@ -30,7 +29,7 @@ fn scope_of(path: &str) -> ChangeScope {
 }
 
 #[test]
-fn the_best_chunk_in_a_scope_is_found_below_the_overfetch_depth() {
+fn the_best_chunk_in_a_scope_is_found_however_many_outside_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     repository(dir.path());
     let ws = read_only_workspace(scanned(dir.path()), dir.path());
@@ -43,6 +42,7 @@ fn the_best_chunk_in_a_scope_is_found_below_the_overfetch_depth() {
         1,
         &UNFILTERED,
         Some(&scope),
+        None,
         &|| false,
     )
     .expect("ranked");
@@ -57,9 +57,16 @@ fn without_a_scope_the_ranking_is_unchanged() {
     repository(dir.path());
     let ws = read_only_workspace(scanned(dir.path()), dir.path());
 
-    let ranking = retrieve(&ws, "zebra".to_string(), Some("keyword"), 1, &UNFILTERED, None, &|| {
-        false
-    })
+    let ranking = retrieve(
+        &ws,
+        "zebra".to_string(),
+        Some("keyword"),
+        1,
+        &UNFILTERED,
+        None,
+        None,
+        &|| false,
+    )
     .expect("ranked");
 
     assert_eq!(ranking.hits.len(), 1);
@@ -84,6 +91,7 @@ fn an_empty_scope_ranks_nothing() {
         5,
         &UNFILTERED,
         Some(&scope),
+        None,
         &|| false,
     )
     .expect("ranked");

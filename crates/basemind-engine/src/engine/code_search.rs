@@ -14,15 +14,17 @@ use ahash::AHashSet;
 use super::filters::Filters;
 use super::scope::ChangeScope;
 use super::types::refs::{CodeRefsParams, CodeRefsResult};
-use super::types::search::{CodeSearchHit, CodeSearchRanking, LaneUnavailable};
+use super::types::search::{CodeSearchHit, CodeSearchRanking, HitEvidence, LaneUnavailable};
 use super::{EngineError, Workspace};
 use crate::embeddings::RerankControl;
+use crate::lance::CodeChunkHit;
 use crate::path::RelPath;
 use crate::search::bm25::{bm25_search, bm25_search_within};
 use crate::search::exact::exact_lane_chunk_ids;
 use crate::search::graph_signals::CallerCounts;
 use crate::search::hydrate::ChunkHydrator;
 use crate::search::lanes::{Degraded, LaneCause, LaneOutcome};
+use crate::search::near::NearScope;
 use crate::search::rrf::{
     DEFAULT_RRF_K, FusionLane, LANE_EXACT, LANE_KEYWORD, LANE_VECTOR, WEIGHT_EXACT, WEIGHT_KEYWORD, WEIGHT_VECTOR,
     rrf_fuse_detailed,
@@ -46,18 +48,14 @@ fn stop_if(cancelled: &dyn Fn() -> bool) -> Result<(), EngineError> {
 /// it passes among them.
 const FILTERED_LANE_DEPTH: usize = 1_000;
 
-/// How many more chunks the lanes rank when a `changed` scope is too large to rank within, and will
-/// drop the ones outside it.
-const SCOPED_OVERFETCH: usize = 8;
-
 /// The contents a `changed` scope's files hold, which the lanes rank within instead of ranking the
 /// repository and dropping what falls outside the scope.
 struct ScopeContents {
-    /// Content hashes in hex, for the keyword lane.
+    /// Content hashes in hex, for the keyword and exact lanes.
     set: AHashSet<String>,
-    /// The same, sorted, for the vector lane's pre-filter; `None` when the scope holds more
-    /// contents than [`crate::lance::CODE_LIVE_PREFILTER`], which that filter cannot name.
-    sorted: Option<Vec<String>>,
+    /// The same, sorted, for the vector lane's pre-filter, which asks for them in
+    /// [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks ([`knn_within`]).
+    hashes: Vec<String>,
 }
 
 impl ScopeContents {
@@ -69,28 +67,22 @@ impl ScopeContents {
             .iter()
             .filter_map(|path| store.lookup(path.as_bytes()).map(|entry| entry.hash_hex.clone()))
             .collect();
-        let sorted = (set.len() <= crate::lance::CODE_LIVE_PREFILTER).then(|| {
-            let mut hashes: Vec<String> = set.iter().cloned().collect();
-            hashes.sort_unstable();
-            hashes
-        });
-        Self { set, sorted }
-    }
-
-    /// Whether every lane ranks within the scope, so none needs to rank deeper to find it.
-    fn is_prefiltered(&self) -> bool {
-        self.sorted.is_some()
+        let mut hashes: Vec<String> = set.iter().cloned().collect();
+        hashes.sort_unstable();
+        Self { set, hashes }
     }
 }
 
 /// The ranking of `query` over `lane` (default `hybrid`), at most `limit` hits after hydration, each
 /// in a file `filters` passes. With a `scope`, the lanes rank within its files' contents, so the
-/// answer is the unscoped ranking restricted to the scope; a scope of more contents than
-/// [`crate::lance::CODE_LIVE_PREFILTER`] cannot be named to the vector lane, and then the lanes rank
-/// [`SCOPED_OVERFETCH`] times as deep and a change's chunks ranked below that depth are not found.
-/// Stops with [`EngineError::Cancelled`] once `cancelled` says so, checked between the lanes, every
-/// [`HYDRATE_CANCEL_EVERY`] hydrated hits and before the rerank: it runs on a blocking thread that
-/// abandoning the call does not stop.
+/// answer is the unscoped ranking restricted to the scope; the vector lane asks the store for the
+/// scope's contents in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks, so a scope of any size
+/// is ranked within and no depth is overfetched. With a `near` target, the query vector is pulled
+/// toward the target's and hits in its file and direct importers are boosted after every other
+/// lane. Stops with [`EngineError::Cancelled`] once `cancelled` says so, checked between the lanes,
+/// every [`HYDRATE_CANCEL_EVERY`] hydrated hits and before the rerank: it runs on a blocking thread
+/// that abandoning the call does not stop.
+#[allow(clippy::too_many_arguments)] // scope and near are independent cuts of one query
 pub(super) fn retrieve(
     ws: &Workspace,
     query: String,
@@ -98,31 +90,29 @@ pub(super) fn retrieve(
     limit: usize,
     filters: &Filters<'_>,
     scope: Option<&ChangeScope>,
+    near: Option<&NearScope>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<CodeSearchRanking, EngineError> {
     stop_if(cancelled)?;
     let rr = &ws.config.code_search.reranker;
     let (rerank_enabled, rerank_top_k) = (rr.enabled, rr.top_k);
     let fetch_n = if rerank_enabled { limit.max(rerank_top_k) } else { limit };
-    let mut depth = if filters.is_empty() {
+    let depth = if filters.is_empty() {
         fetch_n
     } else {
         FILTERED_LANE_DEPTH.max(fetch_n)
     };
     let contents = scope.map(|scope| ScopeContents::of(ws, scope));
-    if contents.as_ref().is_some_and(|contents| !contents.is_prefiltered()) {
-        depth = depth.max(fetch_n.saturating_mul(SCOPED_OVERFETCH));
-    }
 
     let mode = lane.map(str::trim).unwrap_or("hybrid");
     let (seeds, report): (Vec<CodeSearchHit>, LaneReport) = if mode.is_empty() || mode.eq_ignore_ascii_case("hybrid") {
-        hybrid_hits(ws, &query, depth, contents.as_ref(), cancelled)?
+        hybrid_hits(ws, &query, depth, contents.as_ref(), near, cancelled)?
     } else if mode.eq_ignore_ascii_case("semantic") {
         if !ws.config.code_search.embed {
             return Err(embeddings_off_refusal());
         }
         (
-            semantic_hits(ws, &query, depth, contents.as_ref(), SEMANTIC_MEANWHILE)?,
+            semantic_hits(ws, &query, depth, contents.as_ref(), near, SEMANTIC_MEANWHILE)?,
             LaneReport::ran_only("vector"),
         )
     } else if mode.eq_ignore_ascii_case("keyword") {
@@ -178,6 +168,10 @@ pub(super) fn retrieve(
         )
     } else {
         hits
+    };
+    let hits = match near {
+        Some(near) => near_rerank(hits, near),
+        None => hits,
     };
     Ok(CodeSearchRanking {
         query,
@@ -269,6 +263,7 @@ fn hybrid_hits(
     query: &str,
     limit: usize,
     scope: Option<&ScopeContents>,
+    near: Option<&NearScope>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<CodeSearchHit>, LaneReport), EngineError> {
     // A scoped search ranks deeper than 200, so the cap must not fall below `limit`.
@@ -282,7 +277,7 @@ fn hybrid_hits(
     // degraded — it was never asked to run. ~keep
     let mut vector_ran = false;
     let vector_ids: Vec<String> = if ws.config.code_search.embed {
-        match semantic_hits(ws, query, fuse_limit, scope, None) {
+        match semantic_hits(ws, query, fuse_limit, scope, near, None) {
             Ok(hits) => {
                 vector_ran = true;
                 report.ran.push("vector");
@@ -453,38 +448,94 @@ const SEMANTIC_MEANWHILE: Option<&str> = Some(
 
 /// Semantic lane: embed the query and run vector KNN over the LanceDB `code_chunks` table, restricted
 /// to the contents this view's file map names (the table is the repository group's). Each hit
-/// carries an L2 `distance` (lower = closer) and no BM25 `score`. A vector store that is unavailable
-/// is refused, ending with `meanwhile`.
+/// carries an L2 `distance` (lower = closer) and no BM25 `score`. A change scope is named to the
+/// store in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks and the per-chunk rankings merged,
+/// so a scope of any size is ranked within. `near` pulls the query vector toward the target's
+/// signature and doc; a target that cannot be embedded leaves the query vector alone. A vector
+/// store that is unavailable is refused, ending with `meanwhile`.
 fn semantic_hits(
     ws: &Workspace,
     query: &str,
     limit: usize,
     scope: Option<&ScopeContents>,
+    near: Option<&NearScope>,
     meanwhile: Option<&str>,
 ) -> Result<Vec<CodeSearchHit>, EngineError> {
-    let embedding = ws.embed_query(query)?;
+    let embedding = query_embedding(ws, query, near)?;
     let lance = ws
         .lance_store()
         .map_err(|unavailable| unavailable.refusal("code_search", meanwhile))?;
-    // A change scope narrows the candidates to its contents, which are the view's own; a scope too
-    // large to name leaves the view's list and the caller's deeper fetch.
-    let live = scope
-        .and_then(|scope| scope.sorted.clone())
-        .or_else(|| ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER));
-    let hits_raw = lance
-        .search_code_chunks(embedding, limit, live.as_deref())
-        .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))?;
+    // A change scope narrows the candidates to its contents, which are the view's own; a view
+    // larger than the pre-filter leaves its list unnamed and the caller's hydration drops a hit no
+    // live file holds.
+    let view_contents;
+    let live: Option<&[String]> = match scope {
+        Some(scope) => Some(scope.hashes.as_slice()),
+        None => {
+            view_contents = ws.store_read().live_content_hashes(crate::lance::CODE_LIVE_PREFILTER);
+            view_contents.as_deref()
+        }
+    };
+    let Some(live) = live else {
+        let hits_raw = lance
+            .search_code_chunks(embedding, limit, None)
+            .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))?;
+        return Ok(semantic_seeds(hits_raw));
+    };
+    let hits_raw = knn_within(live, limit, |chunk, fetch| {
+        lance
+            .search_code_chunks(embedding.clone(), fetch, Some(chunk))
+            .map_err(|e| EngineError::internal(format!("search_code_chunks: {e}")))
+    })?;
+    Ok(semantic_seeds(hits_raw))
+}
 
-    // A row's own path and metadata are not used: the chunk and its live paths are resolved by
-    // `hydrate_hits`, like every other lane's.
-    Ok(hits_raw
-        .into_iter()
-        .map(|h| {
-            let mut hit = seed(h.chunk_id);
-            hit.distance = Some(h.distance);
-            hit
+/// The query's vector, pulled [`crate::search::near::TARGET_WEIGHT`] of the way toward `near`'s
+/// text when one is given and can be embedded; a target that cannot be embedded leaves it alone.
+fn query_embedding(ws: &Workspace, query: &str, near: Option<&NearScope>) -> Result<Vec<f32>, EngineError> {
+    let query = ws.embed_query(query)?;
+    let Some(near) = near else {
+        return Ok(query);
+    };
+    let Ok(target) = ws.embed_target(&near.text) else {
+        tracing::debug!("near: target text could not be embedded; ranking on the query vector alone");
+        return Ok(query);
+    };
+    Ok(crate::search::near::combined(query, &target))
+}
+
+/// KNN over `contents` in [`crate::lance::CODE_LIVE_PREFILTER`]-sized chunks, merged best-first and
+/// cut to `limit`: the union of each chunk's top `limit` holds the true top `limit` of the whole
+/// set, so a scope larger than one vector query can name still ranks within itself.
+fn knn_within(
+    contents: &[String],
+    limit: usize,
+    mut search: impl FnMut(&[String], usize) -> Result<Vec<CodeChunkHit>, EngineError>,
+) -> Result<Vec<CodeChunkHit>, EngineError> {
+    if contents.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut hits: Vec<CodeChunkHit> = Vec::new();
+    for chunk in contents.chunks(crate::lance::CODE_LIVE_PREFILTER) {
+        hits.extend(search(chunk, limit)?);
+    }
+    hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+    let mut seen: AHashSet<String> = AHashSet::with_capacity(hits.len());
+    hits.retain(|hit| seen.insert(hit.chunk_id.clone()));
+    hits.truncate(limit);
+    Ok(hits)
+}
+
+/// Pointer seeds for the vector lane's rows. A row's own path and metadata are not used: the chunk
+/// and its live paths are resolved by `hydrate_hits`, like every other lane's.
+fn semantic_seeds(hits: Vec<CodeChunkHit>) -> Vec<CodeSearchHit> {
+    hits.into_iter()
+        .map(|hit| {
+            let mut seed = seed(hit.chunk_id);
+            seed.distance = Some(hit.distance);
+            seed
         })
-        .collect())
+        .collect()
 }
 
 /// Keyword lane: native BM25 over the Fjall index, hydrating each ranked `chunk_id` into a pointer.
@@ -542,6 +593,8 @@ fn seed(chunk_id: String) -> CodeSearchHit {
         vector_rank: None,
         exact_rank: None,
         signals: None,
+        evidence: None,
+        snippet: None,
     }
 }
 
@@ -699,6 +752,27 @@ fn signal_rerank(
         .collect()
 }
 
+/// `hits` reordered by the `near` boost of [`NearScope`], nothing dropped: a hit in the target's
+/// file moves [`crate::search::near::SAME_FILE_BOOST`] positions up, one in a direct importer
+/// [`crate::search::near::IMPORTER_BOOST`], and each carries the boost it earned as `evidence`.
+fn near_rerank(hits: Vec<CodeSearchHit>, near: &NearScope) -> Vec<CodeSearchHit> {
+    let boosts: Vec<f32> = hits.iter().map(|hit| near.boost_of(&hit.path)).collect();
+    if boosts.iter().all(|boost| *boost == 0.0) {
+        return hits;
+    }
+    let mut slots: Vec<Option<CodeSearchHit>> = hits.into_iter().map(Some).collect();
+    signals::reordered(&boosts)
+        .into_iter()
+        .filter_map(|index| {
+            let mut hit = slots[index].take()?;
+            hit.evidence = near
+                .evidence_for(&hit.path)
+                .map(|near| HitEvidence { near: Some(near) });
+            Some(hit)
+        })
+        .collect()
+}
+
 /// Most fused hits the reranker scores; the rest keep their fused order after them.
 const RERANK_CANDIDATES: usize = 50;
 
@@ -753,3 +827,7 @@ mod scope_tests;
 #[cfg(test)]
 #[path = "code_search_rerank_tests.rs"]
 mod rerank_tests;
+
+#[cfg(test)]
+#[path = "code_search_near_tests.rs"]
+mod near_tests;

@@ -405,6 +405,7 @@ fn the_semantic_lane_with_embeddings_off_is_refused_like_hybrid_reports_it() {
         5,
         &UNFILTERED,
         None,
+        None,
         &|| false,
     )
     .expect_err("no vector lane to search");
@@ -420,6 +421,7 @@ fn the_semantic_lane_with_embeddings_off_is_refused_like_hybrid_reports_it() {
         Some("hybrid"),
         5,
         &UNFILTERED,
+        None,
         None,
         &|| false,
     )
@@ -468,7 +470,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
     std::fs::write(root.join("lib.rs"), BODY).unwrap();
     let ws = read_only_workspace(scanned(root), root);
 
-    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, &|| false).expect("ranked");
+    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, None, &|| false).expect("ranked");
     assert_eq!(report.ran, vec!["keyword", "exact"]);
     assert!(
         hits.iter().any(|hit| hit.exact_rank == Some(1)),
@@ -480,7 +482,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
         checks.set(checks.get() + 1);
         checks.get() > 1
     };
-    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, &cancelled);
+    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, None, &cancelled);
     assert!(matches!(outcome, Err(EngineError::Cancelled)));
     assert_eq!(
         checks.get(),

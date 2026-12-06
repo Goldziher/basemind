@@ -149,6 +149,18 @@ pub enum CodeCmd {
         /// changes), in `A..B` or in `A...B`; append `+importers` to add the files importing them.
         #[arg(long)]
         changed: Option<String>,
+        /// Rank hits near a definition in this file (with `--near-symbol` or `--near-line`).
+        #[arg(long, value_name = "PATH")]
+        near_path: Option<String>,
+        /// 1-based line in `--near-path`; with `--near-symbol`, a line inside the definition meant.
+        #[arg(long)]
+        near_line: Option<u32>,
+        /// Symbol in `--near-path` to rank near.
+        #[arg(long)]
+        near_symbol: Option<String>,
+        /// Source lines of context per hit (default 0: pointers only), charged to `--max-tokens`.
+        #[arg(long)]
+        snippet_lines: Option<u32>,
     },
     /// Usages of a name: call sites (default), implementations, importers, or the definition a
     /// reference binds to; or a file's importers (`--relation importers --path`) and the import
@@ -443,6 +455,10 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
             cursor,
             max_tokens,
             changed,
+            near_path,
+            near_line,
+            near_symbol,
+            snippet_lines,
         } => (
             "code_search",
             tools
@@ -457,6 +473,10 @@ pub async fn run(tools: &CliContext, cmd: CodeCmd, opts: &Emit, out: &mut impl W
                         cursor: cursor.map(Cursor),
                         max_tokens,
                         changed,
+                        near_path: near_path.map(crate::path::RelPath::from),
+                        near_line,
+                        near_symbol,
+                        snippet_lines,
                     },
                     async |s, p| s.code_search(p).await,
                 )

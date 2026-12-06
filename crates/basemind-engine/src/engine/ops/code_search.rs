@@ -28,6 +28,8 @@ impl Workspace {
 mod enabled {
     use std::sync::atomic::Ordering;
 
+    use ahash::AHashMap;
+
     use crate::engine::budget::budget;
     use crate::engine::error::EngineError;
     use crate::engine::filters::{Filters, grep_selects_no_file, parse_path};
@@ -36,8 +38,14 @@ mod enabled {
     };
     use crate::engine::scope::ChangeScope;
     use crate::engine::timing::elapsed_us;
-    use crate::engine::types::search::{CodeSearchPage, CodeSearchParams, GetChunkParams, GetChunkResponse};
+    use crate::engine::types::search::{
+        CodeSearchHit, CodeSearchPage, CodeSearchParams, GetChunkParams, GetChunkResponse,
+    };
     use crate::engine::workspace::Workspace;
+    use crate::path::RelPath;
+
+    /// Most source lines one `snippet_lines` window carries; a larger value is clamped to it.
+    const SNIPPET_LINES_MAX: u32 = 40;
 
     impl Workspace {
         /// `code_search`: the ranking of the query (computed once per index generation and kept),
@@ -60,6 +68,7 @@ mod enabled {
                 language: p.language.as_deref(),
             };
             let scope = crate::engine::changed::resolve(self, "code_search", p.changed.as_deref())?;
+            let near = crate::engine::near::resolve(self, &p)?;
             let mut arguments = serde_json::json!({
                 "query": &p.query,
                 "lane": &p.lane,
@@ -68,6 +77,13 @@ mod enabled {
             });
             if let Some(scope) = &scope {
                 arguments["scope"] = scope_digest(scope).into();
+            }
+            if let Some(path) = &p.near_path {
+                arguments["near"] = serde_json::json!({
+                    "path": path.to_str_lossy(),
+                    "line": p.near_line,
+                    "symbol": p.near_symbol,
+                });
             }
             let ranking = ranked_retrieval(
                 &self.ranked,
@@ -82,6 +98,7 @@ mod enabled {
                         RANKED_FETCH as usize,
                         &filters,
                         scope.as_ref(),
+                        near.as_ref(),
                         cancelled,
                     )
                 },
@@ -97,8 +114,12 @@ mod enabled {
             }
             let mut ranking = ranking;
             let past_depth = ranking.hits.len() > RANKED_DEPTH as usize;
+            let mut merged = crate::engine::code_search::merge_overlapping(std::mem::take(&mut ranking.hits));
+            if let Some(lines) = p.snippet_lines.filter(|lines| *lines > 0) {
+                attach_snippets(self, &mut merged, offset, limit, lines.min(SNIPPET_LINES_MAX));
+            }
             let page = page_ranked(
-                crate::engine::code_search::merge_overlapping(std::mem::take(&mut ranking.hits)),
+                merged,
                 offset,
                 limit,
                 budget(p.max_tokens),
@@ -199,5 +220,42 @@ mod enabled {
             hasher.update(&[0]);
         }
         hasher.finalize().to_hex().to_string()
+    }
+
+    /// Attach a `lines`-line window from the hit's first line to each hit the page can return
+    /// (`[offset, offset + limit)` up to [`RANKED_DEPTH`]). The window is read from the working tree
+    /// once per file and is charged to `max_tokens` by the page's own serialization.
+    fn attach_snippets(ws: &Workspace, hits: &mut [CodeSearchHit], offset: u32, limit: u32, lines: u32) {
+        let end = usize::try_from(offset.saturating_add(limit).min(RANKED_DEPTH)).unwrap_or(0);
+        let mut files: AHashMap<String, Option<Vec<String>>> = AHashMap::new();
+        for hit in hits.iter_mut().take(end).skip(offset as usize) {
+            if hit.line_start == 0 {
+                continue;
+            }
+            let file = files
+                .entry(hit.path.clone())
+                .or_insert_with(|| read_lines(ws, &hit.path));
+            let Some(file) = file.as_ref() else {
+                continue;
+            };
+            let from = usize::try_from(hit.line_start.saturating_sub(1)).unwrap_or(0);
+            if from >= file.len() {
+                continue;
+            }
+            let to = from.saturating_add(lines as usize).min(file.len());
+            hit.snippet = Some(file[from..to].join("\n"));
+        }
+    }
+
+    /// The lines of the indexed file at `path`, read from the working tree and bounded by the scan's
+    /// size limit; `None` when it cannot be read.
+    fn read_lines(ws: &Workspace, path: &str) -> Option<Vec<String>> {
+        let rel = RelPath::from(path);
+        let store = ws.store_read();
+        let file = crate::engine::files::indexed_file(ws, &store, "code_search", &rel).ok()?;
+        let bytes = crate::engine::freshness::read_bounded(&file, ws.config.scan.max_file_bytes)
+            .ok()
+            .flatten()?;
+        Some(String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect())
     }
 }

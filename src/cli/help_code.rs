@@ -63,6 +63,11 @@ When to use: you know what the code does but not what it is called.
 Returns: pointers (path, line span, symbol), not bodies, ranked by meaning and by words, and the
 lanes that ran. Needs a build with the `code-search` feature.
 
+`--near-path` with `--near-symbol` or `--near-line` ranks the target's file and the files
+importing it first, and each boosted hit says why in `evidence`. `--snippet-lines` adds that many
+source lines to a hit, charged to `--max-tokens`. Both are CLI and engine only: the MCP tool is at
+its schema byte ceiling.
+
 Example:
   basemind code search \"retry with backoff\"
 
