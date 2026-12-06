@@ -32,6 +32,36 @@ use tokio::sync::mpsc;
 /// The longest line the filter parses. Longer ones pass through untouched; no request of the lead
 /// tools, and no `tools/list` or `initialize` answer, comes near it.
 pub(crate) const MAX_INSPECTED_BYTES: usize = 1024 * 1024;
+
+/// Read one host line into `line`, at most [`MAX_CLIENT_LINE_BYTES`] of it, discarding the rest to
+/// the newline. Returns the bytes taken from the stream (0 at EOF). A cut line keeps a newline so
+/// the relay still sees one complete frame, and `serve --lead` never buffers a line without bound
+/// before the relay's own cap sees it.
+async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(input: &mut R, line: &mut Vec<u8>) -> io::Result<usize> {
+    let mut read = 0;
+    let mut discarding = false;
+    loop {
+        let available = input.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(read);
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let take = newline.map_or(available.len(), |at| at + 1);
+        if !discarding {
+            let room = crate::stdio_relay::MAX_CLIENT_LINE_BYTES.saturating_sub(line.len());
+            line.extend_from_slice(&available[..take.min(room)]);
+            if take > room {
+                line.push(b'\n');
+                discarding = true;
+            }
+        }
+        read += take;
+        input.consume(take);
+        if newline.is_some() {
+            return Ok(read);
+        }
+    }
+}
 /// Capacity of the in-memory pipe to the relay, each way.
 const PIPE_BYTES: usize = 256 * 1024;
 /// Local answers waiting to be written to the host.
@@ -254,7 +284,7 @@ where
     let mut line = Vec::new();
     loop {
         line.clear();
-        if input.read_until(b'\n', &mut line).await? == 0 {
+        if read_bounded_line(&mut input, &mut line).await? == 0 {
             return to_relay.shutdown().await;
         }
         match incoming(&line, calls.is_some(), &awaited) {

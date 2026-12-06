@@ -6,12 +6,13 @@ use std::io;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader, Lines};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 use super::{
-    ATTEMPT_HOLD_LIMIT, BACKEND_UNAVAILABLE_CODE, FATAL_ANSWER_WINDOW, FATAL_FIRST_REQUEST_WINDOW, HOLD_WINDOW,
-    INITIAL_RECONNECT_DELAY, MAX_BLOCKED_RECONNECT_DELAY, MAX_JSON_LINE_BYTES, MAX_RECONNECT_DELAY, NOT_REACHED_YET,
-    REPLAY_TIMEOUT, ReconnectError, ReconnectFailure, SessionState, TRANSIENT_WARN_AFTER, TRANSIENT_WARN_EVERY,
+    ATTEMPT_HOLD_LIMIT, BACKEND_UNAVAILABLE_CODE, ClientLine, ClientLines, FATAL_ANSWER_WINDOW,
+    FATAL_FIRST_REQUEST_WINDOW, HOLD_WINDOW, INITIAL_RECONNECT_DELAY, MAX_BLOCKED_RECONNECT_DELAY, MAX_JSON_LINE_BYTES,
+    MAX_RECONNECT_DELAY, NOT_REACHED_YET, REPLAY_TIMEOUT, ReconnectError, ReconnectFailure, SessionState,
+    TRANSIENT_WARN_AFTER, TRANSIENT_WARN_EVERY, malformed_line_error,
 };
 
 fn unavailable_error(id: &Value, reason: &str, retryable: bool) -> String {
@@ -194,7 +195,7 @@ struct Hold {
 pub(super) async fn reconnect_and_replay<R, W, S, C, F, E>(
     reconnect: &mut C,
     state: &mut SessionState,
-    input: &mut Lines<BufReader<R>>,
+    input: &mut ClientLines<R>,
     output: &mut W,
 ) -> io::Result<Reconnected<S>>
 where
@@ -283,7 +284,7 @@ where
 async fn watching_host<T, R, W>(
     work: impl Future<Output = T>,
     attempt_started: Option<tokio::time::Instant>,
-    input: &mut Lines<BufReader<R>>,
+    input: &mut ClientLines<R>,
     output: &mut W,
     state: &mut SessionState,
     hold: &mut Hold,
@@ -301,8 +302,12 @@ where
         tokio::select! {
             done = &mut work => return Ok(Some(done)),
             read = input.next_line() => {
-                let Some(line) = read? else {
+                let Some(client_line) = read? else {
                     return Ok(None);
+                };
+                let ClientLine::Text(line) = client_line else {
+                    write_lines(output, vec![malformed_line_error(&client_line)]).await?;
+                    continue;
                 };
                 if hold.refusing {
                     if let Some(answer) = state.answer_without_backend(&line, &hold.reason) {
@@ -346,7 +351,7 @@ pub(super) async fn write_lines<W: AsyncWrite + Unpin>(output: &mut W, lines: Ve
 /// [`FATAL_ANSWER_WINDOW`], or, when it has sent nothing yet, until that long after its first frame
 /// and at most [`FATAL_FIRST_REQUEST_WINDOW`].
 pub(super) async fn answer_before_ending<R, W>(
-    input: &mut Lines<BufReader<R>>,
+    input: &mut ClientLines<R>,
     output: &mut W,
     state: &mut SessionState,
     reason: &str,
@@ -369,7 +374,7 @@ where
 /// instead of leaving it unread. With `after_first`, the wait ends that long after the first frame
 /// if that is sooner. Returns `false` when the host closed its end.
 async fn refuse_until<R, W>(
-    input: &mut Lines<BufReader<R>>,
+    input: &mut ClientLines<R>,
     output: &mut W,
     state: &mut SessionState,
     mut wake: tokio::time::Instant,
@@ -384,8 +389,12 @@ where
         tokio::select! {
             () = tokio::time::sleep_until(wake) => return Ok(true),
             read = input.next_line() => {
-                let Some(line) = read? else {
+                let Some(client_line) = read? else {
                     return Ok(false);
+                };
+                let ClientLine::Text(line) = client_line else {
+                    write_lines(output, vec![malformed_line_error(&client_line)]).await?;
+                    continue;
                 };
                 if let Some(error) = state.refuse_for_good(&line, reason) {
                     write_lines(output, vec![error]).await?;
