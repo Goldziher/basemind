@@ -67,14 +67,14 @@ impl Stores {
     /// When a store cannot be resolved or is not private to this machine's users, when the embedded
     /// lock is rejected, or when `SignaturePolicy::Require` finds it unsigned.
     pub fn open(
-        lock: &alef_component_runtime::ComponentLock,
+        keys: &std::collections::BTreeMap<String, String>,
         dirs: &[PathBuf],
         signatures: SignaturePolicy,
     ) -> Result<Self> {
         let mut roots = Vec::with_capacity(dirs.len());
         for dir in dirs {
             let path = vet_root(dir)?;
-            let cache = ArtifactCache::new(path.clone(), TrustPolicy::EmbeddedKeys(lock.public_keys.clone()))
+            let cache = ArtifactCache::new(path.clone(), TrustPolicy::EmbeddedKeys(keys.clone()))
                 .with_signature_policy(signatures)
                 .offline(true)
                 .with_url_override(|_| NO_INSTALL_URL.to_owned())

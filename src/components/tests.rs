@@ -265,6 +265,86 @@ fn a_local_archive_still_installs_while_offline() {
 }
 
 #[test]
+fn a_cached_component_still_serves_while_offline() {
+    let fixture = fixture();
+    let registry = Registry::new(&fixture.lock_json, &fixture.options()).unwrap();
+    registry.install("demo").unwrap();
+    drop(registry);
+
+    let offline = RegistryOptions {
+        offline: true,
+        release_base: None,
+        ..fixture.options()
+    };
+    let registry = Registry::new(&fixture.lock_json, &offline).unwrap();
+    let installed = registry.install("demo").unwrap();
+    assert!(!installed.from_store);
+    assert!(installed.path.join("bin/demo").is_file());
+    registry.ensure("demo", InstallPolicy::Auto).unwrap();
+}
+
+#[test]
+fn a_corrupt_cached_component_is_corrupt_while_offline() {
+    let fixture = fixture();
+    let registry = Registry::new(&fixture.lock_json, &fixture.options()).unwrap();
+    registry.install("demo").unwrap();
+    let library = fixture
+        .root
+        .join("cache")
+        .join("sha256")
+        .join(&fixture.digest)
+        .join("bin/demo");
+    std::fs::write(&library, b"# bad\n").unwrap();
+    drop(registry);
+
+    let offline = RegistryOptions {
+        offline: true,
+        release_base: None,
+        ..fixture.options()
+    };
+    let registry = Registry::new(&fixture.lock_json, &offline).unwrap();
+    assert!(matches!(registry.install("demo"), Err(RegistryError::Corrupt { .. })));
+    assert!(registry.status("demo").unwrap().corrupt.is_some());
+}
+
+#[test]
+fn a_lock_from_elsewhere_is_verified_against_the_trusted_keys() {
+    let fixture = fixture();
+    let mut keys = std::collections::BTreeMap::new();
+    keys.insert(
+        "other".to_owned(),
+        base64::engine::general_purpose::STANDARD.encode(key(8).verifying_key().to_bytes()),
+    );
+    let options = RegistryOptions {
+        trusted_keys: Some(keys),
+        ..fixture.options()
+    };
+    let error = Registry::new(&fixture.lock_json, &options).unwrap_err();
+    assert!(
+        error.to_string().contains("names key") || error.to_string().contains("not signed"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_store_without_the_component_falls_through_to_the_cache() {
+    let fixture = fixture();
+    let store = fixture.root.join("store");
+    std::fs::create_dir(&store).unwrap();
+    let registry = Registry::new(
+        &fixture.lock_json,
+        &RegistryOptions {
+            store_dirs: vec![store],
+            ..fixture.options()
+        },
+    )
+    .unwrap();
+    let installed = registry.install("demo").unwrap();
+    assert!(!installed.from_store);
+    assert!(installed.path.join("bin/demo").is_file());
+}
+
+#[test]
 fn a_store_copy_that_fails_verification_is_corrupt_and_is_not_replaced() {
     let fixture = fixture();
     // Seed the store by installing into it: this is what an image build does.
@@ -417,6 +497,16 @@ fn a_mirror_must_be_https_file_or_loopback() {
             .as_str(),
         "https://mirror.example/base"
     );
+}
+
+#[test]
+fn a_percent_encoded_archive_name_is_refused() {
+    let fixture = fixture();
+    let lock = fixture
+        .lock_json
+        .replace(&format!("demo-{TARGET}.tar.gz"), "a%2F..%2F..%2Fetc%2Fpasswd");
+    let error = Registry::new(&lock, &fixture.options()).unwrap_err();
+    assert!(error.to_string().contains("plain archive file name"), "{error}");
 }
 
 #[test]

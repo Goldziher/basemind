@@ -118,9 +118,16 @@ pub fn archive_name(entry: &ComponentLockEntry) -> Result<&str, String> {
         .next()
         .filter(|name| !name.is_empty())
         .ok_or_else(|| format!("the lock entry's URL `{}` names no archive file", entry.url))?;
-    if name == "." || name == ".." || name.contains('\\') {
+    // One plain file name only: no directory separator, no parent component and no percent
+    // escape. A `file://` URL is percent-decoded before it is opened, so `a%2F..%2Fb` would
+    // otherwise name a path outside the release directory.
+    let plain = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+        && !name.starts_with('.');
+    if !plain {
         return Err(format!(
-            "the lock entry's URL `{}` ends in `{name}`, which is not one archive file name",
+            "the lock entry's URL `{}` ends in `{name}`, which is not one plain archive file name",
             entry.url
         ));
     }

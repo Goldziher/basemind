@@ -80,7 +80,7 @@ and `queued` under `admission`.
 |---|---|---|---|
 | `BASEMIND_OFFLINE` | off | CLI, daemon, launcher | Never download a grammar, a component or a model, for this process and the daemon it starts; a missing one is an error naming it. Sets `HF_HUB_OFFLINE` for the models. The npm and pip installers run before basemind and still download an uncached binary. |
 | `BASEMIND_RELEASE_BASE_URL` | GitHub | launcher, CLI, daemon | Download releases and component archives from a mirror instead of GitHub (`https://`, `file:///` or a loopback `http://` URL; layout in `docs/network.md`). |
-| `BASEMIND_COMPONENT_STORE` | none | CLI, daemon | Read-only component stores searched before the cache, separated like `PATH`. Each is verified on every load, never written, and refused when another user could replace its contents. |
+| `BASEMIND_COMPONENT_STORE` | none | CLI, daemon | Read-only component stores searched before the cache, separated like `PATH`. Each is verified once per process, on first use, never written, and refused when another user could replace its contents. |
 | `BASEMIND_COMPONENT_CACHE` | `<data home>/components` | CLI, daemon | Writable component cache root. An override runs without alef's verified stamp. |
 
 `HF_ENDPOINT` redirects the Hugging Face model downloads (default `https://huggingface.co`) and

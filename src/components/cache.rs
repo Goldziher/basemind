@@ -50,6 +50,7 @@ pub fn vet_private_root(path: &Path, what: &str, risk: &str) -> Result<PathBuf> 
         .canonicalize()
         .with_context(|| format!("resolving the {what} {}", path.display()))?;
     require_private(&path, what, risk)?;
+    require_private_ancestors(&path, what, risk)?;
     Ok(path)
 }
 
@@ -131,6 +132,45 @@ fn require_private(path: &Path, what: &str, risk: &str) -> Result<()> {
             }
         }
     }
+}
+
+/// A component's cache is opened by path, so a parent another user could replace could redirect
+/// the whole cache. Every ancestor must be out of reach of other users; unlike the root itself a
+/// parent is refused rather than tightened.
+#[cfg(unix)]
+fn require_private_ancestors(path: &Path, what: &str, risk: &str) -> Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    // Root owns `/`, `/Users` and `/home` on the systems this runs on; an ancestor owned by root
+    // and not writable by others is expected, while one another user owns or anyone can write is
+    // not.
+    // SAFETY: `geteuid` takes no arguments, cannot fail and touches no memory.
+    let user = unsafe { libc::geteuid() };
+    for parent in path.ancestors().skip(1) {
+        let metadata = std::fs::metadata(parent)
+            .with_context(|| format!("inspecting the parent of the {what} {}", path.display()))?;
+        let reason = if metadata.uid() != user && metadata.uid() != 0 {
+            Some("is not owned by the current user or root")
+        } else if metadata.mode() & 0o022 != 0 {
+            Some("is writable by group or others")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(anyhow::anyhow!(
+                "refusing the {what} {}: its parent {} {reason}, so another user could replace {risk}. \
+                 Use a directory under a path only you can write",
+                path.display(),
+                parent.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn require_private_ancestors(_path: &Path, _what: &str, _risk: &str) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(not(unix))]
