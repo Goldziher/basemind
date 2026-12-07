@@ -4,9 +4,8 @@
 use super::tests::{UNFILTERED, read_only_workspace, scanned};
 use super::*;
 
-/// More files outside the scope than the lanes rank when a scope only overfetches
-/// ([`SCOPED_OVERFETCH`] times the one hit asked for).
-const OUTSIDE: usize = SCOPED_OVERFETCH + 4;
+/// More files outside the scope than a one-hit ranking returns.
+const OUTSIDE: usize = 12;
 
 fn repository(root: &std::path::Path) {
     for i in 0..OUTSIDE {
@@ -30,7 +29,7 @@ fn scope_of(path: &str) -> ChangeScope {
 }
 
 #[test]
-fn the_best_chunk_in_a_scope_is_found_below_the_overfetch_depth() {
+fn the_best_chunk_in_a_scope_is_found_however_many_outside_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     repository(dir.path());
     let ws = read_only_workspace(scanned(dir.path()), dir.path());
@@ -43,6 +42,7 @@ fn the_best_chunk_in_a_scope_is_found_below_the_overfetch_depth() {
         1,
         &UNFILTERED,
         Some(&scope),
+        None,
         &|| false,
     )
     .expect("ranked");
@@ -57,9 +57,16 @@ fn without_a_scope_the_ranking_is_unchanged() {
     repository(dir.path());
     let ws = read_only_workspace(scanned(dir.path()), dir.path());
 
-    let ranking = retrieve(&ws, "zebra".to_string(), Some("keyword"), 1, &UNFILTERED, None, &|| {
-        false
-    })
+    let ranking = retrieve(
+        &ws,
+        "zebra".to_string(),
+        Some("keyword"),
+        1,
+        &UNFILTERED,
+        None,
+        None,
+        &|| false,
+    )
     .expect("ranked");
 
     assert_eq!(ranking.hits.len(), 1);
@@ -84,11 +91,66 @@ fn an_empty_scope_ranks_nothing() {
         5,
         &UNFILTERED,
         Some(&scope),
+        None,
         &|| false,
     )
     .expect("ranked");
 
     assert!(ranking.hits.is_empty());
+}
+
+/// The vector lane ranks within the scope's own contents, not the view's, and names all of them
+/// however many chunks the store needs: a scope over the pre-filter is chunked, not cut off.
+#[test]
+fn a_scope_over_the_vector_prefilter_names_its_own_contents() {
+    let hashes: Vec<String> = (0..=crate::lance::CODE_LIVE_PREFILTER)
+        .map(|index| format!("content-{index}"))
+        .collect();
+    let scope = ScopeContents {
+        set: hashes.iter().cloned().collect(),
+        hashes: hashes.clone(),
+    };
+    let view = vec!["a-view-content".to_string(), "another-view-content".to_string()];
+
+    let live = vector_live(Some(&scope), Some(view)).expect("the scope names its contents");
+    assert_eq!(live.len(), hashes.len(), "every scope content is named, not one chunk");
+    assert!(
+        !live.contains(&"a-view-content".to_string()),
+        "the view's list is not used"
+    );
+
+    let hits = knn_within(&live, 2, |chunk, fetch| {
+        Ok(chunk
+            .iter()
+            .take(fetch)
+            .map(|content| crate::lance::CodeChunkHit {
+                chunk_id: content.clone(),
+                symbol: String::new(),
+                kind: String::new(),
+                lang: "rust".to_string(),
+                line_start: 1,
+                line_end: 1,
+                byte_start: 0,
+                byte_end: 0,
+                distance: 0.5,
+            })
+            .collect())
+    })
+    .expect("merged");
+    assert_eq!(hits.len(), 2);
+}
+
+/// Without a scope the view's live contents are named when it fits the pre-filter, and nothing is
+/// named when it does not.
+#[test]
+fn without_a_scope_the_vector_lane_names_the_view_or_nothing() {
+    let view = vec!["content".to_string()];
+    let live = vector_live(None, Some(view)).expect("the view names its contents");
+    assert_eq!(live.as_ref(), ["content".to_string()]);
+    assert!(
+        vector_live(None, None).is_none(),
+        "an oversized view leaves the query unnamed"
+    );
 }
 
 #[test]

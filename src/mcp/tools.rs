@@ -17,7 +17,7 @@ use rmcp::model::CallToolResult;
 use rmcp::tool;
 
 use super::BasemindServer;
-use super::adapter::{self, Op};
+use super::adapter;
 use super::strict::Strict;
 use super::types_tools::{
     CodeGrepParams, CodeOutlineParams, CodeReadParams, CodeRefsParams, CodeSearchParams, CodeSymbolsParams,
@@ -159,12 +159,11 @@ impl BasemindServer {
     #[tool(
         title = "Find call sites, implementations and importers",
         description = "Use for what calls, implements or imports X, or which definition a use \
-        binds to (`relation`). Callers are call sites, not type uses or `use` lines. `hits` maps \
-        files to rows: `line`, `callee` if not `name`, `stale` if edited since. A row without \
-        `resolution` has the page's `resolution_default`. Resolutions: \
-        same_file, imported, scope_resolved, elsewhere (not the pinned one), name_only \
-        (unchecked; see `resolution_note`), external (not indexed), path_match (HTTP call by \
-        literal URL to route `name`, or a pinned handler; `ambiguous`: routes tie). \
+        binds to (`relation`). Callers are call sites. `hits` maps files to rows: `line`, `callee` \
+        if not `name`, `stale` if edited since. A row without `resolution` takes the page default: \
+        same_file, imported, scope_resolved, elsewhere \
+        (not the pinned one), name_only (unchecked), external (not indexed), path_match (HTTP call \
+        to route `name`; `ambiguous` routes tie). \
         Example: {\"name\":\"open_store\",\"path\":\"src/store.rs\"}",
         annotations(
             read_only_hint = true,
@@ -202,79 +201,92 @@ impl BasemindServer {
 }
 
 impl BasemindServer {
-    /// Run the engine operation `op` as a verb-tool call: the body both a `#[tool]` shim and the
-    /// matching `basemind` command run ([`adapter::call`]).
-    pub(crate) async fn op<P, R>(
-        &self,
-        p: P,
-        op: impl FnOnce(&Workspace, P) -> Result<R, crate::engine::EngineError> + Send + 'static,
-    ) -> Result<CallToolResult, McpError>
+    /// Run the engine operation `p` as a verb-tool call: the body both a `#[tool]` shim and the
+    /// matching `basemind` command run ([`adapter::call`]). The operation is dispatched through
+    /// [`crate::engine::Workspace::call`].
+    pub(crate) async fn op<T>(&self, p: T) -> Result<CallToolResult, McpError>
     where
-        P: crate::engine::paging::Paged + Send + 'static,
-        R: serde::Serialize + 'static,
+        T: crate::engine::api::Operation + crate::engine::paging::Paged + Send + 'static,
     {
-        adapter::call(&self.state, p, op).await
+        adapter::call(&self.state, p).await
+    }
+
+    /// [`op`](Self::op) for a read that checks the request's cancellation token between steps.
+    pub(crate) async fn op_cancellable<T>(&self, p: T) -> Result<CallToolResult, McpError>
+    where
+        T: crate::engine::api::Operation + crate::engine::paging::Paged + Send + 'static,
+    {
+        adapter::call_cancellable(&self.state, p).await
     }
 
     /// [`op`](Self::op) for a verb tool that pages nothing (`git_diff`): no cursor to bind, the same
     /// telemetry row ([`adapter::call_unpaged`]).
-    pub(crate) async fn op_unpaged<P, R>(&self, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
+    pub(crate) async fn op_unpaged<T>(&self, p: T) -> Result<CallToolResult, McpError>
+    where
+        T: crate::engine::api::Operation + super::strict::ToolArgs + serde::Serialize + Send + 'static,
+    {
+        adapter::call_unpaged(&self.state, p).await
+    }
+
+    /// [`op_unpaged`](Self::op_unpaged) for a body the table does not describe (`index_status`, whose
+    /// answer this adapter completes with its own admission lanes).
+    pub(crate) async fn op_unpaged_custom<P, R>(
+        &self,
+        name: &'static str,
+        p: P,
+        op: impl FnOnce(&Workspace, P) -> Result<R, crate::engine::EngineError> + Send + 'static,
+    ) -> Result<CallToolResult, McpError>
     where
         P: super::strict::ToolArgs + serde::Serialize + Send + 'static,
         R: serde::Serialize + 'static,
     {
-        adapter::call_unpaged(&self.state, p, op).await
+        adapter::call_unpaged_custom(&self.state, name, p, op).await
     }
 
-    /// Run the engine operation `op` for a CLI-only command (`git churn`, `git by-path`): no MCP
-    /// tool, so no cursor binding and no telemetry row ([`adapter::run`]). `name` is the operation's
-    /// name in its `op` span.
-    pub(crate) async fn cli_op<P, R>(&self, name: &'static str, p: P, op: Op<P, R>) -> Result<CallToolResult, McpError>
+    /// Run the operation `p` for a CLI-only command (`git churn`, `git by-path`): no MCP tool, so no
+    /// cursor binding and no telemetry row ([`adapter::run_request`]).
+    pub(crate) async fn cli_request<T>(&self, p: T) -> Result<CallToolResult, McpError>
     where
-        P: Send + 'static,
-        R: serde::Serialize + 'static,
+        T: crate::engine::api::Operation + Send + 'static,
     {
-        adapter::run(&self.state.shared, name, p, op).await
+        adapter::run_request(&self.state, p).await
     }
 
     /// Body of `code_outline`, shared with `basemind code outline`.
     pub(crate) async fn code_outline_call(&self, p: CodeOutlineParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::code_outline).await
+        self.op(p).await
     }
 
     /// Body of the `code_symbols` tool.
     pub(crate) async fn code_symbols_call(&self, p: CodeSymbolsParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::code_symbols).await
+        self.op(p).await
     }
 
     /// Body of the `code_read` tool.
     pub(crate) async fn code_read_call(&self, p: CodeReadParams) -> Result<CallToolResult, McpError> {
-        self.op_unpaged(p, Workspace::code_read).await
+        self.op_unpaged(p).await
     }
 
     /// Body of the `code_grep` tool: [`Workspace::code_grep`], stopped when the MCP request running
     /// it is cancelled ([`READ_CANCEL`]).
     pub(crate) async fn code_grep_call(&self, p: CodeGrepParams) -> Result<CallToolResult, McpError> {
-        let cancelled = read_cancel_check();
-        self.op(p, move |ws: &Workspace, p| ws.code_grep_until(p, &cancelled))
-            .await
+        self.op_cancellable(p).await
     }
 
     /// Body of the `code_search` tool, stopped when the MCP request running it is cancelled
     /// ([`READ_CANCEL`]).
     pub(crate) async fn code_search_call(&self, p: CodeSearchParams) -> Result<CallToolResult, McpError> {
-        let cancelled = read_cancel_check();
-        self.op(p, move |ws: &Workspace, p| ws.code_search(p, &cancelled)).await
+        self.op_cancellable(p).await
     }
 
     /// Body of the `code_refs` tool.
     pub(crate) async fn code_refs_call(&self, p: CodeRefsParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::code_refs).await
+        self.op(p).await
     }
 
     /// Body of the `find_files` tool.
     pub(crate) async fn find_files_call(&self, p: FindFilesToolParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::find_files).await
+        self.op(p).await
     }
 
     /// Fetch one semantic-search chunk body. No MCP tool (`code_read` reads a hit's span):
@@ -283,6 +295,6 @@ impl BasemindServer {
         &self,
         p: crate::engine::types::search::GetChunkParams,
     ) -> Result<CallToolResult, McpError> {
-        self.cli_op("code_chunk", p, Workspace::code_chunk).await
+        self.cli_request(p).await
     }
 }

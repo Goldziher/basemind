@@ -83,31 +83,67 @@ pub enum Forward {
     AnyView,
 }
 
-/// The backend for one CLI command: the daemon when it is up and `forward` allows it for `view`,
-/// else an in-process server.
+/// The backend for one CLI command: the daemon when `forward` allows it for `view` (started first
+/// unless `BASEMIND_NO_AUTOSPAWN` forbids it), else an in-process server. `workspace_id` / `group_id` are the caller's, when it named a
+/// workspace and group instead of relying on the root-derived key.
 pub async fn build_tools(
     root: &Path,
     view: &str,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     documents: DocumentsCliOverrides,
     forward: Forward,
 ) -> Result<CliContext> {
+    // Validated before the daemon is asked, so a bad id is a usage error on this side whichever
+    // backend would have run the call.
+    let target = crate::workspace_target::WorkspaceTarget::with_ids(root, workspace_id, group_id)
+        .map_err(|error| super::exit::CliExit::usage(error.to_string()))?;
+    // Before either backend can create a workspace directory: a typo'd or non-project root is a
+    // usage error, not an empty repository. A root that already has an index passes.
+    config::root_guard::workspace_root_verdict_at(root, &target.cache_dir())
+        .map_err(|refusal| super::exit::CliExit::usage(config::root_guard::refusal_message(root, refusal)))?;
+    // Without the daemon only the in-process engine consumes the ids; they are still validated.
+    #[cfg(not(all(feature = "comms", any(unix, windows))))]
+    let _ = (workspace_id, group_id);
     let forwarded = match forward {
         Forward::Never => false,
         Forward::WorkingView => view == crate::store::VIEW_WORKING,
         Forward::AnyView => true,
     };
     #[cfg(all(feature = "comms", any(unix, windows)))]
+    if forwarded && !super::rescan::daemon_is_up() && !crate::comms::singleton::autospawn_disabled() {
+        spawn_daemon().await;
+    }
+    #[cfg(all(feature = "comms", any(unix, windows)))]
     if forwarded && super::rescan::daemon_is_up() {
         return Ok(CliContext {
             root: root.to_path_buf(),
-            backend: Backend::Daemon(super::forward::DaemonSession::open(root).await?),
+            backend: Backend::Daemon(super::forward::DaemonSession::open(root, workspace_id, group_id).await?),
         });
     }
     let _ = forwarded;
     Ok(CliContext {
         root: root.to_path_buf(),
-        backend: Backend::Local(Box::new(build_engine(root, view, documents)?)),
+        backend: Backend::Local(Box::new(build_engine(root, view, target.identity, documents)?)),
     })
+}
+
+/// Bring a daemon up for a forwardable query, so concurrent CLI processes share the one process
+/// that holds the index instead of each opening it. Up front, not on contention: the daemon takes
+/// the same exclusive lock, and a spawn that raced the first query would lose it. A failure is not an
+/// error here: the caller checks for a daemon and falls back to the in-process engine, which queues
+/// behind other one-shot queries.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+async fn spawn_daemon() {
+    use crate::comms::singleton;
+
+    let ensured = match singleton::resolve_paths() {
+        Ok(paths) => singleton::ensure_daemon(&paths).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = ensured {
+        tracing::warn!(%error, "could not start the basemind daemon; answering in process");
+    }
 }
 
 /// LRU capacity per git-cache category for one-shot CLI invocations. Small —
@@ -121,12 +157,18 @@ const CLI_GIT_CACHE_MEM: usize = 256;
 /// facilities. With the daemon up the daemon holds the index, so the store is blobs only and the
 /// engine writes nothing. `documents` flows the `#[command(flatten)]` document overrides
 /// into the resolved config the same way `serve` does.
-pub(crate) fn build_engine(root: &Path, view: &str, documents: DocumentsCliOverrides) -> Result<LocalEngine> {
+pub(crate) fn build_engine(
+    root: &Path,
+    view: &str,
+    identity: crate::workspace_id::StoreIdentity,
+    documents: DocumentsCliOverrides,
+) -> Result<LocalEngine> {
     let daemon = super::rescan::daemon_is_up();
     let store = if daemon {
-        Store::open_read_only_no_index(root, view).context("open store (blobs only; the daemon holds the index)")?
+        Store::open_read_only_no_index_with_identity(root, view, identity)
+            .context("open store (blobs only; the daemon holds the index)")?
     } else {
-        Store::open_for_query(root, view).context("open store (read-only)")?
+        Store::open_for_query_with_identity(root, view, identity).context("open store (read-only)")?
     };
     // A query or a hook would otherwise answer empty with nothing to say why.
     if store.rescan_owed() {

@@ -61,6 +61,7 @@ fn owe_code(store: &mut Store, rel: &str, blob: Option<&CodeChunkBlob>) {
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
     store.pending_vectors.owe_code(rel);
@@ -104,9 +105,10 @@ fn worktrees() -> (tempfile::TempDir, Store, Store) {
     (tmp, a, b)
 }
 
-/// The code lane: an owed file's rows are rebuilt from its chunk sidecar, and a file no rows
-/// can come of (sidecar gone, sidecar without vectors, embed policy off for it, over the chunk
-/// cap, no longer indexed) leaves the owed set.
+/// The code lane: an owed file's rows are rebuilt from its chunk sidecar, and a file no rows can
+/// come of (sidecar without vectors, embed policy off for it, over the chunk cap, no longer
+/// indexed) leaves the owed set. A sidecar that reads absent is extracted again: the same signal
+/// covers a torn prefix, and settling it would leave the file without rows for good.
 #[test]
 fn owed_code_rows_are_written_from_the_sidecar_and_unbuildable_ones_settled() {
     let tmp = tempfile::tempdir().unwrap();
@@ -126,8 +128,13 @@ fn owed_code_rows_are_written_from_the_sidecar_and_unbuildable_ones_settled() {
     lanes(&mut store, &config, usize::MAX);
 
     assert_eq!(code_rows(&mut store), ["src/good.rs"]);
-    assert!(store.pending_vectors.is_empty(), "{:?}", store.pending_vectors);
-    assert!(!store.view_dir.join(PENDING_FILE).exists());
+    let owed: Vec<String> = PendingVectors::load(&store.view_dir)
+        .code()
+        .iter()
+        .map(|rel| rel.to_str_lossy().into_owned())
+        .collect();
+    assert_eq!(owed, ["src/sidecarless.rs"], "its next extraction writes the sidecar");
+    assert!(store.view_dir.join(PENDING_FILE).exists());
 }
 
 /// Re-queuing owed code rows spends the pass's budget, which made a full pass look incremental to

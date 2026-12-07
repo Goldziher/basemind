@@ -42,6 +42,14 @@ pub(crate) fn flush_vector_lanes(
     requeue: usize,
 ) -> Result<(), crate::store::StoreError> {
     owe_rows_that_may_be_lost(store, filters)?;
+    // The vector stores are the first thing a workspace byte cap leaves out (ADR-0061): the paths
+    // stay owed, so a pass with room again writes their rows.
+    if let Some(cap) = &filters.cap
+        && !cap.may_write_vectors(&store.basemind_dir)
+    {
+        tracing::warn!("workspace byte cap reached; this pass leaves its vector rows owed");
+        return store.pending_vectors.persist(&store.view_dir);
+    }
     let mut budget = requeue;
     if owes_beyond(store, &doc_batches, &code_batches) && vector_store_opens(store, config, filters) {
         requeue_pending_docs(store, config, filters, scope, &mut doc_batches, &mut budget);
@@ -249,7 +257,13 @@ fn requeue_pending_code(
                 tracing::warn!(rel = %rel_path, %error, "chunk sidecar damaged; the file is extracted again and its rows stay owed");
                 damaged.push(rel_path.into_owned());
             }
-            Ok(_) => settled.push(rel_path.into_owned()),
+            // No sidecar (or a torn prefix the blob store refuses): the file map still names a
+            // chunk blob that is gone, so settling would leave the file without rows for good.
+            Ok(None) => {
+                tracing::warn!(rel = %rel_path, "chunk sidecar missing; the file is extracted again and its rows stay owed");
+                damaged.push(rel_path.into_owned());
+            }
+            Ok(Some(_)) => settled.push(rel_path.into_owned()),
         }
     }
     drop(queued);
@@ -333,7 +347,7 @@ fn flush_code_batches_if_any(store: &mut Store, config: &Config, filters: &Filte
     let _ = filters
         .retrieval
         .vectors
-        .write_code_rows(store, batches, &config.documents.embedding_preset);
+        .write_code_rows(store, batches, config);
 }
 
 #[cfg(not(feature = "code-search"))]
@@ -442,7 +456,7 @@ pub(crate) fn finish_bm25_pass(store: &Store, config: &Config, _pass: Bm25PassOp
 /// Compute the LanceDB scope key for this scan. Git sources reuse the existing remote-URL
 /// scope derivation; the working-tree path falls back to a workdir-rooted key when there's
 /// no git remote (or no git repo at all).
-pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource<'_>) -> String {
+pub(crate) fn derive_scope(root: &Path, source: &crate::scanner::ScanSource) -> String {
     match source {
         crate::scanner::ScanSource::Staged(repo) | crate::scanner::ScanSource::Rev { repo, .. } => {
             crate::git::scope_key(repo)

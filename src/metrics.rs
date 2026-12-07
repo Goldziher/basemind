@@ -70,12 +70,13 @@ pub fn record_scan_counts(scanned: usize, unchanged: usize, read: usize, failed:
     let _ = (scanned, unchanged, read, failed);
 }
 
-/// The size on disk of the index and vector stores after a scan of `root`.
-pub fn record_store_size(root: &std::path::Path) {
+/// The size on disk of a scanned workspace's index and vector stores, by its cache directory
+/// ([`crate::store::Store::basemind_dir`]) so a caller-supplied id is measured where it lives.
+pub fn record_store_size(workspace_dir: &std::path::Path) {
     #[cfg(feature = "otel")]
-    crate::otel::metrics::record_store_size(root);
+    crate::otel::metrics::record_store_size(workspace_dir);
     #[cfg(not(feature = "otel"))]
-    let _ = root;
+    let _ = workspace_dir;
 }
 
 /// Wall time of one embedding batch.

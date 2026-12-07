@@ -131,13 +131,19 @@ impl Workspace {
             let graph = crate::engine::import_graph::import_graph(self)?;
             let (files, total) = most_imported(&graph, limit);
             cut("most_imported", total);
+            let known = graph.coverage();
             let coverage = GraphCoverage {
-                no_resolver: graph
-                    .coverage()
+                no_resolver: known
                     .without_resolver()
                     .filter(|language| !crate::lang::is_non_code(language))
                     .map(str::to_owned)
                     .collect(),
+                no_imports: known
+                    .no_imports()
+                    .filter(|language| !crate::lang::is_non_code(language))
+                    .map(str::to_owned)
+                    .collect(),
+                skipped_files: known.skipped_files(),
                 complete: graph.probes_complete(),
             };
             (Some(files), Some(coverage))
@@ -164,14 +170,15 @@ impl Workspace {
             layout,
             manifests,
             entry_points,
-            entry_points_counted,
+            entry_points_counted: (entry_points_counted)
+                .map(|m| m.into_iter().map(|(k, v)| (k.to_string(), v)).collect()),
             largest,
             most_imported,
             import_graph,
             routes,
             naming,
             recent,
-            omitted,
+            omitted: (omitted).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
             notice: self.lifecycle_notice(),
             elapsed_us: elapsed_us(started),
         })
@@ -268,8 +275,10 @@ impl Workspace {
             limit: Some(RECENT_COMMITS),
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             files: false,
             hash_mode: None,
+            follow_moves: false,
         };
         let Ok(GitLogResult::Recent(log)) = self.git_log(params) else {
             return None;
@@ -456,7 +465,10 @@ impl LanguageTally {
         NamingRow {
             language: language.to_owned(),
             files: share(&self.files),
-            symbols: kinds.into_iter().collect(),
+            symbols: kinds
+                .into_iter()
+                .map(|(kind, share)| (kind.to_string(), share))
+                .collect(),
         }
     }
 }
@@ -474,7 +486,7 @@ fn share(cases: &BTreeMap<&'static str, usize>) -> Option<CaseShare> {
             _ => Some((case, *n)),
         })?;
     Some(CaseShare {
-        case,
+        case: (case).to_string(),
         percent: u8::try_from(top * 100 / names).unwrap_or(100),
         names,
     })

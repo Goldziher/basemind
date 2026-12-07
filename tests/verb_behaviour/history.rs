@@ -532,6 +532,24 @@ async fn git_blame_of_a_symbol_does_not_parse_a_blob_over_the_scan_limit() {
     assert_eq!(blame_hunks(&span)[0].1, "init", "{span}");
 }
 
+/// `follow_moves` is not on the wire: `git_log`'s schema leaves it out (ADR-0022 byte ceiling), so
+/// the strict argument check refuses it by name and names the CLI-only path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_log_refuses_follow_moves_on_the_wire() {
+    let (_dir, client) = started_with(&[("src/other.rs", "pub fn stable() -> u32 {\n    8\n}\n")]).await;
+
+    let refused = call_err(
+        &client,
+        "git_log",
+        json!({ "path": "src/other.rs", "symbol": "stable", "follow_moves": true }),
+    )
+    .await;
+    assert!(
+        refused.contains("unknown field `follow_moves`") && refused.contains("Accepted fields:"),
+        "{refused}"
+    );
+}
+
 /// Whether `BASEMIND_GH_INDEX` turns the git-history index off for this run, read as the binary
 /// reads it.
 fn history_index_off() -> bool {

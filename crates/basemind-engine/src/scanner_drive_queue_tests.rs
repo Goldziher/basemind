@@ -38,6 +38,7 @@ fn entry(hash: &str) -> FileEntry {
         content_key: None,
         lines: 1,
         git_oid: None,
+        chunk_stamp: None,
     }
 }
 
@@ -152,7 +153,7 @@ fn driven_file_map(max_queued_op_bytes: usize) -> (BTreeMap<String, (String, u64
         &mut stats,
         &mut observer,
         governor,
-        pool,
+        &pool,
         max_queued_op_bytes,
     )
     .expect("drive");

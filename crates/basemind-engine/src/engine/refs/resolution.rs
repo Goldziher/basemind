@@ -39,11 +39,14 @@ impl<'a> UseSources<'a> {
     /// file was edited since the scan or cannot be read: the offset then names nothing.
     fn names(&mut self, path: &RelPath, start: u32, callee: &str) -> bool {
         let (files, cache) = (self.files, self.cache);
-        let bytes = self.read.entry(path.clone()).or_insert_with(|| {
-            let meta = cache.meta(path)?;
-            let file = files.indexed_path(path)?;
-            let live = crate::engine::freshness::load(&file, meta.into(), files.max_file_bytes).ok()?;
-            live.fresh.then_some(live.bytes)
+        let bytes = self.read.entry(path.clone()).or_insert_with(|| match files.content() {
+            Some(content) => content.read(path).ok(),
+            None => {
+                let meta = cache.meta(path)?;
+                let file = files.indexed_path(path)?;
+                let live = crate::engine::freshness::load(&file, meta.into(), files.max_file_bytes).ok()?;
+                live.fresh.then_some(live.bytes)
+            }
         });
         bytes
             .as_deref()

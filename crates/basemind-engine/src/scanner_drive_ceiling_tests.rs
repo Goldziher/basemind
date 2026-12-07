@@ -64,7 +64,7 @@ fn drive_with_footprint(footprint_mb: u64, hard_percent: usize) -> Driven {
         &mut stats,
         &mut CollectObserver::new(),
         governor,
-        pool,
+        &pool,
         super::MAX_QUEUED_OP_BYTES,
     )
     .expect("drive");

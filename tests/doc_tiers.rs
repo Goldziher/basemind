@@ -202,15 +202,18 @@ fn staged_and_rev_views_index_no_documents() {
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "init"]);
     fs::write(root.join("guide.md"), "# Guide\n\nworking-tree text\n").unwrap();
-    let repo = basemind::git::Repo::discover(root).expect("repo");
+    let repo = std::sync::Arc::new(basemind::git::Repo::discover(root).expect("repo"));
     let head = repo.resolve_rev("HEAD").expect("head");
 
     let views = [
-        (basemind::store::VIEW_STAGED.to_string(), ScanSource::Staged(&repo)),
+        (
+            basemind::store::VIEW_STAGED.to_string(),
+            ScanSource::Staged(repo.clone()),
+        ),
         (
             basemind::store::view_name_for_rev(&head[..7]),
             ScanSource::Rev {
-                repo: &repo,
+                repo: repo.clone(),
                 sha: head.clone(),
             },
         ),

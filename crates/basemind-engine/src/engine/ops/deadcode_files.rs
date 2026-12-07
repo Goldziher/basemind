@@ -112,7 +112,21 @@ pub(super) fn java_test_file(path: &str) -> bool {
 }
 
 /// The languages whose files the reachability walk judges: those whose imports name files.
-pub(super) const FILE_LANGUAGES: &[&str] = &["rust", "go", "python", "javascript", "typescript", "tsx", "java"];
+pub(super) const FILE_LANGUAGES: &[&str] = &[
+    "rust",
+    "go",
+    "python",
+    "javascript",
+    "typescript",
+    "tsx",
+    "java",
+    "csharp",
+    "kotlin",
+    "scala",
+    "php",
+    "ruby",
+    "swift",
+];
 
 /// Why `path` is an entry point because it is a test: the `test` path role (`[scan] test_globs`
 /// and `[scan.roles]`), the one classifier of test paths.
@@ -314,6 +328,10 @@ fn language_cap(path: &RelPath, language: &str, evidence: Tier) -> (Tier, Option
         "python" => (
             Tier::Medium,
             "`importlib`, plugin entry points or framework discovery load modules by name",
+        ),
+        "swift" => (
+            Tier::Low,
+            "files of one Swift target use each other's declarations without an import",
         ),
         _ => (Tier::Low, "classes of one package use each other without an import"),
     };

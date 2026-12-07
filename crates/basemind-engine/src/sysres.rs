@@ -27,6 +27,10 @@
 //! | Windows | `K32GetProcessMemoryInfo` working set | `GlobalMemoryStatusEx` total physical |
 //! | anything else | unavailable | unavailable |
 //!
+//! A per-process reading adds the resident set of every live document-extraction worker
+//! (`worker_footprint`), so `[documents] isolate = "process"` workers are governed by the
+//! same footprint ceiling. A cgroup reading already charges them and is left as it is.
+//!
 //! Callers treat "unavailable" as *skip the ceiling*, never as zero: a gate that cannot
 //! measure must not block progress.
 
@@ -106,6 +110,8 @@ pub struct MemoryReading {
     /// Memory attributable to this process (or its container) right now, in bytes. Under an
     /// enforced Linux cgroup limit this is the cgroup's *working set* — reclaimable page cache
     /// has already been subtracted, so merely having read a large repository does not inflate it.
+    /// A per-process reading also adds the resident set of every live document-extraction worker
+    /// (`worker_footprint`); a cgroup reading already charges them, so it does not.
     pub used_bytes: u64,
     /// The ceiling `used_bytes` is measured against, in bytes, or `None` when nothing on this
     /// platform imposes or reports one.
@@ -270,7 +276,9 @@ fn read_memory() -> Option<MemoryReading> {
     let charged = cgroup::read_v2()
         .map(|reading| (reading, MemorySource::CgroupV2))
         .or_else(|| cgroup::read_v1().map(|reading| (reading, MemorySource::CgroupV1)));
-    select_reading(charged, cgroup::read_mem_total(), cgroup::read_statm_rss)
+    select_reading(charged, cgroup::read_mem_total(), || {
+        used_with_workers(cgroup::read_statm_rss(), worker_bytes)
+    })
 }
 
 /// Pick the usage figure that matches the ceiling.
@@ -306,6 +314,24 @@ fn select_reading(
     })
 }
 
+/// `own` plus the resident set of every live extraction worker: the figure a per-process reading
+/// reports. An unreadable worker contributes nothing, because a gate that cannot measure must not
+/// block progress.
+fn used_with_workers(own: Option<u64>, workers: impl FnOnce() -> Option<u64>) -> Option<u64> {
+    Some(own?.saturating_add(workers().unwrap_or(0)))
+}
+
+/// The resident set of the live extraction workers, when this build has the document tier.
+#[cfg(feature = "documents")]
+fn worker_bytes() -> Option<u64> {
+    crate::worker_footprint::resident_bytes()
+}
+
+#[cfg(not(feature = "documents"))]
+fn worker_bytes() -> Option<u64> {
+    None
+}
+
 /// Choose between a cgroup limit and the machine's RAM.
 ///
 /// A cgroup that sets no `memory.max` — the default for a plain `docker run`, and for every
@@ -326,7 +352,7 @@ fn effective_limit(cgroup_limit: Option<u64>, mem_total: Option<u64>) -> (Option
 #[cfg(target_os = "macos")]
 fn read_memory() -> Option<MemoryReading> {
     Some(MemoryReading {
-        used_bytes: mac_phys_footprint()?,
+        used_bytes: used_with_workers(mac_phys_footprint(), worker_bytes)?,
         limit_bytes: mac_hw_memsize(),
         limit_is_enforced: false,
         source: MemorySource::MachTaskInfo,
@@ -336,7 +362,7 @@ fn read_memory() -> Option<MemoryReading> {
 #[cfg(windows)]
 fn read_memory() -> Option<MemoryReading> {
     Some(MemoryReading {
-        used_bytes: windows_working_set()?,
+        used_bytes: used_with_workers(windows_working_set(), worker_bytes)?,
         limit_bytes: windows_total_physical(),
         limit_is_enforced: false,
         source: MemorySource::WindowsProcess,
@@ -598,6 +624,14 @@ pub fn human_bytes(b: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workers_resident_set_is_added_to_a_per_process_reading() {
+        let own = 1_u64 << 30;
+        assert_eq!(used_with_workers(Some(own), || Some(96 << 20)), Some(own + (96 << 20)));
+        assert_eq!(used_with_workers(Some(own), || None), Some(own));
+        assert_eq!(used_with_workers(None, || Some(96 << 20)), None);
+    }
 
     #[test]
     fn source_codes_round_trip_and_reserve_zero() {

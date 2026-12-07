@@ -335,98 +335,104 @@ impl GitCache {
         }
     }
 
-    /// Look up (or compute) the per-file change list for a commit. Sha-keyed: result is
-    /// immutable, so any hit is correct forever. Computed in a shallow clone, it is not cached.
-    pub fn commit_files(&self, repo: &Repo, commit_sha: &str) -> Result<Arc<Vec<CommitFileChange>>, CacheError> {
-        if let Some(hit) = category(&self.commit_files).lru.get(commit_sha).cloned() {
-            return Ok(hit);
-        }
-        if let Some(disk) = self.read_commit_files_disk(commit_sha) {
-            let arc = Arc::new(disk);
+    internal_method!(
+        /// Look up (or compute) the per-file change list for a commit. Sha-keyed: result is
+        /// immutable, so any hit is correct forever. Computed in a shallow clone, it is not cached.
+        fn commit_files(&self, repo: &Repo, commit_sha: &str) -> Result<Arc<Vec<CommitFileChange>>, CacheError> {
+            if let Some(hit) = category(&self.commit_files).lru.get(commit_sha).cloned() {
+                return Ok(hit);
+            }
+            if let Some(disk) = self.read_commit_files_disk(commit_sha) {
+                let arc = Arc::new(disk);
+                category(&self.commit_files).admit(commit_sha.to_string(), Arc::clone(&arc));
+                return Ok(arc);
+            }
+            let shallow = repo.is_shallow();
+            let arc = Arc::new(repo.commit_files_uncached(commit_sha)?);
+            if shallow {
+                return Ok(arc);
+            }
             category(&self.commit_files).admit(commit_sha.to_string(), Arc::clone(&arc));
-            return Ok(arc);
+            self.write_commit_files_disk(commit_sha, &arc);
+            Ok(arc)
         }
-        let shallow = repo.is_shallow();
-        let arc = Arc::new(repo.commit_files_uncached(commit_sha)?);
-        if shallow {
-            return Ok(arc);
-        }
-        category(&self.commit_files).admit(commit_sha.to_string(), Arc::clone(&arc));
-        self.write_commit_files_disk(commit_sha, &arc);
-        Ok(arc)
-    }
+    );
 
-    /// Look up (or compute) a log slice. Keyed by (head_sha, path, limit, include_files);
-    /// commits past `head_sha` are immutable, so the cached walk stays valid. A walk of a shallow
-    /// clone ends at its boundary and is not cached.
-    pub fn log(
-        &self,
-        repo: &Repo,
-        head_sha: &str,
-        path: Option<&crate::path::RelPath>,
-        limit: u32,
-        include_files: bool,
-    ) -> Result<Arc<Vec<CommitInfo>>, CacheError> {
-        let key = LogKey {
-            head_sha: head_sha.to_string(),
-            path: path.cloned(),
-            limit,
-            include_files,
-        };
-        if let Some(hit) = category(&self.log).lru.get(&key).cloned() {
-            return Ok(hit);
-        }
-        if let Some(disk) = self.read_log_disk(&key) {
-            let arc = Arc::new(disk);
+    internal_method!(
+        /// Look up (or compute) a log slice. Keyed by (head_sha, path, limit, include_files);
+        /// commits past `head_sha` are immutable, so the cached walk stays valid. A walk of a shallow
+        /// clone ends at its boundary and is not cached.
+        fn log(
+            &self,
+            repo: &Repo,
+            head_sha: &str,
+            path: Option<&crate::path::RelPath>,
+            limit: u32,
+            include_files: bool,
+        ) -> Result<Arc<Vec<CommitInfo>>, CacheError> {
+            let key = LogKey {
+                head_sha: head_sha.to_string(),
+                path: path.cloned(),
+                limit,
+                include_files,
+            };
+            if let Some(hit) = category(&self.log).lru.get(&key).cloned() {
+                return Ok(hit);
+            }
+            if let Some(disk) = self.read_log_disk(&key) {
+                let arc = Arc::new(disk);
+                category(&self.log).admit(key.clone(), Arc::clone(&arc));
+                return Ok(arc);
+            }
+            let shallow = repo.is_shallow();
+            let commits = match path {
+                Some(p) => repo.log_for_path_at(head_sha, p, limit as usize)?,
+                None => repo.log_paths_at(head_sha, limit as usize, include_files)?,
+            };
+            let arc = Arc::new(commits);
+            if shallow {
+                return Ok(arc);
+            }
             category(&self.log).admit(key.clone(), Arc::clone(&arc));
-            return Ok(arc);
+            self.write_log_disk(&key, &arc);
+            Ok(arc)
         }
-        let shallow = repo.is_shallow();
-        let commits = match path {
-            Some(p) => repo.log_for_path_at(head_sha, p, limit as usize)?,
-            None => repo.log_paths_at(head_sha, limit as usize, include_files)?,
-        };
-        let arc = Arc::new(commits);
-        if shallow {
-            return Ok(arc);
-        }
-        category(&self.log).admit(key.clone(), Arc::clone(&arc));
-        self.write_log_disk(&key, &arc);
-        Ok(arc)
-    }
+    );
 
-    /// Look up (or compute) a blame for `(suspect_sha, path, range)`. Sha-keyed: caches
-    /// forever. Cost of cold compute scales with file history size. A blame in a shallow clone
-    /// stops at the graft and is not cached.
-    pub fn blame(
-        &self,
-        repo: &Repo,
-        suspect_sha: &str,
-        path: &crate::path::RelPath,
-        range: Option<(u32, u32)>,
-    ) -> Result<Arc<BlameResult>, CacheError> {
-        let key = BlameKey {
-            suspect_sha: suspect_sha.to_string(),
-            path: path.clone(),
-            range,
-        };
-        if let Some(hit) = category(&self.blame).lru.get(&key).cloned() {
-            return Ok(hit);
-        }
-        if let Some(disk) = self.read_blame_disk(&key) {
-            let arc = Arc::new(disk);
+    internal_method!(
+        /// Look up (or compute) a blame for `(suspect_sha, path, range)`. Sha-keyed: caches
+        /// forever. Cost of cold compute scales with file history size. A blame in a shallow clone
+        /// stops at the graft and is not cached.
+        fn blame(
+            &self,
+            repo: &Repo,
+            suspect_sha: &str,
+            path: &crate::path::RelPath,
+            range: Option<(u32, u32)>,
+        ) -> Result<Arc<BlameResult>, CacheError> {
+            let key = BlameKey {
+                suspect_sha: suspect_sha.to_string(),
+                path: path.clone(),
+                range,
+            };
+            if let Some(hit) = category(&self.blame).lru.get(&key).cloned() {
+                return Ok(hit);
+            }
+            if let Some(disk) = self.read_blame_disk(&key) {
+                let arc = Arc::new(disk);
+                category(&self.blame).admit(key.clone(), Arc::clone(&arc));
+                return Ok(arc);
+            }
+            let shallow = repo.is_shallow();
+            let arc = Arc::new(repo.blame_file(suspect_sha, path, range)?);
+            if shallow {
+                return Ok(arc);
+            }
             category(&self.blame).admit(key.clone(), Arc::clone(&arc));
-            return Ok(arc);
+            self.write_blame_disk(&key, &arc);
+            Ok(arc)
         }
-        let shallow = repo.is_shallow();
-        let arc = Arc::new(repo.blame_file(suspect_sha, path, range)?);
-        if shallow {
-            return Ok(arc);
-        }
-        category(&self.blame).admit(key.clone(), Arc::clone(&arc));
-        self.write_blame_disk(&key, &arc);
-        Ok(arc)
-    }
+    );
 
     /// Drop the on-disk cache + reset RAM. Returns the number of disk files removed.
     pub fn clear(&self) -> Result<usize, CacheError> {

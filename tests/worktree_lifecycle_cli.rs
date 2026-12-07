@@ -234,7 +234,7 @@ fn a_removed_worktree_is_retired_from_the_shared_group_and_its_siblings_keep_ans
         vec![group_dir.clone()],
         "one group database for the three worktrees"
     );
-    assert!(group_dir.join("index.fjall").is_dir());
+    assert!(basemind::store_layout::group_index_path_in(&group_dir).is_dir());
     for root in [&main, &b, &c] {
         let view = workspace_cache_dir(root).join(VIEWS_DIR).join(VIEW_WORKING);
         assert!(

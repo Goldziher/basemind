@@ -31,9 +31,16 @@ the rows per grade, before any filter.
   the name): the answer carries that `definition`, and `resolved_total` counts the hits proven to
   bind to it. When resolution could not run, `resolved_total` is absent and `resolution_note` says
   why: `unsupported for <language>`, `no resolution facts for this file`, or
-  `no resolution facts for this definition`.
+  `no resolution facts for this definition`. Only call sites in files of a language that can call the
+  definition are listed (JavaScript, TypeScript and TSX are one family, as are C, C++ and Objective-C,
+  and Java, Kotlin and Scala; every other language is its own), so a Go definition lists no Python
+  call of the same name. The rows are ranked `same_file`, `imported`, `path_match`, `name_unique`,
+  `scope_resolved`, `name_only`, `elsewhere`, then by path and line, and paged by offset: a page is a
+  prefix of a longer one and `total` is the same on every page.
 - **Precision on request.** `resolution` filters rows by grade, comma-separated:
-  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`).
+  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`). On
+  a pinned call the filter is applied before the page is cut and `total` counts the rows it admits;
+  `resolution_counts` still counts every row before the filter.
 - **Why the default keeps unresolved rows.** Resolution cannot see through a module-object import
   (`from pkg import mod`, then `mod.f()`) or an unresolvable path alias. Dropping those rows would
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
@@ -114,7 +121,11 @@ the rows per grade, before any filter.
   `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
-  file the preferred engine resolved carries no note.
+  file the preferred engine resolved carries no note. The same summary reaches every surface over
+  the facts: the `resolution_degraded` field of a `basemind code impact` answer, the
+  `resolution_note` of `code_refs` callers and implementations, `index_status.resolution_degraded`,
+  and the scan summary. Each gives the exact count per reason and the first three paths in path
+  order, and a repository with no degraded file carries none of them.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route

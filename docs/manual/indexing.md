@@ -115,6 +115,10 @@ server runs at once, how many run now and how many wait; a call that waits too l
   above); `--no-git-history` skips it and `--rebuild-git-history` rebuilds it after a history
   rewrite.
 
+## Warm scans
+
+A scan of an unchanged tree reads no code-chunk sidecar: each file's record carries a short stamp of what the sidecar held (its chunking settings, extract epoch and embedding model, and whether its vectors cover its chunks). The first warm scan of an index that predates the stamp reads each sidecar once to record it. A scan run after an unclean shutdown ignores the stamps and reads every sidecar header, so a torn one is found and rebuilt.
+
 ## A fresh checkout of an indexed revision
 
 A fresh clone gives every file a new modification time, which would make a scan read and hash the
@@ -171,13 +175,37 @@ watch a tree with one recursive watch and have no such limit; `watches` is absen
 ## Indexing a tree that is not on disk
 
 A library host can scan files that are not in a directory. `scanner::ScanSource::Custom` takes an
-`Arc<dyn source_tree::SourceTree>`: `list` returns each file's path and size, `read` returns one
-file's bytes (or `None`). `MemTreeSource` holds the files in memory and `GitTreeSource` reads one
-commit of a git repository, bare or not, from the object database with no checkout. The scan hashes
-the bytes it reads, so a custom source produces the same file map as a working-tree scan of the same
-files. The scan's `root` still names the workspace the index is stored under; the files are never
-read from it. A custom scan does not resolve imports (the resolver reads the file system), exactly
-like a `--rev` scan. `ScanSource` is `#[non_exhaustive]`, so a `match` over it needs a wildcard arm.
+`Arc<dyn source_tree::SourceTree>`: `list(&CallControl)` returns each file's path and size, and
+`read(&RelPath, max, &CallControl)` returns one file's bytes (or `None`), refusing a file over `max`
+before reading it. `MemTreeSource` holds the files in memory; `GitTreeSource` reads one commit of a
+git repository, bare or not, from the object database with no checkout; `StagedTree` reads the git
+index; `WorkTreeSource` reads a checkout. The scan hashes the bytes it reads, so every source
+produces the same file map for the same files.
+
+The scan's `root` still names the workspace the index is stored under. A tree whose
+`SourceTree::root` is `None` (a bare commit, an in-memory tree) has no directory on disk, so the
+scan skips the workspace root guard, dependency documentation, the `status.json` sidecar and the
+scan breadcrumbs; a custom scan also does not resolve imports (the resolver reads the file system),
+exactly like a `--rev` scan. `ScanSource` is `#[non_exhaustive]`, so a `match` over it needs a
+wildcard arm.
+
+`Workspace::with_source_tree` binds a workspace to the tree its index was built from:
+`code_read`, `code_grep` and `code_outline` then answer from that tree's bytes even when the
+directory at the workspace root holds something else, as `code_read` and `code_grep` already do for
+a `rev-<sha>` view.
+
+## Keeping vectors in a host's own store
+
+By default the engine keeps code, document and memory vectors in its own LanceDB directories. A
+host can put them elsewhere with `Retrieval::backend(Arc<dyn VectorBackend>)`: `code_search`,
+`docs_search`, memory search and the scan's code and document writes then go through that backend,
+and the engine creates no `code-lance/`, `lance/` or `memory.lance/`. `EngineBuilder::retrieval`
+installs the stack on every workspace the engine opens. `Retrieval::partition` names the vector
+namespace instead of the repository group, and a backend that reports
+`VectorCapabilities::host_collected` owns its deletions, so the engine's sweeps never remove a key
+this process did not see die. [`../embedding.md`](../embedding.md) is the library guide; the in-memory
+`MemoryBackend` and `LanceBackend` are the two implementations, and both rank the same rows the same
+way for the same embedder.
 
 ## Notices
 

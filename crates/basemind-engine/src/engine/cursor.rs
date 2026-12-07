@@ -57,9 +57,19 @@ impl Cursor {
     /// integration-test scaffolding in `lib.rs::testing` can forge cursors with arbitrary
     /// `snapshot_id` values to exercise the `cursor_invalidated` path.
     pub(crate) fn encode_in_memory(offset: u64, snapshot_id: u32) -> Self {
+        Self::encode_in_memory_at(offset, snapshot_id, None)
+    }
+
+    /// Encode an in-memory cursor that also names the history segment it points into: the file a
+    /// symbol history walk has followed back to, its definition there, and the commit that moved it
+    /// into that name. A tool whose list crosses a rename carries it so the next page reads the same
+    /// file; every other tool leaves it out and the payload is byte-identical to
+    /// [`Cursor::encode_in_memory`].
+    pub(crate) fn encode_in_memory_at(offset: u64, snapshot_id: u32, segment: Option<Segment>) -> Self {
         let payload = InMemCursor {
             o: offset,
             s: snapshot_id,
+            g: segment,
         };
         let bytes = rmp_serde::to_vec(&payload).expect("encode in-memory cursor never fails");
         Cursor(base64url_encode(&bytes))
@@ -67,11 +77,17 @@ impl Cursor {
 
     /// Decode an in-memory cursor back into `(offset, snapshot_id)`.
     pub(crate) fn decode_in_memory(&self) -> Result<(u64, u32), EngineError> {
+        self.decode_in_memory_at()
+            .map(|(offset, snapshot, _)| (offset, snapshot))
+    }
+
+    /// [`Cursor::decode_in_memory`] with the history segment a symbol walk carried, if any.
+    pub(crate) fn decode_in_memory_at(&self) -> Result<(u64, u32, Option<Segment>), EngineError> {
         let bytes =
             base64url_decode(&self.0).map_err(|e| EngineError::invalid_argument(format!("invalid cursor: {e}")))?;
         let payload: InMemCursor = rmp_serde::from_slice(&bytes)
             .map_err(|e| EngineError::invalid_argument(format!("invalid in-memory cursor payload: {e}")))?;
-        Ok((payload.o, payload.s))
+        Ok((payload.o, payload.s, payload.g))
     }
 }
 
@@ -79,6 +95,28 @@ impl Cursor {
 struct InMemCursor {
     o: u64,
     s: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    g: Option<Segment>,
+}
+
+/// The file and definition a paged history is reading at, when it may be a different file from the
+/// one the call started on: after a file rename or a definition moved to another file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Segment {
+    /// The file whose history this page continues.
+    pub path: crate::path::RelPath,
+    /// The definition's name there (it may have been renamed by the move).
+    pub name: String,
+    /// The definition's kind as the walk pinned it.
+    pub kind: Option<String>,
+    /// Position among the same-named, same-nesting definitions, as `Picked::occurrence` counts.
+    pub occurrence: u64,
+    /// The definition's signature, its container's qualified name and its position among the
+    /// same-signature definitions of that container.
+    pub signature: Option<(String, Option<String>, u64)>,
+    /// The commit that introduced this name (a file rename or a definition moved in): skipped by
+    /// the walk, so the move itself is not reported as an introduction.
+    pub anchor: Option<String>,
 }
 
 /// Compute the exclusive upper bound for a prefix scan: increment the last byte that
@@ -213,6 +251,32 @@ mod tests {
         let (offset, snapshot_id) = c.decode_in_memory().expect("decode");
         assert_eq!(offset, 42);
         assert_eq!(snapshot_id, 7);
+    }
+
+    /// A cursor from before the payload carried a history segment decodes with none, not an error.
+    #[test]
+    fn an_old_format_cursor_decodes_without_a_segment() {
+        let c = Cursor::encode_in_memory(42, 7);
+        assert_eq!(c.decode_in_memory_at().expect("decode"), (42, 7, None));
+    }
+
+    /// The segment a symbol history follows a rename or move into survives the wire.
+    #[test]
+    fn a_cursor_carrying_a_history_segment_roundtrips() {
+        let segment = Segment {
+            path: crate::path::RelPath::from("src/lib.rs"),
+            name: "stable".to_string(),
+            kind: Some("function".to_string()),
+            occurrence: 1,
+            signature: Some(("fn stable()".to_string(), Some("A".to_string()), 0)),
+            anchor: Some("abc123".to_string()),
+        };
+        let c = Cursor::encode_in_memory_at(3, 7, Some(segment.clone()));
+        assert_eq!(
+            c.decode_in_memory_at().expect("decode"),
+            (3, 7, Some(segment)),
+            "the file, name and anchor the walk stopped on come back"
+        );
     }
 
     #[test]

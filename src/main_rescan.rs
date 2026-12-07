@@ -1,9 +1,17 @@
-use super::main_scan::{interrupted, reclaim_after_scan, scan_streaming, sync_git_history_after_scan};
+use super::main_scan::{capped, interrupted, reclaim_after_scan, scan_streaming, sync_git_history_after_scan};
 use super::*;
 
-pub(super) fn cmd_rescan(root: &std::path::Path, args: &RescanArgs, output: ScanOutput) -> Result<()> {
+pub(super) fn cmd_rescan(
+    root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    args: &RescanArgs,
+    output: ScanOutput,
+) -> Result<()> {
     let started = std::time::Instant::now();
-    let root = &guard_workspace_root(root)?;
+    let identity = super::resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     let full = args.paths.is_empty();
     // ~keep Validate before touching any lock or daemon, so a bad path is a clean exit 2.
     let abs = if full {
@@ -17,21 +25,28 @@ pub(super) fn cmd_rescan(root: &std::path::Path, args: &RescanArgs, output: Scan
     // ~keep unlocked-by-it writer. Never fall through to a local scan after a daemon failure.
     #[cfg(all(feature = "comms", any(unix, windows)))]
     if basemind::cli::rescan::daemon_is_up() {
-        let report = basemind::cli::rescan::rescan_via_daemon(root, (!full).then_some(abs), full)?;
+        let report =
+            basemind::cli::rescan::rescan_via_daemon(root, workspace_id, group_id, (!full).then_some(abs), full)?;
         return output.forwarded(&mut out, "rescan", root, &report, None);
     }
     let cancel = basemind::cli::interrupt::install();
     bootstrap_grammars(&mut out, verbosity)?;
     let config = load_or_default(root)?;
-    if let Some(notice) = writer_collision_notice(root) {
+    if let Some(notice) = writer_collision_notice(&identity) {
         return Err(basemind::cli::exit::CliExit::busy(notice));
     }
-    let standalone_absent = !basemind::store::workspace_cache_dir(root)
+    let standalone_absent = !basemind::store::workspace_cache_dir_of(&identity.workspace)
         .join(basemind::store::VIEWS_DIR)
         .join(basemind::store::VIEW_WORKING)
         .join(basemind::store::INDEX_FILE)
         .is_file();
-    let mut store = open_store_for_write(root, basemind::store::VIEW_WORKING, "rescan", LockHolder::Rescan)?;
+    let mut store = open_store_for_write(
+        root,
+        &identity,
+        basemind::store::VIEW_WORKING,
+        "rescan",
+        LockHolder::Rescan,
+    )?;
     let full = full || standalone_absent || store.needs_full_scan();
 
     let report = if full {
@@ -63,6 +78,9 @@ pub(super) fn cmd_rescan(root: &std::path::Path, args: &RescanArgs, output: Scan
     };
     if report.cancelled {
         return interrupted(&mut out, &report, verbosity, "rescan");
+    }
+    if report.cap_hit {
+        return capped(&mut out, &report, verbosity);
     }
     // As in `cmd_scan`: the maintenance below runs even when the summary cannot be written.
     let summary = output.summary(&mut out, root, &report, started, None, None);

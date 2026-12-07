@@ -4,6 +4,7 @@
 //! (`resolution`), a file's importers and the import cycles over the import graph (`graph`), and the
 //! HTTP calls a route answers (`routes`, over the table in `route_table`). Each reads the index alone.
 
+pub mod callers_page;
 pub mod calls;
 pub mod calls_scan;
 pub mod graph;

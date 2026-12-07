@@ -144,7 +144,7 @@ async fn git_log_answers_byte_for_byte() {
         ),
         (
             json!({ "path": "src/lib.rs", "symbol": "alpha" }),
-            r#"{"history":["0c2fe19c38a2 tune alpha","3f38556b6d45 [introduced] init"]}"#,
+            r#"{"symbol_id":"1656f5fe7ddd9367f1247986e14f7366","qualified_name":"alpha","span":{"start_line":1,"start_col":1,"end_line":3,"end_col":2},"history":["0c2fe19c38a2 tune alpha","3f38556b6d45 [introduced] init"]}"#,
         ),
         (
             json!({ "limit": 1 }),
@@ -253,32 +253,32 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_log",
             json!({ "rev": "HEAD", "path": "src/lib.rs" }),
-            r#"`git_log`: `rev` shows one commit and combines with no other filter; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `rev` shows one commit and combines with no other filter; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
             json!({ "rev": "HEAD", "limit": 1 }),
-            r#"`git_log`: `rev` shows one commit and takes no `limit` or `cursor`; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `rev` shows one commit and takes no `limit` or `cursor`; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
             json!({ "symbol": "alpha" }),
-            r#"`git_log`: `symbol` needs the `path` of the file defining it; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `symbol` needs the `path` of the file defining it; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
             json!({ "symbol": "alpha", "path": "src/lib.rs", "query": "x" }),
-            r#"`git_log`: `symbol` history does not combine with `query` or `author`; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `symbol` history does not combine with `query` or `author`; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
             json!({ "line": 3 }),
-            r#"`git_log`: `line` picks one definition of `symbol` and needs it; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `line` picks one definition of `symbol` and needs it; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
             json!({ "since": "2025-01-01" }),
-            r#"`git_log`: `since` and `until` bound a `query` / `author` search; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
+            r#"`git_log`: `since` and `until` bound a `query` / `author` search; accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one commit in full); `limit`, `cursor` and `max_tokens` page every list"#,
         ),
         (
             "git_log",
@@ -502,15 +502,15 @@ fn git_churn_and_by_path_print_byte_for_byte() {
     let cases: [(&[&str], &str); 9] = [
         (
             &["churn"],
-            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"notes/readme.txt","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":0,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
+            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"notes/readme.txt","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":0,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}],"partial":true}"#,
         ),
         (
             &["churn", "--window", "2", "--top-k", "1"],
-            r#"{"window_inspected":2,"total_files_changed":2,"files":[{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
+            r#"{"window_inspected":2,"total_files_changed":2,"files":[{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}],"partial":true}"#,
         ),
         (
             &["churn", "--sort", "lines", "--top-k", "2"],
-            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}]}"#,
+            r#"{"window_inspected":200,"total_files_changed":3,"files":[{"path":"src/lib.rs","commits_touching":2,"added":1,"modified":1,"deleted":0,"lines_changed":2,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}},{"path":"src/gamma.rs","commits_touching":1,"added":1,"modified":0,"deleted":0,"lines_changed":1,"ownership":{"top_author":"t@e.x","top_share":100,"bus_factor":1}}],"partial":true}"#,
         ),
         (
             &["churn", "--sort", "size"],

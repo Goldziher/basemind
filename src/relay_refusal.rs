@@ -66,7 +66,10 @@ impl RelayRefusal {
             Self::Declined { code, .. } => match code.as_str() {
                 // The daemon judged what this session asked for, which a retry repeats unchanged.
                 // So does an index only a newer basemind can read.
-                decline::VIEW_UNSUPPORTED | decline::ROOT_REFUSED | decline::INDEX_NEWER => ReconnectFailure::Fatal,
+                decline::VIEW_UNSUPPORTED
+                | decline::ROOT_REFUSED
+                | decline::INDEX_NEWER
+                | decline::INVALID_IDENTITY => ReconnectFailure::Fatal,
                 // The daemon is on its way out and the next attempt starts its successor, or its
                 // own scan holds the workspace for a moment.
                 decline::DAEMON_DRAINING | decline::WORKSPACE_BUSY => ReconnectFailure::Transient,
@@ -119,6 +122,15 @@ mod tests {
             declined(decline::INDEX_NEWER, None).failure(),
             ReconnectFailure::Fatal,
             "an index from a newer basemind stays one"
+        );
+        assert_eq!(
+            declined(
+                decline::INVALID_IDENTITY,
+                Some("workspace id must be 1 to 128 characters")
+            )
+            .failure(),
+            ReconnectFailure::Fatal,
+            "an id the engine refuses is refused on every retry"
         );
         assert_eq!(
             declined("a_token_from_a_later_daemon", None).failure(),

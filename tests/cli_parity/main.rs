@@ -100,6 +100,163 @@ fn capability_table_is_well_formed() {
     );
 }
 
+/// Tests that an MCP tool cannot exist without an engine operation and a CLI command, and that a
+/// CLI-only operation names the verb that runs it.
+///
+/// The three lists are the engine's `operations!` table (`Request::NAMES`), the advertised verb tools
+/// (`VERB_TOOLS`) and the command tree. A tool added without a table row fails here; a table row that
+/// is neither a tool nor in the declared CLI-only list fails here; a CLI-only row whose command is
+/// missing (or is not a capability row) fails here.
+#[test]
+fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
+    // Operations reachable only from the CLI: the operation and the leaf command that runs it.
+    const CLI_ONLY_OPERATIONS: &[(&str, &str)] = &[
+        ("code_chunk", "code chunk"),
+        ("code_contracts", "code contracts"),
+        ("code_context", "code context"),
+        ("code_cycles", "code cycles"),
+        ("code_deadcode", "code deadcode"),
+        ("code_explain", "code explain"),
+        ("code_impact", "code impact"),
+        ("code_migration_check", "code migration check"),
+        ("code_path", "code path"),
+        ("code_rename_plan", "code rename-plan"),
+        ("code_safe_delete", "code safe-delete"),
+        ("code_signature_check", "code signature-check"),
+        ("code_tests", "code tests"),
+        ("code_untested", "code untested"),
+        ("git_by_path", "git by-path"),
+        ("git_churn", "git churn"),
+        ("git_cochange", "git cochange"),
+        ("git_hotspots", "git hotspots"),
+        ("git_symbol_diff", "git symbol-diff"),
+        ("memory_clear", "memory clear"),
+        ("memory_delete", "memory delete"),
+        ("memory_export", "memory export"),
+        ("memory_import", "memory import"),
+        ("overview", "overview"),
+    ];
+
+    /// CLI-only commands that run no engine operation (cache and model maintenance, process
+    /// lifecycle, shell helpers). Every other `cli_only` row must name an operation above, so a
+    /// command dispatched through a bare fn pointer cannot slip past the parity check.
+    const NO_ENGINE_OPERATION: &[&str] = &[
+        "admin eval",
+        "admin telemetry",
+        "admin tokens",
+        "agent cleanup",
+        "agent hook name",
+        "agent hook pre-tool-use",
+        "agent status",
+        "cache clear",
+        "cache gc",
+        "cache stats",
+        "comms cleanup",
+        "comms daemon",
+        "comms doctor",
+        "comms start",
+        "comms status",
+        "comms stop",
+        "completions",
+        "daemon ensure",
+        "doctor",
+        "hook install",
+        "index export",
+        "index import",
+        "init",
+        "lang clean",
+        "lang install",
+        "lang list",
+        "man",
+        "manual",
+        "models list",
+        "models prefetch",
+        "scan",
+        "serve",
+        "sessions",
+        "statusline",
+        "upgrade",
+        "watch",
+        "workspace branches",
+        "workspace worktrees",
+        "workspace workspaces",
+    ];
+
+    let operations: BTreeSet<&str> = basemind::engine::api::Request::NAMES.iter().copied().collect();
+    let tools: BTreeSet<&str> = basemind::mcp::params::VERB_TOOLS.iter().copied().collect();
+    let declared: BTreeSet<&str> = CLI_ONLY_OPERATIONS.iter().map(|(op, _)| *op).collect();
+    let tree = cli_tree::load();
+    let rows = capabilities::table();
+
+    let unlisted_tools: Vec<&str> = tools.difference(&operations).copied().collect();
+    assert!(
+        unlisted_tools.is_empty(),
+        "MCP tools with no `operations!` row in crates/basemind-engine/src/engine/api.rs: {unlisted_tools:?}"
+    );
+
+    let mut failures = Vec::new();
+    for name in operations.difference(&tools) {
+        if !declared.contains(name) {
+            failures.push(format!(
+                "operation `{name}` has no MCP tool and is not in CLI_ONLY_OPERATIONS; add the tool or declare the \
+                 CLI verb that runs it"
+            ));
+        }
+    }
+    for name in declared.difference(&operations) {
+        failures.push(format!(
+            "CLI_ONLY_OPERATIONS names `{name}`, which is not in `operations!`; add the row or drop the entry"
+        ));
+    }
+    for (operation, cli) in CLI_ONLY_OPERATIONS {
+        if !tree.leaves().any(|leaf| leaf.path == *cli) {
+            failures.push(format!(
+                "CLI-only operation `{operation}` names `basemind {cli}`, which is not a leaf command"
+            ));
+        }
+        if !rows
+            .iter()
+            .any(|row| matches!(row, Row::CliOnly { cli: path, .. } if path == cli))
+        {
+            failures.push(format!(
+                "CLI-only operation `{operation}`: `basemind {cli}` has no `cli_only` row in \
+                 tests/cli_parity/capabilities.rs"
+            ));
+        }
+    }
+    let operation_verbs: BTreeSet<&str> = CLI_ONLY_OPERATIONS.iter().map(|(_, cli)| *cli).collect();
+    for row in &rows {
+        if let Row::CliOnly { cli, .. } = row
+            && !operation_verbs.contains(cli)
+            && !NO_ENGINE_OPERATION.contains(cli)
+        {
+            failures.push(format!(
+                "cli_only `{cli}` runs no engine operation and is not in NO_ENGINE_OPERATION; declare the \
+                 `operations!` row it runs, or list it with the other commands that run none"
+            ));
+        }
+    }
+    // The agent tools are hosted by the comms session, not run by the engine, so they have no
+    // `operations!` row.
+    const SESSION_HOSTED_TOOLS: &[&str] = &["agent_post", "agent_inbox", "agent_threads"];
+    for row in &rows {
+        if let Some((mcp, cli)) = row.runs()
+            && !operations.contains(mcp.tool)
+            && !SESSION_HOSTED_TOOLS.contains(&mcp.tool)
+        {
+            failures.push(format!(
+                "capability row `{cli}` runs MCP `{}`, which is not in `operations!`",
+                mcp.label()
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "the operation table, the MCP tools and the CLI verbs disagree:\n  {}",
+        failures.join("\n  ")
+    );
+}
+
 /// Layer 1, MCP side: every advertised tool (and every mode of a domain tool) has exactly one
 /// counterpart row, every row names a real operation, the schemas agree with the server's compiled
 /// vocabulary, and every shorthand points at a tool that exists.

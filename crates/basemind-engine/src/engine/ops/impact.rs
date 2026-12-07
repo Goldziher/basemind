@@ -63,7 +63,7 @@ impl Workspace {
             let Some(diff) = p.diff.as_deref() else {
                 return Err(shape("`symbols` needs a `diff`"));
             };
-            Some(self.change_impact(diff)?)
+            Some(self.change_impact_at(diff, tiers)?)
         } else {
             None
         };
@@ -82,6 +82,7 @@ impl Workspace {
         let graph = import_graph(self)?;
         control.check()?;
         let mut response = answer(&graph, targets, limits, tiers);
+        response.coverage.resolution_degraded = self.resolution_degraded();
         control.check()?;
         if let Some(name) = symbol {
             add_calls(self, &mut response, &name, limits.depth, follow_name_unique);
@@ -95,9 +96,9 @@ impl Workspace {
 }
 
 /// The definition a symbol target is pinned to: its file and, when given, its first line.
-pub(super) struct Pin {
-    pub(super) path: RelPath,
-    pub(super) line: Option<u32>,
+pub(crate) struct Pin {
+    pub(crate) path: RelPath,
+    pub(crate) line: Option<u32>,
 }
 
 impl Pin {
@@ -120,7 +121,7 @@ fn pin_of(p: &ImpactParams) -> Result<Option<Pin>, EngineError> {
 }
 
 /// Whether `text` is a `symbol_id`: 32 lowercase hex characters, as `code outline` lists them.
-pub(super) fn is_symbol_id(text: &str) -> bool {
+pub(crate) fn is_symbol_id(text: &str) -> bool {
     text.len() == SYMBOL_ID_LEN && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
@@ -141,29 +142,44 @@ fn pin_from_symbol_id(ws: &Workspace, p: &mut ImpactParams) -> Result<Option<Pin
 }
 
 /// The name and place of the indexed definition whose `symbol_id` is `id`.
-pub(super) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
-    let store = ws.store_read();
-    let cache = ws.cache.load_full();
-    for path in store.index.files.keys() {
-        let Some((_, l1)) = freshness::indexed_outline(&store, &cache, path) else {
-            continue;
-        };
-        let ids = crate::extract::symbol_id::symbol_ids(&l1.language, &l1.symbols);
-        if let Some(at) = ids.iter().position(|candidate| candidate == id) {
-            let symbol = &l1.symbols[at];
-            return Ok((
-                symbol.name.clone(),
+///
+/// A `symbol_id` names a definition's identity — language, qualified name, kind and parameter types
+/// — not its file, so two identical definitions in different files carry the same id. Resolving one
+/// of them by index iteration order would make the answer depend on hash order: the id is refused
+/// when it names more than one definition, listing each place, the same rule [`pick_symbol`] applies
+/// to a name several definitions share.
+///
+/// [`pick_symbol`]: crate::engine::pick::pick_symbol
+pub(crate) fn resolve_symbol_id(ws: &Workspace, tool: &str, id: &str) -> Result<(String, Pin), EngineError> {
+    let mut found: Vec<crate::engine::symbol_id_cache::IdPlace> = ws.symbol_ids.places(ws, id).unwrap_or_default();
+    found.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
+    match found.len() {
+        0 => Err(EngineError::invalid_argument(format!(
+            "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
+             outline`, or pass the symbol's name"
+        ))),
+        1 => {
+            let place = found.remove(0);
+            Ok((
+                place.name,
                 Pin {
-                    path: path.clone(),
-                    line: Some(symbol.start_row + 1),
+                    path: place.path,
+                    line: Some(place.line),
                 },
-            ));
+            ))
+        }
+        count => {
+            let listed: Vec<String> = found
+                .iter()
+                .map(|place| format!("{} at {}:{}", place.name, place.path, place.line))
+                .collect();
+            Err(EngineError::invalid_argument(format!(
+                "`{tool}`: the symbol_id `{id}` names {count} definitions: {}; pass the symbol's name with its \
+                 path and line to pin one",
+                listed.join(", ")
+            )))
         }
     }
-    Err(EngineError::invalid_argument(format!(
-        "`{tool}`: no indexed definition has the symbol_id `{id}`; list a file's ids with `basemind code \
-         outline`, or pass the symbol's name"
-    )))
 }
 
 fn shape(problem: &str) -> EngineError {
@@ -214,7 +230,7 @@ fn symbol_target(ws: &Workspace, name: &str, pin: Option<&Pin>) -> Result<Target
                 .find(|symbol| symbol.start_byte == start_byte && symbol.name == name)?;
             Some(ImpactDefinition {
                 path,
-                kind: kind_to_str(kind),
+                kind: (kind_to_str(kind)).to_string(),
                 line: symbol.start_row + 1,
             })
         })
@@ -290,7 +306,7 @@ fn add_calls(ws: &Workspace, response: &mut ImpactResponse, name: &str, depth: u
     let callers = upstream(ws, &response.definitions, name, depth, follow_name_unique);
     let callees = downstream(ws, &response.definitions, name);
     response.callers = callers.rows;
-    response.callers_truncated_reason = callers.truncated;
+    response.callers_truncated_reason = (callers.truncated).map(str::to_string);
     response.calls = callees.rows;
     response.notes.extend(callers.notes);
     response.notes.extend(callees.notes);
@@ -332,7 +348,7 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         .collect();
     targets_in_cycles.sort_unstable();
     ImpactResponse {
-        target: targets.kind,
+        target: (targets.kind).to_string(),
         targets: targets.paths,
         targets_truncated: targets.truncated,
         definitions: targets.definitions,
@@ -343,11 +359,11 @@ fn answer(graph: &ImportGraph, targets: Targets, limits: WalkLimits, tiers: Tier
         affected_files: affected.len(),
         affected,
         truncated: walk.truncated.is_some(),
-        truncated_reason: walk.truncated.map(|cut| cut.reason()),
+        truncated_reason: (walk.truncated.map(|cut| cut.reason())).map(str::to_string),
         callers: Vec::new(),
         callers_truncated_reason: None,
         dependencies,
-        dependencies_truncated_reason: imports.truncated.map(|cut| cut.reason()),
+        dependencies_truncated_reason: (imports.truncated.map(|cut| cut.reason())).map(str::to_string),
         calls: Vec::new(),
         impacted_files: 0,
         buckets: ImpactBuckets::default(),

@@ -59,6 +59,7 @@ async fn code_refs_without_an_index_is_refused_with_the_fix() {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };
@@ -67,7 +68,7 @@ async fn code_refs_without_an_index_is_refused_with_the_fix() {
         refs(None, Some("a.rs")),
         refs(Some("implementations"), None),
     ] {
-        let refused = super::adapter::call(&state, params, crate::engine::Workspace::code_refs)
+        let refused = super::adapter::call(&state, params)
             .await
             .expect_err("a session with no index cannot scan references");
         assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST, "{refused:?}");

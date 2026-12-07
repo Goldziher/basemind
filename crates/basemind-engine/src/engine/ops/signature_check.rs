@@ -47,7 +47,7 @@ fn compare(definition: &ImpactDefinition, signature: Option<String>, new_signatu
     SignatureDefinition {
         path: definition.path.clone(),
         line: definition.line,
-        kind: definition.kind,
+        kind: definition.kind.clone(),
         signature,
         changed,
     }
@@ -113,7 +113,7 @@ impl Workspace {
             test_callers: sites.tests,
             other_root_callers: sites.other_roots,
             unverified: sites.unverified,
-            truncated_reason: cut_short(&response),
+            truncated_reason: (cut_short(&response)).map(str::to_string),
             notes: response.notes,
             notice: response.notice,
             elapsed_us: elapsed_us(started),

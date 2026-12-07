@@ -62,6 +62,21 @@ choice_enum! {
 }
 
 choice_enum! {
+    /// How a column is counted in a position-bearing answer.
+    EncodingChoice { Utf8 => "utf8", Utf16 => "utf16" }
+}
+
+impl EncodingChoice {
+    /// The engine's column unit.
+    pub fn encoding(self) -> crate::engine::types::code::Encoding {
+        match self {
+            Self::Utf8 => crate::engine::types::code::Encoding::Utf8,
+            Self::Utf16 => crate::engine::types::code::Encoding::Utf16,
+        }
+    }
+}
+
+choice_enum! {
     /// `admin telemetry` aggregation window.
     TelemetryWindow { Today => "today", Hour => "1h", Day => "24h", All => "all" }
 }

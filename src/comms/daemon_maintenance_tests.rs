@@ -238,6 +238,8 @@ async fn concurrent_rescan_and_blob_gc_never_reaps_a_referenced_blob() {
         let rescan = broker.handle(
             CommsRequest::Rescan {
                 root: root.clone(),
+                workspace_id: None,
+                group_id: None,
                 paths: None,
                 full: true,
                 embed: false,

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ExtractError;
 use super::doc::{DocConfig, Extracted, extract_unembedded};
+use super::doc_worker_limits::{AppliedLimits, WorkerLimits};
 
 /// The hidden `basemind` subcommand that runs [`serve`].
 pub const WORKER_SUBCOMMAND: &str = "extract-worker";
@@ -33,6 +34,8 @@ pub(crate) struct RequestRef<'a> {
     pub path: &'a Path,
     pub mime_type: Option<&'a str>,
     pub config: &'a DocConfig,
+    /// The ceilings this worker applies to itself before reading the document.
+    pub limits: WorkerLimits,
 }
 
 /// One extraction, as the worker reads it.
@@ -41,11 +44,19 @@ pub(crate) struct Request {
     path: PathBuf,
     mime_type: Option<String>,
     config: DocConfig,
+    limits: WorkerLimits,
 }
 
 /// What a worker answers.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Response {
+    /// The first frame of a worker's life: the ceilings it really applied to itself, read back from
+    /// the platform. The parent classifies a death against these, so a ceiling the platform refused
+    /// (macOS and a finite `RLIMIT_AS`) can never turn a parser abort into a memory-limit kill.
+    Ready {
+        /// The ceilings the worker is really running under.
+        applied: WorkerLimits,
+    },
     /// The document, chunked, without vectors.
     Extracted(Box<Extracted>),
     /// The extraction failed in the worker.
@@ -138,8 +149,22 @@ pub(crate) fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
 pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
     let mut input = io::BufReader::new(input);
     let mut output = io::BufWriter::new(output);
+    let mut applied: Option<AppliedLimits> = None;
     while let Some(frame) = read_frame(&mut input).context("read an extraction request")? {
         let request: Request = decode(&frame).context("decode an extraction request")?;
+        // The limits are the same on every request from a pool; apply them once, before the worker
+        // reads anything it was asked to parse, and tell the parent which ones the platform really
+        // accepted. The guard lives for the whole loop, because a Windows job object releases its
+        // ceilings when its handle closes.
+        if applied.is_none() {
+            let guard = AppliedLimits::apply(request.limits);
+            let ready = encode(&Response::Ready {
+                applied: guard.applied(),
+            })
+            .context("encode the limits the worker applied")?;
+            write_frame(&mut output, &ready).context("write the limits the worker applied")?;
+            applied = Some(guard);
+        }
         inject_fault(&request.path);
         let response = match extract_unembedded(&request.path, request.mime_type.as_deref(), &request.config) {
             Ok(extracted) => Response::Extracted(Box::new(extracted)),
@@ -157,7 +182,10 @@ pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
 /// Value is a comma-separated list of `"<file name>"` or `"<file name>:<kind>"`; a request for a file
 /// of a listed name makes the worker, before it extracts anything:
 /// - `abort` (the default): kill its own process, standing in for a segfault in a native parser;
-/// - `hang`: never answer, standing in for a parser that never returns.
+/// - `hang`: never answer, standing in for a parser that never returns;
+/// - `cpu_limit`: raise `SIGXCPU`, the signal `RLIMIT_CPU` sends when a worker reaches its ceiling;
+/// - `memory_limit`: allocate until the address-space ceiling refuses, then abort, standing in for a
+///   parser that exhausts the worker's memory limit.
 #[cfg(feature = "test-support")]
 pub const TEST_FAULT_ENV: &str = "BASEMIND_TEST_FAULT_DOC_WORKER";
 
@@ -177,9 +205,49 @@ fn inject_fault(path: &Path) {
         Some("hang") => loop {
             std::thread::park();
         },
+        Some("cpu_limit") => raise_cpu_limit(),
+        Some("memory_limit") => exhaust_memory(),
         Some(_) => std::process::abort(),
         None => {}
     }
+}
+
+/// The signal a Unix `RLIMIT_CPU` sends when the soft ceiling is reached. Elsewhere the fault stands
+/// in as an abort, which the parent reports as `worker_crashed`: only a signal plus resource usage
+/// near a ceiling the worker applied is a limit kill.
+#[cfg(all(feature = "test-support", unix))]
+fn raise_cpu_limit() -> ! {
+    // SAFETY: `raise` only delivers a signal to the calling process; `SIGXCPU`'s default action is
+    // termination, and there is no signal handler installed for it.
+    unsafe {
+        libc::raise(libc::SIGXCPU);
+    }
+    std::process::abort()
+}
+
+#[cfg(all(feature = "test-support", not(unix)))]
+fn raise_cpu_limit() -> ! {
+    std::process::abort()
+}
+
+/// Allocate in 8 MiB blocks until the ceiling refuses one, then abort: exactly the sequence a parser
+/// that outgrows its memory limit produces.
+#[cfg(all(feature = "test-support", unix))]
+fn exhaust_memory() -> ! {
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let mut block: Vec<u8> = Vec::new();
+        if block.try_reserve_exact(8 << 20).is_err() {
+            std::process::abort();
+        }
+        block.resize(8 << 20, 0);
+        held.push(block);
+    }
+}
+
+#[cfg(all(feature = "test-support", not(unix)))]
+fn exhaust_memory() -> ! {
+    std::process::abort()
 }
 
 #[cfg(not(feature = "test-support"))]
@@ -241,10 +309,15 @@ mod tests {
             embedding_preset: None,
             ..DocConfig::default()
         };
+        let limits = WorkerLimits {
+            memory_bytes: Some(2048 * 1024 * 1024),
+            cpu_secs: Some(600),
+        };
         let request = RequestRef {
             path: Path::new("a/b.pdf"),
             mime_type: Some("application/pdf"),
             config: &config,
+            limits,
         };
         let back: Request = decode(&encode(&request).expect("encode")).expect("decode");
         assert_eq!(back.path, Path::new("a/b.pdf"));
@@ -254,6 +327,7 @@ mod tests {
         assert_eq!(back.config.max_characters, config.max_characters);
         assert_eq!(back.config.chunk_cutovers, config.chunk_cutovers);
         assert_eq!(back.config.keywords.max_keywords, config.keywords.max_keywords);
+        assert_eq!(back.limits, limits, "the worker's ceilings travel with the request");
     }
 
     #[test]
@@ -269,12 +343,18 @@ mod tests {
             path: &missing,
             mime_type: Some("text/markdown"),
             config: &config,
+            limits: WorkerLimits::default(),
         })
         .expect("encode");
         let mut output = Vec::new();
         serve(Cursor::new(frames(&[&request, &request])), &mut output).expect("serve");
 
         let mut answers = Cursor::new(output);
+        let ready: Response = decode(&read_frame(&mut answers).expect("read").expect("a ready frame")).expect("decode");
+        assert!(
+            matches!(ready, Response::Ready { applied } if applied == WorkerLimits::default()),
+            "{ready:?}"
+        );
         for _ in 0..2 {
             let frame = read_frame(&mut answers).expect("read").expect("an answer per request");
             let response: Response = decode(&frame).expect("decode");

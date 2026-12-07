@@ -865,6 +865,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -953,6 +954,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-language-pack",
  "ty_module_resolver",
+ "ureq",
  "xberg",
  "zstd 0.14.5",
 ]

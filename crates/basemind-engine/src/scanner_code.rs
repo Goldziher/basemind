@@ -294,7 +294,7 @@ pub(crate) fn chunk_and_embed(
         return Ok(bm25_batch_from_chunks(rel, hash_hex, &chunks, cfg));
     }
     let texts: Vec<&str> = chunks.iter().map(|c| c.searchable_text.as_str()).collect();
-    crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).admit();
+    filters.admit_gate(config.resources.max_footprint_mb).admit();
     let embeddings = match embedder.embed_batch(&spec, &texts) {
         Ok(embeddings) if embeddings.len() == chunks.len() => embeddings,
         Ok(embeddings) => {
@@ -590,6 +590,7 @@ mod tests {
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
 

@@ -110,8 +110,10 @@ force for the clauses that changed. A clause not named here stands.
 
 - Each stage after this one changes the group layout in place; the single
   `INDEX_PARTITION_REVISION` bump of ADR-0028 rule 12 rides the last of them.
-- With no daemon, a read-only CLI query answers from the group index when no other process holds
-  the group lock, and from blobs while one does (a scan, `serve`, the daemon).
+- A forwardable CLI query starts the daemon first unless `BASEMIND_NO_AUTOSPAWN` is set. With no
+  daemon, a read-only CLI query answers from the group index, waiting up to 15 s for a lock another
+  one-shot query holds, and from blobs while a longer-lived holder (a scan, `serve`) still holds it
+  after that wait.
 - A writer starting during a one-shot query waits for it within its usual lock retries; a query
   longer than those makes the writer report the query as the holder.
 - The per-view index and its tests are gone: the durability tests run against the group layout.

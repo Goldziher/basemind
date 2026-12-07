@@ -53,7 +53,7 @@ Read only by a build with the `otel` feature; `basemind manual observability` ha
 
 | Variable | Default | Scope | Effect |
 |---|---|---|---|
-| `BASEMIND_NO_AUTOSPAWN` | off | CLI | Connect to a running daemon but never start one, for a daemon run by a service manager. |
+| `BASEMIND_NO_AUTOSPAWN` | off | CLI | Connect to a running daemon but never start one, for a daemon run by a service manager. A CLI query otherwise starts the daemon; with this set it runs in process and queues behind other one-shot queries for up to 15 s. |
 | `BASEMIND_MAX_DAEMONS` | `8` | CLI, daemon | Ceiling on live daemons of a kind; a spawn over it is refused. |
 | `BASEMIND_DAEMON_BINARY` | the running executable | CLI | The `basemind` binary a daemon is spawned from, for a host that is not itself `basemind`. |
 | `BASEMIND_AGENT_ID` | derived from the session | CLI, hook | This checkout's agent id for messaging. |
@@ -135,16 +135,18 @@ threads, so a scan of many unchanged files does not spend its system time on per
 | `BASEMIND_RESOLVE_WARM` | on | CLI, daemon | `off` skips the reference-resolution warm-up during a scan, for measuring a scan without it. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
 | `BASEMIND_MIN_FREE_MB` | `512` | CLI, daemon | Headroom a scan needs free on disk on top of its size estimate (1.5 times the index, plus the index rows, blobs and vectors of the files no file map lists yet; `upgrade --plan` uses the same estimate), or it refuses. |
-| `BASEMIND_TESSDATA_DIR` | unset | CLI, daemon | Directory holding the `<lang>.traineddata` files OCR reads (`documents-ocr` builds). With it set nothing is downloaded: a missing file makes OCR unavailable, with a warning naming the file, and the rest of the document tier still runs. Unset: `[ocr] tessdata_dir` in the user settings file (below), else xberg resolves the file and downloads a missing one from a pinned revision, refusing a file whose SHA-256 differs from its pin. `basemind models prefetch --ocr eng` fills the directory ahead of use. A repository's `[documents.ocr] tessdata_dir` is ignored with a warning. |
+| `BASEMIND_TESSDATA_DIR` | unset | CLI, daemon | Directory holding the `<lang>.traineddata` files OCR reads (`documents-ocr` builds). With it set, OCR downloads nothing: a missing file makes OCR unavailable, with a warning naming the file, and the rest of the document tier still runs. Unset: `[ocr] tessdata_dir` in the user settings file (below), else xberg resolves the file and downloads a missing one from a pinned revision, refusing a file whose SHA-256 differs from its pin. `basemind models prefetch --ocr eng` fills the directory ahead of use: it verifies the pinned SHA-256 and size before publishing, and moves a file that is not the pin aside as `eng.traineddata.unverified` instead of skipping it. A pinned file already in an operator-supplied directory is hashed; when it differs from the pin, both hashes are logged once and the file is still used (the operator chose the directory and may supply other trained data on purpose). A repository's `[documents.ocr] tessdata_dir` is ignored with a warning. |
 | `BASEMIND_CACHE_BUDGET_MB` | `min(20 GiB, (cache size + free space) / 2)` | CLI, daemon | Budget for the cache in MiB, enforced by eviction (`0`: unlimited). Unset: `[cache] budget_mb` in the user settings file (below), else the default; the free space is that of the cache's volume. `basemind cache stats` reports `budget_warning` when a set budget is larger than the cache plus that free space. |
 | `BASEMIND_CACHE_GRACE_MINUTES` | `360` | CLI, daemon | A workspace built this recently is not evicted for the budget. |
-| `BASEMIND_WORKSPACE_MAX_INDEX_MB` | unset | CLI, daemon | Cap in MiB on one workspace's index (its views and its repository group's code index). A workspace over it is evicted before any workspace within its own cap when the cache is over budget; `cache stats` reports `workspace_caps`. `0` or unset sets no cap. Operator setting only, never read from a repository's `basemind.toml`. Blobs are shared and outside the cap. |
-| `BASEMIND_WORKSPACE_MAX_VECTOR_MB` | unset | CLI, daemon | The same cap for one workspace's vector stores. |
+| `BASEMIND_WORKSPACE_MAX_INDEX_MB` | unset | CLI, daemon | Cap in MiB on one workspace's index (its views and its repository group's code index). A full scan charges every file's staged index rows, then the code-map rewrite, then re-measures after the resolve pass; when the total passes the cap it stops adding rows and ends partial, naming the cap and exiting `5` (`capped`). `index_status` reports the partial scan and the files in the code map, reads carry the partial notice, and a later scan with the cap raised reuses the files already indexed. The repository group's index is charged once to the group, not once per worktree. The budget pass also evicts a workspace over it first, and `cache stats` reports `workspace_caps`. `0` or unset sets no cap. Unset: `[cache] workspace_max_index_mb` in the user settings file. Operator setting only, never read from a repository's `basemind.toml`. Blobs are shared and outside the cap (ADR-0061). |
+| `BASEMIND_WORKSPACE_MAX_VECTOR_MB` | unset | CLI, daemon | The same cap for one workspace's vector stores. A scan that finds the store past it writes no owed vector rows and leaves them owed for a later pass; it does not cut the code map or skip the resolve pass. Unset: `[cache] workspace_max_vector_mb` in the user settings file (ADR-0061). |
 | `BASEMIND_BLOB_GC_GRACE_SECS` | `21600` | CLI, daemon | Age under which `basemind cache gc` keeps an unreferenced blob. |
 | `BASEMIND_INDEX_CACHE_BYTES` | sized from the index | CLI, daemon | Block cache of an opened index, in bytes. |
 | `BASEMIND_GREP_BLOOM` | on | CLI, daemon | False makes `code_grep` read every file instead of skipping those its trigram filter rules out. |
 | `BASEMIND_DOCUMENTS_ISOLATE` | `thread` | CLI, daemon | `process` runs document extraction in worker processes, so a parser crash costs one document; `thread` runs it in this process. Operator-only: a repository's `[documents] isolate` is ignored. Unset: `[documents] isolate` in the user settings file. Any other value is an error. See `basemind manual documents`. |
 | `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
+| `BASEMIND_DOCUMENT_WORKER_MEMORY_MB` | `4096` | CLI, daemon | Address-space ceiling of one extraction worker, in MiB (`0` disables it). Applied as `RLIMIT_AS` on Unix; macOS rejects a finite limit and runs the worker without one; Windows uses a job object's process-memory limit. Unset: `[documents] worker_memory_mb` in the user settings file. Operator-only: the value in a repository's `basemind.toml` is ignored. A worker ended by the ceiling fails one document (`worker_limit`) and the scan continues. |
+| `BASEMIND_DOCUMENT_WORKER_CPU_SECS` | `600` | CLI, daemon | CPU seconds one extraction worker may consume (`0` disables it). Applied as `RLIMIT_CPU` on Unix; Windows uses a job object's per-process user-time limit. Unset: `[documents] worker_cpu_secs` in the user settings file. Operator-only, and a worker ended by the ceiling fails one document (`worker_limit`). |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -224,10 +226,14 @@ parse, or holds an unknown key, is ignored with a warning.
 ```toml
 [cache]
 budget_mb = 8192   # as BASEMIND_CACHE_BUDGET_MB; 0 disables enforcement
+workspace_max_index_mb = 2048   # as BASEMIND_WORKSPACE_MAX_INDEX_MB; a scan stops at it
+workspace_max_vector_mb = 4096  # as BASEMIND_WORKSPACE_MAX_VECTOR_MB
 
 [documents]
 isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
 workers = 4           # as BASEMIND_DOCUMENT_WORKERS
+worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB; 0 disables the ceiling
+worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS; 0 disables the ceiling
 
 [ocr]
 tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR

@@ -67,7 +67,7 @@ All tunables live under a named section — there are no bare top-level options.
 ```toml
 [scan]
 include = ["**/*"]
-exclude = ["**/target/**", "**/node_modules/**", "**/bazel-*/**"]
+exclude = ["**/target/**", "**/node_modules/**", "**/bazel-out/**"]
 floor_allow = []
 respect_gitignore = true
 follow_symlinks = false
@@ -91,7 +91,7 @@ matched against the path relative to that root.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `include` | array of globs | `["**/*"]` | Files to index; at least one entry is required (an empty list would index nothing and is rejected at load). Language detection still filters by tree-sitter support. |
-| `exclude` | array of globs | build/vendor dirs | Excludes `target/`, `node_modules/`, `dist/`, `.venv/`, `.git/`, `.basemind/`, and `bazel-*` trees. Applied on top of the always-on exclude floor below. |
+| `exclude` | array of globs | build/vendor dirs | Excludes `target/`, `node_modules/`, `dist/`, `.venv/`, `.git/`, `.basemind/`, and the `bazel-out`, `bazel-bin` and `bazel-testlogs` output trees. Applied on top of the always-on exclude floor below. |
 | `floor_allow` | array of strings | `[]` | Entries to remove from the always-on exclude floor, by directory (`build`, `vendor`), file name or glob (`.env.*`, `*.pem`), or floor pattern (`**/build/**`). A directory also listed in the default `exclude` must be removed from `exclude` too. A credential entry is honoured only with the operator's `BASEMIND_ALLOW_REPO_CREDENTIALS=1` grant. `.git` and `.basemind` can never be allowed; an entry naming nothing in the floor is ignored with a warning. |
 | `respect_gitignore` | bool | `true` | Honor `.gitignore` during the walk. |
 | `follow_symlinks` | bool | `false` | Follow symlinks during the walk, including `extra_roots` walks. Symlinks often escape the repo (Bazel's `bazel-*` convenience links), so the repository's own `basemind.toml` cannot turn this on: it is forced to `false` with a warning unless the operator sets `BASEMIND_ALLOW_FOLLOW_SYMLINKS=1`. Without it, working-tree reads (including the watcher and `rescan paths`) refuse symlinked files and paths resolving outside the workspace. |
@@ -124,7 +124,7 @@ generated = ["**/*_pb2.py"]
 
 Independent of `exclude`, a floor of paths is never indexed: `node_modules`, `dist`, `build`, `out`,
 `coverage`, `.next`, `.nuxt`, `.svelte-kit`, `.venv`, `venv`, `__pycache__`, `*.pyc`, the pytest /
-mypy / ruff caches, `.tox`, `target`, `.gradle`, `vendor`, `.terraform`, `bazel-*`, `.git`,
+mypy / ruff caches, `.tox`, `target`, `.gradle`, `vendor`, `.terraform`, `bazel-out`, `.git`,
 `.basemind`, `.idea` and `.DS_Store`.
 
 The floor also holds credential and key material, so a secret never becomes searchable by every agent

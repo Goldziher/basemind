@@ -25,3 +25,4 @@ pub mod render;
 pub mod sessions;
 pub mod trace_context;
 pub mod watcher;
+mod workspace_target;

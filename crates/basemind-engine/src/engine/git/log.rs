@@ -29,8 +29,8 @@ use crate::path::RelPath;
 /// The argument shapes `git_log` accepts, quoted in every shape error.
 const LOG_SHAPES: &str = "accepted shapes: {} (recent commits), {path} (commits touching a file, or a directory when \
      it ends with `/`), {query} and/or {author} (search messages / authors), {path, symbol} (when a symbol's body \
-     changed; add `line` when several there share the name), {rev} (one commit in full); `limit`, `cursor` and \
-     `max_tokens` page every list";
+     changed; add `line` when several there share the name, or pass a `symbol_id` as `symbol` alone), {rev} (one \
+     commit in full); `limit`, `cursor` and `max_tokens` page every list";
 
 impl Workspace {
     /// `git_log`: recent commits, a path's history, a commit search, a symbol's history, or one
@@ -56,9 +56,28 @@ impl Workspace {
 }
 
 /// `git_log`: recent commits, a path's history, a commit search, a symbol's history, or one commit.
-fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError> {
+fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineError> {
     let shape_error = |problem: &str| EngineError::invalid_argument(format!("`git_log`: {problem}; {LOG_SHAPES}"));
     let max_tokens = budget(p.max_tokens);
+
+    // A `symbol_id` names its own file and line: it is the same pin as `path` and `line`, without
+    // the caller having to know either.
+    let symbol_id = p
+        .symbol
+        .as_deref()
+        .filter(|symbol| crate::engine::ops::impact::is_symbol_id(symbol))
+        .map(str::to_string);
+    if let Some(id) = symbol_id {
+        if p.path.is_some() || p.line.is_some() {
+            return Err(shape_error(
+                "a `symbol_id` pins one definition and its file; drop `path` and `line`",
+            ));
+        }
+        let (name, pin) = crate::engine::ops::impact::resolve_symbol_id(ws, "git_log", &id)?;
+        p.symbol = Some(name);
+        p.path = Some(pin.path);
+        p.line = pin.line;
+    }
 
     if let Some(rev) = p.rev {
         if p.path.is_some()
@@ -68,6 +87,7 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
             || p.line.is_some()
             || p.since.is_some()
             || p.until.is_some()
+            || p.follow_moves
         {
             return Err(shape_error("`rev` shows one commit and combines with no other filter"));
         }
@@ -85,7 +105,7 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
                 "`symbol` history does not combine with `query` or `author`",
             ));
         }
-        return super::file::run_symbol_history(
+        return super::symbol_history::run_symbol_history(
             ws,
             SymbolHistoryParams {
                 path,
@@ -94,8 +114,10 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
                 line: p.line,
                 limit: p.limit,
                 hash_mode: p.hash_mode,
+                follow_moves: p.follow_moves,
                 cursor: p.cursor,
                 max_tokens,
+                encoding: p.encoding,
             },
         )
         .map(GitLogResult::Symbol);
@@ -103,6 +125,11 @@ fn git_log(ws: &Workspace, p: GitLogParams) -> Result<GitLogResult, EngineError>
     if p.hash_mode.is_some() {
         return Err(shape_error(
             "`hash_mode` picks how `symbol` history compares bodies and needs it",
+        ));
+    }
+    if p.follow_moves {
+        return Err(shape_error(
+            "`follow_moves` follows a `symbol` to another file and needs it",
         ));
     }
     if p.line.is_some() {
@@ -412,7 +439,7 @@ fn run_status(ws: &Workspace, within: Option<RelPath>) -> Result<WorkingTreeStat
         untracked,
         path: within,
         truncated: omitted > 0,
-        truncated_reason: (omitted > 0).then_some("path_cap"),
+        truncated_reason: (omitted > 0).then_some(("path_cap").to_string()),
         omitted,
         is_clean: !any,
     })
@@ -429,6 +456,21 @@ pub(super) fn walk_cursor(
     };
     let (packed, snapshot) = cursor.decode_in_memory()?;
     Ok((snapshot & !LIVE_WALK == head_snapshot_id(head) & !LIVE_WALK).then_some((packed, Some(snapshot))))
+}
+
+/// [`walk_cursor`] for a list whose pages may read a different file than the first one: the
+/// segment the cursor carries (a file rename or a definition moved to another file), if any.
+pub(super) type WalkCursor = (u64, Option<u32>, Option<crate::engine::cursor::Segment>);
+
+pub(super) fn walk_cursor_at(
+    cursor: Option<&crate::engine::cursor::Cursor>,
+    head: &str,
+) -> Result<Option<WalkCursor>, EngineError> {
+    let Some(cursor) = cursor else {
+        return Ok(Some((0, None, None)));
+    };
+    let (packed, snapshot, segment) = cursor.decode_in_memory_at()?;
+    Ok((snapshot & !LIVE_WALK == head_snapshot_id(head) & !LIVE_WALK).then_some((packed, Some(snapshot), segment)))
 }
 
 /// One page of a newest-first history, and the cursor snapshot that says which list it was cut from:
@@ -572,7 +614,7 @@ fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChang
         files_more,
         budgeted,
         truncated,
-        truncated_reason: truncated.then_some("shallow_clone"),
+        truncated_reason: truncated.then_some(("shallow_clone").to_string()),
         next_cursor,
         cursor_invalidated: false,
     })
@@ -651,7 +693,7 @@ fn touching_response(
         commits: page,
         budgeted,
         truncated: truncated_reason.is_some(),
-        truncated_reason,
+        truncated_reason: (truncated_reason).map(str::to_string),
         next_cursor: next_offset.map(|offset| {
             let carried = if matched { MATCHED_EARLIER } else { 0 };
             crate::engine::cursor::Cursor::encode_in_memory(offset as u64 | carried, snapshot)

@@ -155,7 +155,9 @@ fn an_installed_dependency_is_indexed_searchable_by_path_and_cites_its_version()
         store: Some(&docs),
         live: basemind::lance::docs_rank::LiveDocs::of_store(&store, filters.path.as_ref()),
         owed: 0,
-        embed: Err("embeddings off".to_string()),
+        embed: Err(basemind::scan_retrieval::RetrievalError::ModelUnavailable(
+            "embeddings off".to_string(),
+        )),
         rerank: None,
     };
     let ranking = basemind::lance::docs_rank::rank(&request.query, &filters, inputs).expect("rank");

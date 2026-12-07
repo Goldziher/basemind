@@ -296,14 +296,8 @@ mod tests {
             let group = read_workspace_marker(&self.workspace)
                 .and_then(|marker| marker.group)
                 .expect("the marker names the group");
-            let index = self
-                .tmp
-                .path()
-                .join("cache")
-                .join(GROUPS_DIR)
-                .join(group)
-                .join(INDEX_DIR);
-            fs::create_dir_all(index).expect("mk group index");
+            let group_dir = self.tmp.path().join("cache").join(GROUPS_DIR).join(group);
+            fs::create_dir_all(crate::store_layout::group_index_path_in(&group_dir)).expect("mk group index");
         }
     }
 

@@ -6,17 +6,18 @@ use thiserror::Error;
 use tracing::debug;
 
 use crate::config::Config;
-use crate::git::{GitError, Repo};
+use crate::git::GitError;
 use crate::scan_evidence::{
     PHASE_CANDIDATES, PHASE_EXTRACT, PHASE_FLUSH, PHASE_LANES, PHASE_PURGE, PHASE_RESOLVE, ScanBreadcrumb,
 };
 #[cfg(feature = "documents")]
 use crate::scan_retrieval::PendingDocBatch;
 use crate::scanner_candidates::candidates_for_source;
+
 #[cfg(feature = "code-search")]
 use crate::scanner_code::PendingCodeBatch;
 use crate::scanner_drive::{DriveOutcome, FOOTPRINT_CEILING_REASON, ProgressObserver, ScanDrive, drive_scan};
-use crate::scanner_file::scanner_pool;
+use crate::scanner_file::scan_pool;
 use crate::scanner_filter::Filters;
 use crate::scanner_flush::{
     REQUEUE_ALL, REQUEUE_PER_INCREMENTAL, derive_scope, flush_code_removals_if_any, flush_vector_lanes,
@@ -30,6 +31,10 @@ use crate::store::{FileEntry, ScanHealth, Store, StoreError};
 /// the rayon pool it runs on live in their own module to keep this file under the module size cap.
 /// [`looks_binary`] is re-exported so callers keep importing it from `crate::scanner`.
 pub use crate::scanner_file::looks_binary;
+/// The scan source and the submodule hint derived from it live beside this module; re-exported so
+/// callers keep naming `crate::scanner::ScanSource`.
+pub use crate::scanner_source::ScanSource;
+pub(crate) use crate::scanner_source::submodule_roots_for_source;
 
 /// The `scan.extra_roots` operator grant lives with the candidate walk it gates; re-exported here
 /// so embedders reach it through the scanner's public surface.
@@ -43,39 +48,9 @@ pub use crate::scanner_drive::{CollectObserver, NullObserver, ScanObserver};
 /// The incremental pass over given paths lives in its own module to keep this file under the module
 /// size cap; its entry points are re-exported so callers keep importing them from `crate::scanner`.
 pub use crate::scanner_incremental::{
-    scan_named_paths_with_observer, scan_paths, scan_paths_with_cancel, scan_paths_with_observer,
+    scan_named_paths_with_observer, scan_named_paths_with_observer_with_sink, scan_paths, scan_paths_with_cancel,
+    scan_paths_with_observer, scan_paths_with_observer_with_sink,
 };
-
-/// What state of the repository the scanner indexes from.
-///
-/// - `WorkingTree` (today's default) — walk the filesystem via `ignore::WalkBuilder`,
-///   read bytes via `std::fs::read`.
-/// - `Staged` — list paths from the git index, read blob bytes from the index. Lets the
-///   pre-commit hook index *what is about to be committed* rather than whatever stale work
-///   is sitting in the working tree.
-/// - `Rev { sha }` — list the tree at `sha`, read blob bytes from that tree.
-/// - `Custom` — list and read through a [`SourceTree`](crate::source_tree::SourceTree) the host
-///   supplies (a bare repository's commit, a tree in memory). Nothing is read from the file system
-///   for the files; `scan`'s `root` still names the workspace the index is stored under.
-#[derive(Clone)]
-#[non_exhaustive]
-pub enum ScanSource<'a> {
-    WorkingTree,
-    Staged(&'a Repo),
-    Rev { repo: &'a Repo, sha: String },
-    Custom(Arc<dyn crate::source_tree::SourceTree>),
-}
-
-impl<'a> ScanSource<'a> {
-    fn label(&self) -> String {
-        match self {
-            ScanSource::WorkingTree => "working tree".to_string(),
-            ScanSource::Staged(_) => "staged index".to_string(),
-            ScanSource::Rev { sha, .. } => format!("rev {}", &sha[..7.min(sha.len())]),
-            ScanSource::Custom(_) => "custom source tree".to_string(),
-        }
-    }
-}
 
 #[derive(Debug, Error)]
 pub enum ScanError {
@@ -362,6 +337,11 @@ pub struct ScanReport {
     /// else — remaining candidates, the stale purge, the resolve/doc lanes — was skipped, so the
     /// caller must not treat the report as a complete pass.
     pub cancelled: bool,
+    /// True when the pass stopped because the workspace's index byte cap would be passed (ADR-0061).
+    /// Like [`Self::cancelled`], the completed files are committed and the rest — the stale purge,
+    /// the resolve lane, the owed vector rows — was skipped, but the reason recorded in the status
+    /// sidecar names the cap rather than a cancel.
+    pub cap_hit: bool,
     /// Peak memory footprint per scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`,
     /// `lanes` — the document and LanceDB flushes run in `lanes`), in the order the phases ran.
     /// Process-local: not part of any wire protocol.
@@ -374,6 +354,10 @@ pub struct ScanReport {
     /// How the resolve phase of a working-tree pass ran (`skipped`, `incremental`, or `wholesale`
     /// with its reason); `None` for a pass that did not reach the phase or has another source.
     pub resolve_mode: Option<crate::intel::resolve_state::ResolveMode>,
+    /// Files whose precise resolution engine gave up on this pass, per reason, with the first few
+    /// paths. Absent when none did or the pass ran no working-tree resolve. The scan summary prints
+    /// it, and `index_status` reads the same summary from the status sidecar.
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
 /// Cooperative cancellation token for a scan.
@@ -419,22 +403,6 @@ impl ScanCancel {
     }
 }
 
-/// Pull submodule roots for the active scan source. WorkingTree opens a fresh `Repo` on the
-/// root (cheap; fails silently when the directory isn't a repo). Staged/Rev reuses the
-/// repo handle already carried by `ScanSource`. Failures degrade to an empty Vec so a
-/// missing or malformed `.gitmodules` never blocks the scan.
-pub(crate) fn submodule_roots_for_source(root: &Path, source: &ScanSource<'_>) -> Vec<String> {
-    let paths = match source {
-        ScanSource::Staged(repo) | ScanSource::Rev { repo, .. } => repo.submodule_paths(),
-        ScanSource::WorkingTree => match Repo::discover(root) {
-            Ok(r) => r.submodule_paths(),
-            Err(_) => Vec::new(),
-        },
-        ScanSource::Custom(_) => Vec::new(),
-    };
-    paths.into_iter().map(|p| p.to_str_lossy().into_owned()).collect()
-}
-
 /// Whether the expensive embedding step runs during the scan.
 ///
 /// - `Inline` (the watcher, `rescan`, `scan --staged` / `--rev` and the background embedding pass)
@@ -463,7 +431,7 @@ pub fn scan(
     root: &Path,
     store: &mut Store,
     config: &Config,
-    source: ScanSource<'_>,
+    source: ScanSource,
     embed: EmbedMode,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
@@ -478,7 +446,7 @@ pub fn scan_with_cancel(
     root: &Path,
     store: &mut Store,
     config: &Config,
-    source: ScanSource<'_>,
+    source: ScanSource,
     embed: EmbedMode,
     cancel: &ScanCancel,
     retrieval: Retrieval,
@@ -497,26 +465,62 @@ pub fn scan_with_observer(
     root: &Path,
     store: &mut Store,
     config: &Config,
-    source: ScanSource<'_>,
+    source: ScanSource,
     embed: EmbedMode,
     cancel: &ScanCancel,
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
+    scan_with_observer_with_sink(
+        &crate::events::Sink::process_default(),
+        root,
+        store,
+        config,
+        source,
+        embed,
+        cancel,
+        observer,
+        retrieval,
+    )
+}
+
+/// [`scan_with_observer`] reporting to the engine's `events` sink instead of the process default.
+pub use crate::scanner_sink::scan_with_observer_with_sink;
+
+/// [`scan_with_observer`] with the operator's byte caps named explicitly, so a test can hold a pass
+/// to a cap without touching the process-wide engine configuration, reporting to the engine's
+/// `events` sink.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_with_observer_capped_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    source: ScanSource,
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+    caps: crate::store_gc_workspace_cap::WorkspaceCaps,
+) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
-    let _scan_span = crate::spans::scan(root, &store.view).entered();
-    let mut phase_span = crate::spans::PhaseSpan::for_workspace(root);
-    // Held for the whole pass and dropped on every exit — the two cancellation returns, the `?` on ~keep
-    // a walk that hit the candidate ceiling, an unwinding panic. That is what makes a surviving ~keep
-    // record mean "this process never ran a destructor", i.e. a hard kill (issue #62). Only the ~keep
-    // full-tree pass gets one: `scan_paths` runs per watcher batch and would churn the file. ~keep
-    let mut breadcrumb = ScanBreadcrumb::begin_in(&store.basemind_dir, root);
+    let _scan_span = crate::spans::scan(&store.identity.workspace, &store.view).entered();
+    let mut phase_span = crate::spans::PhaseSpan::for_workspace(&store.identity.workspace, events.clone());
+    // A source that reports no root (a bare commit, an in-memory tree) has no directory to describe:
+    // no breadcrumb, no memory log, no dependency documentation, no status sidecar. ~keep
+    let source_root = source.root(root);
+    let has_root = source_root.is_some();
+    let mut breadcrumb = source_root
+        .as_deref()
+        .and_then(|root| ScanBreadcrumb::begin_in(&store.basemind_dir, root));
     // Paired with the breadcrumb, and for the same reason: when the kernel kills the process there
     // is no exit path left to log from, so the growth curve has to have been written down as it
     // happened. The breadcrumb says a scan died here; this says how its memory got there. ~keep
     let phase_peaks = crate::scan_phase_peaks::PhasePeaks::default();
-    let _memory_log = crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone());
+    let _memory_log = source_root
+        .as_deref()
+        .map(|root| crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone()));
     let unlisted = preflight(store)?;
     if matches!(source, ScanSource::WorkingTree) {
         crate::store_seed::report_plan(store, root, config);
@@ -524,6 +528,8 @@ pub fn scan_with_observer(
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
+    filters.events = events.clone();
+    filters.cap = crate::scanner_cap::ScanCap::with_caps(&store.basemind_dir, caps);
     let policy = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_policy::detect(store, config))
         .filter(|p| matches!(embed, EmbedMode::Inline) && p.changed);
@@ -535,7 +541,11 @@ pub fn scan_with_observer(
         .flatten();
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
-    let (candidates, listed) = (walked.keys, walked.listed);
+    let crate::scanner_candidates::Candidates {
+        keys: candidates,
+        listed,
+        sizes: tree_sizes,
+    } = walked;
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
     let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {
         (
@@ -544,7 +554,7 @@ pub fn scan_with_observer(
         )
     });
     debug!(count = candidates.len(), kind = source.label(), "scan candidates");
-    crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates)?;
+    crate::scanner_integrity::ensure_scan_space(store, root, &source, &filters, config, &candidates, &tree_sizes)?;
     store.reap_legacy_index()?;
     advance(
         &mut breadcrumb,
@@ -559,7 +569,7 @@ pub fn scan_with_observer(
     let file_map_before = store.file_map_bytes_written();
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {
-        let scan_workers = scanner_pool(config.resources.scan_threads)?.current_num_threads();
+        let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(
             root,
             store,
@@ -567,6 +577,7 @@ pub fn scan_with_observer(
             config.resources.max_footprint_mb,
             scan_workers,
             cancel,
+            events,
         )
     } else {
         None
@@ -592,6 +603,20 @@ pub fn scan_with_observer(
     // From here the file map can become durable with entries the resolve pass has not covered. ~keep
     mark_resolve_owed(store, resolve_inputs.as_ref());
 
+    // Over its workspace byte cap: the rows the drive committed stay, the rest is skipped, and the
+    // pass ends partial naming the cap (ADR-0061). Like a cancel it returns before the stale purge,
+    // so files the drive never reached keep their entries. Vector rows are left owed. ~keep
+    if let Some(reason) = filters.cap.as_ref().and_then(|cap| cap.reason()) {
+        report.cap_hit = true;
+        let health = crate::scanner_cap::partial_health(store, reason, &candidates);
+        flush_code_map(store, &health, false, has_root)?;
+        crate::scanner_cap::leave_vectors_owed(store);
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = store.file_map_bytes_written() - file_map_before;
+        return Ok(report);
+    }
+
     // Cancelled mid-pass: commit what completed and return BEFORE the stale purge. The purge below ~keep
     // treats every indexed file absent from `driven.seen` as deleted — on a partial pass that would ~keep
     // wipe the entry of every candidate the cancellation skipped. The batch flushes still run: ~keep
@@ -613,6 +638,7 @@ pub fn scan_with_observer(
                 total_candidates,
             ),
             false,
+            has_root,
         )?;
         let (docs, code) = (driven.doc_batches, driven.code_batches);
         flush_vector_lanes(store, config, &filters, &scope, docs, code, REQUEUE_PER_INCREMENTAL)?;
@@ -633,7 +659,11 @@ pub fn scan_with_observer(
             .collect();
     }
     let working = store.view == crate::store::VIEW_WORKING && matches!(source, ScanSource::WorkingTree);
-    report.deps_unavailable = crate::deps_docs::record(&store.basemind_dir, working, filters.dep_docs());
+    report.deps_unavailable = if has_root {
+        crate::deps_docs::record(&store.basemind_dir, working, filters.dep_docs())
+    } else {
+        Vec::new()
+    };
 
     // Derived AFTER the drive rather than before it: the entries the drive upserted are all in ~keep
     // `seen`, so they are excluded either way, and reading the file map here keeps the whole ~keep
@@ -713,9 +743,24 @@ pub fn scan_with_observer(
     if purge_failure.is_none() {
         crate::index_provenance::record_scan(store, root, config, &source);
     }
-    flush_code_map(store, &health, purge_failure.is_none())?;
+    flush_code_map(store, &health, purge_failure.is_none(), has_root)?;
     if let Some(error) = purge_failure {
         return Err(error);
+    }
+
+    // The code-map rewrite is index growth the per-file ledger never saw: charge it and stop before
+    // the resolve pass when it takes the pass over the cap (ADR-0061).
+    let file_map_growth = store.file_map_bytes_written() - file_map_before;
+    if filters
+        .cap
+        .as_ref()
+        .is_some_and(|cap| crate::scanner_cap::charge_file_map(store, cap, &candidates, file_map_growth))
+    {
+        report.cap_hit = true;
+        phase_peaks.sample_now();
+        report.phase_peaks = phase_peaks.snapshot();
+        report.file_map_bytes_written = file_map_growth;
+        return Ok(report);
     }
 
     // A token tripped after the last per-file check still stops the pass here, once the code map ~keep
@@ -758,22 +803,25 @@ pub fn scan_with_observer(
         ensure_space(store)?;
         let precise = config.code_intel.precise_resolution;
         let mut resolved = false;
-        let pool = scanner_pool(config.resources.scan_threads)?;
+        let pool = scan_pool(config.resources.scan_threads)?;
         if let Some((named, before)) = resolve_inputs {
             #[cfg(feature = "code-intel-stack")]
             crate::intel::resolve::configure_stack_budget(
-                crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+                crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
             );
             run_optional_lane(LANE_RESOLVE, || {
                 let (complete, mode) = pool.install(crate::spans::carry(|| {
+                    let _scope = crate::engine::pools::enter(&filters.pools);
                     crate::intel::resolve_state::resolve_for_scan(
                         root,
                         store,
                         precise,
                         config.resources.max_footprint_mb,
+                        &config.code_intel.ruby_load_paths,
                         &before,
                         named,
                         config.scan.incremental_resolve_max,
+                        events,
                     )
                 }));
                 resolved = complete;
@@ -782,7 +830,25 @@ pub fn scan_with_observer(
             #[cfg(feature = "code-intel-stack")]
             crate::intel::resolve::report_stack_stats();
         }
-        finish_resolve(store, resolved)?;
+        // The summary is computed once, here, from the facts the pass just committed; every reader
+        // takes it from the status sidecar instead of reopening each file's resolution blob.
+        let resolution_degraded = if resolved {
+            crate::intel::degraded::sweep(store)
+        } else {
+            None
+        };
+        report.resolution_degraded = resolution_degraded.clone();
+        finish_resolve(store, resolved, resolution_degraded.as_ref())?;
+        // The resolve pass writes rows the per-file ledger never charged: re-measure, and record the
+        // pass as capped when it took the index over (ADR-0061). Its sidecar write follows
+        // `finish_resolve`, so the cap, not `complete`, is what the next reader sees.
+        if filters
+            .cap
+            .as_ref()
+            .is_some_and(|cap| crate::scanner_cap::cap_took_index_over(store, cap, &candidates))
+        {
+            report.cap_hit = true;
+        }
     }
 
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_LANES, None);
@@ -831,7 +897,7 @@ fn begin_embed_reporter<'a>(
     store: &Store,
     config: &Config,
     filters: &'a Filters,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     embed: EmbedMode,
 ) -> Option<crate::embed_progress::EmbedReporter<'a>> {
     if !matches!(source, ScanSource::WorkingTree) || !matches!(embed, EmbedMode::Inline) {
@@ -847,7 +913,7 @@ fn begin_embed_reporter<'a>(
     _store: &Store,
     _config: &Config,
     _filters: &'a Filters,
-    _source: &ScanSource<'_>,
+    _source: &ScanSource,
     _embed: EmbedMode,
 ) -> Option<crate::embed_progress::EmbedReporter<'a>> {
     None
@@ -867,7 +933,7 @@ fn docs_owed(store: &Store, config: &Config, filters: &Filters) -> usize {
 /// The end of a whole working-tree pass settles the embedding record: it names the documents still
 /// owed their vectors (the mark a restarted process resumes from) and is removed once none are. An
 /// `Inline` pass that could not pay a document (no embedder, a budget) leaves it owed too.
-fn settle_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource<'_>) {
+fn settle_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource) {
     if !matches!(source, ScanSource::WorkingTree) {
         return;
     }
@@ -880,7 +946,7 @@ fn settle_embed_progress(store: &Store, config: &Config, filters: &Filters, sour
 
 /// A cancelled pass skips [`settle_embed_progress`]: when it had already paid every document, the
 /// record it wrote is removed; while any is owed it stays as written.
-fn settle_cancelled_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource<'_>) {
+fn settle_cancelled_embed_progress(store: &Store, config: &Config, filters: &Filters, source: &ScanSource) {
     if matches!(source, ScanSource::WorkingTree) && docs_owed(store, config, filters) == 0 {
         crate::embed_progress::clear(&store.basemind_dir);
     }

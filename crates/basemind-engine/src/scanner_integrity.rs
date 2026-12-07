@@ -157,14 +157,16 @@ fn purge_rows(db: &IndexDb, path: &crate::path::RelPath) -> Result<(), StoreErro
 /// grammar that no file map lists yet (see [`disk_space::SpaceEstimate`]). On a first scan, and on
 /// the first after a release-minor bump empties the file map, that is every candidate. Each is sized
 /// as `source` reads it: a working-tree file by its stat, a staged or rev candidate by its git blob,
-/// which may be missing from the working tree or differ from it.
+/// which may be missing from the working tree or differ from it. `tree_sizes` is the listing the
+/// candidate walk already took, so a tree-backed scan does not list its tree a second time here.
 pub(crate) fn ensure_scan_space(
     store: &Store,
     root: &std::path::Path,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     filters: &crate::scanner_filter::Filters,
     config: &crate::config::Config,
     candidates: &[String],
+    tree_sizes: &ahash::AHashMap<RelPath, u64>,
 ) -> Result<(), ScanError> {
     let unlisted = candidates
         .iter()
@@ -173,17 +175,10 @@ pub(crate) fn ensure_scan_space(
     let cap = filters.max_file_bytes;
     let source_bytes = match source {
         ScanSource::WorkingTree => disk_space::new_source_bytes(root, unlisted, cap),
-        ScanSource::Staged(repo) => disk_space::capped_bytes(repo.staged_blob_sizes(unlisted)?, cap),
-        ScanSource::Rev { repo, sha } => disk_space::capped_bytes(repo.rev_blob_sizes(sha, unlisted)?, cap),
-        ScanSource::Custom(tree) => {
-            let sizes: ahash::AHashMap<RelPath, u64> = tree
-                .list()
-                .map_err(|error| ScanError::Source(error.to_string()))?
-                .into_iter()
-                .map(|entry| (entry.path, entry.size))
-                .collect();
-            disk_space::capped_bytes(unlisted.filter_map(|rel| sizes.get(&RelPath::from(rel)).copied()), cap)
-        }
+        _ => disk_space::capped_bytes(
+            unlisted.filter_map(|rel| tree_sizes.get(&RelPath::from(rel)).copied()),
+            cap,
+        ),
     };
     let vectors = cfg!(feature = "code-search") && config.code_search.enabled && config.code_search.embed;
     let group_dir = crate::data_root::DataRoot::current().group_index_dir_of(&store.identity.group);
@@ -219,11 +214,15 @@ pub(crate) fn abort_on_fault(store: &Store, done: usize, total: usize) -> Result
 /// complete only when `resolved` says every commit landed and its rows are synced. A pass that
 /// panicked or lost a non-fatal commit leaves the marker unset and the scan degraded rather than
 /// failed.
-pub(crate) fn finish_resolve(store: &Store, resolved: bool) -> Result<(), ScanError> {
+pub(crate) fn finish_resolve(
+    store: &Store,
+    resolved: bool,
+    resolution: Option<&crate::intel::degraded::DegradedResolution>,
+) -> Result<(), ScanError> {
     let files = store.index.files.len();
     abort_on_fault(store, files, files)?;
     if resolved && sync_index_tail(store) {
-        store.write_status_sidecar_with(&ScanHealth::complete());
+        store.write_status_sidecar_with_resolution(&ScanHealth::complete(), resolution);
     }
     Ok(())
 }
@@ -246,7 +245,12 @@ pub(crate) fn finish_resolve(store: &Store, resolved: bool) -> Result<(), ScanEr
 /// cancelled pass or one whose purge failed, which the next pass then checks.
 ///
 /// A lane that mutates `store.index` must flush again after itself (only the doc-removal lane does).
-pub(crate) fn flush_code_map(store: &mut Store, health: &ScanHealth, ends_pass: bool) -> Result<(), ScanError> {
+pub(crate) fn flush_code_map(
+    store: &mut Store,
+    health: &ScanHealth,
+    ends_pass: bool,
+    write_status: bool,
+) -> Result<(), ScanError> {
     if ends_pass {
         store.flush_ending_rows_pass()?;
     } else {
@@ -254,7 +258,10 @@ pub(crate) fn flush_code_map(store: &mut Store, health: &ScanHealth, ends_pass: 
     }
     // Refresh the cheap statusline sidecar the moment the code map is durable, so a shell
     // statusline sees fresh counts without ever opening the Fjall index. Best-effort by design.
-    store.write_status_sidecar_with(health);
+    // A source with no root has no directory to describe, so it writes none.
+    if write_status {
+        store.write_status_sidecar_with(health);
+    }
     Ok(())
 }
 

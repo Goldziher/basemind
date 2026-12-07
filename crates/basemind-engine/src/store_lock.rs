@@ -207,6 +207,29 @@ pub fn try_acquire_lock_as(basemind_dir: &Path, holder: LockHolder) -> Result<Lo
     acquire_lock_within(basemind_dir, holder, 1)
 }
 
+/// How long a one-shot query waits for a lock another one-shot query holds, and for the git-history
+/// index such a query keeps: those are held for the length of one command, so the wait is short
+/// next to the answer a degraded read would give instead.
+pub const QUERY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// [`acquire_lock_as`] that waits up to `wait` for a held lock instead of the fixed attempt count:
+/// the reader that would rather queue behind a one-shot query than answer from blobs alone.
+pub fn acquire_lock_waiting_as(
+    basemind_dir: &Path,
+    holder: LockHolder,
+    wait: std::time::Duration,
+) -> Result<LockGuard, StoreError> {
+    const LOCK_BACKOFF_MS: u128 = 20;
+    let attempts = u32::try_from(wait.as_millis() / LOCK_BACKOFF_MS).unwrap_or(u32::MAX).max(1);
+    acquire_lock_within(basemind_dir, holder, attempts)
+}
+
+/// Whether a one-shot query holds the lock of `basemind_dir` (by its `.lock.meta` sidecar): a holder
+/// that lets go when its command ends, unlike a `serve` or a daemon.
+pub fn held_by_query(basemind_dir: &Path) -> bool {
+    read_lock_meta(basemind_dir).is_some_and(|meta| meta.command == LockHolder::Query.command())
+}
+
 fn acquire_lock_within(basemind_dir: &Path, holder: LockHolder, attempts: u32) -> Result<LockGuard, StoreError> {
     let path = basemind_dir.join(LOCK_FILE);
     const LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(20);

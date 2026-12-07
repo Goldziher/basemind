@@ -82,6 +82,33 @@ fn a_put_leaves_no_temporary_file_visible_to_list() {
     assert_eq!(listed[0].hash, h);
 }
 
+/// The trait's promise that `get` hides a `put` a writer never finished, exercised through
+/// `BlobStore`'s own methods: a process killed mid-`put` leaves a strict prefix at the blob's final
+/// name, because the scanner writes there directly rather than staging a temporary file.
+#[test]
+fn a_put_that_died_midway_is_never_served_as_a_blob() {
+    let map: std::collections::BTreeMap<String, String> = [("k".to_string(), "v".repeat(200))].into();
+    let whole = crate::store_blob::encode_single_map(&map).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let store = FsBlobStore::new(dir.path());
+    let h = hash("torn");
+    let path = crate::store_blob_layout::blob_path(dir.path(), &hex(&h), BlobTier::Doc.suffix());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+    for cut in 0..whole.len() {
+        std::fs::write(&path, &whole[..cut]).unwrap();
+        assert_eq!(
+            store.get(BlobTier::Doc, &h).unwrap(),
+            None,
+            "a put cut at byte {cut} of {} is served as a blob",
+            whole.len()
+        );
+    }
+
+    store.put(BlobTier::Doc, &h, &whole).unwrap();
+    assert_eq!(store.get(BlobTier::Doc, &h).unwrap().as_deref(), Some(&whole[..]));
+}
+
 #[test]
 fn listing_a_missing_directory_is_empty() {
     let dir = tempfile::tempdir().unwrap();

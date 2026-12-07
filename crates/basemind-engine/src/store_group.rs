@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::{Index, LockHolder, StoreError, acquire_lock_as};
+use super::{Index, LockHolder, QUERY_WAIT, Store, StoreError, acquire_lock_as, acquire_lock_waiting_as};
 use crate::data_root::DataRoot;
 use crate::index::group::{GroupDb, GroupLock};
 use crate::index::{IndexDb, IndexError};
@@ -185,14 +185,16 @@ pub enum ReadAccess {
     /// Only through a handle the process already holds: a long-lived reader (`serve` beside a
     /// writer) must never hold the group lock, or every writer of the group would wait on it.
     HeldHandle,
-    /// Also by taking a free group lock without waiting and opening the database for reading only,
-    /// for the length of one CLI command run with no daemon (ADR-0036 rule 3).
+    /// Also by taking the group lock, waiting a bounded time for it, and opening the database for
+    /// reading only, for the length of one CLI command run with no daemon (ADR-0036 rule 3).
     BriefLock,
 }
 
-/// The group database opened for a one-shot query: under the group lock taken without waiting, by
-/// an open that writes no row. `None` when the lock is held (the holder writes; serve from blobs),
-/// the database does not exist, or no writer has opened it yet.
+/// The group database opened for a one-shot query: under the group lock, by an open that writes no
+/// row. A lock held by another one-shot query is waited for up to [`QUERY_WAIT`], so concurrent
+/// queries queue instead of degrading. `None` when a long-lived writer holds the lock, the lock is
+/// still held after the wait (serve from blobs), the database does not exist, or no writer has
+/// opened it yet.
 fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> {
     let db_dir = group_db_dir_in(dir);
     if !db_dir.join(crate::index::INDEX_DIR).is_dir() {
@@ -213,6 +215,17 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
                 Err(error) => return Err(error),
             }
         }
+        // Another one-shot query: it holds the lock for one command, so this query waits its turn,
+        // and only a lock still held after the wait is served from blobs.
+        Err(StoreError::Locked { .. }) if crate::store_lock::held_by_query(dir) => {
+            match acquire_lock_waiting_as(dir, LockHolder::Query, QUERY_WAIT) {
+                Ok(lock) => lock,
+                Err(StoreError::Locked { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        // A long-lived writer (`serve`, `watch`, a scan) will not let go for this query: serve from
+        // blobs at once, so the caller can name the daemon that would answer.
         Err(StoreError::Locked { .. }) => return Ok(None),
         Err(error) => return Err(error),
     };
@@ -221,6 +234,31 @@ fn open_group_for_query(dir: &Path) -> Result<Option<Arc<GroupDb>>, StoreError> 
         Err(IndexError::Fjall(fjall::Error::Locked)) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+impl Store {
+    /// Open another view of a group this process already holds open, such as a revision view beside
+    /// the working view a query is reading. Unlike [`Store::open_read_only`] it may read the group
+    /// index while this process holds the workspace write lock: the group handle is ours, so the
+    /// read takes no lock and writes nothing. A second *session* still opens with
+    /// [`Store::open_read_only`] and stays blob-only while a writer holds the group (ADR-0042).
+    pub(crate) fn open_held_view(root: &Path, view: &str) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(
+            root,
+            view,
+            Some(ReadAccess::HeldHandle),
+            StoreIdentity::from_root(root),
+            true,
+        )
+    }
+}
+
+/// Whether this process already holds the repository group's database. A read of another view may
+/// then open that view's index even while this process holds the workspace write lock for a scan:
+/// the group is already open, and the read takes no lock and writes nothing.
+pub(crate) fn group_is_held(identity: &StoreIdentity) -> bool {
+    let dir = DataRoot::current().group_index_dir_of(&identity.group);
+    GroupDb::shared(&group_db_dir_in(&dir)).is_some()
 }
 
 /// The read-only open of a view. Opening the group database as a writer does (journal flush,

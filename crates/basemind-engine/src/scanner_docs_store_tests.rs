@@ -583,3 +583,173 @@ fn an_open_removes_retrieval_stores_of_models_no_scan_uses() {
     assert!(!unstamped_old.exists());
     assert!(recent.exists(), "a store another worktree used lately stays");
 }
+
+/// A purge that cannot name the host namespace (the embedder refuses a dimension) must report it
+/// did not apply, so the caller can retry rather than believe stale rows went.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_purge_without_a_host_namespace_reports_failure() {
+    struct Unloadable;
+
+    impl crate::scan_retrieval::Embedder for Unloadable {
+        fn dim(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+        ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+            Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+                "no host model".to_string(),
+            ))
+        }
+
+        fn model_id(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+            "unloadable".to_string()
+        }
+
+        fn embed_batch(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+            _texts: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+            Err(crate::scan_retrieval::RetrievalError::ModelUnavailable(
+                "no host model".to_string(),
+            ))
+        }
+    }
+
+    let (_tmp, mut store, mut config, filters) = setup();
+    config.documents.embed = false;
+    track(&mut store, &blob("no vectors", false), &["excluded.md"]);
+    let sink = BackendDocuments::new(
+        std::sync::Arc::new(crate::vector_backend_memory::MemoryBackend::new()),
+        std::sync::Arc::new(Unloadable),
+        None,
+    );
+    assert!(
+        !sink.purge_unembedded(&mut store, &config, &filters, ""),
+        "an unknown namespace is a purge that did not apply"
+    );
+}
+
+/// A purge in one view must not sweep a document another view of the group still names: the rows
+/// are shared, and the local lane keeps the same set (`strip_unwanted_vectors`).
+#[cfg(feature = "code-search")]
+#[test]
+fn a_purge_keeps_the_rows_a_sibling_view_names() {
+    struct Fixed;
+
+    impl crate::scan_retrieval::Embedder for Fixed {
+        fn dim(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+            Ok(4)
+        }
+
+        fn model_id(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+            "fixed".to_string()
+        }
+
+        fn embed_batch(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+            texts: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+            Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+        }
+    }
+
+    let (_tmp, mut a, mut b, mut config, filters) = worktrees();
+    let shared = blob("purge-shared", true);
+    let shared_hex = track(&mut a, &shared, &["shared.md"]);
+    track(&mut b, &shared, &["shared.md"]);
+    let own_hex = track(&mut a, &blob("purge-own", true), &["own.md"]);
+    a.flush().unwrap();
+    b.flush().unwrap();
+
+    let backend = std::sync::Arc::new(crate::vector_backend_memory::MemoryBackend::new());
+    let embedder = std::sync::Arc::new(Fixed);
+    let sink = BackendDocuments::new(backend.clone(), embedder.clone(), None);
+    sink.flush(&mut a, &config, &filters, Vec::new(), crate::scanner_flush::REQUEUE_ALL);
+    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&a, &config, embedder.as_ref(), None)
+        .expect("namespace");
+    let held = || {
+        backend
+            .present(
+                &ns,
+                Collection::Documents,
+                &[
+                    RowKey(doc_key(&shared_hex, "digest")),
+                    RowKey(doc_key(&own_hex, "digest")),
+                ],
+            )
+            .expect("present")
+    };
+    assert_eq!(held().len(), 2, "both documents have host rows");
+
+    // Neither path may embed now. Only `a` names `own.md`; `b` still names the shared document.
+    config.documents.embed = false;
+    let excluding = Filters::build(&config, Vec::new(), crate::scanner_vectors::test_retrieval()).unwrap();
+    assert!(sink.purge_unembedded(&mut a, &config, &excluding, ""));
+    let live = held();
+    assert!(
+        live.contains(&RowKey(doc_key(&shared_hex, "digest"))),
+        "b still names it: its rows stay"
+    );
+    assert!(
+        !live.contains(&RowKey(doc_key(&own_hex, "digest"))),
+        "only a names it: its rows are swept"
+    );
+}
+
+/// A document that leaves the view's doc map has its host rows swept; the local lane deletes the
+/// same set, and a query would otherwise filter them out but never remove them.
+#[cfg(feature = "code-search")]
+#[test]
+fn a_dropped_document_is_swept_from_the_host_backend() {
+    struct Fixed;
+
+    impl crate::scan_retrieval::Embedder for Fixed {
+        fn dim(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+            Ok(4)
+        }
+
+        fn model_id(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
+            "fixed".to_string()
+        }
+
+        fn embed_batch(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+            texts: &[&str],
+        ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
+            Ok(texts.iter().map(|_| vec![1.0, 0.0, 0.0, 0.0]).collect())
+        }
+    }
+
+    let (_tmp, mut store, config, filters) = setup();
+    let hex = track(&mut store, &blob("swept", true), &["swept.md"]);
+    let backend = std::sync::Arc::new(crate::vector_backend_memory::MemoryBackend::new());
+    let embedder = std::sync::Arc::new(Fixed);
+    let sink = BackendDocuments::new(backend.clone(), embedder.clone(), None);
+    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&store, &config, embedder.as_ref(), None)
+        .expect("namespace");
+    let key = doc_key(&hex, "digest");
+
+    sink.flush(&mut store, &config, &filters, Vec::new(), crate::scanner_flush::REQUEUE_ALL);
+    assert_eq!(
+        backend
+            .present(&ns, Collection::Documents, &[RowKey(key.clone())])
+            .expect("present")
+            .len(),
+        1,
+        "the flush wrote the document's rows"
+    );
+
+    store.index.doc_files.clear();
+    store.dropped_doc_keys.push(key.clone());
+    sink.flush(&mut store, &config, &filters, Vec::new(), 0);
+    assert!(
+        backend
+            .present(&ns, Collection::Documents, &[RowKey(key)])
+            .expect("present")
+            .is_empty(),
+        "a dropped document's rows are swept"
+    );
+}

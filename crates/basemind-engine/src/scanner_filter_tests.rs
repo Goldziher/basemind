@@ -850,3 +850,42 @@ fn only_a_directory_the_scan_would_descend_into_is_watchable() {
     );
     assert!(!filter.is_watchable_dir(&root.join("gone")), "a vanished directory");
 }
+
+#[test]
+fn bazel_prefixed_source_dir_is_not_floor_excluded() {
+    let filters = default_filters();
+    assert!(filters.allows("tools/bazel-buildtools/parse_events.py"));
+    assert!(filters.allows("bazel-tools/gen.py"));
+    assert!(
+        !filters.allows("bazel-out/k8-fastbuild/bin/x.py"),
+        "output tree still excluded"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bazel_output_symlink_is_still_excluded() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path().canonicalize().expect("canonicalize");
+    let outputs = tempfile::tempdir().expect("outputs");
+    fs::write(outputs.path().join("gen.py"), b"x = 1\n").expect("write");
+    fs::create_dir_all(root.join("bazel-buildtools")).expect("mkdir authored");
+    fs::write(root.join("bazel-buildtools/real.py"), b"y = 2\n").expect("write");
+    std::os::unix::fs::symlink(outputs.path(), root.join("bazel-myws")).expect("symlink");
+    let config = crate::config::default_for_root(&root);
+    let filters = Filters::build(&config, Vec::new(), crate::scan_retrieval::Retrieval::none()).expect("build filters");
+    let pruner = filters.dir_pruner(Some(&root));
+    let visited: Vec<String> = ignore_walk_builder(&root, false, true)
+        .filter_entry(move |dent| pruner.keep(dent))
+        .build()
+        .flatten()
+        .filter_map(|d| {
+            d.path()
+                .strip_prefix(&root)
+                .ok()
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .collect();
+    assert!(visited.iter().any(|p| p == "bazel-buildtools/real.py"), "{visited:?}");
+    assert!(!visited.iter().any(|p| p.starts_with("bazel-myws/")), "{visited:?}");
+}

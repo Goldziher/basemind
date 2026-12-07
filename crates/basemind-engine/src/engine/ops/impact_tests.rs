@@ -55,7 +55,7 @@ fn the_walk_reports_each_file_once_at_its_depth_and_marks_cycles() {
     let graph = chain_graph();
     let one = answer(&graph, targets(&["leaf"]), WalkLimits::new(None), Tiers::RUNTIME);
     assert_eq!(rows(&one), [("mid".to_string(), 1, "leaf".to_string(), false)]);
-    assert_eq!((one.truncated, one.truncated_reason), (true, Some("depth")));
+    assert_eq!((one.truncated, one.truncated_reason), (true, Some("depth".to_string())));
 
     let deep = answer(
         &graph,
@@ -91,7 +91,7 @@ fn the_walk_reports_each_file_once_at_its_depth_and_marks_cycles() {
     );
     assert_eq!(down.dependencies_truncated_reason, None);
     let shallow = answer(&graph, targets(&["top"]), WalkLimits::new(None), Tiers::RUNTIME);
-    assert_eq!(shallow.dependencies_truncated_reason, Some("depth"));
+    assert_eq!(shallow.dependencies_truncated_reason, Some("depth".to_string()));
 
     let from_cycle = answer(&graph, targets(&["q"]), WalkLimits::new(None), Tiers::RUNTIME);
     assert_eq!(from_cycle.targets_in_cycles, [RelPath::from("q")]);
@@ -235,7 +235,7 @@ mod scanned {
         for caller in &impact.callers {
             assert_eq!(
                 caller.proven,
-                matches!(caller.resolution, "same_file" | "imported"),
+                matches!(caller.resolution.as_str(), "same_file" | "imported"),
                 "{caller:?}"
             );
         }
@@ -283,7 +283,7 @@ mod scanned {
         assert!(shallow.callers.iter().all(|caller| caller.depth == 1));
         assert_eq!(
             shallow.callers_truncated_reason,
-            sea_proven.then_some("depth"),
+            sea_proven.then_some("depth".to_string()),
             "depth 1 stops short of the proven caller `sea`'s callers"
         );
     }
@@ -305,6 +305,198 @@ mod scanned {
             ..ImpactParams::default()
         })
         .expect("impact")
+    }
+
+    /// One Rust file with no imports: a healthy index whose answers must keep exactly the shape
+    /// they had before the degraded summary existed. The literal is the pre-change JSON.
+    #[test]
+    fn a_healthy_index_answers_byte_for_byte_as_before() {
+        crate::store::init_isolated_cache();
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(dir.path(), "basemind.toml", "");
+        write(
+            dir.path(),
+            "Cargo.toml",
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        );
+        write(dir.path(), "src/lib.rs", "pub fn a() {}\n");
+        let ws = scanned_workspace(dir.path(), false);
+        let response = ws
+            .code_impact(ImpactParams {
+                path: Some(RelPath::from("src/lib.rs")),
+                ..ImpactParams::default()
+            })
+            .expect("impact");
+
+        assert_eq!(
+            serde_json::to_string(&response.coverage).expect("coverage json"),
+            r#"{"files":0,"edges":0,"languages":[{"language":"rust","files":1,"importers":0,"edges":0,"external":0,"unresolved":0}],"no_imports":["rust"],"skipped_files":1}"#
+        );
+        let mut actual = serde_json::to_value(&response).expect("json");
+        actual["elapsed_us"] = 0.into();
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "target": "file",
+                "targets": ["src/lib.rs"],
+                "not_in_graph": ["src/lib.rs"],
+                "depth": 1,
+                "affected_files": 0,
+                "affected": [],
+                "impacted_files": 0,
+                "buckets": {"prod": 0, "config": 0, "test": 0, "external": 0},
+                "order": [{"path": "src/lib.rs", "depth": 0, "bucket": "prod"}],
+                "coverage": {
+                    "files": 0,
+                    "edges": 0,
+                    "languages": [{
+                        "language": "rust",
+                        "files": 1,
+                        "importers": 0,
+                        "edges": 0,
+                        "external": 0,
+                        "unresolved": 0
+                    }],
+                    "no_imports": ["rust"],
+                    "skipped_files": 1
+                },
+                "elapsed_us": 0
+            })
+        );
+    }
+
+    /// A file over the stack-graph node cap: its references are name-only, and the shared coverage,
+    /// the status and the reference answers say why instead of leaving "nothing depends on it" to
+    /// be read as proven.
+    #[cfg(feature = "code-intel-stack")]
+    #[test]
+    fn an_over_cap_file_reports_node_cap_in_the_coverage_the_status_and_code_refs() {
+        use crate::engine::types::index::IndexStatusParams;
+        use crate::engine::types::refs::{CodeRefsParams, CodeRefsResult};
+
+        let body = crate::intel::degraded::over_cap_python();
+        let (_dir, ws) = workspace_with_files(&[("big.py", body.as_str())]);
+        let response = ws
+            .code_impact(ImpactParams {
+                path: Some(RelPath::from("big.py")),
+                ..ImpactParams::default()
+            })
+            .expect("impact");
+        let degraded = response.coverage.resolution_degraded.expect("node_cap reported");
+        assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
+        assert_eq!(degraded.examples[0].path, RelPath::from("big.py"));
+
+        let status = ws.index_status(IndexStatusParams::default()).expect("status");
+        let degraded = status
+            .resolution_degraded
+            .clone()
+            .expect("status reports the same summary");
+        assert_eq!(degraded.by_reason.get("node_cap"), Some(&1));
+        assert_eq!(degraded.examples[0].path, RelPath::from("big.py"));
+        let status_json = serde_json::to_value(&status).expect("status json");
+        assert_eq!(
+            status_json["resolution_degraded"]["by_reason"]["node_cap"], 1,
+            "{status_json}"
+        );
+
+        let refs = |relation: Option<&str>, name: &str, path: Option<&str>| {
+            ws.code_refs(CodeRefsParams {
+                name: Some(name.to_string()),
+                relation: relation.map(str::to_string),
+                path: path.map(RelPath::from),
+                line: None,
+                column: None,
+                depth: None,
+                match_mode: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                resolution: None,
+                changed: None,
+                encoding: Default::default(),
+            })
+            .expect("code_refs")
+        };
+        let implementation_note = match refs(Some("implementations"), "Trait", None) {
+            CodeRefsResult::Implementations(answer) => answer.resolution_note.expect("implementations say why"),
+            other => panic!("expected implementations, got {other:?}"),
+        };
+        assert!(
+            implementation_note.contains("node_cap") && implementation_note.contains("big.py"),
+            "{implementation_note}"
+        );
+        let caller_note = match refs(Some("callers"), "big", Some("big.py")) {
+            CodeRefsResult::Callers(answer) => answer.resolution_note.expect("callers say why"),
+            other => panic!("expected callers, got {other:?}"),
+        };
+        assert!(caller_note.contains("node_cap"), "{caller_note}");
+    }
+
+    /// A repository with no degraded file answers exactly as before: no summary appears on the
+    /// status, and `code_refs` keeps the note (or its absence) it always had.
+    #[test]
+    fn a_healthy_index_answers_code_refs_and_the_status_as_before() {
+        use crate::engine::types::refs::{CodeRefsParams, CodeRefsResult};
+
+        let (_dir, ws) = workspace_with_files(&[]);
+        let status = ws
+            .index_status(crate::engine::types::index::IndexStatusParams::default())
+            .expect("status");
+        let status_json = serde_json::to_value(&status).expect("status json");
+        assert!(
+            status_json.get("resolution_degraded").is_none(),
+            "absent, not null: {status_json}"
+        );
+
+        let callers = match ws
+            .code_refs(CodeRefsParams {
+                name: Some("bee".to_string()),
+                relation: None,
+                path: Some(RelPath::from("src/b.rs")),
+                line: None,
+                column: None,
+                depth: None,
+                match_mode: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                resolution: None,
+                changed: None,
+                encoding: Default::default(),
+            })
+            .expect("callers")
+        {
+            CodeRefsResult::Callers(answer) => answer,
+            other => panic!("expected callers, got {other:?}"),
+        };
+        assert_eq!(callers.resolution_note.as_deref(), Some("unsupported for rust"));
+
+        let implementations = match ws
+            .code_refs(CodeRefsParams {
+                name: Some("Trait".to_string()),
+                relation: Some("implementations".to_string()),
+                path: None,
+                line: None,
+                column: None,
+                depth: None,
+                match_mode: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                resolution: None,
+                changed: None,
+                encoding: Default::default(),
+            })
+            .expect("implementations")
+        {
+            CodeRefsResult::Implementations(answer) => answer,
+            other => panic!("expected implementations, got {other:?}"),
+        };
+        let implementations_json = serde_json::to_value(&implementations).expect("json");
+        assert!(
+            implementations_json.get("resolution_note").is_none(),
+            "absent, not null: {implementations_json}"
+        );
     }
 
     #[test]
@@ -451,7 +643,7 @@ mod scanned {
                 ..ImpactParams::default()
             })
             .expect("impact");
-        assert_eq!((changed.target, changed.scope_files), ("diff", Some(1)));
+        assert_eq!((changed.target.as_str(), changed.scope_files), ("diff", Some(1)));
         assert_eq!(changed.targets, [RelPath::from("src/c.rs")]);
         assert_eq!(affected(&changed), [("src/d.rs".to_string(), 1)]);
 
@@ -518,11 +710,17 @@ mod scanned {
         }
     }
 
-    /// Two `render` definitions in different files, each called from its own file.
+    /// Two `render` definitions in different files, each called from its own file. Their parameter
+    /// types differ so their `symbol_id`s do: an id names the definition's identity, not its file.
     fn two_renders() -> (tempfile::TempDir, Workspace) {
+        // The two definitions differ in their parameter list so their `symbol_id`s differ: an id is
+        // content-independent, and two identical definitions would share one.
         workspace_with_files(&[
             ("src/e.rs", "pub fn render() {}\npub fn use_e() { render(); }\n"),
-            ("src/f.rs", "pub fn render() {}\npub fn use_f() { render(); }\n"),
+            (
+                "src/f.rs",
+                "pub fn render(value: u32) { let _ = value; }\npub fn use_f() { render(); }\n",
+            ),
             ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n"),
         ])
     }
@@ -597,13 +795,13 @@ mod scanned {
             .callers
             .iter()
             .filter_map(|caller| caller.holder.as_ref())
-            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind))
+            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind.clone()))
             .collect();
         assert_eq!(
             holders,
             [
-                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function"),
-                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function"),
+                ("src/e.rs".to_string(), "use_e".to_string(), 2, "function".to_string()),
+                ("src/f.rs".to_string(), "use_f".to_string(), 2, "function".to_string()),
             ],
             "every name-only site names its holder"
         );
@@ -642,6 +840,23 @@ mod scanned {
     }
 
     #[test]
+    fn a_symbol_id_resolution_is_cached_until_the_index_changes() {
+        let (_dir, ws) = two_renders();
+        let id = id_of(&ws, "src/f.rs", 1);
+        assert_eq!(ws.symbol_ids.builds(), 0, "nothing is built before an id is used");
+        resolve_symbol_id(&ws, "code impact", &id).expect("first resolution");
+        resolve_symbol_id(&ws, "code impact", &id).expect("second resolution");
+        assert_eq!(
+            ws.symbol_ids.builds(),
+            1,
+            "a second resolution reuses the generation's map"
+        );
+        ws.note_index_changed();
+        resolve_symbol_id(&ws, "code impact", &id).expect("third resolution");
+        assert_eq!(ws.symbol_ids.builds(), 2, "an index change invalidates the cached map");
+    }
+
+    #[test]
     fn a_symbol_id_pins_the_same_definition_as_its_path_and_line() {
         let (_dir, ws) = two_renders();
         let by_id = ws
@@ -671,6 +886,7 @@ mod scanned {
                 limit: None,
                 cursor: None,
                 max_tokens: None,
+                encoding: Default::default(),
                 resolution: None,
                 changed: None,
             };
@@ -727,6 +943,35 @@ mod scanned {
         assert_eq!(ids.len(), 2, "{:?}", impact.callers);
         assert_ne!(ids[0], ids[1]);
         assert!(ids.iter().all(|id| is_symbol_id(id)), "{ids:?}");
+    }
+
+    #[test]
+    fn a_symbol_id_shared_by_two_identical_definitions_is_refused_with_each_place() {
+        let (_dir, ws) = workspace_with_files(&[
+            ("src/e.rs", "pub fn render() {}\npub fn use_e() { render(); }\n"),
+            ("src/f.rs", "pub fn render() {}\npub fn use_f() { render(); }\n"),
+            ("src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n"),
+        ]);
+        let id = id_of(&ws, "src/e.rs", 1);
+        assert_eq!(
+            id,
+            id_of(&ws, "src/f.rs", 1),
+            "identical definitions share one identity"
+        );
+        let refused = match ws.code_impact(ImpactParams {
+            symbol: Some(id),
+            ..ImpactParams::default()
+        }) {
+            Err(EngineError::InvalidArgument(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(refused.contains("names 2 definitions"), "{refused}");
+        assert!(
+            refused.contains("src/e.rs:1") && refused.contains("src/f.rs:1"),
+            "{refused}"
+        );
+        // The name with a pin still resolves the one definition, which is the way out.
+        assert_eq!(pinned(&ws, "src/e.rs", Some(1)).definitions.len(), 1);
     }
 
     #[test]

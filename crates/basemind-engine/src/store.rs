@@ -44,9 +44,10 @@ pub use crate::store_layout::{
     BLOBS_DIR, CACHE_DIR, DATA_HOME_ENV, INDEX_FILE, LOCK_FILE, LOCK_META_FILE, MEMORY_STORE_DIR, PartialScan,
     REPOS_DIR, STATUS_SIDECAR_FILE, STATUS_SIDECAR_SCHEMA_VER, ScanHealth, StatusSidecar, VIEW_STAGED, VIEW_WORKING,
     VIEWS_DIR, WORKSPACE_MARKER_FILE, WORKSPACES_DIR, WorkspaceMarker, count_fm_blobs, ensure_workspace_marker,
-    ensure_workspace_marker_for, global_blobs_dir, memory_store_dir, read_status_sidecar, read_workspace_marker,
-    repo_group_dir, repo_group_key, status_sidecar_path, update_status_health, view_name_for_rev, workspace_cache_dir,
-    workspace_key, write_status_sidecar,
+    ensure_workspace_marker_for, global_blobs_dir, is_known_view, memory_store_dir, read_status_sidecar,
+    read_workspace_marker, repo_group_dir, repo_group_key, scan_command_for_view, status_sidecar_path,
+    update_status_health, view_name_for_rev, workspace_cache_dir, workspace_cache_dir_of, workspace_key,
+    write_status_sidecar,
 };
 pub use crate::store_lock_backend::SharedLock;
 pub use crate::workspace_id::StoreIdentity;
@@ -108,8 +109,8 @@ pub enum StoreError {
     #[error("inverted index error: {0}")]
     Index(#[from] IndexError),
     #[error(
-        "view {view:?} has not been scanned; run `basemind scan --view {view}` \
-         (or omit --view to use the working view)"
+        "view {view:?} has not been scanned; run `{}` (or omit --view to use the working view)",
+        crate::store_layout::scan_command_for_view(view)
     )]
     ViewNotScanned { view: String },
 }
@@ -135,7 +136,8 @@ impl StoreError {
 pub use crate::store_group_live::{LivenessUnknown, doc_key};
 pub use crate::store_lock::{LOCK_CONTENTION_HELP, LockHolder, LockMeta, WriterProbe, probe_writer_lock};
 pub(crate) use crate::store_lock::{
-    acquire_lock, acquire_lock_as, lock_contention_message, try_acquire_lock_as, writer_lock_is_held,
+    QUERY_WAIT, acquire_lock, acquire_lock_as, acquire_lock_waiting_as, lock_contention_message, try_acquire_lock_as,
+    writer_lock_is_held,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -263,6 +265,12 @@ pub struct FileEntry {
     /// read. Additive within the minor: a map without the field decodes to `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_oid: Option<String>,
+    /// What the file's code-chunk sidecar held when this entry was written, so a warm scan decides
+    /// the file is unchanged without opening the sidecar ([`crate::chunk_stamp`]). `None` for a map
+    /// that predates it, a scan with chunking off or a file with no sidecar; the next scan that finds
+    /// the sidecar stamps it. Additive within the minor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk_stamp: Option<crate::chunk_stamp::ChunkStamp>,
 }
 
 /// Per-document index entry — the doc-tier analogue of [`FileEntry`]. Records the content hash of
@@ -307,97 +315,28 @@ pub struct DocEntry {
     pub config_digest: String,
 }
 
-pub struct Store {
-    pub root: PathBuf,
-    /// The workspace and group identities the store's directories are named by: derived from
-    /// [`Store::root`] unless the host supplied them ([`Store::open_with_identity`]).
-    pub identity: crate::workspace_id::StoreIdentity,
-    pub basemind_dir: PathBuf,
-    /// Directory holding the content-addressed blob cache (`<hash>.{fm,doc,rref,chunk}.msgpack`, flat
-    /// or in the bucket named for the first two digits of its hash, by the namespace's layout:
-    /// `store_blob_layout`).
-    /// The GLOBAL blob store at `<data home>/cache/blobs/`, shared by every workspace on the
-    /// machine, so byte-identical files across repositories/worktrees are extracted + embedded
-    /// exactly once. Per-workspace state (views, LanceDB, lock) lives under [`Store::basemind_dir`].
-    /// See [`global_blobs_dir`].
-    pub blobs_dir: PathBuf,
-    /// The blob store every blob read goes through: the filesystem store over
-    /// [`Store::blobs_dir`] unless the host supplied one ([`Store::with_blob_store`]).
-    pub(crate) blobs: crate::store_blob_backend::SharedBlobStore,
-    /// Whether [`Store::blobs`] was supplied by the host, so the filesystem presence cache does not
-    /// speak for it.
-    pub(crate) blobs_injected: bool,
-    /// Which blobs of [`Store::blobs_dir`] are in place, answered from memory
-    /// ([`crate::store_blob_presence`]); shared with the sweeps that delete blobs.
-    pub(crate) blob_presence: std::sync::Arc<crate::store_blob_presence::BlobPresence>,
-    /// The data home this store was opened under: where the other workspaces of its group live.
-    pub data_root: crate::data_root::DataRoot,
-    /// Always `true` since the blob store went global: a standalone Store references only ONE
-    /// workspace's index, so it can never enumerate the full live blob set across all workspaces.
-    /// Auto-GC (boot + background) is therefore disabled here — reference-counted GC that spans
-    /// every workspace is the daemon's job. Retained (rather than removed) so the auto-GC skip in
-    /// `mcp::background::run_background_gc` and the boot path keep compiling unchanged.
-    pub blobs_shared: bool,
-    pub view_dir: PathBuf,
-    pub view: String,
-    pub index: Index,
-    /// Which content hashes `index.files` holds, kept in step by [`Store::upsert`] / [`Store::remove`]
-    /// so "does any file still hold this content" is a lookup, not a pass over the manifest. Mutate
-    /// `index.files` through those two methods only.
-    hash_refs: HashRefs,
-    /// The keys of `index.files`, `doc_files` and `doc_tombstones` in sorted order, kept in step by
-    /// the mutators below so the entries under a directory are a range lookup. Mutate those maps
-    /// through the store's methods only.
-    pub(crate) key_order: KeyOrder,
-    /// What `index` changed since its last flush, so a flush appends the changed entries instead of
-    /// rewriting the whole file map (see [`file_map_log`]).
-    file_map: file_map_log::FileMapState,
-    /// This view's handle on the group index (`cache/groups/<group>/index.fjall/`, ADR-0028). Every
-    /// read and write goes through `IndexDb`, which is cheap to clone (internally Arc'd).
-    /// `None` for a read-only open in a process that holds no handle on the group (ADR-0036):
-    /// callers must handle the absence.
-    pub index_db: Option<IndexDb>,
-    /// Where a daemon-hosted read store borrows the index for each read (ADR-0042): the pool
-    /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
-    /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
-    pub index_source: Option<IndexSource>,
-    /// LanceDB-backed vector store. Lazy-opened on first document insert so a
-    /// vanilla code-only scan doesn't pay the LanceDB startup cost.
-    #[cfg(feature = "intelligence")]
-    pub lance: Option<LanceStore>,
-    /// Why the vector store could not be opened in this scan pass. The pass's later opens fail at
-    /// once instead of each waiting out another holder of the store's open lock again.
-    #[cfg(feature = "intelligence")]
-    pub(crate) lance_unavailable: Option<String>,
-    /// True when this open discarded a view index written under another schema (a release-minor
-    /// bump): every blob that index referenced is now unreferenced, so the first scan of the
-    /// rebuilt view should be followed by a blob sweep (see `Store::displaced_blobs_pending`).
-    pub reset_stale_schema: bool,
-    /// True when the fjall index was empty or just wiped (a partition-revision bump) while the file
-    /// map was populated: symbol / call / reference reads would answer empty until a full scan
-    /// rebuilds it. A writer open also empties the file map, in memory and on disk, so that scan
-    /// re-extracts every file (blobs are reused by hash) instead of skipping them as unchanged over
-    /// an empty index. A read-only open sets it for an index of an older schema, which it leaves
-    /// untouched and unopened (`index_db` is `None`) for the scan to replace.
-    pub index_rebuild_needed: bool,
-    /// The view's per-view index of a release up to 0.33 is still on disk, its notes already in the
-    /// group's store: [`Store::reap_legacy_index`] deletes it once a scan's free-space check passes.
-    legacy_index_adopted: bool,
-    /// Paths whose vector rows are not written yet (see [`crate::store_pending`]).
-    pub pending_vectors: crate::store_pending::PendingVectors,
-    /// Document keys ([`doc_key`]) the file map stopped naming since the last document sweep, by
-    /// [`Store::upsert_doc`] and [`Store::remove_doc`]: an incremental pass checks only these.
-    pub(crate) dropped_doc_keys: Vec<String>,
-    /// Declared last: fields drop in order, and the lock must outlive the index handle above.
-    _lock: Option<Box<dyn crate::store_lock_backend::WorkspaceLockGuard>>,
-    /// The lock this store takes at open and again when a read-only store is upgraded to write.
-    pub(crate) lock: crate::store_lock_backend::SharedLock,
-}
+mod fields;
+pub use fields::Store;
 
 /// How a read store borrows another store's index handle per call ([`Store::index_source`]).
 pub type IndexSource = std::sync::Arc<dyn Fn() -> Option<IndexDb> + Send + Sync>;
 
 impl Store {
+    /// The repository root this store was opened at.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The workspace cache directory holding this view's file map, lock and status.
+    pub fn basemind_dir(&self) -> &Path {
+        &self.basemind_dir
+    }
+
+    /// The view this store describes (`working`, `staged`, `rev-<sha7>`).
+    pub fn view(&self) -> &str {
+        &self.view
+    }
+
     /// The index handle a read uses, owned for the call: this store's own, or the one its
     /// [`index_source`](Self::index_source) lends. `None` when the session holds no index.
     pub(crate) fn index_handle(&self) -> Option<IndexDb> {
@@ -407,17 +346,21 @@ impl Store {
         }
     }
 
-    /// Own the effective read snapshot so indexed queries can release the store lock.
-    pub fn read_index_view(&self) -> Option<std::sync::Arc<dyn crate::index::view::IndexView>> {
-        self.index_handle()
-            .map(|db| std::sync::Arc::new(crate::index::view::StandaloneView(db)) as _)
-    }
+    internal_method!(
+        /// Own the effective read snapshot so indexed queries can release the store lock.
+        fn read_index_view(&self) -> Option<std::sync::Arc<dyn crate::index::view::IndexView>> {
+            self.index_handle()
+                .map(|db| std::sync::Arc::new(crate::index::view::StandaloneView(db)) as _)
+        }
+    );
 
-    /// A read view over the fjall index, or `None` when this session holds none. Every index read
-    /// goes through it (see [`crate::index::view`]).
-    pub fn index_view(&self) -> Option<crate::index::view::StandaloneView<&IndexDb>> {
-        self.index_db.as_ref().map(IndexDb::view)
-    }
+    internal_method!(
+        /// A read view over the fjall index, or `None` when this session holds none. Every index read
+        /// goes through it (see [`crate::index::view`]).
+        fn index_view(&self) -> Option<crate::index::view::StandaloneView<&IndexDb>> {
+            self.index_db.as_ref().map(IndexDb::view)
+        }
+    );
 
     /// Open the store for a specific view. View names are flat strings: `"working"`,
     /// `"staged"`, `"rev-<sha7>"`. Each view has its own `index.msgpack` under
@@ -447,6 +390,7 @@ impl Store {
     /// [`Store::open_with_identity`] taking the workspace lock through `lock`: acquired once at open,
     /// again only when a read-only store is upgraded for a scan, and released when the store drops. A
     /// lock that refuses fails the open with the store-busy error ([`StoreError::Locked`]).
+    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
     pub fn open_with_lock(
         root: &Path,
         view: &str,
@@ -464,8 +408,8 @@ impl Store {
         // but still unlocked, delete them, and leave `flush()` writing into a directory that no
         // longer exists. ~keep
         let held = lock.acquire(&basemind_dir, holder)?;
-        let blobs_dir = data_root.global_blobs_dir();
-        ensure_dir(&blobs_dir)?;
+        let namespace = data_root.global_blobs_dir();
+        ensure_dir(&namespace)?;
         let blobs_shared = true;
         ensure_dir(&basemind_dir.join(VIEWS_DIR))?;
         migrate_legacy_index_into_views(&basemind_dir)?;
@@ -503,10 +447,10 @@ impl Store {
             root: root.to_path_buf(),
             identity,
             basemind_dir,
-            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
-            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&namespace),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(namespace.clone())),
             blobs_injected: false,
-            blobs_dir,
+            blobs_dir: namespace,
             data_root,
             blobs_shared,
             view_dir,
@@ -526,6 +470,8 @@ impl Store {
             dropped_doc_keys: Vec::new(),
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
+            #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+            namespace_cache: crate::intel::module_namespaces::NamespaceCache::default(),
             _lock: Some(held),
             lock,
         };
@@ -548,7 +494,7 @@ impl Store {
     /// the lock file. ~keep
     pub fn ensure_dirs(&self) -> Result<(), StoreError> {
         ensure_dir(&self.basemind_dir)?;
-        ensure_dir(&self.blobs_dir)?;
+        ensure_dir(self.blobs_dir())?;
         ensure_dir(&self.basemind_dir.join(VIEWS_DIR))?;
         ensure_dir(&self.view_dir)?;
         Ok(())
@@ -564,12 +510,13 @@ impl Store {
             view,
             Some(group::ReadAccess::HeldHandle),
             StoreIdentity::from_root(root),
+            false,
         )
     }
 
     /// [`Store::open_read_only`] under a host-supplied `identity` ([`Store::open_with_identity`]).
     pub fn open_read_only_with_identity(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity)
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::HeldHandle), identity, false)
     }
 
     /// [`Store::open_read_only`] for one CLI command run with no daemon: when this process holds no
@@ -582,7 +529,13 @@ impl Store {
             view,
             Some(group::ReadAccess::BriefLock),
             StoreIdentity::from_root(root),
+            false,
         )
+    }
+
+    /// [`Store::open_for_query`] under a host-supplied `identity` ([`Store::open_with_identity`]).
+    pub fn open_for_query_with_identity(root: &Path, view: &str, identity: StoreIdentity) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, Some(group::ReadAccess::BriefLock), identity, false)
     }
 
     /// Open read-only WITHOUT ever touching the Fjall index (`index_db` is always `None`, so reads
@@ -593,16 +546,30 @@ impl Store {
     /// entirely leaves the daemon free to hold it; the daemon's own hosted read store attaches the
     /// writer's handle to a store opened this way.
     pub fn open_read_only_no_index(root: &Path, view: &str) -> Result<Self, StoreError> {
-        Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root))
+        Self::open_read_only_inner(root, view, None, StoreIdentity::from_root(root), false)
+    }
+
+    /// [`Store::open_read_only_no_index`] under a host-supplied `identity`
+    /// ([`Store::open_with_identity`]).
+    pub fn open_read_only_no_index_with_identity(
+        root: &Path,
+        view: &str,
+        identity: StoreIdentity,
+    ) -> Result<Self, StoreError> {
+        Self::open_read_only_inner(root, view, None, identity, false)
     }
 
     /// Shared body for the read-only opens. `index_access` says how the group index may be reached,
     /// `None` for never (see [`Store::open_read_only`] vs [`Store::open_read_only_no_index`]).
-    fn open_read_only_inner(
+    /// `held_view` allows the index of another view to open while this process holds the workspace
+    /// write lock, for [`Store::open_held_view`] alone.
+    #[allow(deprecated)] // the deprecated field is still the storage; the accessor reads it
+    pub(crate) fn open_read_only_inner(
         root: &Path,
         view: &str,
         index_access: Option<group::ReadAccess>,
         identity: StoreIdentity,
+        held_view: bool,
     ) -> Result<Self, StoreError> {
         let data_root = crate::data_root::DataRoot::current();
         let basemind_dir = data_root.workspace_cache_dir_of(&identity.workspace);
@@ -610,7 +577,7 @@ impl Store {
             let _ = migrate_legacy_index_into_views(&basemind_dir);
             ensure_workspace_marker_for(&basemind_dir, root, &identity.group);
         }
-        let blobs_dir = data_root.global_blobs_dir();
+        let namespace = data_root.global_blobs_dir();
         let blobs_shared = true;
         let view_dir = basemind_dir.join(VIEWS_DIR).join(view);
         if view != VIEW_WORKING && !view_dir.join(INDEX_FILE).exists() {
@@ -641,7 +608,8 @@ impl Store {
         if matches!(index_access, Some(group::ReadAccess::BriefLock)) {
             wait_for_embed_worker(&basemind_dir);
         }
-        let index_db = if let Some(access) = index_access.filter(|_| schema_ok && !writer_lock_is_held(&basemind_dir)) {
+        let may_read_group = !writer_lock_is_held(&basemind_dir) || (held_view && group::group_is_held(&identity));
+        let index_db = if let Some(access) = index_access.filter(|_| schema_ok && may_read_group) {
             let (db, rebuild) = group::open_index_read_only(&identity, view, &index, access)?;
             index_rebuild_needed |= rebuild;
             db
@@ -659,10 +627,10 @@ impl Store {
             root: root.to_path_buf(),
             identity,
             basemind_dir,
-            blob_presence: crate::store_blob_presence::BlobPresence::shared(&blobs_dir),
-            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(blobs_dir.clone())),
+            blob_presence: crate::store_blob_presence::BlobPresence::shared(&namespace),
+            blobs: std::sync::Arc::new(crate::store_blob_backend::FsBlobStore::new(namespace.clone())),
             blobs_injected: false,
-            blobs_dir,
+            blobs_dir: namespace,
             data_root,
             blobs_shared,
             view_dir,
@@ -682,6 +650,8 @@ impl Store {
             dropped_doc_keys: Vec::new(),
             file_map: file_map_log::FileMapState::new(),
             index_source: None,
+            #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+            namespace_cache: crate::intel::module_namespaces::NamespaceCache::default(),
             _lock: None,
             lock: crate::store_lock_backend::SharedLock::default(),
         };
@@ -689,39 +659,41 @@ impl Store {
         Ok(store)
     }
 
-    /// Lazy-open the repository group's code-chunk vector store for `embedding_model` at `dim`
-    /// ([`crate::lance::code_store_dir`]). Subsequent calls return the cached handle; the first call
-    /// pays the connection + table-init cost. The store is shared by every worktree of the group, and
-    /// the open removes the per-workspace `lance/` directory an earlier build kept it in: its rows
-    /// were keyed by path, and the next scan writes this view's from the cached chunk blobs without
-    /// embedding again.
-    ///
-    /// A mismatch between the stored `(dim, embedding_model)` and the values passed here wipes the
-    /// whole store directory and rebuilds it, the standard schema-bump migration story for the vector
-    /// store.
-    ///
-    /// An open that fails is not tried again until [`Self::retry_vector_store`]: the error is
-    /// remembered and returned at once.
-    #[cfg(feature = "intelligence")]
-    pub fn lance_or_open(&mut self, dim: u16, embedding_model: &str) -> Result<&LanceStore, anyhow::Error> {
-        if self.lance.is_none() {
-            if let Some(reason) = &self.lance_unavailable {
-                return Err(anyhow::anyhow!("{reason} (in an earlier open of this scan pass)"));
+    internal_method!(
+        /// Lazy-open the repository group's code-chunk vector store for `embedding_model` at `dim`
+        /// ([`crate::lance::code_store_dir`]). Subsequent calls return the cached handle; the first call
+        /// pays the connection + table-init cost. The store is shared by every worktree of the group, and
+        /// the open removes the per-workspace `lance/` directory an earlier build kept it in: its rows
+        /// were keyed by path, and the next scan writes this view's from the cached chunk blobs without
+        /// embedding again.
+        ///
+        /// A mismatch between the stored `(dim, embedding_model)` and the values passed here wipes the
+        /// whole store directory and rebuilds it, the standard schema-bump migration story for the vector
+        /// store.
+        ///
+        /// An open that fails is not tried again until [`Self::retry_vector_store`]: the error is
+        /// remembered and returned at once.
+        #[cfg(feature = "intelligence")]
+        fn lance_or_open(&mut self, dim: u16, embedding_model: &str) -> Result<&LanceStore, anyhow::Error> {
+            if self.lance.is_none() {
+                if let Some(reason) = &self.lance_unavailable {
+                    return Err(anyhow::anyhow!("{reason} (in an earlier open of this scan pass)"));
+                }
+                let dir = crate::lance::code_store_dir_of(&self.identity.group, embedding_model, dim);
+                let store = LanceStore::open(&dir, dim, embedding_model)
+                    .inspect_err(|error| self.lance_unavailable = Some(format!("{error:#}")))?;
+                self.lance = Some(store);
+                let legacy = self.basemind_dir.join(LANCE_DIR);
+                if legacy.is_dir()
+                    && let Err(error) = std::fs::remove_dir_all(&legacy)
+                {
+                    tracing::debug!(%error, dir = %legacy.display(), "removing the workspace's old vector store failed");
+                }
             }
-            let dir = crate::lance::code_store_dir_of(&self.identity.group, embedding_model, dim);
-            let store = LanceStore::open(&dir, dim, embedding_model)
-                .inspect_err(|error| self.lance_unavailable = Some(format!("{error:#}")))?;
-            self.lance = Some(store);
-            let legacy = self.basemind_dir.join(LANCE_DIR);
-            if legacy.is_dir()
-                && let Err(error) = std::fs::remove_dir_all(&legacy)
-            {
-                tracing::debug!(%error, dir = %legacy.display(), "removing the workspace's old vector store failed");
-            }
+            // SAFETY of unwrap: we just populated it on the line above when None.
+            Ok(self.lance.as_ref().expect("lance store just populated"))
         }
-        // SAFETY of unwrap: we just populated it on the line above when None.
-        Ok(self.lance.as_ref().expect("lance store just populated"))
-    }
+    );
 
     /// Begin a scan pass: a vector store an earlier pass could not open is tried again.
     pub fn retry_vector_store(&mut self) {
@@ -865,43 +837,25 @@ impl Store {
         self.file_map.bytes_written()
     }
 
-    /// Refresh the cheap `status.json` sidecar for a shell statusline (see [`StatusSidecar`]).
-    ///
-    /// A no-op for non-working views: the statusline only ever reflects the working view, and writing
-    /// from a `staged`/`rev-*` scan would clobber it with the wrong counts. Best-effort — a failed
-    /// write is swallowed by [`write_status_sidecar`], so it never affects a scan's success.
-    ///
-    /// Keeps the completeness fields the last full scan recorded: an incremental update refreshes
-    /// counts but must not mark a partial or unresolved index healthy.
-    pub fn write_status_sidecar(&self) {
-        let health = read_status_sidecar(&self.basemind_dir).map_or_else(ScanHealth::complete, |s| s.health());
-        self.write_status_sidecar_with(&health);
+    /// Distinct contents `index.files` holds: the count the status sidecar records as `blob_count`.
+    pub(crate) fn distinct_blob_count(&self) -> usize {
+        self.hash_refs.distinct()
     }
 
-    /// [`Self::write_status_sidecar`] recording `health` — what a full scan states about itself.
-    pub fn write_status_sidecar_with(&self, health: &ScanHealth) {
-        if self.view != VIEW_WORKING {
-            return;
+    internal_method!(
+        /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is
+        /// released first. While any other handle on the group database stays open in this process (a
+        /// clone, or another view of the group) the reopen would only hand that same database back, so
+        /// it waits briefly for them to drop and then fails with [`IndexError::StillOpen`]; on any
+        /// failure `index_db` stays `None`, which the caller must treat as a dead store.
+        fn reopen_index_db(&mut self) -> Result<(), IndexError> {
+            if self.index_db.take().is_some() {
+                self.index_db = Some(group::reopen_view(&self.identity, &self.view)?);
+                self.publish_written_live_keys_if_unset();
+            }
+            Ok(())
         }
-        let file_count = self.index.files.len();
-        // This workspace's distinct contents, not a directory listing of the machine-wide blob
-        // namespace, which every watcher batch paid for and which counted every workspace's blobs. ~keep
-        let blob_count = self.hash_refs.distinct();
-        write_status_sidecar(&self.basemind_dir, file_count, blob_count, health);
-    }
-
-    /// Drop and reopen the Fjall index, replacing a poisoned handle with a fresh one. Our handle is
-    /// released first. While any other handle on the group database stays open in this process (a
-    /// clone, or another view of the group) the reopen would only hand that same database back, so
-    /// it waits briefly for them to drop and then fails with [`IndexError::StillOpen`]; on any
-    /// failure `index_db` stays `None`, which the caller must treat as a dead store.
-    pub fn reopen_index_db(&mut self) -> Result<(), IndexError> {
-        if self.index_db.take().is_some() {
-            self.index_db = Some(group::reopen_view(&self.identity, &self.view)?);
-            self.publish_written_live_keys_if_unset();
-        }
-        Ok(())
-    }
+    );
 
     /// Record `health` while leaving the sidecar's counts as the last durable flush wrote them. For
     /// an aborted scan, whose in-memory file map is ahead of the unflushed `index.msgpack`.
@@ -929,15 +883,15 @@ fn ensure_dir(p: &Path) -> Result<(), StoreError> {
 /// workspace — the daemon (Track E) owns per-workspace-safe reference-counted GC. NOT called on a
 /// schema bump: `Store::open` refreshes blobs durably in place (re-extract overwrites stale blobs;
 /// orphans are reclaimed by `store_gc::run_gc`) rather than destroying the cache.
-pub(crate) fn wipe_blobs_in(blobs_dir: &Path) -> Result<(), StoreError> {
-    let _forget = crate::store_blob_presence::InvalidateOnDrop(blobs_dir);
-    if blobs_dir.exists() {
-        std::fs::remove_dir_all(blobs_dir).map_err(|source| StoreError::Io {
-            path: blobs_dir.to_path_buf(),
+pub(crate) fn wipe_blobs_in(namespace: &Path) -> Result<(), StoreError> {
+    let _forget = crate::store_blob_presence::InvalidateOnDrop(namespace);
+    if namespace.exists() {
+        std::fs::remove_dir_all(namespace).map_err(|source| StoreError::Io {
+            path: namespace.to_path_buf(),
             source,
         })?;
-        std::fs::create_dir_all(blobs_dir).map_err(|source| StoreError::Io {
-            path: blobs_dir.to_path_buf(),
+        std::fs::create_dir_all(namespace).map_err(|source| StoreError::Io {
+            path: namespace.to_path_buf(),
             source,
         })?;
     }

@@ -9,32 +9,31 @@ use crate::engine::scope::ChangeScope;
 use crate::path::RelPath;
 
 /// Arguments of `code_refs`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeRefsParams {
-    /// Name called, implemented or defined; for `importers`, whole segments of the import path. For
-    /// `callers`, a `symbol_id` (32 hex characters, as `code_outline` lists it) pins the one definition
-    /// it names, as `path` and `line` do.
+    /// Name called, implemented or defined; for `importers`, import-path segments. A `symbol_id`
+    /// pins that definition.
     #[serde(default)]
     pub name: Option<String>,
-    /// What to list (default `callers`). `definition` takes no `limit`, `cursor` or `max_tokens`.
+    /// What to list (default `callers`); `definition` takes no `limit`, `cursor` or `max_tokens`.
     #[serde(default)]
     #[schemars(extend("enum" = ["callers", "implementations", "importers", "definition", "cycles"]))]
     pub relation: Option<String>,
-    /// `callers`: the file defining `name`, to pin it. `definition`: the reference's file. `importers`/`cycles`: that file (no `name`).
+    /// `callers`: the file defining `name`, to pin it; `definition`: the reference's file;
+    /// `importers`/`cycles`: that file alone.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Needs `path`. `callers`: a 1-based line inside the definition. `definition`: the reference's line.
+    /// Needs `path`: a 1-based line inside the definition (`callers`) or of the reference (`definition`).
     #[serde(default)]
     pub line: Option<u32>,
-    /// `definition` only: 1-based column (default: where `name` is).
+    /// `definition`: 1-based column (default: where `name` is).
     #[serde(default)]
     pub column: Option<u32>,
-    /// `importers`+`path`: hops (default 1, max 5); `deeper`: more beyond.
+    /// `importers`+`path`: hops (default 1, max 5).
     #[serde(default)]
     pub depth: Option<u32>,
-    /// `exact` (default): the name or a path ending in it; `substring`: names holding it. Not with
-    /// `importers`/`definition`.
+    /// `exact` (default) or `substring` name matching; not with `importers`/`definition`.
     #[serde(default, rename = "match")]
     #[schemars(extend("enum" = ["exact", "substring"]))]
     pub match_mode: Option<String>,
@@ -47,15 +46,18 @@ pub struct CodeRefsParams {
     /// Default 6000.
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// `utf8` (default) or `utf16` columns.
+    #[serde(default)]
+    pub encoding: super::code::Encoding,
     /// `callers` only: keep these resolutions, comma-separated.
     #[serde(default)]
     pub resolution: Option<String>,
-    /// `callers` only: files changed since rev's merge base (empty: HEAD), A..B or A...B; main...HEAD+importers adds importers.
+    /// `callers`: files changed since a merge base (empty: HEAD), `A..B or A...B`; `main...HEAD+importers` adds importers.
     #[serde(default)]
     pub changed: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindReferencesParams {
     /// The callee identifier to look up. Substring match — case-sensitive, no scope
     /// resolution; both `Foo::bar()` and `bar()` register as callee `"bar"`. Use with
@@ -87,7 +89,7 @@ pub struct FindReferencesParams {
     pub scope: Option<ChangeScope>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindCallersParams {
     /// Repository-relative path of the definition file.
     pub path: RelPath,
@@ -125,7 +127,7 @@ pub struct FindCallersParams {
     pub scope: Option<ChangeScope>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GotoDefinitionParams {
     /// Repository-relative path of the file holding the reference.
     pub path: RelPath,
@@ -142,11 +144,12 @@ pub struct GotoDefinitionParams {
     pub name: String,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct DependentsResponse {
     /// Importing files, across every page. Written only beside a `next_cursor`: a page without one
     /// lists every importer.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -154,7 +157,7 @@ pub struct DependentsResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     pub paths: Vec<RelPath>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
@@ -162,11 +165,12 @@ pub struct DependentsResponse {
 
 /// Answer of `code_refs` `importers` with `path`: the files that reach it over the resolved
 /// file-level import graph (ADR-0047 decision 5), nearest first.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct GraphImportersResponse {
     /// Importing files within `depth`, across every page. Written only beside a `next_cursor`: a
     /// page without one lists every importer.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -190,19 +194,19 @@ pub struct GraphImportersResponse {
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    pub truncated_reason: Option<String>,
     /// What the graph cannot see: a language with no import resolver, or a resolve pass still
     /// running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
 }
 
 /// One import cycle of `code_refs` `cycles`: a strongly connected component of the import graph.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct ImportCycle {
     /// Every file of the cycle. Listed along the loop (each imports the next, the last the first)
     /// when one shortest loop runs through all of them, else in path order.
@@ -214,7 +218,8 @@ pub struct ImportCycle {
 
 /// Answer of `code_refs` `cycles`: the import cycles, smallest first, or with `path` the one
 /// holding that file.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct CyclesResponse {
     /// Cycles across every page.
     pub total: usize,
@@ -226,18 +231,18 @@ pub struct CyclesResponse {
     pub cycles: Vec<ImportCycle>,
     /// What a cycle of a language means, for each language a listed cycle has.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
     /// What the graph cannot see: languages with no import resolver, or a resolve pass still
     /// running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, schemars::JsonSchema)]
 pub struct ReferenceHit {
     /// The file of the call site: the key the hit is listed under.
     pub path: RelPath,
@@ -326,7 +331,7 @@ impl Serialize for ReferenceHit {
 
 /// How a `code_refs` call site was resolved (ADR-0047 decision 6), computed at query time from the
 /// resolution facts already indexed. The order is the order `resolution_counts` lists them in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     /// Binds to a definition in the same file.
@@ -419,25 +424,26 @@ fn default_is_implied(default: &Option<Resolution>) -> bool {
     matches!(default, None | Some(Resolution::NameOnly))
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindReferencesResponse {
     /// The most common `resolution` on the page; a row leaves its own out when it is this one.
     /// Unwritten when it is `name_only`.
     #[serde(skip_serializing_if = "default_is_implied")]
     pub resolution_default: Option<Resolution>,
     /// Rows per `resolution` on the page, before the filter; absent when every row is the default.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution_counts: Option<ResolutionCounts>,
     /// Matches across every page. A lower bound when `truncated`; an upper bound when a daemon that
     /// predates exact matching answered, whose substring hits are dropped page by page.
     pub total: u32,
     /// True when the scan stopped at its cap before the end of the matches: `total` is then a
     /// lower bound, and `next_cursor` resumes the scan.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<String>,
     /// True when a `max_tokens` budget dropped trailing `hits`. Page the rest with `next_cursor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -445,8 +451,15 @@ pub struct FindReferencesResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The call sites under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "references_by_path"
+    )]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -457,7 +470,7 @@ pub struct FindReferencesResponse {
     pub scope_importers_unknown: Vec<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// Lifecycle notice when the server isn't fully ready (warming/building/rescanning); absent when
     /// ready. Lets a caller tell "index still loading — retry" from a genuine empty result.
@@ -465,7 +478,8 @@ pub struct FindReferencesResponse {
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindCallersResponse {
     /// The definition the callers were pinned to.
     pub definition: DefinitionView,
@@ -478,7 +492,7 @@ pub struct FindCallersResponse {
     #[serde(skip_serializing_if = "default_is_implied")]
     pub resolution_default: Option<Resolution>,
     /// As on a name scan: rows per `resolution` on the page, before the filter.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution_counts: Option<ResolutionCounts>,
     /// Hits proven to bind to `definition`. Absent, not 0, when resolution did not run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -487,18 +501,25 @@ pub struct FindCallersResponse {
     /// predates exact matching answered, whose substring hits are dropped page by page.
     pub total: u32,
     /// As on a `code_refs` name scan: the scan stopped at its cap, so `total` is a lower bound.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
     /// True when the requested `limit` exceeded the maximum of 1000 and was lowered to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The call sites under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "references_by_path"
+    )]
     pub hits: Vec<ReferenceHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
     /// told apart from a change with no call site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -507,17 +528,17 @@ pub struct FindCallersResponse {
     /// resolver reads them: their importers are unknown, not none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scope_importers_unknown: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DefinitionView {
     pub path: RelPath,
     pub name: String,
-    pub kind: &'static str,
+    pub kind: String,
     /// 1-based line of the definition.
     pub line: u32,
     /// 1-based column of the definition.
@@ -526,36 +547,47 @@ pub struct DefinitionView {
     /// same definition again.
     pub symbol_id: String,
     /// The container chain and the name (`Parser::parse`, `Parser.parse`).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualified_name: Option<String>,
     /// The whole definition, from its first decorator or attribute.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub span: Option<super::code::SymbolSpan>,
 }
 
 /// A resolved definition site returned by `goto_definition`.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct DefinitionLocation {
     pub path: RelPath,
     /// 1-based.
     pub line: u32,
-    /// 0-based byte column.
+    /// 1-based.
     pub column: u32,
     /// The definition identifier text, when the engine recorded its span (empty otherwise).
-    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    /// The definition's stable `symbol_id`; absent when the resolved byte is no indexed symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole definition, from its first decorator or attribute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct GotoDefinitionResponse {
     /// Echo of the queried file.
     pub path: RelPath,
-    /// Normalized 1-based line / 0-based byte column of the queried position.
+    /// 1-based line of the queried position.
     pub line: u32,
+    /// 1-based column of the queried position, in `encoding`'s unit.
     pub column: u32,
     /// The resolved definition, or absent when the position holds no resolved binding
     /// (module-global, unresolved name, or a language without resolution coverage).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<DefinitionLocation>,
     /// Why there is no `definition`, when the file's language has no scope resolution:
     /// `unsupported for <language>`.
@@ -569,9 +601,13 @@ pub struct GotoDefinitionResponse {
     /// absent, since the path alone cannot tell which service answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ambiguous: Vec<DefinitionLocation>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FindImplementationsParams {
     /// The trait / interface / base-class name to find implementations of.
     pub trait_name: String,
@@ -596,18 +632,19 @@ pub struct FindImplementationsParams {
     pub cursor: Option<Cursor>,
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct FindImplementationsResponse {
     /// Matches across every page. A lower bound when `truncated`; an upper bound when a daemon that
     /// predates exact matching answered, whose substring hits are dropped page by page.
     pub total: usize,
     /// True when the scan stopped at its cap before the end of the matches: `total` is then a
     /// lower bound, and `next_cursor` resumes the scan.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `scan_cap` whenever `truncated` is true.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<&'static str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated_reason: Option<String>,
     /// True when a `max_tokens` budget dropped trailing `hits`. Page the rest with `next_cursor`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub budgeted: bool,
@@ -615,11 +652,22 @@ pub struct FindImplementationsResponse {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_clamped: bool,
     /// The implementations under the file each is in.
-    #[serde(serialize_with = "crate::engine::by_path::serialize")]
+    #[serde(
+        serialize_with = "crate::engine::by_path::serialize",
+        deserialize_with = "implementations_by_path"
+    )]
     pub hits: Vec<ImplementationHit>,
+    /// What the answer cannot state exactly: `encoding` did not apply to a row in a file edited
+    /// since the scan, which keeps its byte column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// Why some implementations may be missing: the index's precise resolver gave up on those
+    /// files, with the count per reason and the first few paths. Absent when none degraded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_note: Option<String>,
     /// Opaque cursor to pass back on the next call when more results are available.
     /// Stable across rescans.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// Lifecycle notice when the server isn't fully ready (warming/building/rescanning); absent when
     /// ready. Lets a caller tell "index still loading — retry" from a genuine empty result.
@@ -627,7 +675,7 @@ pub struct FindImplementationsResponse {
     pub notice: Option<LifecycleNotice>,
 }
 
-#[derive(Debug, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, schemars::JsonSchema)]
 pub struct ImplementationHit {
     /// The file the implementation is in: the key it is listed under.
     pub path: RelPath,
@@ -641,6 +689,16 @@ pub struct ImplementationHit {
     /// Byte column from the start of the line: 0-based here, written 1-based as `column`, and only
     /// when another implementation is on the same line.
     pub start_col: u32,
+    /// The implementing type's stable `symbol_id`, as `code_outline` lists it; absent when the
+    /// outline does not position the declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol_id: Option<String>,
+    /// The container chain and the name (`Parser::parse`, `Parser.parse`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_name: Option<String>,
+    /// The whole declaration, from its first decorator or attribute.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span: Option<super::code::SymbolSpan>,
     /// The file changed since it was indexed, so `line` is where the declaration was when it was
     /// scanned.
     pub stale: bool,
@@ -681,6 +739,15 @@ impl crate::engine::by_path::Located for ImplementationHit {
         if !self.trait_name.is_empty() {
             map.serialize_entry("trait_name", &self.trait_name)?;
         }
+        if let Some(symbol_id) = &self.symbol_id {
+            map.serialize_entry("symbol_id", symbol_id)?;
+        }
+        if let Some(qualified_name) = &self.qualified_name {
+            map.serialize_entry("qualified_name", qualified_name)?;
+        }
+        if let Some(span) = &self.span {
+            map.serialize_entry("span", span)?;
+        }
         if self.stale {
             map.serialize_entry("stale", &true)?;
         }
@@ -697,7 +764,7 @@ impl Serialize for ImplementationHit {
 
 /// Answer of `code_refs`, by relation: call sites of a name, the callers of one definition, the
 /// implementations of a trait, the importers of a module, or the definition a reference binds to.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum CodeRefsResult {
     References(FindReferencesResponse),
@@ -707,6 +774,114 @@ pub enum CodeRefsResult {
     GraphImporters(GraphImportersResponse),
     Cycles(CyclesResponse),
     Definition(GotoDefinitionResponse),
+}
+
+/// The wire form of one call site: its file is the group key.
+#[derive(Deserialize)]
+struct ReferenceRow {
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    column: Option<u32>,
+    #[serde(default)]
+    callee: Option<String>,
+    #[serde(default)]
+    resolution: Option<Resolution>,
+    #[serde(default)]
+    ambiguous: bool,
+    #[serde(default)]
+    stale: bool,
+}
+
+impl<'de> Deserialize<'de> for ReferenceHit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let row = ReferenceRow::deserialize(deserializer)?;
+        Ok(Self {
+            path: RelPath::default(),
+            line: row.line.unwrap_or(0),
+            column: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+            callee: row.callee.unwrap_or_default(),
+            resolution: row.resolution.unwrap_or(Resolution::NameOnly),
+            elide_resolution: row.resolution.is_none(),
+            shared_line: row.column.is_some(),
+            stale: row.stale,
+            ambiguous: row.ambiguous,
+        })
+    }
+}
+
+/// Read the grouped call sites of one page back: `{"<path>": [row, ...]}`.
+fn references_by_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<ReferenceHit>, D::Error> {
+    let mut rows = Vec::new();
+    for (path, group) in std::collections::BTreeMap::<RelPath, Vec<ReferenceRow>>::deserialize(deserializer)? {
+        for row in group {
+            rows.push(ReferenceHit {
+                path: path.clone(),
+                line: row.line.unwrap_or(0),
+                column: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+                callee: row.callee.unwrap_or_default(),
+                resolution: row.resolution.unwrap_or(Resolution::NameOnly),
+                elide_resolution: row.resolution.is_none(),
+                shared_line: row.column.is_some(),
+                stale: row.stale,
+                ambiguous: row.ambiguous,
+            });
+        }
+    }
+    Ok(rows)
+}
+
+/// The wire form of one implementation: its file is the group key.
+#[derive(Deserialize)]
+struct ImplementationRow {
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    column: Option<u32>,
+    impl_type: String,
+    #[serde(default)]
+    trait_name: Option<String>,
+    #[serde(default)]
+    symbol_id: Option<String>,
+    #[serde(default)]
+    qualified_name: Option<String>,
+    #[serde(default)]
+    span: Option<super::code::SymbolSpan>,
+    #[serde(default)]
+    stale: bool,
+}
+
+impl From<(RelPath, ImplementationRow)> for ImplementationHit {
+    fn from((path, row): (RelPath, ImplementationRow)) -> Self {
+        Self {
+            path,
+            trait_name: row.trait_name.unwrap_or_default(),
+            impl_type: row.impl_type,
+            start_row: row.line.unwrap_or(0),
+            start_col: row.column.map(|column| column.saturating_sub(1)).unwrap_or(0),
+            symbol_id: row.symbol_id,
+            qualified_name: row.qualified_name,
+            span: row.span,
+            stale: row.stale,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ImplementationHit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        ImplementationRow::deserialize(deserializer).map(|row| (RelPath::default(), row).into())
+    }
+}
+
+/// Read the grouped implementations of one page back: `{"<path>": [row, ...]}`.
+fn implementations_by_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ImplementationHit>, D::Error> {
+    let mut rows = Vec::new();
+    for (path, group) in std::collections::BTreeMap::<RelPath, Vec<ImplementationRow>>::deserialize(deserializer)? {
+        rows.extend(group.into_iter().map(|row| (path.clone(), row).into()));
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -722,6 +897,9 @@ mod tests {
             impl_type: "S".to_string(),
             start_row: 4,
             start_col: 0,
+            symbol_id: None,
+            qualified_name: None,
+            span: None,
             stale: false,
         };
         assert_eq!(
@@ -763,6 +941,9 @@ mod tests {
             impl_type: "S".to_string(),
             start_row: 0,
             start_col: 0,
+            symbol_id: None,
+            qualified_name: None,
+            span: None,
             stale: false,
         };
         assert_eq!(

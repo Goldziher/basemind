@@ -24,6 +24,8 @@ pub(crate) mod doc_tessdata;
 pub mod doc_tiers;
 #[cfg(feature = "documents")]
 pub mod doc_worker;
+#[cfg(feature = "documents")]
+pub(crate) mod doc_worker_limits;
 pub(crate) mod http;
 #[cfg(test)]
 mod infra_relations_tests;
@@ -36,10 +38,15 @@ pub mod l2;
 pub mod l3;
 pub mod locals;
 mod metrics;
+#[cfg(test)]
+mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
 mod sql_header;
+#[cfg(test)]
+mod sql_relations_tests;
+mod sql_scope;
 mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
@@ -55,6 +62,7 @@ mod symbol_metrics_tests;
 #[cfg(test)]
 mod symbol_test_marker_tests;
 mod test_marker;
+mod visibility;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -181,7 +189,19 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   call site on the declaring block, and a module `source` with a relative path is an import.
 /// - 22: symbol metrics read a table of node kinds per language (Go, Java, JavaScript, TypeScript,
 ///   C, C++, C#, Rust, Python and shell) instead of one shared table.
-pub const EXTRACT_EPOCH: u16 = 22;
+/// - 23: a SQL query, view or function body is a call site on each table it reads or writes, and
+///   `ALTER`, `DROP` and `TRUNCATE` use the object they change; the callee is the schema-qualified
+///   object reference (`a.users`), so two schemas' tables stay apart.
+/// - 24: a SQL `WITH` binding is not a table use, and `DROP INDEX` keeps its schema.
+/// - 25: a JavaScript or TypeScript function named as the callback of a `describe`, `it` or `test`
+///   call (`it('adds', adds)`) records `is_test`.
+/// - 26: a symbol records whether it is `exported`, and a definition nested in a function body is
+///   kept as its container's child instead of dropped with the function's local bindings.
+/// - 27: Kotlin, PHP, Ruby, Scala and Swift gain override queries: call sites, constructor
+///   invocations, implementations and, where the grammar has one, imports.
+/// - 28: a Kotlin file records its `package` header as the module symbol the namespace resolvers read.
+/// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
+pub const EXTRACT_EPOCH: u16 = 29;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -212,6 +232,13 @@ pub enum ExtractError {
     #[cfg(feature = "documents")]
     #[error("document extraction worker failed ({reason}): {detail}")]
     DocWorker { reason: &'static str, detail: String },
+    /// The document extraction worker was ended by one of its own resource limits
+    /// (`[documents] worker_memory_mb` / `worker_cpu_secs`, issue #721). `limit` is `memory`, `cpu`
+    /// or `resource` when the platform only reports that a job-object ceiling ended it. The file is
+    /// reported failed and the scan continues with a fresh worker.
+    #[cfg(feature = "documents")]
+    #[error("document extraction worker exceeded its {limit} limit: {detail}")]
+    DocWorkerLimit { limit: &'static str, detail: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -340,6 +367,11 @@ pub struct SymbolScope {
     /// Size and branching of a function-like symbol; `None` for any other symbol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<SymbolMetrics>,
+    /// The definition is part of its file's public surface: `pub` in Rust, a name without a leading
+    /// `_` in Python, `export` in JavaScript and TypeScript, a capitalised name in Go, `public` in
+    /// Java and C#. A definition nested in a function body is never exported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exported: bool,
 }
 
 /// Complexity of one function-like symbol, counted from node kinds in the outline walk.

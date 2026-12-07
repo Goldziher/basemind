@@ -85,9 +85,10 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// What the scan of `root` that wrote `store` left owed under `config`.
-    pub fn of(root: &Path, store: &Store, config: &Config) -> Self {
-        let documents = crate::embed_progress::read(&crate::store::workspace_cache_dir(root))
+    /// What the scan that wrote `store` left owed under `config`. The store's own cache directory
+    /// records the progress, so a scan under a caller-supplied id reads the right record.
+    pub fn of(store: &Store, config: &Config) -> Self {
+        let documents = crate::embed_progress::read(&store.basemind_dir)
             .map_or(0, |record| record.total.saturating_sub(record.done));
         Self {
             documents,
@@ -161,23 +162,44 @@ impl Background {
 /// Hand `pending` to a background worker for `root`, starting one unless one runs or
 /// [`EMBED_BACKGROUND_ENV`] says not to.
 pub fn hand_off(root: &Path, pending: Pending) -> Background {
-    start(root, pending.any())
+    hand_off_with_ids(root, None, None, pending)
+}
+
+/// [`hand_off`] naming the workspace and group ids the scan ran under, so the worker pays the
+/// vectors of the workspace the id names.
+pub fn hand_off_with_ids(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    pending: Pending,
+) -> Background {
+    start_with_ids(root, workspace_id, group_id, pending.any())
 }
 
 /// Start a background worker for `root` when something is `owed`, unless one runs or
 /// [`EMBED_BACKGROUND_ENV`] says not to.
 pub fn start(root: &Path, owed: bool) -> Background {
+    start_with_ids(root, None, None, owed)
+}
+
+/// [`start`] naming the workspace and group ids, whose cache directory holds the worker lock and
+/// log and whose store the worker opens.
+pub fn start_with_ids(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>, owed: bool) -> Background {
     if !owed {
         return Background::NotNeeded;
     }
     if !background_enabled() {
         return Background::Disabled;
     }
-    let cache_dir = crate::store::workspace_cache_dir(root);
+    let Ok(target) = crate::workspace_target::WorkspaceTarget::with_ids(root, workspace_id, group_id) else {
+        tracing::warn!("the background embedding worker was not started: the workspace id is invalid");
+        return Background::Unavailable;
+    };
+    let cache_dir = target.cache_dir();
     if worker_running(&cache_dir) {
         return Background::AlreadyRunning;
     }
-    match spawn_worker(root, &cache_dir) {
+    match spawn_worker(root, workspace_id, group_id, &cache_dir) {
         Ok(()) => Background::Started,
         Err(error) => {
             tracing::warn!(%error, "could not start the background embedding worker");
@@ -275,8 +297,13 @@ fn worker_running(cache_dir: &Path) -> bool {
 /// Start `basemind embed-worker` for `root`, detached so it outlives the scan, from the cache dir
 /// (never from the repository or the caller's cwd), its output appended to the worker log.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-fn spawn_worker(root: &Path, cache_dir: &Path) -> std::io::Result<()> {
-    let mut command = worker_command(&std::env::current_exe()?, root, cache_dir);
+fn spawn_worker(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    cache_dir: &Path,
+) -> std::io::Result<()> {
+    let mut command = worker_command(&std::env::current_exe()?, root, workspace_id, group_id, cache_dir);
     match open_log(cache_dir) {
         Some((out, err)) => command.stdout(out).stderr(err),
         None => command
@@ -290,11 +317,22 @@ fn spawn_worker(root: &Path, cache_dir: &Path) -> std::io::Result<()> {
 /// The environment is inherited as it is, `TRACEPARENT` and `TRACESTATE` included, so the worker's
 /// spans join the trace of the scan that started it.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-fn worker_command(exe: &Path, root: &Path, cache_dir: &Path) -> std::process::Command {
+fn worker_command(
+    exe: &Path,
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    cache_dir: &Path,
+) -> std::process::Command {
     let mut command = std::process::Command::new(exe);
+    command.arg("--root").arg(root);
+    if let Some(id) = workspace_id {
+        command.args(["--workspace-id", id]);
+    }
+    if let Some(id) = group_id {
+        command.args(["--group-id", id]);
+    }
     command
-        .arg("--root")
-        .arg(root)
         .arg("embed-worker")
         .current_dir(cache_dir)
         .stdin(std::process::Stdio::null())
@@ -307,7 +345,12 @@ fn worker_command(exe: &Path, root: &Path, cache_dir: &Path) -> std::process::Co
 
 /// A build without the detached spawn cannot start the worker; the summary names the command.
 #[cfg(not(all(feature = "comms", any(unix, windows))))]
-fn spawn_worker(_root: &Path, _cache_dir: &Path) -> std::io::Result<()> {
+fn spawn_worker(
+    _root: &Path,
+    _workspace_id: Option<&str>,
+    _group_id: Option<&str>,
+    _cache_dir: &Path,
+) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "this build cannot start a detached process",
@@ -349,8 +392,19 @@ pub struct WorkerReport {
 /// `basemind embed-worker`: pay what the scans of `root` left owed. `None` when another worker of
 /// the workspace runs.
 pub fn run(root: &Path, config: &Config) -> anyhow::Result<Option<WorkerReport>> {
-    let cache_dir = crate::store::workspace_cache_dir(root);
-    let Some(_worker) = WorkerLock::take(&cache_dir)? else {
+    run_with_ids(root, None, None, config)
+}
+
+/// [`run`] under the caller's workspace and group ids: the worker lock, the store it pays and the
+/// daemon pass it may forward all name the workspace the id names.
+pub fn run_with_ids(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    config: &Config,
+) -> anyhow::Result<Option<WorkerReport>> {
+    let target = workspace_target(root, workspace_id, group_id)?;
+    let Some(_worker) = WorkerLock::take(&target.cache_dir())? else {
         tracing::info!(root = %root.display(), "another embedding worker runs for this workspace");
         return Ok(None);
     };
@@ -361,9 +415,9 @@ pub fn run(root: &Path, config: &Config) -> anyhow::Result<Option<WorkerReport>>
     #[cfg(feature = "intelligence")]
     let _pass_span = pass.span().clone().entered();
     if super::rescan::daemon_is_up() {
-        return via_daemon(root).map(Some);
+        return via_daemon(root, workspace_id, group_id).map(Some);
     }
-    let asks = Asks::of(root);
+    let asks = Asks::of_target(&target);
     let before = history::run(root, &asks);
     if before == history::Phase::Stopped {
         return Ok(Some(WorkerReport {
@@ -371,7 +425,7 @@ pub fn run(root: &Path, config: &Config) -> anyhow::Result<Option<WorkerReport>>
             ..WorkerReport::default()
         }));
     }
-    let mut report = run_local(root, config, crate::retrieval_wiring::backend())?;
+    let mut report = run_local_target(&target, config, crate::retrieval_wiring::backend())?;
     // A scan may have handed a build to this run while it embedded.
     let after = if report.stopped {
         history::Phase::NotOwed
@@ -383,11 +437,22 @@ pub fn run(root: &Path, config: &Config) -> anyhow::Result<Option<WorkerReport>>
     Ok(Some(report))
 }
 
+/// The target the ids name, as the worker's `anyhow` result.
+fn workspace_target(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+) -> anyhow::Result<crate::workspace_target::WorkspaceTarget> {
+    crate::workspace_target::WorkspaceTarget::with_ids(root, workspace_id, group_id)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))
+}
+
 /// Forward the whole pass to the daemon, the workspace's writer: one working-tree rescan that
 /// embeds, which the daemon schedules beside its other work.
 #[cfg(all(feature = "comms", any(unix, windows)))]
-fn via_daemon(root: &Path) -> anyhow::Result<WorkerReport> {
-    super::rescan::rescan_via_daemon(root, None, true).context("forward the embedding pass to the daemon")?;
+fn via_daemon(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>) -> anyhow::Result<WorkerReport> {
+    super::rescan::rescan_via_daemon(root, workspace_id, group_id, None, true)
+        .context("forward the embedding pass to the daemon")?;
     Ok(WorkerReport {
         whole_pass: true,
         daemon: true,
@@ -396,27 +461,48 @@ fn via_daemon(root: &Path) -> anyhow::Result<WorkerReport> {
 }
 
 #[cfg(not(all(feature = "comms", any(unix, windows))))]
-fn via_daemon(_root: &Path) -> anyhow::Result<WorkerReport> {
+fn via_daemon(_root: &Path, _workspace_id: Option<&str>, _group_id: Option<&str>) -> anyhow::Result<WorkerReport> {
     anyhow::bail!("no daemon in this build")
 }
 
 /// The embedding pass in this process, with `retrieval`'s embedder. The worker's body, and the
 /// seam a test drives with a stand-in embedder.
 pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::Result<WorkerReport> {
-    let asks = Asks::of(root);
+    run_local_with_ids(root, None, None, config, retrieval)
+}
+
+/// [`run_local`] under the caller's workspace and group ids.
+pub fn run_local_with_ids(
+    root: &Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
+    config: &Config,
+    retrieval: Retrieval,
+) -> anyhow::Result<WorkerReport> {
+    let target = workspace_target(root, workspace_id, group_id)?;
+    run_local_target(&target, config, retrieval)
+}
+
+/// The embedding pass in this process over `target`'s store, with `retrieval`'s embedder.
+fn run_local_target(
+    target: &crate::workspace_target::WorkspaceTarget,
+    config: &Config,
+    retrieval: Retrieval,
+) -> anyhow::Result<WorkerReport> {
+    let asks = Asks::of_target(target);
     let mut report = WorkerReport::default();
     #[cfg(feature = "documents")]
-    if !embed_owed_documents(root, config, retrieval.clone(), &asks, &mut report)? {
+    if !embed_owed_documents(target, config, retrieval.clone(), &asks, &mut report)? {
         report.stopped = true;
         return Ok(report);
     }
-    let Some(mut store) = open_writer(root, &asks)? else {
+    let Some(mut store) = open_writer(target, &asks)? else {
         report.stopped = true;
         return Ok(report);
     };
     let owed_left = owed_documents(&store);
     if !(code_embedding_on(config) || policy_changed(&store, config) || owed_left > 0) {
-        crate::embed_progress::clear(&crate::store::workspace_cache_dir(root));
+        crate::embed_progress::clear(&target.cache_dir());
         return Ok(report);
     }
     report.whole_pass = true;
@@ -425,7 +511,7 @@ pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::
         let yielded = {
             let _poll = YieldPoll::start(asks.clone(), cancel.clone());
             crate::scanner::scan_with_observer(
-                root,
+                &target.root,
                 &mut store,
                 config,
                 ScanSource::WorkingTree,
@@ -441,7 +527,7 @@ pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::
             break;
         }
         drop(store);
-        store = match open_writer(root, &asks)? {
+        store = match open_writer(target, &asks)? {
             Some(store) => store,
             None => {
                 report.stopped = true;
@@ -456,7 +542,7 @@ pub fn run_local(root: &Path, config: &Config, retrieval: Retrieval) -> anyhow::
 /// Embed the owed documents batch by batch. `false` when a long-lived writer took the lock.
 #[cfg(feature = "documents")]
 fn embed_owed_documents(
-    root: &Path,
+    target: &crate::workspace_target::WorkspaceTarget,
     config: &Config,
     retrieval: Retrieval,
     asks: &Asks,
@@ -465,12 +551,12 @@ fn embed_owed_documents(
     let settled = std::sync::atomic::AtomicUsize::new(0);
     let mut reporter = None;
     loop {
-        let Some(mut store) = open_writer(root, asks)? else {
+        let Some(mut store) = open_writer(target, asks)? else {
             return Ok(false);
         };
-        let owed = reachable_owed_documents(root, &store);
+        let owed = reachable_owed_documents(&target.root, &store);
         let reporter = reporter.get_or_insert_with(|| {
-            crate::embed_progress::EmbedReporter::begin(crate::store::workspace_cache_dir(root), owed.len(), &settled)
+            crate::embed_progress::EmbedReporter::begin(target.cache_dir(), owed.len(), &settled)
         });
         if owed.is_empty() {
             return Ok(true);
@@ -480,7 +566,7 @@ fn embed_owed_documents(
         let yielded = {
             let _poll = YieldPoll::start(asks.clone(), cancel.clone());
             crate::scanner::scan_paths_with_observer(
-                root,
+                &target.root,
                 &mut store,
                 config,
                 batch,
@@ -493,7 +579,7 @@ fn embed_owed_documents(
             .cancelled
         };
         let still_owed: std::collections::HashSet<PathBuf> =
-            reachable_owed_documents(root, &store).into_iter().collect();
+            reachable_owed_documents(&target.root, &store).into_iter().collect();
         drop(store);
         let paid = batch.iter().filter(|path| !still_owed.contains(*path)).count();
         report.documents_settled += paid;
@@ -530,9 +616,14 @@ fn owed_documents(store: &Store) -> usize {
 
 /// Open the working view for the worker. Waits while a writer asks for the lock or a one-shot
 /// command holds it; `None` once a long-lived writer holds it, or after [`CONTENDED_GIVE_UP`].
-fn open_writer(root: &Path, asks: &Asks) -> anyhow::Result<Option<Store>> {
+fn open_writer(target: &crate::workspace_target::WorkspaceTarget, asks: &Asks) -> anyhow::Result<Option<Store>> {
     take_writer(asks, || {
-        Store::open_with_holder(root, VIEW_WORKING, LockHolder::EmbedWorker)
+        Store::open_with_identity(
+            &target.root,
+            VIEW_WORKING,
+            LockHolder::EmbedWorker,
+            target.identity.clone(),
+        )
     })
     .context("open the store for the embedding worker")
 }
@@ -580,11 +671,19 @@ struct Asks {
 }
 
 impl Asks {
+    /// The root's default locks, for a test that drives the worker without ids.
+    #[cfg(test)]
     fn of(root: &Path) -> Self {
+        Self::of_target(
+            &crate::workspace_target::WorkspaceTarget::with_ids(root, None, None).expect("the default identity"),
+        )
+    }
+
+    fn of_target(target: &crate::workspace_target::WorkspaceTarget) -> Self {
         Self {
-            root: root.to_path_buf(),
-            workspace: crate::store::workspace_cache_dir(root),
-            group: crate::store_layout::group_index_dir(root),
+            root: target.root.clone(),
+            workspace: target.cache_dir(),
+            group: target.group_dir(),
         }
     }
 

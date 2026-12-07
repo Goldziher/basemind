@@ -11,10 +11,11 @@ entry points, the retrieval traits, `Workspace`, `Request`, `Response` and `Work
 parameter and result types of the operations (`api::types`), and the error types. It is documented
 item by item and is the only part of the crate that docs.rs lists by default.
 
-Every other top-level module is an internal that the `basemind` crate uses. It is `pub`, but it is
-hidden from the documentation and from `cargo-semver-checks` unless the `unstable-internals` Cargo
+Every other top-level module is an internal that the `basemind` crate uses. It is crate-private, and
+hidden from the documentation and from `cargo-semver-checks`, unless the `unstable-internals` Cargo
 feature is on, and a release may change or remove it without notice. The `basemind` crate enables the
-feature.
+feature. `Store` exposes `root()`, `basemind_dir()` and `view()`, `Workspace` exposes `root()` and
+`config()`, and their public fields are `pub` only with the feature.
 
 ## The recipe
 
@@ -43,6 +44,13 @@ directory exists.
 - A caller-supplied `GroupId` must be unique among the engines that share a data home: two engines
   that supply the same one share one group index and one memory store.
 - `index_status` reports `workspace_id`, `group_id` and `last_root`.
+
+The daemon and the CLI reach the same identities: `basemind serve` and the tool subcommands take
+`--workspace-id`/`--group-id`, including `scan`/`rescan` and the detached `embed-worker`; a relay
+session and a forwarded scan carry them in their hello / `Rescan` request, and the daemon's workspace
+pool keys its hot map by the workspace id, so two workspaces at one root under different ids are two
+entries with disjoint cache directories and locks. A command without them opens the root-derived
+workspace, unchanged. The git-history index still keys by path.
 
 ## The write lock
 
@@ -125,9 +133,37 @@ embeds code chunks; `Reranker` (see above) reorders search hits.
 `VectorBackend` is the backend-neutral vector store contract: `capabilities`, `upsert`, `delete`,
 `present`, `nearest`, `lexical` and `maintain`, over a `VectorNamespace` (a host-chosen partition,
 a `ModelId` and a dimension), a `Collection` (code, documents, memory), content-keyed `RowKey`s and
-a typed `Filter`. No signature names a store, a path or SQL text. An in-memory implementation is the
-reference the others are compared with. The engine's own scan and search still go through the
-`Retrieval` traits.
+a typed `Filter`. `delete` takes the same `Filter` as a query because a memory row is located by
+its `(scope, visibility, owner)` namespace, not by its key alone. No signature names a store, a
+path or SQL text. An in-memory implementation is the reference the others are compared with.
+
+`Retrieval::backend(Arc<dyn VectorBackend>)` makes a host's backend the one the engine's code,
+document and memory searches and its scan writes all use; the engine then creates no
+`code-lance/`, `lance/` or `memory.lance/` directory. `EngineBuilder::retrieval(Retrieval)` installs
+that stack on every workspace the engine opens, and a scan run directly takes the same value. A
+scan writes its code chunks (embedded with `Retrieval`'s `Embedder`) and its document chunks to the
+backend, under the namespace its searches read: `Retrieval::partition(name)` sets that namespace's
+partition instead of the repository group.
+
+A build with `documents` and no `code-search` keeps the local document lane even when a host
+backend is installed: host document vectors need `code-search` (the host embedder and the document
+sink that writes them are wired in only then), so `docs_search` reads the local `lance/` store and
+the scan keeps writing it. `Retrieval::documents` can still replace that lane with a host sink in
+such a build.
+
+`VectorCapabilities::host_collected` says the host removes dead rows itself: the engine's sweeps
+then never call `delete`, so a store shared by several hosts never loses a key this process did not
+see die. `VectorCapabilities::lexical` says the backend has a lexical lane; `docs_search` runs it
+when it exists and reports `lanes_unavailable` only for a lane that did not run.
+
+What remains local-only: the default `LanceBackend` maps its namespaces to the three directories
+the engine has always kept, so the on-disk layout is unchanged, and its namespace partition must be
+the repository group. The code and document BM25/full-text indexes and the memory `memory.lance/`
+tables are LanceDB's; a host backend without a lexical lane serves only the vector lane. `maintain`
+and the store-ownership bookkeeping are no-ops for a host backend; a host owns its maintenance. A
+scan sweeps the rows of a document only once it saw that document's key drop (a removed file, a
+changed content, a document that stopped being embed-eligible), because the trait cannot enumerate a
+backend's rows; a host whose store outlives those keys collects them itself.
 
 ## Pools and gates
 
@@ -136,6 +172,12 @@ holds the numbers: workspaces kept hot (`hot_cap`), read stacks kept warm (`warm
 how long an idle read stack lives (`read_stack_idle_ttl`), concurrent scans (`scan_slots`) and
 concurrent read-stack builds (`build_slots`). Its defaults are the daemon's, every `with_*` setter
 raises zero to one, and the engine reads no environment variable for them.
+
+The daemon's `scan_slots` and `build_slots` are process-wide and the first pool built decides them:
+one gate serves every workspace in the process, so a later pool with different counts runs its work
+under the first pool's counts. A host that needs a different bound supplies it to the first pool it
+builds, or runs a second process. This is the contract until the pool moves into the engine (#559),
+which can own one gate per pool.
 
 The primitives behind those limits are internals, available with the `unstable-internals` feature:
 `permit_gate::PermitGate` (a counting gate with blocking, timed and try acquire, and no async

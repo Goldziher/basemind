@@ -122,7 +122,7 @@ pub struct ScanConfig {
     /// `basemind.toml` unless the operator sets `BASEMIND_ALLOW_FOLLOW_SYMLINKS=1`. Default `false` — symlinks are a common way to escape the
     /// repo (Bazel's `bazel-*` convenience symlinks point into an external output tree), and
     /// following them can balloon the scan or pull in unrelated files. Set `true` for repos that
-    /// deliberately symlink real source into place; the exclude floor still prunes `bazel-*` so a
+    /// deliberately symlink real source into place; the directory walk still drops a `bazel-*` symlink so a
     /// symlinked Bazel tree does not leak in. This governs `extra_roots` too: those walks used to
     /// follow links unconditionally, which let a link inside a directory named by the *repository's
     /// own* config reach anywhere on the filesystem.
@@ -212,7 +212,6 @@ impl ScanConfig {
             "**/bazel-out/**",
             "**/bazel-bin/**",
             "**/bazel-testlogs/**",
-            "**/bazel-*/**",
         ]
         .iter()
         .map(|s| (*s).to_string())
@@ -288,11 +287,20 @@ pub struct CodeIntelConfig {
     /// `basemind scan` to apply it to an already-indexed repo.
     #[serde(default = "CodeIntelConfig::default_precise_resolution")]
     pub precise_resolution: bool,
+    /// The `$LOAD_PATH` directories Ruby's `require` is resolved against, repo-relative and in
+    /// search order. A `require` that matches no indexed file under one of them is a gem or the
+    /// standard library, not a repository import. Defaults to `lib`, the gem layout.
+    #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
+    pub ruby_load_paths: Vec<String>,
 }
 
 impl CodeIntelConfig {
     fn default_precise_resolution() -> bool {
         true
+    }
+
+    fn default_ruby_load_paths() -> Vec<String> {
+        vec!["lib".to_string()]
     }
 }
 
@@ -300,6 +308,7 @@ impl Default for CodeIntelConfig {
     fn default() -> Self {
         Self {
             precise_resolution: Self::default_precise_resolution(),
+            ruby_load_paths: Self::default_ruby_load_paths(),
         }
     }
 }
@@ -581,12 +590,7 @@ mod tests {
     #[test]
     fn default_exclude_includes_bazel_generated_trees() {
         let exclude = ScanConfig::default().exclude;
-        for glob in [
-            "**/bazel-out/**",
-            "**/bazel-bin/**",
-            "**/bazel-testlogs/**",
-            "**/bazel-*/**",
-        ] {
+        for glob in ["**/bazel-out/**", "**/bazel-bin/**", "**/bazel-testlogs/**"] {
             assert!(
                 exclude.iter().any(|e| e == glob),
                 "default exclude is missing {glob}: {exclude:?}"

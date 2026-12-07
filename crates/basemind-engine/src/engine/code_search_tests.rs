@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::*;
 use crate::config::ConfigV1;
+use crate::engine::types::search::CodeSearchParams;
 use crate::scanner::{EmbedMode, ScanSource, scan};
 use crate::search::bm25::bm25_search;
 
@@ -87,6 +88,41 @@ fn a_renamed_file_is_cited_at_its_new_path() {
         assert!(hit.also_at.is_empty(), "{hit:?}");
     }
     assert_eq!(hydrated.omitted, 0);
+}
+
+/// A blank query names nothing, so every lane refuses it as the caller's argument instead of
+/// answering an empty page a caller would read as "nothing matches".
+#[test]
+fn code_search_rejects_blank_query() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.rs"), BODY).unwrap();
+    let workspace = super::tests::read_only_workspace(scanned(dir.path()), dir.path());
+    for query in ["", "   ", "\t\n"] {
+        for lane in ["hybrid", "keyword", "semantic"] {
+            let params = CodeSearchParams {
+                query: query.to_string(),
+                lane: Some(lane.to_string()),
+                path: None,
+                language: None,
+                limit: Some(5),
+                cursor: None,
+                max_tokens: None,
+                changed: None,
+                near_path: None,
+                near_line: None,
+                near_symbol: None,
+                snippet_lines: None,
+            };
+            let refused = workspace
+                .code_search(params, &|| false)
+                .expect_err("a blank query names nothing");
+            assert!(
+                matches!(refused, EngineError::InvalidArgument(_)),
+                "{query:?} on {lane}: {refused:?}"
+            );
+            assert!(refused.to_string().contains("`query` is empty"), "{refused}");
+        }
+    }
 }
 
 #[test]
@@ -405,6 +441,7 @@ fn the_semantic_lane_with_embeddings_off_is_refused_like_hybrid_reports_it() {
         5,
         &UNFILTERED,
         None,
+        None,
         &|| false,
     )
     .expect_err("no vector lane to search");
@@ -420,6 +457,7 @@ fn the_semantic_lane_with_embeddings_off_is_refused_like_hybrid_reports_it() {
         Some("hybrid"),
         5,
         &UNFILTERED,
+        None,
         None,
         &|| false,
     )
@@ -468,7 +506,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
     std::fs::write(root.join("lib.rs"), BODY).unwrap();
     let ws = read_only_workspace(scanned(root), root);
 
-    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, &|| false).expect("ranked");
+    let (hits, report) = hybrid_hits(&ws, "retry_upload", 5, None, None, &|| false).expect("ranked");
     assert_eq!(report.ran, vec!["keyword", "exact"]);
     assert!(
         hits.iter().any(|hit| hit.exact_rank == Some(1)),
@@ -480,7 +518,7 @@ fn the_hybrid_lanes_stop_before_the_exact_lane_once_cancelled() {
         checks.set(checks.get() + 1);
         checks.get() > 1
     };
-    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, &cancelled);
+    let outcome = hybrid_hits(&ws, "retry_upload", 5, None, None, &cancelled);
     assert!(matches!(outcome, Err(EngineError::Cancelled)));
     assert_eq!(
         checks.get(),
@@ -614,4 +652,37 @@ fn the_graph_signal_lifts_a_called_definition_and_reaches_the_debug_contribution
     assert_eq!(ids(&lifted), ["hub", "leaf"]);
     assert!(lifted[0].signals.is_some_and(|signals| signals.in_degree > 0.0));
     assert_eq!(lifted[1].signals.map(|signals| signals.in_degree), Some(0.0));
+}
+
+/// An empty or blank query is the caller's mistake on every lane, not "nothing matches".
+#[test]
+fn code_search_rejects_blank_query() {
+    use crate::engine::types::search::CodeSearchParams;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("a.rs"), BODY).unwrap();
+    let ws = read_only_workspace(scanned(dir.path()), dir.path());
+    for query in ["", "   "] {
+        for lane in [None, Some("hybrid"), Some("keyword"), Some("semantic")] {
+            let params = CodeSearchParams {
+                query: query.to_string(),
+                lane: lane.map(str::to_string),
+                path: None,
+                language: None,
+                limit: None,
+                cursor: None,
+                max_tokens: None,
+                changed: None,
+                near_path: None,
+                near_line: None,
+                near_symbol: None,
+                snippet_lines: None,
+            };
+            let refused = ws.code_search(params, &|| false).expect_err("a blank query is refused");
+            assert!(
+                matches!(&refused, EngineError::InvalidArgument(message) if message.contains("`query` is empty")),
+                "{query:?} on {lane:?}: {refused:?}"
+            );
+        }
+    }
 }

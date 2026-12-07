@@ -52,7 +52,7 @@ fn followed(resolution: Resolution, follow_name_unique: bool) -> bool {
 
 /// Whether the site is a caller at all: a site binding to another definition, or to a local that
 /// is no definition, is not.
-fn is_caller(resolution: Resolution) -> bool {
+pub(super) fn is_caller(resolution: Resolution) -> bool {
     matches!(
         resolution,
         Resolution::SameFile
@@ -129,11 +129,11 @@ pub(super) fn upstream(
                         path: hit.path.clone(),
                         name,
                         line,
-                        kind,
+                        kind: (kind).to_string(),
                         symbol_id,
                     }),
                     calls: name.clone(),
-                    resolution: hit.resolution.as_str(),
+                    resolution: (hit.resolution.as_str()).to_string(),
                     proven: proof,
                 });
             }
@@ -201,7 +201,7 @@ pub(super) fn downstream(ws: &Workspace, definitions: &[ImpactDefinition], name:
                 from: definition.path.clone(),
                 name: callee.name,
                 path: callee.definition,
-                resolution: resolution.as_str(),
+                resolution: (resolution.as_str()).to_string(),
                 proven: proven(resolution),
             });
         }

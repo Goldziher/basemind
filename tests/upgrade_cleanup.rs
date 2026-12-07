@@ -53,7 +53,7 @@ fn full_scan(root: &Path, store: &mut Store, cfg: &ConfigV1) -> ScanReport {
 
 fn blob_exists(store: &Store, hash_hex: &str, suffix: &str) -> bool {
     let name = format!("{hash_hex}.{suffix}.msgpack");
-    store.blobs_dir.join(&hash_hex[..2]).join(&name).exists() || store.blobs_dir.join(&name).exists()
+    store.blobs_dir().join(&hash_hex[..2]).join(&name).exists() || store.blobs_dir().join(&name).exists()
 }
 
 /// Backdate a file's mtime past the sweep's young-blob grace window.
@@ -214,6 +214,7 @@ fn a_tier_migration_orphans_the_code_lane_blobs_and_the_cleanup_reclaims_only_th
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
 

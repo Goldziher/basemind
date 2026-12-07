@@ -134,9 +134,11 @@ fn forge_index_generation(root: &Path, generation: u64) {
         .join(basemind::store::VIEWS_DIR)
         .join(VIEW_WORKING);
     let view_id = file_map_on_disk(&view_dir).view_id;
-    let db = fjall::Database::builder(basemind::store_layout::group_index_dir(root).join("index.fjall"))
-        .open()
-        .expect("open raw index");
+    let db = fjall::Database::builder(basemind::store_layout::group_index_path_in(
+        &basemind::store_layout::group_index_dir(root),
+    ))
+    .open()
+    .expect("open raw index");
     let meta = db
         .keyspace("meta", fjall::KeyspaceCreateOptions::default)
         .expect("meta keyspace");
@@ -483,9 +485,9 @@ fn a_half_discarded_index_opens_and_rebuilds() {
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     drop(scanned_store(root));
-    let group_dir = basemind::store_layout::group_index_dir(root);
-    let aside = group_dir.join("index.fjall.discard-4242-0");
-    fs::rename(group_dir.join("index.fjall"), &aside).unwrap();
+    let index = basemind::store_layout::group_index_path_in(&basemind::store_layout::group_index_dir(root));
+    let aside = index.with_file_name("index.fjall.discard-4242-0");
+    fs::rename(&index, &aside).unwrap();
 
     let mut reopened = Store::open(root, VIEW_WORKING).expect("open over a half-finished discard");
     assert!(reopened.index_rebuild_needed);

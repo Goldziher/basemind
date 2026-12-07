@@ -57,8 +57,9 @@ code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resol
 ## Source layout
 
 The code is two crates (ADR-0039). `crates/basemind-engine` holds the stores, the scan pipeline, the
-retrieval stack and `crates/basemind-engine/src/engine/` (the synchronous `Workspace` operations); it names neither rmcp nor
-clap. The root `basemind` crate holds the CLI (`cli/`), the MCP adapter (`mcp/`), the daemon
+retrieval stack and `crates/basemind-engine/src/engine/` (the synchronous `Workspace` operations, and
+the hot-workspace pool core at `crates/basemind-engine/src/engine/workspace_pool.rs`, ADR-0062); it
+names neither rmcp nor clap. The root `basemind` crate holds the CLI (`cli/`), the MCP adapter (`mcp/`), the daemon
 (`comms/`), the agent-launch host (`lead/`), `eval/`, `render.rs`, `sessions/`, `watcher.rs` and the
 binary, and re-exports the engine's modules at their old paths (`basemind::store`,
 `basemind::engine`). The tree below is the union of both `src/` directories; every module not
@@ -245,8 +246,10 @@ src/
 ├── deps_docs/              — `[documents.dependencies]`: the dependencies' README, CHANGELOG
 │                             and docs, located from the manifests and lockfiles
 ├── comms/                  — agent-comms daemon: broker, memory, worktree registry; `comms/v2/` is
-│                             the agent store and its rules (see "Agent comms" below); workspace_pool.rs is
-│                             the daemon's hot-workspace + warm-read-stack pool;
+│                             the agent store and its rules (see "Agent comms" below);
+│                             workspace_pool.rs is the transport shell over the engine's pool core
+│                             (`crates/basemind-engine/src/engine/workspace_pool.rs`): hosted read
+│                             stacks, the cleanup signal and the daemon wiring (ADR-0062);
 │                             http_auth.rs is the BASEMIND_ALLOW_HTTP opt-in + the bearer
 │                             token every HTTP front-end request must present
 ├── git/, git_cache.rs      — gix-backed history, blame, diff, status (git/mod.rs,
@@ -268,7 +271,7 @@ src/
 │                             comms_daemon.rs is `basemind comms` — daemon lifecycle only
 │                             (daemon/start/stop/status/doctor)
 │                             choices.rs holds the clap value enums, exit.rs the exit-code
-│                             contract (0/1/2/3/4/130), interrupt.rs the Ctrl-C scan cancel,
+│                             contract (0/1/2/3/4/5/130), interrupt.rs the Ctrl-C scan cancel,
 │                             context.rs the one-shot server (daemon-forwarding when one is up)
 ├── doctor_cli.rs, lang_cli.rs, comms_cli.rs — `doctor`, `lang`, and `comms`/`daemon`/`statusline`
 │                             entry points in the binary crate
@@ -974,19 +977,29 @@ Other bounds that are not `[resources]` keys:
   memory, not "GPU" memory.
 
 `[resources]` bounds **one** read stack. The daemon holds several, and that multiplier is its own
-bound (`src/comms/workspace_pool.rs`). A hot pool entry is an open `Store` handle, capped at 4
-(`DEFAULT_HOT_CAP`); a *warm read stack* is the O(corpus) structure `max_map_cache_mb` governs, and
-it is capped separately and far lower. Decoded outlines are not part of that per-stack cost: they
-are keyed by content hash and read from the one content-addressed blob directory, so every hosted
-stack reads them from a single shared cache under one `max_map_cache_mb` ceiling, and the worktrees
-of a repository decode each shared file once:
+bound. The synchronous core of that pool lives in the engine
+(`crates/basemind-engine/src/engine/workspace_pool.rs`); the `basemind` crate's
+`src/comms/workspace_pool.rs` is its transport shell (hosted read stacks, the cleanup signal and the
+daemon wiring). A hot pool entry is an open `Store` handle, capped at 4 (`DEFAULT_HOT_CAP`); a
+*warm read stack* is the O(corpus) structure `max_map_cache_mb` governs, and it is capped separately
+and far lower. Decoded outlines are not part of that per-stack cost: they are keyed by content hash
+and read from the one content-addressed blob directory, so every hosted stack reads them from a
+single shared cache under one `max_map_cache_mb` ceiling, and the worktrees of a repository decode
+each shared file once. Every bound is a field of `EngineConfig::pool` (`PoolConfig`), which the CLI
+fills from the environment and the engine reads without touching it:
 
 | Knob | Default | Purpose |
 |---|---|---|
 | `BASEMIND_WARM_READ_STACKS` | `3` | Daemon-hosted read stacks kept warm at once. Building one past the cap sheds the least-recently-used, skipping any workspace with a live connection. |
 | read-stack idle TTL | `10 min` | A read stack unused this long since its last session ended is dropped while its hot store entry survives (swept every 60 s), against the 15-minute TTL for the entry itself. Deliberately not shorter: the warm-stack **cap** is what bounds residency, so a tighter clock buys at most three stacks while reaching the staleness window below more often. |
 
-Both are machine-global daemon knobs, so they are constants with an env override rather than
+The pool also sizes the two work bounds the daemon admits against: `PoolConfig::scan_slots`
+(default 4, one per concurrent rescan) and `PoolConfig::build_slots` (one per four cores, clamped
+1–3, for hosted read-stack builds). Both are process-wide and the first pool built fixes them: one
+gate serves every workspace in the process, so a later pool with different counts runs under the
+first pool's counts.
+
+Both warm-stack knobs are machine-global, so they are constants with an env override rather than
 `[resources]` keys: the pool is built before any workspace is known, and a per-workspace config key
 would have no answer to which workspace's number governs the shared daemon. Shedding a stack is safe
 because it is a projection of the same on-disk blobs — the next connection rebuilds it and answers

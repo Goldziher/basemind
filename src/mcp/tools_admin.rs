@@ -67,7 +67,7 @@ impl BasemindServer {
     /// admission lanes, read before the call (which takes no slot) runs.
     pub(crate) async fn index_status_call(&self, p: IndexStatusParams) -> Result<CallToolResult, McpError> {
         let admission = self.heavy_admission.status();
-        super::adapter::call_unpaged(&self.state, p, move |ws: &Workspace, p| {
+        self.op_unpaged_custom("index_status", p, move |ws: &Workspace, p| {
             ws.index_status(p).map(|status| StatusResponse {
                 admission: Some(admission),
                 ..status
@@ -92,7 +92,7 @@ impl BasemindServer {
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
         #[cfg(all(feature = "comms", any(unix, windows)))]
         let pool = self.state.pool.clone();
-        let call = super::adapter::call_unpaged(&self.state, p, move |ws: &Workspace, p| {
+        let call = super::adapter::call_unpaged_custom(&self.state, "index_rescan", p, move |ws: &Workspace, p| {
             let mut progress = ChannelProgress(sender);
             #[cfg(all(feature = "comms", any(unix, windows)))]
             if let Some(pool) = &pool {

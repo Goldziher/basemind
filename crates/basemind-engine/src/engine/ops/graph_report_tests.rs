@@ -169,7 +169,7 @@ fn a_graph_with_no_resolvable_language_says_it_was_not_analysed() {
         notes(&unresolvable),
         ["no edges: no resolver for zig in this build, so the graph is not analysed (not empty)"]
     );
-    assert_eq!(coverage(&unresolvable).without_resolver, ["zig"]);
+    assert_eq!(coverage(&unresolvable).unresolved_languages, ["zig"]);
     assert!(coverage(&unresolvable).languages.is_empty());
 }
 

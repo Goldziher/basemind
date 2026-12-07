@@ -52,12 +52,18 @@ pub const BLAME_MAX_BYTES_ENV: &str = "BASEMIND_BLAME_MAX_BYTES";
 pub const BLAME_MAX_LINES_ENV: &str = "BASEMIND_BLAME_MAX_LINES";
 pub const GIT_CACHE_MAX_BYTES_ENV: &str = "BASEMIND_GIT_CACHE_LOG_MAX_BYTES";
 pub const GREP_BLOOM_ENV: &str = "BASEMIND_GREP_BLOOM";
+/// Daemon-hosted read stacks kept warm at once.
+pub const WARM_READ_STACKS_ENV: &str = "BASEMIND_WARM_READ_STACKS";
 /// `off` skips the reference-resolution warm-up during a scan; any other value keeps it.
 pub const RESOLVE_WARM_ENV: &str = "BASEMIND_RESOLVE_WARM";
 /// `thread` or `process`: where document extraction runs.
 pub const DOCUMENTS_ISOLATE_ENV: &str = "BASEMIND_DOCUMENTS_ISOLATE";
 /// Most document extraction worker processes alive at once in `process` mode.
 pub const DOCUMENT_WORKERS_ENV: &str = "BASEMIND_DOCUMENT_WORKERS";
+/// Memory ceiling of one document extraction worker in MiB; `0` disables it.
+pub const DOCUMENT_WORKER_MEMORY_MB_ENV: &str = "BASEMIND_DOCUMENT_WORKER_MEMORY_MB";
+/// CPU seconds one document extraction worker may consume; `0` disables it.
+pub const DOCUMENT_WORKER_CPU_SECS_ENV: &str = "BASEMIND_DOCUMENT_WORKER_CPU_SECS";
 /// Cargo's home; `~/.cargo` when unset.
 pub const CARGO_HOME_ENV: &str = "CARGO_HOME";
 /// The Go module cache; `$GOPATH/pkg/mod` when unset.
@@ -136,8 +142,14 @@ pub fn engine_config_from(
     config.gc.grace = cache_grace_from(text(&lookup, CACHE_GRACE_ENV).as_deref());
     config.gc.blob_grace = grace_from(text(&lookup, BLOB_GC_GRACE_ENV).as_deref());
     config.gc.superseded_hold = prune_hold_from(text(&lookup, PRUNE_AFTER_DAYS_ENV).as_deref());
-    config.gc.workspace_max_index_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref());
-    config.gc.workspace_max_vector_bytes = cap_bytes_from(text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref());
+    config.gc.workspace_max_index_bytes = workspace_cap_bytes(
+        text(&lookup, WORKSPACE_MAX_INDEX_ENV).as_deref(),
+        settings.cache.workspace_max_index_mb,
+    );
+    config.gc.workspace_max_vector_bytes = workspace_cap_bytes(
+        text(&lookup, WORKSPACE_MAX_VECTOR_ENV).as_deref(),
+        settings.cache.workspace_max_vector_mb,
+    );
     config.min_free_bytes = headroom_bytes(text(&lookup, MIN_FREE_ENV).as_deref());
     config.max_live_daemons = max_live_daemons_from(text(&lookup, MAX_LIVE_DAEMONS_ENV).as_deref());
     git(&lookup, &mut config)?;
@@ -147,8 +159,21 @@ pub fn engine_config_from(
     doc_isolation(&lookup, settings, &mut config)?;
     config.daemon_caps = DaemonCaps::from_vars(|name| text(&lookup, name));
     config.admission = AdmissionLimits::from_vars(|name| text(&lookup, name));
+    config.pool.warm_read_stack_cap =
+        crate::pool_config::warm_read_stack_cap_from(text(&lookup, WARM_READ_STACKS_ENV).as_deref());
     check_runtime_flags(&lookup)?;
     Ok(config)
+}
+
+/// A workspace cap in bytes: the variable when it is set (blank or `0` meaning no cap), else the
+/// user settings' MiB value. A variable always wins, including when it says "no cap".
+fn workspace_cap_bytes(env: Option<&str>, settings_mb: Option<u64>) -> Option<u64> {
+    match env.map(str::trim).filter(|raw| !raw.is_empty()) {
+        Some(raw) => cap_bytes_from(Some(raw)),
+        None => settings_mb
+            .filter(|mb| *mb > 0)
+            .map(|mb| mb.saturating_mul(1024 * 1024)),
+    }
 }
 
 /// The document-extraction isolation: the variable over the user settings over the default. A mode
@@ -165,6 +190,12 @@ fn doc_isolation(
     }
     if let Some(workers) = settings.documents.workers.filter(|workers| *workers > 0) {
         policy.workers = workers;
+    }
+    if let Some(mb) = settings.documents.worker_memory_mb {
+        policy.worker_memory_mb = mb;
+    }
+    if let Some(secs) = settings.documents.worker_cpu_secs {
+        policy.worker_cpu_secs = secs;
     }
     if let Some(value) = text(lookup, DOCUMENTS_ISOLATE_ENV) {
         policy.mode = DocIsolation::parse(&value).ok_or_else(|| {
@@ -184,6 +215,22 @@ fn doc_isolation(
                     "{DOCUMENT_WORKERS_ENV} must be a positive integer, not {value:?}"
                 ))
             })?;
+    }
+    // `0` is the documented way to disable a limit, so it is accepted here even though the worker
+    // count above is refused at zero.
+    if let Some(value) = text(lookup, DOCUMENT_WORKER_MEMORY_MB_ENV) {
+        policy.worker_memory_mb = value.trim().parse::<u64>().map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENT_WORKER_MEMORY_MB_ENV} must be a whole number of mebibytes (0 disables the limit), not {value:?}"
+            ))
+        })?;
+    }
+    if let Some(value) = text(lookup, DOCUMENT_WORKER_CPU_SECS_ENV) {
+        policy.worker_cpu_secs = value.trim().parse::<u64>().map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENT_WORKER_CPU_SECS_ENV} must be a whole number of seconds (0 disables the limit), not {value:?}"
+            ))
+        })?;
     }
     Ok(())
 }
@@ -689,6 +736,61 @@ mod tests {
         assert_eq!(policy.mode, DocIsolation::Thread);
         assert_eq!(policy.workers, crate::config::engine::DEFAULT_DOC_WORKERS);
         assert_eq!(policy.program, None);
+        assert_eq!(
+            policy.worker_memory_mb,
+            crate::config::engine::DEFAULT_DOC_WORKER_MEMORY_MB
+        );
+        assert_eq!(
+            policy.worker_cpu_secs,
+            crate::config::engine::DEFAULT_DOC_WORKER_CPU_SECS
+        );
+    }
+
+    #[test]
+    fn the_worker_limit_variables_win_over_the_user_settings() {
+        let mut settings = UserSettings::default();
+        settings.documents.worker_memory_mb = Some(1024);
+        settings.documents.worker_cpu_secs = Some(60);
+        let from_settings = config_with(&[], &settings).doc_isolation;
+        assert_eq!(
+            (from_settings.worker_memory_mb, from_settings.worker_cpu_secs),
+            (1024, 60)
+        );
+
+        let overridden = config_with(
+            &[
+                (DOCUMENT_WORKER_MEMORY_MB_ENV, "2048"),
+                (DOCUMENT_WORKER_CPU_SECS_ENV, "120"),
+            ],
+            &settings,
+        )
+        .doc_isolation;
+        assert_eq!((overridden.worker_memory_mb, overridden.worker_cpu_secs), (2048, 120));
+
+        let disabled = config_with(
+            &[
+                (DOCUMENT_WORKER_MEMORY_MB_ENV, "0"),
+                (DOCUMENT_WORKER_CPU_SECS_ENV, "0"),
+            ],
+            &settings,
+        )
+        .doc_isolation;
+        assert_eq!((disabled.worker_memory_mb, disabled.worker_cpu_secs), (0, 0));
+    }
+
+    #[test]
+    fn a_misspelt_worker_limit_is_an_error_naming_the_variable() {
+        for (name, value) in [
+            (DOCUMENT_WORKER_MEMORY_MB_ENV, "big"),
+            (DOCUMENT_WORKER_MEMORY_MB_ENV, "-1"),
+            (DOCUMENT_WORKER_CPU_SECS_ENV, "many"),
+        ] {
+            let refused = try_config_of(&[(name, value)]);
+            assert!(
+                refused.is_err_and(|error| error.to_string().contains(name)),
+                "{name}={value} must be refused by name"
+            );
+        }
     }
 
     #[test]
@@ -869,3 +971,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "env_config_cap_tests.rs"]
+mod cap_tests;

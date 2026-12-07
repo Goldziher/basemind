@@ -34,8 +34,9 @@ pub(super) fn writer_rescan(
     embed: bool,
     verify: bool,
 ) -> Result<RescanStats, EngineError> {
+    let target = crate::workspace_target::WorkspaceTarget::of(ws);
     let (stats, cancelled) = pool
-        .hosted_rescan(&ws.root, paths, full, embed, verify)
+        .hosted_rescan(&target, paths, full, embed, verify)
         .map_err(|error| pool_error("host rescan", error))?;
     // A cancelled pass may have flushed a file map whose resolve pass never ran. The session keeps
     // its map until a completed pass, and the caller is told, as on the socket path. ~keep
@@ -44,11 +45,15 @@ pub(super) fn writer_rescan(
             "host rescan cancelled: the daemon is draining; retry against the next daemon",
         ));
     }
-    let store = pool
-        .read_store(&ws.root)
-        .map_err(|error| pool_error("reopen read-only store", error))?;
-    if let Some(cache) = ws.publish_store(store) {
-        super::background::warm_terms(&cache);
+    // A pass that changed nothing leaves the served map as it is: re-reading the index and
+    // publishing it would bump the generations, which invalidates every cursor and cached graph.
+    if changed_the_index(&stats) {
+        let store = pool
+            .read_store(&target)
+            .map_err(|error| pool_error("reopen read-only store", error))?;
+        if let Some(cache) = ws.publish_store(store) {
+            super::background::warm_terms(&cache);
+        }
     }
     Ok(RescanStats {
         scanned: stats.scanned,
@@ -62,6 +67,11 @@ pub(super) fn writer_rescan(
     })
 }
 
+/// Whether a host rescan that reported `stats` wrote anything the served map must pick up.
+fn changed_the_index(stats: &crate::scanner::ScanStats) -> bool {
+    stats.updated + stats.removed + stats.docs_indexed + stats.tier_migrated > 0
+}
+
 /// A failed pool call as the caller reads it, after `context: `: a store or scan failure is worded as
 /// the in-process rescan words it ([`EngineError::settled`]), naming the repair and no host path; any
 /// other failure is internal and keeps its text.
@@ -69,6 +79,9 @@ pub(super) fn pool_error(context: &str, error: WorkspacePoolError) -> EngineErro
     let wrapped = match error {
         WorkspacePoolError::Store(error) => EngineError::Store(error),
         WorkspacePoolError::Scan(error) => EngineError::Scan(error),
+        conflict @ (WorkspacePoolError::IdentityConflict { .. } | WorkspacePoolError::RootConflict { .. }) => {
+            EngineError::invalid_argument(conflict.to_string())
+        }
         other => EngineError::internal(other.to_string()),
     };
     wrapped.settled().in_context(context)
@@ -108,6 +121,32 @@ mod tests {
             poisoned.to_string(),
             format!("host rescan: a write to the code index failed, so it takes no more writes: {repair}")
         );
+    }
+
+    #[test]
+    fn an_unchanged_rescan_does_not_republish_the_map_and_bump_the_cache_generation() {
+        let unchanged = crate::scanner::ScanStats {
+            scanned: 3,
+            skipped_unchanged: 3,
+            ..crate::scanner::ScanStats::default()
+        };
+        assert!(!changed_the_index(&unchanged));
+        for changed in [
+            crate::scanner::ScanStats {
+                updated: 1,
+                ..unchanged
+            },
+            crate::scanner::ScanStats {
+                removed: 1,
+                ..unchanged
+            },
+            crate::scanner::ScanStats {
+                docs_indexed: 1,
+                ..unchanged
+            },
+        ] {
+            assert!(changed_the_index(&changed), "{changed:?}");
+        }
     }
 
     #[test]

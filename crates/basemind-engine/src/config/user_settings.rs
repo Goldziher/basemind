@@ -43,6 +43,12 @@ pub struct DocumentsSettings {
     /// Most worker processes alive at once in `process` mode. `BASEMIND_DOCUMENT_WORKERS` wins when
     /// set.
     pub workers: Option<usize>,
+    /// Memory ceiling of one worker in MiB (`0` disables it).
+    /// `BASEMIND_DOCUMENT_WORKER_MEMORY_MB` wins when set.
+    pub worker_memory_mb: Option<u64>,
+    /// CPU seconds one worker may consume (`0` disables it). `BASEMIND_DOCUMENT_WORKER_CPU_SECS` wins
+    /// when set.
+    pub worker_cpu_secs: Option<u64>,
 }
 
 /// The `[ocr]` table.
@@ -63,6 +69,14 @@ pub struct CacheSettings {
     /// Cache budget in MiB, enforced by eviction; `0` disables enforcement. Unset, the budget is
     /// disk-aware. `BASEMIND_CACHE_BUDGET_MB` wins when set.
     pub budget_mb: Option<u64>,
+    /// Cap in MiB on one workspace's index (its views and its repository group's code index); the
+    /// budget pass evicts a workspace over it first, and a scan stops adding rows when it reaches
+    /// it, ending partial (ADR-0061). Unset or `0`: no cap. `BASEMIND_WORKSPACE_MAX_INDEX_MB` wins
+    /// when set.
+    pub workspace_max_index_mb: Option<u64>,
+    /// Cap in MiB on one workspace's vector stores. Unset or `0`: no cap.
+    /// `BASEMIND_WORKSPACE_MAX_VECTOR_MB` wins when set.
+    pub workspace_max_vector_mb: Option<u64>,
 }
 
 impl UserSettings {
@@ -116,12 +130,26 @@ mod tests {
     }
 
     #[test]
+    fn the_cache_table_sets_the_per_workspace_caps() {
+        let cache = settings_in("[cache]\nworkspace_max_index_mb = 64\nworkspace_max_vector_mb = 128\n").cache;
+        assert_eq!(cache.workspace_max_index_mb, Some(64));
+        assert_eq!(cache.workspace_max_vector_mb, Some(128));
+        assert_eq!(settings_in("[cache]\n").cache.workspace_max_index_mb, None);
+    }
+
+    #[test]
     fn the_documents_table_sets_the_isolation() {
         use crate::config::engine::DocIsolation;
-        let documents = settings_in("[documents]\nisolate = \"process\"\nworkers = 2\n").documents;
+        let documents = settings_in(
+            "[documents]\nisolate = \"process\"\nworkers = 2\nworker_memory_mb = 1024\nworker_cpu_secs = 60\n",
+        )
+        .documents;
         assert_eq!(documents.isolate, Some(DocIsolation::Process));
         assert_eq!(documents.workers, Some(2));
+        assert_eq!(documents.worker_memory_mb, Some(1024));
+        assert_eq!(documents.worker_cpu_secs, Some(60));
         assert_eq!(settings_in("[documents]\n").documents.isolate, None);
+        assert_eq!(settings_in("[documents]\n").documents.worker_memory_mb, None);
         assert_eq!(
             settings_in("[documents]\nisolate = \"sandbox\"\n"),
             UserSettings::default(),

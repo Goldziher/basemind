@@ -287,7 +287,7 @@ fn state_hits(state: Vec<Vec<StateFile>>, data_dirs: &[DataDir]) -> Vec<StateHit
     hits
 }
 
-/// True when the floor pattern name (`build`, `bazel-*`) names the path segment.
+/// True when the floor pattern name (`build`, `bazel-out`) names the path segment.
 fn floor_matches(pattern: &str, segment: &str) -> bool {
     match pattern.strip_suffix('*') {
         Some(prefix) => segment.starts_with(prefix),

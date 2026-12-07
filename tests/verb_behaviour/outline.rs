@@ -41,11 +41,11 @@ async fn a_page_and_its_continuation_are_answered_byte_for_byte() {
              {{\"name\":\"file_outline\",\"kind\":\"function\",\"line\":3,\"end_line\":5,\
              \"signature\":\"pub fn file_outline() -> u32\",\
              \"symbol_id\":\"96734f26df3564ca3e758fe3f4eb75ee\",\"qualified_name\":\"file_outline\",\
-             \"span\":{{\"start_line\":3,\"start_col\":1,\"end_line\":5,\"end_col\":2}}}},\
+             \"span\":{{\"start_line\":3,\"start_col\":1,\"end_line\":5,\"end_col\":2}},\"exported\":true}},\
              {{\"name\":\"file_outline_l2\",\"kind\":\"function\",\"line\":7,\"end_line\":9,\
              \"signature\":\"pub fn file_outline_l2() -> u32\",\
              \"symbol_id\":\"25ee85e570fc842225b448cee45c467c\",\"qualified_name\":\"file_outline_l2\",\
-             \"span\":{{\"start_line\":7,\"start_col\":1,\"end_line\":9,\"end_col\":2}}}}],\
+             \"span\":{{\"start_line\":7,\"start_col\":1,\"end_line\":9,\"end_col\":2}},\"exported\":true}}],\
              \"next_cursor\":\"{cursor}\",\"elapsed_us\":0}}"
         )
     );
@@ -93,7 +93,7 @@ async fn an_edited_file_is_outlined_as_it_is_now_and_flagged_stale() {
          \"symbols\":[{\"name\":\"only\",\"kind\":\"function\",\"line\":2,\"end_line\":2,\
          \"signature\":\"pub fn only()\",\"symbol_id\":\"c8ab5c6b3a5cb475acd0abcb96453c9c\",\
          \"qualified_name\":\"only\",\
-         \"span\":{\"start_line\":2,\"start_col\":1,\"end_line\":2,\"end_col\":17}}],\"elapsed_us\":0}"
+         \"span\":{\"start_line\":2,\"start_col\":1,\"end_line\":2,\"end_col\":17},\"exported\":true}],\"elapsed_us\":0}"
     );
 }
 

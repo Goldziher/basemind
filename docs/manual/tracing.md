@@ -141,12 +141,18 @@ of this manual covers the variables, the metrics and the file exporter. The expo
 ## Engine events
 
 A library host that wants state changes as values rather than spans implements
-`events::EngineEvents` (`fn on_event(&self, event: &EngineEvent)`) and installs it with
-`events::set_events`; `events::clear_events` removes it. With no sink installed the engine builds no
-event and pays one atomic load. The sink is process-wide, is called on the thread that produced the
-event, and must be quick and must not block or panic. Nothing is exported: the events are handed to
-the host's own code, and no event carries a path, a symbol or query text. Every event that belongs to
-a workspace names it with its `WorkspaceId`: by default the key of the `workspace` span field.
+`events::EngineEvents` (`fn on_event(&self, event: &EngineEvent)`) and gives an engine its own sink
+with `EngineBuilder::events`; every workspace, scan and admission gate opened under that engine
+reports to it. A host that installs one process-wide with `events::set_events` reaches every path
+outside an engine and every engine built without a builder sink; `events::clear_events` removes it.
+The builder's sink wins over the process default: `set_events` after an engine is built does not
+change that engine's sink, while an engine that set none follows the process default as it changes.
+With no sink installed the engine builds no event and pays one atomic load. The sink is called on
+the thread that produced the event, and must be quick and must not block or panic. Nothing is
+exported: the events are handed to the host's own code, and no event carries a path, a symbol or
+query text. Every event that belongs to a workspace names it with its `WorkspaceId`: by default the
+key of the `workspace` span field. The two process-scoped events, MCP call admission and a cache
+sweep, go to the process default.
 
 `EngineEvent` is `#[non_exhaustive]`, so a `match` needs a wildcard arm.
 

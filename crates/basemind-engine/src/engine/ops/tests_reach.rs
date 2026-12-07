@@ -7,13 +7,17 @@
 use std::path::Path;
 use std::time::Instant;
 
+use ahash::AHashSet;
+
 use crate::config::PathRoles;
 use crate::engine::error::EngineError;
 use crate::engine::import_graph::{DEPTH_MAX, Direction, ImportGraph, NodeId, Tiers, import_graph};
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::code::kind_to_str;
 use crate::engine::types::graph::{ImpactBucket, ImpactParams, ImpactResponse};
-use crate::engine::types::tests_reach::{TestHit, TestsResponse, UntestedParams, UntestedResponse, UntestedSymbol};
+use crate::engine::types::tests_reach::{
+    CodeTestsParams, TestHit, TestsResponse, UntestedParams, UntestedResponse, UntestedSymbol,
+};
 use crate::engine::workspace::Workspace;
 use crate::extract::SymbolKind;
 use crate::path::RelPath;
@@ -93,24 +97,24 @@ fn strength(grade: &str) -> u8 {
 /// How `path` reaches the targets by its best route, and the weakest edge on it. An import route
 /// is made of resolved file edges (`imported`); a call route is as weak as its site's resolution,
 /// since a site is followed only over proven edges.
-fn route_of(path: &RelPath, impact: &ImpactResponse) -> (&'static str, &'static str) {
+fn route_of(path: &RelPath, impact: &ImpactResponse) -> (String, String) {
     let by_import = impact
         .affected
         .iter()
         .any(|hit| &hit.path == path)
-        .then_some(("import", "imported"));
+        .then_some(("import".to_string(), "imported".to_string()));
     let by_call = impact
         .callers
         .iter()
         .filter(|caller| &caller.path == path)
-        .map(|caller| ("call", caller.resolution))
+        .map(|caller| ("call".to_string(), caller.resolution.clone()))
         .max_by_key(|(_, grade)| strength(grade));
     // `max_by_key` keeps the last of equal routes: the import route wins a tie.
     by_call
         .into_iter()
         .chain(by_import)
         .max_by_key(|(_, grade)| strength(grade))
-        .unwrap_or(("import", "imported"))
+        .unwrap_or(("import".to_string(), "imported".to_string()))
 }
 
 /// The file stem of `path`: its name up to the first dot, lower case.
@@ -133,14 +137,22 @@ fn tested_stem(test: &RelPath) -> String {
         .to_string()
 }
 
+/// The note `code tests` adds when history cannot supply `co_change` evidence.
+const NO_CO_CHANGE_NOTE: &str = "co_change evidence is unavailable: no git-history index answers for HEAD (a \
+                                 workspace without a git repository, or an index not built yet), so a test is \
+                                 listed only for the routes the import graph and its call sites prove";
+
 /// The evidence that ties the test file `path` to the targets of `impact`.
-fn evidence_of(path: &RelPath, impact: &ImpactResponse) -> Vec<&'static str> {
+fn evidence_of(path: &RelPath, impact: &ImpactResponse, co_changed: Option<&AHashSet<RelPath>>) -> Vec<&'static str> {
     let mut evidence = Vec::new();
     if impact.affected.iter().any(|hit| &hit.path == path) {
         evidence.push("import");
     }
     if impact.callers.iter().any(|caller| &caller.path == path) {
         evidence.push("name_call");
+    }
+    if co_changed.is_some_and(|files| files.contains(path)) {
+        evidence.push("co_change");
     }
     let tested = tested_stem(path);
     if impact.targets.iter().any(|target| stem_of(target) == tested) {
@@ -149,8 +161,24 @@ fn evidence_of(path: &RelPath, impact: &ImpactResponse) -> Vec<&'static str> {
     evidence
 }
 
+/// The files that changed in a commit with one of the impact's targets, and the note to add when the
+/// git-history index cannot answer. Both are `None` when no test file is listed: no evidence is owed.
+fn co_change_evidence(ws: &Workspace, impact: &ImpactResponse) -> (Option<AHashSet<RelPath>>, Option<String>) {
+    let has_tests = impact
+        .order
+        .iter()
+        .any(|step| step.depth > 0 && step.bucket == ImpactBucket::Test);
+    if !has_tests || impact.targets.is_empty() {
+        return (None, None);
+    }
+    match crate::engine::git::cochange::co_changed_with(ws, &impact.targets) {
+        Some(files) => (Some(files), None),
+        None => (None, Some(NO_CO_CHANGE_NOTE.to_string())),
+    }
+}
+
 /// The test files among the impacted files of `impact`, nearest first, with their route and run hint.
-fn tests_of(impact: ImpactResponse, js: JsRunner) -> TestsResponse {
+fn tests_of(impact: ImpactResponse, js: JsRunner, co_changed: Option<&AHashSet<RelPath>>) -> TestsResponse {
     let tests: Vec<TestHit> = impact
         .order
         .iter()
@@ -161,10 +189,13 @@ fn tests_of(impact: ImpactResponse, js: JsRunner) -> TestsResponse {
             TestHit {
                 path: step.path.clone(),
                 depth: step.depth,
-                reached_by,
-                grade,
-                evidence: evidence_of(&step.path, &impact),
-                framework: hint.as_ref().map(|(framework, _)| *framework),
+                reached_by: (reached_by).to_string(),
+                grade: (grade).to_string(),
+                evidence: (evidence_of(&step.path, &impact, co_changed))
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                framework: (hint.as_ref().map(|(framework, _)| *framework)).map(str::to_string),
                 run: hint.map(|(_, command)| command),
             }
         })
@@ -267,14 +298,19 @@ impl Workspace {
     /// `basemind code tests`: the test files that reach a file, a symbol or a change through
     /// imports and call sites, each with the grade of its weakest edge and a command that runs it.
     /// The walk goes as deep as `code impact` allows unless `depth` says less.
-    pub fn code_tests(&self, p: ImpactParams) -> Result<TestsResponse, EngineError> {
+    pub fn code_tests(&self, p: CodeTestsParams) -> Result<TestsResponse, EngineError> {
         let started = Instant::now();
+        let p = p.0;
         let params = ImpactParams {
             depth: Some(p.depth.unwrap_or(DEPTH_MAX)),
             ..p
         };
         let impact = self.code_impact(params)?;
-        let mut response = tests_of(impact, JsRunner::detect(&self.root));
+        let (co_changed, co_change_note) = co_change_evidence(self, &impact);
+        let mut response = tests_of(impact, JsRunner::detect(&self.root), co_changed.as_ref());
+        if let Some(note) = co_change_note {
+            response.notes.push(note);
+        }
         response.elapsed_us = elapsed_us(started);
         Ok(response)
     }
@@ -308,7 +344,7 @@ impl Workspace {
                     .filter(|symbol| is_testable(symbol.kind))
                     .map(|symbol| UntestedSymbol {
                         name: symbol.name.clone(),
-                        kind: kind_to_str(symbol.kind),
+                        kind: (kind_to_str(symbol.kind)).to_string(),
                         path: path.clone(),
                         line: symbol.start_row + 1,
                         fan_in,

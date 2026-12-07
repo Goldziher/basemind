@@ -153,6 +153,7 @@ mod tests {
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         };
         index.files.insert(crate::path::RelPath::from("src/gone.rs"), entry);
 
@@ -183,6 +184,7 @@ mod tests {
                     content_key: None,
                     lines: 0,
                     git_oid: None,
+                    chunk_stamp: None,
                 },
             );
         }

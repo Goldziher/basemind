@@ -10,7 +10,7 @@ use crate::path::RelPath;
 pub(crate) const GREP_CONTEXT_MAX: u32 = 10;
 
 /// Arguments of `code_grep`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeGrepParams {
     /// Text to find, not empty; a literal unless `regex` is true.
@@ -41,7 +41,7 @@ pub struct CodeGrepParams {
     pub changed: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct WorkspaceGrepParams {
     /// Rust regex syntax (`regex` crate). Required.
     pub pattern: String,
@@ -77,7 +77,7 @@ pub struct WorkspaceGrepParams {
 
 /// One `code_grep` hit. Written under its file and the symbol enclosing it (`serialize_rows`), as
 /// the line `git grep -n` prints: `"<line>: <text>"`.
-#[derive(Debug, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, schemars::JsonSchema)]
 pub struct GrepHit {
     /// The file the hit is in: the key the hit is listed under, not a field of its own.
     pub path: RelPath,
@@ -268,7 +268,7 @@ impl Serialize for GroupMap<'_> {
 }
 
 /// The hits of a `code_grep` page, one row per matching line, written by `serialize_rows`.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct GrepHits(pub(crate) Vec<GrepHit>);
 
 impl GrepHits {
@@ -290,9 +290,107 @@ impl Serialize for GrepHits {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for GrepHits {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let mut hits = Vec::new();
+        for (path, groups) in
+            std::collections::BTreeMap::<RelPath, std::collections::BTreeMap<String, Vec<String>>>::deserialize(
+                deserializer,
+            )?
+        {
+            for (symbol, rows) in groups {
+                let symbol = (!symbol.is_empty()).then_some(symbol);
+                let mut pending: Vec<String> = Vec::new();
+                for row in rows {
+                    if let Some((_, _, text)) = parse_context(&row) {
+                        // A context row carries no match: it belongs to the next match's
+                        // `context_before`, or to the previous match's `context_after` when no
+                        // match follows.
+                        pending.push(text.to_string());
+                        continue;
+                    }
+                    let (line, columns, text) = parse_row(&row).ok_or_else(|| {
+                        D::Error::custom(format!(
+                            "a grep row that is neither `<line>: ...` nor `<line>- ...`: {row}"
+                        ))
+                    })?;
+                    match columns {
+                        Some(columns) => {
+                            for column in columns {
+                                hits.push(GrepHit {
+                                    path: path.clone(),
+                                    line,
+                                    column,
+                                    write_column: true,
+                                    text: text.clone(),
+                                    symbol: symbol.clone(),
+                                    context_before: std::mem::take(&mut pending),
+                                    context_after: Vec::new(),
+                                    start_byte: 0,
+                                    stale: false,
+                                });
+                            }
+                        }
+                        None => {
+                            hits.push(GrepHit {
+                                path: path.clone(),
+                                line,
+                                column: 0,
+                                write_column: false,
+                                text,
+                                symbol: symbol.clone(),
+                                context_before: std::mem::take(&mut pending),
+                                context_after: Vec::new(),
+                                start_byte: 0,
+                                stale: false,
+                            });
+                        }
+                    }
+                }
+                if !pending.is_empty()
+                    && let Some(last) = hits.last_mut()
+                {
+                    last.context_after = pending;
+                }
+            }
+        }
+        Ok(Self(hits))
+    }
+}
+
+/// Whether `row` is a context line (`"<line>- <text>"`), and its text.
+fn parse_context(row: &str) -> Option<(u32, u32, &str)> {
+    let (head, text) = row.split_once(' ')?;
+    let line = head.strip_suffix('-')?.parse().ok()?;
+    Some((line, 0, text))
+}
+
+/// A match row: its line, its 1-based columns when written, and its text.
+fn parse_row(row: &str) -> Option<(u32, Option<Vec<u32>>, String)> {
+    let (head, text) = row.split_once(' ')?;
+    let head = head.strip_suffix(':')?;
+    let (line, columns) = match head.split_once(':') {
+        Some((line, columns)) => (line, Some(columns)),
+        None => (head, None),
+    };
+    let line: u32 = line.parse().ok()?;
+    let columns = match columns {
+        Some(columns) => Some(
+            columns
+                .split(',')
+                .map(|column| column.parse().ok())
+                .collect::<Option<Vec<u32>>>()?,
+        ),
+        None => None,
+    };
+    Some((line, columns, text.to_string()))
+}
+
 /// Why a `workspace_grep` result was cut short. Present only when `truncated` is true — a grep that
 /// returned every match carries no reason, so an agent can tell a complete zero from a bounded one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum GrepTruncation {
     /// The corpus was larger than one call may read. Narrow with `path` / `language`, or
@@ -305,16 +403,16 @@ pub enum GrepTruncation {
 
 /// Why `code_grep` could not search the files it counts in `skipped_files`. A reason with no file
 /// is absent.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SkippedBreakdown {
     /// Gone since the scan, or now leading out of the repository.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub unavailable: usize,
     /// Grown past `scan.max_file_bytes`.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub too_large: usize,
     /// Present, but opening or reading it failed (permission denied, an I/O error).
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub unreadable: usize,
 }
 
@@ -337,12 +435,13 @@ impl std::ops::AddAssign for SkippedBreakdown {
     }
 }
 
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct WorkspaceGrepResponse {
     /// Hit count from the cursor position on, not just the returned page: exact over the scanned
     /// corpus, or the count over the files read so far when `total_is_partial`. Written only beside
     /// a `next_cursor`: a page without one lists every hit.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
     /// True when the sweep stopped reading once the files read held more than `limit` hits, or at its
     /// time budget, so
@@ -353,7 +452,7 @@ pub struct WorkspaceGrepResponse {
     /// True when the byte or time budget left files unread, so `total` does not cover them. Never true
     /// because `limit` cut the page or because the sweep stopped once the page was full. Absent when
     /// false.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     /// `byte_budget` or `time_budget` whenever `truncated` is true. There is no `omitted`: the matches
     /// in the unread files were never counted. `next_cursor` continues with those files.
@@ -370,10 +469,10 @@ pub struct WorkspaceGrepResponse {
     pub hits: GrepHits,
     /// Files edited since the scan whose hits were read from disk as they are now; their rows are
     /// listed under `""`, since the indexed outline no longer places them. Absent when none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stale: Vec<RelPath>,
     /// Opaque cursor to pass back on the next call when more results are available.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     /// Files this call could not search: gone, unreadable, or leading out of the repository.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -383,7 +482,7 @@ pub struct WorkspaceGrepResponse {
     pub skipped_reasons: SkippedBreakdown,
     /// True when the caller passed a `cursor` minted against a different in-RAM snapshot
     /// (a rescan happened between calls). The caller must restart pagination from the top.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cursor_invalidated: bool,
     /// Lifecycle notice when the server isn't fully ready (warming/building/rescanning); absent when
     /// ready. Lets a caller tell "index still loading — retry" from a genuine empty result.

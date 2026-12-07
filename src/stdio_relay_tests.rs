@@ -930,3 +930,6 @@ fn takeover_errors_decide_how_the_relay_reconnects() {
         ReconnectFailure::Transient
     );
 }
+
+#[path = "stdio_relay_lines_tests.rs"]
+mod lines;

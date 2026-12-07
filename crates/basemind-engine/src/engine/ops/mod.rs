@@ -47,6 +47,7 @@ mod search_limit_tests {
 mod call_control_tests;
 mod change_check;
 mod change_impact;
+mod change_impact_dependents;
 pub mod code_grep;
 mod code_outline;
 mod code_path;
@@ -70,7 +71,7 @@ mod docs_search;
 mod explain;
 pub mod find_files;
 mod graph_report;
-mod impact;
+pub(crate) mod impact;
 mod impact_calls;
 mod impact_order;
 pub mod index;
@@ -80,6 +81,8 @@ pub mod overview;
 #[cfg(test)]
 mod rev_view_read_tests;
 mod signature_check;
+#[cfg(test)]
+mod source_tree_read_tests;
 mod task_context;
 #[cfg(feature = "code-search")]
 mod task_context_pack;

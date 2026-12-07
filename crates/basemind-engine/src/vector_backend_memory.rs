@@ -13,12 +13,27 @@ use crate::vector_backend::{
 
 type Rows = BTreeMap<RowKey, VectorRow>;
 
+/// The most `(collection, key)` entries `deleted`/`upserted` retain: the histories are for a host
+/// that echoes its writes and for the parity tests, not an unbounded audit log.
+const HISTORY_CAP: usize = 4_096;
+
+/// Append to a history, dropping the oldest entries past [`HISTORY_CAP`].
+fn record(history: &Mutex<Vec<(Collection, RowKey)>>, entries: impl IntoIterator<Item = (Collection, RowKey)>) {
+    let mut held = history.lock().unwrap_or_else(PoisonError::into_inner);
+    held.extend(entries);
+    if held.len() > HISTORY_CAP {
+        let excess = held.len() - HISTORY_CAP;
+        held.drain(..excess);
+    }
+}
+
 /// Rows held in memory, one table per namespace and collection.
 #[derive(Debug, Default)]
 pub struct MemoryBackend {
     tables: Mutex<HashMap<(VectorNamespace, Collection), Rows>>,
     capabilities: VectorCapabilities,
     deleted: Mutex<Vec<(Collection, RowKey)>>,
+    upserted: Mutex<Vec<(Collection, RowKey)>>,
 }
 
 impl MemoryBackend {
@@ -45,6 +60,26 @@ impl MemoryBackend {
     #[must_use]
     pub fn deleted(&self) -> Vec<(Collection, RowKey)> {
         self.deleted.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Every `(collection, key)` written by [`VectorBackend::upsert`], in call order. A host that
+    /// echoes its own writes reads this; the scan's parity tests count a pass's writes with it.
+    #[must_use]
+    pub fn upserted(&self) -> Vec<(Collection, RowKey)> {
+        self.upserted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The rows of one table; the parity tests compare what a scan wrote with its sidecar.
+    #[cfg(test)]
+    #[cfg_attr(
+        not(feature = "code-search"),
+        allow(dead_code, reason = "read by the parity tests, which need the code-search lane")
+    )]
+    pub(crate) fn rows(&self, ns: &VectorNamespace, collection: Collection) -> Vec<VectorRow> {
+        self.with_rows(ns, collection, |table| table.values().cloned().collect())
     }
 
     fn with_rows<T>(&self, ns: &VectorNamespace, collection: Collection, work: impl FnOnce(&mut Rows) -> T) -> T {
@@ -101,29 +136,102 @@ impl VectorBackend for MemoryBackend {
                 .into(),
             ));
         }
+        let keys: Vec<RowKey> = rows.0.iter().map(|row| row.key.clone()).collect();
         self.with_rows(ns, collection, |table| {
             for row in rows.0 {
                 table.insert(row.key.clone(), row);
             }
         });
+        record(&self.upserted, keys.into_iter().map(|key| (collection, key)));
         Ok(())
     }
 
-    fn delete(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<(), RetrievalError> {
-        self.with_rows(ns, collection, |table| {
-            for key in keys {
-                table.remove(key);
+    fn delete(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+        filter: &Filter,
+    ) -> Result<(), RetrievalError> {
+        self.with_rows(ns, collection, |table| match collection {
+            // A document's key names its chunks' parent, not their row keys: dropping the document
+            // drops every chunk row that names it (the Lance document store deletes the same way).
+            Collection::Documents => {
+                let dying: ahash::AHashSet<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                table.retain(|key, row| {
+                    !dying.contains(key.0.as_str())
+                        && !row
+                            .parent
+                            .as_deref()
+                            .is_some_and(|parent| dying.contains(parent))
+                });
+            }
+            // A memory row is located by its whole identity and by the filter's scope,
+            // visibility and owner: a call that names another tier must not remove this row.
+            Collection::Memory => {
+                for key in keys {
+                    if table.get(key).is_some_and(|row| filter.matches(row)) {
+                        table.remove(key);
+                    }
+                }
+            }
+            // A code sweep names content hashes, which are the rows' parent, not their chunk ids.
+            Collection::Code => {
+                let dying: ahash::AHashSet<&str> = keys.iter().map(|key| key.0.as_str()).collect();
+                table.retain(|key, row| {
+                    !dying.contains(key.0.as_str())
+                        && !row.parent.as_deref().is_some_and(|parent| dying.contains(parent))
+                });
             }
         });
-        let mut deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
-        deleted.extend(keys.iter().map(|key| (collection, key.clone())));
+        record(&self.deleted, keys.iter().map(|key| (collection, key.clone())));
         Ok(())
     }
 
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError> {
-        Ok(self.with_rows(ns, collection, |table| {
-            keys.iter().filter(|key| table.contains_key(*key)).cloned().collect()
+        Ok(self.with_rows(ns, collection, |table| match collection {
+            // A document is held under its doc key, which is its chunks' parent, not their row key
+            // (the Lance document store answers the same question this way). One pass over the rows,
+            // so asking about every live document stays linear in the scan.
+            Collection::Documents => {
+                let parents: ahash::AHashSet<&str> = table
+                    .values()
+                    .filter_map(|row| row.parent.as_deref())
+                    .collect();
+                keys.iter()
+                    .filter(|key| parents.contains(key.0.as_str()))
+                    .cloned()
+                    .collect()
+            }
+            Collection::Code | Collection::Memory => keys
+                .iter()
+                .filter(|key| table.contains_key(*key))
+                .cloned()
+                .collect(),
         }))
+    }
+
+    fn stamps(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        keys: &[RowKey],
+    ) -> Result<ahash::AHashMap<RowKey, i64>, RetrievalError> {
+        Ok(self.with_rows(ns, collection, |table| {
+            keys.iter()
+                .filter_map(|key| {
+                    table
+                        .get(key)
+                        .and_then(|row| row.updated_at)
+                        .map(|updated_at| (key.clone(), updated_at))
+                })
+                .collect()
+        }))
+    }
+
+    fn clear(&self, ns: &VectorNamespace, collection: Collection, filter: &Filter) -> Result<(), RetrievalError> {
+        self.with_rows(ns, collection, |table| table.retain(|_, row| !filter.matches(row)));
+        Ok(())
     }
 
     fn nearest(
@@ -151,6 +259,7 @@ impl VectorBackend for MemoryBackend {
                 .map(|row| VectorHit {
                     key: row.key.clone(),
                     score: cosine(query, &row.vector),
+                    updated_at: row.updated_at,
                 })
                 .collect();
             ranked(scored, k)
@@ -179,6 +288,7 @@ impl VectorBackend for MemoryBackend {
                     (matched > 0).then(|| VectorHit {
                         key: row.key.clone(),
                         score: f32::from(u16::try_from(matched).unwrap_or(u16::MAX)),
+                        updated_at: row.updated_at,
                     })
                 })
                 .collect();

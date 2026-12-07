@@ -54,7 +54,7 @@ async fn a_memory_call_without_an_index_is_refused_with_the_fix() {
     drop(Store::open(root, VIEW_WORKING).expect("create the workspace"));
     let store = Store::open_read_only_no_index(root, VIEW_WORKING).expect("index-less store");
     let state = session(root, store, true);
-    let refused = super::adapter::call(&state, read("k", None), Workspace::memory_search)
+    let refused = super::adapter::call(&state, read("k", None))
         .await
         .expect_err("a session with no index cannot read memory");
     assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_REQUEST, "{refused:?}");
@@ -79,9 +79,7 @@ async fn an_individual_note_survives_a_server_restart() {
         tags: None,
         visibility: Some(Visibility::Individual),
     };
-    super::adapter::call_unpaged(&first, save, Workspace::memory_save)
-        .await
-        .unwrap();
+    super::adapter::call_unpaged(&first, save).await.unwrap();
     drop(first);
 
     // An earlier server over the same root releases its index lock a moment after it is dropped.
@@ -97,16 +95,39 @@ async fn an_individual_note_survives_a_server_restart() {
     };
     let restarted = session(root, store, false);
     assert_eq!(restarted.shared.memory_owner, owner);
-    let note = super::adapter::call(
-        &restarted,
-        read("plan", Some(Visibility::Individual)),
-        Workspace::memory_search,
-    )
-    .await
-    .unwrap();
+    let note = super::adapter::call(&restarted, read("plan", Some(Visibility::Individual)))
+        .await
+        .unwrap();
     let note = note.structured_content.expect("structured");
     assert_eq!(
         note["key"], "plan",
         "the note saved before the restart is found: {note}"
     );
+}
+
+/// A note is read back by its key, so a key no reader could name is refused as the caller's
+/// argument, not stored under `""`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_save_rejects_empty_key() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let state = session(root, Store::open(root, VIEW_WORKING).unwrap(), false);
+    for key in ["", "   ", "a\0b"] {
+        let save = MemorySaveParams {
+            key: key.into(),
+            value: "x".into(),
+            tags: None,
+            visibility: None,
+        };
+        let refused = super::adapter::call_unpaged(&state, save)
+            .await
+            .expect_err("a key no reader could name");
+        assert_eq!(
+            refused.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "{key:?}: {refused:?}"
+        );
+        assert!(refused.message.contains("`key`"), "{key:?}: {refused:?}");
+    }
 }

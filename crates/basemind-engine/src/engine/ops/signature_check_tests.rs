@@ -9,7 +9,7 @@ fn definition(signature: Option<&str>, changed: bool) -> SignatureDefinition {
     SignatureDefinition {
         path: RelPath::from("src/f.rs"),
         line: 4,
-        kind: "function",
+        kind: ("function").to_string(),
         signature: signature.map(str::to_string),
         changed,
     }
@@ -20,7 +20,7 @@ fn site(resolution: &'static str) -> ChangeSite {
         path: RelPath::from("src/a.rs"),
         line: 3,
         symbol: None,
-        resolution,
+        resolution: (resolution).to_string(),
     }
 }
 

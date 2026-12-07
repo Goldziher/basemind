@@ -63,6 +63,25 @@ fn crate_with_a_cycle() -> tempfile::TempDir {
     dir
 }
 
+/// `add` in `src/lib.rs` with the integration test that imports and calls it.
+fn crate_with_a_test() -> tempfile::TempDir {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    );
+    write(root, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+    write(
+        root,
+        "tests/reach.rs",
+        "use fixture::add;\n\n#[test]\nfn adds() {\n    assert_eq!(add(1, 2), 3);\n}\n",
+    );
+    commit_and_scan(root);
+    dir
+}
+
 fn basemind(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_basemind"))
         .arg("--root")
@@ -212,6 +231,88 @@ fn impact_walks_from_a_file_a_symbol_and_the_uncommitted_change() {
     assert_eq!(nothing_imports_d["affected_files"], 0, "{nothing_imports_d}");
 }
 
+/// A committed base with `gone` called from product and test files, its revision view scanned, and
+/// a head commit that removes it. Returns the base commit's sha.
+fn base_and_head_with_a_removed_function() -> (tempfile::TempDir, String) {
+    let dir = repo();
+    let root = dir.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+    );
+    write(root, "src/lib.rs", "mod a;\nmod b;\nmod b_tests;\n");
+    write(root, "src/a.rs", "pub fn gone() {}\npub fn kept() -> u32 { 1 }\n");
+    write(root, "src/b.rs", "use crate::a::gone;\npub fn caller() { gone(); }\n");
+    write(root, "src/b_tests.rs", "use crate::a::gone;\nfn it() { gone(); }\n");
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "base"]);
+    let base = String::from_utf8_lossy(
+        &basemind::testing::git_command()
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .expect("git rev-parse")
+            .stdout,
+    )
+    .trim()
+    .to_string();
+    let scanned = basemind(root, &["scan", "--quiet", "--rev", &base]);
+    assert!(scanned.status.success(), "{}", String::from_utf8_lossy(&scanned.stderr));
+    write(root, "src/a.rs", "pub fn kept() -> u32 { 2 }\n");
+    commit_and_scan(root);
+    (dir, base)
+}
+
+#[test]
+fn impact_symbols_reads_dependents_from_the_index_of_each_revision() {
+    let (dir, base) = base_and_head_with_a_removed_function();
+    let root = dir.path();
+    let report = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    let symbols = report["changes"]["symbols"].as_array().expect("changed symbols");
+
+    let gone = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "gone")
+        .expect("gone is removed");
+    assert_eq!(gone["change"], "removed", "{gone}");
+    let dependents = &gone["dependents"];
+    assert_eq!(dependents["side"], "base", "{dependents}");
+    assert_eq!(dependents["revision"], base, "{dependents}");
+    assert_eq!(dependents["callers"][0]["path"], "src/b.rs", "{dependents}");
+    assert_eq!(dependents["callers"][0]["line"], 2, "{dependents}");
+    assert_eq!(dependents["tests"][0], "src/b_tests.rs", "{dependents}");
+
+    let kept = symbols
+        .iter()
+        .find(|symbol| symbol["name"] == "kept")
+        .expect("kept changed");
+    let dependents = &kept["dependents"];
+    assert_eq!(dependents["side"], "head", "{dependents}");
+    assert!(
+        dependents["importers"].as_array().is_some_and(|list| !list.is_empty()),
+        "{dependents}"
+    );
+
+    // A dirty work tree changes neither the dependents nor their revision.
+    write(
+        root,
+        "src/b.rs",
+        "// shifted\n\nuse crate::a::gone;\npub fn caller() { gone(); }\n",
+    );
+    let dirty = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    assert_eq!(
+        dirty["changes"]["symbols"], report["changes"]["symbols"],
+        "dependents and revisions are the index's"
+    );
+    assert!(
+        dirty["changes"]["notes"].as_array().is_some_and(|notes| notes
+            .iter()
+            .any(|note| note.as_str().is_some_and(|note| note.contains("working tree is dirty")))),
+        "{dirty}"
+    );
+}
+
 #[test]
 fn impact_buckets_orders_and_gates_on_the_impacted_file_count() {
     let dir = crate_with_a_cycle();
@@ -286,4 +387,114 @@ fn a_malformed_request_exits_with_a_usage_error() {
     assert!(String::from_utf8_lossy(&no_target.stderr).contains("exactly one target"));
     let too_deep = basemind(root, &["code", "impact", "src/c.rs", "--depth", "9"]);
     assert_eq!(too_deep.status.code(), Some(2));
+}
+
+#[test]
+fn tests_accepts_a_symbol_and_names_the_evidence_that_ties_its_test() {
+    let dir = crate_with_a_test();
+    let root = dir.path();
+    for args in [&["code", "tests", "add"][..], &["code", "tests", "--symbol", "add"][..]] {
+        let answer = json(root, args);
+        assert_eq!(answer["target"], "symbol", "{args:?}: {answer}");
+        assert_eq!(answer["targets"][0], "src/lib.rs", "{args:?}: {answer}");
+        assert_eq!(answer["tests"][0]["path"], "tests/reach.rs", "{args:?}: {answer}");
+        let evidence = answer["tests"][0]["evidence"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{args:?}: {answer}"));
+        for want in ["import", "name_call"] {
+            assert!(
+                evidence.contains(&Value::from(want)),
+                "{want} missing from {args:?}: {answer}"
+            );
+        }
+    }
+}
+
+/// The C#, Kotlin, Scala, PHP, Ruby and Swift resolvers end to end: each two-file cycle is reported
+/// by `code cycles`, each file's importer by `code impact`, and the coverage block names the
+/// language with no resolver (`sql`) instead of erroring.
+#[test]
+fn every_file_import_resolver_closes_its_two_file_cycle() {
+    let dir = repo();
+    let root = dir.path();
+    // A language no resolver reads: it must be named, never an error.
+    write(root, "schema.sql", "create table t (id int);\n");
+    // C#: two file-scoped namespaces using each other.
+    write(
+        root,
+        "cs/A.cs",
+        "namespace Acme.A;\nusing Acme.B;\npublic class A { }\n",
+    );
+    write(
+        root,
+        "cs/B.cs",
+        "namespace Acme.B;\nusing Acme.A;\npublic class B { }\n",
+    );
+    // Kotlin: two packages importing each other's type.
+    write(root, "kt/A.kt", "package kt.a\nimport kt.b.B\nclass A\n");
+    write(root, "kt/B.kt", "package kt.b\nimport kt.a.A\nclass B\n");
+    // Scala: the same two packages.
+    write(root, "sc/A.scala", "package sc.a\nimport sc.b.B\nclass A\n");
+    write(root, "sc/B.scala", "package sc.b\nimport sc.a.A\nclass B\n");
+    // PHP: two namespaces, resolved through the namespace index (no composer.json).
+    write(
+        root,
+        "php/A.php",
+        "<?php\nnamespace Php\\A;\nuse Php\\B\\B;\nclass A { }\n",
+    );
+    write(
+        root,
+        "php/B.php",
+        "<?php\nnamespace Php\\B;\nuse Php\\A\\A;\nclass B { }\n",
+    );
+    // Ruby: two files requiring each other relative to themselves.
+    write(root, "rb/a.rb", "require_relative 'b'\nclass A; end\n");
+    write(root, "rb/b.rb", "require_relative 'a'\nclass B; end\n");
+    // Swift: two SwiftPM targets importing each other.
+    write(
+        root,
+        "Package.swift",
+        "let package = Package(\n  name: \"App\",\n  targets: [\n    .target(name: \"A\"),\n    .target(name: \"B\"),\n  ]\n)\n",
+    );
+    write(root, "Sources/A/A.swift", "import B\npublic struct A {}\n");
+    write(root, "Sources/B/B.swift", "import A\npublic struct B {}\n");
+    commit_and_scan(root);
+
+    let report = json(root, &["code", "cycles"]);
+    let cycles = report["cycles"].as_array().unwrap_or_else(|| panic!("{report}"));
+    for pair in [
+        ["cs/A.cs", "cs/B.cs"],
+        ["kt/A.kt", "kt/B.kt"],
+        ["sc/A.scala", "sc/B.scala"],
+        ["php/A.php", "php/B.php"],
+        ["rb/a.rb", "rb/b.rb"],
+        ["Sources/A/A.swift", "Sources/B/B.swift"],
+    ] {
+        let found = cycles.iter().any(|cycle| {
+            let files: Vec<&str> = cycle["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            pair.iter().all(|want| files.contains(want))
+        });
+        assert!(found, "no cycle for {pair:?} in {report}");
+    }
+    assert_eq!(
+        report["coverage"]["unresolved_languages"],
+        serde_json::json!(["sql"]),
+        "{report}"
+    );
+    assert!(
+        report["coverage"].get("no_imports").is_none(),
+        "every resolved language has an import row: {report}"
+    );
+
+    let impact = json(root, &["code", "impact", "rb/a.rb"]);
+    assert_eq!(impact["affected"][0]["path"], "rb/b.rb", "{impact}");
+    assert!(
+        basemind(root, &["code", "impact", "kt/A.kt"]).status.success(),
+        "impact does not error on a resolver language"
+    );
 }

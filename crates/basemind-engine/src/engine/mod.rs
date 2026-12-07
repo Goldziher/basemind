@@ -32,7 +32,7 @@ pub mod import_graph;
 mod index_view_tests;
 pub mod l1_cache;
 pub mod l1_shared;
-#[cfg(any(feature = "memory", feature = "code-search"))]
+#[cfg(feature = "memory")]
 pub mod lance_cell;
 pub mod manifests;
 pub mod map_cache;
@@ -40,11 +40,15 @@ pub mod map_cache;
 pub mod memory;
 pub mod migration_history;
 pub mod migration_rules;
+#[cfg(feature = "code-search")]
+pub(crate) mod near;
 pub mod ops;
 pub mod outline_cache;
 pub mod paged_map;
 pub mod paging;
 pub mod pick;
+pub(crate) mod pools;
+pub mod positions;
 pub mod ranges;
 pub mod ranked;
 pub mod ranked_cache;
@@ -56,7 +60,9 @@ pub mod savings;
 pub mod scan;
 pub mod scan_queue;
 pub mod scope;
+pub(crate) mod skip_reason;
 pub mod stale;
+pub(crate) mod symbol_id_cache;
 pub mod telemetry;
 pub mod term_index;
 pub mod timing;
@@ -64,10 +70,15 @@ pub mod tokens;
 pub mod tool_args;
 pub mod tool_names;
 pub mod types;
+#[cfg(all(test, feature = "memory", feature = "documents", feature = "code-search"))]
+#[path = "vector_backend_tests.rs"]
+mod vector_backend_tests;
 pub mod workspace;
 mod workspace_open;
 #[cfg(test)]
 mod workspace_open_tests;
+pub mod workspace_pool;
+pub mod workspace_target;
 
 pub use crate::config::engine::EngineConfig;
 pub use crate::data_root::DataRoot;

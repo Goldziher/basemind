@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::embed_progress::{counts, read_record, record_of, write_record};
 
@@ -21,7 +21,7 @@ use crate::embed_progress::{counts, read_record, record_of, write_record};
 const PROGRESS_FILE: &str = "git-history-progress.json";
 
 /// The `git_history_build` block of `index_status`: how far the background build has got.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct HistoryBuildStatus {
     /// Commits stored so far.
     pub done: usize,

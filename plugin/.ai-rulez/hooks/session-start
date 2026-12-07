@@ -14,6 +14,12 @@ set -euo pipefail
 HOST_PLUGIN_ROOT="${PLUGIN_ROOT:-}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Cursor launches a hook through the literal fallback root when it sets no CURSOR_PLUGIN_ROOT, but
+# this script and the launcher key host detection off the variable. Name the resolved root when this
+# copy is the Cursor fallback; a value the host did set wins.
+if [ -z "${CURSOR_PLUGIN_ROOT:-}" ] && [ "${PLUGIN_ROOT}" = "${HOME:-}/.cursor/plugins/local/basemind" ]; then
+  export CURSOR_PLUGIN_ROOT="${PLUGIN_ROOT}"
+fi
 # JSON is read and written without jq, which many machines lack.
 # shellcheck source-path=SCRIPTDIR source=json-lib.sh
 . "${SCRIPT_DIR}/json-lib.sh" 2>/dev/null || exit 0

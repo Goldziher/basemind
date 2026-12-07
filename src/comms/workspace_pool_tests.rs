@@ -5,8 +5,9 @@
 
 use std::time::Duration;
 
+use std::path::PathBuf;
+
 use super::*;
-use crate::index::view::IndexView;
 
 /// The git-history index for the fixtures, which care about the read stack and not about git
 /// history: none.
@@ -50,354 +51,6 @@ pub(super) fn workspace_with_sources() -> tempfile::TempDir {
             .expect("age source");
     }
     dir
-}
-
-#[test]
-fn hosted_rescan_honors_the_pools_shared_drain_token() {
-    // Regression (issue #44 follow-up): a hosted session's scan must run under the broker's shared ~keep
-    // drain token, NOT a throwaway `ScanCancel::default()`. The broker adopts the pool's token (see ~keep
-    // `Broker::with_registry`), so tripping it — as `begin_drain` does on `comms stop` / SIGTERM — ~keep
-    // must short-circuit a hosted rescan instead of pinning the runtime through a full, possibly ~keep
-    // embedding, scan pass. ~keep
-    store::init_isolated_cache();
-
-    // Baseline: an un-drained pool runs the hosted scan normally.
-    let live = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    let (stats, cancelled) = live
-        .hosted_rescan(ws.path(), None, false, false, false)
-        .expect("hosted scan");
-    assert!(!cancelled);
-    assert_eq!(stats.scanned, 2, "an un-drained hosted rescan scans both sources");
-
-    // Drained: tripping the pool's shared token short-circuits hosted_rescan before it scans anything.
-    let drained = WorkspacePool::new(DEFAULT_HOT_CAP);
-    drained.scan_cancel().cancel();
-    let ws2 = workspace_with_sources();
-    let (stats, cancelled) = drained
-        .hosted_rescan(ws2.path(), None, false, false, false)
-        .expect("drained hosted scan");
-    assert!(cancelled, "a drained hosted rescan reports the cancellation");
-    assert_eq!(
-        stats.scanned, 0,
-        "a drained pool must not run a hosted scan — the shared token wins"
-    );
-}
-
-#[test]
-fn rescan_indexes_sources_and_is_idempotent() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-
-    let first = pool
-        .rescan(ws.path(), None, false, false, &ScanCancel::default())
-        .expect("first scan")
-        .0;
-    assert_eq!(first.scanned, 2, "both sources considered");
-    assert_eq!(first.updated, 2, "both sources newly indexed");
-
-    let second = pool
-        .rescan(ws.path(), None, false, false, &ScanCancel::default())
-        .expect("second scan")
-        .0;
-    assert_eq!(second.scanned, 2, "both sources still considered");
-    assert_eq!(second.updated, 0, "nothing changed on the second pass");
-    assert_eq!(second.skipped_unchanged, 2, "both sources skipped as unchanged");
-}
-
-#[test]
-fn the_pools_writer_lock_names_the_daemon_not_a_cli_rescan() {
-    // A CLI `scan` refused while the daemon holds the workspace prints the holder this sidecar
-    // names; it used to say "`basemind rescan` (pid <daemon>)", a process that never ran.
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
-        .expect("scan");
-    let basemind_dir = store::workspace_cache_dir(&canonical(&ws));
-    match store::probe_writer_lock(&basemind_dir) {
-        store::WriterProbe::Held { holder: Some(meta) } => {
-            assert_eq!(meta.command, "basemind comms daemon");
-            assert_eq!(meta.pid, std::process::id());
-        }
-        other => panic!("the pool holds the writer lock with a named holder, got {other:?}"),
-    }
-}
-
-#[test]
-fn lru_eviction_keeps_only_the_most_recent_within_the_cap() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(1);
-    let ws1 = workspace_with_sources();
-    let ws2 = workspace_with_sources();
-
-    pool.rescan(ws1.path(), None, false, false, &ScanCancel::default())
-        .expect("scan ws1");
-    assert_eq!(pool.len(), 1);
-
-    pool.rescan(ws2.path(), None, false, false, &ScanCancel::default())
-        .expect("scan ws2");
-    assert_eq!(pool.len(), 1, "cap of 1 holds a single hot workspace");
-
-    let hot = pool.accessed();
-    assert_eq!(hot.len(), 1);
-    assert_eq!(
-        hot[0].root,
-        canonical(&ws2),
-        "the most-recently-used workspace survived"
-    );
-}
-
-#[test]
-fn evicted_workspace_lazily_reopens_with_its_committed_index_intact() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(1);
-    let ws1 = workspace_with_sources();
-    let ws2 = workspace_with_sources();
-
-    pool.rescan(ws1.path(), None, false, false, &ScanCancel::default())
-        .expect("scan ws1");
-    let hot_files = pool
-        .with_workspace(ws1.path(), |store| store.index.files.len())
-        .expect("read ws1 while hot");
-    assert_eq!(hot_files, 2, "ws1's two sources are indexed while it is hot");
-
-    pool.rescan(ws2.path(), None, false, false, &ScanCancel::default())
-        .expect("scan ws2");
-    assert_eq!(pool.len(), 1, "cap of 1 holds a single hot workspace");
-    assert!(
-        pool.accessed().iter().all(|w| w.root != canonical(&ws1)),
-        "ws1 must have been evicted from the hot set"
-    );
-
-    let recovered = pool
-        .with_workspace(ws1.path(), |store| {
-            (
-                store.index.files.len(),
-                store.lookup("alpha.rs").is_some(),
-                store.lookup("beta.rs").is_some(),
-            )
-        })
-        .expect("reopen evicted ws1");
-    assert_eq!(
-        recovered,
-        (2, true, true),
-        "the reopened workspace recovers its indexed files from disk without a rescan"
-    );
-}
-
-#[test]
-fn accessed_reports_the_hot_set() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
-        .expect("scan");
-
-    let hot = pool.accessed();
-    assert_eq!(hot.len(), 1);
-    assert_eq!(hot[0].root, canonical(&ws));
-    assert_eq!(hot[0].key, store::workspace_key(ws.path()));
-}
-
-/// Regression guard for bug #32: the daemon (the sole fjall writer) must be able to run the
-/// [`EmbedMode::Inline`] vector-fill pass, not only the fast [`EmbedMode::Deferred`] code-map pass.
-///
-/// The `embed` argument threads to the embed mode. The fast pass writes a chunk-only sidecar
-/// (`embedding_dim: 0`) and, being unchanged, a second Deferred pass skips it. An `embed == true`
-/// pass over the SAME content must re-process the file to fill vectors — exactly the invariant
-/// `code_search_smoke::deferred_chunk_only_sidecar_is_reprocessed_by_an_inline_embed_pass` pins at
-/// the `scan` layer, here proven through the daemon's pool. Before the fix `rescan` was hard-wired to
-/// `Deferred`, so the third pass changed nothing and this assertion failed — the daemon could never
-/// embed, leaving `search_code` / `search_documents` empty forever. Embedder-independent: it asserts
-/// the file is re-processed, not that a vector was produced (the embedder may be offline in CI).
-#[cfg(feature = "code-search")]
-#[test]
-fn embed_pass_reprocesses_the_chunk_only_sidecar_the_deferred_pass_left() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(
-        dir.path().join("basemind.toml"),
-        "\"$schema\" = \"v1\"\n[code_search]\nembed = true\n",
-    )
-    .expect("write config");
-    std::fs::write(dir.path().join("lib.rs"), "pub fn embed_marker() -> u32 { 42 }\n").expect("write source");
-
-    let deferred = pool
-        .rescan(dir.path(), None, false, false, &ScanCancel::default())
-        .expect("deferred scan")
-        .0;
-    assert!(
-        deferred.updated >= 1,
-        "the source is newly indexed by the deferred pass"
-    );
-
-    let deferred_again = pool
-        .rescan(dir.path(), None, false, false, &ScanCancel::default())
-        .expect("deferred rescan")
-        .0;
-    assert_eq!(deferred_again.updated, 0, "a second deferred pass changes nothing");
-
-    let embed = pool
-        .rescan(dir.path(), None, false, true, &ScanCancel::default())
-        .expect("inline embed scan")
-        .0;
-    assert!(
-        embed.updated >= 1,
-        "the embed pass must re-process the chunk-only source to fill vectors (got updated={}, \
-         the idempotent deferred pass got {})",
-        embed.updated,
-        deferred_again.updated
-    );
-}
-
-/// Bug #32, the document tier: a `Deferred` scan tracks a document that owes its vectors, but as not
-/// embedded and not attempted, so nothing lands in LanceDB. The `embed` (Inline) pass persists the
-/// `DocEntry` that says the embedding was attempted, the marker that the document is reachable via
-/// `search_documents`. Embedder-independent: the `DocEntry` is written purely on the strength of the
-/// embed mode, not on a vector being produced.
-#[cfg(feature = "documents")]
-#[test]
-fn embed_pass_indexes_a_document_the_deferred_pass_tracks_as_owing_vectors() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let dir = tempfile::tempdir().expect("tempdir");
-    git_init(dir.path());
-    // `*.svg` is a default `[documents] exclude`; the pool reads basemind.toml, so clear it there.
-    std::fs::write(
-        dir.path().join("basemind.toml"),
-        "\"$schema\" = \"v1\"\n[documents]\nexclude = []\n",
-    )
-    .expect("write config");
-    std::fs::write(
-        dir.path().join("notes.svg"),
-        br#"<svg xmlns="http://www.w3.org/2000/svg"><text>photosynthesis chloroplast glucose oxygen</text></svg>"#,
-    )
-    .expect("write document");
-
-    let deferred = pool
-        .rescan(dir.path(), None, false, false, &ScanCancel::default())
-        .expect("deferred scan")
-        .0;
-    assert!(
-        deferred.docs_indexed >= 1,
-        "the .svg file must route to the document tier (docs_indexed={})",
-        deferred.docs_indexed
-    );
-    let after_deferred = pool
-        .with_workspace(dir.path(), |store| store.lookup_doc("notes.svg").cloned())
-        .expect("read after deferred")
-        .expect("the deferred pass tracks a document that owes its vectors");
-    assert!(
-        !after_deferred.embedded && !after_deferred.embed_attempted,
-        "the deferred pass must not mark the document embedded: {after_deferred:?}"
-    );
-
-    pool.rescan(dir.path(), None, false, true, &ScanCancel::default())
-        .expect("inline embed scan");
-    let tracked_after_inline = pool
-        .with_workspace(dir.path(), |store| store.lookup_doc("notes.svg").is_some())
-        .expect("read after inline");
-    assert!(
-        tracked_after_inline,
-        "the inline embed pass must index the document so search_documents can reach it"
-    );
-}
-
-#[test]
-fn evict_idle_zero_drops_every_entry() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    pool.rescan(ws.path(), None, false, false, &ScanCancel::default())
-        .expect("scan");
-    assert_eq!(pool.len(), 1);
-
-    let dropped = pool.evict_idle(Duration::ZERO);
-    assert_eq!(dropped, 1, "a zero idle window evicts everything");
-    assert_eq!(pool.len(), 0);
-}
-
-/// Full rescans that pile up behind an identical in-flight full scan coalesce: both requests
-/// capture the full-scan generation before blocking on the store lock, the winner walks the tree,
-/// and the loser is served the winner's stats. A NON-coalesced second pass would have reported
-/// `updated == 0, skipped_unchanged == 2` — both reporting `updated == 2` proves one walk ran.
-/// This is the issue-#44 pile-up: N sessions each requesting a full rescan of the same monorepo.
-#[test]
-fn queued_identical_full_rescans_coalesce() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-
-    let entry = pool.get_or_open(ws.path()).expect("open entry");
-    let guard = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-
-    std::thread::scope(|scope| {
-        let a = scope.spawn(|| pool.rescan(ws.path(), None, true, false, &ScanCancel::default()));
-        let b = scope.spawn(|| pool.rescan(ws.path(), None, true, false, &ScanCancel::default()));
-        std::thread::sleep(Duration::from_millis(200));
-        drop(guard);
-
-        let (stats_a, cancelled_a) = a.join().expect("thread a").expect("rescan a");
-        let (stats_b, cancelled_b) = b.join().expect("thread b").expect("rescan b");
-        assert!(!cancelled_a && !cancelled_b);
-        assert_eq!(stats_a.updated, 2, "one request performed the real walk");
-        assert_eq!(
-            stats_b.updated, 2,
-            "the queued request was served the winner's stats, not a redundant re-walk"
-        );
-        assert_eq!(stats_a.skipped_unchanged, 0);
-        assert_eq!(stats_b.skipped_unchanged, 0);
-    });
-}
-
-/// Sequential full rescans must NOT coalesce: the second request captures the already-advanced
-/// generation, so it walks the tree itself and correctly reports everything unchanged.
-#[test]
-fn sequential_full_rescans_do_not_coalesce() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-
-    let first = pool
-        .rescan(ws.path(), None, true, false, &ScanCancel::default())
-        .expect("first full scan")
-        .0;
-    assert_eq!(first.updated, 2);
-
-    let second = pool
-        .rescan(ws.path(), None, true, false, &ScanCancel::default())
-        .expect("second full scan")
-        .0;
-    assert_eq!(second.updated, 0, "a sequential rescan really re-walks");
-    assert_eq!(second.skipped_unchanged, 2);
-}
-
-/// A request whose drain token is already tripped must fail fast as a cancelled pass — never
-/// start its own tree walk. This covers the request that queued on the store mutex behind a
-/// pass the drain cancelled: the cancelled pass never advances `full_scan_gen`, so generation
-/// coalescing cannot catch it, and only this re-check stops a re-walk storm.
-#[test]
-fn a_tripped_cancel_token_fails_fast_without_walking() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-
-    let tripped = ScanCancel::default();
-    tripped.cancel();
-    let (stats, cancelled) = pool
-        .rescan(ws.path(), None, true, false, &tripped)
-        .expect("a tripped token is a cancelled pass, not an error");
-    assert!(cancelled, "the pass reports itself cancelled");
-    assert_eq!(stats.scanned, 0, "no files were walked");
-
-    let (stats, cancelled) = pool
-        .rescan(ws.path(), None, true, false, &ScanCancel::default())
-        .expect("a fresh token scans normally");
-    assert!(!cancelled);
-    assert_eq!(stats.scanned, 2, "the cancelled pass left no coalescing residue");
 }
 
 #[test]
@@ -456,65 +109,6 @@ fn active_connection_guard_blocks_idle_sweep() {
     );
     assert_eq!(pool.len(), 0);
 }
-
-/// The pool is documented as *the* daemon choke point for issue #62 — relay, HTTP,
-/// `host_read_stack`, `begin_conn` and every forwarded rescan funnel through `get_or_open` — yet
-/// every existing test of that refusal drives a front-end. Deleting the guard block, or moving it
-/// below `Store::open_with_holder`, would leave all of them green. This pins both properties the
-/// choke point has to have: the refusal itself, and that it lands BEFORE anything touches the disk.
-#[test]
-fn a_non_project_root_is_refused_without_minting_a_workspace_cache_dir() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(4);
-    let plain = tempfile::tempdir().expect("tempdir");
-    let root = plain.path().canonicalize().expect("canonicalize");
-    std::fs::write(root.join("alpha.rs"), "pub fn alpha() {}\n").expect("write source");
-
-    let error = pool
-        .rescan(&root, None, false, false, &ScanCancel::default())
-        .expect_err("a plain directory is not a project");
-    match error {
-        WorkspacePoolError::RootRefused { root: refused, message } => {
-            assert_eq!(refused, root);
-            assert!(
-                message.contains("basemind init"),
-                "the guidance is carried through: {message}"
-            );
-        }
-        other => panic!("expected RootRefused, got {other:?}"),
-    }
-    assert!(
-        !store::workspace_cache_dir(&root).exists(),
-        "the refusal must precede the store open — a cache dir here means the guard moved below it"
-    );
-    assert_eq!(pool.len(), 0, "a refused root is never inserted into the pool");
-}
-
-/// `hello.root` reaches `get_or_open` raw off the wire, so a client can spell the filesystem root as
-/// an ordinary-looking path. `std::path` normalizes neither `..` nor symlinks, so a purely syntactic
-/// guard let `/..` through and the daemon opened `/` read-write. The refusal is unconditional, which
-/// is why this needs no env fiddling — `tests/root_guard_smoke.rs` drives the same spellings with
-/// `BASEMIND_ALLOW_ANY_ROOT=1` out-of-process, where setting the variable is actually sound.
-#[test]
-fn a_path_that_resolves_to_the_filesystem_root_is_refused() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(4);
-
-    for spelling in ["/..", "/usr/..", "/tmp/../.."] {
-        match pool.rescan(Path::new(spelling), None, false, false, &ScanCancel::default()) {
-            Err(WorkspacePoolError::RootRefused { message, .. }) => assert!(
-                message.contains("filesystem/volume root"),
-                "{spelling} must be refused AS the filesystem root: {message}"
-            ),
-            other => panic!("{spelling} must be refused, got {other:?}"),
-        }
-    }
-    assert!(
-        !store::workspace_cache_dir(Path::new("/")).exists(),
-        "no spelling of the filesystem root may mint a workspace cache dir"
-    );
-}
-
 /// Build (or rebuild) `root`'s hosted read stack through `pool`, with no git-history index, as every
 /// plain-workspace fixture uses. Returns once the stack's boot work (map warm, catch-up scan) has
 /// settled: an answer read before that carries a lifecycle notice.
@@ -581,6 +175,7 @@ async fn a_hosted_read_answers_from_the_index_while_a_scan_holds_the_writer() {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         resolution: None,
         changed: None,
     };
@@ -679,7 +274,7 @@ async fn code_response(shared: &crate::mcp::ServedWorkspace, query: CodeQuery) -
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn warm_read_stacks_are_capped_independently_of_hot_stores() {
     store::init_isolated_cache();
-    let cap = warm_read_stack_cap();
+    let cap = crate::config::engine::current().pool.warm_read_stack_cap;
     // ~keep Derived from the real caps rather than hard-coded: open more workspaces than the stack
     // ~keep cap, and size the store pool so every one of them stays hot. (`DEFAULT_HOT_CAP` may be
     // ~keep lower than `cap + 2`, so it cannot be the pool size here.)
@@ -834,87 +429,9 @@ async fn a_drained_session_restarts_the_idle_clock() {
     assert_eq!(pool.len(), 1);
 }
 
-#[test]
-fn a_changed_basemind_toml_replaces_the_cached_config_and_a_broken_one_keeps_it() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    let toml = ws.path().join("basemind.toml");
-
-    std::fs::write(&toml, "\"$schema\" = \"v1\"\n[watch]\ndebounce_ms = 111\n").expect("write toml");
-    let entry = pool.get_or_open(ws.path()).expect("open");
-    assert_eq!(entry.config().watch.debounce_ms, 111);
-
-    std::fs::write(&toml, "\"$schema\" = \"v1\"\n[watch]\ndebounce_ms = 2222\n").expect("rewrite toml");
-    let entry = pool.get_or_open(ws.path()).expect("reopen");
-    assert_eq!(entry.config().watch.debounce_ms, 2222, "the rewritten file is live");
-
-    std::fs::write(&toml, "this is = not valid [toml").expect("break toml");
-    let entry = pool.get_or_open(ws.path()).expect("reopen with a broken file");
-    assert_eq!(
-        entry.config().watch.debounce_ms,
-        2222,
-        "a file that does not load keeps the last good config"
-    );
-    assert_eq!(pool.len(), 1, "the entry (and its store) was reused, not rebuilt");
-}
-
-#[test]
-fn pool_config_is_clamped_whatever_the_repo_asks_for() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
-    let ws = workspace_with_sources();
-    std::fs::write(
-        ws.path().join("basemind.toml"),
-        "\"$schema\" = \"v1\"\n[scan]\nmax_candidates = 0\n[resources]\nmax_footprint_mb = \"off\"\nmax_map_cache_mb = 0\n",
-    )
-    .expect("write toml");
-    let config = pool.get_or_open(ws.path()).expect("open").config();
-    use crate::config::daemon::{DEFAULT_MAX_CANDIDATES, DEFAULT_MAX_FOOTPRINT_MB, DEFAULT_MAX_MAP_CACHE_MB};
-    assert_eq!(
-        config.resources.max_footprint_mb,
-        crate::config::MaxFootprint::Mebibytes(DEFAULT_MAX_FOOTPRINT_MB)
-    );
-    assert!((1..=DEFAULT_MAX_MAP_CACHE_MB).contains(&config.resources.max_map_cache_mb));
-    assert!((1..=DEFAULT_MAX_CANDIDATES).contains(&config.scan.max_candidates));
-}
-
-#[test]
-fn in_flight_operation_blocks_lru_eviction_and_idle_sweep() {
-    store::init_isolated_cache();
-    let pool = WorkspacePool::new(1);
-    let ws1 = workspace_with_sources();
-    let ws2 = workspace_with_sources();
-
-    let entry = pool.get_or_open(ws1.path()).expect("open ws1");
-    let busy = entry.begin_busy();
-    assert_eq!(
-        pool.evict_idle(Duration::ZERO),
-        0,
-        "a scanning entry is never idle-swept"
-    );
-
-    // ~keep Opening ws2 past the cap must not evict the scanning ws1: its `Arc` (and index lock) would
-    // ~keep outlive the map entry and the next open of ws1 would fail on the lock.
-    pool.get_or_open(ws2.path()).expect("open ws2");
-    assert_eq!(pool.len(), 2, "the busy entry is kept past the cap");
-
-    drop(busy);
-    drop(entry);
-    assert_eq!(
-        pool.evict_idle(Duration::ZERO),
-        2,
-        "both entries are sweepable once idle"
-    );
-}
-
-#[path = "workspace_pool_rebuild_tests.rs"]
-mod rebuild_tests;
-
 #[cfg(feature = "comms")]
 #[path = "workspace_pool_agent_tests.rs"]
 mod agent_tests;
-
 #[cfg(feature = "comms")]
 #[path = "workspace_pool_stack_tests.rs"]
 mod stack_tests;
@@ -923,5 +440,5 @@ mod stack_tests;
 #[path = "workspace_pool_outline_tests.rs"]
 mod outline_tests;
 
-#[path = "workspace_pool_events_tests.rs"]
-mod events_tests;
+#[path = "workspace_pool_identity_tests.rs"]
+mod identity_tests;

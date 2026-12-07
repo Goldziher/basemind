@@ -9,7 +9,7 @@ use crate::engine::cursor::Cursor;
 use crate::path::RelPath;
 
 /// Arguments of `code_search`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeSearchParams {
     /// What the code does, in plain words.
@@ -36,10 +36,27 @@ pub struct CodeSearchParams {
     /// Changed since a rev (empty: HEAD), A..B or A...B; main...HEAD+importers adds importers.
     #[serde(default)]
     pub changed: Option<String>,
+    /// Rank near this file's definition first (with `near_line` or `near_symbol`). Engine and CLI
+    /// parameter only; kept out of the tool schema, which is at its `tools/list` byte ceiling.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_path: Option<RelPath>,
+    /// 1-based line in `near_path`; with `near_symbol`, a line inside the definition meant.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_line: Option<u32>,
+    /// Symbol in `near_path` to rank near.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub near_symbol: Option<String>,
+    /// Source lines of context per hit (default 0: pointers only), charged to `max_tokens`.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub snippet_lines: Option<u32>,
 }
 
 /// Arguments of `docs_search`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DocsSearchParams {
     /// What to look for, in plain words.
@@ -81,7 +98,7 @@ pub struct DocsSearchParams {
 ///
 /// `path` is required (every `search_code` hit carries it). Disambiguate within the file with
 /// `chunk_id` or `byte_start`; when the file has exactly one chunk both may be omitted.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct GetChunkParams {
     /// Repository-relative path of the source file the chunk belongs to.
     pub path: RelPath,
@@ -96,7 +113,7 @@ pub struct GetChunkParams {
 /// One pointer hit from `search_code`. Deliberately carries NO body — call `get_chunk` for the
 /// source. Mirrors the `search_symbols`/`outline` → `expand` two-call token pattern.
 #[cfg(feature = "code-search")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Deserialize)]
 pub struct CodeSearchHit {
     /// The first (sorted) indexed path holding this chunk's content now.
     pub path: String,
@@ -148,11 +165,26 @@ pub struct CodeSearchHit {
     /// `[code_search.signal_rerank] enabled` and `debug` are both on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<crate::search::signals::SignalContribution>,
+    /// Why the `near` stage moved this hit, when it did (`near` was passed and the hit is in the
+    /// target's file or one of its direct importers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<HitEvidence>,
+    /// Source lines of the hit's `snippet_lines` window, when the call asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+}
+
+/// What shaped a hit's rank beyond its lanes: today only the `near` boost.
+#[cfg(feature = "code-search")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<crate::search::near::NearEvidence>,
 }
 
 /// A retrieval lane that did not run for a query, and why.
 #[cfg(feature = "code-search")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Deserialize)]
 pub struct LaneUnavailable {
     pub lane: String,
     pub reason: String,
@@ -161,7 +193,7 @@ pub struct LaneUnavailable {
 /// The ranked retrieval of one `code_search` query, which every page of it is cut from: the hits to
 /// the paging depth (and one more), and what the ranking says about itself.
 #[cfg(feature = "code-search")]
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, PartialEq, Deserialize)]
 pub struct CodeSearchRanking {
     pub query: String,
     /// `stale_chunks` when ranked chunks no indexed file holds any more were dropped.
@@ -184,7 +216,7 @@ pub struct CodeSearchRanking {
 /// (with a `stale_chunks` cut among them), the timing, the lanes, then the page and its cuts, and
 /// last the lifecycle `notice`.
 #[cfg(feature = "code-search")]
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct CodeSearchPage {
     pub ranking: CodeSearchRanking,
     /// Files the `changed` scope holds, when one was passed: `0` is a change that touched nothing,
@@ -255,9 +287,61 @@ impl Serialize for CodeSearchPage {
     }
 }
 
+/// The wire form of a search page: its fields flattened into one object.
+#[cfg(feature = "code-search")]
+#[derive(Deserialize)]
+struct CodeSearchPageWire {
+    query: String,
+    #[serde(default)]
+    scope_files: Option<usize>,
+    #[serde(default)]
+    scope_importers_unknown: Vec<String>,
+    #[serde(default)]
+    truncated_reason: Option<String>,
+    #[serde(default)]
+    omitted: usize,
+    #[serde(default)]
+    elapsed_us: u64,
+    lanes_ran: Vec<String>,
+    #[serde(default)]
+    lanes_unavailable: Vec<LaneUnavailable>,
+    hits: Vec<CodeSearchHit>,
+    #[serde(default)]
+    budgeted: bool,
+    #[serde(default)]
+    next_cursor: Option<Cursor>,
+    #[serde(default)]
+    notice: Option<LifecycleNotice>,
+}
+
+#[cfg(feature = "code-search")]
+impl<'de> Deserialize<'de> for CodeSearchPage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = CodeSearchPageWire::deserialize(deserializer)?;
+        Ok(Self {
+            ranking: CodeSearchRanking {
+                query: wire.query,
+                truncated_reason: wire.truncated_reason,
+                omitted: wire.omitted,
+                hits: wire.hits,
+                lanes_ran: wire.lanes_ran,
+                lanes_unavailable: wire.lanes_unavailable,
+            },
+            scope_files: wire.scope_files,
+            scope_importers_unknown: wire.scope_importers_unknown,
+            budgeted: wire.budgeted,
+            depth_cut: false,
+            next_cursor: wire.next_cursor,
+            elapsed_us: wire.elapsed_us,
+            notice: wire.notice,
+        })
+    }
+}
+
 /// Response for `get_chunk` — the full chunk body plus its metadata.
 #[cfg(feature = "code-search")]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct GetChunkResponse {
     pub path: String,
     pub chunk_id: String,
@@ -283,7 +367,8 @@ pub struct GetChunkResponse {
 /// The response of `docs_search`: a page of the document search engine
 /// ([`crate::lance::docs_page`]) plus the paging and timing fields.
 #[cfg(feature = "documents")]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[non_exhaustive]
 pub struct DocsSearchResponse {
     #[serde(flatten)]
     pub page: crate::lance::docs_types::DocsPage,

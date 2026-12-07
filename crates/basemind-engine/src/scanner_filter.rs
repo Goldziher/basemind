@@ -13,15 +13,16 @@ use ignore::WalkBuilder;
 
 use crate::config::Config;
 use crate::config::list_only::{ListKind, ListOnly, kind_of};
-use crate::config::rules::{RuleSet, compile_rules, expand_pattern};
+use crate::config::rules::expand_pattern;
 use crate::lang_rules::{Detection, LangRules};
 use crate::scanner::{ScanError, ScanSource, submodule_roots_for_source};
+use crate::scanner_gate::Gate;
 
 /// Exclude globs that are **always** applied, on top of (never replaced by) the user's
 /// `scan.exclude`. These are near-universal build-artifact, dependency-cache, VCS, and editor
 /// directories that are never worth indexing: indexing them wastes scan time, pollutes symbol /
-/// reference results with vendored or generated code, and — for symlink-heavy trees like Bazel's
-/// `bazel-*` convenience symlinks — can send a `follow_symlinks` walk out of the repo entirely.
+/// reference results with vendored or generated code. A `bazel-*` directory is not listed: authored source
+/// may carry that name, so `DirPruner::keep` drops only a `bazel-*` symlink (Bazel's convenience links).
 /// Keeping this a hard floor (rather than leaning on the user-replaceable `default_exclude`) means a
 /// user who narrows `scan.exclude` to a single custom pattern still gets these pruned.
 const FLOOR_EXCLUDES: &[&str] = &[
@@ -45,7 +46,6 @@ const FLOOR_EXCLUDES: &[&str] = &[
     "**/.gradle/**",
     "**/vendor/**",
     "**/.terraform/**",
-    "**/bazel-*/**",
     "**/bazel-out/**",
     "**/bazel-bin/**",
     "**/bazel-testlogs/**",
@@ -143,7 +143,7 @@ pub(crate) const LOCKFILE_GLOBS: &[&str] = &[
 ];
 
 /// Every always-on floor entry: [`FLOOR_EXCLUDES`] then [`LOCKFILE_GLOBS`].
-fn floor_entries() -> impl Iterator<Item = &'static str> {
+pub(crate) fn floor_entries() -> impl Iterator<Item = &'static str> {
     FLOOR_EXCLUDES.iter().chain(LOCKFILE_GLOBS).copied()
 }
 
@@ -188,7 +188,7 @@ fn repo_credentials_granted() -> bool {
 /// own state would corrupt the index.
 const FLOOR_PROTECTED: &[&str] = &["**/.git/**", "**/.basemind/**"];
 
-/// Directory names the always-on floor drops (`build`, `vendor`, `bazel-*`, ...): the `**/name/**`
+/// Directory names the always-on floor drops (`build`, `vendor`, `bazel-out`, ...): the `**/name/**`
 /// entries, minus the protected ones. `basemind init` uses them to tell a tracked directory the floor
 /// would hide from one that is simply source.
 pub fn floor_dir_names() -> impl Iterator<Item = &'static str> {
@@ -279,35 +279,6 @@ fn lockfile_list_rules(floor: &[&str], floor_allow: &[String], user: &[String]) 
         .collect()
 }
 
-/// Include/exclude pair precompiled once per scan. An absent include means "everything"; exclude
-/// always wins.
-#[derive(Default)]
-struct Gate {
-    include: Option<RuleSet>,
-    exclude: Option<RuleSet>,
-}
-
-impl Gate {
-    fn build(include: &[String], exclude: &[String]) -> Result<Self, ScanError> {
-        let compile = |list: &[String]| -> Result<Option<RuleSet>, ScanError> {
-            if list.is_empty() {
-                return Ok(None);
-            }
-            compile_rules(list.iter().map(String::as_str))
-                .map(Some)
-                .map_err(ScanError::BadGlob)
-        };
-        Ok(Self {
-            include: compile(include)?,
-            exclude: compile(exclude)?,
-        })
-    }
-
-    fn allows(&self, key: &str) -> bool {
-        !self.exclude.as_ref().is_some_and(|e| e.is_match(key)) && self.include.as_ref().is_none_or(|i| i.is_match(key))
-    }
-}
-
 pub struct Filters {
     /// The document and vector stack this scan hands chunks and documents to, bound once here so
     /// no file pays for resolving it.
@@ -349,6 +320,12 @@ pub struct Filters {
     /// [`crate::config::DocumentsConfig::effective_phase_budget_secs`], to re-arm [`Self::doc_phase`].
     #[cfg_attr(not(feature = "documents"), allow(dead_code))]
     pub(crate) doc_phase_budget_secs: u64,
+    /// The engine whose pools and memory probe this scan runs under, bound once here so every
+    /// worker re-enters the same scope (ADR-0050 decision 7).
+    pub(crate) pools: std::sync::Arc<crate::engine::pools::EnginePools>,
+    /// The engine's events sink this pass's admission gates report to; the process default until the
+    /// scan entry point hands over the engine's own.
+    pub(crate) events: crate::events::Sink,
     /// Pre-built `"{root}/"` prefix strings for each skipped submodule root — avoids a `format!`
     /// allocation per candidate file in the `allows` hot path. Empty when there are no submodules
     /// or `config.scan.skip_submodules` is off. `Arc` so [`Filters::dir_pruner`] is a refcount bump.
@@ -396,6 +373,8 @@ pub struct Filters {
     dep_docs: std::sync::OnceLock<crate::deps_docs::DepDocs>,
     /// The checkout's staging index, read by a working-tree pass: what vouches for a file without a read.
     pub(crate) checkout: Option<crate::scanner_checkout::CheckoutIndex>,
+    /// ADR-0061: this pass's workspace byte cap; `None` off (the default), so no file pays for it.
+    pub(crate) cap: Option<Arc<crate::scanner_cap::ScanCap>>,
 }
 
 impl Filters {
@@ -470,6 +449,8 @@ impl Filters {
             #[cfg(feature = "code-search")]
             model_key,
             doc_phase_budget_secs: config.documents.effective_phase_budget_secs(),
+            pools: crate::engine::pools::current().unwrap_or_default(),
+            events: crate::events::Sink::process_default(),
             submodule_prefixes,
             eager_l2: config.scan.eager_l2,
             lang: LangRules::from_config(&config.languages).map_err(ScanError::BadLanguage)?,
@@ -486,7 +467,16 @@ impl Filters {
             docs_embedded: std::sync::atomic::AtomicUsize::new(0),
             dep_docs: std::sync::OnceLock::new(),
             checkout: None,
+            cap: None,
         })
+    }
+
+    /// This pass's admission gate for `setting`, reporting waits to the engine's sink.
+    pub(crate) fn admit_gate(
+        &self,
+        setting: crate::config::MaxFootprint,
+    ) -> crate::backpressure::FootprintGate<impl Fn() -> Option<u64>> {
+        crate::memory_probe::scan_gate(setting).with_events(self.events.clone())
     }
 
     /// Resolve this pass's dependency documentation for the repository at `root` and return its
@@ -743,6 +733,9 @@ impl DirPruner {
             return true;
         }
         let path = dent.path();
+        if dent.path_is_symlink() && dent.file_name().to_str().is_some_and(|name| name.starts_with("bazel-")) {
+            return false;
+        }
         let candidate = match &self.base {
             Some(base) => match path.strip_prefix(base) {
                 Ok(rel) => rel,
@@ -862,6 +855,11 @@ impl IndexFilter {
     /// the blob for existing.
     pub(crate) fn verify_blobs(&mut self) {
         self.filters.verify_blobs = true;
+    }
+
+    /// Report this pass's admission waits to `events` instead of the process default.
+    pub(crate) fn set_events(&mut self, events: crate::events::Sink) {
+        self.filters.events = events;
     }
 
     /// Repo-relative, forward-slash path for `abs`, or `None` when `abs` is outside the root.

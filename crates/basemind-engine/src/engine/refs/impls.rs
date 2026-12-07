@@ -76,16 +76,39 @@ pub(crate) fn run_find_implementations(
         (budget.items, false, next_cursor)
     };
 
+    let notes = external_base_note(idx, &params.trait_name, total, matching);
     Ok(FindImplementationsResponse {
         total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(crate::engine::types::SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((crate::engine::types::SCAN_CAP).to_string()),
         budgeted,
         limit_clamped,
         hits,
+        resolution_note: None,
         next_cursor,
+        notes,
         notice: notice(),
     })
+}
+
+/// The note an empty answer carries when the base is defined nowhere in the index: implementations
+/// are matched on the base's name as written, so a base from outside the repository (a library
+/// class) lists the subtypes whose declaration spells that name, and none when no one does.
+fn external_base_note(
+    idx: &dyn crate::index::view::IndexView,
+    trait_name: &str,
+    total: usize,
+    matching: Matching,
+) -> Vec<String> {
+    let external =
+        total == 0 && matching == Matching::Exact && idx.symbols_by_name_lookup(trait_name, 1).is_empty();
+    if !external {
+        return Vec::new();
+    }
+    vec![format!(
+        "`{trait_name}` is defined nowhere in the index, so implementations are matched by its textual name \
+         only: a subtype of a base from outside the repository is found when its declaration spells that name"
+    )]
 }
 
 /// The Fjall `implementations_by_trait` scan. The two environment lookups it needs — whether a file
@@ -179,6 +202,9 @@ pub(crate) fn scan_impls_examining(
                 impl_type,
                 start_row,
                 start_col,
+                symbol_id: None,
+                qualified_name: None,
+                span: None,
                 stale: false,
             });
             hit_keys.push(k.to_vec());

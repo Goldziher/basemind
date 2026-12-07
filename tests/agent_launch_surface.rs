@@ -181,6 +181,8 @@ async fn neither_a_plain_serve_nor_a_cli_relay_session_reaches_the_lead_tools() 
     let hello = basemind::comms::relay::RelayHello {
         relay_proto_ver: basemind::comms::relay::RELAY_PROTO_VER,
         root: layout.repo.clone(),
+        workspace_id: None,
+        group_id: None,
         view: basemind::store::VIEW_WORKING.to_string(),
         principal: basemind::comms::v2::Principal::parse("cli-test").expect("principal"),
         host: None,

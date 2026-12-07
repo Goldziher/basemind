@@ -106,6 +106,11 @@ pub(super) fn run_combined(
     let mut imports = Vec::new();
     let mut implementations = Vec::new();
     let mut routes = super::http::Routes::default();
+    // Read once per file: a JS/TS definition is a test when a `describe`/`it`/`test` call in the
+    // same file names it as its callback.
+    let js_callbacks = super::test_marker::JsTestCallbacks::collect(lang, root, source);
+    // Read once per file: `export { foo }` names a declaration written outside the statement.
+    let js_exports = super::visibility::JsExportedNames::collect(lang, root, source);
     let dropped = super::query_walk::for_each_match(q, root, source, |m| {
         let class = m
             .captures()
@@ -114,7 +119,7 @@ pub(super) fn run_combined(
             .find(|class| !matches!(class, CaptureClass::Other));
         match class {
             Some(CaptureClass::Symbol) => {
-                if let Some(sym) = build_symbol(q, m, root, source, lang) {
+                if let Some(sym) = build_symbol(q, m, root, source, lang, &js_callbacks, &js_exports) {
                     symbols.push(sym);
                 }
             }
@@ -166,11 +171,16 @@ fn dedupe_symbols(syms: Vec<Symbol>) -> Vec<Symbol> {
                     existing.signature = sym.signature;
                 }
             }
+            // The kept capture is the same definition, so a marker one capture read and the other
+            // did not still holds: `const adds = …` is captured as a const and again as the function
+            // holding the arrow, and only the function capture is a `it('adds', adds)` callback.
+            existing.scope.is_test |= sym.scope.is_test;
             for d in sym.decorators {
                 if !existing.decorators.contains(&d) {
                     existing.decorators.push(d);
                 }
             }
+            existing.scope.exported |= sym.scope.exported;
         } else {
             slot.push((sym.name.clone(), keep.len()));
             keep.push(sym);
@@ -179,7 +189,15 @@ fn dedupe_symbols(syms: Vec<Symbol>) -> Vec<Symbol> {
     keep
 }
 
-fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: LangId) -> Option<Symbol> {
+fn build_symbol(
+    q: &Query,
+    m: &QueryMatch,
+    root: Node,
+    source: &[u8],
+    lang: LangId,
+    js_callbacks: &super::test_marker::JsTestCallbacks,
+    js_exports: &super::visibility::JsExportedNames,
+) -> Option<Symbol> {
     let mut name: Option<String> = None;
     let mut name_node: Option<Node> = None;
     let mut kind: Option<SymbolKind> = None;
@@ -191,12 +209,11 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
     let mut decorators: Vec<String> = Vec::new();
     let mut scope = SymbolScope::default();
     let mut definition: Option<Node> = None;
-    // The outline is a map of what a file exposes, not of what its function bodies compute:
-    // bindings and nested definitions inside a function/method/lambda are implementation detail.
-    // A Rust `fn` item is the exception: it is a named item callable by path in its scope (test
-    // fixtures, helpers), and a call to it would otherwise resolve to nothing.
-    let nested_rust_fn = |n: Node| lang == "rust" && n.kind() == "function_item";
-
+    let mut nested = false;
+    // The outline is a map of what a file defines, not of what its function bodies compute: a
+    // binding declared inside a function/method/lambda is implementation detail. A *definition*
+    // nested in a body (a Python `def`, a JS function, a Rust `fn`) is callable from its scope and
+    // is kept, as a child of the container its range sits in.
     for cap in m.captures() {
         let cname = capture_name(q, cap.index);
         let node = cap.node;
@@ -211,18 +228,23 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
                 }
             }
         } else if let Some(suffix) = cname.strip_prefix("symbol.") {
-            // Decided before the signature is built: most value matches in JS and Python are
-            // function locals, and their signature would be collapsed only to be dropped.
-            if !nested_rust_fn(node) && is_function_local(root, node) {
-                return None;
-            }
-            kind = Some(match SymbolKind::from_capture_suffix(suffix) {
+            let captured = match SymbolKind::from_capture_suffix(suffix) {
                 SymbolKind::Field if is_static_final(node, source) => SymbolKind::Const,
                 other => other,
-            });
+            };
+            // Decided before the signature is built: most value matches in JS and Python are
+            // function locals, and their signature would be collapsed only to be dropped.
+            let local = is_function_local(root, node);
+            if local && is_local_binding(captured) {
+                return None;
+            }
+            nested |= local;
+            kind = Some(captured);
             let begin = after_attributes(node);
             start_byte = begin.start_byte() as u32;
-            end_byte = node.end_byte() as u32;
+            // A C or C++ function tag is its declarator, which ends at the parameter list; the
+            // definition holding the body is what contains nested definitions and spans the code.
+            end_byte = definition_body_node(node).end_byte() as u32;
             let p = begin.start_position();
             start_row = p.row as u32;
             start_col = p.column as u32;
@@ -260,6 +282,16 @@ fn build_symbol(q: &Query, m: &QueryMatch, root: Node, source: &[u8], lang: Lang
             name,
             kind.unwrap_or(SymbolKind::Unknown),
             signature.as_deref().unwrap_or_default(),
+            js_callbacks,
+        );
+        scope.exported = super::visibility::is_exported(
+            lang,
+            node,
+            source,
+            name,
+            kind.unwrap_or(SymbolKind::Unknown),
+            nested,
+            js_exports,
         );
     }
 
@@ -304,7 +336,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         .parent()
         .filter(|parent| parent.kind() == "decorated_definition")
         .unwrap_or(node);
-    let (start, end) = (first.start_position(), node.end_position());
+    let (start, end) = (first.start_position(), definition_body_node(node).end_position());
     SymbolScope {
         container: None,
         qualified_name: None,
@@ -314,6 +346,7 @@ fn definition_span(node: Node<'_>) -> SymbolScope {
         end_col: end.column as u32,
         is_test: false,
         metrics: None,
+        exported: false,
     }
 }
 
@@ -429,6 +462,16 @@ pub(super) const FUNCTION_SCOPE_KINDS: &[&str] = &[
     "anonymous_function",
     "anonymous_function_creation_expression",
 ];
+
+/// True when a capture of `kind` is a function-local binding rather than a definition: the outline
+/// drops these from a function body, while a nested function, class or type stays as its container's
+/// child.
+fn is_local_binding(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Variable | SymbolKind::Const | SymbolKind::Field | SymbolKind::Decorator
+    )
+}
 
 /// True when `node` sits inside a function-like scope (it has a function/method/lambda ancestor).
 /// The node itself being a function does not count: top-level and class-level functions and methods

@@ -24,7 +24,10 @@ repository.
 ## Contracts
 
 - `git_log` with no arguments is a recency window; `query` (commit message) and `author` (name and
-  email) find a commit arbitrarily far back and combine with each other. `symbol` needs `path`.
+  email) find a commit arbitrarily far back and combine with each other. `symbol` needs `path`, or a
+  `symbol_id` passed as `symbol` instead, which pins its file and line. A symbol history carries the
+  pinned definition's `symbol_id`, `qualified_name` and `span` (absent when the working tree
+  no longer defines it). `encoding` (`utf8` default, `utf16`) sets the unit of its span columns.
 - A symbol's history and a directory's history (a `path` ending in `/`) read one window of commits
   per page: an empty page with `truncated_reason: "span_limit"` and a `next_cursor` is not the end.
   Follow the cursor until it is absent. A directory page also reports `commits_reached`, how many
@@ -72,6 +75,14 @@ by `hash_mode`, `basemind git log --symbol <name> --hash-mode <mode>` or
 
 Comments, whitespace, brackets, commas, semicolons and line ends never count in the structural modes.
 
+Symbol history follows the file across a rename: when the commits touching `path` run out at a commit
+that renamed an older file into it, the walk continues with that file's earlier commits, and the
+cursor carries the file so the pages stay in one list. A definition moved to a *different* file is
+followed only with `follow_moves` (`git_log` has no such field; CLI `--follow-moves`): the definition
+that appears is paired with one that disappeared in the same
+commit with an equal body fingerprint. Off by default; the history then ends at the move and `notes`
+names the file the definition came from.
+
 ## CLI shorthands and CLI-only commands
 
 `basemind git status`, `basemind git recent`, `basemind git touching <path>`,
@@ -83,15 +94,24 @@ Each churn row also carries `lines_changed`, the lines the window's commits adde
 removed, counted against a commit's first parent (a binary file, a file over 4 MiB, a submodule and a
 repository's first commit count zero), and `ownership`: the `top_author`, their `top_share` and the
 `bus_factor`, weighted by changed lines (a commit that changed none counts once). `--sort lines`
-ranks by `lines_changed` instead of commits, then commits, then path. A file a commit in the window
+ranks by `lines_changed` instead of commits, then commits, then path. `--mailmap <path>` reads a
+git mailmap and folds the emails one person committed under onto the email that person is known by,
+so that person's lines count once in `ownership`. A file a commit in the window
 moved is one row at its newest path, its earlier commits counted under it, with the oldest path it had
 in `old_path`; the move's source is not a deleted file. The counts are stored in the git-history
 index, which a binary of this version rebuilds once; while it does not answer for HEAD the live walk
-computes them for the window, slower, with the same answer.
+computes them for the window, slower, with the same counts, and the answer says so with `partial`.
 `basemind git hotspots` lists the files where change and size meet: the commits and authors in a
 window (`--since`, default `90d`), lines, symbols, the longest function and importers, keeping the
 files with two or more of these in the top 10% of the files changed in the window. It prints raw
-numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). The window ends at
+numbers, no score; `--path` narrows it and `--limit` caps the rows (default 20). Each file row also
+carries `lines_changed`, the lines the window's commits added and removed, counted as `git churn`
+counts them (a file moved inside the window counts its earlier commits under its newest path).
+Rows rank by how many signals they share, then by commits; `--sort lines` ranks by `lines_changed`
+instead, then commits. `--mailmap <path>` folds the emails one person committed under onto the
+email that person is known by in `ownership` and `authors` (file rows only; refused with
+`--granularity symbol`). When no git-history index answers for
+HEAD the window is walked live and the answer sets `partial`. The window ends at
 HEAD's commit time, or at the end of the UTC day `--until YYYY-MM-DD` names, or at the commit time of
 `--rev <revision>` (not both); lines, symbols, the longest function and importers are then still read
 from the current index, which the answer says in `notes`. It counts the commits authored in the window; a rebased or merged branch whose commits
@@ -100,6 +120,17 @@ keep older author dates is passed over, not taken for the window's start. Each r
 as a whole percentage, and the `bus_factor`, the fewest authors whose commits together make up 80% of
 them (1 for a file with one author, 3 for an even three-way split). Shares count commits, not changed
 lines.
+With `--granularity symbol` it ranks the function-like symbols of those files instead: the commits in
+the window that changed the symbol's body (its introduction counts) and their authors, lines,
+parameters, the deepest nesting and the cyclomatic count, keeping the symbols with two or more factors
+in the top 10% of the symbols considered. A symbol's churn compares the normalized body fingerprint
+`git log --symbol` uses, over at most the 50 newest commits of the window that touch its file, each
+commit against its own first parent; when a file changed more often, `truncated_reason` is
+`symbol_history_cap` and a note names how many files were cut. Each symbol row carries the raw
+factors and their `percentiles`: the share of the other symbols with a lower value, so a tied
+maximum reads below 100 and a value every symbol shares is 0.
+Renames are not followed, so a file moved inside the window counts its earlier commits under the path
+it had then. There is no composite score in either mode.
 `basemind git cochange <path>` lists the files that changed in the same commits as one file, over
 the same window (`--since`, default `90d`): `support` is the commits touching both, `confidence`
 that over the commits touching `<path>`, `lift` how far above chance the two change together, and

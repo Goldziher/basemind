@@ -11,7 +11,6 @@ use anyhow::Result;
 use clap::Subcommand;
 
 use super::context::CliContext;
-use crate::engine::Workspace;
 use crate::engine::cursor::Cursor;
 use crate::engine::types::git::{
     CochangeParams, FindCommitsByPathParams, GitBlameParams, GitDiffParams, GitLogParams, HotFilesParams,
@@ -19,6 +18,7 @@ use crate::engine::types::git::{
 };
 use crate::engine::types::symbol_diff::SymbolDiffParams;
 
+use super::choices::EncodingChoice;
 use super::render::{Emit, emit};
 use super::{resolve_path, run_tool};
 
@@ -74,12 +74,19 @@ pub enum GitCmd {
         /// Token budget for the returned list; overflow is dropped and flagged `budgeted`.
         #[arg(long)]
         max_tokens: Option<u32>,
+        /// Count columns in UTF-8 bytes (default) or UTF-16 code units.
+        #[arg(long, value_enum)]
+        encoding: Option<EncodingChoice>,
         /// Also list the files each commit changed (recent and directory lists).
         #[arg(long)]
         files: bool,
         /// With `--symbol`: how a body change is detected.
         #[arg(long, value_enum)]
         hash_mode: Option<HashModeArg>,
+        /// With `--symbol`: follow a definition moved to another file in one commit, not just a
+        /// file renamed under it.
+        #[arg(long)]
+        follow_moves: bool,
     },
     /// Who last changed each line of a file, a 1-based line span, or one symbol.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME)]
@@ -192,6 +199,9 @@ pub enum GitCmd {
         /// How a body change is detected.
         #[arg(long, value_enum)]
         hash_mode: Option<HashModeArg>,
+        /// Follow a definition moved to another file in one commit, not just a file renamed under it.
+        #[arg(long)]
+        follow_moves: bool,
     },
     /// Blame for one symbol's line span. Shorthand for `blame <path> --symbol <name>`.
     #[command(after_long_help = crate::cli::help_code::GIT_BLAME_SYMBOL)]
@@ -230,11 +240,16 @@ pub enum GitCmd {
         /// What ranks the rows: `commits` (default) or `lines`, the lines added and removed.
         #[arg(long)]
         sort: Option<String>,
+        /// A mailmap file, repo-relative, folding the emails one person committed under onto the
+        /// email that person is known by in `ownership`.
+        #[arg(long)]
+        mailmap: Option<String>,
     },
-    /// Files where change and size meet: commits and authors in a window, lines, symbols, the
-    /// longest function and importers, listing files with two or more signals in the top 10% of
-    /// the files changed in the window. Raw numbers, no score; branch and nesting counts are not
-    /// measured (CLI only).
+    /// Files where change and size meet — or, with `--granularity symbol`, the functions where
+    /// change and complexity meet. File rows list the files with two or more of commits, authors,
+    /// lines, symbols, longest function and importers in the top 10% of the files changed in the
+    /// window; symbol rows add the percentiles of churn, lines, params, nesting and cyclomatic
+    /// complexity. Raw numbers, no score (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_HOTSPOTS)]
     Hotspots {
         /// Window length: `<N>d`, `<N>w` or `<N>y` (default `90d`). It ends at HEAD's commit time
@@ -253,6 +268,17 @@ pub enum GitCmd {
         /// Rows to print (default 20, at most 200).
         #[arg(long)]
         limit: Option<u32>,
+        /// What the rows are: `file` (default) or `symbol`, the functions and methods of the files
+        /// the window touched.
+        #[arg(long)]
+        granularity: Option<String>,
+        /// What ranks file rows: `commits` (default) or `lines`, the lines added and removed.
+        #[arg(long)]
+        sort: Option<String>,
+        /// A mailmap file, repo-relative, folding the emails one person committed under onto the
+        /// email that person is known by in `ownership` and `authors` (file rows only).
+        #[arg(long)]
+        mailmap: Option<String>,
     },
     /// The symbols added, removed, renamed or changed between two revisions (CLI only).
     #[command(after_long_help = crate::cli::help_code::GIT_SYMBOL_DIFF)]
@@ -345,8 +371,10 @@ fn log() -> GitLogParams {
         limit: None,
         cursor: None,
         max_tokens: None,
+        encoding: Default::default(),
         files: false,
         hash_mode: None,
+        follow_moves: false,
     }
 }
 
@@ -365,8 +393,10 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             limit,
             cursor,
             max_tokens,
+            encoding,
             files,
             hash_mode,
+            follow_moves,
         } => {
             let p = GitLogParams {
                 path: path.map(|path| resolve_path(tools, &path)),
@@ -380,15 +410,12 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 limit,
                 cursor: cursor.map(Cursor),
                 max_tokens,
+                encoding: encoding.map_or_default(|encoding| encoding.encoding()),
                 files,
                 hash_mode: hash_mode.map(HashModeArg::wire),
+                follow_moves,
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::Recent {
             limit,
@@ -403,12 +430,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 files,
                 ..log()
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::Touching {
             path,
@@ -423,12 +445,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 max_tokens,
                 ..log()
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::Search {
             query,
@@ -449,24 +466,14 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 max_tokens,
                 ..log()
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::Show { rev } => {
             let p = GitLogParams {
                 rev: Some(rev),
                 ..log()
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::SymbolHistory {
             path,
@@ -475,6 +482,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             limit,
             cursor,
             hash_mode,
+            follow_moves,
         } => {
             let p = GitLogParams {
                 path: Some(resolve_path(tools, &path)),
@@ -483,14 +491,10 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 limit,
                 cursor: cursor.map(Cursor),
                 hash_mode: hash_mode.map(HashModeArg::wire),
+                follow_moves,
                 ..log()
             };
-            (
-                "git_log",
-                tools
-                    .call("git_log", p, async |s, p| s.op(p, Workspace::git_log).await)
-                    .await,
-            )
+            ("git_log", tools.call("git_log", p, async |s, p| s.op(p).await).await)
         }
         GitCmd::Blame {
             path,
@@ -514,9 +518,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_blame",
-                tools
-                    .call("git_blame", p, async |s, p| s.op(p, Workspace::git_blame).await)
-                    .await,
+                tools.call("git_blame", p, async |s, p| s.op(p).await).await,
             )
         }
         GitCmd::BlameSymbol {
@@ -540,9 +542,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_blame",
-                tools
-                    .call("git_blame", p, async |s, p| s.op(p, Workspace::git_blame).await)
-                    .await,
+                tools.call("git_blame", p, async |s, p| s.op(p).await).await,
             )
         }
         GitCmd::Diff {
@@ -559,9 +559,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_diff",
-                tools
-                    .call("git_diff", p, async |s, p| s.op_unpaged(p, Workspace::git_diff).await)
-                    .await,
+                tools.call("git_diff", p, async |s, p| s.op_unpaged(p).await).await,
             )
         }
         GitCmd::Status => {
@@ -573,9 +571,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_diff",
-                tools
-                    .call("git_diff", p, async |s, p| s.op_unpaged(p, Workspace::git_diff).await)
-                    .await,
+                tools.call("git_diff", p, async |s, p| s.op_unpaged(p).await).await,
             )
         }
         GitCmd::DiffOutline { path, rev } => {
@@ -587,17 +583,27 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_diff",
-                tools
-                    .call("git_diff", p, async |s, p| s.op_unpaged(p, Workspace::git_diff).await)
-                    .await,
+                tools.call("git_diff", p, async |s, p| s.op_unpaged(p).await).await,
             )
         }
-        GitCmd::Churn { window, top_k, sort } => (
+        GitCmd::Churn {
+            window,
+            top_k,
+            sort,
+            mailmap,
+        } => (
             "git_churn",
             tools
-                .call("git_churn", HotFilesParams { window, top_k, sort }, async |s, p| {
-                    s.cli_op("git_churn", p, Workspace::git_churn).await
-                })
+                .call(
+                    "git_churn",
+                    HotFilesParams {
+                        window,
+                        top_k,
+                        sort,
+                        mailmap: mailmap.map(|path| resolve_path(tools, &path)),
+                    },
+                    async |s, p| s.cli_request(p).await,
+                )
                 .await,
         ),
         GitCmd::Hotspots {
@@ -606,6 +612,9 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             rev,
             path,
             limit,
+            granularity,
+            sort,
+            mailmap,
         } => {
             let p = HotspotsParams {
                 since,
@@ -613,14 +622,13 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                 rev,
                 path: path.map(|path| resolve_path(tools, &path)),
                 limit,
+                granularity,
+                sort,
+                mailmap: mailmap.map(|path| resolve_path(tools, &path)),
             };
             (
                 "git_hotspots",
-                tools
-                    .call("git_hotspots", p, async |s, p| {
-                        s.cli_op("git_hotspots", p, Workspace::git_hotspots).await
-                    })
-                    .await,
+                tools.call("git_hotspots", p, async |s, p| s.cli_request(p).await).await,
             )
         }
         GitCmd::SymbolDiff {
@@ -638,9 +646,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             (
                 "git_symbol_diff",
                 tools
-                    .call("git_symbol_diff", p, async |s, p| {
-                        s.cli_op("git_symbol_diff", p, Workspace::symbol_diff).await
-                    })
+                    .call("git_symbol_diff", p, async |s, p| s.cli_request(p).await)
                     .await,
             )
         }
@@ -662,11 +668,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
             };
             (
                 "git_cochange",
-                tools
-                    .call("git_cochange", p, async |s, p| {
-                        s.cli_op("git_cochange", p, Workspace::git_cochange).await
-                    })
-                    .await,
+                tools.call("git_cochange", p, async |s, p| s.cli_request(p).await).await,
             )
         }
         GitCmd::ByPath {
@@ -688,7 +690,7 @@ pub async fn run(tools: &CliContext, cmd: GitCmd, opts: &Emit, out: &mut impl Wr
                         max_tokens,
                         include_files: false,
                     },
-                    async |s, p| s.cli_op("git_by_path", p, Workspace::git_by_path).await,
+                    async |s, p| s.cli_request(p).await,
                 )
                 .await,
         ),

@@ -71,6 +71,7 @@ pub(super) fn build_fixture() -> Fixture {
             content_key: None,
             lines: 0,
             git_oid: None,
+            chunk_stamp: None,
         },
     );
     let bytes = rmp_serde::to_vec_named(&index).expect("encode index");
@@ -206,6 +207,19 @@ fn should_remove_only_orphan_blob() {
         !blobs.join(format!("{}.fm.msgpack", fx.orphan_stem)).exists(),
         "orphan filemap gone"
     );
+}
+
+#[test]
+fn cache_stats_counts_a_displaced_twin_as_a_blob() {
+    let fx = build_fixture();
+    let twin = crate::store_blob_layout::displaced_blob_path(&fx.blobs_dir, &fx.referenced_stem, ".fm.msgpack");
+    fs::create_dir_all(twin.parent().unwrap()).expect("mk bucket");
+    fs::write(&twin, b"fm").expect("write a copy in the other layout");
+
+    let stats = cache_stats_in(&fx.basemind_dir, &fx.blobs()).expect("cache_stats");
+
+    assert_eq!(stats.blob_count, 3, "the twin, the copy in place and the orphan");
+    assert_eq!(stats.orphan_blob_count, 1, "only the orphan is unreferenced");
 }
 
 #[test]
@@ -348,6 +362,7 @@ fn build_two_view_fixture() -> (tempfile::TempDir, PathBuf) {
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
         let bytes = rmp_serde::to_vec_named(&index).expect("encode");
@@ -454,6 +469,7 @@ pub(super) fn seed_workspace(workspaces_dir: &Path, key: &str, stems: &[&str]) {
                 content_key: None,
                 lines: 0,
                 git_oid: None,
+                chunk_stamp: None,
             },
         );
     }

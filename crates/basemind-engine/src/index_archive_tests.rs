@@ -1,5 +1,9 @@
+use std::path::Path;
+
 use super::*;
+use crate::store::Index;
 use crate::store_blob_codec::{BlobKind, encode_prefix};
+use crate::workspace_id::{GroupId, WorkspaceId};
 
 fn data_home() -> (tempfile::TempDir, DataRoot) {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -15,13 +19,6 @@ fn blob(seed: &str, payload: &[u8]) -> (String, Vec<u8>) {
     (format!("{}.fm.msgpack", blake3_hex(seed.as_bytes())), bytes)
 }
 
-fn place_blob(data: &DataRoot, name: &str, bytes: &[u8]) {
-    let stem = blob_stem(name).expect("blob name");
-    let path = blob_path(&data.global_blobs_dir(), stem, &name[stem.len()..]);
-    std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
-    std::fs::write(path, bytes).expect("write blob");
-}
-
 fn record(name: &str, bytes: &[u8]) -> ManifestBlob {
     ManifestBlob {
         name: name.to_string(),
@@ -30,13 +27,45 @@ fn record(name: &str, bytes: &[u8]) -> ManifestBlob {
     }
 }
 
-fn manifest(blobs: Vec<ManifestBlob>) -> Manifest {
+fn entry(path: &str, bytes: &[u8]) -> ManifestEntry {
+    ManifestEntry {
+        path: path.to_string(),
+        size: bytes.len() as u64,
+        blake3: blake3_hex(bytes),
+    }
+}
+
+const VIEW_MAP: &[u8] = b"file map";
+const GROUP_FILE: &[u8] = b"group index";
+
+fn manifest(blobs: Vec<ManifestBlob>, entries: Vec<ManifestEntry>) -> Manifest {
     Manifest {
         archive_layout: ARCHIVE_LAYOUT,
-        blob_schema: crate::extract::SCHEMA_VER,
+        blob_format: crate::version::BLOB_FORMAT,
+        index_format: crate::version::INDEX_FORMAT,
+        git_cache_format: crate::version::GIT_CACHE_FORMAT,
+        git_history_format: crate::version::GIT_HISTORY_FORMAT,
         extract_epoch: crate::extract::EXTRACT_EPOCH,
+        resolve_epoch: crate::intel::model::RESOLVE_EPOCH,
+        model_key: "balanced".to_string(),
+        vectors: false,
+        workspace_id: "ws".to_string(),
+        group_id: "group".to_string(),
+        view: "working".to_string(),
         blobs,
+        entries,
     }
+}
+
+/// A manifest with the view map and one group file, as every real archive has.
+fn listed(blobs: Vec<ManifestBlob>) -> Manifest {
+    manifest(
+        blobs,
+        vec![
+            entry(VIEW_MAP_ENTRY, VIEW_MAP),
+            entry("group/index.fjall/one.sst", GROUP_FILE),
+        ],
+    )
 }
 
 /// An archive of `manifest` and the raw `entries` (path, bytes), written without the checks the
@@ -63,64 +92,201 @@ fn craft(path: &Path, manifest: &Manifest, entries: &[(&str, &[u8])]) {
     builder.finish().expect("finish");
 }
 
-fn namespace_is_untouched(data: &DataRoot) -> bool {
-    !data.global_blobs_dir().exists()
+fn options() -> ImportOptions<'static> {
+    ImportOptions {
+        workspace: "ws",
+        group: "group",
+        view: "working",
+        model_key: "balanced",
+        exclude_vectors: false,
+        limits: ImportLimits::default(),
+    }
+}
+
+fn archive_entries(blobs: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    let mut entries: Vec<(&str, &[u8])> = vec![(VIEW_MAP_ENTRY, VIEW_MAP), ("group/index.fjall/one.sst", GROUP_FILE)];
+    for (name, bytes) in blobs {
+        entries.push((Box::leak(format!("blobs/{name}").into_boxed_str()), bytes));
+    }
+    entries
+}
+
+/// An empty but real group database plus a view record, so an export/import roundtrip has an index
+/// to carry.
+fn group_index(data: &DataRoot, workspace: &str, view: &str) -> (GroupId, u64, u32) {
+    let group = GroupId::from_validated("group");
+    let group_dir = data.group_index_dir_of(&group);
+    std::fs::create_dir_all(&group_dir).expect("group dir");
+    let db_dir = crate::store_layout::group_db_dir_in(&group_dir);
+    let group_db = crate::index::group::GroupDb::open_shared(&db_dir, || Ok(Box::new(()))).expect("open group");
+    let claim = group_db.claim_view(workspace, view).expect("claim view");
+    let view_id = claim.id();
+    let incarnation = group_db.incarnation();
+    drop(claim);
+    drop(group_db);
+    (group, incarnation, view_id)
+}
+
+fn write_view_map(data: &DataRoot, workspace: &str, view: &str, incarnation: u64, view_id: u32) {
+    let view_dir = data
+        .workspace_cache_dir_of(&WorkspaceId::from_validated(workspace))
+        .join(VIEWS_DIR)
+        .join(view);
+    std::fs::create_dir_all(&view_dir).expect("view dir");
+    let mut map = Index::empty();
+    map.group_incarnation = incarnation;
+    map.view_id = view_id;
+    let bytes = rmp_serde::to_vec_named(&map).expect("serialize map");
+    std::fs::write(view_dir.join(crate::store::INDEX_FILE), bytes).expect("write map");
 }
 
 #[test]
-fn an_exported_namespace_imports_into_a_fresh_data_home_byte_for_byte() {
+fn an_exported_index_imports_under_another_workspace_and_keeps_its_rows() {
     let (source_dir, source) = data_home();
     let (_target_dir, target) = data_home();
-    let blobs = [blob("one", b"first"), blob("two", b"second"), blob("three", b"third")];
-    for (name, bytes) in &blobs {
-        place_blob(&source, name, bytes);
-    }
+    let (_group, incarnation, view_id) = group_index(&source, "ws", "working");
+    write_view_map(&source, "ws", "working", incarnation, view_id);
+    let identity = StoreIdentity {
+        workspace: WorkspaceId::from_validated("ws"),
+        group: GroupId::from_validated("group"),
+    };
     let archive = source_dir.path().join("seed.tar");
+    let exported = export_archive(
+        &source,
+        &archive,
+        ExportOptions {
+            identity: &identity,
+            view: "working",
+            include_vectors: false,
+            model_key: "balanced".to_string(),
+        },
+    )
+    .expect("export");
+    assert!(exported.entries >= 3, "{:?}", exported);
 
-    let exported = export_archive(&source, &archive).expect("export");
-    let imported = import_archive(&target, &archive, ImportLimits::default()).expect("import");
+    let imported = import_archive(
+        &target,
+        &archive,
+        ImportOptions {
+            workspace: "ws2",
+            group: "group2",
+            ..options()
+        },
+    )
+    .expect("import");
 
-    assert_eq!(exported.blobs, 3);
-    assert_eq!(exported.skipped, 0);
-    assert_eq!(imported.imported, 3);
-    assert_eq!(imported.already_present, 0);
-    assert_eq!(imported.bytes, exported.bytes);
-    for (name, bytes) in &blobs {
-        let stem = blob_stem(name).expect("blob name");
-        let path = blob_path(&target.global_blobs_dir(), stem, &name[stem.len()..]);
-        assert_eq!(&std::fs::read(path).expect("imported blob"), bytes, "{name}");
+    assert_eq!(imported.entries, exported.entries);
+    let target_group = target.group_index_dir_of(&GroupId::from_validated("group2"));
+    let target_db = crate::store_layout::group_db_dir_in(&target_group);
+    let group_db = crate::index::group::GroupDb::open_shared(&target_db, || Ok(Box::new(()))).expect("open target");
+    assert_eq!(group_db.view_id("ws2", "working").expect("view id"), Some(view_id));
+    assert_eq!(group_db.view_id("ws", "working").expect("old view id"), None);
+    let map = crate::store::read_index(
+        &target
+            .workspace_cache_dir_of(&WorkspaceId::from_validated("ws2"))
+            .join(VIEWS_DIR)
+            .join("working"),
+    )
+    .expect("read map")
+    .expect("map");
+    assert_eq!((map.group_incarnation, map.view_id), (incarnation, view_id));
+}
+
+#[test]
+fn a_format_mismatch_names_both_sides_and_writes_nothing() {
+    let (dir, _) = data_home();
+    let (_target_dir, target) = data_home();
+    let archive = dir.path().join("seed.tar");
+    let mut stale = manifest(Vec::new(), Vec::new());
+    stale.blob_format = crate::version::BLOB_FORMAT + 1;
+    craft(&archive, &stale, &[]);
+
+    let error = import_archive(&target, &archive, options()).expect_err("mismatch");
+
+    let message = error.to_string();
+    assert!(message.contains("blob format"), "{message}");
+    assert!(
+        message.contains(&(crate::version::BLOB_FORMAT + 1).to_string()),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("uses {}", crate::version::BLOB_FORMAT)),
+        "{message}"
+    );
+    assert!(!target.cache_dir().exists());
+}
+
+#[test]
+fn an_archive_of_another_layout_or_epoch_is_refused() {
+    let current = manifest(Vec::new(), Vec::new());
+    assert!(check_compatible(&current).is_ok());
+
+    let mut layout = current.clone();
+    layout.archive_layout += 1;
+    let mut index = current.clone();
+    index.index_format += 1;
+    let mut extract = current.clone();
+    extract.extract_epoch += 1;
+    let mut resolve = current;
+    resolve.resolve_epoch += 1;
+
+    for (stale, what) in [
+        (layout, "archive layout"),
+        (index, "index format"),
+        (extract, "extract epoch"),
+        (resolve, "resolve epoch"),
+    ] {
+        let error = check_compatible(&stale).expect_err("mismatch");
+        assert!(error.to_string().contains(what), "{error}");
     }
 }
 
 #[test]
-fn export_leaves_out_a_file_that_is_not_a_blob_of_this_schema() {
-    let (dir, source) = data_home();
-    let (name, bytes) = blob("kept", b"payload");
-    place_blob(&source, &name, &bytes);
-    place_blob(
-        &source,
-        &format!("{}.fm.msgpack", blake3_hex(b"raw")),
-        b"legacy raw msgpack",
+fn an_archive_for_another_embedding_model_is_refused_unless_vectors_are_excluded() {
+    let mut model = manifest(Vec::new(), Vec::new());
+    model.vectors = true;
+    model.model_key = "multilingual@aaaa".to_string();
+
+    let error = check_model(&model, "balanced@bbbb", false).expect_err("model");
+    assert!(matches!(error, ArchiveError::VectorModelMismatch { .. }), "{error}");
+    assert!(error.to_string().contains("multilingual@aaaa"), "{error}");
+    assert!(error.to_string().contains("balanced@bbbb"), "{error}");
+    assert!(check_model(&model, "balanced@bbbb", true).is_ok());
+    assert!(check_model(&model, "multilingual@aaaa", false).is_ok());
+}
+
+#[test]
+fn an_archive_of_another_view_is_refused() {
+    let (dir, _) = data_home();
+    let (_target_dir, target) = data_home();
+    let mut staged = listed(Vec::new());
+    staged.view = "staged".to_string();
+    let archive = dir.path().join("seed.tar");
+    craft(
+        &archive,
+        &staged,
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("group/index.fjall/one.sst", GROUP_FILE)],
     );
 
-    let report = export_archive(&source, &dir.path().join("seed.tar")).expect("export");
+    let error = import_archive(&target, &archive, options()).expect_err("view");
 
-    assert_eq!((report.blobs, report.skipped), (1, 1));
+    assert!(matches!(error, ArchiveError::ViewMismatch { .. }), "{error}");
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
-fn importing_twice_keeps_the_blobs_already_present() {
-    let (dir, source) = data_home();
-    let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
-    place_blob(&source, &name, &bytes);
-    let archive = dir.path().join("seed.tar");
-    export_archive(&source, &archive).expect("export");
+fn a_vector_entry_in_an_archive_that_declares_no_vectors_is_refused() {
+    let mut no_vectors = manifest(Vec::new(), Vec::new());
+    no_vectors.vectors = false;
+    no_vectors.entries = vec![
+        entry(VIEW_MAP_ENTRY, VIEW_MAP),
+        entry("group/index.fjall/one.sst", GROUP_FILE),
+        entry("group/code-lance/model-4-abcd/meta.json", b"{}"),
+    ];
 
-    import_archive(&target, &archive, ImportLimits::default()).expect("first import");
-    let again = import_archive(&target, &archive, ImportLimits::default()).expect("second import");
+    let error = check_listing(&no_vectors, ImportLimits::default()).expect_err("vectors");
 
-    assert_eq!((again.imported, again.already_present), (0, 1));
+    assert!(error.to_string().contains("carries no vectors"), "{error}");
 }
 
 #[test]
@@ -131,19 +297,24 @@ fn a_blob_whose_content_changed_under_its_name_is_refused_and_nothing_is_written
     let (bad_name, bad) = blob("bad", b"payload");
     let tampered = [bad.as_slice(), b"!"].concat();
     let archive = dir.path().join("seed.tar");
+    let blobs = [(good_name.clone(), good), (bad_name.clone(), bad)];
+    let mut entries = archive_entries(&blobs);
+    let bad_path = format!("blobs/{bad_name}");
+    for (path, bytes) in entries.iter_mut() {
+        if *path == bad_path {
+            *bytes = &tampered;
+        }
+    }
     craft(
         &archive,
-        &manifest(vec![record(&good_name, &good), record(&bad_name, &bad)]),
-        &[
-            (&format!("blobs/{good_name}"), &good),
-            (&format!("blobs/{bad_name}"), &tampered),
-        ],
+        &listed(vec![record(&good_name, &blobs[0].1), record(&bad_name, &blobs[1].1)]),
+        &entries,
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("tampered");
+    let error = import_archive(&target, &archive, options()).expect_err("tampered");
 
     assert!(matches!(error, ArchiveError::BadBlob { .. }), "{error}");
-    assert!(namespace_is_untouched(&target));
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
@@ -153,16 +324,17 @@ fn a_same_sized_tampered_blob_fails_the_digest() {
     let (name, original) = blob("one", b"payload");
     let (_, other) = blob("one", b"PAYLOAD");
     let archive = dir.path().join("seed.tar");
+    let blobs = [(name.clone(), other)];
     craft(
         &archive,
-        &manifest(vec![record(&name, &original)]),
-        &[(&format!("blobs/{name}"), &other)],
+        &listed(vec![record(&name, &original)]),
+        &archive_entries(&blobs),
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("tampered");
+    let error = import_archive(&target, &archive, options()).expect_err("tampered");
 
     assert!(error.to_string().contains("manifest digest"), "{error}");
-    assert!(namespace_is_untouched(&target));
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
@@ -172,49 +344,48 @@ fn a_blob_that_is_no_envelope_of_this_schema_is_refused() {
     let name = format!("{}.fm.msgpack", blake3_hex(b"one"));
     let garbage = b"not an envelope".to_vec();
     let archive = dir.path().join("seed.tar");
+    let blobs = [(name.clone(), garbage)];
     craft(
         &archive,
-        &manifest(vec![record(&name, &garbage)]),
-        &[(&format!("blobs/{name}"), &garbage)],
+        &listed(vec![record(&name, &blobs[0].1)]),
+        &archive_entries(&blobs),
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("refused");
+    let error = import_archive(&target, &archive, options()).expect_err("refused");
 
     assert!(error.to_string().contains("not a blob envelope"), "{error}");
-    assert!(namespace_is_untouched(&target));
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
 fn an_entry_path_with_a_parent_component_is_rejected() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
     let archive = dir.path().join("seed.tar");
     craft(
         &archive,
-        &manifest(vec![record(&name, &bytes)]),
-        &[(&format!("blobs/../../{name}"), &bytes)],
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("group/../../escape.sst", GROUP_FILE)],
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("traversal");
+    let error = import_archive(&target, &archive, options()).expect_err("traversal");
 
     assert!(matches!(error, ArchiveError::UnsafePath(_)), "{error}");
-    assert!(namespace_is_untouched(&target));
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
 fn an_absolute_entry_path_is_rejected() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
     let archive = dir.path().join("seed.tar");
     craft(
         &archive,
-        &manifest(vec![record(&name, &bytes)]),
-        &[(&format!("/etc/{name}"), &bytes)],
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("/etc/escape.sst", GROUP_FILE)],
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("absolute");
+    let error = import_archive(&target, &archive, options()).expect_err("absolute");
 
     assert!(matches!(error, ArchiveError::UnsafePath(_)), "{error}");
 }
@@ -223,141 +394,112 @@ fn an_absolute_entry_path_is_rejected() {
 fn an_entry_the_manifest_does_not_list_is_rejected() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
     let archive = dir.path().join("seed.tar");
-    craft(&archive, &manifest(Vec::new()), &[(&format!("blobs/{name}"), &bytes)]);
+    craft(
+        &archive,
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("group/index.fjall/extra.sst", GROUP_FILE)],
+    );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("unlisted");
+    let error = import_archive(&target, &archive, options()).expect_err("unlisted");
 
     assert!(matches!(error, ArchiveError::UnexpectedEntry { .. }), "{error}");
 }
 
 #[test]
-fn an_entry_outside_the_blob_directory_is_rejected() {
+fn an_entry_outside_the_allowed_directories_is_rejected() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
     let archive = dir.path().join("seed.tar");
     craft(
         &archive,
-        &manifest(Vec::new()),
-        &[("workspaces/key/index.msgpack", b"x")],
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("workspaces/key/index.msgpack", GROUP_FILE)],
     );
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("outside");
+    let error = import_archive(&target, &archive, options()).expect_err("outside");
 
     assert!(matches!(error, ArchiveError::UnexpectedEntry { .. }), "{error}");
 }
 
 #[test]
-fn a_listed_blob_missing_from_the_archive_fails_the_import_whole() {
+fn a_listed_entry_missing_from_the_archive_fails_the_import_whole() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (one, one_bytes) = blob("one", b"payload");
-    let (two, two_bytes) = blob("two", b"payload");
     let archive = dir.path().join("seed.tar");
-    craft(
-        &archive,
-        &manifest(vec![record(&one, &one_bytes), record(&two, &two_bytes)]),
-        &[(&format!("blobs/{one}"), &one_bytes)],
-    );
+    craft(&archive, &listed(Vec::new()), &[(VIEW_MAP_ENTRY, VIEW_MAP)]);
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("incomplete");
+    let error = import_archive(&target, &archive, options()).expect_err("incomplete");
 
     assert!(matches!(error, ArchiveError::Incomplete { missing: 1 }), "{error}");
-    assert!(namespace_is_untouched(&target));
+    assert!(!target.cache_dir().exists());
+}
+
+#[test]
+fn a_tampered_view_map_fails_its_digest() {
+    let (dir, _) = data_home();
+    let (_target_dir, target) = data_home();
+    let archive = dir.path().join("seed.tar");
+    craft(
+        &archive,
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, b"tampered"), ("group/index.fjall/one.sst", GROUP_FILE)],
+    );
+
+    let error = import_archive(&target, &archive, options()).expect_err("tampered entry");
+
+    assert!(matches!(error, ArchiveError::BadEntry { .. }), "{error}");
+    assert!(!target.cache_dir().exists());
 }
 
 #[test]
 fn an_archive_over_the_byte_bound_is_refused() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", &[7; 64]);
     let archive = dir.path().join("seed.tar");
     craft(
         &archive,
-        &manifest(vec![record(&name, &bytes)]),
-        &[(&format!("blobs/{name}"), &bytes)],
+        &listed(Vec::new()),
+        &[(VIEW_MAP_ENTRY, VIEW_MAP), ("group/index.fjall/one.sst", GROUP_FILE)],
     );
 
-    let error = import_archive(&target, &archive, ImportLimits { max_bytes: 16 }).expect_err("too large");
-
-    assert!(matches!(error, ArchiveError::TooLarge { limit: 16 }), "{error}");
-    assert!(namespace_is_untouched(&target));
-}
-
-#[test]
-fn an_entry_larger_than_the_manifest_says_is_refused_before_it_is_read() {
-    let (dir, _) = data_home();
-    let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
-    let mut understated = record(&name, &bytes);
-    understated.size = 1;
-    let archive = dir.path().join("seed.tar");
-    craft(
+    let error = import_archive(
+        &target,
         &archive,
-        &manifest(vec![understated]),
-        &[(&format!("blobs/{name}"), &bytes)],
-    );
+        ImportOptions {
+            limits: ImportLimits { max_bytes: 4 },
+            ..options()
+        },
+    )
+    .expect_err("too large");
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("size lie");
-
-    assert!(error.to_string().contains("the manifest says 1"), "{error}");
-}
-
-#[test]
-fn a_format_mismatch_names_both_sides_and_writes_nothing() {
-    let (dir, _) = data_home();
-    let (_target_dir, target) = data_home();
-    let archive = dir.path().join("seed.tar");
-    let mut stale = manifest(Vec::new());
-    stale.blob_schema = crate::extract::SCHEMA_VER + 1;
-    craft(&archive, &stale, &[]);
-
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("mismatch");
-
-    let message = error.to_string();
-    assert!(message.contains("blob schema"), "{message}");
-    assert!(
-        message.contains(&(crate::extract::SCHEMA_VER + 1).to_string()),
-        "{message}"
-    );
-    assert!(
-        message.contains(&format!("uses {}", crate::extract::SCHEMA_VER)),
-        "{message}"
-    );
+    assert!(matches!(error, ArchiveError::TooLarge { limit: 4 }), "{error}");
     assert!(!target.cache_dir().exists());
-}
-
-#[test]
-fn an_archive_of_another_layout_or_epoch_is_refused() {
-    let current = manifest(Vec::new());
-    assert!(check_compatible(&current).is_ok());
-
-    let mut layout = current.clone();
-    layout.archive_layout += 1;
-    let mut epoch = current;
-    epoch.extract_epoch += 1;
-
-    for (stale, what) in [(layout, "archive layout"), (epoch, "extract epoch")] {
-        let error = check_compatible(&stale).expect_err("mismatch");
-        assert!(error.to_string().contains(what), "{error}");
-    }
 }
 
 #[test]
 fn an_archive_that_does_not_start_with_the_manifest_is_refused() {
     let (dir, _) = data_home();
     let (_target_dir, target) = data_home();
-    let (name, bytes) = blob("one", b"payload");
     let archive = dir.path().join("seed.tar");
     let file = std::fs::File::create(&archive).expect("create");
     let mut builder = tar::Builder::new(file);
-    append_entry(&mut builder, &format!("blobs/{name}"), &bytes).expect("append");
+    append_entry(&mut builder, "group/index.fjall/one.sst", GROUP_FILE).expect("append");
     builder.finish().expect("finish");
 
-    let error = import_archive(&target, &archive, ImportLimits::default()).expect_err("no manifest");
+    let error = import_archive(&target, &archive, options()).expect_err("no manifest");
 
     assert!(matches!(error, ArchiveError::Manifest(_)), "{error}");
+}
+
+#[test]
+fn a_workspace_or_group_id_is_held_to_a_safe_directory_name() {
+    for id in ["", ".", "..", "Upper", "a/b", "a\\b"] {
+        assert!(safe_id("workspace id", id).is_err(), "{id}");
+    }
+    for id in ["ws", "group-1", "0.35_rc1"] {
+        assert!(safe_id("workspace id", id).is_ok(), "{id}");
+    }
 }
 
 #[test]

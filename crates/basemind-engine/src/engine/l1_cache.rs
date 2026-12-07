@@ -45,6 +45,7 @@ use crate::engine::paged_map::PagedMap;
 use crate::engine::types::index::OutlineCacheStatus;
 use crate::extract::FileMapL1;
 use crate::path::RelPath;
+use crate::store_blob_backend::{FsBlobStore, SharedBlobStore};
 
 /// How many files one streaming pass resolves before handing them to the consumer.
 ///
@@ -256,9 +257,16 @@ struct Charged {
 /// residency. A daemon shares one further, across every read stack it hosts over the same blob
 /// directory ([`crate::engine::l1_shared`]).
 pub struct L1Cache {
-    /// Global content-addressed blob directory. Reading a blob needs nothing but this path, which
-    /// is why a miss can be served without ever taking the store lock.
-    blobs_dir: PathBuf,
+    /// Every blob read goes through this store, so a workspace over a host-supplied store reads
+    /// its outlines from there too. Reading a blob needs nothing but the store, which is why a
+    /// miss can be served without ever taking the store lock.
+    blobs: SharedBlobStore,
+    /// The namespace directory, used to label errors and to identify the filesystem store a cache
+    /// may repair in place.
+    namespace: PathBuf,
+    /// Whether [`Self::blobs`] is the default filesystem store over [`Self::namespace`]. A
+    /// host-supplied store's damaged blobs are not repaired by unlinking a path.
+    injected: bool,
     /// Byte ceiling for decoded values; `0` means unbounded (the pre-split behaviour). Atomic
     /// because a cache shared by several read stacks ([`crate::engine::l1_shared`]) is widened to
     /// the largest budget any of them configures.
@@ -278,9 +286,17 @@ pub struct L1Cache {
 }
 
 impl L1Cache {
-    pub(crate) fn new(blobs_dir: PathBuf, budget_bytes: u64) -> Self {
+    /// A cache over the filesystem namespace directory `blobs_dir`.
+    pub(crate) fn new(namespace: PathBuf, budget_bytes: u64) -> Self {
+        let blobs = Arc::new(FsBlobStore::new(namespace.clone()));
+        Self::with_store(blobs, namespace, false, budget_bytes)
+    }
+
+    fn with_store(blobs: SharedBlobStore, namespace: PathBuf, injected: bool, budget_bytes: u64) -> Self {
         Self {
-            blobs_dir,
+            blobs,
+            namespace,
+            injected,
             budget_bytes: AtomicU64::new(budget_bytes),
             inner: Mutex::new(Charged {
                 lru: LruCache::unbounded(),
@@ -298,10 +314,10 @@ impl L1Cache {
     }
 
     /// A cache for several read stacks to share: superseded content is left to the LRU.
-    pub(crate) fn shared(blobs_dir: PathBuf, budget_bytes: u64) -> Self {
+    pub(crate) fn shared(namespace: PathBuf, budget_bytes: u64) -> Self {
         Self {
             forgets_superseded: false,
-            ..Self::new(blobs_dir, budget_bytes)
+            ..Self::new(namespace, budget_bytes)
         }
     }
 
@@ -310,9 +326,15 @@ impl L1Cache {
         Self::new(PathBuf::new(), 0)
     }
 
-    /// The global content-addressed blob directory this cache reads from.
+    /// A cache over the blob store `store` reads, whether the default filesystem one or a
+    /// host-supplied implementation.
     pub(crate) fn from_store(store: &crate::store::Store, budget_bytes: u64) -> Self {
-        Self::new(store.blobs_dir.clone(), budget_bytes)
+        Self::with_store(
+            store.blob_store().clone(),
+            store.blobs_dir().to_path_buf(),
+            store.blobs_injected,
+            budget_bytes,
+        )
     }
 
     /// Raise the byte ceiling to `budget_bytes` when that is larger, `0` (unbounded) being larger
@@ -421,7 +443,7 @@ impl L1Cache {
 
     fn read_blob(&self, hash_hex: &str) -> Option<FileMapL1> {
         self.misses.fetch_add(1, Ordering::Relaxed);
-        match crate::store_blob::read_l1_blob_in(&self.blobs_dir, hash_hex) {
+        match crate::store_blob::read_l1_blob_from(&*self.blobs, &self.namespace, hash_hex) {
             Ok(Some(map)) => Some(map),
             Ok(None) => {
                 tracing::warn!(
@@ -438,7 +460,7 @@ impl L1Cache {
     /// caller's refusal says the same to the agent (see `tool_contract::not_indexed`). Returns the
     /// blob when a writer replaced the damaged file with a good one in the meantime.
     fn recover_unreadable(&self, hash_hex: &str, error: &crate::store::StoreError) -> Option<FileMapL1> {
-        if is_damage(error) && self.blobs_dir == crate::store::global_blobs_dir() {
+        if is_damage(error) && !self.injected && self.namespace == crate::store::global_blobs_dir() {
             // A damaged blob (torn by a power loss: blobs are not fsynced) would be trusted for
             // existing by every later scan. With the blob gone the next scan of the file finds
             // nothing for its hash and extracts it again. Only the global store is repaired this
@@ -447,13 +469,13 @@ impl L1Cache {
             // A scan may rename a good blob over the damaged one at any moment, and an unlink by
             // path would take that one. So the file is identified, read once more, and removed
             // only if that read finds damage too and it is still the file that was read.
-            let path = crate::store_blob_layout::locate_blob(&self.blobs_dir, hash_hex, ".fm.msgpack");
+            let path = crate::store_blob_layout::locate_blob(&self.namespace, hash_hex, ".fm.msgpack");
             let failed = BlobIdentity::of(&path);
-            match crate::store_blob::read_l1_blob_in(&self.blobs_dir, hash_hex) {
+            match crate::store_blob::read_l1_blob_in(&self.namespace, hash_hex) {
                 Ok(replaced) => return replaced,
                 Err(again) if is_damage(&again) => {
                     let dropped = remove_if_still(&path, failed);
-                    crate::store_blob_presence::invalidate_dir(&self.blobs_dir);
+                    crate::store_blob_presence::invalidate_dir(&self.namespace);
                     self.forget(hash_hex);
                     tracing::warn!(hash = hash_hex, %error, dropped, "damaged blob for an indexed file; rescan to rebuild it");
                 }
@@ -472,7 +494,11 @@ impl L1Cache {
     /// Whether this cache reads the blob directory `store` reads. A reopened store that names
     /// another needs a cache of its own.
     pub(crate) fn serves(&self, store: &crate::store::Store) -> bool {
-        self.blobs_dir == store.blobs_dir
+        if store.blobs_injected {
+            Arc::ptr_eq(&self.blobs, store.blob_store())
+        } else {
+            !self.injected && self.namespace == store.blobs_dir()
+        }
     }
 
     /// Drop the outlines of the `superseded` hashes no path of `next` still names: content a rescan
@@ -762,9 +788,12 @@ mod tests {
         let hash = "d".repeat(64);
         let path = crate::store_blob_layout::blob_path(&blobs, &hash, ".fm.msgpack");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut torn = crate::store_blob::frame_filemap(&l1_with("a", 64), None).unwrap();
-        torn.truncate(torn.len() / 2);
-        std::fs::write(&path, torn).unwrap();
+        // A whole envelope with an unknown codec: the store serves the bytes (the length is
+        // intact) and the decode refuses them, which is the damage the cache repairs. A truncated
+        // prefix is refused by the store itself and never reaches this path.
+        let mut damaged = crate::store_blob::frame_filemap(&l1_with("a", 64), None).unwrap();
+        damaged[4] = 0;
+        std::fs::write(&path, damaged).unwrap();
         let cache = L1Cache::new(blobs, 0);
 
         assert!(cache.load(&hash, 0).is_none());
@@ -849,5 +878,35 @@ mod tests {
             path,
             source: std::io::Error::from(std::io::ErrorKind::Interrupted),
         }));
+    }
+
+    /// A cache built from a store that holds an injected blob store reads the outline from it, not
+    /// from the filesystem namespace beside it. The daemon's read stack takes this path, so a host
+    /// store must serve it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_cache_over_an_injected_store_reads_its_blobs() {
+        use crate::store_blob_backend::BlobStore as _;
+
+        crate::store::init_isolated_cache();
+        let root = tempfile::tempdir().unwrap();
+        let memory = Arc::new(crate::store_blob_backend::MemoryBlobStore::default());
+        let store = crate::store::Store::open(root.path(), crate::store::VIEW_WORKING)
+            .unwrap()
+            .with_blob_store(memory.clone());
+        let l1 = l1_with("injected", 8);
+        let bytes = crate::store_blob::frame_filemap(&l1, None).unwrap();
+        let hash = crate::hashing::hash_bytes(&bytes);
+        let hash_hex = crate::hashing::hex(&hash);
+        memory
+            .put(crate::store_blob_backend::BlobTier::FileMap, &hash, &bytes)
+            .unwrap();
+
+        let cache = L1Cache::from_store(&store, 0);
+        let loaded = cache
+            .load(&hash_hex, crate::extract::EXTRACT_EPOCH)
+            .expect("the injected blob is read");
+        assert_eq!(loaded.symbols[0].name, "injected");
+        assert!(cache.misses() >= 1, "the read missed the empty cache and took the blob");
     }
 }

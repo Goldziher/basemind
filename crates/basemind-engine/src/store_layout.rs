@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::data_root::DataRoot;
 use crate::hashing;
 use crate::store_blob::write_bytes_atomic;
+use crate::store_status_resolution::write_status_sidecar_with_resolution;
 
 pub const INDEX_FILE: &str = "index.msgpack";
 pub const BLOBS_DIR: &str = "blobs";
@@ -74,6 +75,24 @@ pub fn view_name_for_rev(short_sha: &str) -> String {
     format!("rev-{short_sha}")
 }
 
+/// Whether `view` names a view basemind can hold: `working`, `staged`, or `rev-<hex>` with 7 to 40
+/// hexadecimal digits of a commit id.
+pub fn is_known_view(view: &str) -> bool {
+    match view.strip_prefix("rev-") {
+        Some(sha) => (7..=40).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => view == VIEW_WORKING || view == VIEW_STAGED,
+    }
+}
+
+/// The scan command that indexes `view`.
+pub fn scan_command_for_view(view: &str) -> String {
+    match view.strip_prefix("rev-") {
+        Some(sha) => format!("basemind scan --rev {sha}"),
+        None if view == VIEW_STAGED => "basemind scan --staged".to_string(),
+        None => format!("basemind scan --view {view}"),
+    }
+}
+
 /// Stable per-workspace key: a hex blake3 hash of the **canonicalized** worktree-root path. One
 /// key per worktree root (linked git worktrees canonicalize to distinct paths and so get distinct
 /// keys — correct, since the global blob store dedups byte-identical content across them anyway).
@@ -91,6 +110,13 @@ pub fn workspace_key(root: &Path) -> String {
 /// per-workspace `.lock`. Blobs are NOT here — they live in the global [`global_blobs_dir`].
 pub fn workspace_cache_dir(root: &Path) -> PathBuf {
     DataRoot::current().workspace_cache_dir(root)
+}
+
+/// Per-workspace cache directory for `id`: `<data home>/cache/workspaces/<id>/`. The default id
+/// derives from the root ([`WorkspaceId::from_root`](crate::workspace_id::WorkspaceId::from_root)),
+/// so this names the same directory [`workspace_cache_dir`] names for a root.
+pub fn workspace_cache_dir_of(id: &crate::workspace_id::WorkspaceId) -> PathBuf {
+    DataRoot::current().workspace_cache_dir_of(id)
 }
 
 /// Sub-directory of the cache holding per-repo-group state shared by every worktree of one clone,
@@ -349,6 +375,10 @@ pub struct StatusSidecar {
     /// Candidate files the partial scan had enumerated.
     #[serde(default)]
     pub progress_total: Option<usize>,
+    /// Files whose precise resolution engine gave up on the last scan, per reason, with the first
+    /// few paths. Absent when none did, or when the index predates this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
 }
 
 fn default_true() -> bool {
@@ -447,8 +477,8 @@ pub fn status_sidecar_path(basemind_dir: &Path) -> PathBuf {
 /// Count content-addressed filemap blobs (`*.fm.msgpack`) in `blobs_dir`, flat or bucketed — the same population the
 /// MCP `status` tool reports as `blob_count`. Returns `0` when the directory is absent or unreadable;
 /// the count is advisory, never load-bearing.
-pub fn count_fm_blobs(blobs_dir: &Path) -> usize {
-    crate::store_blob_layout::blob_files(blobs_dir).map_or(0, |files| {
+pub fn count_fm_blobs(namespace: &Path) -> usize {
+    crate::store_blob_layout::blob_files(namespace).map_or(0, |files| {
         files
             .iter()
             .filter(|path| {
@@ -463,26 +493,11 @@ pub fn count_fm_blobs(blobs_dir: &Path) -> usize {
 /// Best-effort atomic write of the `status.json` sidecar into `basemind_dir`. `scanned_unix` is set
 /// to now. Errors are swallowed deliberately, mirroring [`ensure_workspace_marker`] — a failed
 /// sidecar write must never fail a scan, and a stale/absent sidecar only degrades the statusline.
+/// The degraded-resolution summary the last scan recorded is kept; a finished scan overwrites it
+/// through [`crate::store_status_resolution::write_status_sidecar_with_resolution`].
 pub fn write_status_sidecar(basemind_dir: &Path, file_count: usize, blob_count: usize, health: &ScanHealth) {
-    let scanned_unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let sidecar = StatusSidecar {
-        schema_ver: STATUS_SIDECAR_SCHEMA_VER,
-        file_count,
-        blob_count,
-        scanned_unix,
-        resolve_complete: health.resolve_complete,
-        partial: health.partial.is_some(),
-        partial_reason: health.partial.as_ref().map(|p| p.reason.clone()),
-        progress_done: health.partial.as_ref().map(|p| p.done),
-        progress_total: health.partial.as_ref().map(|p| p.total),
-    };
-    let Ok(bytes) = serde_json::to_vec(&sidecar) else {
-        return;
-    };
-    let _ = write_bytes_atomic(status_sidecar_path(basemind_dir), &bytes);
+    let resolution = read_status_sidecar(basemind_dir).and_then(|sidecar| sidecar.resolution_degraded);
+    write_status_sidecar_with_resolution(basemind_dir, file_count, blob_count, health, resolution.as_ref());
 }
 
 /// Read the `status.json` sidecar. `None` when it is absent, unparsable, or carries an unrecognized
@@ -932,6 +947,7 @@ mod status_sidecar_tests {
             partial_reason: None,
             progress_done: None,
             progress_total: None,
+            resolution_degraded: None,
         })
         .expect("serialize");
         std::fs::write(status_sidecar_path(dir.path()), bytes).expect("write");

@@ -9,12 +9,12 @@ use super::files::SizedFile;
 use crate::path::RelPath;
 
 /// Arguments of `index_status`: none.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IndexStatusParams {}
 
 /// Arguments of `index_rescan`.
-#[derive(Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IndexRescanParams {
     /// Repo-relative files or directories to re-index (default: the whole workspace).
@@ -23,7 +23,7 @@ pub struct IndexRescanParams {
 }
 
 /// Response of `index_status`.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct StatusResponse {
     pub file_count: usize,
     /// Count of content-addressed blob files in `.basemind/blobs/` (one `.fm.msgpack` per
@@ -61,6 +61,19 @@ pub struct StatusResponse {
     /// the last scan finished cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub degraded: Option<String>,
+    /// The index cap, when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_caps: Option<WorkspaceCapStatus>,
+    /// The workspace's last full scan when it was cut short (daemon shutdown, the footprint ceiling,
+    /// the disk filling, or the operator's workspace byte cap): the reason, how many candidates it
+    /// covered of how many it saw, and how many it left out. Absent when the last scan finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial_scan: Option<PartialScanStatus>,
+    /// Files whose precise resolution engine gave up on the last scan, per reason, with the first
+    /// few paths. Their references, callers and definitions are name-only, not proven. Absent when
+    /// none did (or the index predates the summary), so a healthy index answers as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
     /// `true` while this serve's boot-time initial scan (auto-scan of an empty index) is still
     /// running. A client seeing this should treat empty query results as "index not ready yet"
     /// and poll again, rather than "no matches". Absent (false) once the index is built.
@@ -115,7 +128,7 @@ pub struct StatusResponse {
     /// of `total` commits stored, and `eta_secs`, the seconds the running build has left at its own
     /// rate. Until it finishes the history tools answer from the live walk. Absent when no build is
     /// owed.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_history_build: Option<crate::git_history::progress::HistoryBuildStatus>,
     pub total_size_bytes: u64,
     pub languages: BTreeMap<String, usize>,
@@ -155,7 +168,7 @@ pub struct StatusResponse {
     /// reported regardless of `scan.skip_submodules` — lets clients see the boundary the
     /// scanner respects (or didn't, when the knob is disabled). Empty for repos with no
     /// submodules and for non-repo serves.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub submodules: Vec<RelPath>,
     /// Dependencies `[documents.dependencies]` names whose documentation the last full scan did
     /// not index, each with its reason (`not_installed`, `not_granted`, `escapes_root`,
@@ -202,9 +215,46 @@ pub struct StatusResponse {
     pub provenance: Option<Box<crate::index_provenance::Provenance>>,
 }
 
+/// The workspace's index and vector bytes against the operator's per-workspace caps
+/// (`BASEMIND_WORKSPACE_MAX_INDEX_MB` / `BASEMIND_WORKSPACE_MAX_VECTOR_MB`; ADR-0061). Absent when
+/// no cap is set, so an uncapped report is unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct WorkspaceCapStatus {
+    /// Bytes of the workspace's views and its repository group's code index.
+    pub index_bytes: u64,
+    /// The index cap in bytes, when one is set. A pass that reaches it ends partial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index_cap_bytes: Option<u64>,
+    /// Bytes of the workspace's vector stores and its repository group's retrieval stores.
+    pub vector_bytes: u64,
+    /// The vector cap in bytes, when one is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector_cap_bytes: Option<u64>,
+    /// Whether a set cap is exceeded right now.
+    pub over_cap: bool,
+}
+
+/// What a cut-short full scan left out, from the workspace's status sidecar.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct PartialScanStatus {
+    /// Why the pass stopped: `cancelled`, `footprint ceiling`, `purge failed: …`, or the workspace
+    /// byte cap and the setting that raises it.
+    pub reason: String,
+    /// Candidates the pass covered. A workspace-byte-cap stop reports the candidates the file map
+    /// holds (a pass that starts over the cap indexes nothing but must not report zero coverage);
+    /// a cancelled or aborted pass reports the candidates this pass reached.
+    pub done: usize,
+    /// Candidates the walk saw.
+    pub total: usize,
+    /// `total - done`: for a cap stop, files left out of the code map; for a cancel, candidates this
+    /// pass did not reach. Index again with the cap raised (or after the cause clears) to cover
+    /// them; the files already indexed are reused, not re-extracted.
+    pub omitted: usize,
+}
+
 /// The outline cache a read stack reads through. When `shared`, the bytes are one daemon-wide pool
 /// that every worktree of the host charges together, not this stack's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct OutlineCacheStatus {
     /// Whether several read stacks share this cache.
     pub shared: bool,
@@ -222,7 +272,7 @@ pub struct OutlineCacheStatus {
 /// `docs_search`) and `medium` (whole-corpus reads: `code_grep`, the import-graph relations of
 /// `code_refs`, the CLI's import-graph analyses) each have their own slots. A call that finds every
 /// slot of its class taken waits up to `queue_wait_ms` and is then answered `server_busy`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct AdmissionStatus {
     pub heavy: LaneStatus,
     pub medium: LaneStatus,
@@ -246,7 +296,7 @@ impl AdmissionStatus {
 }
 
 /// One work class's slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct LaneStatus {
     /// Calls of the class that may run at once.
     pub limit: usize,
@@ -257,7 +307,7 @@ pub struct LaneStatus {
 }
 
 /// The `watches` block of `index_status`.
-#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct WatchStatus {
     /// Watches the watcher holds, one per watched directory.
     pub held: usize,
@@ -276,7 +326,7 @@ pub struct WatchStatus {
 
 /// The code files of at least `threshold_lines` lines: how many there are and the largest of them.
 /// `find_files` with `min_lines` lists them all.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct LargeFiles {
     pub threshold_lines: u32,
     pub count: usize,
@@ -285,7 +335,7 @@ pub struct LargeFiles {
 }
 
 /// The `queued_scan` block of `index_status`.
-#[derive(Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct QueuedScan {
     /// Watcher batches merged into the waiting pass.
     pub batches: usize,
@@ -319,7 +369,8 @@ impl From<&crate::scan_phase_peaks::PhasePeak> for ScanPhase {
 }
 
 /// Response of `index_rescan`.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct RescanResponse {
     pub scanned: usize,
     pub updated: usize,
@@ -350,4 +401,8 @@ pub struct RescanResponse {
     /// ran in another process that did not report them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub phases: Vec<ScanPhase>,
+    /// Files named in `paths` that the scan rules leave out of the index, each as
+    /// `"<path>: <the rule that skips it>"`. A rescan cannot change these; change the rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_indexed: Vec<String>,
 }

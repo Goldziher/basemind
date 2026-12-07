@@ -528,7 +528,7 @@ fn a_name_scan_continues_past_empty_windows_until_it_finds_a_hit() {
     calls.extend((0..3).map(|k| call("ns::zap", 20_000 + k)));
     upsert(&db, &path(0), &l1(&[]), Some(&l2(calls)));
 
-    let scan = |cap| scan_calls_until_hit(&db.view(), "zap", Matching::Exact, 10, None, None, cap).unwrap();
+    let scan = |cap| scan_calls_until_hit(&db.view(), "zap", Matching::Exact, 10, None, None, cap, &|_| true).unwrap();
 
     let found = scan(EXAMINE_CAP);
     let callees: Vec<&str> = found.hits.iter().map(|hit| hit.callee.as_str()).collect();
@@ -551,6 +551,7 @@ fn a_name_scan_continues_past_empty_windows_until_it_finds_a_hit() {
         spent.stopped_after.as_deref(),
         None,
         cap,
+        &|_| true,
     )
     .unwrap();
     assert_eq!(resumed.total, 3, "paging on still reaches the hits");

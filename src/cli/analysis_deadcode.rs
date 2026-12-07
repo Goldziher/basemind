@@ -6,7 +6,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::deadcode::DeadcodeParams;
 
 use super::super::context::CliContext;
@@ -45,11 +44,7 @@ pub(super) async fn call(tools: &CliContext, args: DeadcodeArgs) -> Result<CallT
         tier: args.tier,
         limit: args.limit,
     };
-    tools
-        .call(TOOL, p, async |s, p| {
-            s.cli_op("code_deadcode", p, Workspace::code_deadcode).await
-        })
-        .await
+    tools.call(TOOL, p, async |s, p| s.cli_request(p).await).await
 }
 
 /// `--fail-on-dead-code` without `--tier`: exit 1 on a `high` finding. `low` means "check before

@@ -25,7 +25,9 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::data_root::DataRoot;
+use crate::hashing;
 use crate::store::{INDEX_FILE, StoreError, VIEWS_DIR, WORKSPACES_DIR, global_blobs_dir, read_index};
+use crate::store_blob_backend::{BlobItem, BlobStore, BlobStray, BlobStrayKind, FsBlobStore};
 pub use crate::store_gc_live::LiveBlobs;
 use crate::store_gc_live::{SweepLock, is_rebuildable_view_error};
 use crate::store_gc_namespaces::Holds;
@@ -38,12 +40,6 @@ use crate::store_gc_namespaces::Holds;
 /// changes or is deleted (its stem drops out of the live set).
 const BLOB_SUFFIXES: [&str; 4] = [".fm.msgpack", ".doc.msgpack", ".chunk.msgpack", ".rref.msgpack"];
 
-/// Pre-0.9 split-tier blob suffixes (`<hash>.l1.msgpack` / `<hash>.l2.msgpack`), superseded by
-/// the combined `.fm.msgpack` frame. No current code writes or reads these, so any left on disk
-/// after a schema-bump refresh are dead format — the sweep deletes them on sight regardless of
-/// whether their stem is still referenced (the live `.fm` blob shares that stem).
-const LEGACY_BLOB_SUFFIXES: [&str; 2] = [".l1.msgpack", ".l2.msgpack"];
-
 /// Grace window the blob sweep grants young blobs: an unreferenced blob whose mtime is younger
 /// than this is kept. Content-addressed blobs are legitimately *entry-less* for a while — a
 /// Deferred pass writes doc blobs before any `DocEntry` exists, and a NoCache rename's remove
@@ -51,10 +47,6 @@ const LEGACY_BLOB_SUFFIXES: [&str; 2] = [".l1.msgpack", ".l2.msgpack"];
 /// (issue #44). Reaping inside that window forces a full re-extract + re-embed on the next
 /// encounter; the grace costs only delayed reclamation.
 const BLOB_GC_GRACE: Duration = Duration::from_secs(6 * 60 * 60);
-
-/// Suffix of the temp files blob writers stage before an atomic rename
-/// (`<stem>.rref.msgpack.<pid>.ThreadId(N).tmp`). A writer that died leaves its file behind.
-const TMP_SUFFIX: &str = ".tmp";
 
 /// Env override for `BLOB_GC_GRACE`, in whole seconds (`0` reclaims every unreferenced blob at
 /// once). Meant for operators clearing a known-dead cache and for the upgrade regression tests; the
@@ -287,129 +279,85 @@ pub fn gc_blobs(referenced: &LiveBlobs) -> Result<GcReport, GcError> {
     gc_blobs_in(&global_blobs_dir(), referenced, blob_gc_grace())
 }
 
-/// Sweep an explicit blob directory. The seam production reaches via [`gc_blobs`] (passing the
-/// global store and [`BLOB_GC_GRACE`]) and unit tests reach with a per-test temp dir (usually
-/// `Duration::ZERO` grace), so tests never touch — nor race on — the machine-global blob store
-/// or each other. Unreferenced blobs younger than `grace` are kept (see [`BLOB_GC_GRACE`]);
-/// legacy split-tier blobs are dead format and reaped regardless of age.
-fn gc_blobs_in(blobs_dir: &Path, referenced: &LiveBlobs, grace: Duration) -> Result<GcReport, GcError> {
-    let _forget = crate::store_blob_presence::InvalidateOnDrop(blobs_dir);
+/// Sweep `blobs` instead of the global filesystem store: the entry point for a host that supplied
+/// its own [`BlobStore`] ([`crate::store::Store::with_blob_store`]) or keeps its blobs in memory.
+/// Same contract and numbers as [`gc_blobs`]; `grace` is the young-blob window a caller supplies
+/// (production uses [`blob_gc_grace`]).
+pub fn gc_store(blobs: &dyn BlobStore, referenced: &LiveBlobs, grace: Duration) -> Result<GcReport, GcError> {
+    gc_store_in(blobs, referenced, grace)
+}
+
+/// [`gc_store_in`] over the filesystem namespace `namespace`, whose presence cache is forgotten
+/// first so a blob a later check asks about is seen gone. The seam tests reach with a per-test
+/// directory.
+pub(crate) fn gc_blobs_in(namespace: &Path, referenced: &LiveBlobs, grace: Duration) -> Result<GcReport, GcError> {
+    let _forget = crate::store_blob_presence::InvalidateOnDrop(namespace);
+    gc_store_in(&FsBlobStore::new(namespace), referenced, grace)
+}
+
+/// Sweep a blob store: delete every blob whose content hash the tier's lane does not name and whose
+/// last write is older than `grace`, and reap the strays [`BlobStore::items`] reports (a temporary
+/// file older than the grace window, a blob of a format this release dropped, a twin of a blob that
+/// is in place). Everything goes through the store's own listing and deletes, so a host-supplied
+/// store sweeps like the filesystem one.
+///
+/// Production reaches it via [`gc_blobs`] (the global store, [`BLOB_GC_GRACE`]) and the daemon's
+/// cross-workspace sweep; unit tests reach it with a per-test store, so they never touch — nor race
+/// on — the machine-global blob store or each other.
+pub(crate) fn gc_store_in(blobs: &dyn BlobStore, referenced: &LiveBlobs, grace: Duration) -> Result<GcReport, GcError> {
     let now = SystemTime::now();
     let mut report = GcReport::default();
-    if !blobs_dir.exists() {
-        return Ok(report);
-    }
-    let files = crate::store_blob_layout::blob_files(blobs_dir).map_err(|source| GcError::Io {
-        path: blobs_dir.to_path_buf(),
-        source,
-    })?;
-    for path in files {
-        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if file_name.ends_with(TMP_SUFFIX) {
-            report.scanned += 1;
-            sweep_stray_tmp(&path, now, grace, &mut report)?;
-            continue;
-        }
-        let is_legacy = LEGACY_BLOB_SUFFIXES.iter().any(|suffix| file_name.ends_with(suffix));
-        let Some(_) = blob_stem(file_name) else {
-            report.scanned += 1;
-            if is_legacy {
-                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                std::fs::remove_file(&path).map_err(|source| GcError::Io {
-                    path: path.clone(),
-                    source,
-                })?;
-                report.removed += 1;
-                report.bytes_freed += size;
-            }
-            continue;
-        };
+    for item in blobs.items() {
         report.scanned += 1;
-        if referenced.keeps(file_name) {
-            reap_displaced_twin(blobs_dir, &path, file_name, &mut report)?;
-            continue;
-        }
-        // A reader may have moved the blob into place since the listing: it is no longer here.
-        let meta = match std::fs::metadata(&path) {
-            Ok(meta) => meta,
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => {
-                return Err(GcError::Io {
-                    path: path.clone(),
-                    source,
-                });
+        match item.map_err(GcError::Store)? {
+            BlobItem::Blob(entry) => {
+                let hex = hashing::hex_buf(&entry.hash);
+                if referenced.keeps_tier(entry.tier, hashing::hex_str(&hex)) {
+                    continue;
+                }
+                if age_of(entry.touched, now) < grace {
+                    continue;
+                }
+                blobs.delete(entry.tier, &entry.hash)?;
+                report.removed += 1;
+                report.bytes_freed += entry.size;
             }
-        };
-        let age = meta
-            .modified()
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .unwrap_or(Duration::ZERO);
-        if age < grace {
-            continue;
+            BlobItem::Stray(stray) => sweep_stray(blobs, &stray, now, grace, &mut report)?,
         }
-        let size = meta.len();
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(source) => return Err(GcError::Io { path, source }),
-        }
-        report.removed += 1;
-        report.bytes_freed += size;
     }
     Ok(report)
 }
 
-/// Remove `path`, a live blob, when it is a twin outside this binary's blob layout of a copy that is
-/// in place ([`crate::store_blob_layout::is_displaced_twin`]).
-fn reap_displaced_twin(blobs_dir: &Path, path: &Path, file_name: &str, report: &mut GcReport) -> Result<(), GcError> {
-    let Some(stem) = blob_stem(file_name) else {
-        return Ok(());
+/// Reap a stray [`BlobStore::items`] reported, when its kind and age allow it.
+fn sweep_stray(
+    blobs: &dyn BlobStore,
+    stray: &BlobStray,
+    now: SystemTime,
+    grace: Duration,
+    report: &mut GcReport,
+) -> Result<(), GcError> {
+    let reap = match stray.kind {
+        // A tmp file is never "referenced", and one a live writer is still filling has a fresh
+        // mtime. The window is never shorter than [`BLOB_GC_GRACE`] even when the caller passes a
+        // zero grace (the budget sweep does), because a zero window would reap an in-flight write.
+        BlobStrayKind::Temp => age_of(stray.touched, now) >= grace.max(BLOB_GC_GRACE),
+        // Dead format, whichever hash it names, and a twin whose copy in place is read instead.
+        BlobStrayKind::Legacy | BlobStrayKind::DisplacedTwin => true,
+        // Counted, never reaped: the sweep never deletes a file it does not recognise.
+        BlobStrayKind::Unknown => false,
     };
-    let suffix = &file_name[stem.len()..];
-    if !crate::store_blob_layout::is_displaced_twin(blobs_dir, path, stem, suffix) {
+    if !reap {
         return Ok(());
     }
-    let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    match std::fs::remove_file(path) {
-        Ok(()) => {
-            report.removed += 1;
-            report.bytes_freed += size;
-            Ok(())
-        }
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(GcError::Io {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
+    blobs.delete_stray(stray)?;
+    report.removed += 1;
+    report.bytes_freed += stray.size;
+    Ok(())
 }
 
-/// Remove `path`, a stray `*.tmp`, when it is older than the grace window.
-///
-/// Age is the only test: a tmp file is never "referenced", and one a live writer is still filling
-/// has a fresh mtime. The window is never shorter than [`BLOB_GC_GRACE`] even when the caller
-/// passes a zero grace (the budget sweep does), because a zero window would reap an in-flight write.
-fn sweep_stray_tmp(path: &Path, now: SystemTime, grace: Duration, report: &mut GcReport) -> Result<(), GcError> {
-    let io = |source| GcError::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let meta = std::fs::metadata(path).map_err(io)?;
-    let age = meta
-        .modified()
-        .ok()
-        .and_then(|modified| now.duration_since(modified).ok())
-        .unwrap_or(Duration::ZERO);
-    if age < grace.max(BLOB_GC_GRACE) {
-        return Ok(());
-    }
-    std::fs::remove_file(path).map_err(io)?;
-    report.removed += 1;
-    report.bytes_freed += meta.len();
-    Ok(())
+/// How long ago `touched` was: `now - touched`, or zero when the clock moved backwards.
+fn age_of(touched: SystemTime, now: SystemTime) -> Duration {
+    now.duration_since(touched).unwrap_or(Duration::ZERO)
 }
 
 /// Union the referenced blob stems across EVERY workspace index under the machine-global cache.
@@ -484,7 +432,8 @@ pub(crate) fn gc_blob_store_in(
     grace: Duration,
     holds: impl FnOnce() -> Holds,
 ) -> Result<GcReport, GcError> {
-    let current = gc_global_blobs_in(workspaces_dir, &blobs_root.join(format!("v{schema}")), grace);
+    let namespace = crate::store_blob_layout::namespace_dir(blobs_root, schema);
+    let current = gc_global_blobs_in(workspaces_dir, &namespace, grace);
     let superseded = crate::store_gc_namespaces::sweep_superseded_namespaces(blobs_root, schema, grace, &holds());
     if let (Err(_), Ok(superseded)) = (&current, &superseded)
         && superseded.removed > 0
@@ -521,11 +470,11 @@ pub fn reclaim_displaced_blobs(data: &DataRoot) -> Result<GcReport, GcError> {
 /// production passes [`BLOB_GC_GRACE`], tests usually `Duration::ZERO`.
 pub(crate) fn gc_global_blobs_in(
     workspaces_dir: &Path,
-    blobs_dir: &Path,
+    namespace: &Path,
     grace: Duration,
 ) -> Result<GcReport, GcError> {
     let referenced = collect_referenced_hashes_global_in(workspaces_dir)?;
-    gc_blobs_in(blobs_dir, &referenced, grace)
+    gc_blobs_in(namespace, &referenced, grace)
 }
 
 /// The daemon's full cache sweep: reap orphaned workspace cache dirs FIRST, then the directories

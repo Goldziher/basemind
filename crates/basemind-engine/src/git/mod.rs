@@ -4,8 +4,10 @@
 //! `String` / `PathBuf` / small structs so we can swap the underlying git library later
 //! without rewriting half of the codebase.
 
+mod blame_types;
 mod changes;
 mod commit;
+pub use blame_types::{BlameHunk, BlameResult, Hunk, HunkKind};
 pub use changes::RevFileChange;
 pub use commit::TouchingSpan;
 #[cfg(test)]
@@ -23,10 +25,13 @@ mod stats;
 mod status;
 mod status_cache;
 mod tracked;
+mod tree_entries;
 mod worktree;
 use commit::{build_commit_info, commit_files, decode_path};
 pub use diff::{DIFF_SIDE_MAX_BYTES, FileDiff};
-pub use provider::{BlameOpts, GitProvider, TreeEntry};
+#[cfg(test)]
+pub(crate) use provider::GitProvider;
+pub use provider::{BlameOpts, TreeEntry};
 pub use remote::{normalize_remote_url, path_scope_key, scope_key};
 pub use stats::FileStat;
 pub use tracked::TrackedFiles;
@@ -145,67 +150,6 @@ pub struct CommitInfo {
     /// branch was changed by that branch's own commits). A root commit, or a shallow clone's boundary
     /// commit, lists every file it holds as added. Empty when `include_files = false` was used.
     pub files: Vec<(crate::path::RelPath, ChangeKind)>,
-}
-
-/// One contiguous diff hunk between two file revisions. Line counts are 1-based.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Hunk {
-    pub kind: HunkKind,
-    pub old_line_start: u32,
-    pub old_line_count: u32,
-    pub new_line_start: u32,
-    pub new_line_count: u32,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HunkKind {
-    Added,
-    Removed,
-    Modified,
-}
-
-impl HunkKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            HunkKind::Added => "added",
-            HunkKind::Removed => "removed",
-            HunkKind::Modified => "modified",
-        }
-    }
-}
-
-/// A single blame hunk: a run of consecutive lines all introduced by one commit.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct BlameHunk {
-    pub commit_sha: String,
-    pub short_sha: String,
-    /// 1-based line where the hunk starts in the blamed file.
-    pub start_line: u32,
-    /// Number of lines covered by this hunk (>= 1).
-    pub len: u32,
-    /// 1-based line where the hunk starts in the source commit (before any renames/offsets).
-    pub source_start_line: u32,
-    pub author: String,
-    pub author_time_unix: i64,
-    pub summary: String,
-    /// Set when the file was renamed at `commit_sha` — name in the commit's tree.
-    pub source_path: Option<crate::path::RelPath>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct BlameResult {
-    pub path: crate::path::RelPath,
-    pub suspect_sha: String,
-    pub hunks: Vec<BlameHunk>,
-    /// Set when blame was cut short — currently only fires for shallow clones where gix
-    /// hits its "could not find existing iterator over a tree" error walking past the
-    /// shallow boundary. Hunks contain whatever was resolvable before the cut. `String`
-    /// (not `&'static str`) because this struct is round-tripped through the on-disk
-    /// blame cache via serde.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub truncated_reason: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -843,6 +787,25 @@ impl Repo {
             })?
             .detach();
         Ok(commit_files(&local, id).unwrap_or_default())
+    }
+
+    /// The path `rel` had before `commit_sha` renamed it, or `None` when that commit did not
+    /// rename it into `rel`. The parent comparison is the rename-aware tree diff, so this is what
+    /// symbol history follows back across a file rename; an ordinary change costs one tree-entry
+    /// lookup and no diff.
+    pub fn renamed_from(
+        &self,
+        commit_sha: &str,
+        rel: &crate::path::RelPath,
+    ) -> Result<Option<crate::path::RelPath>, GitError> {
+        let local = self.local();
+        let Some(id) = local.rev_parse_single(commit_sha).ok().map(|id| id.detach()) else {
+            return Err(GitError::RevParse {
+                rev: commit_sha.to_string(),
+                msg: "does not resolve to a commit".to_string(),
+            });
+        };
+        Ok(commit::renamed_from(&local, id, rel.as_bytes()))
     }
 
     /// Repo overview: workdir, HEAD sha (short + long), and branch name. Safe on an unborn

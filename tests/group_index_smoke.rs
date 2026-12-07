@@ -99,7 +99,10 @@ fn worktrees_of_a_group_share_one_database_and_see_only_their_own_files() {
     }
     let group_dir = basemind::store_layout::group_index_dir(&main);
     assert_eq!(group_dir, basemind::store_layout::group_index_dir(&linked));
-    assert!(group_dir.join("index.fjall").is_dir(), "one database for the group");
+    assert!(
+        basemind::store_layout::group_index_path_in(&group_dir).is_dir(),
+        "one database for the group"
+    );
 }
 
 /// The bloom row of a content only the linked worktree holds survives a full scan of the main one,

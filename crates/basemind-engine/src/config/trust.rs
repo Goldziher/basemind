@@ -75,11 +75,14 @@ pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
     }
 }
 
-/// Operator-only `[documents]` keys: how document extraction is isolated. A scanned repository must
-/// not choose its own isolation: asking for `thread` would drop the protection the operator turned
-/// on, and asking for `process` would spend the operator's processes on the repository's say-so. Set
-/// them with `BASEMIND_DOCUMENTS_ISOLATE`, `BASEMIND_DOCUMENT_WORKERS` or the user settings file.
-const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers"];
+/// Operator-only `[documents]` keys: how document extraction is isolated and what its workers may
+/// consume. A scanned repository must not choose its own isolation: asking for `thread` would drop
+/// the protection the operator turned on, asking for `process` would spend the operator's processes
+/// on the repository's say-so, and a repository must not be able to switch its own worker ceilings
+/// off. Set them with `BASEMIND_DOCUMENTS_ISOLATE`, `BASEMIND_DOCUMENT_WORKERS`,
+/// `BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, `BASEMIND_DOCUMENT_WORKER_CPU_SECS` or the user settings
+/// file.
+const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers", "worker_memory_mb", "worker_cpu_secs"];
 
 /// Drop the operator-only keys from the `[documents]` table of a repository config, warning once for
 /// each that was set.
@@ -90,8 +93,10 @@ pub(super) fn strip_operator_document_keys(config: &mut serde_json::Value) {
     for key in OPERATOR_DOCUMENT_KEYS {
         if documents.remove(*key).is_some() {
             warn_once(format!(
-                "ignoring [documents] {key} in basemind.toml: document extraction isolation is chosen only by the \
-                 operator, with BASEMIND_DOCUMENTS_ISOLATE / BASEMIND_DOCUMENT_WORKERS or the user settings file"
+                "ignoring [documents] {key} in basemind.toml: document extraction isolation and its worker \
+                 limits are chosen only by the operator, with BASEMIND_DOCUMENTS_ISOLATE, \
+                 BASEMIND_DOCUMENT_WORKERS, BASEMIND_DOCUMENT_WORKER_MEMORY_MB, \
+                 BASEMIND_DOCUMENT_WORKER_CPU_SECS or the user settings file"
             ));
         }
     }
@@ -300,7 +305,13 @@ mod tests {
     fn a_repo_cannot_choose_document_isolation() {
         let mut value = serde_json::json!({
             "$schema": "v1",
-            "documents": { "isolate": "process", "workers": 64, "embed": false },
+            "documents": {
+                "isolate": "process",
+                "workers": 64,
+                "worker_memory_mb": 0,
+                "worker_cpu_secs": 0,
+                "embed": false,
+            },
         });
         strip_operator_document_keys(&mut value);
         assert_eq!(value["documents"], serde_json::json!({ "embed": false }));

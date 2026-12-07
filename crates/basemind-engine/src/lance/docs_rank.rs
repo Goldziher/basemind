@@ -169,7 +169,7 @@ impl LiveDocs {
 }
 
 /// How the vector lane gets its query vector: `Ok` the vector, `Err` why it cannot.
-pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, String>;
+pub type QueryEmbedder<'a> = &'a dyn Fn(&str) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError>;
 
 /// The reranker to run, when it is on.
 #[derive(Debug, Clone)]
@@ -188,7 +188,7 @@ pub struct RankInputs<'a> {
     /// Paths still owed their rows by an interrupted or deferred scan.
     pub owed: usize,
     /// The vector lane's query embedder, or why the lane is off.
-    pub embed: Result<QueryEmbedder<'a>, String>,
+    pub embed: Result<QueryEmbedder<'a>, crate::scan_retrieval::RetrievalError>,
     pub rerank: Option<RerankSettings>,
 }
 
@@ -305,6 +305,216 @@ pub fn rank_until(
     Ok(ranking)
 }
 
+/// Rank a document query over a host [`crate::vector_backend::VectorBackend`] instead of this
+/// build's document store. The same two lanes run: nearest document chunks, and the backend's
+/// lexical lane when it has one. `resolve` turns a hit key (`doc_key` and chunk ordinal, separated
+/// by `\u{1}`) back into the chunk's text and citation from the store's `.doc.msgpack` blob, so the
+/// ranking, the page and its citations are the local store's.
+#[allow(clippy::too_many_arguments)] // the two lanes, the resolver and the controls are independent cuts
+pub fn rank_backend(
+    query: &str,
+    filters: &Filters,
+    live: LiveDocs,
+    backend: &dyn crate::vector_backend::VectorBackend,
+    ns: &crate::vector_backend::VectorNamespace,
+    embed: Result<QueryEmbedder<'_>, crate::scan_retrieval::RetrievalError>,
+    resolve: impl Fn(&str, u32) -> Option<DocChunkHit>,
+    rerank_settings: Option<RerankSettings>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<DocsRanking, DocsSearchError> {
+    use crate::vector_backend::{Collection, Filter, RowKey};
+
+    let stop = || {
+        if cancelled() {
+            Err(DocsSearchError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    stop()?;
+    let mut ranking = DocsRanking {
+        query: query.to_string(),
+        ..DocsRanking::default()
+    };
+    let caps = backend
+        .capabilities(ns)
+        .map_err(|error| DocsSearchError::Store(format!("{error}")))?;
+    let allowed: AHashSet<String> = live.by_key.keys().cloned().collect();
+    // A backend pre-filter is bounded: the host builds its own SQL from it, so only a set that fits
+    // `LIVE_KEYS_PREFILTER` goes in. Above that (and whenever a keyword filter can only be applied
+    // after ranking) the lanes over-fetch and project, exactly as the local lanes do.
+    let prefilter = allowed.len() <= LIVE_KEYS_PREFILTER;
+    let widening = !prefilter || !filters.keywords.is_empty();
+    let filter = Filter {
+        parents: prefilter.then(|| allowed.iter().cloned().map(RowKey).collect()),
+        mime_type: filters.mime_type.clone(),
+        mime_group: filters.format.clone(),
+        entity_category: filters.entity.clone(),
+        ..Filter::default()
+    };
+    let to_hit = |hit: crate::vector_backend::VectorHit| -> Option<DocChunkHit> {
+        let (doc, ord) = crate::vector_backend::doc_row_key_parts(&hit.key)?;
+        if !allowed.contains(doc) {
+            return None;
+        }
+        resolve(doc, ord)
+    };
+
+    let mut lanes: Vec<(&'static str, Vec<DocChunkHit>)> = Vec::new();
+    stop()?;
+    match embed {
+        Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+            lane: LANE_VECTOR.to_string(),
+            reason: format!("the embedding model could not run: {reason}"),
+        }),
+        Ok(embed) => {
+            match embed(query) {
+                Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                    lane: LANE_VECTOR.to_string(),
+                    reason: format!("the embedding model could not run: {reason}"),
+                }),
+                Ok(vector) => {
+                    if vector.len() != usize::from(ns.dim) {
+                        ranking.lanes_unavailable.push(DocLaneUnavailable {
+                            lane: LANE_VECTOR.to_string(),
+                            reason: format!(
+                                "the query vector has {} dimensions, the namespace holds {}",
+                                vector.len(),
+                                ns.dim
+                            ),
+                        });
+                    } else {
+                        let hits = host_project(
+                            cancelled,
+                            widening,
+                            |k| backend.nearest(ns, Collection::Documents, &vector, &filter, k),
+                            to_hit,
+                        );
+                        match hits {
+                            Ok((hits, capped)) => {
+                                ranking.lanes_ran.push(LANE_VECTOR.to_string());
+                                ranking.vector_mode = Some("exact".to_string());
+                                if capped {
+                                    ranking.truncated_reason = Some("liveness_depth".to_string());
+                                }
+                                lanes.push((LANE_VECTOR, hits));
+                            }
+                            Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+                            Err(LaneError::Failed(reason)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                                lane: LANE_VECTOR.to_string(),
+                                reason,
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    stop()?;
+    if caps.lexical {
+        let run = |fuzzy: bool| {
+            host_project(
+                cancelled,
+                widening,
+                |k| backend.lexical(ns, Collection::Documents, query, &filter, k, fuzzy),
+                to_hit,
+            )
+        };
+        match run(false) {
+            Ok((exact, mut capped)) => {
+                let mut hits = exact;
+                let mut fuzzy_ran = false;
+                if hits.len() < LEXICAL_FUZZY_BELOW {
+                    match run(true) {
+                        Ok((wider, wider_capped)) if wider.len() > hits.len() => {
+                            hits = wider;
+                            capped = wider_capped;
+                            fuzzy_ran = true;
+                        }
+                        Ok(_) => {}
+                        Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+                        // The exact lane already answered; a fuzzy rerun that failed is not fatal.
+                        Err(LaneError::Failed(_)) => {}
+                    }
+                }
+                if capped {
+                    ranking.truncated_reason = Some("liveness_depth".to_string());
+                }
+                ranking.lexical_fuzzy |= fuzzy_ran;
+                ranking.lanes_ran.push(LANE_LEXICAL.to_string());
+                lanes.push((LANE_LEXICAL, hits));
+            }
+            Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+            Err(LaneError::Failed(error)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                lane: LANE_LEXICAL.to_string(),
+                reason: error,
+            }),
+        }
+    } else {
+        ranking.lanes_unavailable.push(DocLaneUnavailable {
+            lane: LANE_LEXICAL.to_string(),
+            reason: "the host vector backend reports no lexical lane".to_string(),
+        });
+    }
+
+    if lanes.is_empty() {
+        let reasons: Vec<String> = ranking
+            .lanes_unavailable
+            .iter()
+            .map(|lane| format!("{}: {}", lane.lane, lane.reason))
+            .collect();
+        return Err(DocsSearchError::NoLane(format!(
+            "no retrieval lane could run ({})",
+            reasons.join("; ")
+        )));
+    }
+    ranking.hits = fuse(&lanes, &live);
+    if let Some(settings) = &rerank_settings {
+        stop()?;
+        rerank(query, settings, &mut ranking, &RerankControl::new(cancelled));
+    }
+    Ok(ranking)
+}
+
+/// A host lane's hits: fetch [`LANE_CANDIDATES`] when the backend pre-filtered them, or over-fetch
+/// and widen (3x, doubling, up to [`LIVE_WIDEN_CAP`]) through `keep` until enough pass or the
+/// backend runs out. `keep` is where a projected hit is rejected: outside the live documents, or
+/// without the requested keywords. Returns the hits and whether the cap was reached short of
+/// enough.
+fn host_project(
+    cancelled: &dyn Fn() -> bool,
+    widening: bool,
+    mut search: impl FnMut(usize) -> Result<Vec<crate::vector_backend::VectorHit>, crate::scan_retrieval::RetrievalError>,
+    keep: impl Fn(crate::vector_backend::VectorHit) -> Option<DocChunkHit>,
+) -> Result<(Vec<DocChunkHit>, bool), LaneError> {
+    let mut fetch_checked = |k: usize| {
+        if cancelled() {
+            return Err(LaneError::Cancelled);
+        }
+        search(k).map_err(|error| LaneError::Failed(format!("{error}")))
+    };
+    if !widening {
+        let hits = fetch_checked(LANE_CANDIDATES)?.into_iter().filter_map(&keep).collect();
+        return Ok((hits, false));
+    }
+    let mut fetch = (LANE_CANDIDATES * 3).max(LANE_CANDIDATES + 64);
+    loop {
+        let found = fetch_checked(fetch)?;
+        let exhausted = found.len() < fetch;
+        let mut kept: Vec<DocChunkHit> = found.into_iter().filter_map(&keep).collect();
+        if kept.len() >= LANE_CANDIDATES || exhausted {
+            kept.truncate(LANE_CANDIDATES);
+            return Ok((kept, false));
+        }
+        if fetch >= LIVE_WIDEN_CAP {
+            kept.truncate(LANE_CANDIDATES);
+            return Ok((kept, true));
+        }
+        fetch = (fetch * 2).min(LIVE_WIDEN_CAP);
+    }
+}
+
 /// Why a lane gave no ranking: it could not run (the reason is reported on the ranking), or the
 /// caller stopped the search.
 #[derive(Debug, PartialEq, Eq)]
@@ -316,6 +526,12 @@ enum LaneError {
 impl From<String> for LaneError {
     fn from(reason: String) -> Self {
         Self::Failed(reason)
+    }
+}
+
+impl From<crate::scan_retrieval::RetrievalError> for LaneError {
+    fn from(error: crate::scan_retrieval::RetrievalError) -> Self {
+        Self::Failed(format!("{error}"))
     }
 }
 
@@ -333,7 +549,7 @@ fn vector_lane(
     predicate: &DocPredicate,
     allowed: &AHashSet<String>,
     caps: StoreCapabilities,
-    embed: Result<QueryEmbedder<'_>, String>,
+    embed: Result<QueryEmbedder<'_>, crate::scan_retrieval::RetrievalError>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Lane, LaneError> {
     let embed = embed?;
@@ -421,7 +637,7 @@ fn project(
     predicate: &DocPredicate,
     allowed: &AHashSet<String>,
     cancelled: &dyn Fn() -> bool,
-    mut search: impl FnMut(usize) -> anyhow::Result<Vec<DocChunkHit>>,
+    mut search: impl FnMut(usize) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError>,
 ) -> Result<(Vec<DocChunkHit>, bool), LaneError> {
     let mut fetch_checked = |k: usize| {
         if cancelled() {
@@ -499,6 +715,9 @@ fn chunk_id(hit: &DocChunkHit) -> String {
 
 /// The citation of one stored chunk.
 pub fn cite_of(hit: &DocChunkHit) -> DocCite {
+    // Offsets index the file only for a text source whose lines were located; any other chunk's
+    // offsets index text the extractor produced, which a reader cannot seek to.
+    let in_source = matches!(super::docs::mime_group(&hit.mime_type), "markdown" | "text") && hit.line_start.is_some();
     DocCite {
         page_start: hit.page_start,
         page_end: hit.page_end,
@@ -509,8 +728,8 @@ pub fn cite_of(hit: &DocChunkHit) -> DocCite {
             .map(|s| s.split(SECTION_SEPARATOR).map(str::to_string).collect()),
         line_start: hit.line_start,
         line_end: hit.line_end,
-        byte_start: hit.byte_start,
-        byte_end: hit.byte_end,
+        byte_start: in_source.then_some(hit.byte_start),
+        byte_end: in_source.then_some(hit.byte_end),
         headings: Vec::new(),
     }
 }

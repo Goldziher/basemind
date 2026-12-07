@@ -1,7 +1,12 @@
-//! `Workspace::change_impact`: the symbols two revisions differ in. Both sides are read from git
-//! objects and outlined on the spot, so the answer does not depend on the working tree or on the
-//! index. A diff hunk is joined with the span of each symbol it overlaps; a symbol whose text only
-//! differs in comments and whitespace is `format_only`, not an edit of the file's API.
+//! `Workspace::change_impact`: the symbols two revisions differ in, and who depends on them. Both
+//! sides are read from git objects and outlined on the spot, so the symbols do not depend on the
+//! working tree. A diff hunk is joined with the span of each symbol it overlaps; a symbol whose text
+//! only differs in comments and whitespace is `format_only`, not an edit of the file's API.
+//!
+//! Dependents are different: they need an index. Each symbol reads the index that holds its own
+//! revision — the head index for a symbol present at head, the base index for a removed one — and
+//! the file content behind that index comes from the revision's git objects, never from the working
+//! tree. A dirty work tree therefore changes neither the dependents nor the revision they name.
 
 use std::collections::VecDeque;
 
@@ -9,6 +14,7 @@ use ahash::AHashMap;
 
 use crate::engine::error::EngineError;
 use crate::engine::git::common::normalize_for_history;
+use crate::engine::import_graph::Tiers;
 use crate::engine::scope::{ChangeBase, ChangeSpec};
 use crate::engine::types::change_impact::{
     ChangeImpact, ChangedFile, ChangedSymbol, HunkRange, LineSpan, SymbolChangeKind,
@@ -20,6 +26,8 @@ use crate::git::{DIFF_SIDE_MAX_BYTES, Hunk, Repo};
 use crate::lang::LangId;
 use crate::path::RelPath;
 
+use super::change_impact_dependents::attach_dependents;
+
 /// Changed symbols one answer lists before it is cut.
 const SYMBOLS_MAX: usize = 5_000;
 /// Changed files one answer compares before it is cut.
@@ -30,6 +38,12 @@ impl Workspace {
     /// two against `B`) touches. A change against the working tree is refused: it has no head
     /// revision to read.
     pub fn change_impact(&self, change: &str) -> Result<ChangeImpact, EngineError> {
+        self.change_impact_at(change, Tiers::RUNTIME)
+    }
+
+    /// [`Workspace::change_impact`] that follows the same import tiers as the file-level walk
+    /// (`--include-type-imports`, `--include-module-decls`) when it reads dependents.
+    pub(crate) fn change_impact_at(&self, change: &str, tiers: Tiers) -> Result<ChangeImpact, EngineError> {
         let repo = self
             .repo
             .as_ref()
@@ -57,10 +71,10 @@ impl Workspace {
             out.files.push(ChangedFile {
                 path: path.clone(),
                 status: match (&old, &new) {
-                    (None, _) => "added",
-                    (_, None) => "deleted",
-                    _ if old_path.is_some() => "renamed",
-                    _ => "modified",
+                    (None, _) => "added".to_string(),
+                    (_, None) => "deleted".to_string(),
+                    _ if old_path.is_some() => "renamed".to_string(),
+                    _ => "modified".to_string(),
                 },
                 old_path: old_path.clone(),
             });
@@ -93,6 +107,7 @@ impl Workspace {
             }
         }
         out.files.sort_by(|a, b| a.path.cmp(&b.path));
+        attach_dependents(self, &base, &head, tiers, &mut out);
         Ok(out)
     }
 }
@@ -210,13 +225,14 @@ fn symbol_changes(
         path: path.clone(),
         old_path: old_path.cloned(),
         name: side.symbols[index].name.clone(),
-        kind: kind_to_str(side.symbols[index].kind),
+        kind: (kind_to_str(side.symbols[index].kind)).to_string(),
         symbol_id: side.ids[index].clone(),
         container: side.container(index),
         change,
         hunks: overlapping(hunks, old_span, new_span),
         old_span,
         new_span,
+        dependents: None,
     };
     let mut out = Vec::new();
     if let Some(head) = &new {

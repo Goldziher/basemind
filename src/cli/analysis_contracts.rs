@@ -6,7 +6,6 @@ use clap::Args;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use crate::engine::Workspace;
 use crate::engine::types::contracts::ContractsParams;
 
 use super::super::context::CliContext;
@@ -36,11 +35,7 @@ pub(super) async fn call(tools: &CliContext, args: ContractsArgs) -> Result<Call
         path: args.path.map(|path| resolve_path(tools, &path).to_string()),
         limit: args.limit,
     };
-    tools
-        .call(TOOL, p, async |s, p| {
-            s.cli_op("code_contracts", p, Workspace::code_contracts).await
-        })
-        .await
+    tools.call(TOOL, p, async |s, p| s.cli_request(p).await).await
 }
 
 /// `--check`: exit 1 when the report counts an orphan or an ambiguous match, for gRPC or topics.

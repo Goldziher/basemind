@@ -417,3 +417,282 @@ fn a_merged_branch_authored_before_the_window_does_not_end_it() {
         "{response}"
     );
 }
+
+/// A short function nested `depth` `if`s deep whose body is `variant`; one more line each round
+/// moves its fingerprint, not its shape.
+fn tangled(name: &str, variant: usize) -> String {
+    format!(
+        "pub fn {name}(x: u32) -> u32 {{\n\
+         \x20   if x > 0 {{\n\
+         \x20       if x > 1 {{\n\
+         \x20           if x > 2 {{\n\
+         \x20               return {variant};\n\
+         \x20           }}\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   x\n\
+         }}\n"
+    )
+}
+
+/// A function of three lines whose body is `round`, so every commit changes it.
+fn changing(round: usize) -> String {
+    format!("pub fn f() -> u32 {{\n    {round}\n}}\n")
+}
+
+/// Eight one-function files, a long flat function changed once and a short tangled one changed five
+/// times in the 30-day window.
+fn build_tangled_and_flat_and_scan() -> TempDir {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 2);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 2);
+    commit(root, &[("README", "r\n".to_string())], "a@x", 40);
+    for i in 0..8 {
+        commit(
+            root,
+            &[(&format!("sub/s{i}.rs"), function(&format!("s{i}"), 3))],
+            "a@x",
+            20,
+        );
+    }
+    commit(root, &[("flat.rs", function("flat", 30))], "a@x", 10);
+    for round in 0..5 {
+        commit(
+            root,
+            &[("tangled.rs", tangled("tangled", round))],
+            "a@x",
+            5 - round as i64,
+        );
+    }
+    scan(root);
+    dir
+}
+
+/// One file whose one function changes in each of `count` commits.
+fn build_many_commits_and_scan(count: usize) -> TempDir {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 2);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 2);
+    commit(root, &[("README", "r\n".to_string())], "a@x", count as i64 + 1);
+    for round in 0..count {
+        commit(root, &[("hot.rs", changing(round))], "a@x", count as i64 - round as i64);
+    }
+    scan(root);
+    dir
+}
+
+#[test]
+fn symbol_granularity_lists_a_symbol_with_its_file_span_factors_and_percentiles() {
+    let dir = build_and_scan();
+    let root = dir.path();
+    let response = json(&hotspots(root, &["--since", "30d", "--granularity", "symbol"]));
+    assert_eq!(response["window_end"], HEAD_TIME, "{response}");
+    // hot.rs's three functions and the ten one-function files under `sub/`.
+    assert_eq!(response["files_considered"], 13, "{response}");
+    assert_eq!(response["total"], 1, "{response}");
+    assert_eq!(response["files"], serde_json::json!([]), "{response}");
+    let symbols = response["symbols"]
+        .as_array()
+        .unwrap_or_else(|| panic!("symbols: {response}"));
+    let long = &symbols[0];
+    assert_eq!(long["path"], "hot.rs", "{response}");
+    assert_eq!(long["name"], "long", "{response}");
+    assert_eq!(long["kind"], "function", "{response}");
+    assert_eq!((long["line"].as_u64(), long["end_line"].as_u64()), (Some(1), Some(55)));
+    // Introduced in the first of six commits and changed in the other five; both authors.
+    assert_eq!(long["commits"], 6, "{response}");
+    assert_eq!(long["authors"], 2, "{response}");
+    assert_eq!(long["lines"], 55, "{response}");
+    assert_eq!(long["params"], 0, "{response}");
+    assert_eq!(long["max_nesting"], 0, "{response}");
+    assert_eq!(long["cyclomatic"], 1, "{response}");
+    assert_eq!(
+        long["signals"],
+        serde_json::json!(["commits", "authors", "lines"]),
+        "{response}"
+    );
+    assert_eq!(long["percentiles"]["commits"], 100, "{response}");
+    assert_eq!(long["percentiles"]["authors"], 100, "{response}");
+    assert_eq!(long["percentiles"]["lines"], 100, "{response}");
+    assert_eq!(response["symbol_thresholds"]["commits"], 6, "{response}");
+    assert_eq!(response["symbol_thresholds"]["authors"], 2, "{response}");
+    assert_eq!(response["symbol_thresholds"]["lines"], 4, "{response}");
+    assert_eq!(response["symbol_thresholds"]["params"], Value::Null, "{response}");
+
+    // Scoped to `sub/`: one change and three lines each, so nothing coincides.
+    let scoped = json(&hotspots(
+        root,
+        &["--since", "30d", "--granularity", "symbol", "--path", "sub"],
+    ));
+    assert_eq!(scoped["files_considered"], 10, "{scoped}");
+    assert_eq!(scoped["total"], 0, "{scoped}");
+}
+
+#[test]
+fn symbol_granularity_weighs_branching_against_length() {
+    let dir = build_tangled_and_flat_and_scan();
+    let response = json(&hotspots(dir.path(), &["--since", "30d", "--granularity", "symbol"]));
+    assert_eq!(response["files_considered"], 10, "{response}");
+    let symbols = response["symbols"]
+        .as_array()
+        .unwrap_or_else(|| panic!("symbols: {response}"));
+    let names: Vec<&str> = symbols.iter().map(|row| row["name"].as_str().unwrap()).collect();
+    // `flat` is the longest function but in the top slice of `lines` alone.
+    assert_eq!(names, ["tangled"], "{response}");
+    let row = &symbols[0];
+    assert_eq!(row["path"], "tangled.rs", "{response}");
+    assert_eq!(row["lines"], 10, "{response}");
+    assert_eq!(row["max_nesting"], 3, "{response}");
+    assert_eq!(row["cyclomatic"], 4, "{response}");
+    assert_eq!(row["percentiles"]["max_nesting"], 100, "{response}");
+    assert_eq!(row["percentiles"]["cyclomatic"], 100, "{response}");
+    assert_eq!(response["symbol_thresholds"]["max_nesting"], 3, "{response}");
+    assert_eq!(response["symbol_thresholds"]["cyclomatic"], 4, "{response}");
+    assert_eq!(response["symbol_thresholds"]["lines"], 30, "{response}");
+}
+
+#[test]
+fn a_file_whose_history_outruns_the_symbol_walk_is_flagged() {
+    let count = 55;
+    let dir = build_many_commits_and_scan(count);
+    let response = json(&hotspots(dir.path(), &["--since", "90d", "--granularity", "symbol"]));
+    assert_eq!(response["truncated"], true, "{response}");
+    assert_eq!(response["truncated_reason"], "symbol_history_cap", "{response}");
+    let symbols = response["symbols"]
+        .as_array()
+        .unwrap_or_else(|| panic!("symbols: {response}"));
+    // The fifty newest commits of the window, each one changing the body.
+    assert_eq!(symbols[0]["commits"], 50, "{response}");
+    let notes = response["notes"].as_array().expect("notes");
+    assert!(
+        notes.iter().any(|note| {
+            let note = note.as_str().unwrap();
+            note.contains("newest 50 commits") && note.contains("1 file")
+        }),
+        "{response}"
+    );
+    // The file answer still counts all fifty-five.
+    let files = json(&hotspots(dir.path(), &["--since", "90d"]));
+    assert_eq!(files["files"][0]["commits"], 55, "{files}");
+}
+
+#[test]
+fn file_granularity_is_the_default_and_the_symbol_answer_leaves_it_alone() {
+    let dir = build_and_scan();
+    let default = json(&hotspots(dir.path(), &["--since", "30d"]));
+    let explicit = json(&hotspots(dir.path(), &["--since", "30d", "--granularity", "file"]));
+    assert_eq!(default["files"], explicit["files"]);
+    assert!(default.get("symbols").is_none(), "{default}");
+    assert!(default.get("symbol_thresholds").is_none(), "{default}");
+
+    let refused = hotspots(dir.path(), &["--granularity", "functions"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("`file` or `symbol`"), "{stderr}");
+}
+
+/// Ten one-line files, a three-line function fixed in five commits, and one commit writing a
+/// 400-line file of five functions. Both files are hotspots.
+fn build_rewrite_and_fix_and_scan() -> TempDir {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 400);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 400);
+    commit(root, &[("README", "r\n".to_string())], "a@x", 400);
+    for i in 0..10 {
+        commit(
+            root,
+            &[(&format!("sub/s{i}.rs"), format!("pub const S{i}: u32 = {i};\n"))],
+            "a@x",
+            20,
+        );
+    }
+    let mut rewrite = String::new();
+    for i in 0..5 {
+        rewrite.push_str(&function(&format!("f{i}"), 78));
+    }
+    rewrite.push_str(&"// filler\n".repeat(10));
+    assert_eq!(rewrite.lines().count(), 400);
+    commit(root, &[("rewrite.rs", rewrite)], "a@x", 15);
+    for round in 0..5 {
+        commit(root, &[("fix.rs", changing_function(round))], "a@x", 5 - round as i64);
+    }
+    scan(root);
+    dir
+}
+
+/// A function whose body is `round`, so every commit changes its one line.
+fn changing_function(round: usize) -> String {
+    format!("pub fn fix() -> usize {{\n    {round}\n}}\n")
+}
+
+#[test]
+fn a_row_carries_lines_changed_and_sort_lines_ranks_the_rewrite_above_the_fix() {
+    let dir = build_rewrite_and_fix_and_scan();
+    let root = dir.path();
+
+    let by_commits = json(&hotspots(root, &["--since", "30d"]));
+    assert_eq!(paths(&by_commits), ["fix.rs", "rewrite.rs"], "{by_commits}");
+    let rewrite = &by_commits["files"][1];
+    assert_eq!(rewrite["lines_changed"], 400, "{by_commits}");
+    // The 400-line rewrite is in the top slice of lines and symbols; the fix, of commits and lines.
+    assert!(
+        rewrite["signals"]
+            .as_array()
+            .is_some_and(|signals| signals.iter().any(|signal| signal == "lines")),
+        "{by_commits}"
+    );
+
+    let by_lines = json(&hotspots(root, &["--since", "30d", "--sort", "lines"]));
+    assert_eq!(paths(&by_lines), ["rewrite.rs", "fix.rs"], "{by_lines}");
+    assert_eq!(by_lines["files"][0]["lines_changed"], 400, "{by_lines}");
+    let fix = &by_lines["files"][1];
+    assert_eq!(fix["commits"], 5, "{by_lines}");
+    assert_eq!(fix["lines_changed"], 11, "{by_lines}");
+
+    let refused = hotspots(root, &["--sort", "size"]);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("`--sort` must be `commits` or `lines`"), "{stderr}");
+
+    let symbol_sort = hotspots(root, &["--granularity", "symbol", "--sort", "lines"]);
+    assert!(!symbol_sort.status.success());
+    let stderr = String::from_utf8_lossy(&symbol_sort.stderr);
+    assert!(stderr.contains("`--sort` ranks file rows"), "{stderr}");
+}
+
+fn churn(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .args(["--root", root.to_str().unwrap(), "--json", "git", "churn"])
+        .args(args)
+        .output()
+        .expect("run basemind git churn")
+}
+
+/// Two people whose emails differ only by one having moved mailboxes, the mailmap folding them.
+#[test]
+fn a_mailmap_folds_the_emails_of_one_person_in_churn_ownership() {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"], "a@x", 400);
+    git(root, &["config", "commit.gpgsign", "false"], "a@x", 400);
+    commit(root, &[("README", "r\n".to_string())], "a@x", 400);
+    commit(root, &[("a.rs", "pub const A: u32 = 1;\n".to_string())], "old@x", 10);
+    commit(root, &[("a.rs", "pub const A: u32 = 2;\n".to_string())], "new@x", 5);
+    std::fs::write(root.join(".mailmap"), "New Name <new@x> <old@x>\n").unwrap();
+    scan(root);
+
+    let unfolded = json(&churn(root, &["--top-k", "1"]));
+    assert_eq!(unfolded["files"][0]["ownership"]["bus_factor"], 2, "{unfolded}");
+    let folded = json(&churn(root, &["--top-k", "1", "--mailmap", ".mailmap"]));
+    let ownership = &folded["files"][0]["ownership"];
+    assert_eq!(ownership["top_author"], "new@x", "{folded}");
+    assert_eq!(ownership["top_share"], 100, "{folded}");
+    assert_eq!(ownership["bus_factor"], 1, "{folded}");
+}

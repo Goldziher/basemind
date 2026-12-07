@@ -267,6 +267,7 @@ pub(crate) fn snap_start<'a>(
 /// The 1-based source lines each chunk covers, found by locating its first and last non-empty
 /// line in `source`, searching forward from the previous chunk's match. `None` where a chunk's
 /// line cannot be found (the extractor rewrote it).
+#[cfg(test)]
 pub(crate) fn source_lines<'a>(source: &str, chunks: impl IntoIterator<Item = &'a str>) -> Vec<Option<(u32, u32)>> {
     source_lines_counted(source, chunks).0
 }
@@ -289,17 +290,22 @@ const MAX_FRAGMENT: usize = 64;
 struct Collapsed {
     text: Vec<u8>,
     line_marks: Vec<usize>,
+    /// For each byte of `text`, the offset of the source byte it stands for (the first of a
+    /// collapsed run of whitespace), saturating at `u32::MAX`.
+    origin: Vec<u32>,
 }
 
 impl Collapsed {
     fn of(source: &str) -> Self {
         let mut text = Vec::with_capacity(source.len());
+        let mut origin = Vec::with_capacity(source.len());
         let mut line_marks = vec![0];
         let mut in_space = false;
-        for &byte in source.as_bytes() {
+        for (at, &byte) in source.as_bytes().iter().enumerate() {
             if byte.is_ascii_whitespace() {
                 if !in_space {
                     text.push(b' ');
+                    origin.push(u32::try_from(at).unwrap_or(u32::MAX));
                     in_space = true;
                 }
                 if byte == b'\n' {
@@ -307,10 +313,35 @@ impl Collapsed {
                 }
             } else {
                 text.push(byte);
+                origin.push(u32::try_from(at).unwrap_or(u32::MAX));
                 in_space = false;
             }
         }
-        Self { text, line_marks }
+        Self {
+            text,
+            line_marks,
+            origin,
+        }
+    }
+
+    /// The span of whole source lines, as byte offsets into `source`, that holds the collapsed
+    /// bytes `first..=last`: from the start of the line of `first` to the end of the line of `last`
+    /// (without its line break).
+    fn source_span(&self, source: &[u8], first: usize, last: usize) -> (usize, usize) {
+        let origin = |at: usize| self.origin.get(at).map_or(source.len(), |&offset| offset as usize);
+        let from = origin(first).min(source.len());
+        let from = source[..from].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let at = origin(last).min(source.len());
+        let to = source[at..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(source.len(), |i| at + i);
+        let to = if to > from && source[to - 1] == b'\r' {
+            to - 1
+        } else {
+            to
+        };
+        (from, to)
     }
 
     /// The 1-based source line of the byte at `offset` of the collapsed text.
@@ -369,7 +400,24 @@ fn needles(line: &str, from_end: bool) -> impl Iterator<Item = String> {
     std::iter::once(collapse(line)).chain(plain_fragment(line, from_end))
 }
 
-/// [`source_lines`], plus the bytes of source searched. A chunk's line is looked for in a window
+/// [`source_lines`], plus the bytes of source searched.
+#[cfg(test)]
+pub(crate) fn source_lines_counted<'a>(
+    source: &str,
+    chunks: impl IntoIterator<Item = &'a str>,
+) -> (Vec<Option<(u32, u32)>>, usize) {
+    let (located, searched) = locate_chunks(source, chunks);
+    (located.into_iter().map(|at| at.map(|at| at.lines)).collect(), searched)
+}
+
+/// Where a chunk sits in its source: its 1-based lines, and the byte span of those whole lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceSpan {
+    pub lines: (u32, u32),
+    pub bytes: (usize, usize),
+}
+
+/// [`source_lines_counted`] with each chunk's byte span in `source` as well. A chunk's line is looked for in a window
 /// after the previous match sized by the chunk; past the window only while a whole-run budget of
 /// [`SOURCE_LINES_SPILL_FACTOR`] times the source lasts. Without the bound a chunk whose line is
 /// absent searched to the end of the source, once per chunk: an extractor that reflows a
@@ -377,10 +425,10 @@ fn needles(line: &str, from_end: bool) -> impl Iterator<Item = String> {
 ///
 /// A chunk starts at the first of its first [`LOOKUP_LINES`] lines found and ends at the last of
 /// its last ones, each tried whole and then by a plain fragment, whitespace collapsed on both sides.
-pub(crate) fn source_lines_counted<'a>(
+pub(crate) fn locate_chunks<'a>(
     source: &str,
     chunks: impl IntoIterator<Item = &'a str>,
-) -> (Vec<Option<(u32, u32)>>, usize) {
+) -> (Vec<Option<SourceSpan>>, usize) {
     let collapsed = Collapsed::of(source);
     let bytes = collapsed.text.as_slice();
     let mut spill_left = source.len().saturating_mul(SOURCE_LINES_SPILL_FACTOR);
@@ -427,10 +475,11 @@ pub(crate) fn source_lines_counted<'a>(
                 })
                 .unwrap_or(start + 1);
             cursor = start;
-            Some((
-                collapsed.line_of(start),
-                collapsed.line_of(end.saturating_sub(1).max(start)),
-            ))
+            let last = end.saturating_sub(1).max(start);
+            Some(SourceSpan {
+                lines: (collapsed.line_of(start), collapsed.line_of(last)),
+                bytes: collapsed.source_span(source.as_bytes(), start, last),
+            })
         })
         .collect();
     (lines, searched)
@@ -551,11 +600,17 @@ pub(crate) fn build_chunks(
         });
     }
     if let Some(source) = source {
-        let lines = source_lines(source, chunks.iter().map(|chunk| chunk.text.as_str()));
-        for (chunk, lines) in chunks.iter_mut().zip(lines) {
-            if let Some((start, end)) = lines {
-                chunk.line_start = Some(start);
-                chunk.line_end = Some(end);
+        // The extractor's offsets index its own text; where that text is not the file, the span of
+        // the located lines is what a reader can seek to in the file.
+        let rewritten = source != content;
+        let (located, _) = locate_chunks(source, chunks.iter().map(|chunk| chunk.text.as_str()));
+        for (chunk, at) in chunks.iter_mut().zip(located) {
+            let Some(at) = at else { continue };
+            chunk.line_start = Some(at.lines.0);
+            chunk.line_end = Some(at.lines.1);
+            if rewritten {
+                chunk.byte_start = u32::try_from(at.bytes.0).unwrap_or(u32::MAX);
+                chunk.byte_end = u32::try_from(at.bytes.1).unwrap_or(u32::MAX);
             }
         }
     }

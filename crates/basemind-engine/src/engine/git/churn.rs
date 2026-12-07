@@ -10,7 +10,8 @@ use ahash::{AHashMap, AHashSet};
 use rayon::prelude::*;
 
 use super::common::{git_history_if_fresh, head_sha, require_git_repo};
-use super::hotspots::{author_key, ownership_by_weight};
+use super::hotspots::{Sort, ownership_by_weight, parse_sort};
+use super::mailmap::{Mailmap, author_of};
 use crate::engine::error::EngineError;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::git::{HotFileEntry, HotFilesParams, HotFilesResponse};
@@ -28,37 +29,25 @@ const LIVE_STATS_BATCH: usize = 64;
 /// A commit of the window with the statistics of the files it changed.
 type StatCommit = (CommitInfo, Vec<FileStat>);
 
-/// What ranks the rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sort {
-    Commits,
-    Lines,
-}
-
-fn parse_sort(sort: Option<&str>) -> Result<Sort, EngineError> {
-    match sort {
-        None | Some("commits") => Ok(Sort::Commits),
-        Some("lines") => Ok(Sort::Lines),
-        Some(other) => Err(EngineError::invalid_argument(format!(
-            "`git_churn`: `sort` must be `commits` or `lines`, not `{other}`"
-        ))),
-    }
-}
-
 /// The `churn` operation: the top-K most-changed files in a recent window.
 pub(super) fn run_churn(ws: &Workspace, params: HotFilesParams) -> Result<HotFilesResponse, EngineError> {
     let started = std::time::Instant::now();
-    let sort = parse_sort(params.sort.as_deref())?;
+    let sort = parse_sort("git_churn", params.sort.as_deref())?;
+    let mailmap = params
+        .mailmap
+        .as_ref()
+        .map(|rel| Mailmap::load(ws, rel, "git_churn"))
+        .transpose()?;
     let repo = require_git_repo(ws)?;
     let window = params.window.unwrap_or(WINDOW_DEFAULT).min(WINDOW_MAX);
     let top_k = params.top_k.unwrap_or(TOP_K_DEFAULT).min(TOP_K_MAX) as usize;
     let head = head_sha(repo)?;
-    let commits: Vec<StatCommit> = match git_history_if_fresh(ws, &head) {
-        Some(index) => index.window_commits_with_stats(window as usize),
-        None => live_commits(ws, repo, &head, window)?,
+    let (commits, partial): (Vec<StatCommit>, bool) = match git_history_if_fresh(ws, &head) {
+        Some(index) => (index.window_commits_with_stats(window as usize), false),
+        None => (live_commits(ws, repo, &head, window)?, true),
     };
 
-    let mut ranked = aggregate(&commits);
+    let mut ranked = aggregate(&commits, mailmap.as_ref());
     let total_files_changed = ranked.len() as u32;
     ranked.sort_by(|a, b| order(sort, a, b));
     ranked.truncate(top_k);
@@ -66,6 +55,7 @@ pub(super) fn run_churn(ws: &Workspace, params: HotFilesParams) -> Result<HotFil
         window_inspected: window,
         total_files_changed,
         files: ranked,
+        partial,
         elapsed_us: elapsed_us(started),
     })
 }
@@ -76,18 +66,23 @@ fn live_commits(ws: &Workspace, repo: &Repo, head: &str, window: u32) -> Result<
         .git_cache
         .log(repo, head, None, window, true)
         .map_err(|e| EngineError::internal(format!("log: {e}")))?;
-    let stats: Vec<Vec<FileStat>> = log
-        .as_slice()
-        .par_chunks(LIVE_STATS_BATCH)
+    let shas: Vec<String> = log.iter().map(|commit| commit.sha.clone()).collect();
+    let stats = live_stats(repo, &shas);
+    Ok(log.iter().cloned().zip(stats).collect())
+}
+
+/// The [`FileStat`]s of each of `shas`, in that order, computed in parallel through one repository
+/// handle per batch. A commit without records pairs with an empty list.
+pub(super) fn live_stats(repo: &Repo, shas: &[String]) -> Vec<Vec<FileStat>> {
+    shas.par_chunks(LIVE_STATS_BATCH)
         .flat_map(|batch| {
-            let shas: Vec<&str> = batch.iter().map(|commit| commit.sha.as_str()).collect();
+            let shas: Vec<&str> = batch.iter().map(String::as_str).collect();
             repo.commit_records_with_stats(&shas)
                 .into_iter()
                 .map(|record| record.map(|(_, stats)| stats).unwrap_or_default())
                 .collect::<Vec<_>>()
         })
-        .collect();
-    Ok(log.iter().cloned().zip(stats).collect())
+        .collect()
 }
 
 /// One file's numbers over the window.
@@ -104,12 +99,13 @@ struct Tally {
 
 /// One row per file from `commits` (newest first). Walking from the newest, a commit that moves a
 /// file names its old path; the commits before it that touch the old path belong to the new one.
-fn aggregate(commits: &[StatCommit]) -> Vec<HotFileEntry> {
+/// `mailmap` folds the emails one person committed under onto one owner.
+fn aggregate(commits: &[StatCommit], mailmap: Option<&Mailmap>) -> Vec<HotFileEntry> {
     let mut renamed_to: AHashMap<RelPath, RelPath> = AHashMap::new();
     let mut oldest_path: AHashMap<RelPath, RelPath> = AHashMap::new();
     let mut tallies: AHashMap<RelPath, Tally> = AHashMap::new();
     for (commit, stats) in commits {
-        let author = author_key(commit);
+        let author = author_of(commit, mailmap);
         let stat_of: AHashMap<&RelPath, &FileStat> = stats.iter().map(|stat| (&stat.path, stat)).collect();
         // A move lists its source as deleted; the file is the destination's, not a deleted one.
         let sources: AHashSet<&RelPath> = stats.iter().filter_map(|stat| stat.renamed_from.as_ref()).collect();

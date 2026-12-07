@@ -4,10 +4,9 @@
 //! `process_file` is the unit of work `scanner::scan` / `scan_paths` fan out over: detect the
 //! language, short-circuit an unchanged file (mtime+size, then content hash), read the bytes from
 //! the active [`ScanSource`], classify (binary / too large), extract or reuse the L1+L2
-//! blobs, stage the Fjall index upsert, and (feature-gated) chunk / embed. The reader helpers
-//! (`read_working_tree` / `read_via_git`), the classifiers ([`looks_binary`]), the
-//! unchanged-file gates, and the `WorkerIndexBatch` accumulator are all in service of that one
-//! pipeline and change with it.
+//! blobs, stage the Fjall index upsert, and (feature-gated) chunk / embed. The reader helpers, the
+//! classifiers ([`looks_binary`]), the unchanged-file gates and the `WorkerIndexBatch` accumulator
+//! all serve that one pipeline and change with it.
 //!
 //! Carved out of `scanner.rs` (which was over the 1000-line module cap): what stays there is the
 //! *orchestration* — candidate enumeration, the stale-entry purge, `apply_outcomes`, and the
@@ -15,7 +14,6 @@
 //! `scanner.rs` re-exports [`looks_binary`], so its callers are unaffected.
 
 use std::path::Path;
-use std::time::SystemTime;
 
 use rayon::prelude::*;
 
@@ -25,6 +23,7 @@ use crate::hashing;
 use crate::index::IndexDb;
 use crate::path::RelPath;
 use crate::scanner::{EmbedMode, FileResult, FileStatus, ScanCancel, ScanError, ScanSource};
+use crate::scanner_embed_state::embed_state;
 use crate::scanner_filter::Filters;
 use crate::scanner_index_batch::WorkerIndexBatch;
 use crate::scanner_read;
@@ -48,26 +47,35 @@ const LARGE_FILE_ADMIT_BYTES: usize = 1024 * 1024;
 #[cfg(test)]
 pub(crate) const TEST_PANIC_FILE: &str = "basemind-test-panic.rs";
 
-/// Process-wide rayon pool the scanner runs its per-file `par_iter` on: sized like the default global
-/// pool but with a much larger per-worker stack (see [`SCANNER_STACK_SIZE`]). Lazily built once.
+/// The process-default rayon pool the scanner runs its per-file `par_iter` on: sized like the
+/// default global pool but with a much larger per-worker stack (see [`SCANNER_STACK_SIZE`]).
+/// Lazily built once.
 ///
 /// `scan_threads` caps the pool from `[resources].scan_threads`: `0` (auto) keeps rayon's default
 /// (one worker per logical CPU); a non-zero value pins the worker count so the scan cannot saturate
-/// every core on a shared machine. The pool is built on first call and its size is then fixed for the
-/// process — the first caller's `scan_threads` wins, mirroring [`crate::embeddings::embed_pool`], and
-/// a later scan asking for another width logs once at `warn` which width applies.
-/// Concurrent first scans share one build; a build the OS refuses (no thread can be spawned) is
-/// returned and retried on the next call.
-pub(crate) fn scanner_pool(scan_threads: usize) -> Result<&'static rayon::ThreadPool, ScanError> {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+/// every core on a shared machine. The pool is built on first call and its size is then fixed for
+/// the process — the first caller's `scan_threads` wins, mirroring
+/// [`crate::embeddings::embed_pool`], and a later scan asking for another width logs once at `warn`
+/// which width applies. An engine built with its own width does not read this pool (ADR-0050
+/// decision 7). Concurrent first scans share one build; a build the OS refuses (no thread can be
+/// spawned) is returned and retried on the next call.
+pub(crate) fn scanner_pool(scan_threads: usize) -> Result<std::sync::Arc<rayon::ThreadPool>, ScanError> {
+    static POOL: std::sync::OnceLock<std::sync::Arc<rayon::ThreadPool>> = std::sync::OnceLock::new();
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let pool = crate::thread_pool::built_once(&POOL, || build_scanner_pool(scan_threads, SCANNER_STACK_SIZE))
-        .map_err(ScanError::from)?;
+    let pool = crate::thread_pool::built_once(&POOL, || {
+        build_scanner_pool(scan_threads, SCANNER_STACK_SIZE).map(std::sync::Arc::new)
+    })
+    .map_err(ScanError::from)?;
     crate::thread_pool::warn_once_on_width_mismatch(&WARNED, "scanner", scan_threads, pool);
-    Ok(pool)
+    Ok(std::sync::Arc::clone(pool))
 }
 
-fn build_scanner_pool(
+/// The scan pool the engine in scope owns, else the process default (ADR-0050 decision 7).
+pub(crate) fn scan_pool(scan_threads: usize) -> Result<std::sync::Arc<rayon::ThreadPool>, ScanError> {
+    crate::engine::pools::current_scan_pool(scan_threads)
+}
+
+pub(crate) fn build_scanner_pool(
     scan_threads: usize,
     stack_size: usize,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
@@ -88,14 +96,14 @@ fn build_scanner_pool(
 /// `max_workers` caps how many of `pool`'s threads this call may spread across; `0` uses the
 /// whole pool. A non-zero value is the drive loop's actuating response to sustained memory pressure,
 /// and the embedding pass's match to the embed pool's width — see [`crate::scanner_drive`]. The
-/// rayon pool itself is process-global and fixed at first use; this narrows a single call, not it.
+/// rayon pool is the engine's own when it sets a width, else the process-global one fixed at first use; this narrows a single call, not it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_candidates(
     candidates: &[String],
     root: &Path,
     filters: &Filters,
     store: &Store,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
     config: &Config,
     scope: &str,
     embed: EmbedMode,
@@ -107,17 +115,25 @@ pub(crate) fn run_candidates(
         0 => pool.current_num_threads(),
         n => n.min(pool.current_num_threads()),
     };
+    let cap = filters.cap.clone();
+    // One control for the whole chunk: a tripped scan token stops a tree read between files.
+    let control = crate::call_control::CallControl::new().with_cancel(cancel.clone());
+    let tree = source.tree();
     pool.install(crate::spans::carry(|| {
         claim_each(
             candidates,
             workers,
-            || WorkerIndexBatch::new(store),
+            || WorkerIndexBatch::new(store, cap.clone()),
             |batch, rel| {
                 // Cooperative cancellation, per-file granularity: one relaxed load before each ~keep
                 // candidate. A skipped file emits no FileResult, so the caller can tell a ~keep
                 // partial pass apart from a complete one (and must skip its stale purge). ~keep
                 // A fatal index commit failure stops the walk the same way: see `scan_drive`. ~keep
-                if cancel.is_cancelled() || store.index_db.as_ref().is_some_and(IndexDb::has_fatal_fault) {
+                // A pass over its workspace byte cap stops here too (ADR-0061). ~keep
+                if cancel.is_cancelled()
+                    || store.index_db.as_ref().is_some_and(IndexDb::has_fatal_fault)
+                    || cap.as_ref().is_some_and(|cap| cap.is_hit())
+                {
                     return false;
                 }
                 crate::scanner_hold::hold_while_gated(cancel);
@@ -127,7 +143,19 @@ pub(crate) fn run_candidates(
                 // One file whose extraction panics is reported failed and keeps its prior rows ~keep
                 // (`keeps_prior_entry`); unwinding would fail this scan and every later one. ~keep
                 let result = crate::scanner_lanes::contain_panic(|| {
-                    process_file(root, rel, filters, store, source, config, scope, batch, embed)
+                    process_file(
+                        root,
+                        rel,
+                        filters,
+                        store,
+                        source,
+                        tree.as_deref(),
+                        &control,
+                        config,
+                        scope,
+                        batch,
+                        embed,
+                    )
                 })
                 .unwrap_or_else(|reason| {
                     tracing::warn!(rel, %reason, "extraction panicked; the file is reported failed");
@@ -213,17 +241,9 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     {
         return;
     }
-    for suffix in crate::store_blob::REUSED_BLOB_SUFFIXES {
-        let touched = store.with_blob(hash_hex, suffix, |path| {
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(SystemTime::now()))
-        });
-        if let Err(error) = touched
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::debug!(%error, hash = hash_hex, suffix, "could not refresh a reused blob's mtime");
+    for tier in crate::store_blob::REUSED_BLOB_TIERS {
+        if let Err(error) = store.touch_blob(hash_hex, *tier) {
+            tracing::debug!(%error, hash = hash_hex, tier = tier.suffix(), "could not refresh a reused blob's mtime");
         }
     }
 }
@@ -250,67 +270,20 @@ fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters
     }
 }
 
-/// True when the on-disk chunk sidecar already satisfies THIS scan's requirements, so an otherwise
-/// unchanged file may be short-circuited as `Unchanged`.
-///
-/// This is distinct from [`extraction_sidecars_present`] (blob *presence*, which governs l1/l2/chunk
-/// reuse). The sidecar must have been chunked under the current `[code_search]` settings (its
-/// `config_digest`; a legacy digest-less sidecar is re-checked once so it can be stamped) and from an
-/// outline of the current extract epoch (a refresh scan run with code-search off rewrites the outline
-/// but leaves the sidecar cut from the old one). Then, a
-/// `Deferred` pass never embeds, so any such sidecar satisfies it; an `Inline` pass over an
-/// embed-eligible file requires embeddings for the current preset to already exist, else the file
-/// must be re-processed to fill them, and a changed embed policy re-processes it so its vector rows
-/// are rebuilt. The daemon writes chunk-only sidecars in `Deferred`, which a later `Inline` pass
-/// upgrades in place — without this gate the Inline pass would short-circuit past `chunk_and_embed`
-/// and never embed.
+/// The stamp of the chunk sidecar this pass just wrote or reused for `hash_hex`, read back from its
+/// header; `None` when chunking is off or no sidecar exists.
 #[cfg(feature = "code-search")]
-fn embed_state_satisfied(
-    store: &Store,
-    config: &Config,
-    filters: &Filters,
-    rel: &str,
-    hash_hex: &str,
-    mode: EmbedMode,
-) -> bool {
+fn written_stamp(store: &Store, config: &Config, hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
     if !crate::scanner_code::should_chunk(config) {
-        return true;
+        return None;
     }
-    let Ok(Some(peek)) = store.peek_chunk_state(hash_hex) else {
-        return false;
-    };
-    if peek.config_digest != filters.code_digest || peek.extract_epoch < extract::EXTRACT_EPOCH {
-        return false;
-    }
-    // A changed embed policy may have purged this file's keyword postings along with its vectors
-    // (`[code_search] enabled = false`), and the cached sidecar alone would leave them gone when the
-    // tier is switched back on. Send every file back through the cached-chunk path to re-stage them,
-    // whatever its own embed eligibility.
-    if filters.reflush_embeds {
-        return false;
-    }
-    let cfg = &config.code_search;
-    if !matches!(mode, EmbedMode::Inline) || !cfg.embed || !filters.code_embed_allowed(rel) {
-        return true;
-    }
-    peek.chunks.is_empty()
-        || (peek.embedding_dim > 0
-            && peek.embedding_model == filters.model_key
-            && peek.embeddings.len() == peek.chunks.len())
+    let peek = store.peek_chunk_state(hash_hex).ok().flatten()?;
+    Some(crate::chunk_stamp::ChunkStamp::from_peek(&peek))
 }
 
-/// Without `code-search` there is no embedding tier, so every scan's embed requirement is trivially
-/// satisfied.
 #[cfg(not(feature = "code-search"))]
-fn embed_state_satisfied(
-    _store: &Store,
-    _config: &Config,
-    _filters: &Filters,
-    _rel: &str,
-    _hash_hex: &str,
-    _mode: EmbedMode,
-) -> bool {
-    true
+fn written_stamp(_store: &Store, _config: &Config, _hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
+    None
 }
 
 /// Process a single relative path. Returns a `FileResult`; if the file is being
@@ -322,12 +295,17 @@ fn process_file(
     rel: &str,
     filters: &Filters,
     store: &Store,
-    source: &ScanSource<'_>,
+    source: &ScanSource,
+    tree: Option<&dyn crate::source_tree::SourceTree>,
+    control: &crate::call_control::CallControl,
     config: &Config,
     scope: &str,
     index_batch: &mut WorkerIndexBatch<'_>,
     embed: EmbedMode,
 ) -> FileResult {
+    // The engine's pools and probe are thread-local; a rayon worker starts outside the scope the
+    // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
+    let _engine_pools = crate::engine::pools::enter(&filters.pools);
     #[cfg(not(feature = "documents"))]
     {
         let _ = (config, scope);
@@ -366,77 +344,14 @@ fn process_file(
     };
 
     if matches!(source, ScanSource::WorkingTree)
-        && let Some(existing) = store.lookup(rel)
-        && existing.mtime != 0
-        && existing.language == lang
-        && existing.extract_epoch >= extract::EXTRACT_EPOCH
-        && existing.content_key.is_some()
-        && let Ok(meta) = std::fs::metadata(root.join(rel))
+        && let Some(result) = unchanged_file(root, rel, filters, store, config, lang, embed, index_batch)
     {
-        // The cap outranks the unchanged shortcut: lowering `max_file_bytes` must evict an already
-        // indexed file that is now too large, not keep reporting it `Unchanged`.
-        if meta.len() > filters.max_file_bytes {
-            return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size: meta.len() });
-        }
-        let mtime = mtime_nanos(&meta);
-        let stamp_moved = mtime != existing.mtime;
-        // A fresh checkout stamps every file anew; the checkout's index vouching for the recorded
-        // blob id stands in for the stamp.
-        if meta.len() == existing.size_bytes
-            && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
-            && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
-            && embed_state_satisfied(store, config, filters, rel, &existing.hash_hex, embed)
-        {
-            // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
-            // here rather than leaving the file a permanent grep candidate.
-            index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
-            let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
-            if stamp_moved {
-                // Record the new stamp so the next pass, and grep's live-file guard, trust it.
-                result.upsert = Some(FileEntry {
-                    mtime: settled_mtime(mtime, now_nanos()),
-                    ..existing.clone()
-                });
-            }
-            return result;
-        }
+        return result;
     }
 
-    let (bytes, size_bytes, mtime) = match source {
-        ScanSource::WorkingTree => {
-            match read_working_tree(root, rel, filters.max_file_bytes, config.scan.follow_symlinks) {
-                Ok(triple) => triple,
-                Err(status) => {
-                    return FileResult::bare(rel.to_string(), status);
-                }
-            }
-        }
-        ScanSource::Staged(repo) => match read_via_git(filters.max_file_bytes, repo.read_blob_staged(rel)) {
-            Ok(triple) => triple,
-            Err(status) => {
-                return FileResult::bare(rel.to_string(), status);
-            }
-        },
-        ScanSource::Rev { repo, sha } => match read_via_git(filters.max_file_bytes, repo.read_blob_at_rev(sha, rel)) {
-            Ok(triple) => triple,
-            Err(status) => {
-                return FileResult::bare(rel.to_string(), status);
-            }
-        },
-        ScanSource::Custom(tree) => {
-            let blob = match tree.read(&RelPath::from(rel), filters.max_file_bytes) {
-                Err(crate::source_tree::SourceError::TooLarge { size }) => {
-                    return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size });
-                }
-                other => other,
-            };
-            match read_via_git(filters.max_file_bytes, blob) {
-                Ok(triple) => triple,
-                Err(status) => {
-                    return FileResult::bare(rel.to_string(), status);
-                }
-            }
-        }
+    let (bytes, size_bytes, mtime) = match read_candidate(root, rel, filters, config, tree, control) {
+        Ok(triple) => triple,
+        Err(status) => return FileResult::bare(rel.to_string(), status),
     };
 
     if looks_binary(&bytes) {
@@ -461,7 +376,16 @@ fn process_file(
         && existing.extract_epoch >= extract::EXTRACT_EPOCH
         && existing.content_key.is_some()
         && sidecars_present
-        && embed_state_satisfied(store, config, filters, rel, hash_hex_str, embed)
+        && let Some(learned) = embed_state(
+            store,
+            config,
+            filters,
+            rel,
+            hash_hex_str,
+            embed,
+            existing.chunk_stamp.as_ref(),
+        )
+        .learned_if_satisfied()
     {
         // Content is unchanged but the stamp moved (touch, checkout): refresh the entry's stamp, which
         // grep holds the live file to, and make sure the content's bloom row exists.
@@ -469,11 +393,15 @@ fn process_file(
         if matches!(source, ScanSource::WorkingTree) {
             index_batch.restamp_grep_bloom(hash_hex_str, &bytes);
             let git_oid = crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel);
-            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime) || existing.git_oid != git_oid {
+            if (existing.size_bytes, existing.mtime) != (size_bytes, mtime)
+                || existing.git_oid != git_oid
+                || learned.is_some()
+            {
                 result.upsert = Some(FileEntry {
                     size_bytes,
                     mtime,
                     git_oid,
+                    chunk_stamp: learned.or(existing.chunk_stamp),
                     ..existing.clone()
                 });
             }
@@ -528,7 +456,7 @@ fn process_file(
             // Placed BEFORE `index_batch.stage`: parking with a Fjall batch open would turn a ~keep
             // memory problem into a liveness one. ~keep
             if bytes.len() >= LARGE_FILE_ADMIT_BYTES {
-                crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).admit();
+                filters.admit_gate(config.resources.max_footprint_mb).admit();
             }
             match extract::extract_l1_l2(lang, &bytes, want_l2 || stale_had_l2) {
                 Ok(pair) => pair,
@@ -614,6 +542,7 @@ fn process_file(
         content_key: Some(content),
         lines: crate::scanner_lines::count_lines(&bytes),
         git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
+        chunk_stamp: written_stamp(store, config, hash_hex_str),
     };
     FileResult {
         path: rel.to_string(),
@@ -634,44 +563,10 @@ fn process_file(
     }
 }
 
-/// File mtime as nanoseconds since the Unix epoch (0 when unavailable). Nanosecond resolution — not
-/// seconds — so the mtime+size fast-path in `process_file` is effectively race-free: a same-size edit
-/// would have to reproduce the exact nanosecond mtime to be missed. The value is only ever compared
-/// against a previously-stored one (never displayed), so the unit is a pure internal detail. `i64`
-/// nanos overflow in year 2262; saturate rather than wrap.
-pub fn mtime_nanos(metadata: &std::fs::Metadata) -> i64 {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map(|d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
-}
-
-/// How close to the clock a file's mtime may be before the filesystem's timestamp granularity can
-/// no longer tell a later edit from the content just read.
-pub(crate) const RACY_WINDOW_NANOS: u64 = 2_000_000_000;
-
-/// The wall clock as nanoseconds since the Unix epoch, saturating like [`mtime_nanos`].
-pub(crate) fn now_nanos() -> i64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()
-        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
-}
-
-/// The mtime to record for bytes read when the clock said `now_ns`: `mtime_ns` itself when it is far
-/// enough from `now_ns`, else 0. An edit landing in the same timestamp tick as the read could keep
-/// both size and mtime, so the grep bloom guard (which holds a live file to its indexed
-/// `(size, mtime)`) must not trust such a stamp; 0 is the "unknown" stamp it never trusts. The next
-/// scan re-reads the file, finds the same hash and restamps it once it has settled.
-pub(crate) fn settled_mtime(mtime_ns: i64, now_ns: i64) -> i64 {
-    if mtime_ns.abs_diff(now_ns) < RACY_WINDOW_NANOS {
-        0
-    } else {
-        mtime_ns
-    }
-}
+#[cfg(test)]
+pub(crate) use crate::scanner_stamp::RACY_WINDOW_NANOS;
+pub use crate::scanner_stamp::mtime_nanos;
+pub(crate) use crate::scanner_stamp::{now_nanos, settled_mtime};
 
 /// Every path [`read_working_tree`] was asked to open, so a test can assert a file was never read.
 #[cfg(test)]
@@ -746,25 +641,136 @@ pub(crate) fn read_working_tree(
     Ok((bytes, size, mtime))
 }
 
-fn read_via_git(
-    max_file_bytes: u64,
-    blob: Result<Option<Vec<u8>>, impl std::fmt::Display>,
-) -> Result<(Vec<u8>, u64, i64), FileStatus> {
-    let blob = blob.map_err(|e| FileStatus::ReadFailed {
-        kind: std::io::ErrorKind::Other,
-        msg: e.to_string(),
-    })?;
-    let bytes = blob.ok_or(FileStatus::ReadFailed {
-        kind: std::io::ErrorKind::NotFound,
-        msg: "blob not present in this git source".to_string(),
-    })?;
-    if bytes.len() as u64 > max_file_bytes {
-        return Err(FileStatus::SkippedTooLarge {
-            size: bytes.len() as u64,
-        });
+/// The unchanged shortcut of a working-tree pass: a file whose recorded stamp, language and
+/// extraction sidecars all still describe it is confirmed without reading its bytes. `None` sends
+/// the file down the read-and-extract path.
+#[allow(clippy::too_many_arguments)]
+fn unchanged_file(
+    root: &Path,
+    rel: &str,
+    filters: &Filters,
+    store: &Store,
+    config: &Config,
+    lang: crate::lang::LangId,
+    embed: EmbedMode,
+    index_batch: &mut WorkerIndexBatch<'_>,
+) -> Option<FileResult> {
+    let existing = store.lookup(rel)?;
+    if existing.mtime != 0
+        && existing.language == lang
+        && existing.extract_epoch >= extract::EXTRACT_EPOCH
+        && existing.content_key.is_some()
+        && let Ok(meta) = std::fs::metadata(root.join(rel))
+    {
+        // The cap outranks the unchanged shortcut: lowering `max_file_bytes` must evict an already
+        // indexed file that is now too large, not keep reporting it `Unchanged`.
+        if meta.len() > filters.max_file_bytes {
+            return Some(FileResult::bare(
+                rel.to_string(),
+                FileStatus::SkippedTooLarge { size: meta.len() },
+            ));
+        }
+        let mtime = mtime_nanos(&meta);
+        let stamp_moved = mtime != existing.mtime;
+        // A fresh checkout stamps every file anew; the checkout's index vouching for the recorded
+        // blob id stands in for the stamp.
+        if meta.len() == existing.size_bytes
+            && (!stamp_moved || crate::scanner_checkout::vouches(filters.checkout.as_ref(), rel, &meta, existing))
+            && extraction_sidecars_present(store, config, filters, &existing.hash_hex)
+            && let Some(learned) = embed_state(
+                store,
+                config,
+                filters,
+                rel,
+                &existing.hash_hex,
+                embed,
+                existing.chunk_stamp.as_ref(),
+            )
+            .learned_if_satisfied()
+        {
+            // Bytes were not read, so a missing grep bloom (an index that predates it) is backfilled
+            // here rather than leaving the file a permanent grep candidate.
+            index_batch.backfill_grep_bloom(root, &RelPath::from(rel), &existing.hash_hex);
+            let mut result = FileResult::bare(rel.to_string(), FileStatus::Unchanged);
+            if stamp_moved || learned.is_some() {
+                // Record the new stamp so the next pass, and grep's live-file guard, trust it, and
+                // the sidecar's state so the next pass does not open it.
+                result.upsert = Some(FileEntry {
+                    mtime: if stamp_moved {
+                        settled_mtime(mtime, now_nanos())
+                    } else {
+                        existing.mtime
+                    },
+                    chunk_stamp: learned.or(existing.chunk_stamp),
+                    ..existing.clone()
+                });
+            }
+            return Some(result);
+        }
     }
-    let size = bytes.len() as u64;
-    Ok((bytes, size, 0))
+    None
+}
+
+/// One candidate's bytes, size and mtime, from the source tree or from the working tree when the
+/// source walks it. The refusals are the file statuses the scan counts.
+#[allow(clippy::too_many_arguments)]
+fn read_candidate(
+    root: &Path,
+    rel: &str,
+    filters: &Filters,
+    config: &Config,
+    tree: Option<&dyn crate::source_tree::SourceTree>,
+    control: &crate::call_control::CallControl,
+) -> Result<(Vec<u8>, u64, i64), FileStatus> {
+    match tree {
+        Some(tree) => read_tree(tree, &RelPath::from(rel), filters.max_file_bytes, control),
+        None => match crate::source_tree::WorkTreeSource::read_stamped(
+            root,
+            rel,
+            filters.max_file_bytes,
+            config.scan.follow_symlinks,
+        ) {
+            Ok(Some(triple)) => Ok(triple),
+            Ok(None) => Err(FileStatus::ReadFailed {
+                kind: std::io::ErrorKind::NotFound,
+                msg: "the file is gone".to_string(),
+            }),
+            Err(crate::source_tree::SourceError::TooLarge { size }) => Err(FileStatus::SkippedTooLarge { size }),
+            Err(error) => Err(FileStatus::ReadFailed {
+                kind: std::io::ErrorKind::Other,
+                msg: error.to_string(),
+            }),
+        },
+    }
+}
+
+/// One file's bytes through a [`SourceTree`](crate::source_tree::SourceTree), with the size cap and
+/// the tree's refusals reported as a file status.
+fn read_tree(
+    tree: &dyn crate::source_tree::SourceTree,
+    rel: &RelPath,
+    max_file_bytes: u64,
+    control: &crate::call_control::CallControl,
+) -> Result<(Vec<u8>, u64, i64), FileStatus> {
+    match tree.read(rel, max_file_bytes, control) {
+        Ok(Some(bytes)) => {
+            let size = bytes.len() as u64;
+            Ok((bytes, size, 0))
+        }
+        Ok(None) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::NotFound,
+            msg: "blob not present in this source tree".to_string(),
+        }),
+        Err(crate::source_tree::SourceError::TooLarge { size }) => Err(FileStatus::SkippedTooLarge { size }),
+        Err(crate::source_tree::SourceError::Cancelled) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::Interrupted,
+            msg: "the scan was cancelled".to_string(),
+        }),
+        Err(error) => Err(FileStatus::ReadFailed {
+            kind: std::io::ErrorKind::Other,
+            msg: error.to_string(),
+        }),
+    }
 }
 
 fn format_extract_err(e: &ExtractError) -> String {

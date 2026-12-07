@@ -56,8 +56,10 @@ const LAYERS: &[(&str, Layer)] = &[
     ("blob_gc_gate", Core),
     ("gc_scheduler", Core),
     ("boot_identity", Core),
+    ("call_control", Core),
     ("chunk", Core),
     ("chunk_drive", Core),
+    ("chunk_stamp", Core),
     ("cli", Root),
     ("comms", Root),
     ("config", Core),
@@ -118,12 +120,15 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scan_phase_peaks", Core),
     ("scan_retrieval", Core),
     ("scanner", Core),
+    ("scanner_cap", Core),
+    ("scanner_gate", Core),
     ("scanner_candidates", Core),
     ("scanner_checkout", Core),
     ("scanner_code", Core),
     ("scanner_docs", Retrieval),
     ("scanner_docs_lane", Retrieval),
     ("scanner_drive", Core),
+    ("scanner_embed_state", Core),
     ("scanner_events", Core),
     ("scanner_file", Core),
     ("scanner_filter", Core),
@@ -136,6 +141,9 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_named", Core),
     ("scanner_policy", Core),
     ("scanner_read", Core),
+    ("scanner_sink", Core),
+    ("scanner_source", Core),
+    ("scanner_stamp", Core),
     ("scanner_vectors", Retrieval),
     ("search", Core),
     ("sessions", Root),
@@ -143,6 +151,8 @@ const LAYERS: &[(&str, Layer)] = &[
     ("source_tree", Core),
     ("spans", Core),
     ("store", Core),
+    ("store_blob_complete", Core),
+    ("store_status_resolution", Core),
     ("store_blob", Core),
     ("store_blob_backend", Core),
     ("store_blob_codec", Core),
@@ -181,6 +191,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("watch_health", Core),
     ("watcher", Root),
     ("wire", Core),
+    ("worker_footprint", Core),
     ("workspace_id", Core),
 ];
 
@@ -202,6 +213,31 @@ const FORBIDDEN_CRATES: &[(Layer, &[&str])] = &[
 const KNOWN_VIOLATIONS: &[&str] = &[
     "crates/basemind-engine/src/config/validate.rs -> extern jsonschema",
     "crates/basemind-engine/src/scanner_filter.rs -> extract::doc_tessdata",
+    // The engine's pool service is read from the scanner, embeddings and lance until the pool moves
+    // into the engine crate (#559); its tokio runtimes are part of that debt.
+    "crates/basemind-engine/src/embeddings.rs -> engine::pools",
+    "crates/basemind-engine/src/embeddings/failure.rs -> engine::error [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace::fields [test]",
+    // The events-sink tests build an engine and open workspaces through it (#758).
+    "crates/basemind-engine/src/events_tests.rs -> engine [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::handle [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace_open [test]",
+    "crates/basemind-engine/src/engine/pools.rs -> extern tokio",
+    // The events tests drive an engine, which the harness predates; the edge clears when the
+    // event sink's test support stops naming the engine modules.
+    "crates/basemind-engine/src/events_tests.rs -> engine [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::handle [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace [test]",
+    "crates/basemind-engine/src/events_tests.rs -> engine::workspace_open [test]",
+    "crates/basemind-engine/src/lance/runtime.rs -> engine::pools",
+    "crates/basemind-engine/src/memory_probe.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_file.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_filter.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_incremental.rs -> engine::pools",
+    "crates/basemind-engine/src/scanner_cap_tests.rs -> engine::types [test]",
+    "crates/basemind-engine/src/store/fields.rs -> lance",
     "crates/basemind-engine/src/store.rs -> lance",
     "crates/basemind-engine/src/store_vector_tests.rs -> lance [test]",
 ];
@@ -298,6 +334,31 @@ impl Walk<'_> {
         let mut children = BTreeSet::new();
         let mut own = Vec::new();
         for item in items {
+            // `internal_module!(pub mod x;)` is the facade's declaration form: read it as the
+            // `mod` it expands to, or the whole crate reads as empty.
+            if let syn::Item::Macro(mac) = &item
+                && mac.mac.path.is_ident("internal_module")
+                && let Some(name) = internal_module_name(&mac.mac)
+            {
+                children.insert(name.clone());
+                let mut child_path = path.clone();
+                child_path.push(name.clone());
+                let (child_file, mod_rs) = {
+                    let flat = child_dir.join(format!("{name}.rs"));
+                    if flat.exists() {
+                        (flat, false)
+                    } else {
+                        (child_dir.join(&name).join("mod.rs"), true)
+                    }
+                };
+                let parsed = parse_file(&child_file);
+                let child_gate = gate.within(&parsed.attrs);
+                self.files.insert(child_file.clone());
+                let parent = child_file.parent().expect("module file has a parent").to_path_buf();
+                let grand_dir = if mod_rs { parent.clone() } else { parent.join(&name) };
+                self.module(child_path, &child_file, child_gate, parsed.items, &grand_dir, &parent);
+                continue;
+            }
             let syn::Item::Mod(item_mod) = item else {
                 own.push(item);
                 continue;
@@ -613,6 +674,17 @@ fn forbidden_for(layer: Layer) -> &'static [&'static str] {
 
 /// The repository path of the engine crate, which holds every layer of `LAYERS` but `Root`.
 const ENGINE_CRATE: &str = "crates/basemind-engine";
+
+/// The module name a `internal_module!(pub mod name;)` invocation declares.
+fn internal_module_name(mac: &syn::Macro) -> Option<String> {
+    let text = mac.tokens.to_string();
+    let at = text.find("mod ")? + 4;
+    let name: String = text[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
 
 /// The directory of the engine crate.
 fn engine_dir(root: &Path) -> PathBuf {

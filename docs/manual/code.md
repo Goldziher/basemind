@@ -35,21 +35,30 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   candidates of each lane.
 - `code_outline` lists a code file's symbols (kind, name, signature, `line` / `end_line`) and its
   imports. Each symbol also carries a `qualified_name` (`Parser::parse` in Rust, `Parser.parse`
-  elsewhere), a `span` and a `symbol_id`. `span` is `{start_line, start_col, end_line, end_col}` over
-  the whole definition from its first decorator or attribute (`line` still names the definition
-  itself); lines and columns are 1-based, columns count UTF-8 bytes and `end_col` is the column just
-  past the last byte. `symbol_id` is 32 hex characters that stay the same across scans and revisions
+  elsewhere), a `span`, a `symbol_id` and `exported`. `span` is `{start_line, start_col, end_line,
+  end_col}` over the whole definition from its first decorator or attribute (`line` still names the
+  definition itself); lines and columns are 1-based, columns count UTF-8 bytes unless `encoding` says
+  `utf16`, and `end_col` is the column just past the last byte. `exported` follows each language's
+  own visibility: a Rust `pub` (not `pub(crate)`), a Python name without a leading `_`, an
+  `export` in JavaScript and TypeScript, a capitalised Go name, `public` in Java, `public` or
+  `protected` in C#. `symbol_id` is 32 hex characters that stay the same across scans and revisions
   while the symbol's container chain, name, kind and parameter types do not change: renaming a
   parameter keeps it, changing a parameter's type (a typed language) or the parameter count (Python,
   JavaScript) changes it, and same-keyed symbols of one file are told apart by their order.
   A SQL object keeps its schema in its `qualified_name` (`public.users`), so `a.users` and `b.users` are
-  separate symbols. Definitions nested inside function bodies are still left out of the outline. The index also records
+  separate symbols. A definition nested in a function body (a Python `def`, a JavaScript function, a
+  Java local class, a C# local function) is a symbol too, with the enclosing definition as its
+  `container`. The index also records
   `{lines, params, max_nesting, cyclomatic}` for every function, method, constructor and accessor,
   counted from syntax-tree node kinds by a table per language (Rust, Python and Starlark, Go, Java, JavaScript, TypeScript and TSX, C and C++, C#, shell); any other language reads a generic table of the kinds grammars commonly share, which counts the branch and loop kinds that grammar happens to use. `basemind code outline <path> --metrics` shows them as `metrics` on each such symbol (CLI only; the MCP tool does not advertise the option). A test symbol (a Rust `#[test]`, Java `@Test`, C# `[Fact]`, Python `test_*`
-  function or `Test*` class, Go `TestXxx(t *testing.T)`) carries `is_test: true` in `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
+  function or `Test*` class, Go `TestXxx(t *testing.T)`, or a JavaScript/TypeScript function named as
+  the callback of a `describe`, `it` or `test` call — `it('adds', adds)` marks `adds`, while an
+  inline `it('adds', () => …)` names no definition the outline holds) carries `is_test: true` in
+  `code_outline`. A Markdown, config or data file is a document, not code: the call says so and points at
   `code_grep` for exact text and `docs_search` to search by meaning.
 - One list decides whether a path is a test: `[scan] test_globs` followed by `[scan.roles] test`. `code deadcode` (a test path is an entry point, not a dead file), `code impact`, `code tests`, `code untested`, `code safe-delete`, `code rename-plan` and the `code_search` test demotion read it, so a test location you configure is honoured by all of them. The default list also names `spec/`, `specs/` and the `*Test.*`, `*Tests.*`, `*_spec.*` and `*_tests.*` file shapes.
-- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). The `definition` of a callers answer carries its `symbol_id`, `qualified_name` and `span`.
+- `code_refs` with relation `callers` takes a `symbol_id` as `name` and answers for the one definition it names, as `path` and `line` do (an id beside either is refused). An id names a definition's identity, not its file, so two identical definitions in different files share one: an id naming more than one is refused with each place, and the name with `path` and `line` picks one. Relation `implementations` takes the trait's name, not a `symbol_id`: the index lists implementations by trait name, which same-named traits share. The `definition` of a callers answer, the `definition` a use binds to, and each `implementations` row carry their `symbol_id`, `qualified_name` and `span`. When a file's precise resolver gave up, callers and implementations add the degraded count per reason and the first three paths to `resolution_note`.
+- `code_outline`, `code_refs` and `git_log` take `encoding`: `utf8` (default) counts columns in bytes, `utf16` counts UTF-16 code units as editors and the Language Server Protocol do. It changes the reported columns, never which rows are returned; the CLI flag is `--encoding`. A `code_refs` row whose file changed since the scan keeps its byte column, because the index holds no unit offsets for it, and the answer's `notes` says so.
 - `code_symbols` ranks the exact name first, then prefix, then substring; `fuzzy` adds fuzzy
   subsequence matches last. `kind` filters by symbol kind.
 - `code_read` takes `symbol` (plus `line` or `kind` when several definitions share the name) or a
@@ -72,8 +81,21 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   start waits for the code map to load, and while a scan runs it reads every file instead of
   using the trigram prefilter; both make it slower than the ones after it.
 - `code_search` returns pointers (path, `line` / `end_line`, symbol), not bodies. It reports the
-  lanes that ran and `lanes_unavailable` for the ones that did not. It needs a build with the
-  `code-search` feature; without it the call is an error naming the feature.
+  lanes that ran and `lanes_unavailable` for the ones that did not. A blank `query` is refused as
+  `invalid_argument`, not answered as an empty page. It needs a build with the `code-search`
+  feature; without it the call is an error naming the feature.
+- `basemind code search --near-path <path> --near-symbol <name>` (or `--near-line <n>`) boosts
+  the target's own file by five rank positions and the files importing it directly by two; they
+  move up that many places, they are not forced to the top. In the vector lane the query
+  embedding is pulled half way toward the target's signature and doc (or the covering symbol's),
+  and the boost runs after every other stage, each boosted hit carrying
+  `evidence: {near: {reason, boost}}` (`same_file` / `direct_importer`). Nothing is dropped.
+  `--snippet-lines <n>` (default 0, clamped to 40) adds up to `n` source lines from each hit's
+  first line as `snippet`, read from the working tree and counted against `--max-tokens`, so a
+  small budget keeps fewer hits; a file edited since the scan gets no snippet, since the indexed
+  line span no longer describes it. Both are engine and CLI parameters; the MCP `code_search` tool
+  does not advertise them because its schema sits at the `tools/list` byte ceiling (a call passing
+  them is refused as an unknown argument).
 - `[code_search.signal_rerank] enabled = true` (off by default) reorders the fused hits by pure
   path and kind signals, in rank positions: a definition chunk moves up 2, a test path down 3, a
   generated or vendored path down 5, and each directory level past four down 0.5 (at most 3).
@@ -102,7 +124,9 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   importing that file, grouped `by_depth`, `depth` hops out (default 1, at most 5). `cycles` lists
   the import cycles, smallest first; with `path`, only that file's own. Both report per-language
   coverage, and a language without an import resolver is reported as not analysed, never as having
-  no importers or no cycles. Type-only imports and Rust `mod` declarations are left out.
+  no importers or no cycles. `unresolved_languages` names those languages, `no_imports` names the
+  resolved languages whose files carry no import row, and `skipped_files` counts the files the graph
+  read no import of. Type-only imports and Rust `mod` declarations are left out.
 - `find_files` covers code, documents and every other file git tracks; a query with one typo still
   finds its file. `min_lines` lists code files of at least that many lines, largest first, as `{"<path>": <lines>}`.
 - `changed` on `code_grep`, `code_symbols`, `code_refs` (call sites), `find_files` and
@@ -111,13 +135,13 @@ symbol or span you need. Paths are repository-relative with forward slashes.
   changes since it left `main`), `A..B` diffed tree to tree, or `A...B`, what `B` changed since its
   merge base with `A` (`main...HEAD+importers`). Append `+importers` to add the files importing
   them. `code_search` ranks within the scope's files, so the best match in a change is found however
-  many better matches the rest of the repository holds; a scope too large for the vector lane to
-  name (more files than the live-content pre-filter holds) ranks eight times as deep and keeps
-  only the hits in it.
+  many better matches the rest of the repository holds; the vector lane asks the store for the
+  scope's contents in chunks of at most 2,000 and merges the per-chunk rankings, so a scope of
+  any size is ranked within itself, with no overfetch and no cut-off depth.
   The response counts the files in scope as `scope_files`; an empty scope is a result, an unknown
-  revision an error. A changed file in a language no import resolver reads has importers that are
-  unknown, not none: `+importers` adds none for it and the response lists the language under
-  `scope_importers_unknown`.
+  revision an error. A changed file in a language no import resolver reads, or in a language whose
+  files carry no import row, has importers that are unknown, not none: `+importers` adds none for it
+  and the response lists the language under `scope_importers_unknown`.
 
 Shell and Terraform files carry relations too. A shell `source` or `.` with a literal path is an
 import row (`source "$DIR/lib.sh"` has no literal and none), and every simple command is a call, so
@@ -127,7 +151,19 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. SQL `ALTER`, `DROP` and body references are not extracted.
+and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby and Swift have file-import resolvers too. C#,
+Kotlin and Scala resolve an import to the files declaring the namespace or package (and, when the
+imported type is known, only the file declaring it), indexed from each file's L1 `namespace` /
+`package` row. PHP first maps a `use` through the PSR-4 roots of the nearest `composer.json`, then
+through the same namespace index. Ruby resolves `require_relative` beside the importer and `require`
+under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
+gem, not an unresolved file. Swift maps `import Foo` to the directory of the `Foo` target in the
+nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
+declares it. SQL carries relations too: a query, view or function body is a call site on
+each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
+`ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
+included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
+`b.users`; a `WITH` binding is not a use of a table of the same name.
 
 ## Failures name their fix
 
@@ -150,13 +186,18 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   by the resolution facts), `name_only` (a callee named alike), `name_unique` (named alike, and the only
   definition of the name) or `path_match` (a call by a literal route path), the last three listed
   and never proven; only `name_unique` is followed, and only with `--follow-name-unique`. Call sites that bind to
-  another definition are not callers and are left out.
+  another definition are not callers and are left out. `coverage.resolution_degraded` counts, per
+  reason, the files whose precise resolver gave up, with the first three paths: a call set that is
+  name-only for one of them is not proof that nothing calls the target. The scan summary prints the
+  same counts, so a scan that degraded a file says so on its own.
   `--symbol-path <file>` (with `--symbol-line <n>` for two definitions of one name in a file) pins
   a symbol target to that one definition, so only its callers are listed; a plain name targets every
   definition with that name, up to 256, and `targets_truncated` says when more exist. Each caller
   row's `holder` gives the file, name, first line, kind and `symbol_id` of the definition holding the site;
   `--symbol <symbol_id>` pins that one definition, so the next hop is the same query as the `--symbol-path`
-  and `--symbol-line` form (a `symbol_id` is found by scanning the indexed outlines, so it costs a pass over them).
+  and `--symbol-line` form (a `symbol_id` is resolved from a map of the indexed outlines, built once per
+  index generation and reused until the index changes); two identical definitions in different files share an id, which is refused with each place, and the
+  name with `--symbol-path` and `--symbol-line` picks one.
   Each impacted file (an importer reached or a file holding a caller, targets excluded) is counted
   once in `impacted_files` and in its `buckets` count: `prod`, `config`, `test` or `external`
   (vendored or third-party code), judged from the path. `order` lists what to change first: the
@@ -171,8 +212,18 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   holding it) and the diff hunks that overlap it; `base` and `head` name the commits. A file git
   pairs with a rename is one `renamed` entry in `files` naming its `old_path`, and its symbols pair
   across the rename. Changed files in a language with no outline are listed by extension in
-  `unresolved_languages`. A renamed symbol is one removed and one added; dependents of the changed
-  symbols are not part of `changes` yet. A diff against the working tree is refused.
+  `unresolved_languages`. Each symbol also carries `dependents`, read from the index of its own
+  revision: `side` is `head` for a symbol present at head and `base` for a removed one, `revision`
+  names the commit that index holds, and `callers` (file and line), `importers` (the files importing
+  the defining file) and `tests` (the caller and importer files with the `test` path role) follow;
+  a caller or importer list stops at 200 entries and `truncated` says when it did.
+  File content behind those indexes comes from the revision's git objects, never the working tree, so
+  a dirty work tree changes neither the lists nor `revision`; the answer says in `notes` that the
+  work tree is dirty. A revision whose index is absent is named in `notes` with the `basemind scan
+  --rev <sha>` call that provides it. A revision view is scanned for content and holds call sites
+  but no resolved import edges, so importers of removed symbols are listed only when that index has
+  them, which `notes` says. A renamed symbol is one removed and one added. A diff against the
+  working tree is refused.
 - `basemind code cycles` lists import cycles, smallest first, each with an import chain that closes
   it; `--path` narrows to a file or directory and `--max-size` drops larger cycles.
   `basemind code cycles --check <from> <to>` says whether `from` importing `to` would close a cycle.
@@ -268,7 +319,8 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   Python and Java the resolved references decide first: a definition none binds to is `medium` while
   other identifiers spell its name, and the reason counts them; a file without resolution facts, or a
   report made while the resolve pass is unfinished, keeps the name judgement. Definitions are judged
-  for Rust, Go, Python, JavaScript, TypeScript, TSX and Java only; a decorator (Python, JavaScript,
+  for Rust, Go, Python, JavaScript, TypeScript, TSX, Java, C#, Kotlin, Scala, PHP, Ruby and Swift
+  only; a decorator (Python, JavaScript,
   TypeScript) or an annotation (Java) lowers a tier to `low` and is named in the reason;
   `symbols_not_judged` lists the indexed languages whose definitions are not judged, and `coverage`
   gives each language's analysed kinds and what the analysis cannot see.
@@ -286,8 +338,10 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   route (`import` or `call`), the grade of the weakest edge on it (`imported`, `same_file`,
   `path_match` or `name_only`; only the first two are proven), the `evidence` that ties it to the
   target (`import`: a resolved import route; `name_call`: a call site naming the target;
-  `name_convention`: the file is named after the target's file, as `foo_test.rs`, `test_foo.py`,
-  `foo.test.ts` and `FooTest.java` are for `foo`), its framework and a command that runs
+  `co_change`: a commit in the git-history index's 90-day window changed the test file and a target
+  together, present only when that index answers for HEAD; `name_convention`: the file is named
+  after the target's file, as `foo_test.rs`, `test_foo.py`, `foo.test.ts` and `FooTest.java` are for
+  `foo`), its framework and a command that runs
   it, and `run` lists the distinct commands. Frameworks are cargo, pytest, go, rspec and, for
   JavaScript and TypeScript, vitest or jest as the root `package.json` names them.
 - `basemind code untested` lists the symbols of production files that no test file reaches through

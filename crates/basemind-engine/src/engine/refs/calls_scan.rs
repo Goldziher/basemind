@@ -42,8 +42,31 @@ pub(crate) fn scan_calls(
     cursor_after: Option<&[u8]>,
     scope: Option<&ChangeScope>,
 ) -> Result<(CallScanPage, u64), EngineError> {
+    scan_calls_admitting(idx, name, matching, limit, cursor_after, scope, &|_| true)
+}
+
+/// [`scan_calls`] that also lists only the call sites in files `admit` accepts: a refused file's
+/// sites neither list nor count, nor use up the scan's cap.
+pub(crate) fn scan_calls_admitting(
+    idx: &dyn IndexView,
+    name: &str,
+    matching: Matching,
+    limit: usize,
+    cursor_after: Option<&[u8]>,
+    scope: Option<&ChangeScope>,
+    admit: &dyn Fn(&RelPath) -> bool,
+) -> Result<(CallScanPage, u64), EngineError> {
     let generation = idx.live_keys().fingerprint();
-    let page = scan_calls_until_hit(idx, name, matching, limit, cursor_after, scope, SCAN_KEYS_EXAMINED_MAX)?;
+    let page = scan_calls_until_hit(
+        idx,
+        name,
+        matching,
+        limit,
+        cursor_after,
+        scope,
+        SCAN_KEYS_EXAMINED_MAX,
+        admit,
+    )?;
     Ok((page, generation))
 }
 
@@ -55,6 +78,7 @@ const EMPTY_PAGE_WINDOWS_MAX: usize = 4;
 /// [`scan_calls_where`] over the name filter, rescanning from where a window stopped for as long as
 /// the page found nothing, for at most [`EMPTY_PAGE_WINDOWS_MAX`] windows of `examine_cap` keys. A
 /// page with a hit, or one that reached the end, is returned as it is.
+#[allow(clippy::too_many_arguments, reason = "the scan's window and filters, all needed per window")]
 fn scan_calls_until_hit(
     idx: &dyn IndexView,
     name: &str,
@@ -63,14 +87,17 @@ fn scan_calls_until_hit(
     cursor_after: Option<&[u8]>,
     scope: Option<&ChangeScope>,
     examine_cap: usize,
+    admit: &dyn Fn(&RelPath) -> bool,
 ) -> Result<CallScanPage, EngineError> {
     let finder = memchr::memmem::Finder::new(name.as_bytes());
     let mut after = cursor_after.map(<[u8]>::to_vec);
     let mut windows = 1;
     loop {
         let page = scan_calls_where(idx, name, limit, after.as_deref(), examine_cap, |callee, path| {
-            (names_call(&finder, callee, name, matching) && crate::engine::changed::admits(scope, path))
-                .then_some(Kept::NAME_ONLY)
+            (names_call(&finder, callee, name, matching)
+                && crate::engine::changed::admits(scope, path)
+                && admit(path))
+            .then_some(Kept::NAME_ONLY)
         })?;
         match &page.stopped_after {
             Some(stop) if page.hits.is_empty() && windows < EMPTY_PAGE_WINDOWS_MAX => {

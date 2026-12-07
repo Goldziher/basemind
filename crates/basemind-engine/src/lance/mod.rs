@@ -11,6 +11,8 @@
 //! MCP server (multi-thread tokio) can share the same sync API surface without each callsite
 //! worrying about runtime context.
 
+#[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+pub mod backend;
 mod batch;
 #[cfg(feature = "documents")]
 pub mod docs;
@@ -496,7 +498,7 @@ impl LanceStore {
         tables: &[(&str, lancedb::arrow::arrow_schema::SchemaRef)],
         session: Arc<lancedb::Session>,
     ) -> Result<Self> {
-        let runtime = runtime::store().context("build the vector store's tokio runtime")?;
+        let runtime = runtime::store()?;
         let uri = dir.to_string_lossy().into_owned();
         let connection = runtime
             .block_on(async { lancedb::connect(&uri).session(session).execute().await })
@@ -536,60 +538,73 @@ impl LanceStore {
     /// Delete every `code_chunks` row of the contents `hashes`, batching them into `IN (...)`
     /// predicates so a purge of N contents is a handful of deletes rather than N table versions.
     /// Idempotent: a content with no rows is a no-op.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be opened or written.
     #[cfg(feature = "code-search")]
-    pub fn delete_code_chunks_for_content(&self, hashes: &[String]) -> Result<()> {
+    pub fn delete_code_chunks_for_content(&self, hashes: &[String]) -> Result<(), RetrievalError> {
         // Each batch is one delete transaction (a new table version plus a scan of `content_hash`),
         // so a large purge is dominated by the batch COUNT; 2000 literals keep the predicate small.
         const BATCH: usize = 2_000;
         if hashes.is_empty() {
             return Ok(());
         }
-        self.inner.rt().block_on(async {
-            let table = self
-                .inner
-                .connection
-                .open_table(schema::CODE_CHUNKS_TABLE)
-                .execute()
-                .await
-                .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
-            for batch in hashes.chunks(BATCH) {
-                table
-                    .delete(&content_in(batch))
+        self.inner
+            .rt()
+            .block_on(async {
+                let table = self
+                    .inner
+                    .connection
+                    .open_table(schema::CODE_CHUNKS_TABLE)
+                    .execute()
                     .await
-                    .with_context(|| format!("delete {} contents from {}", batch.len(), schema::CODE_CHUNKS_TABLE))?;
-                self.after_commit(&table, schema::CODE_CHUNKS_TABLE).await;
-            }
-            anyhow::Ok(())
-        })
+                    .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
+                for batch in hashes.chunks(BATCH) {
+                    table.delete(&content_in(batch)).await.with_context(|| {
+                        format!("delete {} contents from {}", batch.len(), schema::CODE_CHUNKS_TABLE)
+                    })?;
+                    self.after_commit(&table, schema::CODE_CHUNKS_TABLE).await;
+                }
+                anyhow::Ok(())
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 
     /// The distinct contents the `code_chunks` table holds rows for.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be opened or read.
     #[cfg(feature = "code-search")]
-    pub fn code_content_hashes(&self) -> Result<ahash::AHashSet<String>> {
-        self.inner.rt().block_on(async {
-            let table = self
-                .inner
-                .connection
-                .open_table(schema::CODE_CHUNKS_TABLE)
-                .execute()
-                .await
-                .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
-            let mut stream = table
-                .query()
-                .select(lancedb::query::Select::columns(&["content_hash"]))
-                .execute()
-                .await
-                .context("list code_chunks contents")?;
-            let mut hashes = ahash::AHashSet::new();
-            while let Some(batch) = stream.try_next().await.context("read code_chunks contents")? {
-                let column = batch
-                    .column_by_name("content_hash")
-                    .and_then(|c| c.as_any().downcast_ref::<StringArray>())
-                    .ok_or_else(|| anyhow!("`content_hash` column missing"))?;
-                hashes.extend((0..column.len()).map(|i| column.value(i).to_string()));
-            }
-            anyhow::Ok(hashes)
-        })
+    pub fn code_content_hashes(&self) -> Result<ahash::AHashSet<String>, RetrievalError> {
+        self.inner
+            .rt()
+            .block_on(async {
+                let table = self
+                    .inner
+                    .connection
+                    .open_table(schema::CODE_CHUNKS_TABLE)
+                    .execute()
+                    .await
+                    .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
+                let mut stream = table
+                    .query()
+                    .select(lancedb::query::Select::columns(&["content_hash"]))
+                    .execute()
+                    .await
+                    .context("list code_chunks contents")?;
+                let mut hashes = ahash::AHashSet::new();
+                while let Some(batch) = stream.try_next().await.context("read code_chunks contents")? {
+                    let column = batch
+                        .column_by_name("content_hash")
+                        .and_then(|c| c.as_any().downcast_ref::<StringArray>())
+                        .ok_or_else(|| anyhow!("`content_hash` column missing"))?;
+                    hashes.extend((0..column.len()).map(|i| column.value(i).to_string()));
+                }
+                anyhow::Ok(hashes)
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 
     /// KNN over the `code_chunks` table. `Some(live)` restricts it to those contents, so another
@@ -597,45 +612,56 @@ impl LanceStore {
     /// nothing. `None` ranks every row and leaves the restriction to the caller, which drops a hit
     /// no live file holds (a view of more than [`CODE_LIVE_PREFILTER`] files). Returns pointer hits
     /// (chunk id + span + symbol + distance), best-first.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the table cannot be read or the query vector has another
+    /// dimension than the store.
     #[cfg(feature = "code-search")]
     pub fn search_code_chunks(
         &self,
         query: Vec<f32>,
         limit: usize,
         live: Option<&[String]>,
-    ) -> Result<Vec<CodeChunkHit>> {
+    ) -> Result<Vec<CodeChunkHit>, RetrievalError> {
         if query.len() != usize::from(self.inner.dim) {
-            return Err(anyhow!(
-                "query vector dim {} does not match store dim {}",
-                query.len(),
-                self.inner.dim
+            return Err(RetrievalError::Store(
+                format!(
+                    "query vector dim {} does not match store dim {}",
+                    query.len(),
+                    self.inner.dim
+                )
+                .into(),
             ));
         }
         if live.is_some_and(<[String]>::is_empty) {
             return Ok(Vec::new());
         }
-        self.inner.rt().block_on(async {
-            let table = self
-                .inner
-                .connection
-                .open_table(schema::CODE_CHUNKS_TABLE)
-                .execute()
-                .await
-                .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
-            let mut q = table
-                .vector_search(query)
-                .context("build code chunk vector search")?
-                .limit(limit);
-            if let Some(live) = live {
-                q = q.only_if(content_in(live));
-            }
-            let mut stream = q.execute().await.context("run code chunk search")?;
-            let mut hits = Vec::new();
-            while let Some(batch) = stream.try_next().await.context("stream next batch")? {
-                decode_code_chunk_hits(&batch, &mut hits)?;
-            }
-            anyhow::Ok(hits)
-        })
+        self.inner
+            .rt()
+            .block_on(async {
+                let table = self
+                    .inner
+                    .connection
+                    .open_table(schema::CODE_CHUNKS_TABLE)
+                    .execute()
+                    .await
+                    .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
+                let mut q = table
+                    .vector_search(query)
+                    .context("build code chunk vector search")?
+                    .limit(limit);
+                if let Some(live) = live {
+                    q = q.only_if(content_in(live));
+                }
+                let mut stream = q.execute().await.context("run code chunk search")?;
+                let mut hits = Vec::new();
+                while let Some(batch) = stream.try_next().await.context("stream next batch")? {
+                    decode_code_chunk_hits(&batch, &mut hits)?;
+                }
+                anyhow::Ok(hits)
+            })
+            .map_err(|error| RetrievalError::store(&error))
     }
 }
 
@@ -845,6 +871,18 @@ fn content_in(hashes: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("content_hash IN ({list})")
+}
+
+/// `chunk_id IN ('a:0', 'a:1')` over `ids`: the rows of one batch, leaving its content's other
+/// chunks in place.
+#[cfg(feature = "code-search")]
+fn chunk_in(ids: &[String]) -> String {
+    let list = ids
+        .iter()
+        .map(|id| format!("'{}'", escape_sql_literal(id)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("chunk_id IN ({list})")
 }
 
 /// Single-quote escape for the simple SQL-literal predicates we use.

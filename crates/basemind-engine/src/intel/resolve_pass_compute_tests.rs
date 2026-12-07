@@ -166,6 +166,7 @@ fn a_pass_after_the_warm_up_resolves_nothing_and_matches_independent_resolution(
         MaxFootprint::Keyword(crate::config::FootprintKeyword::Off),
         3,
         &crate::scanner::ScanCancel::new(),
+        &crate::events::Sink::process_default(),
     )
     .expect("a warmer");
     for snapshot in &fx.files {

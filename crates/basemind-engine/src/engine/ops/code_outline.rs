@@ -8,6 +8,7 @@ use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
 use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness;
+use crate::engine::rev_source::ContentSource;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::code::{
     CodeOutlineParams, OutlineMetrics, OutlineResponse, OutlineSymbol, SymbolSpan, kind_to_str,
@@ -43,16 +44,22 @@ impl Workspace {
         // Path-keyed: served from the in-RAM map when it is warm, else from the one blob. Waiting for
         // the map here would make a one-shot CLI call decode the whole corpus to outline one file.
         let cache = self.cache.load_full();
-        let (file, entry, l1) = {
+        let (entry, l1) = {
             let store = self.store_read();
-            let (entry, l1) = freshness::indexed_outline(&store, &cache, &p.path)
-                .ok_or_else(|| not_indexed_in(&store, &self.root, "code_outline", &p.path))?;
-            (indexed_file(self, &store, "code_outline", &p.path)?, entry, l1)
+            freshness::indexed_outline(&store, &cache, &p.path)
+                .ok_or_else(|| not_indexed_in(&store, &self.root, "code_outline", &p.path))?
         };
-
+        let content = ContentSource::of(self, "code_outline")?;
         let max_bytes = self.config.scan.max_file_bytes;
-        let live = freshness::load(&file, (&entry).into(), max_bytes)
-            .map_err(|reason| freshness::unloadable("code_outline", &p.path, reason, max_bytes))?;
+        let live = match &content {
+            // The view's tree stands behind the index: its bytes are the indexed content.
+            Some(content) => freshness::indexed_bytes((&entry).into(), content.load("code_outline", &p.path)?),
+            None => {
+                let file = indexed_file(self, &self.store_read(), "code_outline", &p.path)?;
+                freshness::load(&file, (&entry).into(), max_bytes)
+                    .map_err(|reason| freshness::unloadable("code_outline", &p.path, reason, max_bytes))?
+            }
+        };
         // A page of an edited file is a page of what it holds now, which no index generation
         // describes: its cursor is bound to those bytes too.
         let snapshot = if live.fresh {
@@ -76,6 +83,7 @@ impl Workspace {
             None => 0,
         };
         let with_metrics = p.metrics.unwrap_or(false);
+        let encoding = p.encoding;
         let (limit, limit_clamped) = search_limit(p.limit, OUTLINE_LIMIT_DEFAULT);
 
         let l1 = if live.fresh {
@@ -99,14 +107,18 @@ impl Workspace {
                 let end_line = end_line_of(&newlines, line, symbol.end_byte as usize, source.len());
                 OutlineSymbol {
                     name: symbol.name.clone(),
-                    kind: kind_to_str(symbol.kind),
+                    kind: (kind_to_str(symbol.kind)).to_string(),
                     line,
                     end_line,
                     signature: symbol.signature.clone(),
                     symbol_id,
                     qualified_name: symbol.scope.qualified_name.clone(),
-                    span: symbol.scope.has_span().then(|| SymbolSpan::from(&symbol.scope)),
+                    span: symbol
+                        .scope
+                        .has_span()
+                        .then(|| SymbolSpan::at(&symbol.scope, &source, encoding)),
                     is_test: symbol.scope.is_test,
+                    exported: symbol.scope.exported,
                     metrics: with_metrics
                         .then_some(symbol.scope.metrics)
                         .flatten()
@@ -144,7 +156,7 @@ impl Workspace {
             stale,
             symbols,
             truncated: imports_omitted > 0,
-            truncated_reason: (imports_omitted > 0).then_some("imports"),
+            truncated_reason: (imports_omitted > 0).then_some(("imports").to_string()),
             omitted: imports_omitted,
             imports,
             next_cursor: (next < total).then(|| Cursor::encode_in_memory(next as u64, snapshot)),

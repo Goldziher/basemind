@@ -32,7 +32,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
     let root = dir.path().to_path_buf();
     let root = root.as_path();
     commit(root, &[(FILE, V1.as_bytes())], "v1");
-    let repo = crate::git::Repo::discover(root).expect("repo");
+    let repo = Arc::new(crate::git::Repo::discover(root).expect("repo"));
     let sha = repo.resolve_rev("HEAD").expect("head");
     let mut store = Store::open(root, &view_name_for_rev(&sha[..7])).expect("open the rev view");
     scan(
@@ -40,7 +40,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
         &mut store,
         &Config::with_defaults(),
         ScanSource::Rev {
-            repo: &repo,
+            repo: repo.clone(),
             sha: sha.clone(),
         },
         EmbedMode::Deferred,
@@ -51,7 +51,7 @@ fn rev_view(since: Since) -> (tempfile::TempDir, Workspace) {
         Since::Edited => std::fs::write(root.join(FILE), V2).expect("edit"),
         Since::Deleted => std::fs::remove_file(root.join(FILE)).expect("delete"),
     }
-    let workspace = workspace(store, root, Some(Arc::new(repo)));
+    let workspace = workspace(store, root, Some(repo));
     (dir, workspace)
 }
 
@@ -188,4 +188,94 @@ fn a_path_the_revision_view_does_not_index_is_refused_by_name() {
         .expect_err("not in the revision")
         .to_string();
     assert!(error.contains("`src/later.rs` is not indexed in revision "), "{error}");
+}
+
+/// Before the fix, `code_symbols` re-read the working tree: `alpha` came back at the edited file's
+/// line 5, flagged stale, where the revision has it at line 2.
+#[test]
+fn code_symbols_in_a_revision_view_keep_the_revisions_line_and_are_never_stale() {
+    let (_dir, ws) = rev_view(Since::Edited);
+    let response = ws
+        .code_symbols(serde_json::from_value(serde_json::json!({ "name": "alpha" })).expect("code_symbols arguments"))
+        .expect("code_symbols");
+    let rows: Vec<(u32, bool)> = response.results.iter().map(|hit| (hit.line, hit.stale)).collect();
+    assert_eq!(rows, vec![(2, false)]);
+    assert!(response.stale.is_empty(), "{:?}", response.stale);
+}
+
+#[test]
+fn code_outline_in_a_revision_view_ignores_working_tree_edits() {
+    let (_dir, ws) = rev_view(Since::Edited);
+    let response = ws
+        .code_outline(serde_json::from_value(serde_json::json!({ "path": FILE })).expect("code_outline arguments"))
+        .expect("code_outline");
+    let text = serde_json::to_string(&response).expect("serialize");
+    assert!(text.contains("alpha"), "{text}");
+    assert!(!text.contains("\"stale\":true"), "{text}");
+}
+
+#[test]
+fn find_files_in_a_revision_view_lists_the_revisions_tree_not_the_git_index() {
+    let (_dir, ws) = rev_view(Since::Edited);
+    commit(&ws.root, &[("src/later.rs", b"pub fn later() {}\n")], "later");
+    let response = ws
+        .find_files(serde_json::from_value(serde_json::json!({})).expect("find_files arguments"))
+        .expect("find_files");
+    let text = serde_json::to_string(&response.files).expect("serialize");
+    assert!(text.contains(FILE), "{text}");
+    assert!(
+        !text.contains("src/later.rs"),
+        "a file of a later commit is not in the revision: {text}"
+    );
+}
+
+/// A workspace over the staged view: the git index holds `STAGED`, the working tree `V2`.
+fn staged_view() -> (tempfile::TempDir, Workspace) {
+    init_isolated_cache();
+    let dir = empty_repo();
+    let root = dir.path().to_path_buf();
+    commit(&root, &[(FILE, V1.as_bytes())], "v1");
+    std::fs::write(root.join(FILE), STAGED).expect("stage content");
+    let added = crate::testing::git_command()
+        .args(["add", FILE])
+        .current_dir(&root)
+        .status()
+        .expect("git in PATH");
+    assert!(added.success());
+    std::fs::write(root.join(FILE), V2).expect("working tree content");
+    let repo = Arc::new(crate::git::Repo::discover(&root).expect("repo"));
+    let mut store = Store::open(&root, crate::store::VIEW_STAGED).expect("open the staged view");
+    scan(
+        &root,
+        &mut store,
+        &Config::with_defaults(),
+        ScanSource::Staged(repo.clone()),
+        EmbedMode::Deferred,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan the staged index");
+    let workspace = workspace(store, &root, Some(repo));
+    (dir, workspace)
+}
+
+/// The git index's content: the marker is on line 3, as in `V1`.
+const STAGED: &str = "// header\npub fn alpha() -> u32 {\n    7 // MARKER_STAGED\n}\n";
+
+/// Before the fix, the staged view read the working tree: the symbol body held `MARKER_V2` and the
+/// grep for `MARKER_STAGED` found nothing.
+#[test]
+fn a_symbol_of_the_staged_view_is_the_index_blob_not_the_working_tree() {
+    let (_dir, ws) = staged_view();
+    let Ok(CodeReadResult::Symbol(symbol)) = read(&ws, serde_json::json!({ "path": FILE, "symbol": "alpha" })) else {
+        panic!("alpha did not read");
+    };
+    assert!(symbol.body.contains("MARKER_STAGED"), "{}", symbol.body);
+    assert!(!symbol.stale);
+}
+
+#[test]
+fn a_grep_of_the_staged_view_matches_the_staged_lines() {
+    let (_dir, ws) = staged_view();
+    assert_eq!(grep_lines(&ws, "MARKER_STAGED").0, vec![3]);
+    assert_eq!(grep_lines(&ws, "MARKER_V2").0, Vec::<u32>::new());
 }

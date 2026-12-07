@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::scanner::{
     EmbedMode, FileResult, FileStatus, NullObserver, Retrieval, ScanCancel, ScanError, ScanObserver, ScanReport,
-    ScanSource, scan_with_observer,
+    ScanSource, scan_with_observer_with_sink,
 };
 use crate::scanner_drive::{DriveOutcome, ScanDrive, drive_scan};
-use crate::scanner_file::scanner_pool;
+use crate::scanner_file::scan_pool;
 use crate::scanner_filter::IndexFilter;
 use crate::scanner_flush::{
     REQUEUE_PER_INCREMENTAL, derive_scope, flush_code_removals_if_any, flush_vector_lanes, maintain_lance_if_open,
@@ -55,7 +55,7 @@ pub fn scan_paths_with_cancel(
 }
 
 /// [`scan_paths_with_cancel`] reporting each file's outcome to `observer`. The incremental
-/// counterpart of [`scan_with_observer`]; the same drive loop, so the same O(chunk) bound holds
+/// counterpart of [`crate::scanner::scan_with_observer`]; the same drive loop, so the same O(chunk) bound holds
 /// even when a watcher hands over a very large touched set.
 #[allow(clippy::too_many_arguments)]
 pub fn scan_paths_with_observer(
@@ -68,7 +68,36 @@ pub fn scan_paths_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
-    scan_paths_inner(root, store, config, paths, embed, cancel, observer, false, retrieval)
+    scan_paths_with_observer_with_sink(
+        &crate::events::Sink::process_default(),
+        root,
+        store,
+        config,
+        paths,
+        embed,
+        cancel,
+        observer,
+        retrieval,
+    )
+}
+
+/// [`scan_paths_with_observer`] reporting to the engine's `events` sink instead of the process
+/// default.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_paths_with_observer_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    paths: &[PathBuf],
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+) -> Result<ScanReport, ScanError> {
+    scan_paths_inner(
+        root, store, config, paths, embed, cancel, observer, false, retrieval, events,
+    )
 }
 
 /// [`scan_paths_with_observer`] for paths a person or an agent named (`basemind rescan <paths>`,
@@ -87,7 +116,37 @@ pub fn scan_named_paths_with_observer(
     observer: &mut dyn ScanObserver,
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
-    scan_paths_inner(root, store, config, paths, embed, cancel, observer, true, retrieval)
+    scan_paths_inner(
+        root,
+        store,
+        config,
+        paths,
+        embed,
+        cancel,
+        observer,
+        true,
+        retrieval,
+        &crate::events::Sink::process_default(),
+    )
+}
+
+/// [`scan_named_paths_with_observer`] reporting to the engine's `events` sink instead of the
+/// process default.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_named_paths_with_observer_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    paths: &[PathBuf],
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+) -> Result<ScanReport, ScanError> {
+    scan_paths_inner(
+        root, store, config, paths, embed, cancel, observer, true, retrieval, events,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -101,6 +160,7 @@ fn scan_paths_inner(
     observer: &mut dyn ScanObserver,
     verify_named: bool,
     retrieval: Retrieval,
+    events: &crate::events::Sink,
 ) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
@@ -110,10 +170,11 @@ fn scan_paths_inner(
     crate::scanner_integrity::claim_writer(store)?;
     // A changed manifest or lockfile re-resolves the dependency documentation, which a full pass does.
     if crate::scanner_integrity::needs_full_rebuild(store)? || crate::deps_docs::manifest_touched(root, config, paths) {
-        return scan_with_observer(root, store, config, source, embed, cancel, observer, retrieval);
+        return scan_with_observer_with_sink(events, root, store, config, source, embed, cancel, observer, retrieval);
     }
     store.retry_vector_store();
     let mut filter = IndexFilter::new(root, config, retrieval)?;
+    filter.set_events(events.clone());
     if verify_named {
         filter.verify_blobs();
     }
@@ -308,10 +369,14 @@ fn scan_paths_inner(
     }
 
     let precise = config.code_intel.precise_resolution;
-    let pool = scanner_pool(config.resources.scan_threads)?;
+    let pool = scan_pool(config.resources.scan_threads)?;
+    let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
+    let mut resolved = false;
     run_optional_lane(LANE_RESOLVE, || {
         let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
         let complete = pool.install(crate::spans::carry(|| {
+            // The resolve pass builds its admission gate on this pool worker. ~keep
+            let _scope = crate::engine::pools::enter(&resolve_pools);
             crate::intel::resolve_state::run_watcher_pass(root, store, precise, &covered, resolve_was_owed, || {
                 crate::intel::resolve_pass::resolve_pass_incremental(
                     root,
@@ -323,9 +388,12 @@ fn scan_paths_inner(
                     },
                     precise,
                     config.resources.max_footprint_mb,
+                    &config.code_intel.ruby_load_paths,
+                    events,
                 )
             })
         }));
+        resolved = complete;
         if complete
             && !resolve_was_owed
             && let Some(db) = store.index_db.as_ref()
@@ -334,6 +402,13 @@ fn scan_paths_inner(
             tracing::warn!(%error, "resolve pass: could not clear the owed mark");
         }
     });
+    // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
+    // keeps the summary the last completed one recorded rather than clearing it.
+    if resolved {
+        let resolution_degraded = crate::intel::degraded::sweep(store);
+        report.resolution_degraded = resolution_degraded.clone();
+        store.write_status_resolution(resolution_degraded.as_ref());
+    }
 
     flush_vector_lanes(
         store,

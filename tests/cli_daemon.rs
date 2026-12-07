@@ -57,6 +57,8 @@ impl Env {
             .env("BASEMIND_COMMS_DIR", self.comms_dir())
             .env("BASEMIND_AGENT_ID", "cli-daemon-test")
             .env("BASEMIND_EMBED_BACKGROUND", "false")
+            // A command runs in process unless a test starts the daemon itself.
+            .env("BASEMIND_NO_AUTOSPAWN", "1")
             .stdin(Stdio::null());
         cmd
     }
@@ -277,6 +279,25 @@ fn memory_put_in_a_never_scanned_workspace_says_to_scan() {
     );
 }
 
+/// A key no reader could name is the caller's argument, refused before any note is written (#790).
+#[test]
+fn memory_put_refuses_an_empty_key() {
+    if !cfg!(feature = "memory") {
+        return;
+    }
+    let env = Env::new();
+    assert_eq!(code(&env.run(&["scan", "--quiet"])), 0);
+    for key in ["", "   "] {
+        let refused = env.run(&["memory", "put", key, "a note"]);
+        assert_eq!(code(&refused), 2, "{key:?}: {}", text(&refused));
+        assert!(
+            text(&refused).contains("must not be empty"),
+            "{key:?}: {}",
+            text(&refused)
+        );
+    }
+}
+
 /// With no daemon up, `memory clear` refuses busy while another process holds the index, names the
 /// fix, and leaves the notes.
 #[test]
@@ -404,6 +425,58 @@ fn live_daemon_serves_rescan_memory_and_blocks_destructive_commands() {
         text(&blobs)
     );
     assert!(text(&blobs).contains("daemon"), "{}", text(&blobs));
+}
+
+/// A CLI command's `--workspace-id`/`--group-id` reach the daemon through the relay hello, and the
+/// pool hosts the named workspace: two ids at one root answer from two different cache
+/// directories, and the root-derived key is unchanged when no id is given.
+#[test]
+fn caller_supplied_ids_name_the_workspace_the_daemon_hosts() {
+    let env = Env::new();
+    let _daemon = Daemon::start(&env);
+
+    let status = |id: &str, group: &str| {
+        let out = env.run(&["--workspace-id", id, "--group-id", group, "--json", "status"]);
+        assert_eq!(code(&out), 0, "status for {id}: {}", text(&out));
+        json(&out)
+    };
+    let first = status("id-one", "group-one");
+    let second = status("id-two", "group-two");
+    assert_eq!(first["workspace_id"], "id-one");
+    assert_eq!(first["group_id"], "group-one");
+    assert_eq!(second["workspace_id"], "id-two");
+    assert_eq!(second["group_id"], "group-two");
+    let dir = |status: &serde_json::Value| status["cache_dir"].as_str().expect("cache_dir").to_string();
+    assert!(dir(&first).ends_with("/workspaces/id-one"), "{}", dir(&first));
+    assert!(dir(&second).ends_with("/workspaces/id-two"), "{}", dir(&second));
+    assert_ne!(dir(&first), dir(&second), "two ids at one root open disjoint caches");
+
+    let default = json(&env.run(&["--json", "status"]));
+    assert_ne!(
+        dir(&default),
+        dir(&first),
+        "the root-derived key is a different workspace"
+    );
+
+    // A forwarded `scan` carries the ids too: the daemon writes the workspace the id names, which
+    // did not exist before the scan, and not the root-derived one.
+    let fresh = env.home.path().join(CACHE_DIR).join(WORKSPACES_DIR).join("id-three");
+    assert!(!fresh.exists(), "the id's workspace starts absent");
+    let scan = env.run(&[
+        "--workspace-id",
+        "id-three",
+        "--group-id",
+        "group-three",
+        "scan",
+        "--quiet",
+    ]);
+    assert_eq!(code(&scan), 0, "forwarded scan: {}", text(&scan));
+    assert!(text(&scan).contains("via daemon"), "{}", text(&scan));
+    assert!(
+        fresh.join("views/working/index.msgpack").is_file(),
+        "the forwarded scan wrote {}",
+        fresh.display()
+    );
 }
 
 /// Wait until a scan holding on `gate` reports it is held, failing if `child` exits first.
@@ -652,4 +725,89 @@ fn a_view_independent_git_call_on_another_view_is_forwarded_and_answers_alike() 
         calls.len(),
         "each repository-only call is forwarded; the symbol history is not"
     );
+}
+
+/// Run every call in `calls` at once, each as its own process, and collect what each printed.
+fn run_concurrently(env: &Env, calls: &[&[&str]]) -> Vec<(i32, String, String)> {
+    let children: Vec<Child> = calls
+        .iter()
+        .map(|args| {
+            env.command(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn basemind")
+        })
+        .collect();
+    children
+        .into_iter()
+        .map(|child| {
+            let out = child.wait_with_output().expect("wait basemind");
+            (code(&out), answer(&out), diagnostics(&out))
+        })
+        .collect()
+}
+
+/// With no daemon, concurrent read-only queries queue on the index instead of one exiting busy:
+/// every call exits 0 with the answer a serial run gives.
+#[test]
+fn two_concurrent_cli_queries_both_read_the_index() {
+    let env = Env::new();
+    let scan = env.run(&["scan", "--quiet"]);
+    assert_eq!(code(&scan), 0, "{}", text(&scan));
+    let call: &[&str] = &["--json", "code", "refs", "alpha"];
+    let serial = env.run(call);
+    assert_eq!(code(&serial), 0, "{}", text(&serial));
+
+    for (exit, printed, diagnostic) in run_concurrently(&env, &[call, call, call, call]) {
+        assert_eq!(exit, 0, "a concurrent query must not exit busy: {diagnostic}");
+        assert_eq!(printed, answer(&serial), "a concurrent query answered differently");
+    }
+}
+
+/// Concurrent `git log` calls answer from the same source as a serial one: none falls back to a live
+/// walk that pages differently, and none carries the live-walk notice.
+#[test]
+fn concurrent_git_log_answers_match_the_serial_answer() {
+    let env = Env::new();
+    let scan = env.run(&["scan", "--quiet"]);
+    assert_eq!(code(&scan), 0, "{}", text(&scan));
+    let call: &[&str] = &["--json", "git", "log", "--path", "a.rs", "--limit", "5"];
+    let serial = env.run(call);
+    assert_eq!(code(&serial), 0, "{}", text(&serial));
+
+    for (exit, printed, diagnostic) in run_concurrently(&env, &[call, call, call, call]) {
+        assert_eq!(exit, 0, "{diagnostic}");
+        assert_eq!(printed, answer(&serial), "a concurrent git log answered differently");
+        assert!(!printed.contains("\"notice\""), "a live-walk notice: {printed}");
+    }
+}
+
+/// A forwardable query with no daemon and autospawn allowed starts one, which then hosts the call.
+#[test]
+fn a_forwardable_query_starts_the_daemon_unless_autospawn_is_off() {
+    let env = Env::new();
+    let scan = env.run(&["scan", "--quiet"]);
+    assert_eq!(code(&scan), 0, "{}", text(&scan));
+    let socket = comms_socket_path(&generation_dir(&env.comms_dir()));
+    assert!(!probe_alive(&socket), "no daemon before the first query");
+
+    let off = env.run(&["--json", "code", "files"]);
+    assert_eq!(code(&off), 0, "{}", text(&off));
+    assert!(
+        !probe_alive(&socket),
+        "BASEMIND_NO_AUTOSPAWN keeps the query in process"
+    );
+
+    let on = env
+        .command(&["--json", "code", "files"])
+        .env_remove("BASEMIND_NO_AUTOSPAWN")
+        .output()
+        .expect("run basemind");
+    assert_eq!(code(&on), 0, "{}", text(&on));
+    assert!(probe_alive(&socket), "the query started the daemon");
+    let _ = Command::new(BIN)
+        .args(["comms", "stop"])
+        .env("BASEMIND_COMMS_DIR", env.comms_dir())
+        .output();
 }

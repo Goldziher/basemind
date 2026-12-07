@@ -182,7 +182,7 @@ fn process_doc(
     let _extraction_budget = crate::doc_budget::admit(
         doc_stat(&abs, follow_symlinks).map_or(0, |meta| meta.len()),
         &mime_type,
-        crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb).limit_mb(),
+        crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
     );
     let (bytes, size_bytes, mtime) =
         match read_working_tree(root, file_rel, filters.doc_max_file_bytes, follow_symlinks) {
@@ -208,7 +208,7 @@ fn process_doc(
     if store.doc_tombstoned(rel, hash_hex, &filters.doc_guard_digest) {
         tracing::debug!(
             path = rel,
-            "skipping document: it timed out before and nothing relevant changed"
+            "skipping document: it failed before and nothing relevant changed"
         );
         return FileResult::bare(rel.to_string(), FileStatus::DocTombstoned);
     }
@@ -217,7 +217,7 @@ fn process_doc(
     // frees nothing and admitting it anyway is how the ceiling stopped meaning anything (a 7 MB ~keep
     // docx measured 12 GB). Skip it with a logged reason; this is a verdict on the file, not a ~keep
     // retry, and costs one header read. ~keep
-    let gate = crate::backpressure::FootprintGate::new(config.resources.max_footprint_mb);
+    let gate = filters.admit_gate(config.resources.max_footprint_mb);
     let estimated = crate::extract::doc_cost::estimate_peak_bytes(&bytes, &mime_type);
     if gate.exceeds_budget(estimated) {
         tracing::warn!(
@@ -291,6 +291,7 @@ fn process_doc(
         }
         Ok(None) => FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang),
         Err(error) => {
+            let msg = format!("document extract: {error:#}");
             match error.downcast_ref::<crate::extract::ExtractError>() {
                 Some(crate::extract::ExtractError::DocTimeout(budget)) => {
                     tracing::warn!(path = rel, "skipping document: {error:#}");
@@ -303,13 +304,30 @@ fn process_doc(
                         ..FileResult::bare(rel.to_string(), FileStatus::DocTimedOut)
                     };
                 }
+                // A worker ended by its own ceiling is deterministically over it: retrying would
+                // re-burn the whole CPU/memory ceiling on every scan. Tombstone it the way a timeout
+                // is, so it is retried only once the file or the extraction limits change.
+                Some(crate::extract::ExtractError::DocWorkerLimit { limit, .. }) => {
+                    tracing::warn!(
+                        path = rel,
+                        limit,
+                        "skipping document: its worker exceeded a resource limit; tombstoned until the file or the limits change"
+                    );
+                    return FileResult {
+                        doc_tombstone: Some(crate::store_doc_tombstone::DocTombstone {
+                            hash_hex: hash_hex.to_string(),
+                            guard_digest: filters.doc_guard_digest.clone(),
+                            timeout_secs: 0,
+                        }),
+                        ..FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg })
+                    };
+                }
                 Some(crate::extract::ExtractError::DocDeferred(_)) => {
                     tracing::debug!(path = rel, "deferring document: {error:#}");
                     return FileResult::bare(rel.to_string(), FileStatus::DocDeferred);
                 }
                 _ => {}
             }
-            let msg = format!("document extract: {error:#}");
             if is_unsupported_format_error(&msg) {
                 tracing::debug!(path = rel, reason = %msg, "skipping file: not an extractable document");
                 FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang)

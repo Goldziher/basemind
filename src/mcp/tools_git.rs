@@ -11,7 +11,6 @@ use rmcp::tool;
 use super::BasemindServer;
 use super::strict::Strict;
 use super::types_tools::{GitBlameParams, GitDiffParams, GitLogParams};
-use crate::engine::Workspace;
 
 #[rmcp::tool_router(vis = "pub(super)", router = "tool_router_git")]
 impl BasemindServer {
@@ -20,8 +19,8 @@ impl BasemindServer {
         description = "Use instead of `git log`/`git show` for \"what changed recently\", \"what \
         touched this file or function\" or \"which commit mentions X\". `{}` lists recent commits; \
         `path`, `query`/`author`, `path`+`symbol` or `rev` narrow it. Rows: sha (12), author, \
-        date, subject; `[introduced]`/`[removed]` for a symbol. Symbol and directory history is \
-        read in batches: an empty page with `next_cursor` is not the end. \
+        date, subject; `[introduced]`/`[removed]` for a symbol. An empty symbol or directory page \
+        with `next_cursor` is not the end. \
         Example: {\"path\":\"src/store.rs\",\"limit\":5}",
         annotations(
             read_only_hint = true,
@@ -83,16 +82,16 @@ impl BasemindServer {
 impl BasemindServer {
     /// Body of the `git_log` tool.
     pub(crate) async fn git_log_call(&self, p: GitLogParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::git_log).await
+        self.op(p).await
     }
 
     /// Body of the `git_blame` tool.
     pub(crate) async fn git_blame_call(&self, p: GitBlameParams) -> Result<CallToolResult, McpError> {
-        self.op(p, Workspace::git_blame).await
+        self.op(p).await
     }
 
     /// Body of the `git_diff` tool.
     pub(crate) async fn git_diff_call(&self, p: GitDiffParams) -> Result<CallToolResult, McpError> {
-        self.op_unpaged(p, Workspace::git_diff).await
+        self.op_unpaged(p).await
     }
 }

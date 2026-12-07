@@ -55,12 +55,21 @@ pub struct EngineConfig {
     pub daemon_caps: super::daemon::DaemonCaps,
     /// How many heavy and medium MCP calls a server runs at once, and how long one waits for a slot.
     pub admission: super::daemon::AdmissionLimits,
+    /// Bounds of the daemon's pool of hot workspaces: how many stay open, how many keep a read
+    /// stack and for how long, and how many scans and read-stack builds run at once
+    /// (`BASEMIND_WARM_READ_STACKS` for the warm-stack cap; the rest are the documented defaults).
+    pub pool: crate::pool_config::PoolConfig,
     /// Package caches outside the repository that `[documents.dependencies]` reads from.
     pub dependency_homes: DependencyHomes,
     /// Where document extraction runs: on a thread of this process, or in worker processes.
     pub doc_isolation: DocIsolationPolicy,
     /// Where OCR reads its Tesseract trained data from.
     pub ocr: OcrPolicy,
+    /// Where the footprint gate reads its memory numbers; [`crate::memory_probe::ProbeSetting::default`] is
+    /// [`crate::sysres`], and a host supplies one through
+    /// [`EngineBuilder::memory_probe`](crate::engine::EngineBuilder::memory_probe). A probe is a
+    /// reading source, not a setting: two configurations compare equal whatever probes they carry.
+    pub memory_probe: crate::memory_probe::ProbeSetting,
 }
 
 impl Default for EngineConfig {
@@ -80,9 +89,11 @@ impl Default for EngineConfig {
             resolve_warm: true,
             daemon_caps: super::daemon::DaemonCaps::default(),
             admission: super::daemon::AdmissionLimits::default(),
+            pool: crate::pool_config::PoolConfig::default(),
             dependency_homes: DependencyHomes::default(),
             doc_isolation: DocIsolationPolicy::default(),
             ocr: OcrPolicy::default(),
+            memory_probe: crate::memory_probe::ProbeSetting::default(),
         }
     }
 }
@@ -120,6 +131,16 @@ impl DocIsolation {
 /// Worker processes a scan starts at most, unless the operator sets another count.
 pub const DEFAULT_DOC_WORKERS: usize = 4;
 
+/// Address space (Unix) or committed memory (Windows) one extraction worker may use, in MiB, unless
+/// the operator sets another ceiling. Four GiB is generous for one document — the `[resources]`
+/// auto floor for the whole scan is two — while still bounding a parser that runs away.
+pub const DEFAULT_DOC_WORKER_MEMORY_MB: u64 = 4096;
+
+/// CPU seconds one extraction worker may consume, unless the operator sets another ceiling. Ten
+/// minutes is five times the default `extraction_timeout_secs`, so a normal document is never cut off
+/// by it.
+pub const DEFAULT_DOC_WORKER_CPU_SECS: u64 = 600;
+
 /// The operator's choice of document-extraction isolation. Only the operator makes it: a
 /// repository's own `basemind.toml` can neither pick `process` nor weaken it back to `thread`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +155,14 @@ pub struct DocIsolationPolicy {
     /// The program that runs as a worker, invoked with `extract-worker`. `None` is this
     /// executable; a program embedding the engine names the `basemind` binary here.
     pub program: Option<PathBuf>,
+    /// Memory ceiling of one worker in MiB (`BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, else
+    /// `[documents] worker_memory_mb`); `0` disables it. Applied as `RLIMIT_AS` on Unix and a job
+    /// object's process-memory limit on Windows.
+    pub worker_memory_mb: u64,
+    /// CPU seconds one worker may consume (`BASEMIND_DOCUMENT_WORKER_CPU_SECS`, else
+    /// `[documents] worker_cpu_secs`); `0` disables it. Applied as `RLIMIT_CPU` on Unix and a job
+    /// object's per-process user-time limit on Windows.
+    pub worker_cpu_secs: u64,
 }
 
 impl Default for DocIsolationPolicy {
@@ -142,6 +171,8 @@ impl Default for DocIsolationPolicy {
             mode: DocIsolation::Thread,
             workers: DEFAULT_DOC_WORKERS,
             program: None,
+            worker_memory_mb: DEFAULT_DOC_WORKER_MEMORY_MB,
+            worker_cpu_secs: DEFAULT_DOC_WORKER_CPU_SECS,
         }
     }
 }
@@ -218,12 +249,14 @@ pub struct GcPolicy {
     pub blob_grace: Duration,
     /// An older basemind's blob namespace written this recently is kept (`BASEMIND_PRUNE_AFTER_DAYS`).
     pub superseded_hold: Duration,
-    /// Cap on one workspace's index (its views and its repository group's code index); a workspace
-    /// over it is evicted before any within its own cap. `None` sets none
-    /// (`BASEMIND_WORKSPACE_MAX_INDEX_MB`; an operator setting, never read from a repository).
+    /// Cap on one workspace's index (its views and its repository group's code index); a scan stops
+    /// adding rows when it reaches it and ends partial, and a workspace over it is evicted before any
+    /// within its own cap. `None` sets none (`BASEMIND_WORKSPACE_MAX_INDEX_MB`, else the user
+    /// settings' `[cache] workspace_max_index_mb`; an operator setting, never read from a repository).
     pub workspace_max_index_bytes: Option<u64>,
-    /// Cap on one workspace's vector stores, with the same ordering effect
-    /// (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`).
+    /// Cap on one workspace's vector stores, with the same scan and ordering effect; a scan past it
+    /// leaves its owed vector rows for a later pass (`BASEMIND_WORKSPACE_MAX_VECTOR_MB`, else
+    /// `[cache] workspace_max_vector_mb`).
     pub workspace_max_vector_bytes: Option<u64>,
 }
 

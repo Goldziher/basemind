@@ -8,6 +8,10 @@
   (function_definition
     name: (identifier) @symbol.name) @symbol.function)
 
+;; A function declared in another function's body.
+(function_definition
+  name: (identifier) @symbol.name) @symbol.function
+
 ;; `DEPS = [...]` and `_private = 1`
 (module
   (expression_statement

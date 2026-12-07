@@ -5,7 +5,7 @@ use crate::engine::files::{indexed_file, not_indexed_in};
 use crate::engine::freshness::{self, Live, Unloadable};
 use crate::engine::ops::index::LARGE_FILE_LINES;
 use crate::engine::pick::pick_symbol;
-use crate::engine::rev_source::RevSource;
+use crate::engine::rev_source::ContentSource;
 use crate::engine::types::code::{
     CodeReadParams, CodeReadResult, ExpandParams, ExpandResponse, ReadSpanResponse, kind_to_str, parse_kind,
 };
@@ -63,7 +63,7 @@ fn code_read(ws: &Workspace, p: CodeReadParams) -> Result<CodeReadResult, Engine
 }
 
 /// Read lines `line..=end_line` of an indexed file (code or document): from the working tree, or from
-/// the revision's git objects in a revision view.
+/// the view's own tree (a revision's git objects, or the source tree the workspace was opened over).
 fn read_span(
     ws: &Workspace,
     path: &crate::path::RelPath,
@@ -76,10 +76,10 @@ fn read_span(
         )));
     }
     // Only the store's file map is consulted: a span never waits for the in-RAM map to build.
-    let span = match RevSource::of(ws, "code_read")? {
-        Some(rev) => {
-            rev.require_indexed(&ws.store_read(), "code_read", path)?;
-            let bytes = rev.load("code_read", path)?;
+    let span = match ContentSource::of(ws, "code_read")? {
+        Some(content) => {
+            content.require_indexed(&ws.store_read(), "code_read", path)?;
+            let bytes = content.load("code_read", path)?;
             read_lines(bytes.as_slice(), line, end_line)
         }
         None => {
@@ -104,7 +104,7 @@ fn read_span(
         body,
         bytes: span.bytes,
         truncated,
-        truncated_reason: truncated.then_some(SIZE_CAP),
+        truncated_reason: truncated.then_some((SIZE_CAP).to_string()),
         notice: outline_notice(path, line, end_line, total_lines),
     })
 }
@@ -233,13 +233,14 @@ fn cap_body(head: &[u8], bytes: usize, line: u32) -> (String, bool, u32) {
 enum Source {
     /// The file in the working tree.
     WorkingTree(std::path::PathBuf),
-    /// The file's blob in the revision a revision view indexes.
-    Rev(RevSource),
+    /// The blob of a revision, or the bytes of a source tree the workspace reads through.
+    Content(ContentSource),
 }
 
 /// Resolve one symbol by `(path, name[, kind][, line])` and return its raw source body. The outline
 /// is the indexed one while the file still holds the indexed content, else a fresh parse of the
-/// file as it is now. A revision view reads the revision's blob, never the working tree.
+/// file as it is now. A view whose index does not describe the working tree reads its own tree's
+/// bytes, never the file at the root.
 ///
 /// A name that several definitions share is an error listing each with its line span (see
 /// [`pick_symbol`]), never a silent first match.
@@ -251,25 +252,25 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
         .transpose()
         .map_err(|e| EngineError::invalid_argument(format!("`code_read`: invalid kind {:?}: {e}", params.kind)))?;
 
-    let rev = RevSource::of(ws, "code_read")?;
+    let content = ContentSource::of(ws, "code_read")?;
     let (indexed, entry, source) = {
         let store = ws.store_read();
         let not_indexed = || not_indexed_in(&store, &ws.root, "code_read", &params.path);
         let l1 = query::file_outline(&store, &params.path).map_err(|_| not_indexed())?;
         let entry = store.lookup(&params.path).cloned().ok_or_else(not_indexed)?;
-        let source = match rev {
-            Some(rev) => Source::Rev(rev),
+        let source = match content {
+            Some(content) => Source::Content(content),
             None => Source::WorkingTree(indexed_file(ws, &store, "code_read", &params.path)?),
         };
         (l1, entry, source)
     };
     let max_bytes = ws.config.scan.max_file_bytes;
     // The indexed spans locate a symbol only in the bytes that were indexed. In an edited file the
-    // symbol is found by parsing what is there now, never by cutting at the old offsets. A revision
-    // view reads its commit's blob, which is the indexed content by construction.
+    // symbol is found by parsing what is there now, never by cutting at the old offsets. A view's own
+    // tree is the indexed content by construction.
     let live = match &source {
-        Source::Rev(rev) => Live {
-            bytes: rev.load("code_read", &params.path)?,
+        Source::Content(content) => Live {
+            bytes: content.load("code_read", &params.path)?,
             fresh: true,
         },
         Source::WorkingTree(file) => freshness::load(file, (&entry).into(), max_bytes)
@@ -310,7 +311,7 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
         body,
         bytes: full_bytes,
         truncated,
-        truncated_reason: truncated.then_some(SIZE_CAP),
+        truncated_reason: truncated.then_some((SIZE_CAP).to_string()),
         stale,
     })
 }

@@ -70,14 +70,14 @@ macro_rules! paged {
 }
 
 paged!(
-    super::types::code::CodeOutlineParams,
+    super::types::code::CodeOutlineParams => [("encoding", "utf8")],
     super::types::code::CodeSymbolsParams,
     super::types::grep::CodeGrepParams,
     super::types::search::CodeSearchParams => [("lane", "hybrid")],
-    super::types::refs::CodeRefsParams => [("relation", "callers"), ("match", "exact")],
+    super::types::refs::CodeRefsParams => [("relation", "callers"), ("match", "exact"), ("encoding", "utf8")],
     super::types::files::FindFilesToolParams => [("indexed", "any")]; false_selects ["indexed"],
     super::types::search::DocsSearchParams,
-    super::types::git::GitLogParams,
+    super::types::git::GitLogParams => [("encoding", "utf8")],
     super::types::git::GitBlameParams => [("rev", "HEAD")],
     super::types::memory::MemorySearchToolParams => [("visibility", "group")],
 );

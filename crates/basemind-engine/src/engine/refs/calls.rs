@@ -2,8 +2,9 @@
 //! definition. Both share the same `calls_by_callee` range scan; the second resolves the
 //! definition first.
 
+use super::callers_page::{COLLECT_MAX, language_family, offset_of, rank_and_page};
 use super::calls_scan::{
-    CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
+    CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls, scan_calls_admitting,
 };
 use super::matching::Matching;
 use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};
@@ -116,10 +117,11 @@ pub(crate) fn run_find_references(
         resolution_counts: finished.counts,
         total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(SCAN_CAP),
+        truncated_reason: total_is_partial.then_some((SCAN_CAP).to_string()),
         budgeted: finished.page.budgeted,
         limit_clamped,
         hits: finished.page.hits,
+        notes: Vec::new(),
         scope_files: None,
         scope_importers_unknown: Vec::new(),
         next_cursor: stamp(finished.page.next_cursor, generation),
@@ -157,6 +159,14 @@ pub(crate) fn run_find_references(
 /// path ([`scan_route_calls`]), graded `path_match`, and resolution does not run. A route name is
 /// pinned in any parameter syntax (`GET /users/{id}` picks the route `GET /users/:param`).
 ///
+/// ## The answer is ranked and paged by offset
+///
+/// Every name match is collected and graded (up to [`COLLECT_MAX`]) before the first page is cut:
+/// sites in a language family that cannot call the definition are dropped, the `resolution` filter
+/// is applied, and the rest are ranked proven grades first, then by path and line
+/// ([`rank_and_page`]). A page is therefore a prefix of a longer one, a filter never leaves an empty
+/// page, and `total` is the rows the filter admits, the same on every page.
+///
 /// The callers of an HTTP handler also list the routes naming it and the HTTP calls those routes
 /// answer ([`handler_links`]), graded `path_match` and merged into the pages by key.
 pub(crate) fn run_find_callers(
@@ -175,12 +185,18 @@ pub(crate) fn run_find_callers(
     // One snapshot for the stamp, the outline and the resolution facts: all three follow the
     // store's entry, which this call holds a read guard on.
     let (entry, l1) = freshness::indexed_outline(store, cache, &params.path).ok_or_else(not_indexed)?;
-    let file = files.file(store, &params.path).map_err(|refusal| match refusal {
-        Unreadable::NotIndexed => not_indexed(),
-        Unreadable::Outside => outside_repository("code_refs", &params.path),
-    })?;
-    // The outline's spans and the resolution facts below are offsets into the indexed bytes.
-    let source = freshness::load_fresh("code_refs", &params.path, &file, (&entry).into(), files.max_file_bytes)?;
+    // The outline's spans and the resolution facts below are offsets into the indexed bytes. A
+    // revision view reads them from the commit's git objects, never from the working tree.
+    let source = match files.content() {
+        Some(content) => content.load("code_refs", &params.path)?,
+        None => {
+            let file = files.file(store, &params.path).map_err(|refusal| match refusal {
+                Unreadable::NotIndexed => not_indexed(),
+                Unreadable::Outside => outside_repository("code_refs", &params.path),
+            })?;
+            freshness::load_fresh("code_refs", &params.path, &file, (&entry).into(), files.max_file_bytes)?
+        }
+    };
     // A route symbol is named in normalized form, which a route name in any parameter syntax parses to.
     let pinned_name = Endpoint::parse(&params.name).map_or_else(|| params.name.clone(), |endpoint| endpoint.name());
     let symbol = crate::engine::pick::pick_symbol(
@@ -203,7 +219,7 @@ pub(crate) fn run_find_callers(
     let definition = DefinitionView {
         path: params.path.clone(),
         name: symbol.name.clone(),
-        kind: kind_to_str(symbol.kind),
+        kind: (kind_to_str(symbol.kind)).to_string(),
         line: symbol.start_row + 1,
         column: symbol.start_col + 1,
         symbol_id,
@@ -214,15 +230,24 @@ pub(crate) fn run_find_callers(
             .then(|| crate::engine::types::code::SymbolSpan::from(&symbol.scope)),
     };
 
-    let (stamped, cursor_bytes) = unstamp(params.cursor.as_ref())?.unzip();
+    let (stamped, cursor_key) = unstamp(params.cursor.as_ref())?.unzip();
+    let offset = cursor_key.as_deref().map(offset_of).transpose()?.unwrap_or(0);
     let matching = Matching::from_substring(params.substring);
     let route = Some(symbol)
         .filter(|symbol| symbol.kind == crate::extract::SymbolKind::Route)
         .and_then(|symbol| Endpoint::parse(&symbol.name));
     let scope = params.scope.as_ref();
+    // A call in a file of a language that cannot call the definition is no caller of it. Every match
+    // is collected and graded before the first page is cut, so the page is ranked, not scan-ordered.
+    let family = language_family(&l1.language);
+    let same_family = |path: &crate::path::RelPath| {
+        cache
+            .language_of(path)
+            .is_none_or(|language| language_family(language) == family)
+    };
     let (scan, generation) = match &route {
-        Some(target) => scan_route_calls(idx, cache, target, limit, cursor_bytes.as_deref(), scope)?,
-        None => scan_calls(idx, &params.name, matching, limit, cursor_bytes.as_deref(), scope)?,
+        Some(target) => scan_route_calls(idx, cache, target, COLLECT_MAX, None, scope)?,
+        None => scan_calls_admitting(idx, &params.name, matching, COLLECT_MAX, None, scope, &same_family)?,
     };
     refuse_stale(stamped, generation)?;
     let links = match route {
@@ -237,12 +262,13 @@ pub(crate) fn run_find_callers(
     // Resolution facts are a per-file blob the scan writes only for a file that produced some. No
     // blob is not `resolved_total: 0`: the language has no resolution engine, the resolve pass did
     // not finish, or this file bound nothing; `resolution` says which (`intel::resolution_gap`).
-    let resolution_ran = route.is_none()
-        && store
-            .read_resolved_by_hex(&entry.hash_hex)
-            .ok()
-            .flatten()
-            .is_some_and(|refs| !refs.is_empty());
+    let facts = store.read_resolved_by_hex(&entry.hash_hex).ok().flatten();
+    // A fallback engine's facts still answer, but the precise engine gave up: say so rather than let
+    // a `name_only` row read as "nothing calls this".
+    let this_degraded = facts
+        .as_ref()
+        .and_then(|facts| super::intel::degraded_note(facts.engine, facts.degraded_reason));
+    let resolution_ran = route.is_none() && facts.as_ref().is_some_and(|facts| !facts.is_empty());
     let resolved = if resolution_ran {
         let pinned = PinnedDefinition {
             path: &params.path,
@@ -254,20 +280,22 @@ pub(crate) fn run_find_callers(
         None
     };
     let resolved_total = resolved.as_ref().map(|r| r.total);
-    let resolution_note = if resolved.is_some() || route.is_some() {
+    let base_note = if resolved.is_some() || route.is_some() {
         None
     } else if resolution_ran {
         Some(super::intel::NO_DEFINITION_FACTS.to_string())
     } else {
-        super::intel::resolution_gap(
-            cache.language_of(&params.path),
-            super::intel::resolve_pass_complete(store),
-        )
+        // A caller in a revision view has no entry in the (empty) revision-view map, but its
+        // outline names the language just the same.
+        let language = cache.language_of(&params.path).or(Some(l1.language.as_str()));
+        super::intel::resolution_gap(language, super::intel::resolve_pass_complete(store))
     };
+    let resolution_note =
+        super::intel::merge_degraded_note(this_degraded, base_note, crate::intel::degraded::from_store(store));
 
-    let mut page = merge_resolved(scan, resolved, &params.path, limit, cursor_bytes.as_deref());
+    let mut page = merge_resolved(scan, resolved, &params.path, COLLECT_MAX, None);
     if let Some(links) = links {
-        page = merge_keyed(page, links.hits, limit, cursor_bytes.as_deref());
+        page = merge_keyed(page, links.hits, COLLECT_MAX, None);
         page.total_is_partial |= links.partial;
     }
     confirm_elsewhere(
@@ -280,25 +308,26 @@ pub(crate) fn run_find_callers(
         grade_name_unique(idx, &params.name, &mut page.hits);
     }
     mark_shared_lines(idx, &mut page.hits, &page.hit_keys);
-    let total = page.total;
-    let total_is_partial = page.total_is_partial;
+    // Rows left past the collection are not graded, so the answer says it is partial.
+    let total_is_partial = page.total_is_partial || page.next_cursor.is_some();
     let name = route.as_ref().map_or_else(|| params.name.clone(), Endpoint::name);
-    let finished = finish_page(page, params.resolution, &name, params.max_tokens);
+    let ranked = rank_and_page(page, params.resolution, offset, limit, &name, params.max_tokens);
     Ok(FindCallersResponse {
         definition,
         resolution_note,
-        resolution_default: finished.default,
-        resolution_counts: finished.counts,
+        resolution_default: ranked.default,
+        resolution_counts: ranked.counts,
         resolved_total,
-        total,
+        total: ranked.total,
         truncated: total_is_partial,
-        truncated_reason: total_is_partial.then_some(SCAN_CAP),
-        budgeted: finished.page.budgeted,
+        truncated_reason: total_is_partial.then_some((SCAN_CAP).to_string()),
+        budgeted: ranked.page.budgeted,
         limit_clamped,
-        hits: finished.page.hits,
+        hits: ranked.page.hits,
+        notes: Vec::new(),
         scope_files: None,
         scope_importers_unknown: Vec::new(),
-        next_cursor: stamp(finished.page.next_cursor, generation),
+        next_cursor: stamp(ranked.next, generation),
         notice: notice(),
     })
 }
@@ -656,6 +685,10 @@ pub(crate) fn merge_keyed(
 #[cfg(test)]
 #[path = "calls_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "calls_ranked_tests.rs"]
+mod ranked_tests;
 
 #[cfg(test)]
 #[path = "calls_resolved_tests.rs"]

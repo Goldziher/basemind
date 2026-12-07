@@ -396,6 +396,14 @@ fn write_raw(out: &mut impl Write, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Write each line of `text` behind `marker`.
+fn write_marked(out: &mut impl Write, text: &str, marker: char) -> Result<()> {
+    for line in text.lines() {
+        writeln!(out, "{marker}{line}")?;
+    }
+    Ok(())
+}
+
 /// Warn, in prose, when a grep result is not the whole truth.
 ///
 /// A `next_cursor` or `truncated: true` row in the generic key/value dump is a signal nobody
@@ -537,6 +545,51 @@ fn render_special(tool_name: &str, items: &[Value], out: &mut impl Write, cut: &
             }
             Ok(Some(()))
         }
+        "git_hotspots" => {
+            // File rows fall through to the generic table. Symbol rows carry the function's
+            // percentiles, which would print as raw JSON in a cell.
+            if items.first().and_then(|item| item.get("name")).is_none() {
+                return Ok(None);
+            }
+            for item in items.iter().take(MAX_HUMAN_ITEMS) {
+                let Some(obj) = item.as_object() else {
+                    return Ok(None);
+                };
+                let num = |key: &str| obj.get(key).and_then(Value::as_u64).unwrap_or(0);
+                let pct = |key: &str| {
+                    obj.get("percentiles")
+                        .and_then(|percentiles| percentiles.get(key))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                };
+                writeln!(
+                    out,
+                    "  {}:{}-{} {} {}\n    commits {}(p{}) authors {}(p{}) lines {}(p{}) params {}(p{}) \
+                     nest {}(p{}) cyclo {}(p{})",
+                    obj.get("path").and_then(Value::as_str).unwrap_or(""),
+                    num("line"),
+                    num("end_line"),
+                    obj.get("name").and_then(Value::as_str).unwrap_or(""),
+                    obj.get("kind").and_then(Value::as_str).unwrap_or(""),
+                    num("commits"),
+                    pct("commits"),
+                    num("authors"),
+                    pct("authors"),
+                    num("lines"),
+                    pct("lines"),
+                    num("params"),
+                    pct("params"),
+                    num("max_nesting"),
+                    pct("max_nesting"),
+                    num("cyclomatic"),
+                    pct("cyclomatic")
+                )?;
+            }
+            if items.len() > MAX_HUMAN_ITEMS {
+                writeln!(out, "  … and {} more", items.len() - MAX_HUMAN_ITEMS)?;
+            }
+            Ok(Some(()))
+        }
         "git_diff" => {
             // Hunk bodies are multi-line diff text: print them raw under a unified-diff style
             // header instead of flattening them into a table cell.
@@ -544,8 +597,12 @@ fn render_special(tool_name: &str, items: &[Value], out: &mut impl Write, cut: &
                 let Some(obj) = item.as_object() else {
                     return Ok(None);
                 };
+                // A structural diff lists symbols (`name`, `kind`), not hunks: the generic table
+                // prints those under their `added` / `removed` key.
+                let Some(text) = obj.get("text").and_then(Value::as_str) else {
+                    return Ok(None);
+                };
                 let num = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
-                let text = obj.get("text").and_then(Value::as_str).unwrap_or("");
                 writeln!(
                     out,
                     "  @@ -{},{} +{},{} @@",
@@ -554,7 +611,13 @@ fn render_special(tool_name: &str, items: &[Value], out: &mut impl Write, cut: &
                     num("new_line_start"),
                     num("new_line_count")
                 )?;
-                write_raw(out, text)?;
+                // The engine marks the lines of a modified hunk only; a pure add or delete
+                // carries raw lines, so the renderer marks them by `kind`.
+                match obj.get("kind").and_then(Value::as_str) {
+                    Some("added") => write_marked(out, text, '+')?,
+                    Some("removed") => write_marked(out, text, '-')?,
+                    _ => write_raw(out, text)?,
+                }
             }
             Ok(Some(()))
         }
@@ -689,6 +752,39 @@ mod tests {
     }
 
     #[test]
+    fn structural_git_diff_rows_print_their_symbol_names_not_empty_hunks() {
+        let mut buf = Vec::new();
+        let value = json!({
+            "added": [{"name": "beta_symbol", "kind": "function"}],
+            "removed": [{"name": "alpha_symbol", "kind": "function"}],
+            "common": 0,
+        });
+        render_human("git_diff", &value, &mut buf).expect("render");
+        let out = String::from_utf8(buf).expect("utf8");
+        assert!(!out.contains("@@"), "{out}");
+        assert!(out.contains("beta_symbol") && out.contains("alpha_symbol"), "{out}");
+        assert!(
+            out.contains("added (1 items)") && out.contains("removed (1 items)"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_pure_add_hunk_prints_plus_markers_and_a_pure_delete_minus() {
+        let mut buf = Vec::new();
+        let value = json!({"hunks": [
+            {"kind": "added", "old_line_start": 3, "old_line_count": 0,
+             "new_line_start": 3, "new_line_count": 2, "text": "x = 1\ny = 2\n"},
+            {"kind": "removed", "old_line_start": 9, "old_line_count": 1,
+             "new_line_start": 10, "new_line_count": 0, "text": "gone\n"},
+        ]});
+        render_human("git_diff", &value, &mut buf).expect("render");
+        let out = String::from_utf8(buf).expect("utf8");
+        assert!(out.contains("@@ -3,0 +3,2 @@\n+x = 1\n+y = 2\n"), "{out}");
+        assert!(out.contains("@@ -9,1 +10,0 @@\n-gone\n"), "{out}");
+    }
+
+    #[test]
     fn timing_footer_goes_to_stderr_not_stdout() {
         let result = rmcp::model::CallToolResult::structured(json!({"total": 1, "elapsed_us": 250}));
         let (out, err) = emit_capture("find_files", &result, false);
@@ -729,6 +825,31 @@ mod tests {
         );
         assert_eq!(
             out, "results:\n  src/a.rs:3: fn alpha(a: u8, b: u8)\n  src/b.rs:9: struct Alpha\n",
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn symbol_hotspot_rows_print_their_span_and_percentiles_one_per_line() {
+        let out = render_as(
+            "git_hotspots",
+            &json!({"symbols": [{
+                "path": "src/lib.rs",
+                "name": "f",
+                "kind": "function",
+                "line": 3,
+                "end_line": 9,
+                "commits": 4,
+                "lines": 7,
+                "max_nesting": 3,
+                "cyclomatic": 8,
+                "percentiles": {"commits": 75, "lines": 25, "max_nesting": 90, "cyclomatic": 95},
+            }]}),
+        );
+        assert_eq!(
+            out,
+            "\nsymbols (1 items):\n  src/lib.rs:3-9 f function\n    commits 4(p75) authors 0(p0) lines 7(p25) \
+             params 0(p0) nest 3(p90) cyclo 8(p95)\n",
             "{out}"
         );
     }

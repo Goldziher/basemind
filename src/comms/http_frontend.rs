@@ -161,22 +161,56 @@ async fn open_http_listener(bind: BindAddr, remote_granted: bool) -> Result<TcpL
         .with_context(|| format!("bind streamable-HTTP MCP listener on {addr} (is another process holding it?)"))
 }
 
-/// Parse `root` (required) and `agent` (optional) from the request query. A blank `agent` is treated
-/// as absent so the router falls back to the workspace's stable default identity.
-fn parse_target(query: Option<&str>) -> Option<(PathBuf, Option<String>)> {
+/// One HTTP request's workspace selection: `root` (required), and the optional `agent`,
+/// `workspace_id` and `group_id`. A blank value is treated as absent, so the router falls back to
+/// the workspace's stable default identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RequestTarget {
+    root: PathBuf,
+    agent: Option<String>,
+    workspace_id: Option<String>,
+    group_id: Option<String>,
+}
+
+impl RequestTarget {
+    /// The request's workspace rooted at `root`, refusing a malformed id. The identity is derived
+    /// from `root`, so the caller passes the path the request will actually open.
+    fn workspace_at(&self, root: &Path) -> Result<crate::workspace_target::WorkspaceTarget, RootRefusal> {
+        crate::workspace_target::WorkspaceTarget::with_ids(root, self.workspace_id.as_deref(), self.group_id.as_deref())
+            .map_err(|error| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    std::borrow::Cow::Owned(format!("bad request: {error}")),
+                )
+            })
+    }
+}
+
+/// Parse the request query: `root` is required, `agent`, `workspace_id` and `group_id` optional.
+fn parse_target(query: Option<&str>) -> Option<RequestTarget> {
     let query = query?;
     let mut root: Option<String> = None;
     let mut agent: Option<String> = None;
+    let mut workspace_id: Option<String> = None;
+    let mut group_id: Option<String> = None;
     for (key, value) in form_urlencoded::parse(query.as_bytes()) {
-        match key.as_ref() {
-            "root" => root = Some(value.into_owned()),
-            "agent" => agent = Some(value.into_owned()),
-            _ => {}
-        }
+        let slot = match key.as_ref() {
+            "root" => &mut root,
+            "agent" => &mut agent,
+            "workspace_id" => &mut workspace_id,
+            "group_id" => &mut group_id,
+            _ => continue,
+        };
+        *slot = Some(value.into_owned());
     }
     let root = root.filter(|value| !value.trim().is_empty())?;
-    let agent = agent.filter(|value| !value.trim().is_empty());
-    Some((PathBuf::from(root), agent))
+    let present = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+    Some(RequestTarget {
+        root: PathBuf::from(root),
+        agent: present(agent),
+        workspace_id: present(workspace_id),
+        group_id: present(group_id),
+    })
 }
 
 /// Maximum approved roots memoized by [`resolve_request_root`]. The real population is the handful
@@ -185,72 +219,88 @@ fn parse_target(query: Option<&str>) -> Option<(PathBuf, Option<String>)> {
 /// this size the rebuild costs one guard pass per live workspace.
 const APPROVED_ROOT_CACHE_CAP: usize = 64;
 
-/// Canonicalized `?root=` values the guard has already approved, mapped to the workspace root they
-/// resolved to.
+/// Canonicalized `?root=` values the guard has already approved, keyed with the `?workspace_id=`
+/// the request named (absent when it named none), mapped to the workspace root they resolved to.
+/// The id is part of the key because the admission the guard decides is that workspace's: an id
+/// workspace's own index can grandfather it on a root the root-derived workspace is refused.
 ///
 /// The streamable-HTTP transport is stateless (`with_legacy_session_mode(false)`), so every
-/// JSON-RPC message is a fresh POST and [`resolve_request_root`] runs per *message*, not per cold
+/// JSON-RPC message is a fresh POST and [`resolve_request_target`] runs per *message*, not per cold
 /// open — unlike [`WorkspacePool::get_or_open`](super::workspace_pool), which sits behind a map hit.
 /// The guard's git test opens a `gix` repository each time (walk up for `.git`, then read
 /// `.git/config`, `HEAD`, and the user/system gitconfigs): tens of syscalls of pure per-request
 /// overhead.
 ///
 /// Only APPROVALS are cached, which is what makes this sound: refusals are re-derived every time, and
-/// a root's verdict otherwise only moves *toward* allowed (`basemind init`, an index appearing, the
-/// grandfather record being written). The two ways it could move back — deleting the repo's `.git`,
+/// a workspace's verdict otherwise only moves *toward* allowed (`basemind init`, an index appearing,
+/// the grandfather record being written). The two ways it could move back — deleting the repo's `.git`,
 /// or unsetting `BASEMIND_ALLOW_ANY_ROOT` — cannot happen inside one daemon process for a workspace
 /// it is already serving, since the daemon's environment is fixed at spawn.
-static APPROVED_ROOTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, PathBuf>>> =
+/// The approval cache's key: a canonicalized `?root=` plus the `?workspace_id=` the request named
+/// (`None` when it named none), because the admission is the named workspace's.
+type ApprovedKey = (PathBuf, Option<String>);
+/// Approved keys mapped to the workspace root they resolved to.
+type ApprovedRoots = std::sync::Mutex<std::collections::HashMap<ApprovedKey, PathBuf>>;
+
+static APPROVED_ROOTS: std::sync::LazyLock<ApprovedRoots> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
-/// A refusal from [`resolve_request_root`]: the status plus the plain-text body that explains it.
+/// A refusal from [`resolve_request_target`]: the status plus the plain-text body that explains it.
 ///
 /// Deliberately the *parts* of a response rather than a built `Response<HttpBody>`: a whole hyper
 /// response in the `Err` arm makes `Result` 128+ bytes wide on every call, which `clippy`'s
 /// `result_large_err` rejects. The caller builds the response.
 type RootRefusal = (StatusCode, std::borrow::Cow<'static, str>);
 
-/// Resolve a `?root=` query value into a usable workspace root, or the parts of the refusal.
+/// Resolve a request's `?root=` (and its optional ids) into the workspace the pool opens, or the
+/// parts of the refusal.
 ///
 /// A relative path is rejected
 /// *before* `canonicalize`, which would otherwise resolve it against the DAEMON's cwd — wherever
 /// the daemon happened to be spawned — rather than anywhere the caller named. A non-project root
 /// is refused here, upstream of the workspace pool, so that no cache directory is minted
 /// for `/` and the caller is told what to do instead of getting a generic "could not be hosted"
-/// (issue #62).
+/// (issue #62). The id is validated first too: a malformed one is a 400 the caller can correct,
+/// never a directory name.
 ///
 /// Discovery runs on the canonicalized path before the verdict so HTTP and the CLI agree on what a
 /// root *is*: `discover_root_with_basemind` lifts a repo subdirectory to its workdir, which every
 /// CLI verb already gets for free. Without it an HTTP caller naming `<repo>/src` would be refused
 /// outright (the guard requires `workdir == root`) while the same path on the command line works.
-fn resolve_request_root(raw_root: &Path) -> Result<PathBuf, RootRefusal> {
-    if raw_root.is_relative() {
+/// The identity is derived from the discovered root for the same reason: a subdirectory request
+/// must name the workdir's workspace, exactly as a CLI verb run there does.
+fn resolve_request_target(target: &RequestTarget) -> Result<crate::workspace_target::WorkspaceTarget, RootRefusal> {
+    if target.root.is_relative() {
         return Err((
             StatusCode::BAD_REQUEST,
             "bad request: ?root= must be an absolute path".into(),
         ));
     }
-    let Ok(canonical) = std::fs::canonicalize(raw_root) else {
+    let Ok(canonical) = std::fs::canonicalize(&target.root) else {
         return Err((
             StatusCode::NOT_FOUND,
             "not found: root does not resolve to an existing path".into(),
         ));
     };
+    let key = (canonical.clone(), target.workspace_id.clone());
     {
         let approved = APPROVED_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(root) = approved.get(&canonical) {
-            return Ok(root.clone());
+        if let Some(root) = approved.get(&key) {
+            return target.workspace_at(root);
         }
     }
     let discovered = crate::config::discover_root_with_basemind(&canonical);
-    match crate::config::root_guard::workspace_root_verdict(&discovered) {
+    // Validates the ids and names the cache directory the guard's admission belongs to: the id
+    // workspace's own when one was given, else the discovered root's.
+    let probing = target.workspace_at(&discovered)?;
+    match crate::config::root_guard::workspace_root_verdict_at(&discovered, &probing.cache_dir()) {
         Ok(root) => {
             let mut approved = APPROVED_ROOTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if approved.len() >= APPROVED_ROOT_CACHE_CAP {
                 approved.clear();
             }
-            approved.insert(canonical, root.clone());
-            Ok(root)
+            approved.insert(key, root.clone());
+            target.workspace_at(&root)
         }
         Err(refusal) => Err((
             StatusCode::FORBIDDEN,
@@ -428,17 +478,19 @@ impl HttpRouter {
             let not_found = text_response(StatusCode::NOT_FOUND, "not found: this server serves POST /mcp only");
             return refuse(&mut request, not_found).await;
         }
-        let Some((raw_root, agent)) = parse_target(request.uri().query()) else {
+        let Some(parsed) = parse_target(request.uri().query()) else {
             let not_found = text_response(StatusCode::NOT_FOUND, "not found: missing ?root=<abs-repo-path>");
             return refuse(&mut request, not_found).await;
         };
-        let root = match resolve_request_root(&raw_root) {
-            Ok(root) => root,
+        let workspace = match resolve_request_target(&parsed) {
+            Ok(workspace) => workspace,
             Err((status, message)) => return refuse(&mut request, text_response(status, &message)).await,
         };
+        let root = workspace.root.clone();
+        let agent = parsed.agent;
 
         // `_conn` keeps the workspace pinned against eviction for the request's lifetime.
-        let (shared, _conn) = match self.broker.host_read_stack(&root).await {
+        let (shared, _conn) = match self.broker.host_read_stack(workspace).await {
             Ok(served) => served,
             Err(error) => {
                 tracing::warn!(%error, root = %root.display(), "http: hosting read stack failed");
@@ -677,16 +729,39 @@ mod tests {
 
     #[test]
     fn parse_target_reads_root_and_agent() {
-        let (root, agent) = parse_target(Some("root=%2Ftmp%2Fmy%20repo&agent=alice")).expect("parses");
-        assert_eq!(root, PathBuf::from("/tmp/my repo"));
-        assert_eq!(agent.as_deref(), Some("alice"));
+        let target = parse_target(Some("root=%2Ftmp%2Fmy%20repo&agent=alice")).expect("parses");
+        assert_eq!(target.root, PathBuf::from("/tmp/my repo"));
+        assert_eq!(target.agent.as_deref(), Some("alice"));
+        assert_eq!(target.workspace_id, None);
+        assert_eq!(target.group_id, None);
+    }
+
+    #[test]
+    fn parse_target_reads_the_optional_workspace_and_group_ids() {
+        let target = parse_target(Some("root=%2Fr&workspace_id=id-one&group_id=group-one")).expect("parses");
+        assert_eq!(target.workspace_id.as_deref(), Some("id-one"));
+        assert_eq!(target.group_id.as_deref(), Some("group-one"));
+
+        let blank = parse_target(Some("root=%2Fr&workspace_id=%20&group_id=")).expect("parses");
+        assert_eq!(blank.workspace_id, None, "a blank id is absent, not an empty name");
+        assert_eq!(blank.group_id, None);
+    }
+
+    /// A malformed id reaches `WorkspaceTarget::with_ids`, which refuses it as a 400 rather than
+    /// letting it name a directory (or silently serving the root-derived workspace).
+    #[test]
+    fn a_malformed_id_is_a_bad_request() {
+        let target = parse_target(Some("root=%2Fr&workspace_id=Bad%20Id")).expect("parses");
+        let (status, message) = target.workspace_at(Path::new("/r")).expect_err("a bad id is refused");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(message.contains("workspace id"), "{message}");
     }
 
     #[test]
     fn parse_target_treats_blank_agent_as_absent() {
-        let (root, agent) = parse_target(Some("root=%2Ftmp%2Fr&agent=%20%20")).expect("parses");
-        assert_eq!(root, PathBuf::from("/tmp/r"));
-        assert_eq!(agent, None);
+        let target = parse_target(Some("root=%2Ftmp%2Fr&agent=%20%20")).expect("parses");
+        assert_eq!(target.root, PathBuf::from("/tmp/r"));
+        assert_eq!(target.agent, None);
     }
 
     #[test]

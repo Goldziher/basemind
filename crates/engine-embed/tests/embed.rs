@@ -1,17 +1,38 @@
-//! What an embedder does with the engine crate alone: install the process configuration, open a
-//! workspace over a fixture repository (it scans it), then ask for an outline and for the callers of a function.
+//! What an embedder does with the engine crate alone: install the process configuration, scan a
+//! fixture repository into a `Store`, open a workspace over it, then ask for an outline and for the
+//! callers of a function. The scan and the store open go through the facade's own signatures, so a
+//! type the facade names but does not export fails to compile here.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use basemind_engine::api::types::code::CodeOutlineParams;
 use basemind_engine::api::types::refs::CodeRefsParams;
-use basemind_engine::api::{Config, ConfigSource, DataRoot, Engine, EngineConfig, RelPath, Workspace, WorkspaceSpec};
+use basemind_engine::api::{
+    Config, ConfigSource, DataRoot, EmbedMode, Engine, EngineConfig, RelPath, ScanError, ScanReport, ScanSource, Store,
+    StoreError, VIEW_WORKING, Workspace, WorkspaceSpec, retrieval_wiring, scan,
+};
 
 const FIXTURE: &str = "pub fn helper() {}\n\npub fn driver() {\n    helper();\n}\n";
 
 fn fixture_repo(root: &Path) {
     std::fs::write(root.join("lib.rs"), FIXTURE).expect("write the fixture file");
+}
+
+fn open_store(root: &Path) -> Result<Store, StoreError> {
+    Store::open(root, VIEW_WORKING)
+}
+
+fn scan_fixture(root: &Path, config: &Config) -> Result<ScanReport, ScanError> {
+    let mut store = open_store(root)?;
+    scan(
+        root,
+        &mut store,
+        config,
+        ScanSource::WorkingTree,
+        EmbedMode::Inline,
+        retrieval_wiring::backend(),
+    )
 }
 
 fn scanned_workspace(engine: &Engine, root: &Path, config: Config) -> Workspace {
@@ -28,7 +49,15 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
     let repo = tempfile::tempdir().expect("fixture repository");
     fixture_repo(repo.path());
 
-    let workspace = scanned_workspace(&engine, repo.path(), Config::with_defaults());
+    let config = Config::with_defaults();
+    let report = scan_fixture(repo.path(), &config).expect("scan the fixture repository");
+    assert!(
+        report.stats.scanned >= 1,
+        "the fixture file is scanned: {}",
+        report.stats.scanned
+    );
+
+    let workspace = scanned_workspace(&engine, repo.path(), config);
 
     let outline = workspace
         .code_outline(CodeOutlineParams {
@@ -36,6 +65,7 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
             limit: None,
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             metrics: None,
         })
         .expect("outline of the fixture file");
@@ -54,6 +84,7 @@ fn a_program_scans_and_queries_a_repository_through_the_engine_crate_alone() {
             limit: None,
             cursor: None,
             max_tokens: None,
+            encoding: Default::default(),
             resolution: None,
             changed: None,
         })

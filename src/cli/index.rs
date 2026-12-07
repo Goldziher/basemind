@@ -1,41 +1,72 @@
-//! `basemind index export` and `basemind index import`: carry the blob store of one data home to
-//! another ([`crate::index_archive`]).
+//! `basemind index export` and `basemind index import`: carry one workspace's index, file map and
+//! blobs to another data home ([`crate::index_archive`]).
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::Subcommand;
 
 use crate::cli::render::render_json;
-use crate::index_archive::{self, DEFAULT_MAX_IMPORT_BYTES, ImportLimits};
+use crate::index_archive::{self, DEFAULT_MAX_IMPORT_BYTES, ExportOptions, ImportLimits, ImportOptions};
+use crate::workspace_id::{GroupId, StoreIdentity, WorkspaceId};
 
 /// Subcommands of `basemind index`.
 #[derive(Subcommand, Debug)]
 pub enum IndexCmd {
-    /// Write the blobs of this data home to an archive that seeds another (CLI only).
+    /// Write this workspace's index, file map and blobs to an archive that seeds another (CLI only).
     #[command(after_long_help = crate::cli::help::INDEX_EXPORT)]
     Export {
         /// The archive to write; an existing file is replaced.
         dest: PathBuf,
+        /// The workspace id to export, instead of the one `--root` derives.
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// The repository group id to export, instead of the one `--root` derives.
+        #[arg(long)]
+        group_id: Option<String>,
+        /// Leave the group's vector stores out of the archive.
+        #[arg(long)]
+        no_vectors: bool,
     },
     /// Read an archive written by `index export` into this data home (CLI only).
     #[command(after_long_help = crate::cli::help::INDEX_IMPORT)]
     Import {
         /// The archive to read.
         src: PathBuf,
-        /// The most blob bytes to read from the archive.
+        /// The most bytes to read from the archive.
         #[arg(long, default_value_t = DEFAULT_MAX_IMPORT_BYTES)]
         max_bytes: u64,
+        /// The workspace id to attach the index to, instead of the one `--root` derives.
+        #[arg(long)]
+        workspace_id: Option<String>,
+        /// The repository group id to attach the index to, instead of the one `--root` derives.
+        #[arg(long)]
+        group_id: Option<String>,
+        /// Leave the vector payload out, also lifting the embedding-model check.
+        #[arg(long)]
+        no_vectors: bool,
     },
 }
 
 /// Run `basemind index`: offline, in this process, against the current data home.
-pub fn run(cmd: &IndexCmd, json: bool, out: &mut impl Write) -> Result<()> {
+pub fn run(cmd: &IndexCmd, root: &Path, view: &str, json: bool, out: &mut impl Write) -> Result<()> {
     let data = crate::data_root::DataRoot::current();
     match cmd {
-        IndexCmd::Export { dest } => {
-            let report = index_archive::export_archive(&data, dest)
+        IndexCmd::Export {
+            dest,
+            workspace_id,
+            group_id,
+            no_vectors,
+        } => {
+            let identity = identity(root, workspace_id.as_deref(), group_id.as_deref())?;
+            let options = ExportOptions {
+                identity: &identity,
+                view,
+                include_vectors: !no_vectors,
+                model_key: embedding_model_key(root),
+            };
+            let report = index_archive::export_archive(&data, dest, options)
                 .with_context(|| format!("export the index to {}", dest.display()))?;
             if json {
                 return render_json(
@@ -45,17 +76,34 @@ pub fn run(cmd: &IndexCmd, json: bool, out: &mut impl Write) -> Result<()> {
             }
             writeln!(
                 out,
-                "exported {} blobs ({} bytes) to {}; {} files of the namespace left out",
+                "exported {} blobs and {} index entries ({} bytes) to {}; {} unreferenced blobs left out; vectors {}",
                 report.blobs,
+                report.entries,
                 report.bytes,
                 dest.display(),
-                report.skipped
+                report.skipped,
+                if report.vectors { "included" } else { "excluded" }
             )
             .context("write the export report")
         }
-        IndexCmd::Import { src, max_bytes } => {
-            let limits = ImportLimits { max_bytes: *max_bytes };
-            let report = index_archive::import_archive(&data, src, limits)
+        IndexCmd::Import {
+            src,
+            max_bytes,
+            workspace_id,
+            group_id,
+            no_vectors,
+        } => {
+            let identity = identity(root, workspace_id.as_deref(), group_id.as_deref())?;
+            let model_key = embedding_model_key(root);
+            let options = ImportOptions {
+                workspace: identity.workspace.as_str(),
+                group: identity.group.as_str(),
+                view,
+                model_key: &model_key,
+                exclude_vectors: *no_vectors,
+                limits: ImportLimits { max_bytes: *max_bytes },
+            };
+            let report = index_archive::import_archive(&data, src, options)
                 .with_context(|| format!("import the index from {}", src.display()))?;
             if json {
                 return render_json(
@@ -65,11 +113,36 @@ pub fn run(cmd: &IndexCmd, json: bool, out: &mut impl Write) -> Result<()> {
             }
             writeln!(
                 out,
-                "imported {} blobs ({} bytes); {} already present",
-                report.imported, report.bytes, report.already_present
+                "imported {} blobs ({} bytes) and {} index entries; {} blobs already present; vectors {}",
+                report.imported,
+                report.bytes,
+                report.entries,
+                report.already_present,
+                if report.vectors { "placed" } else { "left out" }
             )
             .context("write the import report")
         }
+    }
+}
+
+/// The workspace and group identities to export or import, each derived from `root` unless supplied.
+fn identity(root: &Path, workspace: Option<&str>, group: Option<&str>) -> Result<StoreIdentity> {
+    let workspace = workspace.map(WorkspaceId::new).transpose()?;
+    let group = group.map(GroupId::new).transpose()?;
+    Ok(StoreIdentity::resolve(root, workspace, group))
+}
+
+/// The embedding model key the config at `root` selects: the xberg identity when the retrieval stack
+/// is compiled in, the preset name otherwise.
+fn embedding_model_key(root: &Path) -> String {
+    let config = crate::config::load(root).unwrap_or_else(|_| crate::config::default_for_root(root));
+    #[cfg(feature = "intelligence")]
+    {
+        crate::embeddings::model_key(&config.documents.embedding_preset).into_owned()
+    }
+    #[cfg(not(feature = "intelligence"))]
+    {
+        config.documents.embedding_preset.clone()
     }
 }
 
@@ -84,7 +157,12 @@ mod tests {
             &IndexCmd::Import {
                 src: missing.clone(),
                 max_bytes: DEFAULT_MAX_IMPORT_BYTES,
+                workspace_id: None,
+                group_id: None,
+                no_vectors: false,
             },
+            Path::new("."),
+            crate::store::VIEW_WORKING,
             false,
             &mut Vec::new(),
         )

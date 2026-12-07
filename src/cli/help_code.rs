@@ -63,6 +63,12 @@ When to use: you know what the code does but not what it is called.
 Returns: pointers (path, line span, symbol), not bodies, ranked by meaning and by words, and the
 lanes that ran. Needs a build with the `code-search` feature.
 
+`--near-path` with `--near-symbol` or `--near-line` moves hits in the target's file five rank
+positions up and hits in the files importing it two, and each boosted hit says why in `evidence`.
+`--snippet-lines <n>` (clamped to 40) adds that many source lines to a hit, charged to
+`--max-tokens`; a file edited since the scan gets none. Both are CLI and engine only: the MCP tool
+is at its schema byte ceiling.
+
 Example:
   basemind code search \"retry with backoff\"
 
@@ -175,7 +181,9 @@ Returns: the files that import the target, transitively up to `--depth` levels (
 5), each with its depth and whether it sits in an import cycle. The target is a file, a symbol
 (`--symbol`), a change (`--diff <rev>`, `--diff A..B`) or the uncommitted changes (`--changed`).
 Each impacted file is bucketed prod, config, test or external with counts, and `order` says what to
-change first. `--fail-above <n>` exits 1 when more than `n` files are impacted.
+change first. With `--diff A..B --symbols`, each changed symbol carries the callers, importers and
+tests of the index its revision holds. `--fail-above <n>` exits 1 when more than `n` files are
+impacted.
 
 Example:
   basemind code impact src/store.rs --depth 2
@@ -507,7 +515,10 @@ When to use: you want the files that change most often.
 Returns: the top `--top-k` files (default 20) by commit count over the last `--window` commits
 (default 200). Each row carries `lines_changed` (lines added plus removed), `ownership` weighted
 by those lines, and `old_path` when a commit in the window moved the file: its earlier commits
-count under the new path. `--sort lines` ranks by lines changed instead of commits.
+count under the new path. `--sort lines` ranks by lines changed instead of commits. `--mailmap
+<path>` folds the emails one person committed under onto the one that person is known by, in
+`ownership`. No git-history index for HEAD: the window is walked live and the answer sets
+`partial`.
 
 Example:
   basemind git churn --top-k 10 --sort lines
@@ -516,15 +527,27 @@ Next: `basemind git hotspots` to weigh change against size.";
 
 /// `basemind git hotspots`.
 pub const GIT_HOTSPOTS: &str = "\
-When to use: looking for the files where frequent change meets size, the likeliest to need care.
+When to use: looking for the files, or the functions, where frequent change meets size, the
+likeliest to need care.
 
-Returns: per file, the commits and authors in the `--since` window (default `90d`), lines,
-symbols, the longest function and importers, listing files with two or more of these in the top
-10% of the files changed in the window. Raw numbers, no score. The window ends at HEAD's commit
-time unless `--until YYYY-MM-DD` or `--rev <revision>` ends it earlier.
+Returns: by default, per file, the commits and authors in the `--since` window (default `90d`),
+lines, symbols, the longest function and importers, listing files with two or more of these in the
+top 10% of the files changed in the window; each row also carries `lines_changed`, the lines the
+window's commits added and removed (a moved file's earlier commits count under its newest path).
+Rows rank by how many signals they share, then by commits, or by `lines_changed` with `--sort
+lines`. `--mailmap <path>` folds the emails one person committed under onto the one that person is
+known by, in `ownership` and `authors` (file rows only). With `--granularity symbol`, per function-like symbol
+of those files, the commits that changed its body and their authors (a walk of at most the 50
+newest commits touching the file, flagged when capped), lines, params, the deepest nesting and the
+cyclomatic count, again listing the symbols with two or more factors in their top slice; each row
+carries the percentile rank of every factor. Raw numbers, no score. The window ends at HEAD's commit
+time unless `--until YYYY-MM-DD` or `--rev <revision>` ends it earlier. No git-history index for
+HEAD: the window is walked live and the answer sets `partial`.
 
 Example:
   basemind git hotspots --since 30d
+  basemind git hotspots --since 30d --sort lines
+  basemind git hotspots --since 30d --granularity symbol
   basemind git hotspots --since 30d --rev v1.0.0
 
 Next: `basemind code explain <path>` on a hotspot.";

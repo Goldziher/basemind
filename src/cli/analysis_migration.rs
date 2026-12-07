@@ -8,7 +8,6 @@ use rmcp::model::CallToolResult;
 
 use super::context::CliContext;
 use super::exit::{CliExit, ERROR};
-use crate::engine::Workspace;
 use crate::engine::types::migration::MigrationCheckParams;
 
 /// The CLI-only command name the daemon answers.
@@ -40,12 +39,7 @@ pub(super) async fn call(tools: &CliContext, cmd: MigrationCmd) -> (&'static str
                 name,
                 ranges: ranges.then_some(true),
             };
-            let result = tools
-                .call(TOOL, params, async |s, p| {
-                    s.cli_op("code_migration_check", p, Workspace::code_migration_check)
-                        .await
-                })
-                .await;
+            let result = tools.call(TOOL, params, async |s, p| s.cli_request(p).await).await;
             (TOOL, result)
         }
     }

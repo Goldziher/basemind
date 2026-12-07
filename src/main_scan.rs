@@ -55,6 +55,7 @@ impl ScanOutput {
             return basemind::cli::render::render_json(&value, &mut std::io::stdout().lock());
         }
         render::render_summary(out, &report.stats, self.verbosity);
+        render::render_resolution_degraded(out, report.resolution_degraded.as_ref(), self.verbosity);
         render::render_phase_timings(out, &report.phase_peaks, self.verbosity);
         render_embeddings(out, embeddings, self.verbosity);
         render_history(out, history, self.verbosity);
@@ -156,14 +157,16 @@ fn render_history(out: &mut impl std::io::Write, history: Option<HistoryHandOff>
 /// a git-history build when `history_owed`.
 pub(super) fn hand_off_embeddings(
     root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     store: &Store,
     config: &Config,
     history_owed: bool,
 ) -> EmbeddingsHandOff {
-    let pending = basemind::cli::embed_worker::Pending::of(root, store, config);
+    let pending = basemind::cli::embed_worker::Pending::of(store, config);
     (
         pending,
-        basemind::cli::embed_worker::start(root, pending.any() || history_owed),
+        basemind::cli::embed_worker::start_with_ids(root, workspace_id, group_id, pending.any() || history_owed),
     )
 }
 
@@ -260,7 +263,7 @@ pub(super) fn sync_git_history_after_scan(
 /// renders the summary from `report.stats` afterwards.
 pub(super) fn scan_streaming(
     output: ScanOutput,
-    source: basemind::scanner::ScanSource<'_>,
+    source: basemind::scanner::ScanSource,
     root: &std::path::Path,
     store: &mut Store,
     config: &basemind::config::Config,
@@ -283,7 +286,7 @@ pub(super) fn scan_streaming(
             basemind::retrieval_wiring::backend(),
         )
     })?;
-    basemind::metrics::record_store_size(root);
+    basemind::metrics::record_store_size(&store.basemind_dir);
     Ok(report)
 }
 
@@ -297,14 +300,31 @@ pub(super) fn interrupted(
     what: &str,
 ) -> Result<()> {
     render::render_summary(out, &report.stats, verbosity);
+    render::render_resolution_degraded(out, report.resolution_degraded.as_ref(), verbosity);
     Err(basemind::cli::exit::CliExit::interrupted(format!(
         "{what} interrupted: files already indexed are committed and the index is consistent but incomplete; \
          rerun to finish"
     )))
 }
 
+/// The exit for a pass the operator's workspace index cap stopped (ADR-0061): the completed files
+/// are kept and the next pass with a higher cap reuses them, so the message names the setting.
+pub(super) fn capped(
+    out: &mut impl std::io::Write,
+    report: &basemind::scanner::ScanReport,
+    verbosity: Verbosity,
+) -> Result<()> {
+    render::render_summary(out, &report.stats, verbosity);
+    Err(basemind::cli::exit::CliExit::capped(
+        "scan stopped at the workspace index byte cap: files already indexed are committed but the \
+         index is incomplete; raise BASEMIND_WORKSPACE_MAX_INDEX_MB (or the cap in settings.toml) and rerun",
+    ))
+}
+
 pub(super) fn cmd_scan(
     root: &std::path::Path,
+    workspace_id: Option<&str>,
+    group_id: Option<&str>,
     args: &ScanArgs,
     matches: &clap::ArgMatches,
     output: ScanOutput,
@@ -312,7 +332,9 @@ pub(super) fn cmd_scan(
     // ~keep Installed first: from here on Ctrl-C asks the scan to stop cleanly instead of killing the process.
     let cancel = basemind::cli::interrupt::install();
     let started = std::time::Instant::now();
-    let root = &guard_workspace_root(root)?;
+    let identity = super::resolve_identity(root, workspace_id, group_id)?;
+    let cache_dir = basemind::store::workspace_cache_dir_of(&identity.workspace);
+    let root = &guard_workspace_root(root, Some(&cache_dir))?;
     let verbosity = output.verbosity;
     let mut out = output.human();
     #[cfg(all(feature = "comms", any(unix, windows)))]
@@ -323,8 +345,20 @@ pub(super) fn cmd_scan(
             args.rev.as_ref().map(|_| "--rev")
         };
         match view_flag {
-            Some(flag) => main_scan_forward::refuse_view_scan_under_daemon(root, flag)?,
-            None if main_scan_forward::forward_scan(root, args, matches, &cancel, output)? => return Ok(()),
+            Some(flag) => main_scan_forward::refuse_view_scan_under_daemon(&identity, flag)?,
+            None if main_scan_forward::forward_scan(
+                root,
+                workspace_id,
+                group_id,
+                args,
+                matches,
+                &cancel,
+                output,
+                &identity,
+            )? =>
+            {
+                return Ok(());
+            }
             None => {}
         }
     }
@@ -336,12 +370,20 @@ pub(super) fn cmd_scan(
     bound_scan_ort_threads(&config);
 
     if args.staged {
-        let repo = basemind::git::Repo::discover(root).context("`--staged` requires being inside a git repository")?;
-        let mut store = open_store_for_write(root, basemind::store::VIEW_STAGED, "staged", LockHolder::Scan)?;
+        let repo = std::sync::Arc::new(
+            basemind::git::Repo::discover(root).context("`--staged` requires being inside a git repository")?,
+        );
+        let mut store = open_store_for_write(
+            root,
+            &identity,
+            basemind::store::VIEW_STAGED,
+            "staged",
+            LockHolder::Scan,
+        )?;
         render::render_scan_header(&mut out, "staged index", verbosity);
         let report = scan_streaming(
             output,
-            basemind::scanner::ScanSource::Staged(&repo),
+            basemind::scanner::ScanSource::Staged(repo.clone()),
             root,
             &mut store,
             &config,
@@ -352,6 +394,9 @@ pub(super) fn cmd_scan(
         if report.cancelled {
             return interrupted(&mut out, &report, verbosity, "scan --staged");
         }
+        if report.cap_hit {
+            return capped(&mut out, &report, verbosity);
+        }
         return output.summary(&mut out, root, &report, started, None, None);
     }
     if let Some(rev_spec) = &args.rev {
@@ -359,12 +404,12 @@ pub(super) fn cmd_scan(
         let sha = repo.resolve_rev(rev_spec).context("resolve rev")?;
         let short = &sha[..7.min(sha.len())];
         let view = basemind::store::view_name_for_rev(short);
-        let mut store = open_store_for_write(root, &view, "rev", LockHolder::Scan)?;
+        let mut store = open_store_for_write(root, &identity, &view, "rev", LockHolder::Scan)?;
         render::render_scan_header(&mut out, &format!("rev {short}"), verbosity);
         let report = scan_streaming(
             output,
             basemind::scanner::ScanSource::Rev {
-                repo: &repo,
+                repo: std::sync::Arc::new(repo),
                 sha: sha.clone(),
             },
             root,
@@ -377,13 +422,16 @@ pub(super) fn cmd_scan(
         if report.cancelled {
             return interrupted(&mut out, &report, verbosity, "scan --rev");
         }
+        if report.cap_hit {
+            return capped(&mut out, &report, verbosity);
+        }
         return output.summary(&mut out, root, &report, started, None, None);
     }
 
-    if let Some(notice) = writer_collision_notice(root) {
+    if let Some(notice) = writer_collision_notice(&identity) {
         return Err(basemind::cli::exit::CliExit::busy(notice));
     }
-    let mut store = open_store_for_write(root, basemind::store::VIEW_WORKING, "scan", LockHolder::Scan)?;
+    let mut store = open_store_for_write(root, &identity, basemind::store::VIEW_WORKING, "scan", LockHolder::Scan)?;
     // The working tree is scanned without embedding: the code map, the documents' text and the
     // keyword lane are written without the model, and the vectors are paid by the background pass
     // the scan hands off to below (`basemind::cli::embed_worker`).
@@ -400,12 +448,15 @@ pub(super) fn cmd_scan(
     if report.cancelled {
         return interrupted(&mut out, &report, verbosity, "scan");
     }
+    if report.cap_hit {
+        return capped(&mut out, &report, verbosity);
+    }
     // A from-scratch git-history build is minutes on a deep history: it goes to the background
     // worker with the vectors, and only an append runs before the scan returns.
     let history = HistorySync::open(root, !args.no_git_history, args.rebuild_git_history);
     let deferred = history.as_ref().and_then(HistorySync::defer);
     // Started while this process still holds the store lock: the worker waits for it to go.
-    let embeddings = hand_off_embeddings(root, &store, &config, deferred.is_some());
+    let embeddings = hand_off_embeddings(root, workspace_id, group_id, &store, &config, deferred.is_some());
     let history_hand_off = history
         .as_ref()
         .zip(deferred)

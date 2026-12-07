@@ -123,7 +123,7 @@ impl WorkspacePlan {
 pub struct GroupPlan {
     /// The group key; `None` for workspaces whose group is unknown.
     pub group: Option<String>,
-    /// Bytes of the group index (`cache/groups/<group>/index.fjall`).
+    /// Bytes of this release's group index ([`crate::store_layout::group_index_path_in`]).
     pub index_bytes: u64,
     /// Whether the group index is replaced. `Some(true)` when every file map of the group is of an
     /// older schema, so no worktree has opened it since the bump; `Some(false)` when none is; `None`

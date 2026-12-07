@@ -8,7 +8,7 @@ use super::LifecycleNotice;
 use crate::path::RelPath;
 
 /// Arguments of `code_migration_check`.
-#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MigrationCheckParams {
     /// The migration to check: `.basemind/migrations/<name>.toml`. `None` checks every rule file.
@@ -20,11 +20,12 @@ pub struct MigrationCheckParams {
 }
 
 /// The report of `code_migration_check`: one entry per migration checked.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
+#[non_exhaustive]
 pub struct MigrationCheckResponse {
     pub migrations: Vec<MigrationReport>,
     /// Lifecycle notice when the index is not fully ready; absent when it is.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<LifecycleNotice>,
     /// Server-side handler latency in microseconds ([`crate::engine::timing`]).
     #[serde(default)]
@@ -32,10 +33,10 @@ pub struct MigrationCheckResponse {
 }
 
 /// One migration's rules, totals and recorded progress.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct MigrationReport {
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Lines that still hold an old form, summed over the rules.
     pub remaining: u32,
@@ -49,43 +50,43 @@ pub struct MigrationReport {
 }
 
 /// One rule's answer.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RuleReport {
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<String>,
     /// Indexed code files the rule's `include` / `exclude` select; `0` means it checked nothing.
     pub files_checked: u32,
     /// Selected files a `text` or `import` pattern could not read (gone, too large, not UTF-8).
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub skipped_files: u32,
     /// Lines holding an old form (`match`).
     pub remaining: u32,
     /// Files holding an old form.
     pub remaining_files: u32,
     /// Lines holding a new form (`expect`); absent when the rule declares no `expect`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected: Option<u32>,
     /// Files holding a new form; absent when the rule declares no `expect`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_files: Option<u32>,
     /// `expected / (expected + remaining)`, to three decimals; absent without `expect` or hits.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub migrated_share: Option<f64>,
     /// The rule declares `expect` and none of it was found.
     pub failed: bool,
     /// Files holding both an old and a new form, sorted (at most `MIXED_FILES_MAX`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mixed_files: Vec<RelPath>,
     /// Files with remaining uses, most uses first (at most `FILES_MAX`).
     pub files: Vec<FileUses>,
     /// Files with remaining uses left out of `files` by its cap.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted_files: u32,
 }
 
 /// The remaining uses of one rule in one file.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct FileUses {
     pub path: RelPath,
     /// Lines holding an old form.
@@ -94,25 +95,25 @@ pub struct FileUses {
     pub lines: Vec<u32>,
     /// With `ranges`: every one of those lines widened by 5 lines of context and merged
     /// (`"12-20,31-40"`), each span one `code_read` of `line` to `end_line`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranges: Option<String>,
 }
 
 /// Progress of a migration across checks, from the history kept in the workspace cache directory.
-#[derive(Debug, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct Progress {
     /// Runs recorded, this one included.
     pub runs: u32,
     /// The first run recorded; absent when this is the first.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first: Option<RunPoint>,
     /// The run recorded just before this one; absent when this is the first.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<RunPoint>,
     /// The latest runs, oldest first, this one last (at most `RECENT_RUNS`).
     pub recent: Vec<RunPoint>,
     /// Where the history is kept; absent when it could not be written.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history_file: Option<String>,
 }
 
