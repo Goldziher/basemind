@@ -4,6 +4,8 @@
 #   Cargo.toml                            [package] version, and its basemind-engine and basemind-agents requirements
 #   crates/basemind-engine/Cargo.toml     [package] version (published beside basemind, lock-step)
 #   crates/basemind-agents/Cargo.toml     [package] version (published beside basemind, lock-step)
+#   crates/basemind-component-protocol/Cargo.toml
+#                                         [package] version (published beside basemind, lock-step)
 #   crates/{lsp-positions,stack-graphs,tree-sitter-graph,tree-sitter-stack-graphs}/Cargo.toml
 #                                         [package] version and every dependent's `version` requirement on them
 #   crates/basemind-engine/src/version.rs RELEASE_MINOR, when the minor changes
@@ -55,6 +57,11 @@ rm crates/basemind-engine/Cargo.toml.bak
 echo "→ basemind-agents    → $VERSION"
 sed -i.bak -E "s/^version = \"[^\"]+\"$/version = \"$VERSION\"/" crates/basemind-agents/Cargo.toml
 rm crates/basemind-agents/Cargo.toml.bak
+
+# basemind-component-protocol is published to crates.io with basemind and moves with it (ADR-0063).
+echo "→ basemind-component-protocol → $VERSION"
+sed -i.bak -E "s/^version = \"[^\"]+\"$/version = \"$VERSION\"/" crates/basemind-component-protocol/Cargo.toml
+rm crates/basemind-component-protocol/Cargo.toml.bak
 
 # The four vendored forks are published to crates.io with basemind and carry the same version. Their
 # requirement in every dependent manifest names the fork by its published package name.

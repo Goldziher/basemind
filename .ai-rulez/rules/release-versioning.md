@@ -25,7 +25,7 @@ publish workflow both run it); it fails on a surface that is missing or disagree
 | Surface | Format | Notes |
 |---|---|---|
 | `Cargo.toml` `[package] version` | `X.Y.Z` or `X.Y.Z-rc.N` | Source of truth. |
-| `crates/{basemind-engine,basemind-agents}/Cargo.toml` `[package] version`, and the root's requirement on each | `X.Y.Z` or `X.Y.Z-rc.N` | Published to crates.io before `basemind` (ADR-0040). |
+| `crates/{basemind-engine,basemind-agents,basemind-component-protocol}/Cargo.toml` `[package] version`, and the root's requirement on each | `X.Y.Z` or `X.Y.Z-rc.N` | Published to crates.io before `basemind` (ADR-0040, ADR-0063). |
 | `crates/{lsp-positions,stack-graphs,tree-sitter-graph,tree-sitter-stack-graphs}/Cargo.toml` `[package] version`, and each `version` requirement on them | `X.Y.Z` or `X.Y.Z-rc.N` | Vendored forks, published before `basemind-engine`. `basemind-engine-tower` and `basemind-engine-embed` are `publish = false` and stay `0.0.0`. |
 | `npm-package/package.json` `"version"` | `X.Y.Z` or `X.Y.Z-rc.N` | Same shape as Cargo. |
 | `pip-package/pyproject.toml` `version` | `X.Y.Z` or `X.Y.ZrcN` | PyPI canonical form (`basemind`, binary wrapper). |
