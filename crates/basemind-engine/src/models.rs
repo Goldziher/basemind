@@ -108,6 +108,10 @@ pub enum ModelError {
 }
 
 /// Every model this build can download.
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "which entry comes first depends on the enabled features"
+)]
 pub fn list() -> Vec<ModelEntry> {
     #[allow(unused_mut, reason = "no model feature is on in a bare engine build")]
     let mut entries = Vec::new();
