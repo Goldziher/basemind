@@ -6,11 +6,16 @@
 //! the built-in engines today and a helper proxy later without knowing which it has (ADR-0063,
 //! #847). A resolver is infallible like `resolve_file`: a language it cannot handle yields facts
 //! with no edges, and a panic is contained by the caller.
+//!
+//! The seam is injectable at [`crate::intel::resolve_pass::resolve_source`] and the compute path
+//! that takes it; the pass entry points and the scan's resolve warm-up still pass [`BUILT_IN`], and
+//! a second resolver is only safe once the resolve cache key carries the engine identity the epic
+//! adds in #848/#853 (otherwise a warm-up would write built-in facts under a helper's key).
 
 use std::path::Path;
 
-use crate::lang::LangId;
 use crate::intel::model::FileResolvedRefs;
+use crate::lang::LangId;
 
 /// One file to resolve.
 pub struct ResolveRequest<'a> {
@@ -28,7 +33,9 @@ pub struct ResolveRequest<'a> {
 /// A per-file resolution engine: the built-in one, or a component helper behind the same seam.
 pub trait FileResolver: Send + Sync {
     /// Compute the file's resolved references. Never fails; a language it does not cover yields
-    /// empty facts.
+    /// empty facts. The returned facts must carry `request.language`: the resolve cache key rejects
+    /// a record whose language differs, so a resolver that reports its own detected language would
+    /// miss on every lookup.
     fn resolve(&self, request: ResolveRequest<'_>) -> FileResolvedRefs;
 }
 

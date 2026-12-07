@@ -46,15 +46,8 @@ fn resolve_source_calls_the_resolver_it_is_given() {
     }
 
     let counting = Counting(AtomicUsize::new(0));
-    let facts = crate::intel::resolve_pass::resolve_source(
-        &file,
-        "a.py",
-        "python",
-        true,
-        None,
-        &counting,
-    )
-    .expect("facts");
+    let facts =
+        crate::intel::resolve_pass::resolve_source(&file, "a.py", "python", true, None, &counting).expect("facts");
     assert_eq!(counting.0.load(Ordering::Relaxed), 1);
     assert_eq!(facts.intra.len(), 1);
 }
@@ -73,7 +66,5 @@ fn a_panicking_resolver_is_contained() {
     let dir = tempfile::tempdir().expect("tempdir");
     let file = dir.path().join("a.py");
     std::fs::write(&file, b"def target():\n    return 1\n").expect("write");
-    assert!(
-        crate::intel::resolve_pass::resolve_source(&file, "a.py", "python", true, None, &Panicking).is_none()
-    );
+    assert!(crate::intel::resolve_pass::resolve_source(&file, "a.py", "python", true, None, &Panicking).is_none());
 }

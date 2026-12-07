@@ -13,9 +13,9 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
+pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
-pub mod file_resolver;
 pub mod model;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]

@@ -536,7 +536,12 @@ pub(crate) fn resolve_source(
             precise,
         })
     }) {
-        Ok(computed) => Some(computed),
+        Ok(mut computed) => {
+            // The cache key requires the facts to carry the requested language; a resolver that
+            // reports its own would miss on every lookup.
+            computed.language = lang.to_string();
+            Some(computed)
+        }
         Err(reason) => {
             tracing::warn!(
                 path = rel,
