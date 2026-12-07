@@ -247,6 +247,8 @@ inherit .class_member_attr_scope
 inherit .class_parent_scope
 inherit .class_self_scope
 inherit .class_super_scope
+inherit .def_scope
+inherit .fn_visible
 inherit .function_returns
 inherit .global
 inherit .global_dot
@@ -361,6 +363,8 @@ inherit .parent_module
   node @mod.class_super_scope
   node @mod.function_returns
   node @mod.local_scope
+  node @mod.def_scope
+  node @mod.fn_visible
 }
 
 ;;
@@ -655,7 +659,34 @@ inherit .parent_module
 ]
 {
   edge @stmt.after_scope -> @stmt.before_scope
-  let @stmt.local_scope = @stmt.before_scope
+  ; A `for` binds its target into a loop scope the body sees; the iterable on the right and the
+  ; statements before the loop do not.
+  if (eq (node-type @stmt) "for_statement") {
+    let @stmt.local_scope = @stmt.loop_scope
+    let @stmt.def_scope = @stmt.loop_scope
+  }
+  if (not (eq (node-type @stmt) "for_statement")) {
+    let @stmt.local_scope = @stmt.before_scope
+    ; An assignment's targets are bound once its value is evaluated: `x = f(x)` reads the earlier `x`.
+    if (eq (node-type @stmt) "assignment") {
+      let @stmt.def_scope = @stmt.after_scope
+    }
+    if (not (eq (node-type @stmt) "assignment")) {
+      let @stmt.def_scope = @stmt.before_scope
+    }
+  }
+}
+
+; The scope a `for` body sees: the incoming scope plus the loop target.
+(for_statement) @stmt {
+  node @stmt.loop_scope
+  edge @stmt.loop_scope -> @stmt.before_scope
+}
+
+; A `for`'s iterable is evaluated where the loop stands: `for x in x` reads an outer `x`.
+(for_statement right: (expression) @iterable) @stmt {
+  node @iterable.local_scope
+  edge @iterable.local_scope -> @stmt.before_scope
 }
 
 [
@@ -666,9 +697,66 @@ inherit .parent_module
   edge @stmt.before_scope -> @block.before_scope
 }
 
-(function_definition (block) @block)
+; A function body sees the scope its definition sits in, except that a method body does not see the
+; names of its class body, only the scopes around the class.
+(function_definition (block) @block) @func
 {
-  edge @block.before_scope -> @block.local_scope
+  edge @block.before_scope -> @func.fn_visible
+}
+
+(module (_) @stmt) {
+  let @stmt.fn_visible = @stmt.before_scope
+  ; A class at module level sees the module scope; a class nested in a class body sees the scope
+  ; outside the outer class, never the outer class body.
+  if (eq (node-type @stmt) "class_definition") {
+    let @stmt.outside_scope = @stmt.local_scope
+  }
+}
+
+(_ (block (_) @stmt)) @owner {
+  if (eq (node-type @owner) "class_definition") {
+    let @stmt.fn_visible = @stmt.class_parent_scope
+    ; A class nested in a class body sees the scope outside the outer class, not its body.
+    if (eq (node-type @stmt) "class_definition") {
+      let @stmt.outside_scope = @owner.outside_scope
+    }
+  }
+  if (not (eq (node-type @owner) "class_definition")) {
+    let @stmt.fn_visible = @stmt.before_scope
+    if (eq (node-type @stmt) "class_definition") {
+      let @stmt.outside_scope = @stmt.local_scope
+    }
+  }
+}
+
+; A comprehension has a scope of its own for the names its `for` clauses bind.
+(_
+  [
+    (list_comprehension)
+    (set_comprehension)
+    (dictionary_comprehension)
+    (generator_expression)
+  ] @comp) @parent
+{
+  node @comp.local_scope
+  edge @comp.local_scope -> @parent.local_scope
+  let @comp.def_scope = @comp.local_scope
+  ; The scope outside the comprehension, for the first iterable.
+  node @comp.outer_scope
+  edge @comp.outer_scope -> @parent.local_scope
+}
+
+; The first iterable of a comprehension is evaluated where the comprehension stands, before its
+; loop variables exist: `[x for x in x]` reads an outer `x`.
+[
+  (list_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (set_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (dictionary_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (generator_expression body: (_) . (for_in_clause right: (expression) @iterable))
+] @comp
+{
+  node @iterable.local_scope
+  edge @iterable.local_scope -> @comp.outer_scope
 }
 
 [
@@ -696,10 +784,12 @@ inherit .parent_module
   edge @stmt.after_scope -> @block.after_scope
 }
 
-[
-  (for_statement)
-  (while_statement)
-] @stmt
+(for_statement) @stmt
+{
+  edge @stmt.loop_scope -> @stmt.after_scope
+}
+
+(while_statement) @stmt
 {
   edge @stmt.before_scope -> @stmt.after_scope
 }
@@ -788,6 +878,7 @@ inherit .parent_module
 
   edge @func.call -> return_value
   edge @body.before_scope -> @params.after_scope
+  attr (@body.before_scope -> @params.after_scope) precedence = 1
   edge @body.before_scope -> drop_scope
   edge drop_scope -> @func.bottom
   attr (drop_scope) type = "drop_scopes"
@@ -938,7 +1029,7 @@ inherit .parent_module
   let @body.class_member_attr_scope = @class.member_attrs
   node @body.class_parent_scope
   edge @body.class_parent_scope -> @class.class_parent_scope
-  edge @body.class_parent_scope -> @class.local_scope
+  edge @body.class_parent_scope -> @class.outside_scope
   let @body.class_self_scope = @class.call_drop
   let @body.class_super_scope = @class.super_scope
 }
@@ -998,6 +1089,7 @@ inherit .parent_module
   ;;      uniform treatment of lambdas and function definitions.
   node @body.before_scope
   let @body.local_scope = @body.before_scope
+  let @body.def_scope = @body.before_scope
   edge @body.input -> @body.before_scope
 
   edge @lam.output -> @lam.call
@@ -1229,8 +1321,8 @@ inherit .parent_module
   attr (@name.def) node_definition = @name
   edge @pattern.output -> @pattern.local_scope
   edge @pattern.output -> @pattern.class_parent_scope
-  edge @pattern.local_scope -> @pattern.input
-  attr (@pattern.local_scope -> @pattern.input) precedence = 1
+  edge @pattern.def_scope -> @pattern.input
+  attr (@pattern.def_scope -> @pattern.input) precedence = 1
   attr (@pattern.input) node_definition = @name
   attr (@pattern.output) push_node = @name
 

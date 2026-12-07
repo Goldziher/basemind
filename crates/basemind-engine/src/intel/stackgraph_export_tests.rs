@@ -34,3 +34,33 @@ fn python_assignments_inside_a_function_are_not_exports() {
     };
     assert_eq!(names, ["f"]);
 }
+
+#[test]
+fn csharp_top_level_types_are_exports_with_or_without_a_namespace() {
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "namespace A.B { class C {} interface I {} enum E {} struct S {} record R(int X); }\n",
+            &["C", "E", "I", "R", "S"],
+        ),
+        ("namespace A;\nclass C { class Inner {} }\n", &["C"]),
+        ("class Global {}\n", &["Global"]),
+        ("namespace A { class C { void M() {} } }\n", &["C"]),
+    ];
+    for (src, expected) in cases {
+        let Some(names) = export_names("csharp", src) else {
+            return;
+        };
+        assert_eq!(&names, expected, "exports of {src:?}");
+    }
+}
+
+#[test]
+fn java_top_level_types_are_exports_and_members_are_not() {
+    let Some(names) = export_names(
+        "java",
+        "package a;\nclass C { class Inner {} void m() {} }\ninterface I {}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(names, ["C", "I"]);
+}

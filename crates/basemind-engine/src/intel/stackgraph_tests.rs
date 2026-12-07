@@ -359,3 +359,37 @@ fn java_static_method_is_reached_through_its_class() {
         "C.s() reaches the static method"
     );
 }
+
+/// One small source per language with a ruleset, each holding a reference that binds in-file.
+const RULESET_PROBES: &[(&str, &str)] = &[
+    ("python", "x = 1\nprint(x)\n"),
+    ("java", "class C {\n  int f;\n  int g() { return f; }\n}\n"),
+    ("bash", "foo() { :; }\nfoo\n"),
+    ("csharp", "class C {\n  int f;\n  int G() { return f; }\n}\n"),
+    ("hcl", "variable \"a\" {}\noutput \"o\" {\n  value = var.a\n}\n"),
+    ("terraform", "variable \"a\" {}\noutput \"o\" {\n  value = var.a\n}\n"),
+    ("go", "package p\n\nfunc f() {}\n\nfunc g() { f() }\n"),
+    ("starlark", "def f():\n    pass\n\nf()\n"),
+    ("proto", "message A {}\nmessage B {\n  A a = 1;\n}\n"),
+];
+
+#[test]
+fn every_ruleset_compiles_and_resolves_without_falling_back() {
+    for (lang, src) in RULESET_PROBES {
+        if grammar_unavailable(lang) {
+            continue;
+        }
+        assert!(has_tsg_ruleset(lang), "{lang} has no ruleset registered");
+        if let Err(error) = StackGraphLanguage::from_str(
+            crate::lang::language(lang).expect("grammar"),
+            &tsg_source(lang).expect("ruleset"),
+        ) {
+            panic!("the {lang} .tsg failed to compile: {error}");
+        }
+        assert!(engine(lang).is_some(), "the {lang} engine did not build");
+        let refs = resolve_stackgraph_detailed(lang, src.as_bytes())
+            .unwrap_or_else(|reason| panic!("{lang} fell back to locals: {reason:?}"));
+        assert_eq!(refs.engine, Some(ResolveEngine::Stackgraph), "{lang}");
+        assert!(!refs.intra.is_empty(), "{lang} resolved no edge in {src:?}");
+    }
+}

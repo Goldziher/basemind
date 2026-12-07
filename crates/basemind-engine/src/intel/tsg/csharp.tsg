@@ -23,10 +23,12 @@
 ;;
 ;; A base type adds a `.`-then-name step to the members of the type that lists it, so an inherited
 ;; member resolves through the base. A `using Ns;` directive does the same for the namespace it
-;; names. Binding is flow-insensitive and does not shadow: a name declared in two nested scopes
-;; resolves to both. Types are not inferred, so `x.M()` on a local variable stays unresolved; a
-;; member access binds only through a type name, a namespace name or `this`. Only an unqualified
-;; identifier names a namespace; `namespace A.B { }` declares no name.
+;; names. Binding is flow-insensitive: a declaration is visible from the whole of its scope. A
+;; declaration shadows the same name of an enclosing scope: a scope's edge to its own declarations
+;; has a higher precedence than its edge to the scope around it. A `for`, `foreach` or `catch`
+;; variable stays in its statement. Types are not inferred, so `x.M()` on a local variable stays
+;; unresolved; a member access binds only through a type name, a namespace name or `this`. Only an
+;; unqualified identifier names a namespace; `namespace A.B { }` declares no name.
 ;; ================================================================================================
 
 ;;;;;;;;;;;;;;;;;;;
@@ -59,12 +61,14 @@ inherit .members
   node @unit.scope
   node @unit.members
   edge @unit.scope -> @unit.members
+  attr (@unit.scope -> @unit.members) precedence = 1
 }
 
 (namespace_declaration) @ns {
   node @ns.scope
   node @ns.members
   edge @ns.scope -> @ns.members
+  attr (@ns.scope -> @ns.members) precedence = 1
 }
 
 [
@@ -78,6 +82,7 @@ inherit .members
   node @decl.members
   node @decl.outer
   edge @decl.scope -> @decl.members
+  attr (@decl.scope -> @decl.members) precedence = 1
   edge @decl.scope -> @decl.outer
 }
 
@@ -87,6 +92,9 @@ inherit .members
   (local_function_statement)
   (lambda_expression)
   (block)
+  (for_statement)
+  (foreach_statement)
+  (catch_clause)
 ] @holder {
   node @holder.scope
 }
@@ -100,6 +108,9 @@ inherit .members
     (local_function_statement)
     (lambda_expression)
     (block)
+    (for_statement)
+    (foreach_statement)
+    (catch_clause)
   ] @inner) @parent {
   edge @inner.scope -> @parent.scope
 }
@@ -136,6 +147,18 @@ inherit .members
   edge @parent.members -> @name.def
   edge @name.def -> @name.dot
   edge @name.dot -> @declaration.members
+}
+
+; `namespace Geo;` puts the types after it in Geo: the namespace is a definition of its name whose
+; members are the members of the file.
+(compilation_unit (file_scoped_namespace_declaration name: (identifier) @name)) @unit {
+  node @name.def
+  node @name.dot
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @unit.members -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @unit.members
 }
 
 ; `class D : B`: the members of D continue into the members of B.
@@ -180,6 +203,7 @@ inherit .members
   node @alias.def
   attr (@alias.def) node_definition = @alias
   edge @using.scope -> @alias.def
+  attr (@using.scope -> @alias.def) precedence = 1
 }
 
 ;;;;;;;;;;;;;;;;;;;;;;;;
@@ -219,18 +243,21 @@ inherit .members
   node @name.def
   attr (@name.def) node_definition = @name
   edge @owner.scope -> @name.def
+  attr (@owner.scope -> @name.def) precedence = 1
 }
 
 (lambda_expression parameters: (implicit_parameter) @name) @owner {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @owner.scope -> @name.def
+  attr (@owner.scope -> @name.def) precedence = 1
 }
 
 (_ (local_function_statement name: (identifier) @name)) @parent {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @parent.scope -> @name.def
+  attr (@parent.scope -> @name.def) precedence = 1
 }
 
 [
@@ -243,6 +270,7 @@ inherit .members
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ;;;;;;;;;;;;;;;;;;;;;;
@@ -303,6 +331,31 @@ inherit .members
   edge @name.ref -> @name.dot
   edge @name.dot -> @name.object
   edge @name.object -> @name.scope
+}
+
+; `A.B.C`: each name is looked up through the chain of names to its left.
+(member_access_expression name: (identifier) @name) @expr {
+  node @expr.chain_name
+  node @expr.chain_dot
+  attr (@expr.chain_name) push_node = @name
+  attr (@expr.chain_dot) push_symbol = "."
+  edge @expr.chain_name -> @expr.chain_dot
+}
+
+(member_access_expression expression: (identifier) name: (identifier) @name) @expr {
+  edge @expr.chain_dot -> @name.object
+}
+
+(member_access_expression
+  expression: (member_access_expression) @inner
+  name: (identifier) @name) @expr {
+  node @name.ref
+  node @name.dot
+  attr (@name.ref) node_reference = @name
+  attr (@name.dot) push_symbol = "."
+  edge @name.ref -> @name.dot
+  edge @name.dot -> @inner.chain_name
+  edge @expr.chain_dot -> @inner.chain_name
 }
 
 (member_access_expression expression: "this" name: (identifier) @name) {

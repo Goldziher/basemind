@@ -46,7 +46,7 @@ func shadow() int {
     {
         x := 2
         _ = x
-//          ^ defined: 45, 47
+//          ^ defined: 47
     }
     return x
 //         ^ defined: 45

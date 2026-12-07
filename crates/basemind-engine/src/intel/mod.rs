@@ -17,9 +17,15 @@ pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
+/// Directory listings, source reads and declaration scans shared by the file-level resolvers.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_decl;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_go;
+/// Java file-level module resolution (`import` names, wildcards and the importer's package → `.java` files).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_java;
 /// C#, Kotlin and Scala import resolution over a namespace-to-files index of the L1 rows.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_namespaces;

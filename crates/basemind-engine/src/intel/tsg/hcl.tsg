@@ -29,7 +29,9 @@
 ;; and `each.value` to its `for_each`, and `count.index` to its `count`. `path.*`, `terraform.*`
 ;; and provider references such as `aws.west` have no declaration in the file and stay unresolved.
 ;; The iterator of a `for` expression or template directive, and the label of a `dynamic` block,
-;; bind within it.
+;; bind within it and shadow the same name of an enclosing one (an iterator's edge has a higher
+;; precedence than the edge to the scope around it); the collection a `for` iterates is looked up
+;; outside the `for`.
 ;;
 ;; The rules see one file. The files of a Terraform module share one scope in Terraform itself, but
 ;; the repository's file imports link a `module` block to the files of its `source` directory and
@@ -219,11 +221,22 @@ inherit .self_attrs
   edge @block.self_attrs -> @name.def
 }
 
+; The collection of a `for` is evaluated where the `for` stands: `for s in s` reads an outer `s`.
+[
+  (_ (for_tuple_expr (for_intro (expression) @collection)) @_holder) @outer
+  (_ (for_object_expr (for_intro (expression) @collection)) @_holder) @outer
+  (_ (template_for (template_for_start (expression) @collection)) @_holder) @outer
+] {
+  node @collection.scope
+  edge @collection.scope -> @outer.scope
+}
+
 ; The iterator of `[for k, v in xs : ...]` and `{for k, v in xs : ...}`.
 (for_intro (identifier) @name) {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; The iterator of `%{ for k, v in xs }`.
@@ -231,6 +244,7 @@ inherit .self_attrs
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; `dynamic "x" {}` makes `x` the iterator of its `content`.
@@ -241,6 +255,7 @@ inherit .self_attrs
   node @name.def
   attr (@name.def) node_definition = @name
   edge @block.scope -> @name.def
+  attr (@block.scope -> @name.def) precedence = 1
 }
 
 ;;;;;;;;;;;;;;

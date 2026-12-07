@@ -88,6 +88,10 @@ fn packages() -> Vec<(&'static str, &'static str)> {
         ("alias.go", "package main\n\nimport z \"x/a\"\n\nfunc alias() { z.New() }\n"),
         ("local.go", "package main\n\nfunc local() {\n\tb := Thing{}\n\tb.New()\n}\n"),
         (
+            "shadow_import.go",
+            "package main\n\nimport \"x/b\"\n\nfunc shadow() {\n\tb := Thing{}\n\tb.New()\n}\n",
+        ),
+        (
             "shadow.go",
             "package main\n\nimport \"x/b\"\n\ntype Builder struct{}\n\nfunc shadow(db *Builder) { db.New() }\n",
         ),
@@ -114,6 +118,13 @@ fn a_matching_import_an_alias_and_the_own_package_stay_name_only() {
     assert_eq!(fixture.grade(A, "use.go", "a.New", "New"), Resolution::NameOnly);
     assert_eq!(fixture.grade(A, "alias.go", "z.New", "New"), Resolution::NameOnly);
     assert_eq!(fixture.grade(B, "b/use.go", "b.New", "New"), Resolution::NameOnly);
+}
+
+/// A local declared inside the file shadows the import of the same name, so its call stays local.
+#[test]
+fn a_local_shadowing_an_import_is_not_elsewhere() {
+    let fixture = Fixture::new(&packages());
+    assert_eq!(fixture.grade(A, "shadow_import.go", "b.New", "New"), Resolution::NameOnly);
 }
 
 /// A receiver the file never imports is a local variable, not a package.
