@@ -692,7 +692,13 @@ fn a_view_independent_git_call_on_another_view_is_forwarded_and_answers_alike() 
     let on = |view: &str, call: &[&str]| -> (i32, String, String) {
         let args: Vec<&str> = ["--view", view, "--json"].iter().chain(call).copied().collect();
         let out = env.run(&args);
-        (code(&out), answer(&out), diagnostics(&out))
+        // The "--view does not apply" note is the CLI's own notice, printed before forwarding.
+        let diag = diagnostics(&out)
+            .lines()
+            .filter(|line| !line.starts_with("basemind: --view "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        (code(&out), answer(&out), diag)
     };
     let in_process: Vec<_> = calls.iter().map(|call| on(&rev_view, call)).collect();
     for (call, rev) in calls.iter().zip(&in_process) {

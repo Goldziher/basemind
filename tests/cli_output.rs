@@ -38,6 +38,8 @@ fn build_repo() -> TempDir {
     git(root, &["add", "-A"]);
     git(root, &["commit", "-qm", "init"]);
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
         .args(["--root", root.to_str().unwrap(), "scan"])
         .output()
         .expect("scan");
@@ -49,11 +51,17 @@ fn build_repo() -> TempDir {
     dir
 }
 
+/// A comms directory of this test process alone, so no daemon on the machine answers in its place.
+fn comms_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("bm-co-{}", std::process::id()))
+}
+
 fn run(root: &Path, args: &[&str]) -> Output {
     let out = Command::new(bin())
         .args(["--root", root.to_str().unwrap()])
         .args(args)
         .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
         .output()
         .expect("run basemind");
     assert!(

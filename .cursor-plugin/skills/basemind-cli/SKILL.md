@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:6829945e6bd5540cc3c3bf83224521d4e40c8f79a6e9f9ae2adbaa5fd721c1e5
-Source-Hash: blake3:2a4bb229939291a6d0ce50b9b3d10dd4cf1cf2bb70f547684503cf75555dfa7d
+Content-Hash: blake3:5f61a277822c63908b7016cba822ffe2a617cde8e7cfd11be5f7a7f8789126b4
+Source-Hash: blake3:8ea484172129de0932ecc89e8710238acd792cdcd9bcc0dea92659f85a8bb867
 Schema-Version: v1
 -->
 
@@ -145,9 +145,15 @@ unquoted backslash as an escape, and PowerShell takes `'C:\work\checkout'` as wr
   each worktree has its own.
   `basemind doctor --root /work/checkout` prints the root it resolved.
 - A root must be a git repository or hold a `basemind.toml` (`basemind manual indexing`); a scan
-  refuses any other directory, and so does a daemon a query is forwarded to.
+  refuses any other directory, and a query refuses it before opening a workspace directory, as does a
+  daemon a query is forwarded to. A `--root` that does not exist is refused the same way.
 - Path arguments are relative to the root, not to the shell's directory: `src/lib.rs` is
   `<root>/src/lib.rs` wherever the command runs. Write them with forward slashes.
+- An id names the workspace instead of its path: `--workspace-id <id>`, and `--group-id` for its
+  repository group, make a command open the cache directory, lock and status that id names — what a
+  host needs when different checkouts are mounted at one path across runs. An id is 1 to 128
+  characters of lowercase letters, digits, `.`, `_` and `-`. The tool commands, `scan` / `rescan`
+  and `serve` take them: a scan writes, and a query reads, the workspace the id names.
 
 ### Reading the answer
 
@@ -266,6 +272,7 @@ basemind cache clear --component blobs --yes
 | `2` | Usage error: an unknown flag or argument, an invalid `rescan` path, or a destructive command without `--yes`. |
 | `3` | Busy: another process holds the workspace writer lock, or the daemon a scan was forwarded to is stopping. Retry later. |
 | `4` | A required daemon is unreachable. |
+| `5` | Capped: a full scan stopped at the workspace index byte cap. The files already indexed are kept. Raise `BASEMIND_WORKSPACE_MAX_INDEX_MB` (or the cap in `settings.toml`) and rerun. |
 | `130` | Interrupted by Ctrl-C. Work already committed is kept and the index stays consistent. |
 
 A failed command prints `Error:` and the cause chain on stderr. An MCP tool never exits: a failure

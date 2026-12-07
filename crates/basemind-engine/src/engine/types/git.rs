@@ -15,7 +15,7 @@ pub struct GitLogParams {
     /// Only commits touching this file or directory (trailing `/`); narrows a search.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Words the message must contain; typos and word parts match only when nothing matches exactly.
+    /// Words the message must contain; typos and word parts match only after exact ones.
     #[serde(default)]
     pub query: Option<String>,
     /// Words the author or email must contain, matched like `query`.

@@ -158,15 +158,88 @@ the rows per grade, before any filter.
   the name): the answer carries that `definition`, and `resolved_total` counts the hits proven to
   bind to it. When resolution could not run, `resolved_total` is absent and `resolution_note` says
   why: `unsupported for <language>`, `no resolution facts for this file`, or
-  `no resolution facts for this definition`.
+  `no resolution facts for this definition`. Only call sites in files of a language that can call the
+  definition are listed (JavaScript, TypeScript and TSX are one family, as are C, C++ and Objective-C,
+  and Java, Kotlin and Scala; every other language is its own), so a Go definition lists no Python
+  call of the same name. The rows are ranked `same_file`, `imported`, `path_match`, `name_unique`,
+  `scope_resolved`, `name_only`, `elsewhere`, then by path and line, and paged by offset: a page is a
+  prefix of a longer one and `total` is the same on every page.
+- **Go package-qualified calls.** A pinned Go caller whose call is `pkg.Name()` and whose receiver is
+  an import of the use file is `elsewhere` when the import's last segment differs from the
+  definition's directory, so `b.New()` is no caller of `a.New`. An alias (`import z "x/a"; z.New()`)
+  resolves through the import's path, and a receiver the file does not import — or binds itself as a
+  parameter, local or field — keeps its grade, even when it shadows an import of that name. A
+  package whose name differs from its directory is compared by the directory.
+- **Implementations of one definition.** `path` (and `line` when several definitions in the file
+  share the name) scopes the answer to that definition's language family, so a Java interface does
+  not collect a TypeScript class that spells its name. Without `path`, a unique definition's family
+  is applied; a name with several definitions is answered unscoped, and one whose definitions span
+  families says so in `notes`. The family rule is the callers rule above.
 - **Precision on request.** `resolution` filters rows by grade, comma-separated:
-  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`).
+  `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`). On
+  a pinned call the filter is applied before the page is cut and `total` counts the rows it admits;
+  `resolution_counts` still counts every row before the filter.
 - **Why the default keeps unresolved rows.** Resolution cannot see through a module-object import
   (`from pkg import mod`, then `mod.f()`) or an unresolvable path alias. Dropping those rows would
   lose real callers and report the rest as complete. Filter when you want precision; trust `total`
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
-  across files through imports; every other language gets tree-sitter scope binding.
+  across files through imports; every other language gets tree-sitter scope binding, apart from
+  the within-file stack-graphs rules below.
+- **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
+  `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
+  same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
+  assignments. `source` and `.` stay import rows of the shell extractor; the rules add no import
+  edge, and no resolution crosses a sourced file.
+- **C#.** Stack-graphs rules bind within one file: namespaces, `using` directives and aliases,
+  classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
+  and base types. A member access binds through a type name, a namespace name or `this`
+  (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
+  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
+  and an inner declaration does not shadow an outer one of the same name.
+- **HCL and Terraform.** Stack-graphs rules bind a reference to its declaration within one file:
+  `var.x` to `variable "x"`, `local.x` to an entry of `locals`, `module.m` to `module "m"`, `T.n` to
+  `resource "T" "n"`, `data.T.n` to `data "T" "n"`, and in Terragrunt `dependency.d` and `include.i`.
+  The reference is found in any expression (an attribute, an interpolation or heredoc, `depends_on`,
+  a conditional, a function argument), through `.attr`, `[0]`, `[*]` and `.*` after the address.
+  `self.x` binds to the attribute `x` of the enclosing resource, data or module block, `each.key`
+  and `each.value` to its `for_each`, `count.index` to its `count`; the iterator of a `for`
+  expression or `%{ for }` directive and the label of a `dynamic` block bind inside it. `path.*`,
+  `terraform.*`, provider references (`aws.west`), the attributes of another block (`aws_s3_bucket.logs.id`
+  binds `logs`, not `id`) and `module.m.output` stay unresolved. A `module` block's relative
+  `source` is a file edge to the files of that directory, but no edge links two files of one
+  module directory, so a declaration in a sibling `.tf` file is not found.
+- **Go.** Stack-graphs rules bind within one file: functions, constants, variables, type
+  declarations and aliases, struct fields, interface methods, generic type parameters, parameters,
+  results, receivers and locals, with block, `if`, `for`, `switch` and closure scoping. A method
+  binds through its receiver type, so `v.Method`, `v.field`, `T{field: x}` and a field or method
+  promoted from an embedded struct or interface resolve through a variable, parameter, field or
+  receiver whose declared type (or `x := T{}` literal) is a type of the file. An import binds its
+  alias, or the last path element (without a `/vN` suffix, up to the first `.` or `-`), so
+  `alias.Name` reaches the import; dot and blank imports bind nothing. Calls and indexing are not
+  typed, so `x := f()` and `a[i].b` stay unresolved. The rules see one file: a package spans the
+  files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
+  the imported package directory) links those files, but a name declared in another file or package
+  stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
+- **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+  `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
+  variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
+  a `lambda` and a comprehension each see the scope they are written in, and a function sees the
+  module names defined after it. A `":name"` string in an argument of a top-level rule or macro
+  call binds to the target whose `name` argument is `"name"` in the same file, in a namespace
+  separate from variables. Binding is flow-insensitive and does not shadow, so a name assigned
+  twice binds to both assignments. `load()` stays an import row of the Starlark extractor and its
+  label is a file edge of the import graph; the rules add no edge, and a loaded symbol does not
+  bind to its definition in the other file.
+- **Protocol Buffers.** Stack-graphs rules bind within one file: a field, map value, oneof field,
+  `rpc` request and response type, `extend` target, custom option name `(name)`, constant and
+  aggregate-option extension name to the messages, groups, enums, services, enum values and
+  `extend` fields of the file. A dotted name binds one component at a time through nested types and
+  the components of the file's `package` (`a.b.v1.Money`, `b.v1.Money`, `v1.Money`, `Outer.Inner`),
+  and a name binds through the enclosing messages first. Enum values bind in the scope around their
+  enum, as in protoc. A leading `.` is read as a plain lookup, an inner declaration does not shadow
+  an outer one, and scalar types, built-in options and types declared in another file stay
+  unresolved: the file-import edges (`import`, `import public`) link the files.
 - **Java imports.** A Java outline carries one import row per declaration (single-type, static and
   wildcard), so `code_refs {"name": "...", "relation": "importers"}` matches import text for Java as it does
   for Go. In the file import graph a single-type import and a static import (`import static a.b.C.m;`,
@@ -186,7 +259,11 @@ the rows per grade, before any filter.
   `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
-  file the preferred engine resolved carries no note.
+  file the preferred engine resolved carries no note. The same summary reaches every surface over
+  the facts: the `resolution_degraded` field of a `basemind code impact` answer, the
+  `resolution_note` of `code_refs` callers and implementations, `index_status.resolution_degraded`,
+  and the scan summary. Each gives the exact count per reason and the first three paths in path
+  order, and a repository with no degraded file carries none of them.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
@@ -258,6 +335,7 @@ Every list takes `limit` and `cursor` and returns `next_cursor` while more remai
 - `span_limit`, `git_log`: Follow `next_cursor`, an empty page included, until it is absent.
 - `unindexed_scan`, `git_log`: No history index, newest commits only: wait for it (`index_status`), repeat.
 - `commit_cap`, `basemind git hotspots`: The window holds more commits than the walk reads: narrow `since`.
+- `symbol_history_cap`, `basemind git hotspots --granularity symbol`: A file changed more often in the window than the 50 commits the symbol walk reads: narrow `since`.
 - `shallow_clone`, `git_log`, `git_blame`: An absent commit is inconclusive: `git fetch --unshallow`.
 <!-- /manual:paging -->
 

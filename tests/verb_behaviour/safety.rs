@@ -139,18 +139,18 @@ async fn code_refs_definition_cannot_probe_a_file_outside_the_repository() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_refs_definition_consults_the_index_before_reading_the_file() {
     let (dir, client) = started().await;
-    std::fs::write(dir.path().join("unindexed.py"), "total = 1\n").unwrap();
+    std::fs::write(dir.path().join("unindexed.zzz"), "total = 1\n").unwrap();
 
     let present = call_err(
         &client,
         "code_refs",
-        json!({ "name": "total", "relation": "definition", "path": "unindexed.py", "line": 1 }),
+        json!({ "name": "total", "relation": "definition", "path": "unindexed.zzz", "line": 1 }),
     )
     .await;
     let absent = call_err(
         &client,
         "code_refs",
-        json!({ "name": "missing", "relation": "definition", "path": "unindexed.py", "line": 1 }),
+        json!({ "name": "missing", "relation": "definition", "path": "unindexed.zzz", "line": 1 }),
     )
     .await;
     assert_eq!(present, absent);

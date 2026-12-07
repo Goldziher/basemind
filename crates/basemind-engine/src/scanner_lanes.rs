@@ -35,7 +35,7 @@ pub const LANE_RESOLVE_CATALOGUE: &str = "resolve_catalogue";
 /// The cross-file binding join of the resolve pass, under [`LANE_RESOLVE_CATALOGUE`]: every importer's
 /// imports resolved to the exports they bind, in parallel chunks, and the edges staged in order.
 pub const LANE_RESOLVE_XFILE_STITCH: &str = "resolve_xfile_stitch";
-/// The file-level module stitch of the resolve pass (Rust, Go, proto, Starlark), under
+/// The file-level module stitch of the resolve pass (Rust, Go, proto, Starlark, Terraform, shell, Java, C#), under
 /// [`LANE_RESOLVE_CATALOGUE`].
 pub const LANE_RESOLVE_MODULE_STITCH: &str = "resolve_module_stitch";
 /// Document batches → LanceDB (`scanner_docs::flush_document_batches`).

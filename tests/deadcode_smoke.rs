@@ -82,6 +82,7 @@ fn basemind(fixture: &Fixture, args: &[&str]) -> Output {
         .arg(fixture.repo.path())
         .args(args)
         .env("BASEMIND_COMMS_DIR", fixture.comms.path())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .output()
         .expect("run basemind")
 }

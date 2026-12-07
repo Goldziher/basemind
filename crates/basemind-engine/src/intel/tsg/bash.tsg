@@ -13,7 +13,9 @@
 ;; Model. Shell has dynamic scoping and runs top to bottom, so the rules bind flow-insensitively:
 ;; a file has one function namespace and one variable namespace, every definition in the file is
 ;; visible from every reference, and a name assigned twice resolves to both assignments. Functions
-;; and variables are separate namespaces, so `foo` as a command never binds to `$foo`.
+;; and variables are separate namespaces, so `foo` as a command never binds to `$foo`. A function
+;; has a variable scope for the names it makes `local` (`local`, `declare`, `typeset`): inside it a
+;; local name hides the file's.
 ;;
 ;; `source` and `.` bind nothing here: the extractor records them as import rows and the file
 ;; import graph links the files, so this ruleset adds no import edge of its own.
@@ -40,6 +42,8 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 
 inherit .fn_scope
 inherit .var_scope
+inherit .global_scope
+inherit .assign_scope
 
 ;;;;;;;;;;;
 ;; Program
@@ -47,6 +51,22 @@ inherit .var_scope
 (program) @prog {
   node @prog.fn_scope
   node @prog.var_scope
+  let @prog.global_scope = @prog.var_scope
+  let @prog.assign_scope = @prog.var_scope
+}
+
+; A function has a variable scope of its own, for the names `local`, `declare` and `typeset` make
+; local to it; every other name it assigns belongs to the file.
+(function_definition) @function {
+  node @function.var_scope
+}
+
+(_ (function_definition) @inner) @parent {
+  edge @inner.var_scope -> @parent.var_scope
+}
+
+(declaration_command . _ @_keyword (#match? @_keyword "^(local|declare|typeset)$")) @declaration {
+  let @declaration.assign_scope = @declaration.var_scope
 }
 
 ;;;;;;;;;;;;;;;;
@@ -68,7 +88,8 @@ inherit .var_scope
 ] {
   node @name.def
   attr (@name.def) node_definition = @name
-  edge @name.var_scope -> @name.def
+  edge @name.assign_scope -> @name.def
+  attr (@name.assign_scope -> @name.def) precedence = 1
 }
 
 ;;;;;;;;;;;;;;

@@ -41,6 +41,7 @@ fn cli(home: &Path) -> Command {
         .env("BASEMIND_DATA_HOME", home)
         .env("BASEMIND_COMMS_DIR", home.join("comms"))
         .env("RUST_LOG", "warn")
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .env("BASEMIND_ALLOW_ANY_ROOT", "1");
     command
 }
