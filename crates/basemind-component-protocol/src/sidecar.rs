@@ -13,7 +13,8 @@
 //! MessagePack request), then the body (the file bytes the request's ranges index). A sidecar that
 //! cannot split a payload answers a non-zero status, which leaves the connection usable.
 
-/// The contract name a basemind component provides, as named by `trait_path` in `alef.toml`.
+/// The contract name a basemind component provides: `[[crates.component_contracts]] name` in
+/// `alef.toml` (`trait_path` names the Rust trait, not the contract).
 pub const CONTRACT: &str = "basemind";
 
 /// The `invoke_bytes` method that carries [`Describe`].
