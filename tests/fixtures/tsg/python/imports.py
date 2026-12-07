@@ -20,7 +20,7 @@ from one.two import d, e.c
 #                      ^ defined: 4, 8
 
 import three
-#      ^ defined: 12
+#      ^ defined: 12, 22
 
 print(d, e.c)
 #     ^ defined: 6, 17

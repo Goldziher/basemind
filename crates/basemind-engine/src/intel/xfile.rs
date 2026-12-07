@@ -524,6 +524,22 @@ impl FileEdgesBuilder {
         }
     }
 
+    /// Fold another stitch's coverage counters in: the larger count wins per class, because the
+    /// two stitches see overlapping import sets and a sum would double-count them, and the
+    /// unresolved specifiers are unioned.
+    pub(crate) fn absorb_counts(&mut self, external: u32, unresolved: u32, unresolved_specifiers: &[String]) {
+        self.external = self.external.max(external);
+        self.unresolved = self.unresolved.max(unresolved);
+        for specifier in unresolved_specifiers {
+            if self.unresolved_specifiers.len() >= MAX_UNRESOLVED_SPECIFIERS {
+                break;
+            }
+            if !self.unresolved_specifiers.contains(specifier) {
+                self.unresolved_specifiers.push(specifier.clone());
+            }
+        }
+    }
+
     pub(crate) fn finish(self) -> FileEdges {
         let mut edges: Vec<FileEdge> = self
             .targets

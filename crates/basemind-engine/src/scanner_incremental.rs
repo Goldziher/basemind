@@ -190,9 +190,7 @@ fn finish_unchanged_pass(
         if let Err(error) = db.end_empty_rows_pass() {
             tracing::warn!(%error, "rows pass: could not record the empty pass ended");
         }
-        if !resolve_was_owed
-            && let Err(error) = db.set_resolve_dirty(false)
-        {
+        if !resolve_was_owed && let Err(error) = db.set_resolve_dirty(false) {
             tracing::warn!(%error, "resolve pass: could not clear the owed mark");
         }
     }

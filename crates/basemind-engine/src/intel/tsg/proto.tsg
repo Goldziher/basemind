@@ -25,8 +25,9 @@
 ;; A dotted name (`Outer.Inner`, `acme.v1.Money`, an option's `(acme.custom)`) is one reference per
 ;; component: the first is looked up in the scope, and each later one is looked up in the members of
 ;; what the components before it name. A leading `.` (fully qualified) is not distinguished: the
-;; name is looked up from the scope like any other. An inner declaration does not shadow an outer
-;; one of the same name.
+;; name is looked up from the scope like any other. An inner declaration shadows an outer one of the
+;; same name: a scope's edge to its own members has a higher precedence than its edge to the scope
+;; around it.
 ;;
 ;; Enum values are definitions in the members around their enum, as in protoc (`Color.RED` is not a
 ;; name, `RED` is). The fields of an `extend` block are definitions in the members around the block,
@@ -64,6 +65,7 @@ inherit .members
   node @unit.scope
   node @unit.members
   edge @unit.scope -> @unit.members
+  attr (@unit.scope -> @unit.members) precedence = 1
 }
 
 [
@@ -75,6 +77,7 @@ inherit .members
   node @decl.scope
   node @decl.members
   edge @decl.scope -> @decl.members
+  attr (@decl.scope -> @decl.members) precedence = 1
 }
 
 ; A nested declaration sees the scope it is written in.

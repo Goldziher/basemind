@@ -114,7 +114,10 @@ impl Workspace {
             let embedded = if query {
                 retrieval.embedder.embed_query(&spec, text).map_err(embed_error)?
             } else {
-                retrieval.embedder.embed_batch(&spec, &[text]).map_err(embed_error)?
+                retrieval
+                    .embedder
+                    .embed_batch(&spec, &[text])
+                    .map_err(embed_error)?
                     .into_iter()
                     .next()
                     .ok_or_else(|| EngineError::internal("the host embedder returned no vector".to_string()))?

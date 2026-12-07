@@ -41,9 +41,7 @@ pub(crate) fn grade_go_package_calls(
         };
         // A parameter or local recorded at the receiver is a variable, not a package. A selector
         // field (`s.log.New()`) never reaches here: `receiver_at` refuses it lexically.
-        if sources.binding(idx, &hit.path, receiver_start, &receiver).is_some() {
-            continue;
-        }
+        let binding = sources.binding(idx, &hit.path, receiver_start, &receiver);
         let paths = imports
             .entry(hit.path.clone())
             .or_insert_with(|| sources.outline(&hit.path).map(|l1| import_names(&l1.imports)));
@@ -53,6 +51,20 @@ pub(crate) fn grade_go_package_calls(
         let Some(import_path) = paths.get(&receiver) else {
             continue;
         };
+        // A binding to the import declaration itself is the package name. The Go rules bind it, and
+        // treating that as a local would leave every cross-package call name-only; a parameter or a
+        // local declared elsewhere in the file shadows the import and still keeps the site local.
+        if let Some((def_path, def_start)) = binding {
+            let path_cloned = hit.path.clone();
+            let in_import = sources.outline(&path_cloned).is_some_and(|l1| {
+                l1.imports
+                    .iter()
+                    .any(|import| import.start_byte <= def_start && def_start < import.end_byte)
+            });
+            if def_path != hit.path || !in_import {
+                continue;
+            }
+        }
         if import_path.rsplit('/').next() != Some(package.as_str()) {
             hit.resolution = Resolution::Elsewhere;
         }

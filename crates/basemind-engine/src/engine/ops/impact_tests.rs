@@ -795,7 +795,14 @@ mod scanned {
             .callers
             .iter()
             .filter_map(|caller| caller.holder.as_ref())
-            .map(|holder| (holder.path.to_string(), holder.name.clone(), holder.line, holder.kind.clone()))
+            .map(|holder| {
+                (
+                    holder.path.to_string(),
+                    holder.name.clone(),
+                    holder.line,
+                    holder.kind.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             holders,

@@ -145,7 +145,9 @@ fn docs(params: serde_json::Value) -> DocsSearchParams {
 }
 
 fn doc_key_of(store: &Store, path: &str) -> String {
-    let entry = store.lookup_doc(path).unwrap_or_else(|| panic!("{path} is not tracked"));
+    let entry = store
+        .lookup_doc(path)
+        .unwrap_or_else(|| panic!("{path} is not tracked"));
     crate::lance::docs::doc_key(&entry.hash_hex, &entry.config_digest)
 }
 
@@ -345,8 +347,7 @@ fn a_document_whose_first_host_embedding_failed_is_written_by_the_next_scan() {
         broken,
     )
     .expect("first scan");
-    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&store, &config, &Fixed, None)
-        .expect("namespace");
+    let ns = crate::scan_retrieval::backend_vectors::host_namespace(&store, &config, &Fixed, None).expect("namespace");
     let key = doc_key_of(&store, "guide.md");
     assert!(
         !documents_held(&backend, &ns).contains(&key),
@@ -462,10 +463,7 @@ fn embeddings_off_writes_no_document_rows_and_docs_search_names_the_lane() {
         .docs_search(docs(serde_json::json!({"query": "upload guide"})), &|| false)
         .expect("docs_search answers");
     assert!(
-        docs.page
-            .lanes_unavailable
-            .iter()
-            .any(|lane| lane.lane == "vector"),
+        docs.page.lanes_unavailable.iter().any(|lane| lane.lane == "vector"),
         "the vector lane is named: {:?}",
         docs.page.lanes_unavailable
     );
@@ -543,12 +541,13 @@ fn both_backends_rank_the_same_hits_in_the_same_order() {
 
     let lance_root = fixture("parity");
     let group = crate::workspace_id::GroupId::from_root(lance_root.path());
-    let lance_retrieval = Retrieval::none()
-        .embedder(Arc::new(Fixed))
-        .backend(Arc::new(crate::lance::backend::LanceBackend::for_group(
-            group.clone(),
-            "fixed",
-        )));
+    let lance_retrieval =
+        Retrieval::none()
+            .embedder(Arc::new(Fixed))
+            .backend(Arc::new(crate::lance::backend::LanceBackend::for_group(
+                group.clone(),
+                "fixed",
+            )));
     let lance = scan_into(lance_root.path(), &lance_retrieval, &config());
 
     let query = serde_json::json!({"query": "retry upload", "lane": "semantic"});
@@ -620,9 +619,7 @@ fn the_host_code_writer_reuses_the_sidecar_vectors() {
         lexical: true,
         host_collected: false,
     });
-    let retrieval = Retrieval::none()
-        .embedder(counting.clone())
-        .backend(backend.clone());
+    let retrieval = Retrieval::none().embedder(counting.clone()).backend(backend.clone());
     let mut store = Store::open(root.path(), crate::store::VIEW_WORKING).expect("open store");
     crate::scanner::scan(
         root.path(),
@@ -712,15 +709,14 @@ fn a_group_and_an_individual_note_of_one_key_are_two_rows() {
     }
     let ns = workspace.vector_namespace().expect("namespace");
     let group = crate::vector_backend::memory_row_key(&workspace.scope, "group", "", "n1");
-    let individual = crate::vector_backend::memory_row_key(
-        &workspace.scope,
-        "individual",
-        &workspace.memory_owner,
-        "n1",
-    );
+    let individual =
+        crate::vector_backend::memory_row_key(&workspace.scope, "individual", &workspace.memory_owner, "n1");
     assert_ne!(group, individual);
     assert_eq!(
-        backend.present(&ns, Collection::Memory, std::slice::from_ref(&group)).expect("present").len(),
+        backend
+            .present(&ns, Collection::Memory, std::slice::from_ref(&group))
+            .expect("present")
+            .len(),
         1,
         "the group row"
     );
@@ -755,7 +751,10 @@ fn a_group_and_an_individual_note_of_one_key_are_two_rows() {
         "the individual row went"
     );
     assert_eq!(
-        backend.present(&ns, Collection::Memory, &[group]).expect("present").len(),
+        backend
+            .present(&ns, Collection::Memory, &[group])
+            .expect("present")
+            .len(),
         1,
         "the group row stayed"
     );
@@ -787,10 +786,7 @@ fn a_note_saved_without_an_embedding_is_found_by_the_next_search() {
     assert_eq!(rows[0].updated_at, Some(first.updated_at));
 
     let second = save("retry a failed upload before giving up");
-    assert!(
-        second.updated_at > first.updated_at,
-        "the re-save is a later write"
-    );
+    assert!(second.updated_at > first.updated_at, "the re-save is a later write");
     assert_eq!(memory_hits(&workspace, "retry upload", Visibility::Group), ["owed"]);
     let rows = backend.rows(&ns, Collection::Memory);
     assert_eq!(
@@ -816,12 +812,13 @@ fn the_backfill_embeds_its_owed_notes_in_one_batch() {
     crate::store::init_isolated_cache();
     let root = fixture("batch");
     let counting = Arc::new(Counting::default());
-    let retrieval = Retrieval::none()
-        .embedder(counting.clone())
-        .backend(Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
-            lexical: true,
-            host_collected: false,
-        })));
+    let retrieval =
+        Retrieval::none()
+            .embedder(counting.clone())
+            .backend(Arc::new(MemoryBackend::new().with_capabilities(VectorCapabilities {
+                lexical: true,
+                host_collected: false,
+            })));
     let workspace = scan_into(root.path(), &retrieval, &config());
     let calls = counting.calls.load(Ordering::Relaxed);
     let texts = counting.texts.load(Ordering::Relaxed);

@@ -600,10 +600,16 @@ fn implementations_pin_the_definition_by_path_and_skip_another_language_family()
         .status()
         .expect("git init");
     assert!(status.success(), "git init");
-    std::fs::write(root.join("Message.java"), b"interface Message {}\nclass Child implements Message {}\n")
-        .expect("java");
-    std::fs::write(root.join("other.ts"), b"interface Message {}\nclass Other implements Message {}\n")
-        .expect("ts");
+    std::fs::write(
+        root.join("Message.java"),
+        b"interface Message {}\nclass Child implements Message {}\n",
+    )
+    .expect("java");
+    std::fs::write(
+        root.join("other.ts"),
+        b"interface Message {}\nclass Other implements Message {}\n",
+    )
+    .expect("ts");
     let ws = workspace(&root);
     ws.rescan_own(crate::engine::types::index::IndexRescanParams { paths: None })
         .expect("rescan");
@@ -615,8 +621,7 @@ fn implementations_pin_the_definition_by_path_and_skip_another_language_family()
         line: path.map(|_| 1),
         ..serde_json::from_value(json!({})).expect("defaults")
     };
-    let CodeRefsResult::Implementations(pinned) = ws.code_refs(params(Some("Message.java"))).expect("pinned")
-    else {
+    let CodeRefsResult::Implementations(pinned) = ws.code_refs(params(Some("Message.java"))).expect("pinned") else {
         panic!("implementations answer");
     };
     assert_eq!(pinned.total, 1, "{:?}", pinned.hits);
@@ -625,7 +630,11 @@ fn implementations_pin_the_definition_by_path_and_skip_another_language_family()
     let CodeRefsResult::Implementations(unpinned) = ws.code_refs(params(None)).expect("unpinned") else {
         panic!("implementations answer");
     };
-    assert_eq!(unpinned.total, 2, "the unpinned name is defined in two families: {:?}", unpinned.hits);
+    assert_eq!(
+        unpinned.total, 2,
+        "the unpinned name is defined in two families: {:?}",
+        unpinned.hits
+    );
     assert!(
         unpinned.notes.iter().any(|note| note.contains("language family")),
         "{:?}",

@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Client, call, call_err, call_raw, started, started_with, text_of};
+use super::{Client, call, call_err, call_raw, started, started_frozen, started_with, text_of};
 
 /// The tool's JSON text; it must not be an error.
 async fn answer(client: &Client, arguments: Value) -> String {
@@ -109,7 +109,7 @@ const DELETED: &str = r#"`code_read`: `src/outline.rs` is in the index but can n
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_code_read_refusal_keeps_its_exact_words() {
-    let (dir, client) = started().await;
+    let (dir, client) = started_frozen().await;
     std::fs::write(dir.path().join("src/late.rs"), "pub fn late() {}\n").unwrap();
     let cases = [
         (

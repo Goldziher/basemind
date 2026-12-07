@@ -13,11 +13,12 @@
 ;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md).
 ;;
 ;; Model. A file is one module scope. `def`, `lambda` and each comprehension open a scope that sees
-;; the scope it is written in. Binding is flow-insensitive and does not shadow: a name assigned
-;; twice resolves to both assignments, a function sees the module names defined after it, and a
-;; name that is both a local and a module name resolves to both. A default value and a lambda
-;; default are looked up in the scope of the function they belong to, so they also see its
-;; parameters.
+;; the scope it is written in. Binding is flow-insensitive: a name assigned
+;; twice resolves to both assignments and a function sees the module names defined after it. A name
+;; declared in a scope shadows the same name of the scope around it (a scope's edge to its own
+;; declarations has a higher precedence than its edge to the scope around it), so a parameter or a
+;; local hides the module name. A default value and a lambda
+;; default are looked up in the scope the function is written in, so they do not see its parameters.
 ;;
 ;; `load("//pkg:file.bzl", "symbol", alias = "other")` binds `symbol` and `alias` in the module at
 ;; the string and the keyword. The import row and the file edge to the loaded file are the
@@ -90,6 +91,7 @@ inherit .scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @parent.scope -> @name.def
+  attr (@parent.scope -> @name.def) precedence = 1
 }
 
 ; Parameters belong to the scope of their function or lambda.
@@ -106,6 +108,7 @@ inherit .scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; Assignment, loop and comprehension targets: `x = 1`, `x += 1`, `a, *b = ...`, `[a, b] = ...`,
@@ -129,6 +132,7 @@ inherit .scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; `load("//pkg:file.bzl", "symbol")` binds the string; `load(..., alias = "symbol")` binds the alias.
@@ -139,6 +143,7 @@ inherit .scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 (call
@@ -148,6 +153,7 @@ inherit .scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ; A target: `rule(name = "lib")` and `x = rule(name = "lib")` at the top of the file.
@@ -167,6 +173,7 @@ inherit .scope
   node @name.def
   attr (@name.def) label_definition = @name
   edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
 }
 
 ;;;;;;;;;;;;;;
@@ -202,7 +209,6 @@ inherit .scope
   (augmented_assignment left: (identifier) @name)
   (augmented_assignment right: (identifier) @name)
   (named_expression value: (identifier) @name)
-  (default_parameter value: (identifier) @name)
   (return_statement (identifier) @name)
   (assert_statement (identifier) @name)
   (expression_statement (identifier) @name)
@@ -218,6 +224,16 @@ inherit .scope
   node @name.ref
   attr (@name.ref) node_reference = @name
   edge @name.ref -> @name.scope
+}
+
+; A default value is evaluated where the function is written, so it does not see the parameters.
+[
+  (_ (function_definition parameters: (parameters (default_parameter value: (identifier) @name)))) @parent
+  (_ (lambda parameters: (lambda_parameters (default_parameter value: (identifier) @name)))) @parent
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @parent.scope
 }
 
 ; A label `":name"` in an argument of a top-level call refers to the target of that name. Only the

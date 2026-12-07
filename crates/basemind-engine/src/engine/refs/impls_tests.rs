@@ -112,7 +112,10 @@ fn an_unpinned_name_defined_in_two_families_keeps_both_with_a_note() {
 #[test]
 fn a_name_defined_in_one_family_ignores_other_families_unpinned() {
     let fixture = Fixture::new(&[
-        (JAVA, "interface Message {}\nclass Child implements Message {}\nclass Second implements Message {}\n"),
+        (
+            JAVA,
+            "interface Message {}\nclass Child implements Message {}\nclass Second implements Message {}\n",
+        ),
         (TYPESCRIPT, "class Other implements Message {}\n"),
     ]);
     let answer = fixture.implementations("Message", None);

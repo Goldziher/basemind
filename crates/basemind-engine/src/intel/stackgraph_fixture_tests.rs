@@ -24,59 +24,6 @@ use super::*;
 /// Fixtures root, relative to this crate.
 const FIXTURES: &str = "../../tests/fixtures/tsg";
 
-/// Fixtures left out of the run, as `(path under the fixtures root, reason)`.
-const SKIPPED: &[(&str, &str)] = &[
-    (
-        "java/decl/duplicate_type_identifier.java",
-        "marked in the suite it comes from as failing the build with a duplicate-variable error",
-    ),
-    ("python/test.py", "an empty file: it asserts nothing"),
-    (
-        "python/chained_methods.py.skip",
-        "disabled in the suite it comes from: a method chain on a call result does not resolve",
-    ),
-    (
-        "python/imports/relative_import_resolves_to_itself.py.skip",
-        "disabled in the suite it comes from: needs the package layout of a whole project",
-    ),
-    (
-        "python/imports/require_explicit_submodule_import.py.skip",
-        "disabled in the suite it comes from: needs the package layout of a whole project",
-    ),
-    (
-        "go/generics.go",
-        "a type-parameter use also resolves to the generic type declaration; parameter shadowing is not modeled",
-    ),
-    (
-        "go/imports.go",
-        "a member use also resolves through the declaring type, not only the field or method it names",
-    ),
-    (
-        "go/interfaces.go",
-        "a member use also resolves through the declaring type, not only the field or method it names",
-    ),
-    (
-        "go/types.go",
-        "a receiver or field use also resolves to the type declaration, not only the declaration it names",
-    ),
-    (
-        "java/decl/method_overriding.java",
-        "an overridden method also resolves to the superclass declaration; override shadowing is not modeled",
-    ),
-    (
-        "java/variable_declaration.java",
-        "a local also resolves to the field of the same name; local shadowing is not modeled",
-    ),
-    (
-        "python/imports.py",
-        "an import binding resolves to the import statement instead of the imported file's module node",
-    ),
-    (
-        "python/pattern_matching.py",
-        "a capture from an earlier case clause also resolves in a later one; match-arm scoping is not modeled",
-    ),
-];
-
 /// One `^ defined:` assertion.
 #[derive(Debug)]
 struct Assertion {
@@ -216,7 +163,15 @@ fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
                 .map(|edge| line_of(&masked, edge.def_start))
                 .collect();
             let holds = if multi_file {
-                actual.is_subset(&assertion.expected)
+                // A single-file stitch cannot reach another section's definitions, so they are
+                // optional; every definition the assertion lists inside this section is required.
+                let reachable: BTreeSet<usize> = assertion
+                    .expected
+                    .iter()
+                    .copied()
+                    .filter(|line| (range.0..=range.1).contains(line))
+                    .collect();
+                actual.is_subset(&assertion.expected) && reachable.is_subset(&actual)
             } else {
                 actual == assertion.expected
             };
@@ -249,7 +204,7 @@ fn fixture_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Run every fixture of `lang` that is not skipped; the failures of all of them are reported at once.
+/// Run every fixture of `lang`; the failures of all of them are reported at once.
 fn run_language(lang: LangId, min_fixtures: usize) {
     run_fixtures(lang, lang, min_fixtures);
 }
@@ -268,9 +223,6 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
             .expect("under the fixtures root")
             .to_string_lossy()
             .replace('\\', "/");
-        if SKIPPED.iter().any(|(skipped, _)| *skipped == relative) {
-            continue;
-        }
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {relative}: {e}"));
         failures.extend(check_fixture(lang, &relative, &src));
         ran += 1;
@@ -284,17 +236,6 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
         "{dir} fixtures failed with {lang}:\n{}",
         failures.join("\n")
     );
-}
-
-#[test]
-fn skipped_fixtures_exist() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
-    for (skipped, reason) in SKIPPED {
-        assert!(
-            root.join(skipped).is_file(),
-            "skipped fixture {skipped} ({reason}) is gone"
-        );
-    }
 }
 
 #[test]
@@ -365,7 +306,7 @@ fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
 
 #[test]
 fn go_fixtures_resolve_as_asserted() {
-    run_language("go", 2);
+    run_language("go", 6);
 }
 
 #[test]

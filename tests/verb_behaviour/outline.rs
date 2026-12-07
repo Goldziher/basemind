@@ -5,7 +5,7 @@
 
 use serde_json::json;
 
-use super::{Client, call_err, call_raw, json_of, started, text_of};
+use super::{Client, call_err, call_raw, json_of, started, started_frozen, text_of};
 
 /// The tool's answer as JSON with the measured `elapsed_us` zeroed, the one field that varies per call.
 async fn outline_text(client: &Client, arguments: serde_json::Value) -> String {
@@ -99,7 +99,7 @@ async fn an_edited_file_is_outlined_as_it_is_now_and_flagged_stale() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_refusal_keeps_its_exact_words() {
-    let (dir, client) = started().await;
+    let (dir, client) = started_frozen().await;
     std::fs::write(dir.path().join("src/late.rs"), "pub fn late() {}\n").expect("late.rs");
 
     let refusals = [

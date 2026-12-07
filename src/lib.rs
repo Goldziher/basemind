@@ -10,6 +10,7 @@ pub use basemind_engine::*;
 pub mod chrome_trace;
 pub mod cli;
 pub mod comms;
+pub mod components;
 pub mod config;
 pub(crate) mod dispatch;
 pub mod eval;

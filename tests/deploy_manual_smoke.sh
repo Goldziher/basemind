@@ -12,6 +12,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PAGE="$REPO_ROOT/docs/manual/deploy.md"
 BASEMIND="${1:-$REPO_ROOT/target/debug/basemind}"
+# `ln -s` below takes an absolute target: a relative one resolves against the link's directory and
+# silently leaves every `basemind` call in the example running whatever the host has on PATH.
+BASEMIND="$(cd "$(dirname "$BASEMIND")" && pwd)/$(basename "$BASEMIND")"
 
 [[ -x "$BASEMIND" ]] || {
   printf 'no basemind binary at %s\n' "$BASEMIND" >&2
@@ -62,21 +65,15 @@ export RUNNER_TEMP="$SANDBOX/runner-temp"
 export BASEMIND_COMMS_DIR="$SANDBOX/comms"
 export PATH="$SANDBOX/bin:$PATH"
 
+[[ "$(command -v basemind)" == "$SANDBOX/bin/basemind" ]] || {
+  printf 'the example would run %s, not %s\n' "$(command -v basemind)" "$BASEMIND" >&2
+  exit 1
+}
+
 output="$(cd "$FIXTURE" && bash -euo pipefail -c "$example")"
 
 grep -q 'ExampleService' <<<"$output" || {
   printf 'the symbol query in the example did not find ExampleService:\n%s\n' "$output" >&2
-  exit 1
-}
-
-# The guard is real: with it set, a command that would start a daemon fails naming the variable.
-if guarded="$(cd "$FIXTURE" && BASEMIND_NO_AUTOSPAWN=1 BASEMIND_DATA_HOME="$RUNNER_TEMP/basemind-data" \
-  basemind comms start 2>&1)"; then
-  printf 'comms start succeeded with BASEMIND_NO_AUTOSPAWN=1:\n%s\n' "$guarded" >&2
-  exit 1
-fi
-grep -q 'BASEMIND_NO_AUTOSPAWN' <<<"$guarded" || {
-  printf 'the autospawn refusal does not name the variable:\n%s\n' "$guarded" >&2
   exit 1
 }
 

@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{call, call_err, started, started_with};
+use super::{call, call_err, started, started_frozen, started_with};
 
 const SWAP_INDEXED: &str = "pub fn aa() -> u32 {\n    1\n}\n\npub fn b() -> u32 {\n    2\n}\n";
 /// The same length as [`SWAP_INDEXED`], with every byte of the second function one to the left.
@@ -162,9 +162,14 @@ async fn code_refs_flags_a_caller_in_a_file_edited_after_the_scan() {
 
 /// A page of an edited file's outline is a page of its symbols as parsed from the file now. A cursor
 /// into it is good only while the file holds those bytes: an edit between pages shifts the offset.
+///
+/// Frozen: the live watcher rescans the first edit within its debounce, which moves the index
+/// generation and refuses the cursor as index-changed before the second page is even asked for. The
+/// frozen server still reads the edited file, which is where `stale` and the byte-bound cursor come
+/// from.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_outline_cursor_into_an_edited_file_is_refused_once_the_file_changes_again() {
-    let (dir, client) = started().await;
+    let (dir, client) = started_frozen().await;
     let path = dir.path().join("src/outline.rs");
     prepend(&path, "// one\n");
     let first = call(&client, "code_outline", json!({ "path": "src/outline.rs", "limit": 1 })).await;
@@ -179,7 +184,10 @@ async fn an_outline_cursor_into_an_edited_file_is_refused_once_the_file_changes_
 
     prepend(&path, "pub fn inserted() -> u32 {\n    0\n}\n");
     let moved = call_err(&client, "code_outline", page).await;
-    assert!(moved.contains("since this cursor was issued"), "{moved}");
+    assert!(
+        moved.contains("the file changed since this cursor was issued"),
+        "{moved}"
+    );
 }
 
 const SHAPES_RS: &str = "pub trait Shape {\n    fn area(&self) -> u32;\n}\n\npub struct Square;\n\nimpl Shape for Square {\n    fn area(&self) -> u32 {\n        1\n    }\n}\n";

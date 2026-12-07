@@ -623,7 +623,12 @@ mod scanned {
         );
         let callers = &cut.truncated_sections[0];
         assert_eq!(
-            (callers.section.as_str(), callers.shown, callers.total, callers.reason.as_str()),
+            (
+                callers.section.as_str(),
+                callers.shown,
+                callers.total,
+                callers.reason.as_str()
+            ),
             ("callers", 1, Some(2), "limit")
         );
         assert_eq!(

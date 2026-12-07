@@ -240,7 +240,17 @@ pub(crate) fn resolve_pass_incremental(
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-    return resolve_with_probe_view(root, store, delta, precise, footprint, ruby_load_paths, events, &index_db.view()).0;
+    return resolve_with_probe_view(
+        root,
+        store,
+        delta,
+        precise,
+        footprint,
+        ruby_load_paths,
+        events,
+        &index_db.view(),
+    )
+    .0;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     resolve_in_chunks(
         root,
@@ -255,7 +265,10 @@ pub(crate) fn resolve_pass_incremental(
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-#[allow(clippy::too_many_arguments, reason = "the probe view and the resolver settings the stitch reads")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the probe view and the resolver settings the stitch reads"
+)]
 pub(crate) fn resolve_with_probe_view(
     root: &Path,
     store: &Store,
@@ -291,7 +304,9 @@ pub(crate) fn resolve_with_probe_view(
             harvest_cross_file_facts(facts, &mut importers);
         },
     );
-    let complete = changed_complete && affected_complete && stitch_in_span(root, store, index_db, importers, &modules, ruby_load_paths);
+    let complete = changed_complete
+        && affected_complete
+        && stitch_in_span(root, store, index_db, importers, &modules, ruby_load_paths);
     (complete, affected)
 }
 
@@ -379,7 +394,14 @@ fn resolve_in_chunks(
         |snapshot| snapshot.size_bytes,
         |chunk| {
             let _chunk = spans::scan_lane(LANE_RESOLVE_CHUNK).entered();
-            compute_facts(root, store, chunk, precise, &tally, &crate::intel::file_resolver::BUILT_IN)
+            compute_facts(
+                root,
+                store,
+                chunk,
+                precise,
+                &tally,
+                &crate::intel::file_resolver::BUILT_IN,
+            )
         },
         || true,
         |all_committed: &mut bool, facts: &[(String, FileResolvedRefs)]| {
@@ -504,7 +526,14 @@ fn resolve_one(
 ) -> Option<FileResolvedRefs> {
     let key = file.key(precise);
     let (refs, outcome) = resolve_cached(store, &key, || {
-        resolve_source(&file.abs, file.snapshot.rel.as_str(), file.lang, precise, None, resolver)
+        resolve_source(
+            &file.abs,
+            file.snapshot.rel.as_str(),
+            file.lang,
+            precise,
+            None,
+            resolver,
+        )
     });
     tally.record(outcome);
     refs

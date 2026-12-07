@@ -471,10 +471,7 @@ impl DocStore {
                     if pairs.is_empty() || !populated {
                         continue;
                     }
-                    chunks
-                        .delete(&pairs)
-                        .await
-                        .context("delete doc_chunks rows")?;
+                    chunks.delete(&pairs).await.context("delete doc_chunks rows")?;
                     self.lance.after_commit(&chunks, DOC_CHUNKS_TABLE).await;
                 }
                 chunks
