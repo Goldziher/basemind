@@ -78,3 +78,21 @@ except ValueError as err:
     print(err)
 #         ^ defined: 77
 print(err)
+
+def loop_scope(x):
+    for x in x:
+#            ^ defined: 82
+        pass
+
+def comprehension_scope(x):
+    return [x for x in x]
+#           ^ defined: 88
+#                      ^ defined: 87
+
+outer_value = 1
+class Outer:
+    outer_value = 2
+    class Inner:
+        def method(self):
+            return outer_value
+#                  ^ defined: 92

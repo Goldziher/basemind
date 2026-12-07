@@ -659,14 +659,34 @@ inherit .parent_module
 ]
 {
   edge @stmt.after_scope -> @stmt.before_scope
-  let @stmt.local_scope = @stmt.before_scope
-  ; An assignment's targets are bound once its value is evaluated: `x = f(x)` reads the earlier `x`.
-  if (eq (node-type @stmt) "assignment") {
-    let @stmt.def_scope = @stmt.after_scope
+  ; A `for` binds its target into a loop scope the body sees; the iterable on the right and the
+  ; statements before the loop do not.
+  if (eq (node-type @stmt) "for_statement") {
+    let @stmt.local_scope = @stmt.loop_scope
+    let @stmt.def_scope = @stmt.loop_scope
   }
-  if (not (eq (node-type @stmt) "assignment")) {
-    let @stmt.def_scope = @stmt.before_scope
+  if (not (eq (node-type @stmt) "for_statement")) {
+    let @stmt.local_scope = @stmt.before_scope
+    ; An assignment's targets are bound once its value is evaluated: `x = f(x)` reads the earlier `x`.
+    if (eq (node-type @stmt) "assignment") {
+      let @stmt.def_scope = @stmt.after_scope
+    }
+    if (not (eq (node-type @stmt) "assignment")) {
+      let @stmt.def_scope = @stmt.before_scope
+    }
   }
+}
+
+; The scope a `for` body sees: the incoming scope plus the loop target.
+(for_statement) @stmt {
+  node @stmt.loop_scope
+  edge @stmt.loop_scope -> @stmt.before_scope
+}
+
+; A `for`'s iterable is evaluated where the loop stands: `for x in x` reads an outer `x`.
+(for_statement right: (expression) @iterable) @stmt {
+  node @iterable.local_scope
+  edge @iterable.local_scope -> @stmt.before_scope
 }
 
 [
@@ -686,14 +706,26 @@ inherit .parent_module
 
 (module (_) @stmt) {
   let @stmt.fn_visible = @stmt.before_scope
+  ; A class at module level sees the module scope; a class nested in a class body sees the scope
+  ; outside the outer class, never the outer class body.
+  if (eq (node-type @stmt) "class_definition") {
+    let @stmt.outside_scope = @stmt.local_scope
+  }
 }
 
 (_ (block (_) @stmt)) @owner {
   if (eq (node-type @owner) "class_definition") {
     let @stmt.fn_visible = @stmt.class_parent_scope
+    ; A class nested in a class body sees the scope outside the outer class, not its body.
+    if (eq (node-type @stmt) "class_definition") {
+      let @stmt.outside_scope = @owner.outside_scope
+    }
   }
   if (not (eq (node-type @owner) "class_definition")) {
     let @stmt.fn_visible = @stmt.before_scope
+    if (eq (node-type @stmt) "class_definition") {
+      let @stmt.outside_scope = @stmt.local_scope
+    }
   }
 }
 
@@ -709,6 +741,22 @@ inherit .parent_module
   node @comp.local_scope
   edge @comp.local_scope -> @parent.local_scope
   let @comp.def_scope = @comp.local_scope
+  ; The scope outside the comprehension, for the first iterable.
+  node @comp.outer_scope
+  edge @comp.outer_scope -> @parent.local_scope
+}
+
+; The first iterable of a comprehension is evaluated where the comprehension stands, before its
+; loop variables exist: `[x for x in x]` reads an outer `x`.
+[
+  (list_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (set_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (dictionary_comprehension body: (_) . (for_in_clause right: (expression) @iterable))
+  (generator_expression body: (_) . (for_in_clause right: (expression) @iterable))
+] @comp
+{
+  node @iterable.local_scope
+  edge @iterable.local_scope -> @comp.outer_scope
 }
 
 [
@@ -736,10 +784,12 @@ inherit .parent_module
   edge @stmt.after_scope -> @block.after_scope
 }
 
-[
-  (for_statement)
-  (while_statement)
-] @stmt
+(for_statement) @stmt
+{
+  edge @stmt.loop_scope -> @stmt.after_scope
+}
+
+(while_statement) @stmt
 {
   edge @stmt.before_scope -> @stmt.after_scope
 }
@@ -979,7 +1029,7 @@ inherit .parent_module
   let @body.class_member_attr_scope = @class.member_attrs
   node @body.class_parent_scope
   edge @body.class_parent_scope -> @class.class_parent_scope
-  edge @body.class_parent_scope -> @class.local_scope
+  edge @body.class_parent_scope -> @class.outside_scope
   let @body.class_self_scope = @class.call_drop
   let @body.class_super_scope = @class.super_scope
 }
