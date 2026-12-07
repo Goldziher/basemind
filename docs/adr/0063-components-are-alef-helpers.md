@@ -23,7 +23,7 @@ rust-analyzer needs `^0.28.6`, versions that cannot share one Cargo graph.
 production: a C-ABI and a generated contract surface (`alef-component-abi`), a runtime
 (`alef-component-runtime`) with a content-addressed cache, a lock and a download manager, a framed
 stdio transport with deadlines, respawn and session replay, and a packaging, signing and locking
-pipeline. Its producer crates are generated from a Rust trait declared in `alef.toml`.
+pipeline. Its producer crates are generated from a Rust trait chosen in `alef.toml`.
 
 Epic #843 asks whether basemind adopts alef's runtime and packager or owns a thin implementation.
 The deciding questions named there are session replay, batching limits, the frame cap, Windows
@@ -51,19 +51,25 @@ out-of-process stdio helper.**
    live in a new `basemind-component-protocol` crate, with a JSON Schema for non-Rust implementers;
    `alef.toml` names the trait by `trait_path`. Because basemind's components are **executable
    sidecars**, `alef generate` emits no producer crate (that codegen is for Rust cdylib producers),
-   so the sidecar SDK — the frame loop, decode and dispatch, Configure replay — is basemind's, built
-   on alef's stdio frame helpers. Alef owns the host side: manager, download, cache, verification,
+   so the sidecar SDK is basemind's, built on alef's stdio frame helpers. The SDK has three parts:
+   the protocol-1 JSON describe handshake alef validates against the verified `component.json`
+   before any binary frame (it must serve `protocol_version: 2`, `max_in_flight`, the ABI version,
+   `component_id`, `component_version` and a `feature_set_hash` that matches the installed manifest
+   field for field, read from that manifest beside the executable), the protocol-2 frame loop with
+   decode and dispatch, and Configure replay after a restart. Alef owns the host side: manager, download, cache, verification,
    spawn, restart, packaging and signing. A gap found in alef is fixed upstream, not worked around
    here.
-4. **Transport is request/response only.** Alef's protocol 2 frames are calls and responses; a
-   sidecar must never send a call frame, and there is no notification or cancel channel. basemind's
-   contract rides as one opaque payload per call: `invoke_bytes("describe", [])` answers the
-   component descriptor alef's handshake already requires plus basemind's engine metadata, and
-   `invoke_bytes("call", pack_call(header, body))` carries a 4-byte header length, the MessagePack
-   request and the raw file body. Progress is reported in the batch response, not streamed.
+4. **Transport is request/response only.** Alef's spawn handshake is a separate, protocol-1 JSON
+   `describe` exchange whose descriptor it validates against the manifest; it cannot carry engine
+   metadata. On top of that, the protocol-2 frames are calls and responses only: a sidecar must
+   never send a call frame, and there is no notification or cancel channel. basemind's contract
+   rides as one opaque payload per call: `invoke_bytes("describe", [])` answers basemind's own
+   engine metadata, and `invoke_bytes("call", pack_call(header, body))` carries a 4-byte header
+   length, the MessagePack request and the raw file body. Progress is reported in the batch response, not streamed.
    Cancellation is killing the helper within its restart budget. A deadline abandons the id and
    holds its `max_in_flight` slot until the response arrives, so with one slot a timeout necessarily
-   kills the child. True streaming and cancel are upstream gaps tracked in #843, not emulated here.
+   kills the child. True streaming and cancel have no alef API; they need an upstream alef issue, not
+   an emulation here.
 5. **The trust root is the embedded lock, verified as signed.** `components.lock.json` is generated
    by `alef component lock`, embedded in the core with `include_str!`, and verified before unpacking.
    Release builds construct the manager with `SignaturePolicy::Require` (alef's default is
@@ -77,7 +83,13 @@ out-of-process stdio helper.**
    express `kind`, a core range, `max_in_flight`, memory hints or licences. basemind therefore
    publishes what alef does not model as companion release assets beside each artifact
    (`components-index.json`, `sha256sums.txt`, SBOMs and provenance), and the per-component
-   `component.toml` fields become that companion index's schema; #849/#851 decide its exact shape.
+   `component.toml` fields become that companion index's schema; #843/#851 decide its exact shape.
+   Native libraries a helper needs at `dlopen` time do not fit the archive either, so a component
+   **statically links** them into its executable wherever the toolchain allows (Tesseract,
+   leptonica and ONNX Runtime can be static). A dylib that cannot be static is placed by basemind
+   beside the verified executable in the component's cache directory, hash-checked against the
+   companion index's extra-asset list before use; if alef's cache cannot express that placement,
+   the gap goes upstream.
    **Data components** (`grammars`, `model-*`, `tessdata-*`) are basemind assets from the start:
    alef's manifest always names a contract and a library, so it cannot carry them.
 7. **Versioning stays basemind's, with alef's content address.** Alef carries a plain `version` and
@@ -143,8 +155,9 @@ out-of-process stdio helper.**
 ## Alternatives considered
 
 - **A thin basemind-owned runtime and packager** — rejected: it would re-implement a maintained
-  stdio transport, respawn and session replay, a content-addressed cache, signature verification,
-  a lock, producer codegen and a Windows-tested launcher, for no gain over adopting one.
+  stdio transport, respawn and session replay, a content-addressed cache, signature verification and
+  a lock, plus a Windows-tested launcher, for no gain over adopting one; basemind already writes the
+  sidecar SDK either way.
 - **In-process dylib components, as polylint first shipped** — rejected: the daemon is long-lived,
   engines carry native C libraries, and a resident analysis host would share the daemon's heap and
   address space. polylint added process isolation after a native crash; basemind starts there.
