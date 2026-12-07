@@ -163,7 +163,15 @@ fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
                 .map(|edge| line_of(&masked, edge.def_start))
                 .collect();
             let holds = if multi_file {
-                actual.is_subset(&assertion.expected)
+                // A single-file stitch cannot reach another section's definitions, so they are
+                // optional; every definition the assertion lists inside this section is required.
+                let reachable: BTreeSet<usize> = assertion
+                    .expected
+                    .iter()
+                    .copied()
+                    .filter(|line| (range.0..=range.1).contains(line))
+                    .collect();
+                actual.is_subset(&assertion.expected) && reachable.is_subset(&actual)
             } else {
                 actual == assertion.expected
             };
