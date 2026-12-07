@@ -35,8 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `basemind-component-protocol` is the language-neutral wire vocabulary for the component
   architecture (ADR-0063): a component descriptor, session configuration, a resolve batch over raw
-  file bodies and per-file facts that mirror `FileResolvedRefs`, MessagePack with positional hot
-  messages and a named `describe`, and a committed JSON Schema for non-Rust implementers (#846)
+  file bodies and per-file facts that mirror `FileResolvedRefs`, MessagePack messages with named
+  fields, and a committed JSON Schema for non-Rust implementers (#846)
+- `basemind-engine` exposes the per-file resolution seam: `intel::file_resolver::FileResolver` takes a `ResolveRequest` (path, language, bytes, precise) and returns `FileResolvedRefs`, `BuiltInResolver` wraps today's oxc, stack-graph and `locals` engines, and the compute path runs the resolver it is given through `resolve_source`. A component helper will implement the same seam, and a panicking resolver is still contained per file (#847)
 
 Embedding basemind as a library (`basemind-engine`):
 
