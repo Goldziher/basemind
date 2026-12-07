@@ -95,12 +95,16 @@ pub fn run(cmd: &IndexCmd, root: &Path, view: &str, json: bool, out: &mut impl W
         } => {
             // An import seeds a workspace into a directory of the caller's choosing, which need
             // not be a project yet, but it must exist: otherwise a typo is left behind as a
-            // freshly created workspace directory.
-            if let Err(refusal) = crate::config::root_guard::workspace_root_verdict(root)
-                && refusal == crate::config::root_guard::RootRefusal::Unresolvable
-            {
+            // freshly created workspace directory. A full verdict is deliberately not run here:
+            // it records an admission in the target data home, and an import into a fresh home is
+            // exactly what must stay possible (`BASEMIND_ALLOW_ANY_ROOT` would otherwise make the
+            // target look occupied).
+            if !root.is_dir() {
                 return Err(crate::cli::exit::CliExit::usage(
-                    crate::config::root_guard::refusal_message(root, refusal),
+                    crate::config::root_guard::refusal_message(
+                        root,
+                        crate::config::root_guard::RootRefusal::Unresolvable,
+                    ),
                 ));
             }
             let identity = identity(root, workspace_id.as_deref(), group_id.as_deref())?;
