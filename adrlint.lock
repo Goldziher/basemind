@@ -229,4 +229,4 @@ blake3 = "ac0a64c9c8e7b400eb1487816c82b0362b56af5a4335ddbc6e77f2d25295029f"
 [adrs."docs/adr/0063-components-are-alef-helpers.md"]
 number = 63
 status = "accepted"
-blake3 = "1b284289c5023884831b3a6cb053c81855fa12b6803cfa597ed7aa4386592e57"
+blake3 = "125c5d53151a51dcd176875053f2398d40fe8ed0b88cc6be7fd4526601e4a72c"
