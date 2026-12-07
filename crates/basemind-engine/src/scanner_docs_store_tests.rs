@@ -638,7 +638,10 @@ fn a_purge_keeps_the_rows_a_sibling_view_names() {
     struct Fixed;
 
     impl crate::scan_retrieval::Embedder for Fixed {
-        fn dim(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+        fn dim(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+        ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
             Ok(4)
         }
 
@@ -706,7 +709,10 @@ fn a_dropped_document_is_swept_from_the_host_backend() {
     struct Fixed;
 
     impl crate::scan_retrieval::Embedder for Fixed {
-        fn dim(&self, _spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> Result<u16, crate::scan_retrieval::RetrievalError> {
+        fn dim(
+            &self,
+            _spec: &crate::scan_retrieval::EmbedderSpec<'_>,
+        ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
             Ok(4)
         }
 
@@ -732,7 +738,13 @@ fn a_dropped_document_is_swept_from_the_host_backend() {
         .expect("namespace");
     let key = doc_key(&hex, "digest");
 
-    sink.flush(&mut store, &config, &filters, Vec::new(), crate::scanner_flush::REQUEUE_ALL);
+    sink.flush(
+        &mut store,
+        &config,
+        &filters,
+        Vec::new(),
+        crate::scanner_flush::REQUEUE_ALL,
+    );
     assert_eq!(
         backend
             .present(&ns, Collection::Documents, &[RowKey(key.clone())])

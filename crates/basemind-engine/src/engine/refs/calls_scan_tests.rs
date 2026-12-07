@@ -177,10 +177,7 @@ fn impl_page(db: &IndexDb, needle: &str, language: Option<&str>, limit: usize, c
         &db.view(),
         needle,
         Matching::Substring,
-        ImplLanguage {
-            language,
-            family: None,
-        },
+        ImplLanguage { language, family: None },
         limit,
         cursor,
         |rel, lang| lang_of(rel) == lang,

@@ -80,13 +80,8 @@ fn seed_row(backend: &MemoryBackend, store: &Store) {
 #[test]
 fn a_caller_partition_sets_the_scan_namespace() {
     let (_root, store) = seeded();
-    let ns = super::backend_vectors::host_namespace(
-        &store,
-        &ConfigV1::with_defaults(),
-        &Dim,
-        Some("tenant"),
-    )
-    .expect("namespace");
+    let ns = super::backend_vectors::host_namespace(&store, &ConfigV1::with_defaults(), &Dim, Some("tenant"))
+        .expect("namespace");
     assert_eq!(ns.partition, "tenant");
 }
 

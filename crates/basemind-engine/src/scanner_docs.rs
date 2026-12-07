@@ -409,10 +409,10 @@ pub(crate) fn pending_from_doc(
 
 #[path = "scanner_docs_store.rs"]
 mod doc_rows;
-#[cfg(test)]
-pub(crate) use doc_rows::open_doc_store;
 #[cfg(feature = "code-search")]
 pub(crate) use doc_rows::BackendDocuments;
+#[cfg(test)]
+pub(crate) use doc_rows::open_doc_store;
 
 /// Drop the `index.doc_files` entries of documents that no longer exist (or are no longer routed
 /// to the doc tier), then the store rows no view of the group names. Serial apply pass. The

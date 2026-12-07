@@ -18,14 +18,12 @@ use crate::lance::docs_schema::{DocChunkRow, DocRows, SECTION_SEPARATOR};
 use crate::scan_retrieval::{DocumentSink, Embedder, EmbedderSpec, PendingDocBatch};
 #[cfg(feature = "code-search")]
 use crate::scanner::{EmbedMode, FileResult, FileStatus};
-use crate::scanner_filter::Filters;
 #[cfg(feature = "code-search")]
 use crate::scanner_docs_lane::DocumentLane;
+use crate::scanner_filter::Filters;
 use crate::store::Store;
 #[cfg(feature = "code-search")]
-use crate::vector_backend::{
-    Collection, RowBatch, RowKey, VectorBackend, VectorNamespace, VectorRow, sweep_dead,
-};
+use crate::vector_backend::{Collection, RowBatch, RowKey, VectorBackend, VectorNamespace, VectorRow, sweep_dead};
 #[cfg(feature = "code-search")]
 use std::path::Path;
 #[cfg(feature = "code-search")]
@@ -568,13 +566,8 @@ impl BackendDocuments {
             let wiring = self.wiring.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             (Arc::clone(&wiring.embedder), wiring.partition.clone())
         };
-        crate::scan_retrieval::backend_vectors::host_namespace(
-            store,
-            config,
-            embedder.as_ref(),
-            partition.as_deref(),
-        )
-        .ok()
+        crate::scan_retrieval::backend_vectors::host_namespace(store, config, embedder.as_ref(), partition.as_deref())
+            .ok()
     }
 
     /// Sweep `dead` through the backend, honouring `host_collected`; `false` when rows that exist
@@ -597,18 +590,8 @@ impl BackendDocuments {
 
     /// Sweep the rows of the documents that left this view's doc map, except those the view still
     /// names and those another view of the group holds.
-    fn sweep_dropped(
-        &self,
-        store: &Store,
-        config: &Config,
-        dropped: Vec<String>,
-        own_names: impl Fn(&str) -> bool,
-    ) {
-        let mut keys: Vec<RowKey> = dropped
-            .into_iter()
-            .filter(|key| !own_names(key))
-            .map(RowKey)
-            .collect();
+    fn sweep_dropped(&self, store: &Store, config: &Config, dropped: Vec<String>, own_names: impl Fn(&str) -> bool) {
+        let mut keys: Vec<RowKey> = dropped.into_iter().filter(|key| !own_names(key)).map(RowKey).collect();
         if keys.is_empty() {
             return;
         }
@@ -679,9 +662,7 @@ impl BackendDocuments {
             let mut settled = entry;
             settled.embedded = true;
             settled.embed_attempted = true;
-            settled
-                .embedding_preset
-                .clone_from(&config.documents.embedding_preset);
+            settled.embedding_preset.clone_from(&config.documents.embedding_preset);
             store.upsert_doc(path.as_str(), settled);
         }
     }

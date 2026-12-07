@@ -78,7 +78,10 @@ const EMPTY_PAGE_WINDOWS_MAX: usize = 4;
 /// [`scan_calls_where`] over the name filter, rescanning from where a window stopped for as long as
 /// the page found nothing, for at most [`EMPTY_PAGE_WINDOWS_MAX`] windows of `examine_cap` keys. A
 /// page with a hit, or one that reached the end, is returned as it is.
-#[allow(clippy::too_many_arguments, reason = "the scan's window and filters, all needed per window")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the scan's window and filters, all needed per window"
+)]
 fn scan_calls_until_hit(
     idx: &dyn IndexView,
     name: &str,
@@ -94,10 +97,8 @@ fn scan_calls_until_hit(
     let mut windows = 1;
     loop {
         let page = scan_calls_where(idx, name, limit, after.as_deref(), examine_cap, |callee, path| {
-            (names_call(&finder, callee, name, matching)
-                && crate::engine::changed::admits(scope, path)
-                && admit(path))
-            .then_some(Kept::NAME_ONLY)
+            (names_call(&finder, callee, name, matching) && crate::engine::changed::admits(scope, path) && admit(path))
+                .then_some(Kept::NAME_ONLY)
         })?;
         match &page.stopped_after {
             Some(stop) if page.hits.is_empty() && windows < EMPTY_PAGE_WINDOWS_MAX => {

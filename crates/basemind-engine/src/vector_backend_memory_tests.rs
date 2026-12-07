@@ -228,13 +228,15 @@ fn a_document_row_is_present_by_its_parent_key() {
         ordinal: 0,
         ..VectorRow::new("doc\u{1}0", vec![1.0, 0.0])
     };
-    backend
-        .upsert(&ns, Collection::Documents, RowBatch(vec![doc]))
-        .unwrap();
+    backend.upsert(&ns, Collection::Documents, RowBatch(vec![doc])).unwrap();
 
     let present = backend.present(&ns, Collection::Documents, &[key("doc")]).unwrap();
 
-    assert_eq!(present.len(), 1, "a document is held under its doc key, not its chunk key");
+    assert_eq!(
+        present.len(),
+        1,
+        "a document is held under its doc key, not its chunk key"
+    );
 }
 
 #[test]
@@ -286,9 +288,7 @@ fn a_memory_delete_honours_the_filter_that_names_its_namespace() {
         owner: Some("alice".to_string()),
         ..VectorRow::new("n1", vec![1.0, 0.0])
     };
-    backend
-        .upsert(&ns, Collection::Memory, RowBatch(vec![row]))
-        .unwrap();
+    backend.upsert(&ns, Collection::Memory, RowBatch(vec![row])).unwrap();
     let group = Filter {
         scope: Some("scope".to_string()),
         visibility: Some("group".to_string()),
@@ -314,7 +314,10 @@ fn a_memory_delete_honours_the_filter_that_names_its_namespace() {
         .delete(&ns, Collection::Memory, &[key("n1")], &individual)
         .expect("delete");
     assert!(
-        backend.present(&ns, Collection::Memory, &[key("n1")]).unwrap().is_empty(),
+        backend
+            .present(&ns, Collection::Memory, &[key("n1")])
+            .unwrap()
+            .is_empty(),
         "the matching filter deletes it"
     );
 }

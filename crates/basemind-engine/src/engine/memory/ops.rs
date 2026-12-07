@@ -58,7 +58,9 @@ pub(crate) const NOTE_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// [`KEY_MAX_BYTES`], and a note whose text and tags pass [`NOTE_MAX_BYTES`].
 pub(crate) fn check_note(key: &str, value: &str, tags: &[String]) -> Result<(), MemoryOpError> {
     if key.trim().is_empty() {
-        return Err(MemoryOpError::InvalidKey { reason: "must not be empty" });
+        return Err(MemoryOpError::InvalidKey {
+            reason: "must not be empty",
+        });
     }
     if key.contains('\0') {
         return Err(MemoryOpError::InvalidKey {
@@ -681,7 +683,10 @@ mod tests {
     fn check_note_refuses_an_empty_or_blank_key() {
         for key in ["", "   ", "\t\n", "a\0b"] {
             let refused = check_note(key, "v", &[]).expect_err("a key no reader can name");
-            assert!(matches!(refused, MemoryOpError::InvalidKey { .. }), "{key:?}: {refused}");
+            assert!(
+                matches!(refused, MemoryOpError::InvalidKey { .. }),
+                "{key:?}: {refused}"
+            );
         }
         check_note("k", "v", &[]).expect("a normal key is accepted");
     }
