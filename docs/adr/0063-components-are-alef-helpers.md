@@ -65,7 +65,9 @@ out-of-process stdio helper.**
    never send a call frame, and there is no notification or cancel channel. basemind's contract
    rides as one opaque payload per call: `invoke_bytes("describe", [])` answers basemind's own
    engine metadata, and `invoke_bytes("call", pack_call(header, body))` carries a 4-byte header
-   length, the MessagePack request and the raw file body. Progress is reported in the batch response, not streamed.
+   length, the MessagePack request and the raw file body. Every message is a named MessagePack map,
+   so the published JSON Schema is the wire a non-Rust implementer writes; the field names cost
+   little beside a body of megabytes. Progress is reported in the batch response, not streamed.
    Cancellation is killing the helper within its restart budget. A deadline abandons the id and
    holds its `max_in_flight` slot until the response arrives, so with one slot a timeout necessarily
    kills the child. True streaming and cancel have no alef API; they need an upstream alef issue, not
