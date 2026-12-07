@@ -328,6 +328,7 @@ fn extend_with_binding_rows(
     for edge in rows.edges {
         edges.hit_at(edge.target, edge.local_start, edge.kinds);
     }
+    edges.absorb_counts(rows.external, rows.unresolved, &rows.unresolved_specifiers);
 }
 
 /// One importer's resolved imports and probes, or `None` when it has no resolver, no readable

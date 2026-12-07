@@ -41,6 +41,12 @@ pub struct ImportRows {
     pub probes: Vec<keys::ProbeHash>,
     /// The file-edge row's edges.
     pub edges: Vec<keys::FileEdge>,
+    /// Imports that named a module outside the repository.
+    pub external: u32,
+    /// Imports that named a file in the repository the resolver did not find.
+    pub unresolved: u32,
+    /// The specifiers of those unresolved imports.
+    pub unresolved_specifiers: Vec<String>,
 }
 
 pub struct IndexWriter {
@@ -516,6 +522,9 @@ impl IndexWriter {
                 rows.probes.extend(keys::parse_probe_manifest(&value));
             } else if let Some((_, edges)) = keys::parse_file_edges(&key, &value) {
                 rows.edges = edges.edges;
+                rows.external = edges.external;
+                rows.unresolved = edges.unresolved;
+                rows.unresolved_specifiers = edges.unresolved_specifiers;
             }
         }
         Ok(rows)
