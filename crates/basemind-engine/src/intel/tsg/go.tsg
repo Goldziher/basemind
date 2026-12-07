@@ -87,7 +87,21 @@ inherit .methods
   node @holder.scope
 }
 
-; Each inner scope sees the scope it is written in.
+; An `if`, `for` or `switch` has a `.header` node between itself and the scope around it: the names
+; its header declares enter `.scope`, while the initializer's right-hand side is evaluated before
+; them and looks in `.header`.
+[
+  (if_statement)
+  (for_statement)
+  (expression_switch_statement)
+  (type_switch_statement)
+] @holder {
+  node @holder.header
+  edge @holder.scope -> @holder.header
+}
+
+; Each inner scope sees the scope it is written in; an `if`, `for` or `switch` reaches it through
+; `.header`.
 (_
   [
     (function_declaration)
@@ -106,7 +120,18 @@ inherit .methods
     (type_alias)
   ] @inner) @parent {
   if (not (eq (node-type @parent) "statement_list")) {
-    edge @inner.scope -> @parent.scope
+    if (or (eq (node-type @inner) "if_statement")
+           (eq (node-type @inner) "for_statement")
+           (eq (node-type @inner) "expression_switch_statement")
+           (eq (node-type @inner) "type_switch_statement")) {
+      edge @inner.header -> @parent.scope
+    }
+    if (not (or (eq (node-type @inner) "if_statement")
+                (eq (node-type @inner) "for_statement")
+                (eq (node-type @inner) "expression_switch_statement")
+                (eq (node-type @inner) "type_switch_statement"))) {
+      edge @inner.scope -> @parent.scope
+    }
   }
 }
 
@@ -119,12 +144,14 @@ inherit .methods
   node @stmt.seq
   node @stmt.out
   edge @stmt.out -> @stmt.seq
-  if (or (eq (node-type @stmt) "block")
-         (eq (node-type @stmt) "if_statement")
+  if (eq (node-type @stmt) "block") {
+    edge @stmt.scope -> @stmt.seq
+  }
+  if (or (eq (node-type @stmt) "if_statement")
          (eq (node-type @stmt) "for_statement")
          (eq (node-type @stmt) "expression_switch_statement")
          (eq (node-type @stmt) "type_switch_statement")) {
-    edge @stmt.scope -> @stmt.seq
+    edge @stmt.header -> @stmt.seq
   }
   if (not (or (eq (node-type @stmt) "block")
               (eq (node-type @stmt) "if_statement")
@@ -435,14 +462,23 @@ inherit .methods
   attr (@stmt.out -> @name.def) precedence = 1
 }
 
-; The names an `if`, `for` or `switch` header declares, `for k, v := range ...`,
-; `switch v := x.(type)`, `case v := <-ch` and the package-level `var` and `const`: the name enters
-; the scope it is written in.
+; The names an `if`, `for` or `switch` header's initializer declares enter the statement's own
+; scope, which its condition and body see; the initializer's right-hand side does not.
 [
   (if_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
-  (for_clause initializer: (short_var_declaration left: (expression_list (identifier) @name)))
+  (for_statement (for_clause initializer: (short_var_declaration left: (expression_list (identifier) @name))))
   (expression_switch_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
   (type_switch_statement initializer: (short_var_declaration left: (expression_list (identifier) @name)))
+] @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @owner.scope -> @name.def
+  attr (@owner.scope -> @name.def) precedence = 1
+}
+
+; The other header declarations — `for k, v := range ...`, `switch v := x.(type)`, `case v := <-ch`
+; — and the package-level `var` and `const`: the name enters the scope it is written in.
+[
   (range_clause left: (expression_list (identifier) @name))
   (type_switch_statement alias: (expression_list (identifier) @name))
   (receive_statement left: (expression_list (identifier) @name))
@@ -454,6 +490,17 @@ inherit .methods
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
   attr (@name.scope -> @name.def) precedence = 1
+}
+
+; An `if`, `for` or `switch` initializer is evaluated before the names it declares exist: its
+; right-hand side looks in the incoming statement scope, not the header's own scope.
+[
+  (if_statement initializer: (short_var_declaration) @init)
+  (for_statement (for_clause initializer: (short_var_declaration) @init))
+  (expression_switch_statement initializer: (short_var_declaration) @init)
+  (type_switch_statement initializer: (short_var_declaration) @init)
+] @stmt {
+  let @init.scope = @stmt.header
 }
 
 ; `var x T` leads on to T.

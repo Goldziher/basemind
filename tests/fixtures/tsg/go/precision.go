@@ -35,6 +35,7 @@ func nested() int {
 
 func initShadow(v int) int {
     if v := v + 1; v > 0 {
+//          ^ defined: 36
 //                 ^ defined: 37
         return v
 //             ^ defined: 37
@@ -43,7 +44,7 @@ func initShadow(v int) int {
         v := v + 1
 //           ^ defined: 36
         return v
-//             ^ defined: 43
+//             ^ defined: 44
     }
 }
 
@@ -52,9 +53,9 @@ func collisions() int {
 //        ^ defined: 7
     Node := 1
     _ = Node
-//      ^ defined: 53
+//      ^ defined: 54
     return n.val
-//         ^ defined: 51
+//         ^ defined: 52
 //           ^ defined: 8
 }
 
@@ -70,16 +71,16 @@ func bare() {
 func shadowImport() string {
     str := "local"
     return str
-//         ^ defined: 71
+//         ^ defined: 72
 }
 
 func closure() func() int {
     count := 0
     return func() int {
         count++
-//      ^ defined: 77
+//      ^ defined: 78
         return count
-//             ^ defined: 77
+//             ^ defined: 78
     }
 }
 
@@ -91,6 +92,6 @@ func literal() Node {
 
 func (total *Node) recv() int {
     return total.val
-//         ^ defined: 92
+//         ^ defined: 93
 //               ^ defined: 8
 }
