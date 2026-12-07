@@ -1,4 +1,4 @@
-//! Shared pieces of the Java and C# file-level resolvers: cached directory listings, source reads
+//! Shared pieces of the file-level resolvers: cached directory listings, source reads
 //! that record the file as a probe, and the scan for a file's `package` or `namespace` declarations.
 
 use ahash::AHashMap;

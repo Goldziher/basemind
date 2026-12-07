@@ -16,7 +16,7 @@ pub mod degraded;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
-/// Directory listings, source reads and declaration scans shared by the Java and C# resolvers.
+/// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;
 /// Go file-level module resolution (import path → the package's files), for the import graph.

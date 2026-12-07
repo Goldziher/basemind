@@ -1,6 +1,6 @@
 //! File-level module resolution for languages whose imports name modules rather than bindings:
 //! Rust (`mod`, `use`), Go (package import paths), Protocol Buffers (`import` paths), Starlark
-//! (`load` labels), Terraform, shell, Java (packages) and C# (namespaces).
+//! (`load` labels), Terraform, shell, Java (packages), and C#, Kotlin, Scala, PHP, Ruby and Swift.
 //!
 //! The binding stitch ([`crate::intel::xfile`]) joins an import to the export it binds and needs
 //! per-file import/export facts. These resolvers need neither: they read the importer's L1 outline
