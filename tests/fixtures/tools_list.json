@@ -158,7 +158,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "description": "Name called, implemented or defined; for `importers`, import-path segments. A `symbol_id`\npins that definition.",
+          "description": "Name called, implemented or defined; for `importers`, import-path segments. `symbol_id`\npins it.",
           "type": "string"
         },
         "relation": {
@@ -173,11 +173,11 @@
           ]
         },
         "path": {
-          "description": "`callers`: the file defining `name`, to pin it; `definition`: the reference's file;\n`importers`/`cycles`: that file alone.",
+          "description": "`callers`/`implementations`: the file defining `name` (also scoping rows to its language\nfamily); `definition`: the reference's file; `importers`/`cycles`: that file alone.",
           "type": "string"
         },
         "line": {
-          "description": "Needs `path`: a 1-based line inside the definition (`callers`) or of the reference (`definition`).",
+          "description": "Needs `path`: a 1-based line in the definition (`callers`, `implementations`) or of the\nreference (`definition`).",
           "type": "integer"
         },
         "column": {
@@ -588,7 +588,7 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "Only commits touching this file or directory (trailing `/`); narrows a search.",
+          "description": "Only commits touching this file or directory (trailing `/`).",
           "type": "string"
         },
         "query": {
@@ -596,7 +596,7 @@
           "type": "string"
         },
         "author": {
-          "description": "Words the author or email must contain, matched like `query`.",
+          "description": "Author or email words, matched like `query`.",
           "type": "string"
         },
         "since": {
@@ -608,7 +608,7 @@
           "type": "string"
         },
         "symbol": {
-          "description": "Commits that changed this symbol's body (comments and whitespace ignored); needs `path` or a\n`symbol_id` passed as `symbol`.",
+          "description": "Commits that changed this symbol's body (comments and whitespace ignored); needs `path` or\n`symbol_id`.",
           "type": "string"
         },
         "line": {
@@ -708,7 +708,7 @@
     "inputSchema": {
       "properties": {
         "key": {
-          "description": "Stable identifier; not blank and NUL-free, e.g. `decision/auth-tokens`.",
+          "description": "Non-blank key, e.g. `decision/auth-tokens`.",
           "type": "string"
         },
         "value": {

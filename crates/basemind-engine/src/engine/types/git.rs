@@ -12,13 +12,13 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GitLogParams {
-    /// Only commits touching this file or directory (trailing `/`); narrows a search.
+    /// Only commits touching this file or directory (trailing `/`).
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Words the message must contain; typos and word parts match only when nothing matches exactly.
+    /// Words the message must contain; typos and word parts match after exact ones.
     #[serde(default)]
     pub query: Option<String>,
-    /// Words the author or email must contain, matched like `query`.
+    /// Author or email words, matched like `query`.
     #[serde(default)]
     pub author: Option<String>,
     /// With `query`/`author`: only since `YYYY-MM-DD` or `<N>d|w|m|y` ago.
@@ -27,8 +27,8 @@ pub struct GitLogParams {
     /// With `query`/`author`: only until then, day included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
-    /// Commits that changed this symbol's body (comments and whitespace ignored); needs `path` or a
-    /// `symbol_id` passed as `symbol`.
+    /// Commits that changed this symbol's body (comments and whitespace ignored); needs `path` or
+    /// `symbol_id`.
     #[serde(default)]
     pub symbol: Option<String>,
     /// With `symbol`: a 1-based line inside the definition meant.

@@ -12,20 +12,19 @@ use crate::path::RelPath;
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeRefsParams {
-    /// Name called, implemented or defined; for `importers`, import-path segments. A `symbol_id`
-    /// pins that definition.
+    /// Name called, implemented or defined; for `importers`, import-path segments. `symbol_id`
+    /// pins it.
     #[serde(default)]
     pub name: Option<String>,
     /// What to list (default `callers`); `definition` takes no `limit`, `cursor` or `max_tokens`.
     #[serde(default)]
     #[schemars(extend("enum" = ["callers", "implementations", "importers", "definition", "cycles"]))]
     pub relation: Option<String>,
-    /// `callers`/`implementations`: the file defining `name`, to pin it (and, for
-    /// `implementations`, to scope the rows to its language family); `definition`: the reference's
-    /// file; `importers`/`cycles`: that file alone.
+    /// `callers`/`implementations`: the file defining `name` (also scoping rows to its language
+    /// family); `definition`: the reference's file; `importers`/`cycles`: that file alone.
     #[serde(default)]
     pub path: Option<RelPath>,
-    /// Needs `path`: a 1-based line inside the definition (`callers`, `implementations`) or of the
+    /// Needs `path`: a 1-based line in the definition (`callers`, `implementations`) or of the
     /// reference (`definition`).
     #[serde(default)]
     pub line: Option<u32>,
