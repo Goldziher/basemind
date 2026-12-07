@@ -151,7 +151,9 @@ fn require_private_ancestors(path: &Path, what: &str, risk: &str) -> Result<()> 
             .with_context(|| format!("inspecting the parent of the {what} {}", path.display()))?;
         let reason = if metadata.uid() != user && metadata.uid() != 0 {
             Some("is not owned by the current user or root")
-        } else if metadata.mode() & 0o022 != 0 {
+        } else if metadata.mode() & 0o022 != 0 && metadata.mode() & 0o1000 == 0 {
+            // A sticky shared directory such as `/tmp` is safe: another user cannot replace a
+            // root inside it.
             Some("is writable by group or others")
         } else {
             None
