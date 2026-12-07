@@ -151,3 +151,4 @@ them.
 | [0060](0060-symbol-granularity-hotspots.md) | `git hotspots --granularity symbol`: per-symbol churn, percentiles, no composite score | Accepted |
 | [0061](0061-workspace-byte-cap-cuts-the-scan.md) | A workspace byte cap bounds the scan, and the code map is what it cuts | Proposed |
 | [0062](0062-workspace-pool-core-in-the-engine.md) | The hot-workspace pool core lives in the engine | Accepted (amends ADR-0039) |
+| [0063](0063-components-are-alef-helpers.md) | Components are alef helpers, built and verified out of process | Accepted |
