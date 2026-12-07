@@ -583,3 +583,52 @@ fn a_go_call_through_another_packages_import_is_graded_elsewhere() {
         .expect("the qualified call is listed, graded");
     assert_eq!(row.resolution, Resolution::Elsewhere, "{row:?}");
 }
+
+/// `code_refs` relation `implementations` accepts `path`/`line` to pin the base and scopes the
+/// answer to that definition's language family: a TypeScript class is no implementor of a Java
+/// interface it merely spells.
+#[test]
+fn implementations_pin_the_definition_by_path_and_skip_another_language_family() {
+    use crate::engine::types::refs::{CodeRefsParams, CodeRefsResult};
+    use crate::path::RelPath;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonicalize");
+    let status = crate::testing::git_command()
+        .args(["init", "--quiet"])
+        .current_dir(&root)
+        .status()
+        .expect("git init");
+    assert!(status.success(), "git init");
+    std::fs::write(root.join("Message.java"), b"interface Message {}\nclass Child implements Message {}\n")
+        .expect("java");
+    std::fs::write(root.join("other.ts"), b"interface Message {}\nclass Other implements Message {}\n")
+        .expect("ts");
+    let ws = workspace(&root);
+    ws.rescan_own(crate::engine::types::index::IndexRescanParams { paths: None })
+        .expect("rescan");
+
+    let params = |path: Option<&str>| CodeRefsParams {
+        name: Some("Message".to_string()),
+        relation: Some("implementations".to_string()),
+        path: path.map(RelPath::from),
+        line: path.map(|_| 1),
+        ..serde_json::from_value(json!({})).expect("defaults")
+    };
+    let CodeRefsResult::Implementations(pinned) = ws.code_refs(params(Some("Message.java"))).expect("pinned")
+    else {
+        panic!("implementations answer");
+    };
+    assert_eq!(pinned.total, 1, "{:?}", pinned.hits);
+    assert_eq!(pinned.hits[0].path.to_string(), "Message.java");
+
+    let CodeRefsResult::Implementations(unpinned) = ws.code_refs(params(None)).expect("unpinned") else {
+        panic!("implementations answer");
+    };
+    assert_eq!(unpinned.total, 2, "the unpinned name is defined in two families: {:?}", unpinned.hits);
+    assert!(
+        unpinned.notes.iter().any(|note| note.contains("language family")),
+        "{:?}",
+        unpinned.notes
+    );
+}

@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Java `implements` and interface-`extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so every indexed file is re-extracted once (#840)
+
 ### Changed
 
 - **Breaking, embedders:** the engine's internal modules are now crate-private rather than merely `doc(hidden)`. `basemind_engine::store`, `scanner`, `index`, `git`, `config` and every other non-facade module exist only with the `unstable-internals` feature, which the `basemind` crate enables; import from `basemind_engine::api` (or its `api::types` re-exports) instead. `Store` and `Workspace` keep their fields `pub` only behind that feature and gain `Store::root`/`basemind_dir`/`view` and `Workspace::root`/`config`; `Repo` is no longer reachable from the facade. The `*Response` types of `api::types` are `#[non_exhaustive]`, so a downstream struct literal must be replaced by the operation that produces the answer or by its `Deserialize` path. `cargo doc -p basemind-engine` lists only `api`, `events` and `retrieval_wiring` by default; CI asserts it and that `--features unstable-internals` restores the rest.
@@ -187,7 +191,11 @@ Observability and hardening:
 
 ### Fixed
 
+<<<<<<< HEAD
 - `code_refs` callers of a pinned Go definition no longer count a call through another package's import: `b.New()` with `import "x/b"` is graded `elsewhere` for a definition in `a/`, while a matching import, an alias of it and a local variable of the same name (even one shadowing the import) keep their grade (#841)
+=======
+- `code_refs` relation `implementations` is scoped to the definition's language family: `path` (and `line`) pins the base, a unique definition's family is applied without a pin, and a name defined in several families lists them all with a `notes` entry. A Java interface no longer collects a TypeScript class that spells its name (#839)
+>>>>>>> origin/main
 - Concurrent read-only CLI queries no longer exit busy (3) or answer from a degraded path when no daemon serves the workspace (#781). A forwardable command starts the daemon first (unless `BASEMIND_NO_AUTOSPAWN` is set) so every concurrent call is served by the one process that holds the index; with autospawn off, a one-shot query waits up to 15 s for another one-shot query's group lock and git-history index instead of reading around them, and only a lock still held after the wait (a `serve`, a scan) is answered from blobs. A `git_*` answer that was walked live because another process holds the git-history index now carries a `notice` saying so, instead of only a log line.
 - `code_refs` callers of a pinned definition (`path`) ignore call sites in files of a language that cannot call it (JavaScript, TypeScript and TSX are one family; so are C, C++ and Objective-C, and Java, Kotlin and Scala), so a Go definition no longer collects Python calls of the same name or inflates `total` (#766)
 - Java: `class Child extends Base`, `extends Base<T>`, `extends pkg.Base` and `extends pkg.Base<T>` are implementations of `Base`, and an empty `code_refs --relation implementations` answer for a name defined nowhere in the index carries a note that implementations of external bases are matched by textual name only (#766)

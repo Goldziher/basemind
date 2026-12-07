@@ -1,6 +1,7 @@
 //! Java's override `src/queries/java.scm` replaces the adapted TSLP `tags.scm` for every section
-//! (ADR-0048), so it must keep everything the fallback extracted: its calls and implementations match
-//! the fallback exactly, and its symbols are a superset, adding the declarations the fallback missed.
+//! (ADR-0048), so it must keep everything the fallback extracted: its calls match the fallback
+//! exactly, and its symbols and implementations are a superset, adding the declarations and the
+//! generic or qualified interface lists the fallback missed.
 
 use tree_sitter::{Query, Tree};
 
@@ -37,9 +38,12 @@ fn java_override_matches_what_the_tslp_fallback_extracted() {
             .expect("override section");
         let (want, got) = (captures(&fallback, &tree), captures(&ours, &tree));
         assert!(!want.is_empty(), "the fixture exercises the {} section", kind.name());
-        if kind == QueryKind::Symbols {
+        if matches!(kind, QueryKind::Symbols | QueryKind::Implementations) {
+            // Symbols and implementations are a superset: the override adds the declarations and
+            // the generic/qualified `implements` entries the fallback misses, and may not lose one
+            // it found.
             let missing: Vec<_> = want.iter().filter(|c| !got.contains(c)).collect();
-            assert!(missing.is_empty(), "java symbols lost fallback captures: {missing:?}");
+            assert!(missing.is_empty(), "java {} lost fallback captures: {missing:?}", kind.name());
         } else {
             assert_eq!(got, want, "java {} section differs from the TSLP fallback", kind.name());
         }
@@ -65,7 +69,9 @@ fn java_extraction_keeps_the_fallback_counts() {
         "{code:?}"
     );
     assert_eq!(l2.calls.len(), 13, "{:?}", l2.calls);
-    assert_eq!(l1.implementations.len(), 1, "{:?}", l1.implementations);
+    // `Owner implements Named, Comparable<Owner>`: the bare name the fallback saw and the generic
+    // the override now sees.
+    assert_eq!(l1.implementations.len(), 2, "{:?}", l1.implementations);
 }
 
 /// Removing the `imports` section of `java.scm` leaves a Java outline with no import rows, so the
@@ -90,6 +96,42 @@ fn java_static_and_wildcard_imports_keep_their_dotted_name_and_raw_text() {
     assert_eq!(
         rows,
         [("a.b.Foo", false), ("a.b.C.m", true), ("a.b.C", true), ("a.b", false)]
+    );
+}
+
+/// A generic, a qualified and a generic-qualified interface in an `implements` or `extends` list is
+/// an implementation of the interface its last segment names, and the declaration holding the list
+/// is the implementor — class, enum, record or sub-interface alike.
+#[test]
+fn a_java_generic_or_qualified_implements_list_is_an_implementation() {
+    let src = "package p;\n\
+               interface Handler<T> {}\n\
+               class Impl implements Handler<String> {}\n\
+               class Qual implements other.Handler {}\n\
+               class QualGeneric implements other.Handler<String> {}\n\
+               interface Sub extends Handler<String> {}\n\
+               enum E implements Handler<String> { E; }\n\
+               record R() implements Handler<String> {}\n\
+               class Mix implements Handler<String>, other.Qualified {}\n";
+    let l1 = super::l1::extract_l1("java", src.as_bytes()).expect("l1");
+    let mut edges: Vec<(&str, &str)> = l1
+        .implementations
+        .iter()
+        .map(|imp| (imp.impl_type.as_str(), imp.trait_name.as_str()))
+        .collect();
+    edges.sort_unstable();
+    assert_eq!(
+        edges,
+        [
+            ("E", "Handler"),
+            ("Impl", "Handler"),
+            ("Mix", "Handler"),
+            ("Mix", "Qualified"),
+            ("Qual", "Handler"),
+            ("QualGeneric", "Handler"),
+            ("R", "Handler"),
+            ("Sub", "Handler"),
+        ]
     );
 }
 
