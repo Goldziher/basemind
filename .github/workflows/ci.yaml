@@ -287,6 +287,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --doc --workspace --features "${{ matrix.features }}" --quiet
 
+      # The component protocol's published schema is generated behind an optional feature, so the
+      # workspace legs above never compile it; this keeps it from going stale green.
+      - name: component protocol schema
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.features == '' }}
+        run: mise run test:component-protocol
+
       - name: Slowest tests
         if: ${{ !cancelled() && hashFiles('target/nextest/ci/junit.xml') != '' }}
         shell: bash

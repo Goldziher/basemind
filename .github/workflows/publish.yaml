@@ -652,6 +652,7 @@ jobs:
           publish basemind-tree-sitter-graph
           publish basemind-stack-graphs
           publish basemind-tree-sitter-stack-graphs
+          publish basemind-component-protocol
           publish basemind-engine
           publish basemind-agents
           # The verification build resolves the forks from crates.io, as a user's build does, and

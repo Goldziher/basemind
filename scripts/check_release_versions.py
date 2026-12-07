@@ -81,6 +81,7 @@ def _requirements(path: Path, package: str) -> list[str]:
 SURFACES: list[tuple[str, Callable[[Path], str | None], bool]] = [
     ("Cargo.toml", TOML_VERSION, False),
     ("crates/basemind-agents/Cargo.toml", TOML_VERSION, False),
+    ("crates/basemind-component-protocol/Cargo.toml", TOML_VERSION, False),
     ("Cargo.toml", AGENTS_REQUIREMENT, False),
     ("crates/basemind-engine/Cargo.toml", TOML_VERSION, False),
     ("Cargo.toml", ENGINE_REQUIREMENT, False),

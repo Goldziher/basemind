@@ -1,0 +1,378 @@
+//! The messages two ends exchange: a component descriptor, session configuration, a resolve batch
+//! and its per-file outcomes.
+
+use serde::{Deserialize, Serialize};
+
+/// A call the component could not complete. The message is what the host records as the batch
+/// member's failure; it never aborts the connection.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct ComponentCallError {
+    /// What went wrong, in plain words.
+    pub message: String,
+}
+
+impl ComponentCallError {
+    /// An error with `message`.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+/// What a component says about itself in answer to `describe`. Encoded with named fields, so a
+/// later release can add one without breaking an older host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct Describe {
+    /// The component id, e.g. `resolver-python`; it must equal the identity alef's spawn handshake
+    /// validated, or the host refuses the component.
+    pub component: String,
+    /// The component's release version; it must equal the identity alef validated.
+    pub version: String,
+    /// The content hash the release recorded. Alef's manifest does not carry it; the host compares
+    /// it with the value in its companion index (ADR-0063).
+    pub input_hash: String,
+    /// The protocol version this build speaks. The host accepts only equality with
+    /// [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION); a mismatch is refused before a call.
+    pub protocol: u16,
+    /// What the component provides, one row per engine and language set.
+    pub capabilities: Vec<Capability>,
+}
+
+/// One capability a component provides.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct Capability {
+    /// The capability name: `resolve.file`, `resolve.module`, `project.stage`, `embed`, `rerank`,
+    /// `vector`, `extract`.
+    pub capability: String,
+    /// The languages it covers, or empty for a capability that is not language-scoped.
+    pub languages: Vec<String>,
+    /// The engine that answers it, e.g. `ty`.
+    pub engine: String,
+    /// That engine's own version, e.g. `0.0.23`.
+    pub engine_version: String,
+}
+
+/// Session configuration, sent once after the handshake and replayed after a restart. `fingerprint`
+/// is the host's digest of the effective configuration, so the component can refuse a replay it
+/// does not recognise.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct Configure {
+    /// The host's configuration generation.
+    pub config_id: u64,
+    /// Digest of the effective configuration this session runs under.
+    pub fingerprint: String,
+    /// The serialised configuration the component needs, in `basemind.toml` syntax.
+    pub toml: String,
+}
+
+/// A host request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+    /// Apply session configuration.
+    Configure(Configure),
+    /// Resolve a batch of files.
+    Resolve(ResolveBatch),
+    /// Release resources and exit.
+    Shutdown,
+}
+
+/// A component response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Response {
+    /// The configuration was applied.
+    Configured,
+    /// The batch's outcomes, one per input file in request order.
+    Resolved(ResolveBatchResult),
+    /// The component is shutting down.
+    ShuttingDown,
+}
+
+/// A batch of files to resolve. Members are independent: one failure never fails its siblings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ResolveBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects facts from.
+    pub engine: String,
+    /// The files, each naming a range of the request body.
+    pub files: Vec<BatchFile>,
+}
+
+/// One file in a [`ResolveBatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct BatchFile {
+    /// Repository-relative path with forward slashes.
+    pub path: String,
+    /// The language id the index recorded.
+    pub language: String,
+    /// The index's content digest for the bytes in the body range — lowercase hex of the blake3-256
+    /// hash — so a component can refuse a request that does not match what the host believes it
+    /// sent.
+    pub digest: String,
+    /// Byte offset of the file's content in the request body.
+    pub start: u32,
+    /// Length of the file's content in the request body.
+    pub len: u32,
+}
+
+/// The outcomes of one [`ResolveBatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ResolveBatchResult {
+    /// One outcome per input file, in request order.
+    pub items: Vec<FileOutcome>,
+    /// Paths the component read outside the batch, so the host folds them into `resolver_io` and
+    /// keeps the incremental re-stitch exact.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// What became of one file in a batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FileOutcome {
+    /// The facts this component produced for the file.
+    Facts(Box<WireFileFacts>),
+    /// The component does not cover this file; the host falls back to its built-in engine.
+    Declined(String),
+    /// The component tried and failed; the host records the reason and falls back for this file.
+    Failed(String),
+}
+
+/// Resolution facts for one file, the component's side of `FileResolvedRefs`. The core stamps the
+/// schema version and resolve epoch and writes the `.rref` blob; a component never writes the
+/// store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireFileFacts {
+    /// The language the facts were produced for.
+    pub language: String,
+    /// Whether a precise engine produced them.
+    pub precise: bool,
+    /// The JS/TS source dialect; empty for the other languages.
+    #[serde(default)]
+    pub dialect: String,
+    /// The core tier these facts supersede (the component's own identity is `engine_tag` and the
+    /// batch's engine id). A component provides facts where the core would have run this tier, so
+    /// the core can stamp the blob's `ResolveEngine` replacement consistently.
+    #[serde(default)]
+    pub supersedes: Option<WireEngine>,
+    /// The engine tag, `<component>@<version>`, so the cache key changes exactly when the
+    /// component does.
+    #[serde(default)]
+    pub engine_tag: Option<String>,
+    /// Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`,
+    /// `unsupported`, `unavailable` (a component that is missing or incompatible) or `memory` (a
+    /// helper killed for exceeding its budget).
+    #[serde(default)]
+    pub degraded: Option<String>,
+    /// Intra-file reference edges.
+    #[serde(default)]
+    pub intra: Vec<WireResolvedEdge>,
+    /// Import bindings this file introduces.
+    #[serde(default)]
+    pub imports: Vec<WireImportEdge>,
+    /// Names this file exports.
+    #[serde(default)]
+    pub exports: Vec<WireExportEdge>,
+    /// Names this file re-exports from other modules.
+    #[serde(default)]
+    pub reexports: Vec<WireReexportEdge>,
+}
+
+/// A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts
+/// replace the tier named by [`WireFileFacts::supersedes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WireEngine {
+    /// oxc scopes joined to imports and exports (JavaScript and TypeScript).
+    Oxc,
+    /// Stack graphs.
+    Stackgraph,
+    /// tree-sitter `locals` scope binding.
+    Locals,
+    /// No engine produced facts for the file.
+    None,
+}
+
+/// A resolved use inside one file: the use span and the definition span it binds to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireResolvedEdge {
+    /// Start byte of the use.
+    pub use_start: u32,
+    /// End byte of the use.
+    pub use_end: u32,
+    /// Start byte of the definition.
+    pub def_start: u32,
+    /// End byte of the definition.
+    pub def_end: u32,
+}
+
+/// An import binding this file introduces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireImportEdge {
+    /// The local name bound, empty for a module-only import.
+    pub local: String,
+    /// The module specifier as written.
+    pub specifier: String,
+    /// The imported name in the source module, `None` for a default or namespace import.
+    #[serde(default)]
+    pub imported: Option<String>,
+    /// Type-only import, runtime-erased.
+    #[serde(default)]
+    pub is_type: bool,
+    /// Start byte of the local binding (or of the specifier for a module-only import).
+    pub local_start: u32,
+    /// An import that binds no name: a side-effect, namespace or re-export statement.
+    #[serde(default)]
+    pub module_only: bool,
+}
+
+/// A name this file exports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireExportEdge {
+    /// The exported name.
+    pub name: String,
+    /// Start byte of the name.
+    pub name_start: u32,
+}
+
+/// A re-export this file forwards from another module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireReexportEdge {
+    /// The module specifier the forwarded names come from.
+    pub specifier: String,
+    /// Start byte of the specifier.
+    pub specifier_start: u32,
+    /// The one name a named re-export forwards; `None` for `export *`.
+    #[serde(default)]
+    pub named: Option<WireNamedReexport>,
+    /// Type-only re-export, runtime-erased.
+    #[serde(default)]
+    pub is_type: bool,
+}
+
+/// The two names a named re-export `export { imported as exported } from './m'` carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct WireNamedReexport {
+    /// The name this file exports.
+    pub exported: String,
+    /// The name in the source module.
+    pub imported: String,
+}
+
+/// A path a component read outside its batch, and what it saw. The core folds these records into
+/// `resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.
+///
+/// The digest bytes follow `resolver_io` exactly, through [`content_digest`], [`listing_digest`]
+/// and [`link_digest`]: a `hashed` observation requires a 16-byte digest, and `absent`, `present`
+/// and `unstable` carry none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ProbeRecord {
+    /// The path: repository-relative with forward slashes, or absolute when `absolute` is set.
+    pub path: String,
+    /// Whether `path` is absolute (a dependency root outside the repository).
+    #[serde(default)]
+    pub absolute: bool,
+    /// How the component reached the path.
+    pub class: ProbeClass,
+    /// What it observed there.
+    pub seen: ProbeSeen,
+    /// When `seen` is `hashed`, 16 bytes from blake3-256: a file's content bytes; a directory's
+    /// sorted entries, each name's bytes followed by `[is_dir, 0]`; or a symlink target's bytes.
+    /// `None` for every other observation.
+    #[serde(default)]
+    pub digest: Option<Vec<u8>>,
+}
+
+/// How a component reached a path outside its batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeClass {
+    /// A regular file read.
+    File,
+    /// A directory listing.
+    Directory,
+    /// A canonicalised path (`realpath`).
+    Canonical,
+    /// A symlink followed.
+    Link,
+}
+
+/// What a component observed at a [`ProbeRecord`]'s path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeSeen {
+    /// The path does not exist.
+    Absent,
+    /// The path exists but was not read for content.
+    Present,
+    /// The content or listing was read; `digest` carries the hash.
+    Hashed,
+    /// The path changed while it was being read, so the observation proves nothing.
+    Unstable,
+}
+
+/// The 16-byte digest of a file's content, as `resolver_io` records it: the first 16 bytes of its
+/// blake3-256 hash.
+pub fn content_digest(bytes: &[u8]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&blake3::hash(bytes).as_bytes()[..16]);
+    out
+}
+
+/// The digest of a directory listing: the names and directory flags, sorted, each name's bytes
+/// followed by `[is_dir, 0]`, then the first 16 bytes of blake3-256.
+pub fn listing_digest(entries: &[(String, bool)]) -> [u8; 16] {
+    let mut entries = entries.to_vec();
+    entries.sort_unstable();
+    let mut hasher = blake3::Hasher::new();
+    for (name, is_dir) in entries {
+        hasher.update(name.as_bytes());
+        hasher.update(&[u8::from(is_dir), 0]);
+    }
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&hasher.finalize().as_bytes()[..16]);
+    out
+}
+
+/// The digest of a symlink target or canonicalised path: the target's bytes, then the first 16
+/// bytes of blake3-256.
+pub fn link_digest(target: &str) -> [u8; 16] {
+    content_digest(target.as_bytes())
+}
+
+/// The root document the committed JSON Schema describes.
+#[cfg(feature = "schemars")]
+#[derive(schemars::JsonSchema)]
+pub(crate) struct ProtocolSchema {
+    #[allow(dead_code, reason = "the schema names the field type; no code reads it")]
+    describe: Describe,
+    #[allow(dead_code, reason = "the schema names the field type; no code reads it")]
+    request: Request,
+    #[allow(dead_code, reason = "the schema names the field type; no code reads it")]
+    response: Response,
+}
