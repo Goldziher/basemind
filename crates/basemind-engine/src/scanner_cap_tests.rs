@@ -109,9 +109,11 @@ fn a_workspace_never_grows_past_its_byte_cap_by_more_than_the_files_in_flight() 
     // The cap is checked before a worker claims a file, so at most the files already in flight
     // finish; the rest of the chunk is never started. The overshoot is those files' rows, not the
     // corpus and not a whole flush batch per worker.
+    // Overlapped chunks run side by side, so a loaded machine has up to two chunks of the pool's
+    // workers in flight when the cap flips.
     let workers = rayon::current_num_threads();
     assert!(
-        report.stats.updated <= workers + 1,
+        report.stats.updated <= 2 * workers + 1,
         "{} files were indexed for a cap that had room for about one, with {workers} workers",
         report.stats.updated
     );

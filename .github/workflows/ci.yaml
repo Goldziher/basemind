@@ -347,6 +347,7 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          rust-version: 1.100.0
 
   # ~keep docs.rs builds the default features with no network, so a build script that downloads
   # ~keep fails there and nowhere else. This builds the docs the same way: the `cargo-args` from
