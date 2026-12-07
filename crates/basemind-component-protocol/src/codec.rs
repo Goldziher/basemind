@@ -1,9 +1,9 @@
 //! MessagePack encoding of the protocol, enums externally tagged by variant name.
 //!
-//! [`Request`] and [`Response`] cross the wire once per batch, so their structs are positional
-//! arrays: no field name is repeated on every message. [`Describe`] is read once per load and keeps
-//! named fields (structs as maps), so it can grow `#[serde(default)]` fields compatibly
-//! (ADR-0063).
+//! Every message is a map with named fields, so the published JSON Schema is the wire and a later
+//! release adds a `#[serde(default)]` field compatibly. The names cost a few dozen bytes beside a
+//! batch body of megabytes, and the alternative — positional structs — would make the schema a
+//! different document from the bytes a non-Rust implementer must write (ADR-0063).
 
 use std::io::Cursor;
 
@@ -29,10 +29,6 @@ pub enum ProtocolError {
     },
 }
 
-fn encode_positional<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
-    Ok(rmp_serde::to_vec(value)?)
-}
-
 fn encode_named<T: Serialize>(value: &T) -> Result<Vec<u8>, ProtocolError> {
     Ok(rmp_serde::to_vec_named(value)?)
 }
@@ -54,7 +50,7 @@ fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ProtocolError> {
 
 /// Encode a request header.
 pub fn encode_request(request: &Request) -> Result<Vec<u8>, ProtocolError> {
-    encode_positional(request)
+    encode_named(request)
 }
 
 /// Decode a request header. Rejects truncated input and trailing bytes.
@@ -64,7 +60,7 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, ProtocolError> {
 
 /// Encode a response.
 pub fn encode_response(response: &Response) -> Result<Vec<u8>, ProtocolError> {
-    encode_positional(response)
+    encode_named(response)
 }
 
 /// Decode a response. Rejects truncated input and trailing bytes.

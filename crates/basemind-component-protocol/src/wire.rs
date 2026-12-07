@@ -26,13 +26,16 @@ impl ComponentCallError {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Describe {
-    /// The component id, e.g. `resolver-python`.
+    /// The component id, e.g. `resolver-python`; it must equal the identity alef's spawn handshake
+    /// validated, or the host refuses the component.
     pub component: String,
-    /// The component's version, `<core>+c<input hash>`.
+    /// The component's release version; it must equal the identity alef validated.
     pub version: String,
-    /// The input hash the release recorded; the host checks it against the verified manifest.
+    /// The content hash the release recorded. Alef's manifest does not carry it; the host compares
+    /// it with the value in its companion index (ADR-0063).
     pub input_hash: String,
-    /// The protocol version this build speaks.
+    /// The protocol version this build speaks. The host accepts only equality with
+    /// [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION); a mismatch is refused before a call.
     pub protocol: u16,
     /// What the component provides, one row per engine and language set.
     pub capabilities: Vec<Capability>,
@@ -111,8 +114,9 @@ pub struct BatchFile {
     pub path: String,
     /// The language id the index recorded.
     pub language: String,
-    /// The content digest the index holds for the bytes in the body range, so a component can
-    /// refuse a request that does not match what the host believes it sent.
+    /// The index's content digest for the bytes in the body range — lowercase hex of the blake3-256
+    /// hash — so a component can refuse a request that does not match what the host believes it
+    /// sent.
     pub digest: String,
     /// Byte offset of the file's content in the request body.
     pub start: u32,
@@ -157,12 +161,16 @@ pub struct WireFileFacts {
     /// The JS/TS source dialect; empty for the other languages.
     #[serde(default)]
     pub dialect: String,
+    /// The engine family that produced them, mapped by the core to its own `ResolveEngine`.
+    #[serde(default)]
+    pub engine: Option<WireEngine>,
     /// The engine tag, `<component>@<version>`, so the cache key changes exactly when the
     /// component does.
     #[serde(default)]
-    pub engine: Option<String>,
-    /// Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`
-    /// or `unsupported`.
+    pub engine_tag: Option<String>,
+    /// Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`,
+    /// `unsupported`, `unavailable` (a component that is missing or incompatible) or `memory` (a
+    /// helper killed for exceeding its budget).
     #[serde(default)]
     pub degraded: Option<String>,
     /// Intra-file reference edges.
@@ -177,6 +185,21 @@ pub struct WireFileFacts {
     /// Names this file re-exports from other modules.
     #[serde(default)]
     pub reexports: Vec<WireReexportEdge>,
+}
+
+/// The engine family a component's facts came from, the wire form of the core's `ResolveEngine`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WireEngine {
+    /// oxc scopes joined to imports and exports (JavaScript and TypeScript).
+    Oxc,
+    /// Stack graphs.
+    Stackgraph,
+    /// tree-sitter `locals` scope binding.
+    Locals,
+    /// No engine produced facts for the file.
+    None,
 }
 
 /// A resolved use inside one file: the use span and the definition span it binds to.
@@ -250,32 +273,53 @@ pub struct WireNamedReexport {
     pub imported: String,
 }
 
-/// A path a component read outside its batch, and what it saw.
+/// A path a component read outside its batch, and what it saw. The core folds these records into
+/// `resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ProbeRecord {
-    /// The path, relative to the repository root or absolute for a dependency root.
+    /// The path: repository-relative with forward slashes, or absolute when `absolute` is set.
     pub path: String,
-    /// What the read observed.
-    pub kind: ProbeKind,
-    /// The content or listing digest, when the kind carries one.
+    /// Whether `path` is absolute (a dependency root outside the repository).
+    #[serde(default)]
+    pub absolute: bool,
+    /// How the component reached the path.
+    pub class: ProbeClass,
+    /// What it observed there.
+    pub seen: ProbeSeen,
+    /// When `seen` is `hashed`, the first 16 bytes of the blake3 hash of the content or listing.
     #[serde(default)]
     pub digest: Option<Vec<u8>>,
 }
 
-/// What a [`ProbeRecord`] observed.
+/// How a component reached a path outside its batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
-pub enum ProbeKind {
-    /// A file was read; `digest` is its content hash.
+pub enum ProbeClass {
+    /// A regular file read.
     File,
-    /// A path was probed and does not exist.
-    Missing,
-    /// A directory was listed; `digest` is the listing hash.
-    Listing,
-    /// A link was followed; `digest` is its target's content hash.
+    /// A directory listing.
+    Directory,
+    /// A canonicalised path (`realpath`).
+    Canonical,
+    /// A symlink followed.
     Link,
+}
+
+/// What a component observed at a [`ProbeRecord`]'s path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeSeen {
+    /// The path does not exist.
+    Absent,
+    /// The path exists but was not read for content.
+    Present,
+    /// The content or listing was read; `digest` carries the hash.
+    Hashed,
+    /// The path changed while it was being read, so the observation proves nothing.
+    Unstable,
 }
 
 /// The root document the committed JSON Schema describes.

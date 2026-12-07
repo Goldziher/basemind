@@ -2,11 +2,11 @@
 //!
 //! A component exposes `describe() -> bytes` and `call(header, body) -> bytes`. Both are fallible:
 //! a component that cannot describe itself or rejects a call reports an error, never a panic
-//! across the boundary. The header is a MessagePack-encoded [`Request`] (structs as positional
-//! arrays, see [`encode_request`]); file content travels in the separate `body` slice and a request
-//! carries offsets and lengths into it, so the host copies no file bytes into the header. The reply
-//! is a MessagePack-encoded [`Response`], positional too; [`Describe`] keeps named fields so it can
-//! grow compatibly.
+//! across the boundary. The header is a MessagePack-encoded [`Request`] (named maps, so the
+//! published schema is the wire and a field can be added compatibly, see [`encode_request`]); file
+//! content travels in the separate `body` slice and a request carries offsets and lengths into it,
+//! so the host copies no file bytes into the header. The reply is a MessagePack-encoded
+//! [`Response`], named too.
 //!
 //! The framed transport, packaging, lock, cache and signature verification are alef's
 //! (`alef-component-runtime`); this crate is the vocabulary the two ends exchange over it. A
@@ -26,9 +26,9 @@ pub use codec::{
     ProtocolError, decode_describe, decode_request, decode_response, encode_describe, encode_request, encode_response,
 };
 pub use wire::{
-    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ProbeKind, ProbeRecord, Request,
-    ResolveBatch, ResolveBatchResult, Response, WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport,
-    WireReexportEdge, WireResolvedEdge,
+    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ProbeClass, ProbeRecord, ProbeSeen,
+    Request, ResolveBatch, ResolveBatchResult, Response, WireEngine, WireExportEdge, WireFileFacts, WireImportEdge,
+    WireNamedReexport, WireReexportEdge, WireResolvedEdge,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.

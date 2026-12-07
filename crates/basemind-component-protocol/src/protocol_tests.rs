@@ -7,7 +7,8 @@ fn facts() -> WireFileFacts {
         language: "python".to_string(),
         precise: true,
         dialect: String::new(),
-        engine: Some("resolver-python@0.36.0+c4f1e9a07b2d3c815".to_string()),
+        engine: Some(WireEngine::Stackgraph),
+        engine_tag: Some("resolver-python@0.36.0+c4f1e9a07b2d3c815".to_string()),
         degraded: None,
         intra: vec![WireResolvedEdge {
             use_start: 10,
@@ -81,7 +82,9 @@ fn a_resolve_result_round_trips_with_each_outcome() {
         ],
         reads: vec![ProbeRecord {
             path: "typeshed/stdlib/builtins.pyi".to_string(),
-            kind: ProbeKind::File,
+            absolute: false,
+            class: ProbeClass::File,
+            seen: ProbeSeen::Hashed,
             digest: Some(vec![1; 16]),
         }],
     });
@@ -105,6 +108,32 @@ fn trailing_bytes_are_refused() {
         decode_request(&encoded),
         Err(ProtocolError::TrailingBytes { extra: 1 })
     ));
+}
+
+/// The wire is the named map the committed schema describes, so a non-Rust implementer writes
+/// what the schema says, and a field added later is compatible.
+#[test]
+fn messages_are_named_maps() {
+    let encoded = encode_request(&Request::Configure(Configure {
+        config_id: 1,
+        fingerprint: "f".to_string(),
+        toml: String::new(),
+    }))
+    .expect("encode");
+    let value: serde_json::Value = rmp_serde::from_slice(&encoded).expect("a map");
+    let configure = value
+        .get("configure")
+        .and_then(serde_json::Value::as_object)
+        .expect("the variant name and its named fields");
+    assert!(configure.contains_key("config_id"), "{value}");
+    assert!(configure.contains_key("fingerprint"), "{value}");
+
+    // A map with the fields in another order decodes: names, not positions, carry the meaning.
+    let reordered = serde_json::json!({
+        "configure": {"toml": "", "fingerprint": "f", "config_id": 1}
+    });
+    let bytes = rmp_serde::to_vec_named(&reordered).expect("encode a map");
+    assert!(matches!(decode_request(&bytes), Ok(Request::Configure(_))));
 }
 
 #[test]
