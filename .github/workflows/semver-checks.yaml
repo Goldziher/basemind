@@ -69,7 +69,7 @@ jobs:
         run: |
           set -uo pipefail
           report="$RUNNER_TEMP/semver-report.txt"
-          cargo semver-checks --package "${{ matrix.package }}" 2>&1 | tee "$report"
+          cargo semver-checks --package "${{ matrix.package }}" --default-features 2>&1 | tee "$report"
           status="${PIPESTATUS[0]}"
           # ~keep A failure with no listed break is the tool failing (no baseline, no network), not an API break.
           if [ "$status" -ne 0 ] && ! grep -q '^--- failure' "$report"; then
