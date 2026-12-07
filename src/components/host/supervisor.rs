@@ -427,9 +427,9 @@ impl Session {
         state.last_active = Some(Instant::now());
         drop(state);
         let result = call_timed(
-            sidecar.as_ref(),
-            &header,
-            &body,
+            Arc::clone(&sidecar),
+            header,
+            body,
             &self.component,
             self.limits.request_timeout,
         );
@@ -560,36 +560,34 @@ impl Session {
 /// The kill is the protocol's cancellation: alef has no cancel frame, so a child that let a whole
 /// deadline pass is killed and the next call respawns it (within the supervisor's budget).
 fn call_timed(
-    sidecar: &dyn Sidecar,
-    header: &[u8],
-    body: &[u8],
+    sidecar: Arc<dyn Sidecar>,
+    header: Vec<u8>,
+    body: Vec<u8>,
     component: &str,
     timeout: Duration,
 ) -> Result<Vec<u8>, HostError> {
     let (sender, receiver) = mpsc::sync_channel(1);
-    thread::scope(|scope| {
-        let worker = scope.spawn(|| {
-            let _ = sender.send(sidecar.invoke(header, body));
-        });
-        match receiver.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                sidecar.stop();
-                let _ = worker.join();
-                Err(HostError::Timeout {
-                    component: component.to_owned(),
-                    timeout,
-                })
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = worker.join();
-                Err(HostError::Transport {
-                    component: component.to_owned(),
-                    detail: "the helper call ended without an answer".to_owned(),
-                })
-            }
+    let worker = Arc::clone(&sidecar);
+    // ~keep The worker is detached rather than scoped: a child that outlived `stop` would make a
+    // scoped `join` block the resolve pass past its deadline, which is the opposite of what the
+    // deadline is for. It ends when the transport closes (the child is killed or exits).
+    thread::spawn(move || {
+        let _ = sender.send(worker.invoke(&header, &body));
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            sidecar.stop();
+            Err(HostError::Timeout {
+                component: component.to_owned(),
+                timeout,
+            })
         }
-    })
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(HostError::Transport {
+            component: component.to_owned(),
+            detail: "the helper call ended without an answer".to_owned(),
+        }),
+    }
 }
 
 /// Split `inputs` into chunks of at most the file and byte caps, returning the indices of files
@@ -682,5 +680,50 @@ impl Supervisor {
                 })
         });
         Self::build(options, opener, installer)
+    }
+}
+
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    /// A child that neither answers nor honors `stop`, the case a scoped join used to hang on.
+    struct Deaf;
+
+    impl Sidecar for Deaf {
+        fn describe(&self) -> Result<basemind_component_protocol::Describe, HostError> {
+            Err(HostError::Refused("no description".to_owned()))
+        }
+
+        fn invoke(&self, _header: &[u8], _body: &[u8]) -> Result<Vec<u8>, HostError> {
+            thread::sleep(Duration::from_secs(2));
+            Ok(Vec::new())
+        }
+
+        fn restart_count(&self) -> u32 {
+            0
+        }
+
+        fn rss_mb(&self) -> Option<u64> {
+            None
+        }
+
+        fn stop(&self) {}
+    }
+
+    /// The deadline is the caller's, even when the kill does not land: a scoped worker join would
+    /// block the resolve pass until the child gave up.
+    #[test]
+    fn a_deadline_is_kept_when_the_kill_does_not_reach_the_child() {
+        let started = Instant::now();
+        let result = call_timed(
+            Arc::new(Deaf),
+            Vec::new(),
+            Vec::new(),
+            "slow",
+            Duration::from_millis(50),
+        );
+        assert!(matches!(result, Err(HostError::Timeout { .. })), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(1), "returned at the deadline");
     }
 }

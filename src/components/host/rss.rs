@@ -9,9 +9,6 @@
 
 use std::path::Path;
 
-#[cfg(target_os = "macos")]
-use std::mem::size_of;
-
 /// The resident set of every child running an executable under `object_dir`, in MiB, and how many
 /// children were found. `None` when the platform cannot read it, or when no child is running.
 ///
@@ -135,28 +132,37 @@ fn executable_path(pid: u32) -> Option<std::path::PathBuf> {
 }
 
 /// The direct children of this process, on macOS.
+///
+/// `proc_listchildpids` reports a **count of pids**, not bytes: with a null buffer it returns a
+/// capacity hint (681 in practice, independent of the child count), so the buffer is sized from a
+/// sane floor and grown when a call fills it completely. Dividing its return by `size_of::<pid_t>()`
+/// — or trusting the null-buffer hint as a byte count — yields no children at all for a small
+/// process tree, which silently disarms the memory watchdog and the kill.
 #[cfg(target_os = "macos")]
 fn file_children() -> Vec<u32> {
     let parent = std::process::id() as libc::pid_t;
-    // SAFETY: the first call asks for the buffer size; the second fills a buffer of that size.
-    let needed = unsafe { libc::proc_listchildpids(parent, std::ptr::null_mut(), 0) };
-    if needed <= 0 {
-        return Vec::new();
+    let mut buffer: Vec<libc::pid_t> = vec![0; 64];
+    loop {
+        // SAFETY: the buffer is at least `buffer.len() * size_of::<pid_t>()` bytes and the call
+        // writes at most that many.
+        let filled = unsafe {
+            libc::proc_listchildpids(
+                parent,
+                buffer.as_mut_ptr().cast::<libc::c_void>(),
+                (buffer.len() * size_of::<libc::pid_t>()) as libc::c_int,
+            )
+        };
+        let count = usize::try_from(filled).unwrap_or(0).min(buffer.len());
+        if count < buffer.len() || buffer.len() >= 4096 {
+            buffer.truncate(count);
+            break;
+        }
+        buffer.resize(buffer.len() * 2, 0);
     }
-    let capacity = usize::try_from(needed).unwrap_or(0) * size_of::<libc::pid_t>();
-    let mut buffer = vec![0 as libc::pid_t; capacity / size_of::<libc::pid_t>() + 1];
-    let filled = unsafe {
-        libc::proc_listchildpids(
-            parent,
-            buffer.as_mut_ptr().cast::<libc::c_void>(),
-            (buffer.len() * size_of::<libc::pid_t>()) as libc::c_int,
-        )
-    };
-    let count = usize::try_from(filled).unwrap_or(0) / size_of::<libc::pid_t>();
-    buffer[..count.min(buffer.len())]
-        .iter()
-        .map(|pid| *pid as u32)
+    buffer
+        .into_iter()
         .filter(|pid| *pid > 0)
+        .map(|pid| pid as u32)
         .collect()
 }
 
@@ -178,4 +184,54 @@ fn file_children() -> Vec<u32> {
     pids.sort_unstable();
     pids.dedup();
     pids
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{helper_pids, kill_helpers, resident_mb};
+
+    /// A real child is found by its executable's directory and can be killed.
+    ///
+    /// The published tests drive an in-process fake, so nothing exercised the OS calls: on macOS
+    /// `proc_listchildpids` was read as a byte count, which found no child at all and left the
+    /// watchdog and the deadline kill disarmed.
+    #[test]
+    fn a_child_running_from_the_object_dir_is_found_measured_and_killed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let executable = dir.path().join("helper");
+        std::fs::copy("/bin/sleep", &executable).expect("copy a real executable");
+        let mut child = std::process::Command::new(&executable)
+            .arg("60")
+            .spawn()
+            .expect("spawn the helper");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let found = loop {
+            let pids = helper_pids(dir.path());
+            if !pids.is_empty() || Instant::now() > deadline {
+                break pids;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(found, vec![child.id()], "the child runs this directory's executable");
+        assert!(resident_mb(dir.path()).is_some(), "a live child has a resident set");
+
+        kill_helpers(dir.path());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait().expect("try_wait") {
+                Some(status) => {
+                    assert!(!status.success(), "the kill reached the child");
+                    break;
+                }
+                None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                None => {
+                    child.kill().ok();
+                    panic!("the kill did not reach the child");
+                }
+            }
+        }
+    }
 }
