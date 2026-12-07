@@ -6,6 +6,11 @@ number = 0
 status = "accepted"
 blake3 = "65a50ea76de804b4e225fe9a53517c1f09391457c6c454469ed5227beaa2ffe1"
 
+[adrs."docs/adr/0012-grep-content-prefilter.md"]
+number = 12
+status = "accepted"
+blake3 = "8c4d60afff9a8def21dcc761c352b41ed2300eb6a3c5fe7ddb96deb6b0ea860d"
+
 [adrs."docs/adr/0013-comms-robustness-idempotency-replay.md"]
 number = 13
 status = "accepted"
@@ -19,7 +24,7 @@ blake3 = "f2fbca2c66398e5661550bba7f7ab55aec08005066520da75eaa5b7529278923"
 [adrs."docs/adr/0015-bounded-document-extraction.md"]
 number = 15
 status = "accepted"
-blake3 = "73b0d99c2fb3a89871a2e985d193bb07cfed9473eecf0a28b64448b46e989e2d"
+blake3 = "8c45416c2698d13e26f71ac5de2c8bbba8e792522dd3c0752e9d22cf7e5d342d"
 
 [adrs."docs/adr/0017-surface-reduction.md"]
 number = 17
@@ -59,7 +64,7 @@ blake3 = "510c47e51e5e331b55f895a8b79eeb3d7acfa81b704746ceededfed3a841bbe4"
 [adrs."docs/adr/0025-store-versioning-and-durability.md"]
 number = 25
 status = "accepted"
-blake3 = "b30baad6d366125c81d8eabb93b9fdd8f55a68525cfba46d463a72f681d6015e"
+blake3 = "abeaadb4e2b919d49764d1764d63d91497ae70f1aa2f72724ee0ad13cfc5aa6c"
 
 [adrs."docs/adr/0027-single-breaking-release.md"]
 number = 27
@@ -109,7 +114,7 @@ blake3 = "13f5c900fdec3e0bbc1cdb79ec3afeb6041088f635683e511db437c7d067d02c"
 [adrs."docs/adr/0036-group-index-as-built.md"]
 number = 36
 status = "accepted"
-blake3 = "3074f9d46eecd92b541115fb79bf37b50922337d0f72ab53a91b82c4af26f8d6"
+blake3 = "d0d1a529bbd314363e0470a1e93ed8b9ba3e440c71ebb830733209a30754e45f"
 
 [adrs."docs/adr/0037-retrieval-store-amendments.md"]
 number = 37
@@ -210,3 +215,18 @@ blake3 = "4a6ea2ccb5c516720500d928973bb35532822307ba9f81cf3e80c5e91456f648"
 number = 58
 status = "accepted"
 blake3 = "4e038f622ef66fa1f327cfe24e2d1832789a123901d5d08a7a4c99f242f5841b"
+
+[adrs."docs/adr/0060-symbol-granularity-hotspots.md"]
+number = 60
+status = "accepted"
+blake3 = "916fa524cd386507afc5ee4387f99754ef03520be35a4b3024dd45eb3fcaa4f0"
+
+[adrs."docs/adr/0062-workspace-pool-core-in-the-engine.md"]
+number = 62
+status = "accepted"
+blake3 = "ac0a64c9c8e7b400eb1487816c82b0362b56af5a4335ddbc6e77f2d25295029f"
+
+[adrs."docs/adr/0063-components-are-alef-helpers.md"]
+number = 63
+status = "accepted"
+blake3 = "1b284289c5023884831b3a6cb053c81855fa12b6803cfa597ed7aa4386592e57"
