@@ -94,10 +94,7 @@ fn shutdown_round_trips_both_ways() {
     let request = encode_request(&Request::Shutdown).expect("encode");
     assert_eq!(decode_request(&request).expect("decode"), Request::Shutdown);
     let response = encode_response(&Response::ShuttingDown).expect("encode");
-    assert_eq!(
-        decode_response(&response).expect("decode"),
-        Response::ShuttingDown
-    );
+    assert_eq!(decode_response(&response).expect("decode"), Response::ShuttingDown);
 }
 
 #[test]

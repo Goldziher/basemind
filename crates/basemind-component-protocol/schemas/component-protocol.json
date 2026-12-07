@@ -14,11 +14,7 @@
       "$ref": "#/$defs/Response"
     }
   },
-  "required": [
-    "describe",
-    "request",
-    "response"
-  ],
+  "required": ["describe", "request", "response"],
   "$defs": {
     "BatchFile": {
       "description": "One file in a [`ResolveBatch`].",
@@ -49,13 +45,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "path",
-        "language",
-        "digest",
-        "start",
-        "len"
-      ]
+      "required": ["path", "language", "digest", "start", "len"]
     },
     "Capability": {
       "description": "One capability a component provides.",
@@ -81,12 +71,7 @@
           }
         }
       },
-      "required": [
-        "capability",
-        "languages",
-        "engine",
-        "engine_version"
-      ]
+      "required": ["capability", "languages", "engine", "engine_version"]
     },
     "Configure": {
       "description": "Session configuration, sent once after the handshake and replayed after a restart. `fingerprint`\nis the host's digest of the effective configuration, so the component can refuse a replay it\ndoes not recognise.",
@@ -107,11 +92,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "config_id",
-        "fingerprint",
-        "toml"
-      ]
+      "required": ["config_id", "fingerprint", "toml"]
     },
     "Describe": {
       "description": "What a component says about itself in answer to `describe`. Encoded with named fields, so a\nlater release can add one without breaking an older host.",
@@ -144,13 +125,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "component",
-        "version",
-        "input_hash",
-        "protocol",
-        "capabilities"
-      ]
+      "required": ["component", "version", "input_hash", "protocol", "capabilities"]
     },
     "FileOutcome": {
       "description": "What became of one file in a batch.",
@@ -164,9 +139,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "facts"
-          ]
+          "required": ["facts"]
         },
         {
           "description": "The component does not cover this file; the host falls back to its built-in engine.",
@@ -177,9 +150,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "declined"
-          ]
+          "required": ["declined"]
         },
         {
           "description": "The component tried and failed; the host records the reason and falls back for this file.",
@@ -190,9 +161,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "failed"
-          ]
+          "required": ["failed"]
         }
       ]
     },
@@ -227,10 +196,7 @@
       "properties": {
         "digest": {
           "description": "The content or listing digest, when the kind carries one.",
-          "type": [
-            "array",
-            "null"
-          ],
+          "type": ["array", "null"],
           "default": null,
           "items": {
             "type": "integer",
@@ -248,10 +214,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "path",
-        "kind"
-      ]
+      "required": ["path", "kind"]
     },
     "Request": {
       "description": "A host request.",
@@ -265,9 +228,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "configure"
-          ]
+          "required": ["configure"]
         },
         {
           "description": "Resolve a batch of files.",
@@ -278,9 +239,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "resolve"
-          ]
+          "required": ["resolve"]
         },
         {
           "description": "Release resources and exit.",
@@ -305,10 +264,7 @@
           }
         }
       },
-      "required": [
-        "engine",
-        "files"
-      ]
+      "required": ["engine", "files"]
     },
     "ResolveBatchResult": {
       "description": "The outcomes of one [`ResolveBatch`].",
@@ -329,10 +285,7 @@
           }
         }
       },
-      "required": [
-        "items",
-        "reads"
-      ]
+      "required": ["items", "reads"]
     },
     "Response": {
       "description": "A component response.",
@@ -351,9 +304,7 @@
             }
           },
           "additionalProperties": false,
-          "required": [
-            "resolved"
-          ]
+          "required": ["resolved"]
         },
         {
           "description": "The component is shutting down.",
@@ -377,10 +328,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "name",
-        "name_start"
-      ]
+      "required": ["name", "name_start"]
     },
     "WireFileFacts": {
       "description": "Resolution facts for one file, the component's side of `FileResolvedRefs`. The core stamps the\nschema version and resolve epoch and writes the `.rref` blob; a component never writes the\nstore.",
@@ -388,10 +336,7 @@
       "properties": {
         "degraded": {
           "description": "Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`\nor `unsupported`.",
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "default": null
         },
         "dialect": {
@@ -401,10 +346,7 @@
         },
         "engine": {
           "description": "The engine tag, `<component>@<version>`, so the cache key changes exactly when the\ncomponent does.",
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "default": null
         },
         "exports": {
@@ -448,10 +390,7 @@
           }
         }
       },
-      "required": [
-        "language",
-        "precise"
-      ]
+      "required": ["language", "precise"]
     },
     "WireImportEdge": {
       "description": "An import binding this file introduces.",
@@ -459,10 +398,7 @@
       "properties": {
         "imported": {
           "description": "The imported name in the source module, `None` for a default or namespace import.",
-          "type": [
-            "string",
-            "null"
-          ],
+          "type": ["string", "null"],
           "default": null
         },
         "is_type": {
@@ -490,11 +426,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "local",
-        "specifier",
-        "local_start"
-      ]
+      "required": ["local", "specifier", "local_start"]
     },
     "WireNamedReexport": {
       "description": "The two names a named re-export `export { imported as exported } from './m'` carries.",
@@ -509,10 +441,7 @@
           "type": "string"
         }
       },
-      "required": [
-        "exported",
-        "imported"
-      ]
+      "required": ["exported", "imported"]
     },
     "WireReexportEdge": {
       "description": "A re-export this file forwards from another module.",
@@ -546,10 +475,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "specifier",
-        "specifier_start"
-      ]
+      "required": ["specifier", "specifier_start"]
     },
     "WireResolvedEdge": {
       "description": "A resolved use inside one file: the use span and the definition span it binds to.",
@@ -580,12 +506,7 @@
           "minimum": 0
         }
       },
-      "required": [
-        "use_start",
-        "use_end",
-        "def_start",
-        "def_end"
-      ]
+      "required": ["use_start", "use_end", "def_start", "def_end"]
     }
   }
 }

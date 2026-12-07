@@ -1,12 +1,5 @@
 [package]
-include = [
-  "/Cargo.toml",
-  "/src/**",
-  "!/src/*_tests.rs",
-  "/schemas/**",
-  "/README.md",
-  "/LICENSE",
-]
+include = ["/Cargo.toml", "/src/**", "!/src/*_tests.rs", "/schemas/**", "/README.md", "/LICENSE"]
 name = "basemind-component-protocol"
 version = "0.35.0"
 description = "Language-neutral wire protocol between the basemind core and its downloadable resolver components"
