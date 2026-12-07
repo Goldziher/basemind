@@ -1,0 +1,62 @@
+//! Language-neutral wire protocol between the basemind core and its components.
+//!
+//! A component exposes `describe() -> bytes` and `call(header, body) -> bytes`. Both are fallible:
+//! a component that cannot describe itself or rejects a call reports an error, never a panic
+//! across the boundary. The header is a MessagePack-encoded [`Request`] (structs as positional
+//! arrays, see [`encode_request`]); file content travels in the separate `body` slice and a request
+//! carries offsets and lengths into it, so the host copies no file bytes into the header. The reply
+//! is a MessagePack-encoded [`Response`], positional too; [`Describe`] keeps named fields so it can
+//! grow compatibly.
+//!
+//! The framed transport, packaging, lock, cache and signature verification are alef's
+//! (`alef-component-runtime`); this crate is the vocabulary the two ends exchange over it. It has
+//! no dependency on basemind's engine or store, so a component crate links only this and alef.
+//!
+//! A JSON Schema of every message is committed at `schemas/component-protocol.json` for non-Rust
+//! implementers, generated with the `schemars` feature (ADR-0063).
+
+mod codec;
+mod wire;
+
+pub use codec::{
+    ProtocolError, decode_describe, decode_request, decode_response, encode_describe, encode_request, encode_response,
+};
+pub use wire::{
+    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ProbeKind, ProbeRecord, Request,
+    ResolveBatch, ResolveBatchResult, Response, WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport,
+    WireReexportEdge, WireResolvedEdge,
+};
+
+/// Version of this protocol; bumped on any incompatible change to the messages.
+pub const PROTOCOL_VERSION: u16 = 1;
+
+/// The Rust side of the contract: a component implements it, and alef generates the producer
+/// exports and the host proxy from it (ADR-0063).
+///
+/// Both methods are synchronous and fallible. The runner is CPU-bound and owns its own rayon pool;
+/// the host never calls a component from its async reactor.
+pub trait BasemindComponent: Send + Sync {
+    /// The component's self-description (identity, version, protocol range, capabilities),
+    /// encoded with [`encode_describe`].
+    fn describe(&self) -> Result<Vec<u8>, ComponentCallError>;
+
+    /// One call: `header` is an encoded [`Request`], `body` the raw bytes its file offsets index.
+    /// Returns an encoded [`Response`].
+    fn call(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, ComponentCallError>;
+}
+
+#[cfg(test)]
+#[path = "protocol_tests.rs"]
+mod tests;
+
+/// The JSON Schema of this protocol, pretty-printed with a trailing newline.
+///
+/// Behind the `schemars` feature: the released core does not publish the schema, so it does not
+/// link schemars for it. `tests/component_schema.rs` keeps the committed copy in step.
+#[cfg(feature = "schemars")]
+pub fn json_schema() -> String {
+    let schema = schemars::schema_for!(wire::ProtocolSchema);
+    let mut out = serde_json::to_string_pretty(&schema).expect("a schema is always serializable");
+    out.push('\n');
+    out
+}

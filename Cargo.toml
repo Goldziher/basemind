@@ -49,6 +49,7 @@ cargo-args = ["--config", 'env.TSLP_OFFLINE="1"']
 exclude = ["crates/engine-embed", "crates/basemind-engine-tower"]
 members = [
   "crates/basemind-agents",
+  "crates/basemind-component-protocol",
   "crates/basemind-engine",
   "crates/lsp-positions",
   "crates/stack-graphs",

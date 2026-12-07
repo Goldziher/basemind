@@ -891,6 +891,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "basemind-component-protocol"
+version = "0.35.0"
+dependencies = [
+ "rmp-serde",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "basemind-engine"
 version = "0.35.0"
 dependencies = [

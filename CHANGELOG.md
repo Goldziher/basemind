@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `basemind-component-protocol` is the language-neutral wire vocabulary for the component
+  architecture (ADR-0063): a component descriptor, session configuration, a resolve batch over raw
+  file bodies and per-file facts that mirror `FileResolvedRefs`, MessagePack with positional hot
+  messages and a named `describe`, and a committed JSON Schema for non-Rust implementers (#846)
+
 Embedding basemind as a library (`basemind-engine`):
 
 - The file-import graph resolves C#, Kotlin, Scala, PHP, Ruby and Swift imports: C#/Kotlin/Scala through an index of the L1 `namespace`/`package` rows, PHP through `composer.json` PSR-4 roots and that index, Ruby through `require_relative` and the configured `[code_intel] ruby_load_paths`, and Swift through the targets of the nearest `Package.swift`. Every graph answer's `coverage` block gains `unresolved_languages`, `no_imports` and `skipped_files`, so a language with no resolver or no import rows is named rather than read as "no dependents" (#574)
