@@ -531,6 +531,9 @@ impl FileEdgesBuilder {
         self.external = self.external.max(external);
         self.unresolved = self.unresolved.max(unresolved);
         for specifier in unresolved_specifiers {
+            if self.unresolved_specifiers.len() >= MAX_UNRESOLVED_SPECIFIERS {
+                break;
+            }
             if !self.unresolved_specifiers.contains(specifier) {
                 self.unresolved_specifiers.push(specifier.clone());
             }

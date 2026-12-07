@@ -585,6 +585,8 @@ mod tests {
         targets.sort_unstable();
         assert_eq!(targets, ["src/b/Util.java", "src/c/One.java", "src/c/Two.java"]);
 
+        assert_eq!((rows.external, rows.unresolved), (0, 0));
+        assert!(rows.unresolved_specifiers.len() <= crate::index::keys::MAX_UNRESOLVED_SPECIFIERS);
         let mut manifest = rows.probes.clone();
         manifest.sort_unstable();
         let mut stored: Vec<_> = db
