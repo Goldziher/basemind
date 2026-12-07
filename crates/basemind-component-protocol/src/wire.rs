@@ -100,6 +100,11 @@ pub enum Response {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ResolveBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
     /// The engine id the host expects facts from.
     pub engine: String,
     /// The files, each naming a range of the request body.
@@ -161,9 +166,11 @@ pub struct WireFileFacts {
     /// The JS/TS source dialect; empty for the other languages.
     #[serde(default)]
     pub dialect: String,
-    /// The engine family that produced them, mapped by the core to its own `ResolveEngine`.
+    /// The core tier these facts supersede (the component's own identity is `engine_tag` and the
+    /// batch's engine id). A component provides facts where the core would have run this tier, so
+    /// the core can stamp the blob's `ResolveEngine` replacement consistently.
     #[serde(default)]
-    pub engine: Option<WireEngine>,
+    pub supersedes: Option<WireEngine>,
     /// The engine tag, `<component>@<version>`, so the cache key changes exactly when the
     /// component does.
     #[serde(default)]
@@ -275,6 +282,10 @@ pub struct WireNamedReexport {
 
 /// A path a component read outside its batch, and what it saw. The core folds these records into
 /// `resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.
+///
+/// The digest bytes follow `resolver_io` exactly, through [`content_digest`], [`listing_digest`]
+/// and [`link_digest`]: a `hashed` observation requires a 16-byte digest, and `absent`, `present`
+/// and `unstable` carry none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ProbeRecord {
@@ -287,7 +298,8 @@ pub struct ProbeRecord {
     pub class: ProbeClass,
     /// What it observed there.
     pub seen: ProbeSeen,
-    /// When `seen` is `hashed`, the first 16 bytes of the blake3 hash of the content or listing.
+    /// When `seen` is `hashed`, the 16 bytes `resolver_io` computes for this class; `None` for
+    /// every other observation.
     #[serde(default)]
     pub digest: Option<Vec<u8>>,
 }
@@ -320,6 +332,35 @@ pub enum ProbeSeen {
     Hashed,
     /// The path changed while it was being read, so the observation proves nothing.
     Unstable,
+}
+
+/// The 16-byte digest of a file's content, as `resolver_io` records it: the first 16 bytes of its
+/// blake3-256 hash.
+pub fn content_digest(bytes: &[u8]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&blake3::hash(bytes).as_bytes()[..16]);
+    out
+}
+
+/// The digest of a directory listing: the names and directory flags, sorted, each name's bytes
+/// followed by `[is_dir, 0]`, then the first 16 bytes of blake3-256.
+pub fn listing_digest(entries: &[(String, bool)]) -> [u8; 16] {
+    let mut entries = entries.to_vec();
+    entries.sort_unstable();
+    let mut hasher = blake3::Hasher::new();
+    for (name, is_dir) in entries {
+        hasher.update(name.as_bytes());
+        hasher.update(&[u8::from(is_dir), 0]);
+    }
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&hasher.finalize().as_bytes()[..16]);
+    out
+}
+
+/// The digest of a symlink target or canonicalised path: the target's bytes, then the first 16
+/// bytes of blake3-256.
+pub fn link_digest(target: &str) -> [u8; 16] {
+    content_digest(target.as_bytes())
 }
 
 /// The root document the committed JSON Schema describes.

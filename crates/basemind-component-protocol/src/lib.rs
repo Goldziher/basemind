@@ -28,7 +28,7 @@ pub use codec::{
 pub use wire::{
     BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ProbeClass, ProbeRecord, ProbeSeen,
     Request, ResolveBatch, ResolveBatchResult, Response, WireEngine, WireExportEdge, WireFileFacts, WireImportEdge,
-    WireNamedReexport, WireReexportEdge, WireResolvedEdge,
+    WireNamedReexport, WireReexportEdge, WireResolvedEdge, content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
@@ -42,7 +42,7 @@ pub const PROTOCOL_VERSION: u16 = 1;
 /// (ADR-0063). Both methods are synchronous and fallible. The runner is CPU-bound and owns its own
 /// rayon pool; the host never calls a component from its async reactor.
 pub trait BasemindComponent: Send + Sync {
-    /// The component's self-description (identity, version, protocol range, capabilities),
+    /// The component's self-description (identity, version, protocol version, capabilities),
     /// encoded with [`encode_describe`].
     fn describe(&self) -> Result<Vec<u8>, ComponentCallError>;
 
@@ -58,7 +58,7 @@ mod tests;
 /// The JSON Schema of this protocol, pretty-printed with a trailing newline.
 ///
 /// Behind the `schemars` feature: the released core does not publish the schema, so it does not
-/// link schemars for it. `tests/component_schema.rs` keeps the committed copy in step.
+/// link schemars for it. `tests/schema.rs` keeps the committed copy in step.
 #[cfg(feature = "schemars")]
 pub fn json_schema() -> String {
     let schema = schemars::schema_for!(wire::ProtocolSchema);

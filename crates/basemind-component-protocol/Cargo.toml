@@ -15,6 +15,7 @@ name = "basemind_component_protocol"
 path = "src/lib.rs"
 
 [dependencies]
+blake3 = "1"
 rmp-serde = "1"
 schemars = { version = "1.2", optional = true }
 serde = { version = "1", features = ["derive"] }

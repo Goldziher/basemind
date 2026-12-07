@@ -7,7 +7,7 @@ fn facts() -> WireFileFacts {
         language: "python".to_string(),
         precise: true,
         dialect: String::new(),
-        engine: Some(WireEngine::Stackgraph),
+        supersedes: Some(WireEngine::Stackgraph),
         engine_tag: Some("resolver-python@0.36.0+c4f1e9a07b2d3c815".to_string()),
         degraded: None,
         intra: vec![WireResolvedEdge {
@@ -41,6 +41,19 @@ fn facts() -> WireFileFacts {
 }
 
 #[test]
+fn the_digests_match_the_resolver_io_forms() {
+    assert_eq!(content_digest(b"x"), content_digest(b"x"));
+    assert_ne!(content_digest(b"x"), content_digest(b"y"));
+    assert_eq!(link_digest("pkg/mod.py"), content_digest(b"pkg/mod.py"));
+
+    // Order does not matter; the directory flag does.
+    let a = listing_digest(&[("b".to_string(), false), ("a".to_string(), true)]);
+    let b = listing_digest(&[("a".to_string(), true), ("b".to_string(), false)]);
+    assert_eq!(a, b);
+    assert_ne!(a, listing_digest(&[("a".to_string(), false), ("b".to_string(), false)]));
+}
+
+#[test]
 fn the_protocol_version_is_one() {
     assert_eq!(PROTOCOL_VERSION, 1);
 }
@@ -59,6 +72,7 @@ fn a_configure_request_round_trips() {
 #[test]
 fn a_resolve_batch_round_trips() {
     let request = Request::Resolve(ResolveBatch {
+        config_id: 1,
         engine: "ty".to_string(),
         files: vec![BatchFile {
             path: "pkg/mod.py".to_string(),

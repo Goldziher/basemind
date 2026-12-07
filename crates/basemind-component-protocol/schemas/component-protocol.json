@@ -191,7 +191,7 @@
       ]
     },
     "ProbeRecord": {
-      "description": "A path a component read outside its batch, and what it saw. The core folds these records into\n`resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.",
+      "description": "A path a component read outside its batch, and what it saw. The core folds these records into\n`resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.\n\nThe digest bytes follow `resolver_io` exactly, through [`content_digest`], [`listing_digest`]\nand [`link_digest`]: a `hashed` observation requires a 16-byte digest, and `absent`, `present`\nand `unstable` carry none.",
       "type": "object",
       "properties": {
         "absolute": {
@@ -204,7 +204,7 @@
           "$ref": "#/$defs/ProbeClass"
         },
         "digest": {
-          "description": "When `seen` is `hashed`, the first 16 bytes of the blake3 hash of the content or listing.",
+          "description": "When `seen` is `hashed`, the 16 bytes `resolver_io` computes for this class; `None` for\nevery other observation.",
           "type": ["array", "null"],
           "default": null,
           "items": {
@@ -286,6 +286,13 @@
       "description": "A batch of files to resolve. Members are independent: one failure never fails its siblings.",
       "type": "object",
       "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`, so a re-Configure between pipelined calls\ncannot be missed.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
         "engine": {
           "description": "The engine id the host expects facts from.",
           "type": "string"
@@ -403,18 +410,6 @@
           "type": "string",
           "default": ""
         },
-        "engine": {
-          "description": "The engine family that produced them, mapped by the core to its own `ResolveEngine`.",
-          "anyOf": [
-            {
-              "$ref": "#/$defs/WireEngine"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
         "engine_tag": {
           "description": "The engine tag, `<component>@<version>`, so the cache key changes exactly when the\ncomponent does.",
           "type": ["string", "null"],
@@ -459,6 +454,18 @@
           "items": {
             "$ref": "#/$defs/WireReexportEdge"
           }
+        },
+        "supersedes": {
+          "description": "The core tier these facts supersede (the component's own identity is `engine_tag` and the\nbatch's engine id). A component provides facts where the core would have run this tier, so\nthe core can stamp the blob's `ResolveEngine` replacement consistently.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WireEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": ["language", "precise"]
