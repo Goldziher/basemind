@@ -4,7 +4,8 @@ The wire vocabulary between the basemind core and its downloadable components (A
 component descriptor, session configuration, a resolve batch over raw file bodies, and per-file
 facts that mirror `FileResolvedRefs`. The framed transport, lock, cache, packaging and signature
 verification are [alef](https://github.com/xberg-io/alef)'s; this crate names only what the two ends
-exchange.
+exchange. A component is an executable sidecar, so `call(header, body)` rides as one
+`pack_call` payload under alef's `invoke_bytes("call", ..)`.
 
 ```rust
 use basemind_component_protocol::{BasemindComponent, ComponentCallError};

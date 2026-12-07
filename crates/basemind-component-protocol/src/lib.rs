@@ -9,13 +9,17 @@
 //! grow compatibly.
 //!
 //! The framed transport, packaging, lock, cache and signature verification are alef's
-//! (`alef-component-runtime`); this crate is the vocabulary the two ends exchange over it. It has
-//! no dependency on basemind's engine or store, so a component crate links only this and alef.
+//! (`alef-component-runtime`); this crate is the vocabulary the two ends exchange over it. A
+//! component is an executable sidecar: [`sidecar::pack_call`] carries a request header and its raw
+//! file body in one alef `invoke_bytes` payload, because alef's protocol frames a single payload
+//! and has no notification channel. It has no dependency on basemind's engine or store, so a
+//! component crate links only this and alef.
 //!
 //! A JSON Schema of every message is committed at `schemas/component-protocol.json` for non-Rust
 //! implementers, generated with the `schemars` feature (ADR-0063).
 
 mod codec;
+pub mod sidecar;
 mod wire;
 
 pub use codec::{
@@ -30,11 +34,13 @@ pub use wire::{
 /// Version of this protocol; bumped on any incompatible change to the messages.
 pub const PROTOCOL_VERSION: u16 = 1;
 
-/// The Rust side of the contract: a component implements it, and alef generates the producer
-/// exports and the host proxy from it (ADR-0063).
+/// The Rust side of the contract: a component implements it, and the host reaches it through
+/// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).
 ///
-/// Both methods are synchronous and fallible. The runner is CPU-bound and owns its own rayon pool;
-/// the host never calls a component from its async reactor.
+/// Alef generates no producer crate for an executable sidecar (that codegen is for Rust cdylibs),
+/// so the sidecar's frame loop and dispatch are basemind's SDK on top of alef's stdio helpers
+/// (ADR-0063). Both methods are synchronous and fallible. The runner is CPU-bound and owns its own
+/// rayon pool; the host never calls a component from its async reactor.
 pub trait BasemindComponent: Send + Sync {
     /// The component's self-description (identity, version, protocol range, capabilities),
     /// encoded with [`encode_describe`].
