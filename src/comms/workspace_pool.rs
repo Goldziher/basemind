@@ -14,6 +14,11 @@
 //! [`HostedStacks`], whether a workspace is pinned by a live connection and tells it when an entry
 //! leaves the pool.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "WorkspacePoolError carries the engine's store and scan errors, which exceed clippy's 128-byte limit on Windows"
+)]
+
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};

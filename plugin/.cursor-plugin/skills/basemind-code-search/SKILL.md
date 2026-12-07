@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41
-Source-Hash: blake3:856c899474f83e1fa321e01c52e5d2700d5cafffb67b5d4759b8c8fd6a625545
+Content-Hash: blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425
+Source-Hash: blake3:8ea484172129de0932ecc89e8710238acd792cdcd9bcc0dea92659f85a8bb867
 Schema-Version: v1
 -->
 
@@ -220,7 +220,7 @@ the rows per grade, before any filter.
   stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
 - **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
-  variables, lambdas, and the names a `load()` binds (`"symbol"` and `alias = "symbol"`). A `def`,
+  variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
   a `lambda` and a comprehension each see the scope they are written in, and a function sees the
   module names defined after it. A `":name"` string in an argument of a top-level rule or macro
   call binds to the target whose `name` argument is `"name"` in the same file, in a namespace

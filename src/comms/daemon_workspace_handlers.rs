@@ -2,6 +2,11 @@
 //! `daemon.rs` to keep it under the 1000-line `rust-max-lines` cap; this is a second `impl Broker`
 //! block and the request dispatch stays in `daemon.rs`.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "WorkspacePoolError carries the engine's store and scan errors, which exceed clippy's 128-byte limit on Windows"
+)]
+
 use super::*;
 
 use crate::comms::scan_slots::{on_blocking_slot, rescan_slots};

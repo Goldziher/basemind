@@ -96,7 +96,7 @@ the rows per grade, before any filter.
   stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
 - **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
-  variables, lambdas, and the names a `load()` binds (`"symbol"` and `alias = "symbol"`). A `def`,
+  variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
   a `lambda` and a comprehension each see the scope they are written in, and a function sees the
   module names defined after it. A `":name"` string in an argument of a top-level rule or macro
   call binds to the target whose `name` argument is `"name"` in the same file, in a namespace

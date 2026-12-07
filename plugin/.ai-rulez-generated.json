@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:856c899474f83e1fa321e01c52e5d2700d5cafffb67b5d4759b8c8fd6a625545",
+  "source_hash": "blake3:8ea484172129de0932ecc89e8710238acd792cdcd9bcc0dea92659f85a8bb867",
   "outputs": {
     ".claude-plugin/plugin.json": {
       "content_hash": "blake3:c3a399ef631457780b90b608409c13b43cf2bc5830df08671ae0a918f248d838",
@@ -51,7 +51,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     ".cursor-plugin/skills/basemind-code-search/index.md": {
@@ -175,7 +175,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     ".hermes/package/src/basemind_hermes_plugin/skills/basemind-code-search/index.md": {
@@ -291,7 +291,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     ".hermes/plugins/basemind/skills/basemind-code-search/index.md": {
@@ -411,7 +411,7 @@
       "mode": "0644"
     },
     ".opencode/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     ".opencode/skills/basemind-code-search/index.md": {
@@ -515,7 +515,7 @@
       "mode": "0644"
     },
     ".pi/skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     ".pi/skills/basemind-code-search/index.md": {
@@ -723,7 +723,7 @@
       "mode": "0644"
     },
     "skills/basemind-code-search/SKILL.md": {
-      "content_hash": "blake3:8c59105f230fef196ec9526af5e481b3d71c72cb0559e6d4110ec6e78e38ea41",
+      "content_hash": "blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425",
       "mode": "0644"
     },
     "skills/basemind-code-search/index.md": {
