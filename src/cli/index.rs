@@ -95,10 +95,11 @@ pub fn run(cmd: &IndexCmd, root: &Path, view: &str, json: bool, out: &mut impl W
         } => {
             // An import seeds a workspace into a directory of the caller's choosing, which need
             // not be a project yet, but it must exist: otherwise a typo is left behind as a
-            // freshly created workspace directory.
-            // The verdict itself would stamp an admission record into the target workspace, which
-            // the import then reads as data already there; resolving the path is all it needs.
-            if root.canonicalize().is_err() {
+            // freshly created workspace directory. A full verdict is deliberately not run here:
+            // it records an admission in the target data home, and an import into a fresh home is
+            // exactly what must stay possible (`BASEMIND_ALLOW_ANY_ROOT` would otherwise make the
+            // target look occupied).
+            if !root.is_dir() {
                 return Err(crate::cli::exit::CliExit::usage(
                     crate::config::root_guard::refusal_message(
                         root,
