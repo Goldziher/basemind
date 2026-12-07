@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Java `implements` and interface-`extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so every indexed file is re-extracted once (#840)
+- `basemind index import` into a fresh data home no longer fails with "already holds an index" when the root was admitted through `BASEMIND_ALLOW_ANY_ROOT`: the import's root check now only requires the directory to exist, instead of recording an admission in the target data home that then read as occupied content (#883)
 
 ### Changed
 
