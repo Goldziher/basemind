@@ -253,7 +253,7 @@ fn every_archive_is_packaged_with_the_third_party_licenses() {
     for job in ["build-native", "build-linux"] {
         let block = job_block(&build, job);
         assert!(
-            block.contains("needs: third-party-licenses"),
+            block.contains("needs: [third-party-licenses, grammar-pins]"),
             "{job} must wait for THIRD_PARTY_LICENSES"
         );
         let download = block

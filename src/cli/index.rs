@@ -96,11 +96,14 @@ pub fn run(cmd: &IndexCmd, root: &Path, view: &str, json: bool, out: &mut impl W
             // An import seeds a workspace into a directory of the caller's choosing, which need
             // not be a project yet, but it must exist: otherwise a typo is left behind as a
             // freshly created workspace directory.
-            if let Err(refusal) = crate::config::root_guard::workspace_root_verdict(root)
-                && refusal == crate::config::root_guard::RootRefusal::Unresolvable
-            {
+            // The verdict itself would stamp an admission record into the target workspace, which
+            // the import then reads as data already there; resolving the path is all it needs.
+            if root.canonicalize().is_err() {
                 return Err(crate::cli::exit::CliExit::usage(
-                    crate::config::root_guard::refusal_message(root, refusal),
+                    crate::config::root_guard::refusal_message(
+                        root,
+                        crate::config::root_guard::RootRefusal::Unresolvable,
+                    ),
                 ));
             }
             let identity = identity(root, workspace_id.as_deref(), group_id.as_deref())?;
