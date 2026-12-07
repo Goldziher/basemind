@@ -222,6 +222,8 @@ fn the_first_warm_pass_stamps_an_entry_that_has_none() {
     assert_eq!(store.lookup("a.rs").expect("entry").chunk_stamp, stamped.chunk_stamp);
 
     std::fs::remove_file(store.blob_path_chunk_hex(&stamped.hash_hex)).expect("remove the sidecar");
+    // A deletion behind the store's back is seen once the cached directory listing expires.
+    store.blob_presence.invalidate();
     assert_eq!(
         pass(&mut store).stats.updated,
         1,
