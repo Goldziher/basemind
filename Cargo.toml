@@ -222,7 +222,7 @@ toml = "1.2"
 tracing = "0.1"
 tracing-chrome = { version = "0.7", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
 zstd = "0.14.5"
 
 # ~keep `basemind serve --lead` (ADR-0040) hosts the agent-launch supervisor; launching is Unix-only.
