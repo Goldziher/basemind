@@ -46,6 +46,7 @@ CRATES = [
     "tree-sitter-stack-graphs",
     "basemind-engine",
     "basemind-agents",
+    "basemind-component-protocol",
 ]
 GENERATED = {"Cargo.toml", "Cargo.lock", ".cargo_vcs_info.json"}
 DESCRIPTIVE_PACKAGE_KEYS = {
