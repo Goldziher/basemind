@@ -29,6 +29,8 @@ pub struct EngineConfig {
     pub trust: TrustPolicy,
     /// Where tree-sitter grammars may come from.
     pub grammars: GrammarPolicy,
+    /// Where component helpers may come from (ADR-0063).
+    pub components: ComponentsPolicy,
     /// Where the embedding and reranker models are cached.
     pub models: ModelPolicy,
     /// How long one parse may run before it is abandoned (`BASEMIND_PARSE_TIMEOUT_MS`).
@@ -78,6 +80,7 @@ impl Default for EngineConfig {
             data_root: DataRoot::platform_default(),
             trust: TrustPolicy::default(),
             grammars: GrammarPolicy::default(),
+            components: ComponentsPolicy::default(),
             models: ModelPolicy::default(),
             parse_timeout: crate::lang::DEFAULT_PARSE_TIMEOUT,
             gc: GcPolicy::default(),
@@ -282,6 +285,25 @@ pub struct GrammarPolicy {
     pub offline: bool,
     /// Base directory of the downloaded grammar cache (`TREE_SITTER_LANGUAGE_PACK_CACHE_DIR`).
     /// `None` keeps it under the data home, at [`DataRoot::grammars_dir`].
+    pub cache_dir: Option<PathBuf>,
+}
+
+/// Where component helpers may come from (ADR-0063).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ComponentsPolicy {
+    /// Never download a missing component (`BASEMIND_OFFLINE`): a scan that needs one falls back to
+    /// the built-in engine, and an explicit install is refused. A component already in the cache or
+    /// a read-only store still serves, as does a `file://` mirror.
+    pub offline: bool,
+    /// Read-only component stores searched before the writable cache, in order
+    /// (`BASEMIND_COMPONENT_STORE`, separated like `PATH`).
+    pub store_dirs: Vec<PathBuf>,
+    /// Release-download mirror replacing GitHub's release host (`BASEMIND_RELEASE_BASE_URL`). It
+    /// keeps GitHub's layout, one directory per release: `<base>/v<version>/<archive>`.
+    pub release_base: Option<String>,
+    /// Writable cache root overriding `<data home>/components`. A read-only image sets neither this
+    /// nor a store: the cache is then simply unusable and stores serve.
     pub cache_dir: Option<PathBuf>,
 }
 

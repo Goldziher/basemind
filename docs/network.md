@@ -19,6 +19,7 @@ basemind never fetches.
 | Embedding models | `huggingface.co` (redirects to Hugging Face's file storage) | The first document, memory or semantic code-search embedding with a preset that is not cached | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
 | Reranker model | `huggingface.co` | The first reranked search with a preset that is not cached | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
 | Tokenizer | `huggingface.co` | The first real token count (`basemind admin tokens`, savings telemetry) in a build with the `tokenizer` feature | `HF_ENDPOINT` | `BASEMIND_OFFLINE=1`, or `HF_HUB_OFFLINE=1` |
+| Component helpers | `github.com/Goldziher/basemind/releases/download/` (each component is an alef archive beside the release) | A scan that needs a missing component, or an explicit `basemind component install`; never a list, a status, `doctor` or an MCP query | `BASEMIND_RELEASE_BASE_URL` | `BASEMIND_OFFLINE=1` or `BASEMIND_COMPONENT_STORE` |
 
 The launcher downloads with `curl` (else `wget`) and the pip wrapper with Python's `urllib`; both
 honour `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`. The npm installer does not read the proxy
@@ -100,6 +101,34 @@ checksums file from the mirror and installs nothing whose SHA-256 does not match
 nothing while a mirror is set, so it cannot fall back to another release of the same minor when the
 mirror lacks the pinned one; a cached binary of that minor still serves. On a machine with no network
 at all, install the binary yourself and set `BASEMIND_BIN` to it.
+
+## Component downloads
+
+Engine components are alef sidecars (ADR-0063). Their archives are downloaded only by a scan that
+needs a missing component, or by an explicit `basemind component install <name>`; listing, status,
+`doctor` and every MCP query read the cache and never fetch. Each archive is verified against the
+embedded `components.lock.json` — its size and SHA-256 before it is unpacked, then its manifest
+digest, identity and Ed25519 signature before it is moved into the cache — and an archive with a
+symlink, a special file or a path outside its own directory is refused.
+
+The same `BASEMIND_RELEASE_BASE_URL` mirror serves component archives under GitHub's layout, so a
+mirror keeps the core archive and its components together:
+
+```text
+<base>/v0.35.0/basemind-aarch64-apple-darwin.tar.gz
+<base>/v0.35.0/<component>-aarch64-apple-darwin.tar.gz
+```
+
+Verified components live under `<data home>/components/sha256/<archive digest>/`, in directories only
+the current user can write; a copy is reused across releases and collected by last use.
+`BASEMIND_COMPONENT_CACHE` moves that root. `BASEMIND_COMPONENT_STORE` is a `PATH`-like list of
+read-only stores searched first — an image build seeds them as root and the service verifies each
+copy once per process, on first use, so a damaged store copy is reported as corrupt and never replaced from the
+network. A store (or the directory above it) another user could write is refused.
+
+`BASEMIND_OFFLINE=1` refuses a missing component with a message naming it and
+`basemind component install <name>`; a `file://` mirror or a store still serves, because both are
+local.
 
 ## Compiled in but unused
 

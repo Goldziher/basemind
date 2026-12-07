@@ -33,8 +33,15 @@ use crate::store_layout::DATA_HOME_ENV;
 
 pub const PARSE_TIMEOUT_MS_ENV: &str = "BASEMIND_PARSE_TIMEOUT_MS";
 pub const GRAMMAR_OFFLINE_ENV: &str = "BASEMIND_GRAMMAR_OFFLINE";
-/// Turns every runtime download off: grammars, the Hugging Face models and the launcher's binary.
+/// Turns every runtime download off: grammars, components, the Hugging Face models and the
+/// launcher's binary.
 pub const OFFLINE_ENV: &str = "BASEMIND_OFFLINE";
+/// Read-only component stores searched before the writable cache, separated like `PATH`.
+pub const COMPONENT_STORE_ENV: &str = "BASEMIND_COMPONENT_STORE";
+/// Writable component cache root, replacing `<data home>/components`.
+pub const COMPONENT_CACHE_ENV: &str = "BASEMIND_COMPONENT_CACHE";
+/// Component release-download mirror, keeping GitHub's layout (`<base>/v<version>/<archive>`).
+pub const RELEASE_BASE_URL_ENV: &str = "BASEMIND_RELEASE_BASE_URL";
 /// The Hugging Face client's own offline switch, the one the model downloads read.
 pub const HF_HUB_OFFLINE_ENV: &str = "HF_HUB_OFFLINE";
 /// The language pack's own override of its grammar cache base, honoured as before.
@@ -127,6 +134,7 @@ pub fn engine_config_from(
     }
     let offline_all = flag(&lookup, OFFLINE_ENV)?.unwrap_or(false);
     config.grammars.offline = flag(&lookup, GRAMMAR_OFFLINE_ENV)?.unwrap_or(false) || offline_all;
+    env_config_components::apply(&lookup, offline_all, &mut config.components);
     // Blank counts as unset, as the language pack reads it. ~keep
     config.grammars.cache_dir = lookup(GRAMMAR_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
@@ -392,6 +400,9 @@ fn check_data_home_installed(value: Option<OsString>, installed: &DataRoot) -> R
         ))
     }
 }
+
+#[path = "env_config_components.rs"]
+mod env_config_components;
 
 #[cfg(test)]
 mod tests {
