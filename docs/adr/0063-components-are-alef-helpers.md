@@ -41,7 +41,8 @@ out-of-process stdio helper.**
    an older host refuses a newer one. The exact pin exists because alef's policy (alef ADR-0015)
    keeps the runtime's Rust API and the non-`repr(C)` parts of the ABI unstable through 0.x and asks
    every host that embeds the runtime to pin both crates exactly. It lifts at alef 1.0, not at an ABI
-   range; producer crates keep a caret.
+   range. Alef's producer template applies the same exact pin (`alef-component-abi = "=0.134.17"`),
+   so a producer cannot float either.
 2. **The process boundary is the only mode for heavy engines.** Components are helpers that speak
    protocol 2 over stdio (binary frames, pipelined up to their declared `max_in_flight`). In-process
    dylibs stay available to alef's other hosts but basemind does not use them: the daemon is
@@ -67,7 +68,11 @@ out-of-process stdio helper.**
    engine metadata, and `invoke_bytes("call", pack_call(header, body))` carries a 4-byte header
    length, the MessagePack request and the raw file body. Every message is a named MessagePack map,
    so the published JSON Schema is the wire a non-Rust implementer writes; the field names cost
-   little beside a body of megabytes. Progress is reported in the batch response, not streamed.
+   little beside a body of megabytes. This deliberately supersedes #843's positional hot-message
+   rule: the published schema is the interface a non-Rust implementer implements, and every message
+   without a file body is small, so the field names are affordable; a later message large enough to
+   need positional encoding is a protocol bump. Progress is reported in the batch response, not
+   streamed.
    Cancellation is killing the helper within its restart budget. A deadline abandons the id and
    holds its `max_in_flight` slot until the response arrives, so with one slot a timeout necessarily
    kills the child. True streaming and cancel have no alef API; they need an upstream alef issue, not
@@ -75,10 +80,14 @@ out-of-process stdio helper.**
 5. **The trust root is the embedded lock, verified as signed.** `components.lock.json` is generated
    by `alef component lock`, embedded in the core with `include_str!`, and verified before unpacking.
    Release builds construct the manager with `SignaturePolicy::Require` (alef's default is
-   `AllowUnsigned`) and, for a bundle whose lock is newer than the core, `TrustPolicy::EmbeddedKeys`;
-   a digest-only lock is a development lock and is never shipped. Signing runs in a separate job
-   with no toolchain (alef's two-stage release), and two public keys are trusted at once for
-   rotation.
+   `AllowUnsigned`); a digest-only lock is a development lock and is never shipped. A bundle's lock
+   is a different case: alef builds its cache with `TrustPolicy::EmbeddedKeys` from **that lock's**
+   keys (`ComponentManager::from_lock_with_signature_policy`), so a bundle would vouch for itself.
+   #849 therefore verifies a newer-lock bundle against the core's embedded keys through alef's
+   `ArtifactCache` (the path a read-only component store already needs), or asks alef for a manager
+   that accepts the trusted set; the ADR does not assume a setter exists. Signing runs in a
+   separate job with no toolchain (alef's two-stage release), and two public keys are trusted at
+   once for rotation.
 6. **Artifacts and release metadata are two layers.** alef's archive is a flat gzip of at most three
    entries — `component.json`, an optional signature and one library — not the `component.toml` plus
    `tar.zst` plus `lib/`, `LICENSES/` and SBOM layout that #849/#851 sketch; alef's manifest cannot
@@ -88,10 +97,13 @@ out-of-process stdio helper.**
    `component.toml` fields become that companion index's schema; #843/#851 decide its exact shape.
    Native libraries a helper needs at `dlopen` time do not fit the archive either, so a component
    **statically links** them into its executable wherever the toolchain allows (Tesseract,
-   leptonica and ONNX Runtime can be static). A dylib that cannot be static is placed by basemind
-   beside the verified executable in the component's cache directory, hash-checked against the
-   companion index's extra-asset list before use; if alef's cache cannot express that placement,
-   the gap goes upstream.
+   leptonica and ONNX Runtime can be static). A dylib that cannot be static is placed by basemind in
+   a `lib/` directory beside the verified executable in that component's cache directory, and its
+   digest is embedded in the core in `component_assets.lock.json`, generated beside
+   `components.lock.json` at release and `include_str!`ed. The companion index is informational: it
+   arrives over the same mirror channel as the dylib, so it cannot be the hash's authority. If
+   alef's cache cannot expose a writable, verified directory beside the executable, that placement
+   goes upstream.
    **Data components** (`grammars`, `model-*`, `tessdata-*`) are basemind assets from the start:
    alef's manifest always names a contract and a library, so it cannot carry them.
 7. **Versioning stays basemind's, with alef's content address.** Alef carries a plain `version` and
