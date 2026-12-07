@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `basemind-engine` exposes the per-file resolution seam: `intel::file_resolver::FileResolver` takes a `ResolveRequest` (path, language, bytes, precise) and returns `FileResolvedRefs`, `BuiltInResolver` wraps today's oxc, stack-graph and `locals` engines, and the resolve pass runs the resolver it is given through `resolve_source`. A component helper will implement the same seam, and a panicking resolver is still contained per file (#847)
+
 Embedding basemind as a library (`basemind-engine`):
 
 - The file-import graph resolves C#, Kotlin, Scala, PHP, Ruby and Swift imports: C#/Kotlin/Scala through an index of the L1 `namespace`/`package` rows, PHP through `composer.json` PSR-4 roots and that index, Ruby through `require_relative` and the configured `[code_intel] ruby_load_paths`, and Swift through the targets of the nearest `Package.swift`. Every graph answer's `coverage` block gains `unresolved_languages`, `no_imports` and `skipped_files`, so a language with no resolver or no import rows is named rather than read as "no dependents" (#574)

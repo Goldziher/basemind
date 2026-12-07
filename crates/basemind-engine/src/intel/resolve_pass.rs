@@ -379,7 +379,7 @@ fn resolve_in_chunks(
         |snapshot| snapshot.size_bytes,
         |chunk| {
             let _chunk = spans::scan_lane(LANE_RESOLVE_CHUNK).entered();
-            compute_facts(root, store, chunk, precise, &tally)
+            compute_facts(root, store, chunk, precise, &tally, &crate::intel::file_resolver::BUILT_IN)
         },
         || true,
         |all_committed: &mut bool, facts: &[(String, FileResolvedRefs)]| {
@@ -438,6 +438,7 @@ fn compute_facts(
     files: &[FileSnapshot],
     precise: bool,
     tally: &Tally,
+    resolver: &dyn crate::intel::file_resolver::FileResolver,
 ) -> Vec<(String, FileResolvedRefs)> {
     let prepared: Vec<Prepared<'_>> = files
         .iter()
@@ -466,7 +467,7 @@ fn compute_facts(
         .with_max_len(1)
         .map_init(
             || parent.clone().entered(),
-            |_in_scan, group| resolve_one(store, &prepared[group[0]], precise, tally),
+            |_in_scan, group| resolve_one(store, &prepared[group[0]], precise, tally, resolver),
         )
         .collect();
 
@@ -481,7 +482,7 @@ fn compute_facts(
                 }
                 // The leader's bytes were unreadable or its resolver panicked; a twin sits at its
                 // own path and may fare differently, so it gets its own attempt.
-                None => resolve_one(store, twin, precise, tally),
+                None => resolve_one(store, twin, precise, tally, resolver),
             };
         }
         resolved[prepared[group[0]].index] = leader;
@@ -494,10 +495,16 @@ fn compute_facts(
 }
 
 /// One file's facts through the cache, running the engines only on a miss.
-fn resolve_one(store: &Store, file: &Prepared<'_>, precise: bool, tally: &Tally) -> Option<FileResolvedRefs> {
+fn resolve_one(
+    store: &Store,
+    file: &Prepared<'_>,
+    precise: bool,
+    tally: &Tally,
+    resolver: &dyn crate::intel::file_resolver::FileResolver,
+) -> Option<FileResolvedRefs> {
     let key = file.key(precise);
     let (refs, outcome) = resolve_cached(store, &key, || {
-        resolve_source(&file.abs, file.snapshot.rel.as_str(), file.lang, precise, None)
+        resolve_source(&file.abs, file.snapshot.rel.as_str(), file.lang, precise, None, resolver)
     });
     tally.record(outcome);
     refs
@@ -515,12 +522,20 @@ pub(crate) fn resolve_source(
     lang: lang::LangId,
     precise: bool,
     expected_hash: Option<&str>,
+    resolver: &dyn crate::intel::file_resolver::FileResolver,
 ) -> Option<FileResolvedRefs> {
     let bytes = std::fs::read(abs).ok()?;
     if expected_hash.is_some_and(|expected| crate::hashing::hex(&crate::hashing::hash_bytes(&bytes)) != expected) {
         return None;
     }
-    match contain_panic(|| crate::intel::resolve::resolve_file(lang, abs, &bytes, precise)) {
+    match contain_panic(|| {
+        resolver.resolve(crate::intel::file_resolver::ResolveRequest {
+            path: abs,
+            language: lang,
+            source: &bytes,
+            precise,
+        })
+    }) {
         Ok(computed) => Some(computed),
         Err(reason) => {
             tracing::warn!(

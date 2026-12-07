@@ -15,6 +15,7 @@
 pub mod degraded;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
+pub mod file_resolver;
 pub mod model;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
