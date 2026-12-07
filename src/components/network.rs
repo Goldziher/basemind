@@ -133,13 +133,3 @@ pub fn archive_name(entry: &ComponentLockEntry) -> Result<&str, String> {
     }
     Ok(name)
 }
-
-/// The refusal for a component that is missing while network access is off.
-#[must_use]
-pub fn offline_refusal(component: &str) -> String {
-    format!(
-        "component `{component}` is not installed and BASEMIND_OFFLINE is set; run \
-         `basemind component install {component}` on a connected machine, or point \
-         BASEMIND_COMPONENT_STORE at a store holding it"
-    )
-}
