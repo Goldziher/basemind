@@ -95,3 +95,24 @@ func (total *Node) recv() int {
 //         ^ defined: 93
 //               ^ defined: 8
 }
+
+
+
+func rangeShadow(i int) int {
+    for i := range i {
+//                 ^ defined: 101
+        _ = i
+//          ^ defined: 102
+    }
+    return i
+//         ^ defined: 101
+}
+
+func typeShadow(i any) int {
+    switch i := i.(type) {
+//              ^ defined: 111
+    default:
+        return i
+//             ^ defined: 112
+    }
+}

@@ -95,6 +95,7 @@ inherit .methods
   (for_statement)
   (expression_switch_statement)
   (type_switch_statement)
+  (communication_case)
 ] @holder {
   node @holder.header
   edge @holder.scope -> @holder.header
@@ -123,7 +124,8 @@ inherit .methods
     if (or (eq (node-type @inner) "if_statement")
            (eq (node-type @inner) "for_statement")
            (eq (node-type @inner) "expression_switch_statement")
-           (eq (node-type @inner) "type_switch_statement")) {
+           (eq (node-type @inner) "type_switch_statement")
+           (eq (node-type @inner) "communication_case")) {
       edge @inner.header -> @parent.scope
     }
     if (not (or (eq (node-type @inner) "if_statement")
@@ -499,6 +501,9 @@ inherit .methods
   (for_statement (for_clause initializer: (short_var_declaration) @init))
   (expression_switch_statement initializer: (short_var_declaration) @init)
   (type_switch_statement initializer: (short_var_declaration) @init)
+  (for_statement (range_clause right: (_) @init))
+  (type_switch_statement value: (_) @init)
+  (communication_case (receive_statement right: (_) @init))
 ] @stmt {
   let @init.scope = @stmt.header
 }
