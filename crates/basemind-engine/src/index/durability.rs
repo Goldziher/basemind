@@ -161,6 +161,14 @@ impl IndexDb {
         Ok(())
     }
 
+    /// Record that the open pass wrote no rows, so the next pass need not look for rows no file
+    /// map lists. Only a pass that knows it staged nothing may call this: a pass that wrote rows
+    /// ends with the flush that lists them ([`Self::seal_scan_ending_rows_pass`]).
+    pub(crate) fn end_empty_rows_pass(&self) -> Result<(), IndexError> {
+        self.meta.insert(META_ROWS_UNLISTED, ROWS_PASS_ENDED)?;
+        Ok(())
+    }
+
     /// Remove every row of `paths`, a few hundred paths per commit.
     pub(crate) fn purge_paths(&self, paths: &[RelPath]) -> Result<(), IndexError> {
         for chunk in paths.chunks(PURGE_PATHS_PER_COMMIT) {

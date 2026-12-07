@@ -33,29 +33,52 @@ impl<'a> UseSources<'a> {
         }
     }
 
+    /// The source of `path` as the scan indexed it: read once per page, `None` when the file was
+    /// edited since the scan or cannot be read.
+    pub(crate) fn source_text(&mut self, path: &RelPath) -> Option<&[u8]> {
+        let (files, cache) = (self.files, self.cache);
+        self.read
+            .entry(path.clone())
+            .or_insert_with(|| match files.content() {
+                Some(content) => content.read(path).ok(),
+                None => {
+                    let meta = cache.meta(path)?;
+                    let file = files.indexed_path(path)?;
+                    let live = crate::engine::freshness::load(&file, meta.into(), files.max_file_bytes).ok()?;
+                    live.fresh.then_some(live.bytes)
+                }
+            })
+            .as_deref()
+    }
+
+    /// The language recorded for `path` at scan time.
+    pub(crate) fn language_of(&self, path: &RelPath) -> Option<&str> {
+        self.cache.language_of(path)
+    }
+
+    /// The outline the index holds for `path`, imports included.
+    pub(crate) fn outline(&self, path: &RelPath) -> Option<std::sync::Arc<crate::extract::FileMapL1>> {
+        self.cache.get(path)
+    }
+
     /// Whether the identifier at `start` of `path`, as indexed, is `callee`. A call site starts
     /// where its call expression does, which for a member call (`util.target()`) is the receiver,
     /// so a binding found there is the receiver's and says nothing of the callee. `false` when the
     /// file was edited since the scan or cannot be read: the offset then names nothing.
     fn names(&mut self, path: &RelPath, start: u32, callee: &str) -> bool {
-        let (files, cache) = (self.files, self.cache);
-        let bytes = self.read.entry(path.clone()).or_insert_with(|| match files.content() {
-            Some(content) => content.read(path).ok(),
-            None => {
-                let meta = cache.meta(path)?;
-                let file = files.indexed_path(path)?;
-                let live = crate::engine::freshness::load(&file, meta.into(), files.max_file_bytes).ok()?;
-                live.fresh.then_some(live.bytes)
-            }
-        });
-        bytes
-            .as_deref()
+        self.source_text(path)
             .is_some_and(|bytes| super::intel::identifier_at(bytes, start) == callee)
     }
 
     /// The definition the callee of the call site at `start` of `path` binds to, if resolution
     /// facts hold one.
-    fn binding(&mut self, idx: &dyn IndexView, path: &RelPath, start: u32, callee: &str) -> Option<(RelPath, u32)> {
+    pub(crate) fn binding(
+        &mut self,
+        idx: &dyn IndexView,
+        path: &RelPath,
+        start: u32,
+        callee: &str,
+    ) -> Option<(RelPath, u32)> {
         idx.definition_of(path, start)
             .filter(|_| self.names(path, start, callee))
     }

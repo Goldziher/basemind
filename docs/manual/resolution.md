@@ -37,6 +37,17 @@ the rows per grade, before any filter.
   call of the same name. The rows are ranked `same_file`, `imported`, `path_match`, `name_unique`,
   `scope_resolved`, `name_only`, `elsewhere`, then by path and line, and paged by offset: a page is a
   prefix of a longer one and `total` is the same on every page.
+- **Go package-qualified calls.** A pinned Go caller whose call is `pkg.Name()` and whose receiver is
+  an import of the use file is `elsewhere` when the import's last segment differs from the
+  definition's directory, so `b.New()` is no caller of `a.New`. An alias (`import z "x/a"; z.New()`)
+  resolves through the import's path, and a receiver the file does not import — or binds itself as a
+  parameter, local or field — keeps its grade, even when it shadows an import of that name. A
+  package whose name differs from its directory is compared by the directory.
+- **Implementations of one definition.** `path` (and `line` when several definitions in the file
+  share the name) scopes the answer to that definition's language family, so a Java interface does
+  not collect a TypeScript class that spells its name. Without `path`, a unique definition's family
+  is applied; a name with several definitions is answered unscoped, and one whose definitions span
+  families says so in `notes`. The family rule is the callers rule above.
 - **Precision on request.** `resolution` filters rows by grade, comma-separated:
   `{"name":"open","resolution":"same_file,imported"}` (CLI: `--resolution same_file,imported`). On
   a pinned call the filter is applied before the page is cut and `total` counts the rows it admits;

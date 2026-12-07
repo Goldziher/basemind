@@ -280,3 +280,59 @@ fn init_preserves_an_existing_gitignore_and_appends_the_local_pattern() {
         "existing content preserved, the local pattern appended"
     );
 }
+
+/// A `--root` that does not exist is the caller's mistake, not an empty repository: exit 2 before a
+/// workspace directory is created for the typo.
+/// `init` writes its scaffold into the directory it names and never creates one: a missing path is
+/// a usage error naming it, not a walk of a tree that is not there.
+#[test]
+fn init_with_missing_root_is_a_usage_error() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let missing = tmp.path().join("proj");
+    let out = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .args(["--root", missing.to_str().expect("utf-8"), "init", "--yes"])
+        .current_dir(tmp.path())
+        .env("BASEMIND_DATA_HOME", tmp.path().join("data"))
+        .output()
+        .expect("run basemind");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("no such directory"), "{stderr}");
+    assert!(!missing.exists(), "init created the missing root: {stderr}");
+}
+
+/// `admin tokens` counts stdin and needs no workspace, so a non-project (even missing) root must
+/// not refuse it: benchmarks and eval gates pipe text through it from anywhere.
+#[cfg(feature = "tokenizer")]
+#[test]
+fn admin_tokens_runs_outside_a_project() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .args([
+            "--root",
+            tmp.path().join("missing").to_str().expect("utf-8"),
+            "admin",
+            "tokens",
+            "--stdin",
+        ])
+        .env("BASEMIND_DATA_HOME", tmp.path().join("data"))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn basemind");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(b"hello world")
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().is_ok(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}

@@ -40,6 +40,10 @@ run = "cargo build --release"
 description = "Run all tests"
 run = ["cargo test --workspace --no-fail-fast", { task = "hermes:test" }]
 
+[tasks."test:component-protocol"]
+description = "Run the component protocol tests, including the published schema"
+run = "cargo test -p basemind-component-protocol --features schemars"
+
 [tasks."test:verbose"]
 description = "Run tests with verbose output"
 run = "cargo test --workspace --no-fail-fast -- --nocapture"

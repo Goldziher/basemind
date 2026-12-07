@@ -67,6 +67,37 @@ fn independent(fixture: &Fixture, precise: bool) -> Vec<(String, FileResolvedRef
 const BIG: &str = "import os\n\ndef big(a, b):\n    total = a + b\n    for i in range(total):\n        total += len(os.sep) + i\n    return total\n";
 const SMALL: &str = "def small(x):\n    y = x\n    return y\n";
 
+/// The compute path runs the resolver it is given, once per distinct content: a future
+/// `compute_facts` that ignores its parameter would compile and pass every other test.
+#[test]
+fn compute_facts_runs_the_resolver_it_is_given() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::intel::file_resolver::{FileResolver, ResolveRequest};
+
+    let a = format!("{BIG}# compute-tests-resolver-a\n");
+    let b = format!("{SMALL}# compute-tests-resolver-b\n");
+    let sources = [("a.py", a.as_str()), ("twin.py", a.as_str()), ("b.py", b.as_str())];
+    let fx = fixture(&sources);
+
+    struct Counting(AtomicUsize);
+    impl FileResolver for Counting {
+        fn resolve(&self, request: ResolveRequest<'_>) -> FileResolvedRefs {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            FileResolvedRefs::new(request.language)
+        }
+    }
+
+    let counting = Counting(AtomicUsize::new(0));
+    let facts = compute_facts(&fx.root, &fx.store, &fx.files, true, &Tally::default(), &counting);
+    assert_eq!(facts.len(), 3);
+    assert_eq!(
+        counting.0.load(Ordering::Relaxed),
+        2,
+        "two distinct contents; the twin reuses its leader"
+    );
+}
+
 #[test]
 fn twins_and_scheduling_leave_the_chunk_output_identical_to_independent_resolution() {
     let twin = "def twin(q):\n    r = q\n    return r  # compute-tests-twin\n";
@@ -86,7 +117,14 @@ fn twins_and_scheduling_leave_the_chunk_output_identical_to_independent_resoluti
     let expected = independent(&fx, true);
 
     let tally = Tally::default();
-    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &tally);
+    let actual = compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &tally,
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     assert_eq!(actual, expected);
     let (hits, misses) = tally.counts();
@@ -103,10 +141,24 @@ fn a_rerun_over_the_same_chunk_is_all_cache_hits_and_still_identical() {
     let fx = fixture(&sources);
     let expected = independent(&fx, true);
     let first = Tally::default();
-    compute_facts(&fx.root, &fx.store, &fx.files, true, &first);
+    compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &first,
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     let second = Tally::default();
-    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &second);
+    let actual = compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &second,
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     assert_eq!(actual, expected);
     assert_eq!(second.counts(), (3, 0));
@@ -118,7 +170,14 @@ fn an_unreadable_leader_does_not_take_its_twins_down() {
     let fx = fixture(&[("gone.py", twin), ("kept.py", twin)]);
     std::fs::remove_file(fx.root.join("gone.py")).expect("remove leader");
 
-    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &Tally::default());
+    let actual = compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &Tally::default(),
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     let rels: Vec<&str> = actual.iter().map(|(rel, _)| rel.as_str()).collect();
     assert_eq!(rels, vec!["kept.py"]);
@@ -129,7 +188,14 @@ fn files_with_an_unknown_language_are_dropped_and_the_rest_keep_their_order() {
     let mut fx = fixture(&[("a.py", BIG), ("mystery.zzz", SMALL), ("b.py", SMALL)]);
     fx.files[1].language = "no-such-language".to_string();
 
-    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &Tally::default());
+    let actual = compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &Tally::default(),
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     let rels: Vec<&str> = actual.iter().map(|(rel, _)| rel.as_str()).collect();
     assert_eq!(rels, vec!["a.py", "b.py"]);
@@ -179,7 +245,14 @@ fn a_pass_after_the_warm_up_resolves_nothing_and_matches_independent_resolution(
     }
     warmer.finish();
     let tally = Tally::default();
-    let actual = compute_facts(&fx.root, &fx.store, &fx.files, true, &tally);
+    let actual = compute_facts(
+        &fx.root,
+        &fx.store,
+        &fx.files,
+        true,
+        &tally,
+        &crate::intel::file_resolver::BUILT_IN,
+    );
 
     assert_eq!(actual, expected);
     assert_eq!(

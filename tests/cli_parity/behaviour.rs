@@ -218,8 +218,16 @@ pub fn table_pairs(rows: &[Row], tool: &str, cli: &str) -> bool {
         .any(|(mcp, path)| mcp.tool == tool && mcp.mode.is_empty() && path == cli)
 }
 
+/// A comms directory of this test process alone: no daemon of the machine answers a command the
+/// test means to run in process, and none is started for it.
+fn comms_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("bm-pa-{}", std::process::id()))
+}
+
 pub fn run_cli(root: &std::path::Path, cli_path: &str, operands: &[&str]) -> Result<Value, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
         .args(["--root", root.to_str().expect("utf8 root"), "--json"])
         .args(cli_path.split(' '))
         .args(operands)
@@ -241,6 +249,8 @@ pub fn run_cli(root: &std::path::Path, cli_path: &str, operands: &[&str]) -> Res
 /// logs the database path).
 pub fn leaves_the_held_history_alone(root: &std::path::Path, cli_path: &str, operands: &[&str]) -> Result<(), String> {
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
         .args(["--root", root.to_str().expect("utf8 root"), "--json"])
         .args(cli_path.split(' '))
         .args(operands)

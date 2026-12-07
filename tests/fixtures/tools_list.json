@@ -173,11 +173,11 @@
           ]
         },
         "path": {
-          "description": "`callers`: the file defining `name`, to pin it; `definition`: the reference's file;\n`importers`/`cycles`: that file alone.",
+          "description": "`callers`/`implementations`: the file defining `name`, to pin it; `definition`: the\nreference's file; `importers`/`cycles`: that file alone.",
           "type": "string"
         },
         "line": {
-          "description": "Needs `path`: a 1-based line inside the definition (`callers`) or of the reference (`definition`).",
+          "description": "Needs `path`: a 1-based line in the definition (`callers`, `implementations`) or reference.",
           "type": "integer"
         },
         "column": {
@@ -592,7 +592,7 @@
           "type": "string"
         },
         "query": {
-          "description": "Words the message must contain; typos and word parts match after exact ones.",
+          "description": "Words the message must contain; typos and word parts match only after exact ones.",
           "type": "string"
         },
         "author": {
@@ -708,7 +708,7 @@
     "inputSchema": {
       "properties": {
         "key": {
-          "description": "Stable identifier; not blank and NUL-free, e.g. `decision/auth-tokens`.",
+          "description": "Non-blank key, e.g. `decision/auth-tokens`.",
           "type": "string"
         },
         "value": {

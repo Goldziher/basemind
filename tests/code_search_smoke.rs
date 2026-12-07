@@ -54,6 +54,11 @@ fn search_code_finds_chunk_then_get_chunk_fetches_body() {
     std::fs::write(root.join("lib.rs"), FIXTURE).expect("write fixture");
 
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -65,6 +70,11 @@ fn search_code_finds_chunk_then_get_chunk_fetches_body() {
     );
 
     let out = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "semantic", "parse a configuration file into a struct"])
         .output()
@@ -122,6 +132,11 @@ fn search_code_finds_chunk_then_get_chunk_fetches_body() {
     );
 
     let gc = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "chunk", "lib.rs", "--chunk-id", chunk_id])
         .output()
@@ -159,6 +174,11 @@ fn stale_sidecar_rechunked_when_content_unchanged() {
     let stem = content_stem(fixture.as_bytes());
 
     let scan1 = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -187,6 +207,11 @@ fn stale_sidecar_rechunked_when_content_unchanged() {
     assert!(!sidecar.exists(), "sidecar must be gone after manual deletion");
 
     let scan2 = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -322,6 +347,11 @@ fn search_code_keyword_mode_ranks_by_bm25() {
     .expect("write config");
 
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -333,6 +363,11 @@ fn search_code_keyword_mode_ranks_by_bm25() {
     );
 
     let out = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "semantic", "--lane", "keyword", "config parser"])
         .output()
@@ -377,6 +412,11 @@ fn search_code_keyword_mode_ranks_by_bm25() {
         .and_then(|c| c.as_str())
         .expect("keyword hit carries a chunk_id pointer");
     let gc = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "chunk", "lib.rs", "--chunk-id", chunk_id])
         .output()
@@ -412,6 +452,11 @@ fn search_code_hybrid_ranks_exact_symbol_first() {
     .expect("write config");
 
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -423,6 +468,11 @@ fn search_code_hybrid_ranks_exact_symbol_first() {
     );
 
     let out = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "semantic", "parse_config"])
         .output()
@@ -529,6 +579,11 @@ fn keyword_lane_on_a_reader_session_errors_instead_of_reporting_no_matches() {
     .expect("write config");
 
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -542,6 +597,11 @@ fn keyword_lane_on_a_reader_session_errors_instead_of_reporting_no_matches() {
     // Baseline: as a WRITER (no competing lock) the lane works. Without this the test could pass
     // because the fixture never indexed, rather than because the reader path errored. ~keep
     let warm = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "semantic", "--lane", "keyword", "config parser"])
         .output()
@@ -565,6 +625,11 @@ fn keyword_lane_on_a_reader_session_errors_instead_of_reporting_no_matches() {
     let held = basemind::store::Store::open(root, basemind::store::VIEW_WORKING).expect("hold the index lock");
 
     let reader = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .args(["--json", "code", "semantic", "--lane", "keyword", "config parser"])
         .output()
@@ -637,6 +702,11 @@ fn search_code_changed_keeps_the_hits_of_the_branch_since_its_merge_base() {
     git(root, &["checkout", "-q", "feature"]);
 
     let scan = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env(
+            "BASEMIND_COMMS_DIR",
+            std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+        )
         .current_dir(root)
         .arg("scan")
         .output()
@@ -649,6 +719,11 @@ fn search_code_changed_keeps_the_hits_of_the_branch_since_its_merge_base() {
 
     let search = |lane: &str, changed: &str| -> serde_json::Value {
         let out = Command::new(bin())
+            .env("BASEMIND_NO_AUTOSPAWN", "1")
+            .env(
+                "BASEMIND_COMMS_DIR",
+                std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+            )
             .current_dir(root)
             .args([
                 "--json",
@@ -727,6 +802,11 @@ fn search_code_refuses_a_blank_query() {
     std::fs::write(root.join("lib.rs"), FIXTURE).expect("write fixture");
     for query in ["", "   "] {
         let out = Command::new(bin())
+            .env("BASEMIND_NO_AUTOSPAWN", "1")
+            .env(
+                "BASEMIND_COMMS_DIR",
+                std::env::temp_dir().join(format!("bm-cs-{}", std::process::id())),
+            )
             .current_dir(root)
             .args(["code", "search", query])
             .output()

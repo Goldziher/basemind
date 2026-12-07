@@ -184,6 +184,15 @@ pub fn run(
         .context("build tokio runtime")?;
 
     runtime.block_on(async move {
+        // `admin tokens` counts stdin and needs no workspace, so it runs before the root verdict
+        // (a non-project cwd must not refuse the primitive benchmarks feed).
+        if matches!(&cmd, ToolCmd::Admin(admin::AdminCmd::Tokens { .. })) {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            admin::run_tokens(&mut out)?;
+            out.flush().context("flush stdout")?;
+            return Ok(());
+        }
         let forward = match &cmd {
             ToolCmd::Admin(admin) if admin::runs_in_process(admin) => context::Forward::Never,
             ToolCmd::Git(git) if git::reads_only_the_repository(git) => context::Forward::AnyView,

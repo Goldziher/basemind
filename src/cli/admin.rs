@@ -60,7 +60,7 @@ pub enum AdminCmd {
 /// Count tokens in stdin and print just the integer, so a shell script can pipe straight into it.
 /// Bypasses the tool dispatch entirely: it is a CLI-only convenience over [`crate::engine::tokens::count_tokens`], not an agent-facing operation.
 #[cfg(feature = "tokenizer")]
-fn run_tokens(out: &mut impl Write) -> Result<()> {
+pub(crate) fn run_tokens(out: &mut impl Write) -> Result<()> {
     let text = read_stdin()?;
     let count = crate::engine::tokens::count_tokens(&text);
     writeln!(out, "{count}").context("write token count")?;
@@ -71,7 +71,7 @@ fn run_tokens(out: &mut impl Write) -> Result<()> {
 /// falling back to the `bytes/4` heuristic, which would quietly poison any benchmark comparing
 /// basemind against a baseline.
 #[cfg(not(feature = "tokenizer"))]
-fn run_tokens(_out: &mut impl Write) -> Result<()> {
+pub(crate) fn run_tokens(_out: &mut impl Write) -> Result<()> {
     anyhow::bail!(
         "`admin tokens` requires the `tokenizer` feature, which is not compiled into this \
          basemind binary. Rebuild with `--features tokenizer` (or `--features documents`, which \

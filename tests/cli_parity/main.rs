@@ -505,12 +505,12 @@ async fn read_only_queries_agree_between_mcp_and_cli() {
          {busy_beside} refused busy beside the writer"
     );
     assert!(
-        answered >= 22,
-        "only {answered} cases compared payloads; the rest merely agreed to refuse"
-    );
-    assert!(
         failures.is_empty(),
         "behavioural parity failures:\n  {}",
         failures.join("\n  ")
+    );
+    assert!(
+        answered >= 22,
+        "only {answered} cases compared payloads; the rest merely agreed to refuse"
     );
 }

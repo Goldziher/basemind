@@ -13,6 +13,7 @@ MANIFESTS = [
     "Cargo.toml",
     "crates/basemind-engine/Cargo.toml",
     "crates/basemind-agents/Cargo.toml",
+    "crates/basemind-component-protocol/Cargo.toml",
     "crates/lsp-positions/Cargo.toml",
     "crates/stack-graphs/Cargo.toml",
     "crates/tree-sitter-graph/Cargo.toml",

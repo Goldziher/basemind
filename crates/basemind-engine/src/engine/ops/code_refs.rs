@@ -65,7 +65,8 @@ impl Relation {
 
 /// The argument shapes `code_refs` accepts, quoted in every shape error.
 const REFS_SHAPES: &str = "accepted shapes: {name} (call sites of a name), {name, path} (callers of the definition in \
-     that file; add `line` when several there share the name), {name, relation:\"implementations\"}, \
+     that file; add `line` when several there share the name), {name, relation:\"implementations\", path?, line?} (implementors, scoped to the pinned base's \
+     language family), \
      {name, relation:\"importers\"} (files whose imports name it), {path, relation:\"importers\", depth?} (files \
      importing that file, `depth` hops deep), {name, relation:\"definition\", path, line} (the definition a \
      reference binds to), {relation:\"cycles\", path?} (import cycles, or the one holding that file); a \
@@ -127,12 +128,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
     if p.depth.is_some() && !(relation == Relation::Importers && p.path.is_some()) {
         return Err(shape_error("`depth` applies only to relation `importers` with `path`"));
     }
-    if p.line.is_some()
-        && (matches!(
-            relation,
-            Relation::Implementations | Relation::Importers | Relation::Cycles
-        ) || p.path.is_none())
-    {
+    if p.line.is_some() && (matches!(relation, Relation::Importers | Relation::Cycles) || p.path.is_none()) {
         return Err(shape_error(
             "`line` needs `path`: it picks one of several same-named definitions, or locates the reference \
              for relation `definition`",
@@ -206,9 +202,12 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
             run_call_sites(ws, call_sites, scope_files, importers_unknown)
         }
         Relation::Implementations => {
-            if p.path.is_some() {
-                return Err(shape_error("`path` does not apply to relation `implementations`"));
-            }
+            // A pinned base scopes the answer to its language family, so a Java interface does not
+            // collect a TypeScript class that spells the same name.
+            let pinned_family = match &p.path {
+                Some(path) => Some(pinned_implementation_family(ws, path, &name, p.line)?),
+                None => None,
+            };
             ws.wait_map_ready();
             let idx = index_for_refs(&ws.store_read())?;
             let cache = ws.cache.load_full();
@@ -222,6 +221,7 @@ fn code_refs(ws: &Workspace, mut p: CodeRefsParams, control: &CallControl) -> Re
                     max_tokens: budget(p.max_tokens),
                     cursor: p.cursor,
                 },
+                pinned_family.as_deref(),
                 &cache,
                 ws.token_estimate(),
                 || ws.lifecycle_notice(),
@@ -380,6 +380,24 @@ fn enrich_rows(ws: &Workspace, answer: &mut CodeRefsResult) {
         }
         _ => {}
     }
+}
+
+/// The language family of the base `name` that `path` (and `line`, when given) pins, or an error
+/// when the file is not indexed or holds no definition of that name. Implementations cannot be
+/// listed for a base the caller named and the file does not define.
+fn pinned_implementation_family(
+    ws: &Workspace,
+    path: &RelPath,
+    name: &str,
+    line: Option<u32>,
+) -> Result<String, EngineError> {
+    let store = ws.store_read();
+    let cache = ws.cache.load_full();
+    let files = IndexedFiles::of(ws);
+    let (entry, l1) = crate::engine::freshness::indexed_outline(&store, &cache, path)
+        .ok_or_else(|| crate::engine::files::not_indexed_in(&store, files.root, "code_refs", path))?;
+    crate::engine::pick::pick_symbol("code_refs", path, None, &l1.symbols, None, name, None, line)?;
+    Ok(crate::engine::refs::callers_page::language_family(&entry.language).to_string())
 }
 
 /// The outline of `path` as the index holds it.

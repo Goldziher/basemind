@@ -692,7 +692,13 @@ fn a_view_independent_git_call_on_another_view_is_forwarded_and_answers_alike() 
     let on = |view: &str, call: &[&str]| -> (i32, String, String) {
         let args: Vec<&str> = ["--view", view, "--json"].iter().chain(call).copied().collect();
         let out = env.run(&args);
-        (code(&out), answer(&out), diagnostics(&out))
+        // The "--view does not apply" note is the CLI's own notice, printed before forwarding.
+        let diag = diagnostics(&out)
+            .lines()
+            .filter(|line| !line.starts_with("basemind: --view "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        (code(&out), answer(&out), diag)
     };
     let in_process: Vec<_> = calls.iter().map(|call| on(&rev_view, call)).collect();
     for (call, rev) in calls.iter().zip(&in_process) {
@@ -725,6 +731,43 @@ fn a_view_independent_git_call_on_another_view_is_forwarded_and_answers_alike() 
         calls.len(),
         "each repository-only call is forwarded; the symbol history is not"
     );
+}
+
+/// A query with a missing or non-project `--root` is refused with exit 2 even while a daemon is
+/// up: the CLI decides before it hands the root to the daemon, which would otherwise open it.
+#[test]
+fn query_with_a_bad_root_is_refused_before_the_daemon_sees_it() {
+    let env = Env::new();
+    let _daemon = Daemon::start(&env);
+    let plain = env.home.path().join("plain");
+    std::fs::create_dir(&plain).expect("plain dir");
+    let missing = env.home.path().join("missing");
+    for root in [&missing, &plain] {
+        let out = Command::new(BIN)
+            .args(["--root", root.to_str().expect("utf-8"), "code", "grep", "x"])
+            .env("BASEMIND_DATA_HOME", env.home.path())
+            .env("BASEMIND_COMMS_DIR", env.comms_dir())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run basemind");
+        assert_eq!(out.status.code(), Some(2), "{root:?}: {}", text(&out));
+        assert!(
+            text(&out).contains("refusing") || text(&out).contains("does not resolve"),
+            "{root:?}: {}",
+            text(&out)
+        );
+        let workspace = env
+            .home
+            .path()
+            .join(basemind::store::CACHE_DIR)
+            .join(basemind::store::WORKSPACES_DIR)
+            .join(workspace_key(root));
+        assert!(
+            !workspace.exists(),
+            "a refused root must create no workspace directory: {}",
+            workspace.display()
+        );
+    }
 }
 
 /// Run every call in `calls` at once, each as its own process, and collect what each printed.

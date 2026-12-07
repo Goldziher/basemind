@@ -298,12 +298,20 @@ pub(crate) fn run_find_callers(
         page = merge_keyed(page, links.hits, COLLECT_MAX, None);
         page.total_is_partial |= links.partial;
     }
-    confirm_elsewhere(
-        idx,
-        &mut UseSources::new(files, cache),
-        &mut page.hits,
-        &page.hit_starts,
-    );
+    let mut sources = UseSources::new(files, cache);
+    confirm_elsewhere(idx, &mut sources, &mut page.hits, &page.hit_starts);
+    // A Go selector call whose receiver is an import of another package does not call a definition
+    // in this one, although no resolution fact binds it either way.
+    if l1.language == "go" {
+        super::go_package::grade_go_package_calls(
+            idx,
+            &mut sources,
+            &mut page.hits,
+            &page.hit_starts,
+            &params.path,
+            &params.name,
+        );
+    }
     if route.is_none() {
         grade_name_unique(idx, &params.name, &mut page.hits);
     }

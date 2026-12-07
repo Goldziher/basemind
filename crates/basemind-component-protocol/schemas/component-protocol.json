@@ -1,0 +1,590 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProtocolSchema",
+  "description": "The root document the committed JSON Schema describes.",
+  "type": "object",
+  "properties": {
+    "describe": {
+      "$ref": "#/$defs/Describe"
+    },
+    "request": {
+      "$ref": "#/$defs/Request"
+    },
+    "response": {
+      "$ref": "#/$defs/Response"
+    }
+  },
+  "required": ["describe", "request", "response"],
+  "$defs": {
+    "BatchFile": {
+      "description": "One file in a [`ResolveBatch`].",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "description": "The index's content digest for the bytes in the body range — lowercase hex of the blake3-256\nhash — so a component can refuse a request that does not match what the host believes it\nsent.",
+          "type": "string"
+        },
+        "language": {
+          "description": "The language id the index recorded.",
+          "type": "string"
+        },
+        "len": {
+          "description": "Length of the file's content in the request body.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "path": {
+          "description": "Repository-relative path with forward slashes.",
+          "type": "string"
+        },
+        "start": {
+          "description": "Byte offset of the file's content in the request body.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["path", "language", "digest", "start", "len"]
+    },
+    "Capability": {
+      "description": "One capability a component provides.",
+      "type": "object",
+      "properties": {
+        "capability": {
+          "description": "The capability name: `resolve.file`, `resolve.module`, `project.stage`, `embed`, `rerank`,\n`vector`, `extract`.",
+          "type": "string"
+        },
+        "engine": {
+          "description": "The engine that answers it, e.g. `ty`.",
+          "type": "string"
+        },
+        "engine_version": {
+          "description": "That engine's own version, e.g. `0.0.23`.",
+          "type": "string"
+        },
+        "languages": {
+          "description": "The languages it covers, or empty for a capability that is not language-scoped.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["capability", "languages", "engine", "engine_version"]
+    },
+    "Configure": {
+      "description": "Session configuration, sent once after the handshake and replayed after a restart. `fingerprint`\nis the host's digest of the effective configuration, so the component can refuse a replay it\ndoes not recognise.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The host's configuration generation.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "fingerprint": {
+          "description": "Digest of the effective configuration this session runs under.",
+          "type": "string"
+        },
+        "toml": {
+          "description": "The serialised configuration the component needs, in `basemind.toml` syntax.",
+          "type": "string"
+        }
+      },
+      "required": ["config_id", "fingerprint", "toml"]
+    },
+    "Describe": {
+      "description": "What a component says about itself in answer to `describe`. Encoded with named fields, so a\nlater release can add one without breaking an older host.",
+      "type": "object",
+      "properties": {
+        "capabilities": {
+          "description": "What the component provides, one row per engine and language set.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Capability"
+          }
+        },
+        "component": {
+          "description": "The component id, e.g. `resolver-python`; it must equal the identity alef's spawn handshake\nvalidated, or the host refuses the component.",
+          "type": "string"
+        },
+        "input_hash": {
+          "description": "The content hash the release recorded. Alef's manifest does not carry it; the host compares\nit with the value in its companion index (ADR-0063).",
+          "type": "string"
+        },
+        "protocol": {
+          "description": "The protocol version this build speaks. The host accepts only equality with\n[`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION); a mismatch is refused before a call.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "version": {
+          "description": "The component's release version; it must equal the identity alef validated.",
+          "type": "string"
+        }
+      },
+      "required": ["component", "version", "input_hash", "protocol", "capabilities"]
+    },
+    "FileOutcome": {
+      "description": "What became of one file in a batch.",
+      "oneOf": [
+        {
+          "description": "The facts this component produced for the file.",
+          "type": "object",
+          "properties": {
+            "facts": {
+              "$ref": "#/$defs/WireFileFacts"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["facts"]
+        },
+        {
+          "description": "The component does not cover this file; the host falls back to its built-in engine.",
+          "type": "object",
+          "properties": {
+            "declined": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["declined"]
+        },
+        {
+          "description": "The component tried and failed; the host records the reason and falls back for this file.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["failed"]
+        }
+      ]
+    },
+    "ProbeClass": {
+      "description": "How a component reached a path outside its batch.",
+      "oneOf": [
+        {
+          "description": "A regular file read.",
+          "type": "string",
+          "const": "file"
+        },
+        {
+          "description": "A directory listing.",
+          "type": "string",
+          "const": "directory"
+        },
+        {
+          "description": "A canonicalised path (`realpath`).",
+          "type": "string",
+          "const": "canonical"
+        },
+        {
+          "description": "A symlink followed.",
+          "type": "string",
+          "const": "link"
+        }
+      ]
+    },
+    "ProbeRecord": {
+      "description": "A path a component read outside its batch, and what it saw. The core folds these records into\n`resolver_io`, so the pair `class` + `seen` mirrors that module's classes and observations.\n\nThe digest bytes follow `resolver_io` exactly, through [`content_digest`], [`listing_digest`]\nand [`link_digest`]: a `hashed` observation requires a 16-byte digest, and `absent`, `present`\nand `unstable` carry none.",
+      "type": "object",
+      "properties": {
+        "absolute": {
+          "description": "Whether `path` is absolute (a dependency root outside the repository).",
+          "type": "boolean",
+          "default": false
+        },
+        "class": {
+          "description": "How the component reached the path.",
+          "$ref": "#/$defs/ProbeClass"
+        },
+        "digest": {
+          "description": "When `seen` is `hashed`, 16 bytes from blake3-256: a file's content bytes; a directory's\nsorted entries, each name's bytes followed by `[is_dir, 0]`; or a symlink target's bytes.\n`None` for every other observation.",
+          "type": ["array", "null"],
+          "default": null,
+          "items": {
+            "type": "integer",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0
+          }
+        },
+        "path": {
+          "description": "The path: repository-relative with forward slashes, or absolute when `absolute` is set.",
+          "type": "string"
+        },
+        "seen": {
+          "description": "What it observed there.",
+          "$ref": "#/$defs/ProbeSeen"
+        }
+      },
+      "required": ["path", "class", "seen"]
+    },
+    "ProbeSeen": {
+      "description": "What a component observed at a [`ProbeRecord`]'s path.",
+      "oneOf": [
+        {
+          "description": "The path does not exist.",
+          "type": "string",
+          "const": "absent"
+        },
+        {
+          "description": "The path exists but was not read for content.",
+          "type": "string",
+          "const": "present"
+        },
+        {
+          "description": "The content or listing was read; `digest` carries the hash.",
+          "type": "string",
+          "const": "hashed"
+        },
+        {
+          "description": "The path changed while it was being read, so the observation proves nothing.",
+          "type": "string",
+          "const": "unstable"
+        }
+      ]
+    },
+    "Request": {
+      "description": "A host request.",
+      "oneOf": [
+        {
+          "description": "Apply session configuration.",
+          "type": "object",
+          "properties": {
+            "configure": {
+              "$ref": "#/$defs/Configure"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["configure"]
+        },
+        {
+          "description": "Resolve a batch of files.",
+          "type": "object",
+          "properties": {
+            "resolve": {
+              "$ref": "#/$defs/ResolveBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["resolve"]
+        },
+        {
+          "description": "Release resources and exit.",
+          "type": "string",
+          "const": "shutdown"
+        }
+      ]
+    },
+    "ResolveBatch": {
+      "description": "A batch of files to resolve. Members are independent: one failure never fails its siblings.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`, so a re-Configure between pipelined calls\ncannot be missed.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "engine": {
+          "description": "The engine id the host expects facts from.",
+          "type": "string"
+        },
+        "files": {
+          "description": "The files, each naming a range of the request body.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BatchFile"
+          }
+        }
+      },
+      "required": ["engine", "files"]
+    },
+    "ResolveBatchResult": {
+      "description": "The outcomes of one [`ResolveBatch`].",
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "One outcome per input file, in request order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileOutcome"
+          }
+        },
+        "reads": {
+          "description": "Paths the component read outside the batch, so the host folds them into `resolver_io` and\nkeeps the incremental re-stitch exact.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRecord"
+          }
+        }
+      },
+      "required": ["items", "reads"]
+    },
+    "Response": {
+      "description": "A component response.",
+      "oneOf": [
+        {
+          "description": "The configuration was applied.",
+          "type": "string",
+          "const": "configured"
+        },
+        {
+          "description": "The batch's outcomes, one per input file in request order.",
+          "type": "object",
+          "properties": {
+            "resolved": {
+              "$ref": "#/$defs/ResolveBatchResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["resolved"]
+        },
+        {
+          "description": "The component is shutting down.",
+          "type": "string",
+          "const": "shutting_down"
+        }
+      ]
+    },
+    "WireEngine": {
+      "description": "A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts\nreplace the tier named by [`WireFileFacts::supersedes`].",
+      "oneOf": [
+        {
+          "description": "oxc scopes joined to imports and exports (JavaScript and TypeScript).",
+          "type": "string",
+          "const": "oxc"
+        },
+        {
+          "description": "Stack graphs.",
+          "type": "string",
+          "const": "stackgraph"
+        },
+        {
+          "description": "tree-sitter `locals` scope binding.",
+          "type": "string",
+          "const": "locals"
+        },
+        {
+          "description": "No engine produced facts for the file.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "WireExportEdge": {
+      "description": "A name this file exports.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The exported name.",
+          "type": "string"
+        },
+        "name_start": {
+          "description": "Start byte of the name.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["name", "name_start"]
+    },
+    "WireFileFacts": {
+      "description": "Resolution facts for one file, the component's side of `FileResolvedRefs`. The core stamps the\nschema version and resolve epoch and writes the `.rref` blob; a component never writes the\nstore.",
+      "type": "object",
+      "properties": {
+        "degraded": {
+          "description": "Why the preferred engine did not produce them: `timeout`, `node_cap`, `non_utf8`, `error`,\n`unsupported`, `unavailable` (a component that is missing or incompatible) or `memory` (a\nhelper killed for exceeding its budget).",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "dialect": {
+          "description": "The JS/TS source dialect; empty for the other languages.",
+          "type": "string",
+          "default": ""
+        },
+        "engine_tag": {
+          "description": "The engine tag, `<component>@<version>`, so the cache key changes exactly when the\ncomponent does.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "exports": {
+          "description": "Names this file exports.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WireExportEdge"
+          }
+        },
+        "imports": {
+          "description": "Import bindings this file introduces.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WireImportEdge"
+          }
+        },
+        "intra": {
+          "description": "Intra-file reference edges.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WireResolvedEdge"
+          }
+        },
+        "language": {
+          "description": "The language the facts were produced for.",
+          "type": "string"
+        },
+        "precise": {
+          "description": "Whether a precise engine produced them.",
+          "type": "boolean"
+        },
+        "reexports": {
+          "description": "Names this file re-exports from other modules.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/WireReexportEdge"
+          }
+        },
+        "supersedes": {
+          "description": "The core tier these facts supersede (the component's own identity is `engine_tag` and the\nbatch's engine id). A component provides facts where the core would have run this tier, so\nthe core can stamp the blob's `ResolveEngine` replacement consistently.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WireEngine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": ["language", "precise"]
+    },
+    "WireImportEdge": {
+      "description": "An import binding this file introduces.",
+      "type": "object",
+      "properties": {
+        "imported": {
+          "description": "The imported name in the source module, `None` for a default or namespace import.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "is_type": {
+          "description": "Type-only import, runtime-erased.",
+          "type": "boolean",
+          "default": false
+        },
+        "local": {
+          "description": "The local name bound, empty for a module-only import.",
+          "type": "string"
+        },
+        "local_start": {
+          "description": "Start byte of the local binding (or of the specifier for a module-only import).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "module_only": {
+          "description": "An import that binds no name: a side-effect, namespace or re-export statement.",
+          "type": "boolean",
+          "default": false
+        },
+        "specifier": {
+          "description": "The module specifier as written.",
+          "type": "string"
+        }
+      },
+      "required": ["local", "specifier", "local_start"]
+    },
+    "WireNamedReexport": {
+      "description": "The two names a named re-export `export { imported as exported } from './m'` carries.",
+      "type": "object",
+      "properties": {
+        "exported": {
+          "description": "The name this file exports.",
+          "type": "string"
+        },
+        "imported": {
+          "description": "The name in the source module.",
+          "type": "string"
+        }
+      },
+      "required": ["exported", "imported"]
+    },
+    "WireReexportEdge": {
+      "description": "A re-export this file forwards from another module.",
+      "type": "object",
+      "properties": {
+        "is_type": {
+          "description": "Type-only re-export, runtime-erased.",
+          "type": "boolean",
+          "default": false
+        },
+        "named": {
+          "description": "The one name a named re-export forwards; `None` for `export *`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WireNamedReexport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "specifier": {
+          "description": "The module specifier the forwarded names come from.",
+          "type": "string"
+        },
+        "specifier_start": {
+          "description": "Start byte of the specifier.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["specifier", "specifier_start"]
+    },
+    "WireResolvedEdge": {
+      "description": "A resolved use inside one file: the use span and the definition span it binds to.",
+      "type": "object",
+      "properties": {
+        "def_end": {
+          "description": "End byte of the definition.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "def_start": {
+          "description": "Start byte of the definition.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "use_end": {
+          "description": "End byte of the use.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "use_start": {
+          "description": "Start byte of the use.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["use_start", "use_end", "def_start", "def_end"]
+    }
+  }
+}

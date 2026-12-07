@@ -13,6 +13,10 @@ unchanged file is never extracted twice, across worktrees and repositories alike
 | Re-index the whole tree (an empty, `degraded` or `rescan_needed` index only) | `index_rescan {}` | `basemind rescan` |
 | Build the index from scratch | none | `basemind scan` |
 
+A named rescan whose paths all match the index unchanged writes nothing: no file map, no resolution
+pass, no cache generation. A pass that did change files updates only those files' degraded-resolution
+reasons, not the whole corpus.
+
 `basemind scan --json` and `basemind rescan --json` print only the response `index_rescan` gives
 (the counts, `elapsed_ms`, `root` and `phases`), for a scan run here or forwarded to the daemon.
 `phases` lists each scan phase (`candidates`, `extract`, `purge`, `flush`, `resolve`, `lanes`) in the order it ran with its wall time

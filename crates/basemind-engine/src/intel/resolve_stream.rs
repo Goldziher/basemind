@@ -368,7 +368,14 @@ impl Worker {
             abs.extension().and_then(|ext| ext.to_str()),
         );
         let (facts, outcome) = resolve_cached(&self.blobs, &key, || {
-            resolve_source(&abs, &job.rel, job.lang, self.precise, Some(&job.hash_hex))
+            resolve_source(
+                &abs,
+                &job.rel,
+                job.lang,
+                self.precise,
+                Some(&job.hash_hex),
+                &crate::intel::file_resolver::BUILT_IN,
+            )
         });
         let stored = facts.is_some();
         drop(facts);

@@ -13,6 +13,7 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
+pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;

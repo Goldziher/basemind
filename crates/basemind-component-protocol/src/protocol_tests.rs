@@ -1,0 +1,195 @@
+//! Round trips of every message, and the encoding rules the protocol promises.
+
+use super::*;
+
+fn facts() -> WireFileFacts {
+    WireFileFacts {
+        language: "python".to_string(),
+        precise: true,
+        dialect: String::new(),
+        supersedes: Some(WireEngine::Stackgraph),
+        engine_tag: Some("resolver-python@0.36.0+c4f1e9a07b2d3c815".to_string()),
+        degraded: None,
+        intra: vec![WireResolvedEdge {
+            use_start: 10,
+            use_end: 14,
+            def_start: 0,
+            def_end: 6,
+        }],
+        imports: vec![WireImportEdge {
+            local: "mod".to_string(),
+            specifier: "pkg.mod".to_string(),
+            imported: None,
+            is_type: false,
+            local_start: 7,
+            module_only: false,
+        }],
+        exports: vec![WireExportEdge {
+            name: "target".to_string(),
+            name_start: 0,
+        }],
+        reexports: vec![WireReexportEdge {
+            specifier: "./impl".to_string(),
+            specifier_start: 20,
+            named: Some(WireNamedReexport {
+                exported: "a".to_string(),
+                imported: "b".to_string(),
+            }),
+            is_type: false,
+        }],
+    }
+}
+
+#[test]
+fn the_digests_match_the_resolver_io_forms() {
+    assert_eq!(hex(&content_digest(b"x")), "3ae7d805f6789a6402acb70ad4096a85");
+    assert_eq!(hex(&link_digest("pkg/mod.py")), "21b3d28d3e7f01dc04fef2878f1c16b8");
+    // "a" + [is_dir=1, 0] + "b" + [is_dir=0, 0], in sorted order.
+    let listing = listing_digest(&[("b".to_string(), false), ("a".to_string(), true)]);
+    assert_eq!(hex(&listing), "319945bac0cb77987bd8f7b9f1cba880");
+
+    // Order does not matter; the directory flag does.
+    assert_eq!(
+        listing,
+        listing_digest(&[("a".to_string(), true), ("b".to_string(), false)])
+    );
+    assert_ne!(
+        listing,
+        listing_digest(&[("a".to_string(), false), ("b".to_string(), false)])
+    );
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[test]
+fn the_protocol_version_is_one() {
+    assert_eq!(PROTOCOL_VERSION, 1);
+}
+
+#[test]
+fn a_configure_request_round_trips() {
+    let request = Request::Configure(Configure {
+        config_id: 7,
+        fingerprint: "blake3:abc".to_string(),
+        toml: "[code_intel]\nprecise_resolution = true\n".to_string(),
+    });
+    let encoded = encode_request(&request).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), request);
+}
+
+#[test]
+fn a_resolve_batch_round_trips() {
+    let request = Request::Resolve(ResolveBatch {
+        config_id: 1,
+        engine: "ty".to_string(),
+        files: vec![BatchFile {
+            path: "pkg/mod.py".to_string(),
+            language: "python".to_string(),
+            digest: "0123456789abcdef".to_string(),
+            start: 0,
+            len: 42,
+        }],
+    });
+    let encoded = encode_request(&request).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), request);
+}
+
+#[test]
+fn a_resolve_result_round_trips_with_each_outcome() {
+    let response = Response::Resolved(ResolveBatchResult {
+        items: vec![
+            FileOutcome::Facts(Box::new(facts())),
+            FileOutcome::Declined("no ruleset".to_string()),
+            FileOutcome::Failed("timeout".to_string()),
+        ],
+        reads: vec![ProbeRecord {
+            path: "typeshed/stdlib/builtins.pyi".to_string(),
+            absolute: false,
+            class: ProbeClass::File,
+            seen: ProbeSeen::Hashed,
+            digest: Some(vec![1; 16]),
+        }],
+    });
+    let encoded = encode_response(&response).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), response);
+}
+
+#[test]
+fn shutdown_round_trips_both_ways() {
+    let request = encode_request(&Request::Shutdown).expect("encode");
+    assert_eq!(decode_request(&request).expect("decode"), Request::Shutdown);
+    let response = encode_response(&Response::ShuttingDown).expect("encode");
+    assert_eq!(decode_response(&response).expect("decode"), Response::ShuttingDown);
+}
+
+#[test]
+fn trailing_bytes_are_refused() {
+    let mut encoded = encode_request(&Request::Shutdown).expect("encode");
+    encoded.push(0);
+    assert!(matches!(
+        decode_request(&encoded),
+        Err(ProtocolError::TrailingBytes { extra: 1 })
+    ));
+}
+
+/// The wire is the named map the committed schema describes, so a non-Rust implementer writes
+/// what the schema says, and a field added later is compatible.
+#[test]
+fn messages_are_named_maps() {
+    let encoded = encode_request(&Request::Configure(Configure {
+        config_id: 1,
+        fingerprint: "f".to_string(),
+        toml: String::new(),
+    }))
+    .expect("encode");
+    let value: serde_json::Value = rmp_serde::from_slice(&encoded).expect("a map");
+    let configure = value
+        .get("configure")
+        .and_then(serde_json::Value::as_object)
+        .expect("the variant name and its named fields");
+    assert!(configure.contains_key("config_id"), "{value}");
+    assert!(configure.contains_key("fingerprint"), "{value}");
+
+    // A map with the fields in another order decodes: names, not positions, carry the meaning.
+    let reordered = serde_json::json!({
+        "configure": {"toml": "", "fingerprint": "f", "config_id": 1}
+    });
+    let bytes = rmp_serde::to_vec_named(&reordered).expect("encode a map");
+    assert!(matches!(decode_request(&bytes), Ok(Request::Configure(_))));
+}
+
+#[test]
+fn a_truncated_message_is_refused() {
+    let encoded = encode_request(&Request::Shutdown).expect("encode");
+    assert!(decode_request(&encoded[..encoded.len() - 1]).is_err());
+}
+
+/// `describe` is a map, so a later release adds a field and an older host still reads it.
+#[test]
+fn describe_keeps_named_fields_and_ignores_an_unknown_one() {
+    let mut value = serde_json::json!({
+        "component": "resolver-python",
+        "version": "0.36.0+c4f1e9a07b2d3c815",
+        "input_hash": "blake3:9c2e",
+        "protocol": 1,
+        "capabilities": [{
+            "capability": "resolve.file",
+            "languages": ["python"],
+            "engine": "ty",
+            "engine_version": "0.0.23"
+        }],
+        "future": true
+    });
+    let bytes = rmp_serde::to_vec_named(&value).expect("encode a map");
+    let describe = decode_describe(&bytes).expect("an unknown field is ignored");
+    assert_eq!(describe.component, "resolver-python");
+    assert_eq!(describe.capabilities[0].engine, "ty");
+
+    // And the encoding this crate produces is that same named map.
+    let encoded = encode_describe(&describe).expect("encode describe");
+    let decoded: serde_json::Value = rmp_serde::from_slice(&encoded).expect("a map, not an array");
+    value.as_object_mut().expect("object").remove("future");
+    assert_eq!(decoded, value);
+}

@@ -9,7 +9,7 @@
 //! Tests are independent + idempotent: each builds its own tempdir and cleans up
 //! on drop. Mirrors the fixture style of `tests/mcp_smoke.rs` / `tests/scan_smoke.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -29,6 +29,12 @@ fn git(repo: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?} failed");
 }
 
+/// A comms directory of this test process alone, so no daemon of the machine (or one a test left
+/// behind) can answer a command the test means to run in process.
+fn comms_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("bm-cs-{}", std::process::id()))
+}
+
 /// Build a tiny repo with a couple of Rust files and an initial commit, then scan it.
 fn build_and_scan() -> TempDir {
     basemind::store::init_isolated_cache();
@@ -42,6 +48,8 @@ fn build_and_scan() -> TempDir {
     git(root, &["commit", "-qm", "init"]);
 
     let status = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
         .args(["--root", root.to_str().unwrap(), "scan", "--quiet"])
         .status()
         .expect("run basemind scan");
@@ -53,7 +61,12 @@ fn build_and_scan() -> TempDir {
 fn run(root: &Path, args: &[&str]) -> (String, bool) {
     let mut full = vec!["--root", root.to_str().unwrap()];
     full.extend_from_slice(args);
-    let output = Command::new(bin()).args(&full).output().expect("run basemind");
+    let output = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .env("BASEMIND_COMMS_DIR", comms_dir())
+        .args(&full)
+        .output()
+        .expect("run basemind");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         output.status.success(),
@@ -432,6 +445,8 @@ fn a_scan_under_a_caller_supplied_id_indexes_that_workspace_only() {
         full.push("--json");
         full.extend_from_slice(extra);
         Command::new(bin())
+            .env("BASEMIND_NO_AUTOSPAWN", "1")
+            .env("BASEMIND_COMMS_DIR", comms_dir())
             .args(&full)
             .env("BASEMIND_EMBED_BACKGROUND", "false")
             .output()
