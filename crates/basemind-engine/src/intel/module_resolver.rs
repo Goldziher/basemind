@@ -573,7 +573,7 @@ mod tests {
             &config,
             ScanSource::WorkingTree,
             EmbedMode::Inline,
-            crate::retrieval_wiring::backend(),
+            crate::scan_retrieval::Retrieval::none(),
         )
         .expect("scan");
         let db = store.index_db.clone().expect("index");
