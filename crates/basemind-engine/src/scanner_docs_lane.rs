@@ -333,7 +333,16 @@ fn process_doc(
                 FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang)
             } else {
                 tracing::debug!(path = rel, error = %msg, "document extraction failed");
-                FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg })
+                // A parse error on these bytes repeats on every scan: tombstone it like a worker limit,
+                // so a warm scan skips it until the file or an extraction setting changes.
+                FileResult {
+                    doc_tombstone: Some(crate::store_doc_tombstone::DocTombstone {
+                        hash_hex: hash_hex.to_string(),
+                        guard_digest: filters.doc_guard_digest.clone(),
+                        timeout_secs: 0,
+                    }),
+                    ..FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg })
+                }
             }
         }
     }

@@ -74,3 +74,27 @@ fn a_document_that_cannot_be_read_keeps_its_entry() {
     assert!(store.lookup_doc("notes.md").is_some());
     unlock(&file);
 }
+
+/// A document whose bytes cannot be parsed fails the same way on every scan, so the first scan
+/// reports the failure and the next skips it until the file changes.
+#[test]
+fn a_document_that_cannot_be_parsed_is_not_re_extracted_by_the_next_scan() {
+    init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let file = root.join("broken.docx");
+    std::fs::write(&file, b"PK\x03\x04 not a zip archive").expect("write");
+    let config = config();
+    let mut store = Store::open(root, VIEW_WORKING).expect("open");
+
+    let first = full_scan(root, &mut store, &config);
+    assert_eq!(first.stats.extract_failed, 1, "{:?}", first.stats);
+
+    let second = full_scan(root, &mut store, &config);
+    assert_eq!(second.stats.extract_failed, 0, "{:?}", second.stats);
+    assert_eq!(second.stats.docs_tombstoned, 1, "{:?}", second.stats);
+
+    std::fs::write(&file, b"PK\x03\x04 a different broken archive").expect("rewrite");
+    let third = full_scan(root, &mut store, &config);
+    assert_eq!(third.stats.extract_failed, 1, "an edited file is tried again: {:?}", third.stats);
+}
