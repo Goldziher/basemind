@@ -18,6 +18,7 @@
 //! searched before the writable cache and only ever verified, never written.
 
 pub mod cache;
+pub mod host;
 pub mod network;
 pub mod store;
 
@@ -193,6 +194,8 @@ impl RegistryOptions {
 /// The writable cache: the verifier and the manager that install and load.
 struct WritableCache {
     root: PathBuf,
+    /// Whether alef may trust this root's verified stamp (a private, `0700` cache).
+    stamp: bool,
     verifier: ArtifactCache,
     manager: Arc<ComponentManager>,
 }
@@ -200,6 +203,10 @@ struct WritableCache {
 /// The component registry: the lock, the writable cache and the read-only stores.
 pub struct Registry {
     lock: ComponentLock,
+    /// The lock with the trusted key set installed, the form every manager is built from.
+    trusted_lock: ComponentLock,
+    signature_policy: SignaturePolicy,
+    release_base: Option<network::ReleaseBase>,
     target: String,
     version: String,
     offline: bool,
@@ -219,6 +226,38 @@ impl std::fmt::Debug for Registry {
             .field("cache_root", &self.cache.as_ref().map(|cache| &cache.root))
             .field("stores", &self.stores.paths())
             .finish()
+    }
+}
+
+/// How one helper session's manager spawns, restarts and replays a component child (ADR-0063,
+/// #848). Alef owns the spawn itself: the verified executable, the cleared environment with its
+/// allowlist, the working directory (the component's verified object directory), the describe
+/// handshake and the restart budget.
+#[derive(Clone)]
+pub struct HelperSession {
+    /// The component id this manager spawns.
+    pub component: String,
+    /// Crashes a child may be respawned from before the session refuses further calls.
+    pub restart_budget: u32,
+    /// Deadline of one call; alef kills a child that lets a whole deadline pass unanswered.
+    pub timeout: std::time::Duration,
+    /// Session setup replayed after every spawn and respawn (`Configure`, ADR-0063 point 3).
+    pub session: Option<alef_component_runtime::SidecarSessionSetup>,
+    /// Called with the component id and the restart count after each respawn.
+    pub on_restart: Option<alef_component_runtime::SidecarRestartEvent>,
+    /// Host variables passed through on top of alef's own allowlist.
+    pub env_passthrough: Vec<String>,
+}
+
+impl std::fmt::Debug for HelperSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HelperSession")
+            .field("component", &self.component)
+            .field("restart_budget", &self.restart_budget)
+            .field("timeout", &self.timeout)
+            .field("env_passthrough", &self.env_passthrough)
+            .finish_non_exhaustive()
     }
 }
 
@@ -306,7 +345,10 @@ impl Registry {
         };
         if lock.artifacts.is_empty() {
             return Ok(Self {
+                trusted_lock: lock.clone(),
                 lock,
+                signature_policy: options.signature_policy,
+                release_base: None,
                 target: options.target.clone().unwrap_or_default(),
                 version: options.version.clone(),
                 offline: options.offline,
@@ -379,7 +421,7 @@ impl Registry {
         let (cache, cache_unavailable) = match resolved {
             Ok(root) => {
                 let manager = manager_for(root.path.clone(), root.stamp)?;
-                let verifier = ArtifactCache::new(root.path.clone(), TrustPolicy::EmbeddedKeys(keys))
+                let verifier = ArtifactCache::new(root.path.clone(), TrustPolicy::EmbeddedKeys(keys.clone()))
                     .with_signature_policy(options.signature_policy)
                     .offline(options.offline)
                     .with_verified_stamp(root.stamp)
@@ -387,6 +429,7 @@ impl Registry {
                 (
                     Some(WritableCache {
                         root: root.path,
+                        stamp: root.stamp,
                         verifier,
                         manager: Arc::new(manager),
                     }),
@@ -402,6 +445,9 @@ impl Registry {
             Err(error) => return Err(RegistryError::Refused(format!("{error:#}"))),
         };
         Ok(Self {
+            trusted_lock,
+            signature_policy: options.signature_policy,
+            release_base,
             lock,
             target,
             version: options.version.clone(),
@@ -721,6 +767,55 @@ impl Registry {
     #[must_use]
     pub fn manager(&self) -> Option<&ComponentManager> {
         self.cache.as_ref().map(|cache| cache.manager.as_ref())
+    }
+
+    /// A fresh manager for one helper session (ADR-0063, #848).
+    ///
+    /// A session owns its manager: dropping the manager drops the sidecar child, which is how the
+    /// supervisor ends an idle helper and how `Drop` reaps every child. It is built the same way as
+    /// the registry's shared manager — same lock, keys, cache root and mirror — but carries the
+    /// stdio policy a helper needs (sidecar components, the caller's deadline, restart budget,
+    /// session replay and restart event).
+    ///
+    /// # Errors
+    ///
+    /// When the registry has no writable cache (a helper is spawned from a verified cache object
+    /// directory, which a read-only store does not provide), or the lock is refused again.
+    pub fn helper_manager(&self, session: &HelperSession) -> Result<ComponentManager, RegistryError> {
+        let Some(cache) = &self.cache else {
+            return Err(RegistryError::NotInstalled {
+                name: session.component.clone(),
+                reason: self.cache_unavailable_reason(&session.component),
+            });
+        };
+        let base = self.release_base.clone();
+        let version = self.version.clone();
+        let url_override = move |entry: &ComponentLockEntry| match &base {
+            Some(base) => base.url_for(entry, &version).unwrap_or_else(|_| entry.url.clone()),
+            None => entry.url.clone(),
+        };
+        let mut manager = ComponentManager::from_lock_with_signature_policy(
+            self.trusted_lock.clone(),
+            cache.root.clone(),
+            self.target.clone(),
+            AlefHostApiV1::EMPTY,
+            self.signature_policy,
+        )
+        .map_err(|error| RegistryError::Lock(error.to_string()))?
+        .offline(self.offline)
+        .with_url_override(url_override)
+        .with_verified_stamp(cache.stamp)
+        .with_stdio_component(session.component.clone())
+        .with_sidecar_timeout(session.timeout)
+        .with_sidecar_restart_budget(session.restart_budget)
+        .with_sidecar_env_passthrough(session.env_passthrough.iter().cloned());
+        if let Some(setup) = session.session.clone() {
+            manager = manager.with_sidecar_session(setup);
+        }
+        if let Some(event) = session.on_restart.clone() {
+            manager = manager.with_sidecar_restart_event(event);
+        }
+        Ok(manager)
     }
 
     fn cache_unavailable_reason(&self, name: &str) -> String {

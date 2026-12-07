@@ -168,6 +168,7 @@ alef-component-runtime = "=0.134.17"
 anstream = "1.0"
 anstyle = "1"
 anyhow = "1"
+basemind-component-protocol = { version = "0.35.0", path = "crates/basemind-component-protocol" }
 basemind-engine = { version = "0.35.0", path = "crates/basemind-engine", features = ["unstable-internals"] }
 blake3 = "1"
 # Streamable-HTTP MCP front-end (comms daemon only): response bodies + query parsing + hyper server. ~keep

@@ -522,3 +522,22 @@ fn a_lock_entry_url_that_is_not_secure_is_refused() {
     let error = Registry::new(&lock, &options).unwrap_err();
     assert!(error.to_string().contains("plain http"), "{error}");
 }
+
+#[test]
+fn a_helper_manager_is_built_over_the_verified_cache() {
+    let fixture = fixture();
+    let registry = Registry::new(&fixture.lock_json, &fixture.options()).unwrap();
+    registry.install("demo").unwrap();
+    let session = HelperSession {
+        component: "demo".to_owned(),
+        restart_budget: 2,
+        timeout: std::time::Duration::from_secs(5),
+        session: None,
+        on_restart: None,
+        env_passthrough: Vec::new(),
+    };
+    let manager = registry
+        .helper_manager(&session)
+        .expect("a manager for the verified cache");
+    assert_eq!(manager.cache_root(), fixture.root.join("cache"));
+}

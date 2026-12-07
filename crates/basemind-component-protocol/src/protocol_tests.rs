@@ -84,6 +84,7 @@ fn a_resolve_batch_round_trips() {
     let request = Request::Resolve(ResolveBatch {
         config_id: 1,
         engine: "ty".to_string(),
+        threads: 4,
         files: vec![BatchFile {
             path: "pkg/mod.py".to_string(),
             language: "python".to_string(),
