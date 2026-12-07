@@ -194,7 +194,8 @@ pub struct WireFileFacts {
     pub reexports: Vec<WireReexportEdge>,
 }
 
-/// The engine family a component's facts came from, the wire form of the core's `ResolveEngine`.
+/// A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts
+/// replace the tier named by [`WireFileFacts::supersedes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -298,8 +299,9 @@ pub struct ProbeRecord {
     pub class: ProbeClass,
     /// What it observed there.
     pub seen: ProbeSeen,
-    /// When `seen` is `hashed`, the 16 bytes `resolver_io` computes for this class; `None` for
-    /// every other observation.
+    /// When `seen` is `hashed`, 16 bytes from blake3-256: a file's content bytes; a directory's
+    /// sorted entries, each name's bytes followed by `[is_dir, 0]`; or a symlink target's bytes.
+    /// `None` for every other observation.
     #[serde(default)]
     pub digest: Option<Vec<u8>>,
 }

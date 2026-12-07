@@ -204,7 +204,7 @@
           "$ref": "#/$defs/ProbeClass"
         },
         "digest": {
-          "description": "When `seen` is `hashed`, the 16 bytes `resolver_io` computes for this class; `None` for\nevery other observation.",
+          "description": "When `seen` is `hashed`, 16 bytes from blake3-256: a file's content bytes; a directory's\nsorted entries, each name's bytes followed by `[is_dir, 0]`; or a symlink target's bytes.\n`None` for every other observation.",
           "type": ["array", "null"],
           "default": null,
           "items": {
@@ -355,7 +355,7 @@
       ]
     },
     "WireEngine": {
-      "description": "The engine family a component's facts came from, the wire form of the core's `ResolveEngine`.",
+      "description": "A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts\nreplace the tier named by [`WireFileFacts::supersedes`].",
       "oneOf": [
         {
           "description": "oxc scopes joined to imports and exports (JavaScript and TypeScript).",

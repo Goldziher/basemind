@@ -42,15 +42,25 @@ fn facts() -> WireFileFacts {
 
 #[test]
 fn the_digests_match_the_resolver_io_forms() {
-    assert_eq!(content_digest(b"x"), content_digest(b"x"));
-    assert_ne!(content_digest(b"x"), content_digest(b"y"));
-    assert_eq!(link_digest("pkg/mod.py"), content_digest(b"pkg/mod.py"));
+    assert_eq!(hex(&content_digest(b"x")), "3ae7d805f6789a6402acb70ad4096a85");
+    assert_eq!(hex(&link_digest("pkg/mod.py")), "21b3d28d3e7f01dc04fef2878f1c16b8");
+    // "a" + [is_dir=1, 0] + "b" + [is_dir=0, 0], in sorted order.
+    let listing = listing_digest(&[("b".to_string(), false), ("a".to_string(), true)]);
+    assert_eq!(hex(&listing), "319945bac0cb77987bd8f7b9f1cba880");
 
     // Order does not matter; the directory flag does.
-    let a = listing_digest(&[("b".to_string(), false), ("a".to_string(), true)]);
-    let b = listing_digest(&[("a".to_string(), true), ("b".to_string(), false)]);
-    assert_eq!(a, b);
-    assert_ne!(a, listing_digest(&[("a".to_string(), false), ("b".to_string(), false)]));
+    assert_eq!(
+        listing,
+        listing_digest(&[("a".to_string(), true), ("b".to_string(), false)])
+    );
+    assert_ne!(
+        listing,
+        listing_digest(&[("a".to_string(), false), ("b".to_string(), false)])
+    );
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[test]
