@@ -80,11 +80,8 @@ mod enabled {
             chunk_kind: chunk.kind.clone(),
             page_start: chunk.page_start,
             page_end: chunk.page_end,
-            section: (!chunk.section.is_empty()).then(|| {
-                chunk
-                    .section
-                    .join(crate::lance::docs_schema::SECTION_SEPARATOR)
-            }),
+            section: (!chunk.section.is_empty())
+                .then(|| chunk.section.join(crate::lance::docs_schema::SECTION_SEPARATOR)),
             line_start: chunk.line_start,
             line_end: chunk.line_end,
             byte_start: chunk.byte_start,
@@ -170,16 +167,16 @@ mod enabled {
     }
 
     /// Whether a document's keywords carry any one of `wanted` (the argument's "any one matches"),
-/// matching the local lane's `array_has_any`. No filter passes every document.
-fn keywords_match(keywords: &[crate::extract::doc::DocKeyword], wanted: &[String]) -> bool {
-    wanted.is_empty()
-        || keywords.iter().any(|keyword| {
-            let have = keyword.text.to_lowercase();
-            wanted.iter().any(|want| have == want.to_lowercase())
-        })
-}
+    /// matching the local lane's `array_has_any`. No filter passes every document.
+    fn keywords_match(keywords: &[crate::extract::doc::DocKeyword], wanted: &[String]) -> bool {
+        wanted.is_empty()
+            || keywords.iter().any(|keyword| {
+                let have = keyword.text.to_lowercase();
+                wanted.iter().any(|want| have == want.to_lowercase())
+            })
+    }
 
-impl Workspace {
+    impl Workspace {
         /// `docs_search`: the ranking of the query (computed once per index generation and kept),
         /// and the page of it the cursor points at. Stops with [`EngineError::Cancelled`] once
         /// `cancelled` says so, between the ranking's steps and before the page is read: it runs on a
@@ -422,13 +419,14 @@ impl Workspace {
                 move |text: &str| -> Result<Vec<f32>, RetrievalError> { embedder.embed_query(&spec, text) }
             };
             #[cfg(feature = "code-search")]
-            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> = if self.config.documents.embed {
-                Ok(&function)
-            } else {
-                Err(RetrievalError::ModelUnavailable(
-                    "embeddings are off (`[documents] embed = false`)".to_string(),
-                ))
-            };
+            let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> =
+                if self.config.documents.embed {
+                    Ok(&function)
+                } else {
+                    Err(RetrievalError::ModelUnavailable(
+                        "embeddings are off (`[documents] embed = false`)".to_string(),
+                    ))
+                };
             #[cfg(not(feature = "code-search"))]
             let embed: Result<crate::lance::docs_rank::QueryEmbedder<'_>, RetrievalError> =
                 Err(RetrievalError::ModelUnavailable(
@@ -549,9 +547,7 @@ impl Workspace {
             let metas = source.documents(std::slice::from_ref(&key)).expect("documents");
             assert_eq!(metas[0].title.as_deref(), Some("The Guide"));
             assert_eq!(metas[0].n_chunks, 3);
-            let neighbours = source
-                .chunks(&[(key.clone(), vec![0, 2])])
-                .expect("neighbours");
+            let neighbours = source.chunks(&[(key.clone(), vec![0, 2])]).expect("neighbours");
             assert_eq!(
                 neighbours.iter().map(|chunk| chunk.text.as_str()).collect::<Vec<_>>(),
                 ["alpha", "gamma"]

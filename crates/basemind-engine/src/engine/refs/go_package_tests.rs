@@ -7,9 +7,9 @@ use crate::engine::MapCache;
 use crate::engine::files::IndexedFiles;
 use crate::engine::refs::resolution::UseSources;
 use crate::engine::types::refs::{ReferenceHit, Resolution};
+use crate::path::RelPath;
 use crate::scanner::{ScanSource, scan};
 use crate::store::{Store, VIEW_WORKING};
-use crate::path::RelPath;
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -85,8 +85,14 @@ fn packages() -> Vec<(&'static str, &'static str)> {
         (B, "package b\n\nfunc New() {}\n"),
         ("main.go", "package main\n\nimport \"x/b\"\n\nfunc main() { b.New() }\n"),
         ("use.go", "package main\n\nimport \"x/a\"\n\nfunc use() { a.New() }\n"),
-        ("alias.go", "package main\n\nimport z \"x/a\"\n\nfunc alias() { z.New() }\n"),
-        ("local.go", "package main\n\nfunc local() {\n\tb := Thing{}\n\tb.New()\n}\n"),
+        (
+            "alias.go",
+            "package main\n\nimport z \"x/a\"\n\nfunc alias() { z.New() }\n",
+        ),
+        (
+            "local.go",
+            "package main\n\nfunc local() {\n\tb := Thing{}\n\tb.New()\n}\n",
+        ),
         (
             "shadow_import.go",
             "package main\n\nimport \"x/b\"\n\nfunc shadow() {\n\tb := Thing{}\n\tb.New()\n}\n",
@@ -124,7 +130,10 @@ fn a_matching_import_an_alias_and_the_own_package_stay_name_only() {
 #[test]
 fn a_local_shadowing_an_import_is_not_elsewhere() {
     let fixture = Fixture::new(&packages());
-    assert_eq!(fixture.grade(A, "shadow_import.go", "b.New", "New"), Resolution::NameOnly);
+    assert_eq!(
+        fixture.grade(A, "shadow_import.go", "b.New", "New"),
+        Resolution::NameOnly
+    );
 }
 
 /// A receiver the file never imports is a local variable, not a package.
@@ -159,7 +168,10 @@ fn a_plain_call_or_a_root_definition_is_not_graded() {
         ("root.go", "package root\n\nfunc New() {}\n"),
     ]);
     assert_eq!(fixture.grade(A, "main.go", "New()", "New"), Resolution::NameOnly);
-    assert_eq!(fixture.grade("root.go", "root.go", "New()", "New"), Resolution::NameOnly);
+    assert_eq!(
+        fixture.grade("root.go", "root.go", "New()", "New"),
+        Resolution::NameOnly
+    );
 }
 
 #[test]

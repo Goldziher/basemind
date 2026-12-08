@@ -66,10 +66,7 @@ impl MemoryBackend {
     /// echoes its own writes reads this; the scan's parity tests count a pass's writes with it.
     #[must_use]
     pub fn upserted(&self) -> Vec<(Collection, RowKey)> {
-        self.upserted
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.upserted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The rows of one table; the parity tests compare what a scan wrote with its sidecar.
@@ -160,10 +157,7 @@ impl VectorBackend for MemoryBackend {
                 let dying: ahash::AHashSet<&str> = keys.iter().map(|key| key.0.as_str()).collect();
                 table.retain(|key, row| {
                     !dying.contains(key.0.as_str())
-                        && !row
-                            .parent
-                            .as_deref()
-                            .is_some_and(|parent| dying.contains(parent))
+                        && !row.parent.as_deref().is_some_and(|parent| dying.contains(parent))
                 });
             }
             // A memory row is located by its whole identity and by the filter's scope,
@@ -194,20 +188,15 @@ impl VectorBackend for MemoryBackend {
             // (the Lance document store answers the same question this way). One pass over the rows,
             // so asking about every live document stays linear in the scan.
             Collection::Documents => {
-                let parents: ahash::AHashSet<&str> = table
-                    .values()
-                    .filter_map(|row| row.parent.as_deref())
-                    .collect();
+                let parents: ahash::AHashSet<&str> = table.values().filter_map(|row| row.parent.as_deref()).collect();
                 keys.iter()
                     .filter(|key| parents.contains(key.0.as_str()))
                     .cloned()
                     .collect()
             }
-            Collection::Code | Collection::Memory => keys
-                .iter()
-                .filter(|key| table.contains_key(*key))
-                .cloned()
-                .collect(),
+            Collection::Code | Collection::Memory => {
+                keys.iter().filter(|key| table.contains_key(*key)).cloned().collect()
+            }
         }))
     }
 

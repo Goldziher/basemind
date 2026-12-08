@@ -8,6 +8,16 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+/// These tests each scan their own repository and then run the built binary against it. One at a
+/// time: two one-shot servers briefly contending for a group index is a legitimate `busy` answer,
+/// and these tests assert answers. nextest gives every test its own process, so this binds only a
+/// plain `cargo test`, where they share one.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn git(root: &Path, args: &[&str]) {
     let status = basemind::testing::git_command()
         .args(args)
@@ -59,6 +69,10 @@ fn basemind(root: &Path, args: &[&str]) -> Output {
         .arg("--root")
         .arg(root)
         .args(args)
+        // A daemon left from an earlier call scans changed files in the background, and a query
+        // that lands mid-rescan answers with the lifecycle refusal instead of reaching the usage
+        // check it is here to exercise.
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .output()
         .expect("run basemind")
 }
@@ -77,6 +91,7 @@ fn json(root: &Path, args: &[&str]) -> Value {
 
 #[test]
 fn a_symbol_briefing_names_its_definition_callers_callees_importers_and_history() {
+    let _serial = serial();
     let dir = crate_with_callers();
     let root = dir.path();
 
@@ -123,6 +138,7 @@ fn a_symbol_briefing_names_its_definition_callers_callees_importers_and_history(
 
 #[test]
 fn a_file_briefing_names_its_outline_imports_importers_and_owners() {
+    let _serial = serial();
     let dir = crate_with_callers();
     let root = dir.path();
     let file = json(root, &["code", "explain", "src/a.rs"]);
@@ -142,6 +158,7 @@ fn a_file_briefing_names_its_outline_imports_importers_and_owners() {
 
 #[test]
 fn depth_is_a_flag_of_symbol_briefings_only() {
+    let _serial = serial();
     let dir = crate_with_callers();
     let root = dir.path();
     let deep = json(
@@ -160,6 +177,7 @@ fn depth_is_a_flag_of_symbol_briefings_only() {
 
 #[test]
 fn a_malformed_request_exits_with_a_usage_error() {
+    let _serial = serial();
     let dir = crate_with_callers();
     let root = dir.path();
     let unknown = basemind(root, &["code", "explain", "nowhere"]);
@@ -178,6 +196,7 @@ fn a_malformed_request_exits_with_a_usage_error() {
 /// gold scores 1 and a wrong one 0.
 #[test]
 fn the_explain_eval_kind_scores_the_briefing() {
+    let _serial = serial();
     let dir = crate_with_callers();
     let root = dir.path();
     let tasks = root.join("tasks.jsonl");

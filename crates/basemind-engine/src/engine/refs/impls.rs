@@ -59,11 +59,10 @@ pub(crate) fn run_find_implementations(
     // A base pinned to a definition has one language family; an unpinned name has one only when
     // every definition of it falls in the same family, and a name defined in several families is
     // answered across them with a note.
-    let (family, family_note) =
-        match pinned_family {
-            Some(family) => (Some(family.to_string()), None),
-            None => definition_family(idx, cache, &params.trait_name, matching),
-        };
+    let (family, family_note) = match pinned_family {
+        Some(family) => (Some(family.to_string()), None),
+        None => definition_family(idx, cache, &params.trait_name, matching),
+    };
     let page = scan_impls_session(
         idx,
         cache,
@@ -124,8 +123,7 @@ fn external_base_note(
     total: usize,
     matching: Matching,
 ) -> Vec<String> {
-    let external =
-        total == 0 && matching == Matching::Exact && idx.symbols_by_name_lookup(trait_name, 1).is_empty();
+    let external = total == 0 && matching == Matching::Exact && idx.symbols_by_name_lookup(trait_name, 1).is_empty();
     if !external {
         return Vec::new();
     }
@@ -319,7 +317,11 @@ pub(crate) fn scan_impls_session(
         limit,
         cursor_after,
         |rel, lang| cache.language_of(rel) == Some(lang),
-        |rel, family| cache.language_of(rel).is_none_or(|lang| language_family(lang) == family),
+        |rel, family| {
+            cache
+                .language_of(rel)
+                .is_none_or(|lang| language_family(lang) == family)
+        },
         |rel, start_byte| resolve_impl_row_col(cache, rel, start_byte),
     )
 }

@@ -160,6 +160,24 @@ async fn started() -> (TempDir, Client) {
     started_with(&[]).await
 }
 
+/// A server with nothing running in the background, so the index stays exactly as the scan left it.
+async fn serve_frozen(root: &Path) -> Client {
+    let transport = basemind::mcp::serve_in_memory_frozen(root, "working")
+        .await
+        .expect("in-memory serve");
+    ().serve(transport).await.expect("rmcp handshake")
+}
+
+/// Like [`started`], but nothing indexes in the background. A test that writes a file after the
+/// scan and expects it to stay unindexed needs this: the live watcher indexes it within a debounce,
+/// which is a race the test cannot win on every platform.
+async fn started_frozen() -> (TempDir, Client) {
+    let dir = fixture_with(&[]);
+    scan(dir.path());
+    let client = serve_frozen(dir.path()).await;
+    (dir, client)
+}
+
 async fn started_with(extra: &[(&str, &str)]) -> (TempDir, Client) {
     let dir = fixture_with(extra);
     serve_synced(dir).await

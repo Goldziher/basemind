@@ -367,48 +367,46 @@ pub fn rank_backend(
             lane: LANE_VECTOR.to_string(),
             reason: format!("the embedding model could not run: {reason}"),
         }),
-        Ok(embed) => {
-            match embed(query) {
-                Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
-                    lane: LANE_VECTOR.to_string(),
-                    reason: format!("the embedding model could not run: {reason}"),
-                }),
-                Ok(vector) => {
-                    if vector.len() != usize::from(ns.dim) {
-                        ranking.lanes_unavailable.push(DocLaneUnavailable {
-                            lane: LANE_VECTOR.to_string(),
-                            reason: format!(
-                                "the query vector has {} dimensions, the namespace holds {}",
-                                vector.len(),
-                                ns.dim
-                            ),
-                        });
-                    } else {
-                        let hits = host_project(
-                            cancelled,
-                            widening,
-                            |k| backend.nearest(ns, Collection::Documents, &vector, &filter, k),
-                            to_hit,
-                        );
-                        match hits {
-                            Ok((hits, capped)) => {
-                                ranking.lanes_ran.push(LANE_VECTOR.to_string());
-                                ranking.vector_mode = Some("exact".to_string());
-                                if capped {
-                                    ranking.truncated_reason = Some("liveness_depth".to_string());
-                                }
-                                lanes.push((LANE_VECTOR, hits));
+        Ok(embed) => match embed(query) {
+            Err(reason) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                lane: LANE_VECTOR.to_string(),
+                reason: format!("the embedding model could not run: {reason}"),
+            }),
+            Ok(vector) => {
+                if vector.len() != usize::from(ns.dim) {
+                    ranking.lanes_unavailable.push(DocLaneUnavailable {
+                        lane: LANE_VECTOR.to_string(),
+                        reason: format!(
+                            "the query vector has {} dimensions, the namespace holds {}",
+                            vector.len(),
+                            ns.dim
+                        ),
+                    });
+                } else {
+                    let hits = host_project(
+                        cancelled,
+                        widening,
+                        |k| backend.nearest(ns, Collection::Documents, &vector, &filter, k),
+                        to_hit,
+                    );
+                    match hits {
+                        Ok((hits, capped)) => {
+                            ranking.lanes_ran.push(LANE_VECTOR.to_string());
+                            ranking.vector_mode = Some("exact".to_string());
+                            if capped {
+                                ranking.truncated_reason = Some("liveness_depth".to_string());
                             }
-                            Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
-                            Err(LaneError::Failed(reason)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
-                                lane: LANE_VECTOR.to_string(),
-                                reason,
-                            }),
+                            lanes.push((LANE_VECTOR, hits));
                         }
+                        Err(LaneError::Cancelled) => return Err(DocsSearchError::Cancelled),
+                        Err(LaneError::Failed(reason)) => ranking.lanes_unavailable.push(DocLaneUnavailable {
+                            lane: LANE_VECTOR.to_string(),
+                            reason,
+                        }),
                     }
                 }
             }
-        }
+        },
     }
 
     stop()?;

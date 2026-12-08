@@ -524,7 +524,10 @@ impl VectorBackend for LanceBackend {
                 for key in &wanted {
                     let (scope, visibility, owner) = self.memory_namespace(ns, key);
                     let stamps = store.memory_stamps(scope, visibility, owner)?;
-                    if stamps.stamps.contains_key(crate::vector_backend::memory_note_key(&RowKey(key.clone()))) {
+                    if stamps
+                        .stamps
+                        .contains_key(crate::vector_backend::memory_note_key(&RowKey(key.clone())))
+                    {
                         present.insert(RowKey(key.clone()));
                     }
                 }
@@ -560,9 +563,7 @@ impl VectorBackend for LanceBackend {
                 for ((scope, visibility, owner), group) in groups {
                     let stamps = store.memory_stamps(&scope, &visibility, &owner)?;
                     for key in group {
-                        if let Some(updated_at) =
-                            stamps.stamps.get(crate::vector_backend::memory_note_key(key))
-                        {
+                        if let Some(updated_at) = stamps.stamps.get(crate::vector_backend::memory_note_key(key)) {
                             found.insert(key.clone(), *updated_at);
                         }
                     }
@@ -574,12 +575,7 @@ impl VectorBackend for LanceBackend {
         }
     }
 
-    fn clear(
-        &self,
-        ns: &VectorNamespace,
-        collection: Collection,
-        filter: &Filter,
-    ) -> Result<(), RetrievalError> {
+    fn clear(&self, ns: &VectorNamespace, collection: Collection, filter: &Filter) -> Result<(), RetrievalError> {
         self.check(ns)?;
         match collection {
             Collection::Memory => {
@@ -616,7 +612,11 @@ impl VectorBackend for LanceBackend {
                         .collect();
                     parts.push(format!("array_has_any(tags, [{}])", list.join(", ")));
                 }
-                let predicate = if parts.is_empty() { "true".to_string() } else { parts.join(" AND ") };
+                let predicate = if parts.is_empty() {
+                    "true".to_string()
+                } else {
+                    parts.join(" AND ")
+                };
                 store.clear_memory_where(&predicate).map(|_| ())
             }
             Collection::Code | Collection::Documents => Err(RetrievalError::Store(

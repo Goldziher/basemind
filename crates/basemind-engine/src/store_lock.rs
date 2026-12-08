@@ -220,7 +220,9 @@ pub fn acquire_lock_waiting_as(
     wait: std::time::Duration,
 ) -> Result<LockGuard, StoreError> {
     const LOCK_BACKOFF_MS: u128 = 20;
-    let attempts = u32::try_from(wait.as_millis() / LOCK_BACKOFF_MS).unwrap_or(u32::MAX).max(1);
+    let attempts = u32::try_from(wait.as_millis() / LOCK_BACKOFF_MS)
+        .unwrap_or(u32::MAX)
+        .max(1);
     acquire_lock_within(basemind_dir, holder, attempts)
 }
 

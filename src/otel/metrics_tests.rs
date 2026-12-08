@@ -71,6 +71,11 @@ fn the_embedding_metrics_carry_no_attributes() {
     assert_eq!(metrics[1]["name"], EMBED_BATCH_DURATION);
     assert_eq!(metrics[1]["histogram"]["dataPoints"][0]["count"], "2");
     for metric in [&metrics[0]["sum"], &metrics[1]["histogram"]] {
-        assert_eq!(metric["dataPoints"][0]["attributes"], json!([]));
+        // OTLP JSON follows proto3: a repeated field with no entries is omitted, not `[]`.
+        assert_eq!(
+            metric["dataPoints"][0].get("attributes"),
+            None,
+            "a point with no labels omits the field: {metric}"
+        );
     }
 }

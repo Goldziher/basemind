@@ -89,10 +89,7 @@ impl NamespaceIndex {
 
     /// The files declaring `namespace`, or none.
     fn files_in(&self, namespace: &str) -> &[String] {
-        self.files_by_namespace
-            .get(namespace)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.files_by_namespace.get(namespace).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Whether `file` declares `name`.
@@ -149,11 +146,7 @@ pub(crate) struct NamespaceCache {
 impl NamespaceCache {
     /// The index for `generation` (the file map's scan generation), built when the cached one
     /// describes an older generation.
-    pub(crate) fn get_or_build(
-        &self,
-        generation: u64,
-        build: impl FnOnce() -> NamespaceIndex,
-    ) -> Arc<NamespaceIndex> {
+    pub(crate) fn get_or_build(&self, generation: u64, build: impl FnOnce() -> NamespaceIndex) -> Arc<NamespaceIndex> {
         let mut built = self.built.lock().unwrap_or_else(|poison| poison.into_inner());
         if let Some((at, index)) = built.as_ref()
             && *at == generation
@@ -192,7 +185,11 @@ pub(crate) fn namespace_target(
     }
     // A class import always names a type in the last segment: the namespace is a strict prefix.
     // A C# `using Foo.Bar;` may name either, so its last segment is tried as a namespace too.
-    let deepest = if last_is_type { parts.len().saturating_sub(1) } else { parts.len() };
+    let deepest = if last_is_type {
+        parts.len().saturating_sub(1)
+    } else {
+        parts.len()
+    };
     let mut saw_namespace = false;
     for len in (1..=deepest).rev() {
         let namespace = parts[..len].join(&separator.to_string());
@@ -237,8 +234,8 @@ impl CSharpNamespaces {
             .iter()
             .filter_map(|import| {
                 let (parts, is_static) = using_parts(&import.raw)?;
-                let target = namespace_target(probe, namespaces, &parts, '.', is_static)
-                    .unwrap_or(ModuleTarget::External);
+                let target =
+                    namespace_target(probe, namespaces, &parts, '.', is_static).unwrap_or(ModuleTarget::External);
                 Some(ModuleImport {
                     anchor: import.start_byte,
                     specifier: import.raw.clone(),
@@ -267,7 +264,12 @@ fn using_parts(raw: &str) -> Option<(Vec<String>, bool)> {
         Some(rest) => (rest.trim(), true),
         None => (rest, false),
     };
-    let parts: Vec<String> = rest.split('.').map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect();
+    let parts: Vec<String> = rest
+        .split('.')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
     (!parts.is_empty()).then_some((parts, is_static))
 }
 
@@ -318,8 +320,8 @@ fn specifier_imports(
     for import in imports {
         for (parts, last_is_type) in parse(&import.raw) {
             let specifier = parts.join(&separator.to_string());
-            let target = namespace_target(probe, namespaces, &parts, separator, last_is_type)
-                .unwrap_or(ModuleTarget::External);
+            let target =
+                namespace_target(probe, namespaces, &parts, separator, last_is_type).unwrap_or(ModuleTarget::External);
             out.push(ModuleImport {
                 anchor: import.start_byte,
                 specifier,
@@ -342,7 +344,12 @@ fn kotlin_specifiers(raw: &str) -> Vec<ParsedImport> {
         Some(rest) => (rest, true),
         None => (rest, false),
     };
-    let parts: Vec<String> = rest.split('.').map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect();
+    let parts: Vec<String> = rest
+        .split('.')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
     (!parts.is_empty()).then_some((parts, !wildcard)).into_iter().collect()
 }
 
@@ -447,7 +454,11 @@ mod tests {
         let targets = resolve_csharp(
             &index,
             &["src/A.cs", "src/B.cs"],
-            &["using Acme.Shapes;", "using Acme.Gone;", "using static Acme.Shapes.Circle;"],
+            &[
+                "using Acme.Shapes;",
+                "using Acme.Gone;",
+                "using static Acme.Shapes.Circle;",
+            ],
         );
         assert_eq!(
             targets,
@@ -467,7 +478,10 @@ mod tests {
         ]);
         let mut probes = ProbeSet::default();
         let lookup = |rel: &str| rel.starts_with("app/");
-        let imports = [import("import com.acme.shapes.Circle"), import("import com.acme.shapes.*")];
+        let imports = [
+            import("import com.acme.shapes.Circle"),
+            import("import com.acme.shapes.*"),
+        ];
         let mut resolver = KotlinNamespaces;
         let targets: Vec<ModuleTarget> = resolver
             .resolve(
@@ -552,7 +566,10 @@ mod tests {
             "src/Shape.cs",
             &outline(
                 "csharp",
-                vec![symbol("Acme.Shapes", SymbolKind::Module), symbol("Shape", SymbolKind::Class)],
+                vec![
+                    symbol("Acme.Shapes", SymbolKind::Module),
+                    symbol("Shape", SymbolKind::Class),
+                ],
             ),
         );
         index.add_file(
@@ -566,7 +583,11 @@ mod tests {
             ),
         );
         let index = index.finish();
-        let targets = resolve_csharp(&index, &["src/Shape.cs", "src/Factory.cs"], &["using static Acme.Shapes.Shape;"]);
+        let targets = resolve_csharp(
+            &index,
+            &["src/Shape.cs", "src/Factory.cs"],
+            &["using static Acme.Shapes.Shape;"],
+        );
         assert_eq!(
             targets,
             [files(&["src/Shape.cs"])],
@@ -604,7 +625,11 @@ mod tests {
             .into_iter()
             .map(|import| import.target)
             .collect();
-        assert_eq!(targets, [files(&["app/Util.kt"])], "a Kotlin import names a function directly");
+        assert_eq!(
+            targets,
+            [files(&["app/Util.kt"])],
+            "a Kotlin import names a function directly"
+        );
     }
 
     #[test]
@@ -621,8 +646,14 @@ mod tests {
             namespace_target(&mut probe, &index, &parts, '.', false),
             Some(ModuleTarget::Files(_))
         ));
-        assert!(probes.contains("src"), "a file added beside Shape.cs reaches the importer");
-        assert!(!probes.contains("src/Shape.cs"), "the file itself proves nothing about a new one");
+        assert!(
+            probes.contains("src"),
+            "a file added beside Shape.cs reaches the importer"
+        );
+        assert!(
+            !probes.contains("src/Shape.cs"),
+            "the file itself proves nothing about a new one"
+        );
     }
 
     #[test]

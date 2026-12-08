@@ -344,10 +344,7 @@ fn flush_code_batches_if_any(store: &mut Store, config: &Config, filters: &Filte
     if batches.is_empty() {
         return;
     }
-    let _ = filters
-        .retrieval
-        .vectors
-        .write_code_rows(store, batches, config);
+    let _ = filters.retrieval.vectors.write_code_rows(store, batches, config);
 }
 
 #[cfg(not(feature = "code-search"))]

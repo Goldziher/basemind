@@ -36,12 +36,7 @@ struct SwiftPackage {
 }
 
 impl SwiftPackages {
-    pub(crate) fn resolve(
-        &mut self,
-        probe: &mut Probe<'_>,
-        importer: &str,
-        imports: &[Import],
-    ) -> Vec<ModuleImport> {
+    pub(crate) fn resolve(&mut self, probe: &mut Probe<'_>, importer: &str, imports: &[Import]) -> Vec<ModuleImport> {
         let package = self.package_of(probe, importer);
         imports
             .iter()
@@ -75,9 +70,10 @@ impl SwiftPackages {
             let parsed = match self.packages.get(&manifest) {
                 Some(known) => known.clone(),
                 None => {
-                    let parsed = resolver_io::read_to_string(&probe.root.join(&manifest), resolver_io::Coverage::Probed)
-                        .ok()
-                        .map(|text| SwiftPackage::parse(&text));
+                    let parsed =
+                        resolver_io::read_to_string(&probe.root.join(&manifest), resolver_io::Coverage::Probed)
+                            .ok()
+                            .map(|text| SwiftPackage::parse(&text));
                     self.packages.insert(manifest.clone(), parsed.clone());
                     parsed
                 }
@@ -161,8 +157,7 @@ impl SwiftPackage {
             let Some(name) = string_argument(body, "name") else {
                 continue;
             };
-            let dir = string_argument(body, "path")
-                .unwrap_or_else(|| default_dir(kind, &name));
+            let dir = string_argument(body, "path").unwrap_or_else(|| default_dir(kind, &name));
             targets.insert(name, dir);
         }
         Self { targets }
@@ -335,6 +330,9 @@ mod tests {
     #[test]
     fn a_test_target_defaults_to_its_tests_directory() {
         let package = SwiftPackage::parse("targets: [.testTarget(name: \"AppTests\")]");
-        assert_eq!(package.targets.get("AppTests").map(String::as_str), Some("Tests/AppTests"));
+        assert_eq!(
+            package.targets.get("AppTests").map(String::as_str),
+            Some("Tests/AppTests")
+        );
     }
 }

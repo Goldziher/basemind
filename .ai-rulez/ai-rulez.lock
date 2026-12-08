@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.16.0'
+ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:98efa11fb0b119c128eb8f07e91fb0fb0e97192cc7be1c5df17a54a7cbefd202'
+tree = 'sha256:9596c5ac31f3fdba964f600571190ad642a68e8780b1bd238778fd996d67caf2'
 
 [[served]]
 name = 'adr-workflow'
@@ -232,7 +232,7 @@ digest = 'sha256:c56f2040b16431b6bb0ee7a3f41c88566519060078e277aa80b435173283d0f
 kind = 'context'
 id = 'mcp-surface'
 path = 'context/mcp-surface.md'
-digest = 'sha256:f77eca8d66263e5f3d1b2149596500af99e5f7eed29ff49044d825a268862dcf'
+digest = 'sha256:d9e63cb3fdd66ad4f9657ca8bc1f8098d1f40a21719fa01bb68d72fb091881c3'
 
 [[item]]
 kind = 'context'
@@ -244,7 +244,7 @@ digest = 'sha256:e9c6df79b2a88560e4f432fdaab739d857fad86e3a536603afdb6537ae90c90
 kind = 'context'
 id = 'scanner-pipeline'
 path = 'context/scanner-pipeline.md'
-digest = 'sha256:a87ff53a4bae04497ab6a45e12d341d267681284f1b93cb43a9487cff577486d'
+digest = 'sha256:675b7d0c820a6f4cb2b11c78876fbca44769db49ce4664417c259120a448251e'
 
 [[item]]
 kind = 'rule'
@@ -286,7 +286,7 @@ digest = 'sha256:9b08b2235ee349531da00c205b383679de8321bcbcc5d519ed527fdc0e13904
 kind = 'rule'
 id = 'release-versioning'
 path = 'rules/release-versioning.md'
-digest = 'sha256:760d4b94875800da53e49702ca974ca34c93bc88cc92e1302df78f3d89d5e28a'
+digest = 'sha256:a60ee23e61ddbb92dda2822c82a03322bb6557aeedab5fba9f412231d96bda95'
 
 [[item]]
 kind = 'rule'

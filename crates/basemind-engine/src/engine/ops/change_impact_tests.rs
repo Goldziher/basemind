@@ -249,7 +249,10 @@ mod scanned {
             .expect("gone is removed");
         assert_eq!(gone.change, SymbolChangeKind::Removed);
         let dependents = gone.dependents.as_ref().expect("the base index answers");
-        assert_eq!((dependents.side.as_str(), dependents.revision.as_str()), ("base", base.as_str()));
+        assert_eq!(
+            (dependents.side.as_str(), dependents.revision.as_str()),
+            ("base", base.as_str())
+        );
         assert_eq!(
             dependents.callers,
             [
