@@ -327,14 +327,31 @@ impl ServerHandler for BasemindServer {
     }
 
     /// `completion/complete`: autocomplete a prompt argument from the indexed code map (symbol
-    /// names for `trace-symbol`, file paths for `explain-file`). Pure in-RAM prefix scan.
+    /// names for `trace-symbol`, file paths for `explain-file`). A scan of the code map, which can
+    /// re-read blobs, so it runs on a blocking thread under a medium-lane permit like any other
+    /// whole-corpus read.
     async fn complete(
         &self,
         request: CompleteRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CompleteResult, rmcp::ErrorData> {
         self.state.await_cache_ready().await;
-        Ok(self.complete_argument(&request))
+        let admission = self
+            .heavy_admission
+            .admit(super::admission::WorkClass::Medium)
+            .await
+            .map_err(rmcp::ErrorData::from)?;
+        let server = self.clone();
+        super::admission::holding(std::sync::Arc::new(admission), async move {
+            let held = super::admission::held();
+            tokio::task::spawn_blocking(move || {
+                let _held = held;
+                server.complete_argument(&request)
+            })
+            .await
+            .map_err(|join| crate::dispatch::task_failed(&join))
+        })
+        .await
     }
 
     fn get_info(&self) -> ServerConfig {
