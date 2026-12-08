@@ -120,7 +120,8 @@ mod windows {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
+        #[link_name = "K32GetProcessMemoryInfo"]
+        fn working_set_of_handle(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
     }
 
@@ -128,7 +129,7 @@ mod windows {
     /// already holds.
     pub(super) fn resident_bytes_of(pid: u32) -> Option<u64> {
         // SAFETY: `OpenProcess` returns either a valid handle or 0; a zero handle is never passed
-        // to `K32GetProcessMemoryInfo` or `CloseHandle`.
+        // to `working_set_of_handle` or `CloseHandle`.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle == 0 {
@@ -138,7 +139,7 @@ mod windows {
                 cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
                 ..ProcessMemoryCounters::default()
             };
-            let ok = K32GetProcessMemoryInfo(handle, &mut counters, counters.cb);
+            let ok = working_set_of_handle(handle, &mut counters, counters.cb);
             CloseHandle(handle);
             (ok != 0).then_some(counters.working_set_size as u64)
         }

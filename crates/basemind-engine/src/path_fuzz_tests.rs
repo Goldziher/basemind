@@ -61,6 +61,8 @@ proptest! {
 
     #[test]
     fn a_normalised_key_is_made_of_plain_segments(path in user_path()) {
+        // A Windows device or UNC prefix (`//./a`) is part of the key by design, not a segment.
+        prop_assume!(!Path::new(&path).components().any(|c| matches!(c, Component::Prefix(_))));
         if let Some(key) = normalize_query_path(&path, Path::new(ROOT)) {
             prop_assert!(!key.is_empty());
             assert_plain_segments(&key)?;
