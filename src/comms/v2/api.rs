@@ -652,10 +652,15 @@ pub fn normalize_thread_paths(paths: &[RelPath]) -> Result<Vec<RelPath>, CommsEr
     Ok(paths)
 }
 
+/// The Unicode line and paragraph separators: not control characters, yet each ends a line.
+const LINE_SEPARATOR: char = '\u{2028}';
+const PARAGRAPH_SEPARATOR: char = '\u{2029}';
+
 /// The subject a new thread stores: trimmed, one non-empty line of at most [`MAX_SUBJECT_BYTES`].
 pub fn normalize_subject(subject: &str) -> Result<String, CommsError> {
     let subject = subject.trim();
-    if subject.is_empty() || subject.len() > MAX_SUBJECT_BYTES || subject.chars().any(char::is_control) {
+    let breaks_the_line = |c: char| c.is_control() || matches!(c, LINE_SEPARATOR | PARAGRAPH_SEPARATOR);
+    if subject.is_empty() || subject.len() > MAX_SUBJECT_BYTES || subject.chars().any(breaks_the_line) {
         return Err(CommsError::InvalidSubject { max: MAX_SUBJECT_BYTES });
     }
     Ok(subject.to_string())

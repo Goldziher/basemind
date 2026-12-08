@@ -303,7 +303,14 @@ fn subject_is_one_trimmed_bounded_line() {
     );
     assert_eq!(normalize_subject(&"s".repeat(200)), Ok("s".repeat(200)));
     let too_long = "s".repeat(201);
-    for bad in ["", "   ", "two\nlines", too_long.as_str()] {
+    for bad in [
+        "",
+        "   ",
+        "two\nlines",
+        "two\u{2028}lines",
+        "two\u{2029}paragraphs",
+        too_long.as_str(),
+    ] {
         assert_eq!(
             normalize_subject(bad),
             Err(CommsError::InvalidSubject { max: 200 }),
