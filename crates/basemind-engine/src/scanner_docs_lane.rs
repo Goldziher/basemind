@@ -391,7 +391,7 @@ fn unchanged_refusal(
             &filters.doc_guard_digest,
             limit_mb,
         )
-        .then(|| meta.len())
+        .then_some(meta.len())
 }
 
 /// The entry a `Deferred` pass records. A document whose vectors are still to come is recorded as
