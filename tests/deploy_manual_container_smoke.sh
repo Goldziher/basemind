@@ -89,6 +89,15 @@ impl ExampleService {
     pub fn run(&self) {}
 }
 RS
+# poly's commit gate exports GIT_DIR and GIT_INDEX_FILE; the fixture must not inherit them.
+while IFS= read -r git_var; do
+  unset "$git_var"
+done < <(git rev-parse --local-env-vars)
+# The example runs in a checkout; the root guard refuses a directory that is neither a git
+# repository nor one holding a basemind config.
+git -C "$fixture" init -q
+git -C "$fixture" add service.rs
+git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid commit -q -m "fixture"
 chmod -R a+rX "$fixture"
 
 # The scan writes under the image's /data volume, so the checkout is mounted read-only.
