@@ -969,6 +969,7 @@ impl<'a> Builder<'a> {
             {
                 panic!("index already remapped")
             }
+            next_local_id += 1;
         }
 
         for node_ref in self.graph.iter_nodes().skip(self.injected_node_count) {
