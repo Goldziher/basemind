@@ -28,6 +28,9 @@ use serde_json::{Value, json};
 use super::BasemindServer;
 use super::admission::WorkClass;
 use super::echo::bounded;
+use super::tool_contract::{redaction_for, scrub};
+use crate::engine::EngineError;
+use crate::engine::error_kind::ErrorKind;
 use super::server_handler::LIST_CACHE_TTL_MS;
 
 const SCHEME: &str = "basemind://";
@@ -138,6 +141,19 @@ pub(super) fn outline_uri(path: &str) -> String {
     uri
 }
 
+/// The JSON-RPC error a failed read reports, in the code its kind stands for (unmarked: internal).
+fn failure(kind: Option<ErrorKind>, message: String) -> McpError {
+    let error = match kind {
+        Some(ErrorKind::InvalidArgument) => EngineError::invalid_argument(message),
+        Some(ErrorKind::Unavailable) => EngineError::unavailable(message),
+        Some(ErrorKind::IndexUnavailable) => EngineError::index_unavailable(message),
+        Some(ErrorKind::Busy) => EngineError::busy(message),
+        Some(ErrorKind::Cancelled) => EngineError::Cancelled,
+        Some(ErrorKind::Internal) | None => EngineError::internal(message),
+    };
+    crate::dispatch::mcp_error(error)
+}
+
 /// First text block of a tool result, or an error when the tool reported one.
 fn tool_text(result: CallToolResult, uri: &str) -> Result<String, McpError> {
     let text = result.content.iter().find_map(|block| match block {
@@ -145,10 +161,8 @@ fn tool_text(result: CallToolResult, uri: &str) -> Result<String, McpError> {
         _ => None,
     });
     if result.is_error == Some(true) {
-        return Err(McpError::invalid_params(
-            text.unwrap_or_else(|| format!("reading {uri} failed")),
-            None,
-        ));
+        let message = text.unwrap_or_else(|| format!("reading {} failed", bounded(uri)));
+        return Err(failure(ErrorKind::marked(result.structured_content.as_ref()), message));
     }
     text.ok_or_else(|| McpError::internal_error(format!("{uri}: tool returned no text content"), None))
 }
@@ -192,6 +206,13 @@ impl BasemindServer {
 
     /// `resources/read`: parse the URI, then run the body of the equivalent tool.
     pub(super) async fn read_resource_uri(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
+        self.read_resource_unredacted(uri)
+            .await
+            .map_err(|error| scrub(&redaction_for(&self.state.shared.root), error))
+    }
+
+    /// [`Self::read_resource_uri`] before its failures are redacted of host paths.
+    async fn read_resource_unredacted(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
         let parsed = parse_uri(uri)
             .map_err(|message| McpError::invalid_params(message, Some(json!({ "uri": bounded(uri) }))))?;
         let _admission = self
@@ -250,12 +271,44 @@ fn contents(uri: &str, text: String, mime: &str) -> ReadResourceResult {
 }
 
 fn from_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, McpError> {
-    serde_json::from_value(args).map_err(|e| McpError::internal_error(format!("resource params: {e}"), None))
+    serde_json::from_value(args).map_err(|e| McpError::invalid_params(format!("resource params: {}", bounded(&e.to_string())), None))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed_result(kind: ErrorKind) -> CallToolResult {
+        super::super::tool_contract::tool_error(kind, "it failed")
+    }
+
+    /// A failed mirrored read keeps the kind its tool result carried instead of reading as a bad URI.
+    #[test]
+    fn a_failed_read_keeps_the_kind_of_its_tool_result() {
+        use rmcp::model::ErrorCode;
+
+        let cases = [
+            (ErrorKind::InvalidArgument, ErrorCode::INVALID_PARAMS),
+            (ErrorKind::Unavailable, ErrorCode::INVALID_REQUEST),
+            (ErrorKind::IndexUnavailable, ErrorCode::INVALID_REQUEST),
+            (ErrorKind::Busy, ErrorCode::INVALID_REQUEST),
+            (ErrorKind::Internal, ErrorCode::INTERNAL_ERROR),
+        ];
+        for (kind, code) in cases {
+            let error = tool_text(failed_result(kind), "basemind://status").expect_err("a failure");
+            assert_eq!(error.code, code, "{}", kind.code());
+            assert_eq!(super::super::tool_contract::kind_of(&error), kind, "{}", kind.code());
+        }
+    }
+
+    /// Params that do not parse come from the caller's URI, so they are the caller's to fix.
+    #[test]
+    fn unparsable_resource_params_are_invalid_params() {
+        let error = from_args::<super::super::types_tools::CodeOutlineParams>(json!({ "path": 5 }))
+            .err()
+            .expect("a number is not a path");
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    }
 
     #[test]
     fn parses_static_and_templated_uris() {
