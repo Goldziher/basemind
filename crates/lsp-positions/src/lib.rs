@@ -182,28 +182,30 @@ impl Offset {
     ///
     /// [lsp-utf16]: https://microsoft.github.io/language-server-protocol/specification#textDocuments
     pub fn all_chars(line: &str) -> impl Iterator<Item = Offset> + '_ {
-        let mut grapheme_utf8_offsets = line
+        let mut grapheme_starts = line
             .grapheme_indices(true)
-            .map(|(utf8_offset, cluster)| Range {
-                start: utf8_offset,
-                end: utf8_offset + cluster.len(),
-            })
+            .map(|(utf8_offset, _)| utf8_offset)
             .peekable();
+        let line_len = line.len();
+        let mut clusters_started = 0;
         line.chars()
             .chain(std::iter::once(' '))
             .scan(Offset::default(), move |offset, ch| {
-                let result = Some(*offset);
-                if grapheme_utf8_offsets
-                    .peek()
-                    .map(|r| r.start == offset.utf8_offset)
-                    .unwrap_or(true)
-                {
-                    grapheme_utf8_offsets.next();
-                    offset.grapheme_offset += 1;
+                let mut result = *offset;
+                if offset.utf8_offset >= line_len {
+                    // The end-of-line sentinel sits after every cluster.
+                    result.grapheme_offset = clusters_started;
+                } else {
+                    if grapheme_starts.peek() == Some(&offset.utf8_offset) {
+                        grapheme_starts.next();
+                        clusters_started += 1;
+                    }
+                    // A character belongs to the cluster that started at or before it.
+                    result.grapheme_offset = clusters_started - 1;
                 }
                 offset.utf8_offset += ch.len_utf8();
                 offset.utf16_offset += ch.len_utf16();
-                result
+                Some(result)
             })
     }
 }

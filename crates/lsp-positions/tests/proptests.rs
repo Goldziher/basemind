@@ -180,7 +180,6 @@ fn a_crlf_line_keeps_its_carriage_return_and_a_lone_cr_does_not_split() {
 }
 
 #[test]
-#[ignore = "known bug: a combining mark gets the next grapheme's index, see fuzz/crates/FINDINGS.md"]
 fn a_combining_mark_belongs_to_the_grapheme_it_extends() {
     let indexes: Vec<usize> = Offset::all_chars("e\u{301}x")
         .map(|offset| offset.grapheme_offset)
