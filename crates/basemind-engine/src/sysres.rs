@@ -511,15 +511,8 @@ pub(crate) fn windows_working_set_of(handle: *mut core::ffi::c_void) -> Option<u
 
 #[cfg(windows)]
 fn windows_working_set() -> Option<u64> {
-    let mut counters = ProcessMemoryCounters {
-        cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
-        ..ProcessMemoryCounters::default()
-    };
-    // SAFETY: `counters` is a correctly sized `PROCESS_MEMORY_COUNTERS` whose `cb` declares
-    // its own size, as the API requires; `GetCurrentProcess` returns a pseudo-handle that
-    // needs no closing.
-    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
-    (ok != 0).then_some(counters.working_set_size as u64)
+    // SAFETY: `GetCurrentProcess` takes no arguments and returns a pseudo-handle that needs no closing.
+    windows_working_set_of(unsafe { GetCurrentProcess() })
 }
 
 #[cfg(windows)]
