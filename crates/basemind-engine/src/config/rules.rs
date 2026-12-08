@@ -273,11 +273,16 @@ fn missing_tier_suffix(documents: bool, ocr: bool, ner: bool, heic: bool) -> Str
         .collect()
 }
 
-/// Fingerprint of the limits a document's extraction ran under, for its timeout tombstone (see
+/// Fingerprint of the limits a document's extraction ran under, for its failure tombstone (see
 /// [`crate::store_doc_tombstone`]). A tombstone is honoured only while this is unchanged, so raising
-/// `extraction_timeout_secs`, moving a chunker cutover or `max_pages`, or changing any setting that
-/// shapes extraction (`doc_digest`, passed in as already computed) retries the document.
+/// `extraction_timeout_secs`, moving a chunker cutover or `max_pages`, changing any setting that
+/// shapes extraction (`doc_digest`, passed in as already computed) or upgrading to a build with a
+/// different extractor retries the document.
 pub fn doc_guard_digest(cfg: &DocumentsConfig, doc_digest: &str) -> String {
+    doc_guard_digest_for(cfg, doc_digest, env!("CARGO_PKG_VERSION"))
+}
+
+fn doc_guard_digest_for(cfg: &DocumentsConfig, doc_digest: &str, extractor_version: &str) -> String {
     digest_of(
         "doc-guard/1",
         &(
@@ -286,6 +291,7 @@ pub fn doc_guard_digest(cfg: &DocumentsConfig, doc_digest: &str) -> String {
             cfg.markdown_chunk_max_bytes,
             cfg.plain_text_chunk_max_bytes,
             cfg.max_pages,
+            extractor_version,
         ),
     )
 }
@@ -733,6 +739,18 @@ mod tests {
             ..base.clone()
         };
         assert_eq!(digest(&budgets), same);
+    }
+
+    #[test]
+    fn doc_guard_digest_changes_with_the_extractor_build() {
+        let cfg = DocumentsConfig::default();
+        assert_eq!(doc_guard_digest_for(&cfg, "d", "1.0.0"), doc_guard_digest_for(&cfg, "d", "1.0.0"));
+        assert_ne!(
+            doc_guard_digest_for(&cfg, "d", "1.0.0"),
+            doc_guard_digest_for(&cfg, "d", "1.0.1"),
+            "a tombstone from an older extractor must not match after an upgrade"
+        );
+        assert_eq!(doc_guard_digest(&cfg, "d"), doc_guard_digest_for(&cfg, "d", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]
