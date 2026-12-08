@@ -27,12 +27,16 @@ use serde_json::{Value, json};
 
 use super::BasemindServer;
 use super::admission::WorkClass;
+use super::echo::bounded;
 use super::server_handler::LIST_CACHE_TTL_MS;
 
 const SCHEME: &str = "basemind://";
 const URI_STATUS: &str = "basemind://status";
 const TEMPLATE_OUTLINE: &str = "basemind://outline/{path}";
 const TEMPLATE_MEMORY: &str = "basemind://memory/{key}";
+/// The longest `resources/read` URI accepted. A repo path is far shorter; a longer one is not a
+/// resource and is refused before it is decoded or echoed.
+const MAX_URI_BYTES: usize = 4096;
 const MIME_JSON: &str = "application/json";
 /// The media type the TOON specification registers.
 const MIME_TOON: &str = "text/toon";
@@ -47,11 +51,24 @@ pub(super) enum ResourceUri {
 
 /// Parse and validate a resource URI. The error string is client-facing.
 pub(super) fn parse_uri(uri: &str) -> Result<ResourceUri, String> {
-    let rest = uri
-        .strip_prefix(SCHEME)
-        .ok_or_else(|| format!("unsupported resource URI {uri:?}: expected the basemind:// scheme"))?;
+    if uri.len() > MAX_URI_BYTES {
+        return Err(format!(
+            "resource URI {:?} is {} bytes; at most {MAX_URI_BYTES} are accepted",
+            bounded(uri),
+            uri.len()
+        ));
+    }
+    let rest = uri.strip_prefix(SCHEME).ok_or_else(|| {
+        format!(
+            "unsupported resource URI {:?}: expected the basemind:// scheme",
+            bounded(uri)
+        )
+    })?;
     if rest.contains(['?', '#']) {
-        return Err(format!("resource URI {uri:?} must not carry a query or fragment"));
+        return Err(format!(
+            "resource URI {:?} must not carry a query or fragment",
+            bounded(uri)
+        ));
     }
     if rest == "status" {
         return Ok(ResourceUri::Status);
@@ -66,7 +83,7 @@ pub(super) fn parse_uri(uri: &str) -> Result<ResourceUri, String> {
         }
         return Ok(ResourceUri::Memory(key));
     }
-    Err(format!("unknown resource {uri:?}"))
+    Err(format!("unknown resource {:?}", bounded(uri)))
 }
 
 /// Reject anything that is not a plain repo-relative forward-slash path.
@@ -75,13 +92,13 @@ fn validate_rel_path(path: &str) -> Result<String, String> {
         return Err("outline resource path is empty".to_string());
     }
     if path.contains(['\0', '\\']) {
-        return Err(format!("path {path:?} contains a NUL or backslash"));
+        return Err(format!("path {:?} contains a NUL or backslash", bounded(path)));
     }
     if path.starts_with('/') || path.as_bytes().get(1) == Some(&b':') {
-        return Err(format!("path {path:?} must be repo-relative, not absolute"));
+        return Err(format!("path {:?} must be repo-relative, not absolute", bounded(path)));
     }
     if path.split('/').any(|segment| matches!(segment, "" | "." | "..")) {
-        return Err(format!("path {path:?} has an empty, `.` or `..` segment"));
+        return Err(format!("path {:?} has an empty, `.` or `..` segment", bounded(path)));
     }
     Ok(path.to_string())
 }
@@ -96,7 +113,7 @@ fn percent_decode(input: &str) -> Result<String, String> {
             let hex = input
                 .get(index + 1..index + 3)
                 .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or_else(|| format!("invalid percent-escape in {input:?}"))?;
+                .ok_or_else(|| format!("invalid percent-escape in {:?}", bounded(input)))?;
             out.push(hex);
             index += 3;
         } else {
@@ -104,7 +121,7 @@ fn percent_decode(input: &str) -> Result<String, String> {
             index += 1;
         }
     }
-    String::from_utf8(out).map_err(|_| format!("resource URI {input:?} is not valid UTF-8 once decoded"))
+    String::from_utf8(out).map_err(|_| format!("resource URI {:?} is not valid UTF-8 once decoded", bounded(input)))
 }
 
 /// Percent-encode a repo path for use in an `outline` URI (unreserved chars and `/` pass through).
@@ -176,7 +193,7 @@ impl BasemindServer {
     /// `resources/read`: parse the URI, then run the body of the equivalent tool.
     pub(super) async fn read_resource_uri(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
         let parsed =
-            parse_uri(uri).map_err(|message| McpError::invalid_params(message, Some(json!({ "uri": uri }))))?;
+            parse_uri(uri).map_err(|message| McpError::invalid_params(message, Some(json!({ "uri": bounded(uri) }))))?;
         let _admission = self
             .heavy_admission
             .admit(WorkClass::Control)
@@ -209,8 +226,8 @@ impl BasemindServer {
                 let text = tool_text(result, uri)?;
                 if missing {
                     return Err(McpError::resource_not_found(
-                        format!("no memory entry {key:?}"),
-                        Some(json!({ "uri": uri })),
+                        format!("no memory entry {:?}", bounded(&key)),
+                        Some(json!({ "uri": bounded(uri) })),
                     ));
                 }
                 return Ok(contents(uri, text, MIME_JSON));
@@ -290,6 +307,29 @@ mod tests {
         ] {
             assert!(parse_uri(bad).is_err(), "{bad} must be rejected");
         }
+    }
+
+    #[test]
+    fn a_hostile_uri_is_refused_with_a_bounded_echo() {
+        let long = format!("basemind://outline/{}", "a".repeat(1_000_000));
+        let mid = format!("basemind://outline/{}", "é/".repeat(10_000));
+        let escapes = format!("basemind://outline/{}", "%zz".repeat(1300));
+        let traversal = format!("basemind://outline/{}/../x", "d/".repeat(1000));
+        let scheme = "z".repeat(1_000_000);
+        let query = format!("basemind://outline/a?{}", "q".repeat(1_000_000));
+        for uri in [long, mid, escapes, traversal, scheme, query] {
+            let message = parse_uri(&uri).expect_err("refused");
+            assert!(message.len() < 1_000, "{} bytes for a {} byte URI", message.len(), uri.len());
+        }
+        let accepted = format!("basemind://outline/{}", "a/".repeat(100) + "b.rs");
+        assert!(parse_uri(&accepted).is_ok());
+    }
+
+    #[test]
+    fn a_uri_at_the_length_cap_parses_and_one_past_it_does_not() {
+        let at_cap = format!("basemind://memory/{}", "k".repeat(MAX_URI_BYTES - "basemind://memory/".len()));
+        assert!(parse_uri(&at_cap).is_ok());
+        assert!(parse_uri(&format!("{at_cap}k")).expect_err("one byte over").contains("at most 4096"));
     }
 
     #[test]

@@ -768,4 +768,16 @@ fn tools_call_with_malformed_params_is_invalid_params() {
     // A method this server does not implement keeps -32601.
     let unknown = error("basemind/does-not-exist", Some(serde_json::json!({})));
     assert_eq!(unknown.code, ErrorCode::METHOD_NOT_FOUND);
+    assert_eq!(unknown.message, "basemind/does-not-exist");
+
+    // Neither a megabyte method name nor a megabyte value in the params comes back whole (issue #893).
+    let long_method = error(&"m".repeat(1_000_000), None);
+    assert_eq!(long_method.code, ErrorCode::METHOD_NOT_FOUND);
+    assert!(long_method.message.len() < 1_000, "{} bytes", long_method.message.len());
+    let long_value = error(
+        "prompts/get",
+        Some(serde_json::json!({"name": "onboard-repo", "arguments": "y".repeat(1_000_000)})),
+    );
+    assert_eq!(long_value.code, ErrorCode::INVALID_PARAMS);
+    assert!(long_value.message.len() < 5_000, "{} bytes", long_value.message.len());
 }

@@ -45,9 +45,11 @@ fn redaction_for(root: &std::path::Path) -> Redaction {
 }
 
 /// A failure the caller can act on, as a tool result rather than a JSON-RPC error: the message as
-/// text, and the failure's code and retry flag as `structuredContent`.
+/// text, and the failure's code and retry flag as `structuredContent`. Every failure result is built
+/// here, so this is where an argument the message quotes is cut ([`super::echo`]).
 pub(super) fn tool_error(kind: ErrorKind, message: impl Into<String>) -> CallToolResult {
-    let mut result = CallToolResult::error(vec![ContentBlock::text(message.into())]);
+    let message = super::echo::bounded_message(message.into());
+    let mut result = CallToolResult::error(vec![ContentBlock::text(message)]);
     result.structured_content = Some(kind_structured(kind));
     result
 }
@@ -233,6 +235,28 @@ mod tests {
             other => panic!("expected text content, got {other:?}"),
         };
         assert_eq!(text, "run `index_rescan`");
+        assert_eq!(
+            result.structured_content,
+            Some(json!({ "error": "invalid_argument", "retryable": false }))
+        );
+    }
+
+    /// An engine error that quotes the caller's argument whole (a path, a revision, a regex) reaches
+    /// the agent bounded (issue #893).
+    #[test]
+    fn a_failure_quoting_a_megabyte_argument_is_bounded() {
+        let argument = "p".repeat(1_000_000);
+        let engine = crate::engine::EngineError::invalid_argument(format!(
+            "`git_blame`: no file `{argument}` at HEAD"
+        ));
+        let result = into_tool_result(Err(crate::dispatch::mcp_error(engine)));
+        let text = match result.content.first() {
+            Some(ContentBlock::Text(text)) => text.text.clone(),
+            other => panic!("expected text content, got {other:?}"),
+        };
+        assert!(text.len() < 1_000, "{} bytes", text.len());
+        assert!(text.starts_with("`git_blame`: no file `ppp"), "{text}");
+        assert!(text.ends_with(" at HEAD"), "{text}");
         assert_eq!(
             result.structured_content,
             Some(json!({ "error": "invalid_argument", "retryable": false }))

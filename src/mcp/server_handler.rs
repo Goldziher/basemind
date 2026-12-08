@@ -98,10 +98,12 @@ impl BasemindServer {
 /// `-32601`, which a client reads as "this server does not support tools". A genuinely unknown
 /// method keeps `-32601`.
 pub(super) fn custom_request_error(request: &CustomRequest) -> rmcp::ErrorData {
+    // The method name and serde's error text both quote what the caller sent, so both are bounded.
+    let method = super::echo::bounded(&request.method);
     let Some(detail) = invalid_params_detail(&request.method, request.params.as_ref()) else {
-        return rmcp::ErrorData::new(ErrorCode::METHOD_NOT_FOUND, request.method.clone(), None);
+        return rmcp::ErrorData::new(ErrorCode::METHOD_NOT_FOUND, method.into_owned(), None);
     };
-    rmcp::ErrorData::invalid_params(format!("`{}`: {detail}", request.method), None)
+    rmcp::ErrorData::invalid_params(super::echo::bounded_message(format!("`{method}`: {detail}")), None)
 }
 
 /// Why a standard method's params did not deserialize, or `None` for a method this server does not

@@ -18,6 +18,7 @@ use rmcp::{prompt, prompt_router};
 use serde::{Deserialize, Serialize};
 
 use super::BasemindServer;
+use super::echo::bounded;
 
 /// Argument for the `trace-symbol` prompt: the symbol name to follow through references, callers,
 /// and blame. Autocompleted by the completions handler from the `symbols_by_name` index.
@@ -66,21 +67,7 @@ impl BasemindServer {
                        who last changed it — without reading whole files."
     )]
     pub async fn trace_symbol_prompt(&self, Parameters(args): Parameters<TraceSymbolArgs>) -> Vec<PromptMessage> {
-        let symbol = args.symbol;
-        vec![PromptMessage::new_text(
-            Role::User,
-            format!(
-                "Trace the symbol `{symbol}` through this codebase using basemind:\n\
-                 1. `code_symbols` with name `{symbol}` to find its definition(s): note path, \
-                 line and signature.\n\
-                 2. `code_refs` with name `{symbol}` to see every call site.\n\
-                 3. `code_refs` again with the definition's `path` to mark the callers that \
-                 resolve to that definition.\n\
-                 4. `git_blame` with that `path` and `symbol` to see who last changed it and when.\n\
-                 Summarize what `{symbol}` is, who depends on it, and the blast radius of changing \
-                 it. Cite paths and line numbers; do not read whole files."
-            ),
-        )]
+        vec![PromptMessage::new_text(Role::User, trace_symbol_text(&args.symbol))]
     }
 
     /// Explain one file by outlining it first, then reading only the spans that matter.
@@ -90,19 +77,7 @@ impl BasemindServer {
                        only the spans that matter."
     )]
     pub async fn explain_file_prompt(&self, Parameters(args): Parameters<ExplainFileArgs>) -> Vec<PromptMessage> {
-        let path = args.path;
-        vec![PromptMessage::new_text(
-            Role::User,
-            format!(
-                "Explain the file `{path}` using basemind, structure-first:\n\
-                 1. `code_outline` on `{path}` for its symbols, signatures, line spans and \
-                 imports. Do NOT read the whole file yet.\n\
-                 2. From the outline, identify the few symbols that carry the file's purpose.\n\
-                 3. Only then `code_read` those symbols (or their line spans) to explain them.\n\
-                 Give me a concise explanation of what `{path}` does and how it fits the codebase, \
-                 citing symbol names and line numbers."
-            ),
-        )]
+        vec![PromptMessage::new_text(Role::User, explain_file_text(&args.path))]
     }
 
     /// Review the uncommitted working-tree changes. No arguments.
@@ -123,5 +98,55 @@ impl BasemindServer {
              Give me a focused review: what changed and why it matters, risks or regressions, and \
              anything that looks unfinished. Cite paths and symbols.",
         )]
+    }
+}
+
+/// The `trace-symbol` prompt for `symbol`, quoted as far as [`bounded`] allows.
+fn trace_symbol_text(symbol: &str) -> String {
+    let symbol = bounded(symbol);
+    format!(
+        "Trace the symbol `{symbol}` through this codebase using basemind:\n\
+         1. `code_symbols` with name `{symbol}` to find its definition(s): note path, \
+         line and signature.\n\
+         2. `code_refs` with name `{symbol}` to see every call site.\n\
+         3. `code_refs` again with the definition's `path` to mark the callers that \
+         resolve to that definition.\n\
+         4. `git_blame` with that `path` and `symbol` to see who last changed it and when.\n\
+         Summarize what `{symbol}` is, who depends on it, and the blast radius of changing \
+         it. Cite paths and line numbers; do not read whole files."
+    )
+}
+
+/// The `explain-file` prompt for `path`, quoted as far as [`bounded`] allows.
+fn explain_file_text(path: &str) -> String {
+    let path = bounded(path);
+    format!(
+        "Explain the file `{path}` using basemind, structure-first:\n\
+         1. `code_outline` on `{path}` for its symbols, signatures, line spans and \
+         imports. Do NOT read the whole file yet.\n\
+         2. From the outline, identify the few symbols that carry the file's purpose.\n\
+         3. Only then `code_read` those symbols (or their line spans) to explain them.\n\
+         Give me a concise explanation of what `{path}` does and how it fits the codebase, \
+         citing symbol names and line numbers."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_quotes_a_short_argument_whole() {
+        assert!(trace_symbol_text("open_store").contains("`code_symbols` with name `open_store`"));
+        assert!(explain_file_text("src/store.rs").contains("`code_outline` on `src/store.rs`"));
+    }
+
+    #[test]
+    fn a_prompt_quotes_an_oversized_argument_bounded() {
+        let huge = "s".repeat(10_000_000);
+        for text in [trace_symbol_text(&huge), explain_file_text(&huge)] {
+            assert!(text.len() < 4_000, "{} bytes", text.len());
+            assert!(text.contains('…'));
+        }
     }
 }

@@ -141,10 +141,9 @@ fn joined_response(
 ) -> Result<CallToolResponse, McpError> {
     match joined {
         Ok(response) => response,
-        Err(join_error) => Err(McpError::internal_error(
-            format!("tool task failed to complete: {join_error}"),
-            None,
-        )),
+        // A panic payload can carry host paths and library internals: it goes to the log, under a
+        // reference the message names, as for every other tool body ([`crate::dispatch::task_failed`]).
+        Err(join_error) => Err(crate::dispatch::task_failed(&join_error)),
     }
 }
 
@@ -364,6 +363,24 @@ mod tests {
             matches!(&cli, Err(TaskExit::Error(error)) if is_deadline_exceeded(error)),
             "the CLI keeps the deadline_exceeded error"
         );
+    }
+
+    /// A tool's own task that panics is reported without its payload, which can name host paths.
+    #[tokio::test]
+    async fn a_panicked_tool_task_is_reported_without_its_payload() {
+        let joined = tokio::spawn(async {
+            if std::hint::black_box(true) {
+                panic!("secret /home/someone/.cache/basemind/x");
+            }
+            Ok::<_, McpError>(CallToolResponse::Complete(CallToolResult::success(Vec::new())))
+        })
+        .await;
+        let Err(error) = joined_response(joined) else {
+            panic!("a panicked task is an error");
+        };
+        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+        assert!(!error.message.contains("secret"), "{}", error.message);
+        assert!(error.message.contains("server log holds the cause"), "{}", error.message);
     }
 
     #[tokio::test]
