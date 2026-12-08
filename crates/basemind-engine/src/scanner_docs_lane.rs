@@ -173,6 +173,10 @@ fn process_doc(
         return FileResult::bare(rel.to_string(), FileStatus::DocUnchanged);
     }
 
+    if let Some(size) = unchanged_refusal(store, rel, &abs, follow_symlinks, filters, config) {
+        return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size });
+    }
+
     // Taken before the read, not just around the extraction: a document is held in memory from here
     // until it is handed to xberg, so the slot bounds how many are held at once. ~keep
     let _doc_slot = crate::backpressure::acquire_doc_slot(config.resources.max_concurrent_documents);
@@ -226,7 +230,19 @@ fn process_doc(
             limit_mb = gate.limit_mb(),
             "skipping document: estimated extraction memory exceeds [resources] max_footprint_mb"
         );
-        return FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size: size_bytes });
+        return FileResult {
+            doc_tombstone: Some(crate::store_doc_tombstone::DocTombstone {
+                hash_hex: hash_hex.to_string(),
+                guard_digest: filters.doc_guard_digest.clone(),
+                refusal: Some(crate::store_doc_tombstone::DocRefusal {
+                    size_bytes,
+                    mtime: settled,
+                    footprint_limit_mb: gate.limit_mb(),
+                }),
+                ..Default::default()
+            }),
+            ..FileResult::bare(rel.to_string(), FileStatus::SkippedTooLarge { size: size_bytes })
+        };
     }
     // xberg reads the file itself; holding this copy through the extraction would double the
     // document's footprint for nothing.
@@ -300,6 +316,7 @@ fn process_doc(
                             hash_hex: hash_hex.to_string(),
                             guard_digest: filters.doc_guard_digest.clone(),
                             timeout_secs: budget.as_secs(),
+                            ..Default::default()
                         }),
                         ..FileResult::bare(rel.to_string(), FileStatus::DocTimedOut)
                     };
@@ -318,6 +335,7 @@ fn process_doc(
                             hash_hex: hash_hex.to_string(),
                             guard_digest: filters.doc_guard_digest.clone(),
                             timeout_secs: 0,
+                            ..Default::default()
                         }),
                         ..FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg })
                     };
@@ -340,12 +358,40 @@ fn process_doc(
                         hash_hex: hash_hex.to_string(),
                         guard_digest: filters.doc_guard_digest.clone(),
                         timeout_secs: 0,
+                        ..Default::default()
                     }),
                     ..FileResult::bare(rel.to_string(), FileStatus::ExtractFailed { msg })
                 }
             }
         }
     }
+}
+
+/// The size of a document the memory estimate refused on an earlier scan, when its `(size, mtime)`,
+/// the extraction limits and the footprint ceiling are all as they were, so it is skipped without
+/// being read or hashed; `None` when it is to be evaluated again.
+fn unchanged_refusal(
+    store: &Store,
+    rel: &str,
+    abs: &Path,
+    follow_symlinks: bool,
+    filters: &Filters,
+    config: &Config,
+) -> Option<u64> {
+    if !store.has_doc_tombstone(rel) {
+        return None;
+    }
+    let meta = doc_stat(abs, follow_symlinks).ok().filter(std::fs::Metadata::is_file)?;
+    let limit_mb = filters.admit_gate(config.resources.max_footprint_mb).limit_mb();
+    store
+        .doc_refusal_stands(
+            rel,
+            meta.len(),
+            crate::scanner_file::mtime_nanos(&meta),
+            &filters.doc_guard_digest,
+            limit_mb,
+        )
+        .then(|| meta.len())
 }
 
 /// The entry a `Deferred` pass records. A document whose vectors are still to come is recorded as
