@@ -210,7 +210,12 @@ pub fn normalize_query_path(user_path: &str, repo_root: &std::path::Path) -> Opt
         if let Ok(inside) = path.strip_prefix(repo_root) {
             return normalize_relative_components(inside);
         }
-        return normalize_absolute_components(path);
+        let collapsed = normalize_absolute_components(path)?;
+        // A `..` detour out of the root and back in names a repo file: key it as one.
+        return match std::path::Path::new(&collapsed).strip_prefix(repo_root) {
+            Ok(inside) => normalize_relative_components(inside),
+            Err(_) => Some(collapsed),
+        };
     }
     normalize_relative_components(path)
 }
@@ -535,6 +540,19 @@ mod tests {
             normalize_query_path("src/sub/../foo.rs", root),
             Some("src/foo.rs".to_string())
         );
+    }
+
+    /// An absolute path that leaves the root and comes back through `..` is a repo file, keyed
+    /// relative like any other, not as an external file.
+    #[cfg(unix)]
+    #[test]
+    fn normalize_absolute_detour_back_into_the_repo_is_relative() {
+        let root = std::path::Path::new("/abs/repo");
+        assert_eq!(
+            normalize_query_path("/abs/other/../repo/src/foo.rs", root),
+            Some("src/foo.rs".to_string())
+        );
+        assert_eq!(normalize_query_path("/abs/other/../repo", root), None);
     }
 
     #[test]
