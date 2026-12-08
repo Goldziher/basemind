@@ -18,8 +18,17 @@ const MAX_SOURCE_BYTES: usize = 8 * 1024;
 const MAX_WORK_PER_PHASE: usize = 256;
 const TIME_LIMIT: Duration = Duration::from_millis(500);
 
+/// The rules as the engine compiles them: the two `except_group_clause` references its grammar lacks
+/// are removed (`stackgraph.rs::adapt_python_tsg`).
+fn adapted_rules() -> String {
+    PYTHON_TSG
+        .replace("\r\n", "\n")
+        .replace("  (except_group_clause)\n", "")
+        .replace("(except_group_clause) {}\n", "")
+}
+
 thread_local! {
-    static LANGUAGE: StackGraphLanguage = StackGraphLanguage::from_str(tree_sitter_python::LANGUAGE.into(), PYTHON_TSG)
+    static LANGUAGE: StackGraphLanguage = StackGraphLanguage::from_str(tree_sitter_python::LANGUAGE.into(), &adapted_rules())
         .expect("the embedded rules compile");
 }
 

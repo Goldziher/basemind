@@ -65,7 +65,11 @@ fn apply(bytes: &mut Vec<u8>, edit: &Edit) {
 }
 
 fuzz_target!(|edits: Vec<Edit>| {
-    let mut bytes = PYTHON_TSG.as_bytes().to_vec();
+    let mut bytes = PYTHON_TSG
+        .replace("\r\n", "\n")
+        .replace("  (except_group_clause)\n", "")
+        .replace("(except_group_clause) {}\n", "")
+        .into_bytes();
     for edit in edits.iter().take(MAX_EDITS) {
         apply(&mut bytes, edit);
     }
