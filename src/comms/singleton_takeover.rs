@@ -419,12 +419,12 @@ fn stale(report: StatusReport) -> SingletonError {
 
 /// Poll `done` until it holds or `limit` elapses; the final verdict is always a fresh check.
 async fn wait_until(limit: Duration, done: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + limit;
+    let deadline = Instant::now().checked_add(limit);
     loop {
         if done() {
             return true;
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return false;
         }
         tokio::time::sleep(SPAWN_POLL_INTERVAL).await;

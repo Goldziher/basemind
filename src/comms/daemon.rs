@@ -77,6 +77,12 @@ fn duration_from_env(var: &str, default: Duration) -> Duration {
     }
 }
 
+/// `duration` in whole milliseconds, saturating at `u64::MAX` instead of wrapping: an idle window set
+/// absurdly large must stay large, not truncate to a small number that reaps a live daemon.
+fn millis_saturating(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The effective idle window: [`IDLE_REAP_AFTER`] unless [`IDLE_REAP_AFTER_ENV`] overrides it.
 pub fn idle_reap_after() -> Duration {
     duration_from_env(IDLE_REAP_AFTER_ENV, IDLE_REAP_AFTER)
@@ -544,7 +550,7 @@ impl Broker {
         if matches!(self.state().await, LifecycleState::Draining | LifecycleState::Stopped) {
             return false;
         }
-        self.elapsed_since_activity() >= idle_for.as_millis() as u64
+        self.elapsed_since_activity() >= millis_saturating(idle_for)
     }
 
     /// Milliseconds since the daemon last had anyone to serve — the max recency across UDS links
@@ -589,7 +595,7 @@ impl Broker {
             {
                 return false;
             }
-            if self.elapsed_since_activity() < idle_for.as_millis() as u64 {
+            if self.elapsed_since_activity() < millis_saturating(idle_for) {
                 return false;
             }
             reg.state = LifecycleState::Draining;
@@ -615,13 +621,13 @@ impl Broker {
     /// * A link that WAS accepted is finished here rather than torn, which is what lets the retry
     ///   above be safe: the daemon never dies holding a dispatched-but-unanswered request.
     pub async fn drain_links(&self, grace: Duration) -> usize {
-        let deadline = Instant::now() + grace;
+        let deadline = Instant::now().checked_add(grace);
         loop {
             let open = self.link_count.load(Ordering::SeqCst);
             if open == 0 {
                 return 0;
             }
-            if Instant::now() >= deadline {
+            if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 tracing::warn!(
                     open,
                     "comms: links still open at the end of the drain grace; exiting anyway"
