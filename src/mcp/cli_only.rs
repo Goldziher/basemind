@@ -56,7 +56,7 @@ pub(super) const CLI_ONLY: &[&str] = &[
 /// `arguments` as the command's params; a mismatch is a usage error, as a verb tool's is.
 fn params<P: DeserializeOwned>(name: &str, arguments: Option<JsonObject>) -> Result<P, McpError> {
     serde_json::from_value(serde_json::Value::Object(arguments.unwrap_or_default()))
-        .map_err(|error| McpError::invalid_params(format!("`{name}`: {error}"), None))
+        .map_err(|error| McpError::invalid_params(super::echo::bounded_message(format!("`{name}`: {error}")), None))
 }
 
 impl BasemindServer {
@@ -170,5 +170,21 @@ impl BasemindServer {
                 None,
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::types::git::HotFilesParams;
+
+    /// A mistyped value is quoted by serde whole; the usage error carries it bounded.
+    #[test]
+    fn a_usage_error_quoting_a_huge_value_is_bounded() {
+        let mut arguments = JsonObject::new();
+        arguments.insert("window".into(), serde_json::Value::String("w".repeat(1_000_000)));
+        let error = params::<HotFilesParams>("git_churn", Some(arguments)).err().expect("a string is not a window");
+        assert!(error.message.len() < 5_000, "{} bytes", error.message.len());
+        assert!(error.message.starts_with("`git_churn`: "), "{}", error.message);
     }
 }

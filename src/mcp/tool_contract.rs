@@ -39,7 +39,7 @@ pub(super) fn single_payload(mut result: CallToolResult) -> CallToolResult {
 }
 
 /// Redact against the repository `root`, this process's data home and the user's home directory.
-fn redaction_for(root: &std::path::Path) -> Redaction {
+pub(super) fn redaction_for(root: &std::path::Path) -> Redaction {
     let home = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
     Redaction::new(root, crate::data_root::DataRoot::current().path(), home.as_deref())
 }

@@ -51,17 +51,17 @@ impl BasemindServer {
     fn complete_symbol_names(&self, prefix: &str) -> Vec<String> {
         let cache = self.state.shared.cache.load_full();
         // Owned rather than borrowed names: the outlines are streamed and dropped a chunk at a
-        // time, so nothing may outlive the callback. The set is bounded by the repo's distinct
-        // symbol names, and the result by `MAX_COMPLETIONS`.
+        // time, so nothing may outlive the callback. The set never holds more than
+        // `MAX_COMPLETIONS` names, however many symbols match.
         let mut names: BTreeSet<String> = BTreeSet::new();
         cache.for_each(|_, l1| {
             for symbol in &l1.symbols {
                 if symbol.name.starts_with(prefix) {
-                    names.insert(symbol.name.clone());
+                    keep_first(&mut names, &symbol.name);
                 }
             }
         });
-        names.into_iter().take(MAX_COMPLETIONS).collect()
+        names.into_iter().collect()
     }
 
     /// Indexed repo-relative file paths that start with `prefix`, capped at [`MAX_COMPLETIONS`].
@@ -75,5 +75,33 @@ impl BasemindServer {
             .take(MAX_COMPLETIONS)
             .map(str::to_owned)
             .collect()
+    }
+}
+
+/// Add `name` to `names`, which keeps only the [`MAX_COMPLETIONS`] smallest.
+fn keep_first(names: &mut BTreeSet<String>, name: &str) {
+    if names.len() == MAX_COMPLETIONS && names.last().is_some_and(|last| name >= last.as_str()) {
+        return;
+    }
+    names.insert(name.to_owned());
+    if names.len() > MAX_COMPLETIONS {
+        names.pop_last();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_set_keeps_only_the_smallest_names_up_to_the_cap() {
+        let mut names = BTreeSet::new();
+        for index in (0..MAX_COMPLETIONS * 3).rev() {
+            keep_first(&mut names, &format!("name{index:04}"));
+            keep_first(&mut names, &format!("name{index:04}"));
+        }
+        assert_eq!(names.len(), MAX_COMPLETIONS);
+        assert_eq!(names.first().map(String::as_str), Some("name0000"));
+        assert_eq!(names.last().map(String::as_str), Some("name0099"));
     }
 }

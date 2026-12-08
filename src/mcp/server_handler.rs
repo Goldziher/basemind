@@ -45,6 +45,16 @@ impl BasemindServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        if let Some(message) = super::admission::invalid_arguments(&request.name, request.arguments.as_ref()) {
+            return if self.cli {
+                Err(rmcp::ErrorData::invalid_params(message, None))
+            } else {
+                Ok(rmcp::model::CallToolResponse::Complete(super::tool_contract::tool_error(
+                    crate::engine::error_kind::ErrorKind::InvalidArgument,
+                    message,
+                )))
+            };
+        }
         let work_class = super::admission::WorkClass::of(&request.name, request.arguments.as_ref());
         let admission_started = std::time::Instant::now();
         let admitted = self.heavy_admission.admit(work_class).await;
@@ -87,6 +97,15 @@ impl BasemindServer {
         }
         super::admission::holding(std::sync::Arc::new(admission), self.route(tcc)).await
     }
+}
+
+/// `id` when it can name a task. The manager quotes an unknown id whole in its error, and ids it
+/// issues are short, so a long one is refused here without being echoed.
+fn task_id(id: &str) -> Result<&str, rmcp::ErrorData> {
+    if id.len() > super::echo::ECHO_MAX_BYTES {
+        return Err(rmcp::ErrorData::invalid_params("unknown task id", None));
+    }
+    Ok(id)
 }
 
 /// The error a request that fell through to rmcp's catch-all gets.
@@ -236,7 +255,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::GetTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::GetTaskResult, rmcp::ErrorData> {
-        Ok(rmcp::model::GetTaskResult::new(self.tasks.get_task(&request.task_id)?))
+        Ok(rmcp::model::GetTaskResult::new(self.tasks.get_task(task_id(&request.task_id)?)?))
     }
 
     /// SEP-2663 `tasks/update`: deliver responses to a task's outstanding input requests. basemind's
@@ -247,7 +266,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::UpdateTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        self.tasks.update_task(&request.task_id, request.input_responses)
+        self.tasks.update_task(task_id(&request.task_id)?, request.input_responses)
     }
 
     /// SEP-2663 `tasks/cancel`: cooperative cancellation. Acks immediately; the running tool observes
@@ -257,7 +276,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::CancelTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        self.tasks.cancel_task(&request.task_id)
+        self.tasks.cancel_task(task_id(&request.task_id)?)
     }
 
     /// `get_tool` introspection: the router lookup the macro would generate.
@@ -317,14 +336,31 @@ impl ServerHandler for BasemindServer {
     }
 
     /// `completion/complete`: autocomplete a prompt argument from the indexed code map (symbol
-    /// names for `trace-symbol`, file paths for `explain-file`). Pure in-RAM prefix scan.
+    /// names for `trace-symbol`, file paths for `explain-file`). A scan of the code map, which can
+    /// re-read blobs, so it runs on a blocking thread under a medium-lane permit like any other
+    /// whole-corpus read.
     async fn complete(
         &self,
         request: CompleteRequestParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CompleteResult, rmcp::ErrorData> {
         self.state.await_cache_ready().await;
-        Ok(self.complete_argument(&request))
+        let admission = self
+            .heavy_admission
+            .admit(super::admission::WorkClass::Medium)
+            .await
+            .map_err(rmcp::ErrorData::from)?;
+        let server = self.clone();
+        super::admission::holding(std::sync::Arc::new(admission), async move {
+            let held = super::admission::held();
+            tokio::task::spawn_blocking(move || {
+                let _held = held;
+                server.complete_argument(&request)
+            })
+            .await
+            .map_err(|join| crate::dispatch::task_failed(&join))
+        })
+        .await
     }
 
     fn get_info(&self) -> ServerConfig {
@@ -415,5 +451,19 @@ mod trace_tests {
     fn no_traceparent_is_none() {
         assert_eq!(traceparent_of(None, &meta(None)), None);
         assert_eq!(traceparent_of(Some(&meta(None)), &meta(None)), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_task_id_is_refused_without_being_echoed() {
+        let long = "t".repeat(100_000);
+        let error = task_id(&long).expect_err("longer than any issued id");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(!error.message.contains("ttt"), "{}", error.message);
+        assert_eq!(task_id("task-1").ok(), Some("task-1"));
     }
 }
