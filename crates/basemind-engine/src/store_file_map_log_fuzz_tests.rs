@@ -105,7 +105,10 @@ fn a_delta_frame_of_another_version_is_refused_and_leaves_the_map_unstamped() {
         let mut index = Index::empty();
         let before = index.clone();
         let result = apply_log(dir.path(), stamp, &mut index);
-        assert!(matches!(result, Err(StoreError::NewerSchema { .. })), "a newer {refused} was applied");
+        assert!(
+            matches!(result, Err(StoreError::NewerSchema { .. })),
+            "a newer {refused} was applied"
+        );
         assert_eq!(index, before, "a newer {refused} stamped the map");
     }
 }

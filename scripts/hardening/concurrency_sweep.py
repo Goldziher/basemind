@@ -66,7 +66,16 @@ def main() -> int:
     scan = run_cli(binary, ["scan"], repo, env, timeout=1800)
     if scan.returncode != 0:
         log(f"scan failed: {scan.stderr[-400:]}")
-        (out / "concurrency.json").write_text(json.dumps({"findings": [{"tool": "scan", "why": f"initial scan exits {scan.returncode}", "detail": scan.stderr[-300:]}]}, indent=1))
+        (out / "concurrency.json").write_text(
+            json.dumps(
+                {
+                    "findings": [
+                        {"tool": "scan", "why": f"initial scan exits {scan.returncode}", "detail": scan.stderr[-300:]}
+                    ]
+                },
+                indent=1,
+            )
+        )
         return 1
     sess = McpSession(binary, repo, env, out / "serve-stderr.log", "conc")
     holder.append(sess)
@@ -118,7 +127,9 @@ def main() -> int:
                 (repo / "src" / f"tmp_{rng.randrange(5)}.rs").unlink(missing_ok=True)
             time.sleep(0.05)
 
-    threads = [threading.Thread(target=worker, args=(i,)) for i in range(args.threads)] + [threading.Thread(target=mutator)]
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(args.threads)] + [
+        threading.Thread(target=mutator)
+    ]
     for t in threads:
         t.start()
     for t in threads:
@@ -158,7 +169,9 @@ def main() -> int:
         if a.text != b.text and tool not in ("code_search", "docs_search"):
             record(tool, "nondeterministic", f"{a.text[:80]!r} vs {b.text[:80]!r}")
     sess.close()
-    (out / "concurrency.json").write_text(json.dumps({"stats": stats, "errors": errors, "findings": findings}, indent=1))
+    (out / "concurrency.json").write_text(
+        json.dumps({"stats": stats, "errors": errors, "findings": findings}, indent=1)
+    )
     log(f"{stats}, {len(findings)} findings; {out}")
     return 1 if findings else 0
 

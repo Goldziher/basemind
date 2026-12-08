@@ -764,7 +764,9 @@ mod tests {
                 limit: 10,
                 cursor: Some(&cursor),
             };
-            let refused = list_core(&idx, "scope", &query).err().expect("a forged cursor is refused");
+            let refused = list_core(&idx, "scope", &query)
+                .err()
+                .expect("a forged cursor is refused");
             assert!(matches!(refused, MemoryOpError::InvalidCursor), "{cursor:?}");
             assert!(matches!(EngineError::from(refused), EngineError::InvalidArgument(_)));
         }

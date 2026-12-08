@@ -50,12 +50,16 @@ impl Bench {
 
     /// Replace the blob of `tier` under [`HASH_HEX`] by `bytes`.
     pub fn put(&self, tier: BlobTier, bytes: &[u8]) {
-        self.memory.put(tier, &self.hash, bytes).expect("an in-memory put never fails");
+        self.memory
+            .put(tier, &self.hash, bytes)
+            .expect("an in-memory put never fails");
     }
 
     /// Drop the blob of `tier` under [`HASH_HEX`].
     pub fn clear(&self, tier: BlobTier) {
-        self.memory.delete(tier, &self.hash).expect("an in-memory delete never fails");
+        self.memory
+            .delete(tier, &self.hash)
+            .expect("an in-memory delete never fails");
     }
 }
 

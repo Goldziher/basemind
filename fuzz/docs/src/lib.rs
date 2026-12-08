@@ -137,7 +137,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &byte in data {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -461,7 +465,9 @@ impl Mutation {
             }
             Self::NestTags { at, tag, depth } => {
                 let name = ["div", "span", "ul", "blockquote", "table", "font"][usize::from(tag) % 6];
-                let levels = depth.levels().min(MAX_INPUT_BYTES.saturating_sub(bytes.len()) / (name.len() * 2 + 5));
+                let levels = depth
+                    .levels()
+                    .min(MAX_INPUT_BYTES.saturating_sub(bytes.len()) / (name.len() * 2 + 5));
                 let mut nest = String::new();
                 for _ in 0..levels {
                     nest.push_str(&format!("<{name}>"));

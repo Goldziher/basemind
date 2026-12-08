@@ -97,7 +97,10 @@ mod tests {
         let lines = warning_lines(&warnings);
         assert_eq!(lines.len(), MAX_KEPT_WARNINGS);
         assert_eq!(lines[0], "html: depth limit 0");
-        assert_eq!(lines[MAX_KEPT_WARNINGS - 1], format!("html: depth limit {}", MAX_KEPT_WARNINGS - 1));
+        assert_eq!(
+            lines[MAX_KEPT_WARNINGS - 1],
+            format!("html: depth limit {}", MAX_KEPT_WARNINGS - 1)
+        );
     }
 
     #[test]

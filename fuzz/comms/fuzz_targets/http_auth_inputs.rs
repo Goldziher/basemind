@@ -39,6 +39,11 @@ fuzz_target!(|data: &[u8]| {
 
     std::fs::write(portfile_path(comms_dir()), data).expect("write the scratch portfile");
     if let Some(portfile) = read_portfile(comms_dir()) {
-        assert!(portfile.token.as_deref().is_none_or(|token| !token.is_empty() && token == token.trim()));
+        assert!(
+            portfile
+                .token
+                .as_deref()
+                .is_none_or(|token| !token.is_empty() && token == token.trim())
+        );
     }
 });

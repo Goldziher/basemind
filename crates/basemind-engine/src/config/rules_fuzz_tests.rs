@@ -80,7 +80,10 @@ fn every_digest_is_sixteen_hex_digits_and_the_same_on_a_second_call() {
     ];
     for digest in &digests {
         assert_eq!(digest.len(), DIGEST_LEN, "{digest}");
-        assert!(digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{digest}");
+        assert!(
+            digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "{digest}"
+        );
     }
     assert_eq!(digests[0], scan_inputs_digest(&config));
     assert_eq!(digests[3], code_digest(&config.code_search));
@@ -93,5 +96,9 @@ fn a_chunking_knob_moves_the_code_digest_and_a_scan_input_moves_the_scan_digest(
     moved.code_search.max_characters = moved.code_search.max_characters.wrapping_add(1);
     assert_ne!(code_digest(&config.code_search), code_digest(&moved.code_search));
     assert_ne!(scan_inputs_digest(&config), scan_inputs_digest(&moved));
-    assert_eq!(embed_policy_digest(&config), embed_policy_digest(&moved), "chunk size is not an embed-policy input");
+    assert_eq!(
+        embed_policy_digest(&config),
+        embed_policy_digest(&moved),
+        "chunk size is not an embed-policy input"
+    );
 }

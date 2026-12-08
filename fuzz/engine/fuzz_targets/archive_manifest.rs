@@ -20,9 +20,15 @@ fuzz_target!(|data: &[u8]| {
         for blob in &manifest.blobs {
             if is_blob_name(&blob.name) {
                 let stem_len = blob.name.find('.').unwrap_or(blob.name.len());
-                assert_eq!(stem_len, 64, "blob name {:?} is not 64 characters before its tier", blob.name);
+                assert_eq!(
+                    stem_len, 64,
+                    "blob name {:?} is not 64 characters before its tier",
+                    blob.name
+                );
                 assert!(
-                    blob.name[..stem_len].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    blob.name[..stem_len]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
                     "blob name {:?} is not lowercase hex",
                     blob.name
                 );

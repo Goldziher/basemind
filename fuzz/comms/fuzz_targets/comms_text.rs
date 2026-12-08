@@ -13,7 +13,7 @@ use basemind::comms::v2::api::{
     is_path_prefix, normalize_query, normalize_subject, normalize_thread_path, normalize_thread_paths, path_selects,
 };
 use basemind::comms::v2::identity::{
-    IdentityInputs, canonical_root, compose, host_part, hook_sub_name, lexically_clean, repo_part, resolve,
+    IdentityInputs, canonical_root, compose, hook_sub_name, host_part, lexically_clean, repo_part, resolve,
 };
 use basemind::comms::v2::{Principal, SubName};
 use basemind::path::RelPath;
@@ -35,7 +35,10 @@ fn thread_path(bytes: &[u8]) {
     };
     let raw = clean.as_bytes();
     assert!(!raw.is_empty() && !raw.ends_with(b"/") && !raw.contains(&0));
-    assert!(raw.split(|b| *b == b'/').all(|part| !part.is_empty() && part != b"." && part != b".."));
+    assert!(
+        raw.split(|b| *b == b'/')
+            .all(|part| !part.is_empty() && part != b"." && part != b"..")
+    );
     assert_eq!(normalize_thread_path(&clean).expect("idempotent"), clean);
     assert!(is_path_prefix(&clean, &clean));
     assert!(path_selects(&clean, std::slice::from_ref(&clean)));
@@ -78,7 +81,10 @@ fn identities(input: &Input) {
     assert!(host.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
     let repo = repo_part(Path::new(OsStr::from_bytes(&input.bytes)));
     assert!(repo.len() <= 24);
-    assert!(repo.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    assert!(
+        repo.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    );
     let _ = lexically_clean(Path::new(OsStr::from_bytes(&input.bytes)));
 
     let mut root = b"/nonexistent-fuzz-root/".to_vec();
@@ -93,7 +99,10 @@ fn identities(input: &Input) {
     assert!(resolved.rejected.len() <= 2);
     assert_eq!(resolved.notices().len(), resolved.rejected.len());
     if !input.bytes.starts_with(b"/") {
-        assert!(canonical_root(Path::new(OsStr::from_bytes(&input.bytes))).is_err(), "a relative root is refused");
+        assert!(
+            canonical_root(Path::new(OsStr::from_bytes(&input.bytes))).is_err(),
+            "a relative root is refused"
+        );
     }
 }
 
@@ -101,9 +110,16 @@ fuzz_target!(|input: Input| {
     text_rules(&input);
     thread_path(&input.bytes);
     identities(&input);
-    let paths: Vec<RelPath> = input.paths.iter().map(|bytes| RelPath::from(bytes.as_slice())).collect();
+    let paths: Vec<RelPath> = input
+        .paths
+        .iter()
+        .map(|bytes| RelPath::from(bytes.as_slice()))
+        .collect();
     if let Ok(stored) = normalize_thread_paths(&paths) {
         assert!(stored.len() <= MAX_THREAD_PATHS.min(paths.len()));
-        assert!(stored.windows(2).all(|pair| pair[0] < pair[1]), "sorted and without duplicates");
+        assert!(
+            stored.windows(2).all(|pair| pair[0] < pair[1]),
+            "sorted and without duplicates"
+        );
     }
 });

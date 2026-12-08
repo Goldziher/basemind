@@ -23,7 +23,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import Isolation, default_out_root, install_cleanup, log, run_cli, terminate_owned  # noqa: E402
 from fixtures import build_fixture  # noqa: E402
 
-HELP_ONLY = {("serve",), ("watch",), ("daemon",), ("upgrade",), ("models",), ("hook",), ("statusline",), ("comms",), ("agent",), ("workspace",), ("sessions",)}
+HELP_ONLY = {
+    ("serve",),
+    ("watch",),
+    ("daemon",),
+    ("upgrade",),
+    ("models",),
+    ("hook",),
+    ("statusline",),
+    ("comms",),
+    ("agent",),
+    ("workspace",),
+    ("sessions",),
+}
 # `--json` is documented as ignored, with a warning, on these (basemind --help).
 JSON_IGNORED = {"init", "watch", "hook", "lang", "completions", "man", "manual", "serve", "statusline"}
 GRAMMAR_CACHE_ENV = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"
@@ -31,10 +43,21 @@ BAD_ARG_EXITS = (1, 2, 3)
 PANIC = ("panicked", "RUST_BACKTRACE", "stack backtrace")
 
 
-def call(binary: Path, cwd: Path, env: dict[str, str], args: list[str], timeout: float = 60) -> tuple[object, str, str, float]:
+def call(
+    binary: Path, cwd: Path, env: dict[str, str], args: list[str], timeout: float = 60
+) -> tuple[object, str, str, float]:
     started = time.monotonic()
     try:
-        p = subprocess.run([str(binary), *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout)
+        p = subprocess.run(
+            [str(binary), *args],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
         return p.returncode, p.stdout, p.stderr, time.monotonic() - started
     except subprocess.TimeoutExpired:
         return "timeout", "", "", time.monotonic() - started

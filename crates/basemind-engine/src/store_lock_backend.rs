@@ -98,7 +98,9 @@ fn acquire_within(basemind_dir: &Path, holder: LockHolder, wait: Duration) -> Re
         if !matches!(outcome, Err(StoreError::Locked { .. })) {
             return outcome;
         }
-        let remaining = deadline.map_or(RETRY_INTERVAL, |deadline| deadline.saturating_duration_since(Instant::now()));
+        let remaining = deadline.map_or(RETRY_INTERVAL, |deadline| {
+            deadline.saturating_duration_since(Instant::now())
+        });
         if remaining.is_zero() {
             return outcome;
         }

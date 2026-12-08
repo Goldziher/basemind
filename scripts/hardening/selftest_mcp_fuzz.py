@@ -61,16 +61,27 @@ SCHEMAS: dict[str, dict[str, Any]] = {
             "cursor": {"type": ["string", "null"]},
         },
     },
-    "index_rescan": {"type": "object", "properties": {"paths": {"type": ["array", "null"], "items": {"type": "string"}}}},
+    "index_rescan": {
+        "type": "object",
+        "properties": {"paths": {"type": ["array", "null"], "items": {"type": "string"}}},
+    },
     "memory_save": {
         "type": "object",
         "required": ["key", "value"],
-        "properties": {"key": {"type": "string"}, "value": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}},
+        "properties": {
+            "key": {"type": "string"},
+            "value": {"type": "string"},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        },
     },
     "code_refs": {
         "type": "object",
         "required": ["name"],
-        "properties": {"name": {"type": "string"}, "relation": {"type": "string", "enum": ["callers", "importers"]}, "cursor": {"type": "string"}},
+        "properties": {
+            "name": {"type": "string"},
+            "relation": {"type": "string", "enum": ["callers", "importers"]},
+            "cursor": {"type": "string"},
+        },
     },
 }
 CURSORS = {"code_grep": "eyJ0IjoiY2dyZXAiLCJvIjoxfQ"}
@@ -108,7 +119,9 @@ def stub_exchange(mode: str, payloads: list[bytes], expect: list[Any], deadline:
         root = Path(tmp)
         script = root / "stub.py"
         script.write_text(STUB)
-        wire = RawWire(Path("unused"), root, dict(os.environ), root / "stderr.log", "stub", [sys.executable, str(script), mode])
+        wire = RawWire(
+            Path("unused"), root, dict(os.environ), root / "stderr.log", "stub", [sys.executable, str(script), mode]
+        )
         try:
             return wire.exchange(payloads, expect, deadline=deadline)
         finally:
@@ -166,7 +179,11 @@ def a_nested_depth(label: str) -> int:
 CASES: list[tuple[str, Callable[[], object], object]] = [
     ("a case is a pure function of seed and iteration", lambda: corpus(7, 200) == corpus(7, 200), True),
     ("another seed builds other cases", lambda: corpus(7, 200) == corpus(8, 200), False),
-    ("a single iteration replays alone", lambda: make_case(3, 41, SEEDS, SCHEMAS, CURSORS) == make_case(3, 41, SEEDS, SCHEMAS, CURSORS), True),
+    (
+        "a single iteration replays alone",
+        lambda: make_case(3, 41, SEEDS, SCHEMAS, CURSORS) == make_case(3, 41, SEEDS, SCHEMAS, CURSORS),
+        True,
+    ),
     (
         "every mutation family appears in 1500 cases",
         lambda: [
@@ -200,8 +217,16 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
         ],
         [],
     ),
-    ("a minimal call holds the required fields only", lambda: seed_arguments(SCHEMAS["code_grep"]), {"pattern": "compute_total"}),
-    ("a required array gets one string", lambda: seed_arguments(SCHEMAS["memory_save"]), {"key": "fuzz/probe", "value": "v"}),
+    (
+        "a minimal call holds the required fields only",
+        lambda: seed_arguments(SCHEMAS["code_grep"]),
+        {"pattern": "compute_total"},
+    ),
+    (
+        "a required array gets one string",
+        lambda: seed_arguments(SCHEMAS["memory_save"]),
+        {"key": "fuzz/probe", "value": "v"},
+    ),
     ("a required enum takes its first value", lambda: seed_arguments(SCHEMAS["code_refs"]), {"name": "compute_total"}),
     (
         "every tool gets a seed",
@@ -211,7 +236,8 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     (
         "a tampered cursor always differs from the real one",
         lambda: all(
-            tamper_cursor(random.Random(i), CURSORS["code_grep"], ["OTHER0000000"])[1] != CURSORS["code_grep"] for i in range(300)
+            tamper_cursor(random.Random(i), CURSORS["code_grep"], ["OTHER0000000"])[1] != CURSORS["code_grep"]
+            for i in range(300)
         ),
         True,
     ),
@@ -220,12 +246,32 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
         lambda: len({tamper_cursor(random.Random(i), CURSORS["code_grep"], ["OTHER0000000"])[0] for i in range(300)}),
         11,
     ),
-    ("a cursor is read from a decoded body", lambda: extract_cursor(ToolResult(False, "", {"next_cursor": "abc12345"}, 0)), "abc12345"),
-    ("a cursor is read from TOON text", lambda: extract_cursor(ToolResult(False, "total: 1\nnext_cursor: AbCd-_12345", None, 0)), "AbCd-_12345"),
-    ("no cursor in an answer without one", lambda: extract_cursor(ToolResult(False, "total: 1", {"total": 1}, 0)), None),
-    ("an oversized argument echoed whole is seen", lambda: echoes_argument({"q": "z" * 20_000}, "no file `" + "z" * 20_000 + "`"), True),
+    (
+        "a cursor is read from a decoded body",
+        lambda: extract_cursor(ToolResult(False, "", {"next_cursor": "abc12345"}, 0)),
+        "abc12345",
+    ),
+    (
+        "a cursor is read from TOON text",
+        lambda: extract_cursor(ToolResult(False, "total: 1\nnext_cursor: AbCd-_12345", None, 0)),
+        "AbCd-_12345",
+    ),
+    (
+        "no cursor in an answer without one",
+        lambda: extract_cursor(ToolResult(False, "total: 1", {"total": 1}, 0)),
+        None,
+    ),
+    (
+        "an oversized argument echoed whole is seen",
+        lambda: echoes_argument({"q": "z" * 20_000}, "no file `" + "z" * 20_000 + "`"),
+        True,
+    ),
     ("an echoed slice is seen", lambda: echoes_argument({"q": "z" * 20_000}, "bad: " + "z" * 600), True),
-    ("a JSON-escaped echo is seen", lambda: echoes_argument({"q": '"' * ECHO_MIN_ARGUMENT}, 'bad: ' + '\\"' * 600), True),
+    (
+        "a JSON-escaped echo is seen",
+        lambda: echoes_argument({"q": '"' * ECHO_MIN_ARGUMENT}, "bad: " + '\\"' * 600),
+        True,
+    ),
     ("a bounded echo is not an echo", lambda: echoes_argument({"q": "z" * 20_000}, "bad `" + "z" * 100 + "…`"), False),
     ("a short argument may be quoted", lambda: echoes_argument({"q": "z" * 100}, "bad `" + "z" * 100 + "`"), False),
     ("a clean answer passes", lambda: judge_tool(PROBLEM_FREE, "index_status", {}), []),
@@ -239,19 +285,31 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
         lambda: any("bytes" in p for p in judge_tool(ToolResult(False, "a" * 450_000, {}, 0.1), "code_grep", {})),
         True,
     ),
-    ("an error without a kind is flagged", lambda: judge_tool(ToolResult(True, "bad", None, 0.1), "code_grep", {}), ["error without a structured kind"]),
+    (
+        "an error without a kind is flagged",
+        lambda: judge_tool(ToolResult(True, "bad", None, 0.1), "code_grep", {}),
+        ["error without a structured kind"],
+    ),
     ("an error with a kind passes", lambda: judge_tool(a_tool_error("bad"), "code_grep", {}), []),
     (
         "an error that is not a sentence is flagged",
-        lambda: any("error message of" in p for p in judge_tool(a_tool_error("e" * (MAX_ERROR_TEXT_BYTES + 1)), "code_grep", {})),
+        lambda: any(
+            "error message of" in p for p in judge_tool(a_tool_error("e" * (MAX_ERROR_TEXT_BYTES + 1)), "code_grep", {})
+        ),
         True,
     ),
     (
         "an error quoting the argument is flagged",
-        lambda: judge_tool(a_tool_error("no file `" + "z" * 20_000 + "`"), "code_read", {"path": "z" * 20_000}).count("an oversized argument is echoed back"),
+        lambda: judge_tool(a_tool_error("no file `" + "z" * 20_000 + "`"), "code_read", {"path": "z" * 20_000}).count(
+            "an oversized argument is echoed back"
+        ),
         1,
     ),
-    ("a slow answer is flagged", lambda: any(p.startswith("took") for p in judge_tool(ToolResult(False, "ok", {}, 30.0), "index_status", {})), True),
+    (
+        "a slow answer is flagged",
+        lambda: any(p.startswith("took") for p in judge_tool(ToolResult(False, "ok", {}, 30.0), "index_status", {})),
+        True,
+    ),
     (
         "a waiting inbox may take longer",
         lambda: judge_tool(ToolResult(False, "ok", {}, 30.0), "agent_inbox", {"wait_secs": 40}),
@@ -259,7 +317,10 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     ),
     (
         "a waiting inbox has its own deadline",
-        lambda: any(p.startswith("took") for p in judge_tool(ToolResult(False, "ok", {}, WAIT_ALLOWANCE_SECS + 5), "agent_inbox", {"wait_secs": 40})),
+        lambda: any(
+            p.startswith("took")
+            for p in judge_tool(ToolResult(False, "ok", {}, WAIT_ALLOWANCE_SECS + 5), "agent_inbox", {"wait_secs": 40})
+        ),
         True,
     ),
     (
@@ -275,21 +336,48 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     ),
     ("a non-JSON stdout line is flagged", lambda: len(judge_lines([b"hello\n"])[0]), 1),
     ("a wrong version is flagged", lambda: len(judge_lines([b'{"jsonrpc":"1.0","id":1,"result":{}}\n'])[0]), 1),
-    ("a reply with result and error is flagged", lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}\n'])[0]), 1),
+    (
+        "a reply with result and error is flagged",
+        lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1,"message":"x"}}\n'])[0]),
+        1,
+    ),
     ("a reply with neither is flagged", lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1}\n'])[0]), 1),
-    ("an error without an integer code is flagged", lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1,"error":{"code":"x","message":"m"}}\n'])[0]), 1),
-    ("a panic on stdout is flagged", lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"thread \'a\' panicked"}}\n'])[0]), 1),
-    ("an oversized line is flagged", lambda: any("reply line" in p for p in judge_lines([b'{"jsonrpc":"2.0","id":1,"result":"' + b"a" * MAX_LINE_BYTES + b'"}\n'])[0]), True),
+    (
+        "an error without an integer code is flagged",
+        lambda: len(judge_lines([b'{"jsonrpc":"2.0","id":1,"error":{"code":"x","message":"m"}}\n'])[0]),
+        1,
+    ),
+    (
+        "a panic on stdout is flagged",
+        lambda: len(
+            judge_lines([b'{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"thread \'a\' panicked"}}\n'])[0]
+        ),
+        1,
+    ),
+    (
+        "an oversized line is flagged",
+        lambda: any(
+            "reply line" in p
+            for p in judge_lines([b'{"jsonrpc":"2.0","id":1,"result":"' + b"a" * MAX_LINE_BYTES + b'"}\n'])[0]
+        ),
+        True,
+    ),
     ("a deep array fragment reaches the depth", lambda: a_nested_depth("deep-array") >= NESTING_DEPTH, True),
     ("a deep object fragment reaches the depth", lambda: a_nested_depth("deep-object") >= NESTING_DEPTH, True),
     ("an invalid UTF-8 fragment is not UTF-8", lambda: _decodes(dict(STRING_FRAGMENTS)["invalid-utf8-ff"]), False),
-    ("a lone surrogate fragment is an escape, not UTF-8 bytes", lambda: dict(STRING_FRAGMENTS)["lone-high-surrogate"], b'"\\ud800"'),
+    (
+        "a lone surrogate fragment is an escape, not UTF-8 bytes",
+        lambda: dict(STRING_FRAGMENTS)["lone-high-surrogate"],
+        b'"\\ud800"',
+    ),
     (
         "raw cases leave no placeholder behind",
         lambda: [
             i
             for i in range(300)
-            if any(PLACEHOLDER in p or b"@@FRAG@@" in p for p in raw_tool_case(random.Random(i), SEEDS, SCHEMAS).payloads)
+            if any(
+                PLACEHOLDER in p or b"@@FRAG@@" in p for p in raw_tool_case(random.Random(i), SEEDS, SCHEMAS).payloads
+            )
         ],
         [],
     ),
@@ -298,8 +386,16 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
         lambda: all(raw_tool_case(random.Random(i), SEEDS, SCHEMAS).payloads[0].endswith(b"\n") for i in range(100)),
         True,
     ),
-    ("a request is one JSON line", lambda: json.loads(request("tools/list", {}, "a")), {"jsonrpc": "2.0", "id": "a", "method": "tools/list", "params": {}}),
-    ("every usable id variant is valid JSON", lambda: all(json.loads(raw) is not None for _, raw, usable in ID_VARIANTS if usable), True),
+    (
+        "a request is one JSON line",
+        lambda: json.loads(request("tools/list", {}, "a")),
+        {"jsonrpc": "2.0", "id": "a", "method": "tools/list", "params": {}},
+    ),
+    (
+        "every usable id variant is valid JSON",
+        lambda: all(json.loads(raw) is not None for _, raw, usable in ID_VARIANTS if usable),
+        True,
+    ),
     ("exit 101 is a crash", lambda: crashed(101), True),
     ("death by signal is a crash", lambda: crashed(-11), True),
     ("exit 0 is not a crash", lambda: crashed(0), False),
@@ -321,7 +417,9 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
     ),
     (
         "a server that ignores the ping is a hang",
-        lambda: (lambda ex: (ex.sentinel_ok, ex.eof))(stub_exchange("hang", [request("tools/list", {}, "a")], [], deadline=1.0)),
+        lambda: (lambda ex: (ex.sentinel_ok, ex.eof))(
+            stub_exchange("hang", [request("tools/list", {}, "a")], [], deadline=1.0)
+        ),
         (False, False),
     ),
     (
@@ -361,7 +459,9 @@ def main() -> int:
         failures += 0 if good else 1
         detail = "" if good else f": got {got!r}, want {want!r}"
         sys.stdout.write(f"{'ok  ' if good else 'BAD '} {name}{detail}\n")
-    sys.stdout.write(f"\n{len(CASES) - failures}/{len(CASES)} cases behaved as expected ({time.monotonic() - started:.1f}s)\n")
+    sys.stdout.write(
+        f"\n{len(CASES) - failures}/{len(CASES)} cases behaved as expected ({time.monotonic() - started:.1f}s)\n"
+    )
     return 1 if failures else 0
 
 

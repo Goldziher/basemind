@@ -29,7 +29,11 @@ fn path_filter(needle: &str) {
     for path in SAMPLE_PATHS.iter().map(|p| p.as_bytes()).chain([needle.as_bytes()]) {
         let kept = filter.matches(path);
         if !filter.is_glob() {
-            assert_eq!(kept, path.starts_with(needle.as_bytes()), "prefix {needle:?} on {path:?}");
+            assert_eq!(
+                kept,
+                path.starts_with(needle.as_bytes()),
+                "prefix {needle:?} on {path:?}"
+            );
         }
     }
 }
@@ -81,7 +85,10 @@ fn whole_words(needle: &str, haystack: &str) {
         return;
     }
     let finder = Finder::new(needle.as_bytes());
-    for found in [find_whole(haystack.as_bytes(), &finder), find_whole_segment(haystack.as_bytes(), &finder)] {
+    for found in [
+        find_whole(haystack.as_bytes(), &finder),
+        find_whole_segment(haystack.as_bytes(), &finder),
+    ] {
         if let Some(at) = found {
             assert_eq!(
                 haystack.as_bytes().get(at..at + needle.len()),

@@ -39,7 +39,8 @@ fn normalised(user_path: &str) {
     let relative = !key.starts_with('/');
     let body = key.strip_prefix('/').unwrap_or(&key);
     assert!(
-        body.split('/').all(|part| !part.is_empty() && part != "." && part != ".."),
+        body.split('/')
+            .all(|part| !part.is_empty() && part != "." && part != ".."),
         "key {key:?} of {user_path:?} has a degenerate segment"
     );
     if relative {
@@ -58,9 +59,9 @@ fn contained(bytes: &[u8]) {
         if let Ok(joined) = lexical_file(root, &rel) {
             assert!(joined.starts_with(root), "{rel:?} left the root lexically: {joined:?}");
             assert!(
-                joined
-                    .strip_prefix(root)
-                    .is_ok_and(|inside| inside.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))),
+                joined.strip_prefix(root).is_ok_and(|inside| inside
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))),
                 "{rel:?} holds a non-plain component: {joined:?}"
             );
         }

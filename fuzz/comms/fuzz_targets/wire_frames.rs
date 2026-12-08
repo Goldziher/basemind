@@ -23,7 +23,10 @@ fuzz_target!(|data: &[u8]| {
         match holds_whole_frame(rest) {
             Err(_) => {
                 assert!(rest.len() >= PREFIX, "an error needs a whole length prefix");
-                assert!(declared_len(rest) > MAX_FRAME_BYTES, "only an oversized prefix is refused");
+                assert!(
+                    declared_len(rest) > MAX_FRAME_BYTES,
+                    "only an oversized prefix is refused"
+                );
                 return;
             }
             Ok(false) => {

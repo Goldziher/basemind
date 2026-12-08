@@ -179,7 +179,24 @@ NUMBERS: list[Any] = [
     9007199254740993.0,
 ]
 
-WRONG_TYPES: list[Any] = [None, True, False, 0, 1, -1, 1.5, "", "x", [], {}, [None], ["a"], [[]], {"a": 1}, {"bytes": [97]}]
+WRONG_TYPES: list[Any] = [
+    None,
+    True,
+    False,
+    0,
+    1,
+    -1,
+    1.5,
+    "",
+    "x",
+    [],
+    {},
+    [None],
+    ["a"],
+    [[]],
+    {"a": 1},
+    {"bytes": [97]},
+]
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -363,13 +380,17 @@ def nested(depth: int, leaf: Any) -> Any:
     return value
 
 
-def m_type_swap(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_type_swap(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     key = pick_key(rng, args, props)
     value = rng.choice(WRONG_TYPES)
     return f"type-swap {key}={short(value, 40)}", {**args, key: value}
 
 
-def m_slot_weird(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_slot_weird(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     key = pick_key(rng, args, props)
     value = rng.choice([None, [], {}, [None, None], {"": ""}, [[[]]], {"a": {"b": {"c": []}}}, [{}], ["a", 1, None]])
     return f"weird-slot {key}={short(value, 40)}", {**args, key: value}
@@ -387,7 +408,9 @@ def m_hostile(rng: random.Random, tool: str, args: dict[str, Any], props: dict[s
     return f"hostile-string {key}={short(value, 40)}", {**args, key: value}
 
 
-def m_big_string(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_big_string(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     key = pick_key(rng, args, props)
     size = rng.choices(SIZES, SIZE_WEIGHTS)[0]
     unit = rng.choice(["x", "é", "a b ", "\u0000", "/", "😀", "\\"])
@@ -412,20 +435,40 @@ def _object_chain(depth: int, leaf: Any) -> Any:
     return value
 
 
-def m_unknown_key(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_unknown_key(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     name = rng.choice(
-        ["bogus", "Path", "PATH", "__proto__", "$schema", "", "a" * 1000, "k" * MIB, "\u0000", "limit ", " limit", "é", "mode"]
+        [
+            "bogus",
+            "Path",
+            "PATH",
+            "__proto__",
+            "$schema",
+            "",
+            "a" * 1000,
+            "k" * MIB,
+            "\u0000",
+            "limit ",
+            " limit",
+            "é",
+            "mode",
+        ]
     )
     return f"unknown-key {short(name, 30)}", {**args, name: rng.choice([1, "x", None, [], {}])}
 
 
-def m_many_keys(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_many_keys(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     count = rng.choice([100, 1000, 20_000])
     extra = {f"k{i}": i for i in range(count)}
     return f"extra-keys {count}", {**args, **extra}
 
 
-def m_drop_key(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_drop_key(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     if not args:
         return "drop-key (already empty)", {}
     if rng.random() < 0.3:
@@ -461,7 +504,9 @@ def m_array(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str
     return f"array {key} {variant}", {**args, key: value}
 
 
-def m_duplicate_alias(rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+def m_duplicate_alias(
+    rng: random.Random, tool: str, args: dict[str, Any], props: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
     """Several fields set at once, including every field of the schema with a hostile value."""
     value = rng.choice(["", "x", 1, None, [], {}])
     return f"all-fields={short(value, 20)}", {name: value for name in props} or {"x": value}
@@ -571,7 +616,9 @@ STRING_FRAGMENTS: list[tuple[str, bytes]] = [
 ]
 
 
-def raw_tool_case(rng: random.Random, seeds: list[tuple[str, dict[str, Any]]], schemas: dict[str, dict[str, Any]]) -> Case:
+def raw_tool_case(
+    rng: random.Random, seeds: list[tuple[str, dict[str, Any]]], schemas: dict[str, dict[str, Any]]
+) -> Case:
     """A `tools/call` whose bytes were edited after serialization."""
     tool, base = rng.choice(seeds)
     props = schemas.get(tool, {}).get("properties", {})
@@ -620,7 +667,10 @@ def valid_requests(rng: random.Random, ctx: Context) -> list[tuple[str, Any]]:
         ("prompts/get", {"name": "onboard-repo"}),
         ("resources/list", {}),
         ("resources/read", {"uri": "basemind://status"}),
-        ("completion/complete", {"ref": {"type": "ref/prompt", "name": "explain-file"}, "argument": {"name": "path", "value": "src"}}),
+        (
+            "completion/complete",
+            {"ref": {"type": "ref/prompt", "name": "explain-file"}, "argument": {"name": "path", "value": "src"}},
+        ),
         ("ping", None),
     ]
 
@@ -826,17 +876,44 @@ def fam_fresh(rng: random.Random, ctx: Context) -> Case:
         ("prompts/get before initialize", [request("prompts/get", {"name": "onboard-repo"}, rid)]),
         ("resources/read before initialize", [request("resources/read", {"uri": "basemind://status"}, rid)]),
         ("initialized notification first", [notification("notifications/initialized"), request("tools/list", {}, rid)]),
-        ("cancel before initialize", [notification("notifications/cancelled", {"requestId": 1}), request("ping", None, rid)]),
-        ("initialize twice back to back", [request("initialize", initialize_params(), rid), request("initialize", initialize_params(), rid + "b")]),
+        (
+            "cancel before initialize",
+            [notification("notifications/cancelled", {"requestId": 1}), request("ping", None, rid)],
+        ),
+        (
+            "initialize twice back to back",
+            [request("initialize", initialize_params(), rid), request("initialize", initialize_params(), rid + "b")],
+        ),
         ("initialize without params", [request("initialize", None, rid)]),
         ("initialize params array", [request("initialize", [], rid)]),
         ("initialize protocolVersion int", [request("initialize", {**initialize_params(), "protocolVersion": 7}, rid)]),
-        ("initialize protocolVersion huge", [request("initialize", {**initialize_params(), "protocolVersion": "9" * MIB}, rid)]),
-        ("initialize unknown protocolVersion", [request("initialize", {**initialize_params(), "protocolVersion": "1999-01-01"}, rid)]),
+        (
+            "initialize protocolVersion huge",
+            [request("initialize", {**initialize_params(), "protocolVersion": "9" * MIB}, rid)],
+        ),
+        (
+            "initialize unknown protocolVersion",
+            [request("initialize", {**initialize_params(), "protocolVersion": "1999-01-01"}, rid)],
+        ),
         ("initialize capabilities array", [request("initialize", {**initialize_params(), "capabilities": []}, rid)]),
-        ("initialize clientInfo missing", [request("initialize", {"protocolVersion": McpSession.PROTOCOL, "capabilities": {}}, rid)]),
-        ("initialize clientInfo huge", [request("initialize", {**initialize_params(), "clientInfo": {"name": "n" * MIB, "version": "1"}}, rid)]),
-        ("initialize capabilities tasks garbage", [request("initialize", {**initialize_params(), "capabilities": {"tasks": 1, "experimental": {"a": [1] * 50_000}}}, rid)]),
+        (
+            "initialize clientInfo missing",
+            [request("initialize", {"protocolVersion": McpSession.PROTOCOL, "capabilities": {}}, rid)],
+        ),
+        (
+            "initialize clientInfo huge",
+            [request("initialize", {**initialize_params(), "clientInfo": {"name": "n" * MIB, "version": "1"}}, rid)],
+        ),
+        (
+            "initialize capabilities tasks garbage",
+            [
+                request(
+                    "initialize",
+                    {**initialize_params(), "capabilities": {"tasks": 1, "experimental": {"a": [1] * 50_000}}},
+                    rid,
+                )
+            ],
+        ),
         ("initialize id null", [request("initialize", initialize_params(), None)]),
         ("initialize notification (no id)", [notification("initialize", initialize_params())]),
         ("garbage then initialize", [b"not json\n", request("initialize", initialize_params(), rid)]),
@@ -851,21 +928,36 @@ def fam_fresh(rng: random.Random, ctx: Context) -> Case:
 
 def fam_repeat_init(rng: random.Random, ctx: Context) -> Case:
     rid = rid_of(rng)
-    variant = rng.choice(["again", "other-version", "no-params", "notification-twice", "initialized-with-id", "with-capabilities"])
+    variant = rng.choice(
+        ["again", "other-version", "no-params", "notification-twice", "initialized-with-id", "with-capabilities"]
+    )
     if variant == "again":
-        return Case("proto", "repeated initialize", payloads=[request("initialize", initialize_params(), rid)], expect_ids=[rid])
+        return Case(
+            "proto", "repeated initialize", payloads=[request("initialize", initialize_params(), rid)], expect_ids=[rid]
+        )
     if variant == "other-version":
         params = {**initialize_params(), "protocolVersion": "2024-11-05"}
-        return Case("proto", "repeated initialize other version", payloads=[request("initialize", params, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            "repeated initialize other version",
+            payloads=[request("initialize", params, rid)],
+            expect_ids=[rid],
+        )
     if variant == "no-params":
-        return Case("proto", "repeated initialize without params", payloads=[request("initialize", None, rid)], expect_ids=[rid])
+        return Case(
+            "proto", "repeated initialize without params", payloads=[request("initialize", None, rid)], expect_ids=[rid]
+        )
     if variant == "notification-twice":
         return Case("proto", "initialized notification twice", payloads=[notification("notifications/initialized")] * 2)
     if variant == "initialized-with-id":
-        return Case("proto", "initialized notification with an id", payloads=[request("notifications/initialized", None, rid)])
+        return Case(
+            "proto", "initialized notification with an id", payloads=[request("notifications/initialized", None, rid)]
+        )
     caps = {"tasks": {}, "roots": {"listChanged": True}, "sampling": {}, "elicitation": {}}
     params = {**initialize_params(), "capabilities": caps}
-    return Case("proto", "repeated initialize declaring tasks", payloads=[request("initialize", params, rid)], expect_ids=[rid])
+    return Case(
+        "proto", "repeated initialize declaring tasks", payloads=[request("initialize", params, rid)], expect_ids=[rid]
+    )
 
 
 def fam_notification_with_id(rng: random.Random, ctx: Context) -> Case:
@@ -888,10 +980,16 @@ REQUEST_IDS: list[Any] = [999_999, -1, 0, "x", "", None, 2**63, 1.5, True, [], {
 
 
 def fam_cancel(rng: random.Random, ctx: Context) -> Case:
-    variant = rng.choice(["unknown-id", "reason-huge", "no-params", "params-array", "request-id-missing", "race", "cancel-then-call"])
+    variant = rng.choice(
+        ["unknown-id", "reason-huge", "no-params", "params-array", "request-id-missing", "race", "cancel-then-call"]
+    )
     if variant == "unknown-id":
         value = rng.choice(REQUEST_IDS)
-        return Case("proto", f"cancel unknown id {short(value, 30)}", payloads=[notification("notifications/cancelled", {"requestId": value})])
+        return Case(
+            "proto",
+            f"cancel unknown id {short(value, 30)}",
+            payloads=[notification("notifications/cancelled", {"requestId": value})],
+        )
     if variant == "reason-huge":
         params = {"requestId": 12345, "reason": "r" * rng.choice([MIB, 10 * MIB])}
         return Case("proto", "cancel with a huge reason", payloads=[notification("notifications/cancelled", params)])
@@ -900,9 +998,13 @@ def fam_cancel(rng: random.Random, ctx: Context) -> Case:
     if variant == "params-array":
         return Case("proto", "cancel params array", payloads=[notification("notifications/cancelled", [1])])
     if variant == "request-id-missing":
-        return Case("proto", "cancel without requestId", payloads=[notification("notifications/cancelled", {"reason": "x"})])
+        return Case(
+            "proto", "cancel without requestId", payloads=[notification("notifications/cancelled", {"reason": "x"})]
+        )
     rid = 8_000_000 + rng.randrange(100_000)
-    slow = rng.choice([("code_search", {"query": "compute the total"}), ("docs_search", {"query": "handbook"}), ("index_rescan", {})])
+    slow = rng.choice(
+        [("code_search", {"query": "compute the total"}), ("docs_search", {"query": "handbook"}), ("index_rescan", {})]
+    )
     call = request("tools/call", {"name": slow[0], "arguments": slow[1]}, rid)
     cancel = notification("notifications/cancelled", {"requestId": rid})
     if variant == "race":
@@ -912,7 +1014,19 @@ def fam_cancel(rng: random.Random, ctx: Context) -> Case:
 
 def fam_prompts(rng: random.Random, ctx: Context) -> Case:
     rid = rid_of(rng)
-    name = rng.choice(["onboard-repo", "trace-symbol", "explain-file", "review-working-tree", "nope", "", "x" * 10_000, "../etc", "\u0000"])
+    name = rng.choice(
+        [
+            "onboard-repo",
+            "trace-symbol",
+            "explain-file",
+            "review-working-tree",
+            "nope",
+            "",
+            "x" * 10_000,
+            "../etc",
+            "\u0000",
+        ]
+    )
     big = rng.choice(["a", "a" * 10_000, "a" * MIB, "`" * 5000, "a" * (10 * MIB)])
     arguments = rng.choice(
         [
@@ -937,8 +1051,18 @@ def fam_prompts(rng: random.Random, ctx: Context) -> Case:
     variant = rng.choice(["get", "get", "get", "list-cursor"])
     if variant == "list-cursor":
         cursor = rng.choice(["", "x", "x" * 100_000, 5, None, {}])
-        return Case("proto", f"prompts/list cursor {short(cursor, 20)}", payloads=[request("prompts/list", {"cursor": cursor}, rid)], expect_ids=[rid])
-    return Case("proto", f"prompts/get {short(name, 30)} args {short(arguments, 40)}", payloads=[request("prompts/get", params, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"prompts/list cursor {short(cursor, 20)}",
+            payloads=[request("prompts/list", {"cursor": cursor}, rid)],
+            expect_ids=[rid],
+        )
+    return Case(
+        "proto",
+        f"prompts/get {short(name, 30)} args {short(arguments, 40)}",
+        payloads=[request("prompts/get", params, rid)],
+        expect_ids=[rid],
+    )
 
 
 RESOURCE_URIS: list[str] = [
@@ -992,23 +1116,68 @@ def fam_resources(rng: random.Random, ctx: Context) -> Case:
     variant = rng.choice(["read", "read", "read", "read-big", "read-type", "subscribe", "list-cursor", "templates"])
     if variant == "read":
         uri = rng.choice(RESOURCE_URIS)
-        return Case("proto", f"resources/read {short(uri, 50)!r}", payloads=[request("resources/read", {"uri": uri}, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"resources/read {short(uri, 50)!r}",
+            payloads=[request("resources/read", {"uri": uri}, rid)],
+            expect_ids=[rid],
+        )
     if variant == "read-big":
         size = rng.choice([100_000, MIB, 10 * MIB])
         uri = rng.choice(["basemind://outline/", "basemind://memory/", "basemind://", ""]) + "x" * size
-        return Case("proto", f"resources/read {size} byte URI", payloads=[request("resources/read", {"uri": uri}, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"resources/read {size} byte URI",
+            payloads=[request("resources/read", {"uri": uri}, rid)],
+            expect_ids=[rid],
+        )
     if variant == "read-type":
-        params = rng.choice([{"uri": 1}, {"uri": None}, {"uri": []}, {"uri": {}}, {}, {"uris": ["basemind://status"]}, [], "basemind://status"])
-        return Case("proto", f"resources/read params {short(params, 40)}", payloads=[request("resources/read", params, rid)], expect_ids=[rid])
+        params = rng.choice(
+            [
+                {"uri": 1},
+                {"uri": None},
+                {"uri": []},
+                {"uri": {}},
+                {},
+                {"uris": ["basemind://status"]},
+                [],
+                "basemind://status",
+            ]
+        )
+        return Case(
+            "proto",
+            f"resources/read params {short(params, 40)}",
+            payloads=[request("resources/read", params, rid)],
+            expect_ids=[rid],
+        )
     if variant == "subscribe":
         method = rng.choice(["resources/subscribe", "resources/unsubscribe"])
-        return Case("proto", f"{method} status", payloads=[request(method, {"uri": "basemind://status"}, rid)], expect_ids=[rid])
+        return Case(
+            "proto", f"{method} status", payloads=[request(method, {"uri": "basemind://status"}, rid)], expect_ids=[rid]
+        )
     method = rng.choice(["resources/list", "resources/templates/list"])
     cursor = rng.choice(["", "x", "x" * 100_000, 5, None, {}])
-    return Case("proto", f"{method} cursor {short(cursor, 20)}", payloads=[request(method, {"cursor": cursor}, rid)], expect_ids=[rid])
+    return Case(
+        "proto",
+        f"{method} cursor {short(cursor, 20)}",
+        payloads=[request(method, {"cursor": cursor}, rid)],
+        expect_ids=[rid],
+    )
 
 
-TASK_IDS: list[Any] = ["", "x", "t-1", "x" * 100_000, "\u0000", "../x", 1, None, [], {}, "00000000-0000-0000-0000-000000000000"]
+TASK_IDS: list[Any] = [
+    "",
+    "x",
+    "t-1",
+    "x" * 100_000,
+    "\u0000",
+    "../x",
+    1,
+    None,
+    [],
+    {},
+    "00000000-0000-0000-0000-000000000000",
+]
 
 
 def fam_tasks(rng: random.Random, ctx: Context) -> Case:
@@ -1061,13 +1230,20 @@ def fam_completion(rng: random.Random, ctx: Context) -> Case:
         params["argument"] = argument
     if rng.random() < 0.2:
         params["context"] = rng.choice([{}, {"arguments": {"a": "b"}}, {"arguments": []}, 1])
-    return Case("proto", f"completion/complete ref {short(ref, 40)} arg {short(argument, 40)}", payloads=[request("completion/complete", params, rid)], expect_ids=[rid])
+    return Case(
+        "proto",
+        f"completion/complete ref {short(ref, 40)} arg {short(argument, 40)}",
+        payloads=[request("completion/complete", params, rid)],
+        expect_ids=[rid],
+    )
 
 
 def fam_tools_call_envelope(rng: random.Random, ctx: Context) -> Case:
     rid = rid_of(rng)
     tool, args = rng.choice(ctx.seeds)
-    name = rng.choice([tool, tool, "", "nope", tool.upper(), tool + " ", "x" * MIB, "\u0000", "../" + tool, 1, None, ["a"], {}])
+    name = rng.choice(
+        [tool, tool, "", "nope", tool.upper(), tool + " ", "x" * MIB, "\u0000", "../" + tool, 1, None, ["a"], {}]
+    )
     params: dict[str, Any] = {"name": name, "arguments": args}
     variant = rng.choice(["name", "arguments", "meta-token", "meta-trace", "task", "extra"])
     if variant == "arguments":
@@ -1076,38 +1252,84 @@ def fam_tools_call_envelope(rng: random.Random, ctx: Context) -> Case:
         token = rng.choice(["t", "", 1, 1.5, None, [], {}, "t" * MIB, -1, 2**63, True])
         params = {"name": tool, "arguments": args, "_meta": {"progressToken": token}}
     elif variant == "meta-trace":
-        trace = rng.choice(["", "x", "00-" + "0" * 32 + "-" + "0" * 16 + "-00", "00-" + "g" * 32 + "-" + "1" * 16 + "-01", "t" * MIB, 1, None, "\u0000", "00-" + "f" * 32 + "-" + "f" * 16 + "-01"])
+        trace = rng.choice(
+            [
+                "",
+                "x",
+                "00-" + "0" * 32 + "-" + "0" * 16 + "-00",
+                "00-" + "g" * 32 + "-" + "1" * 16 + "-01",
+                "t" * MIB,
+                1,
+                None,
+                "\u0000",
+                "00-" + "f" * 32 + "-" + "f" * 16 + "-01",
+            ]
+        )
         params = {"name": tool, "arguments": args, "_meta": {"traceparent": trace, "tracestate": trace}}
     elif variant == "task":
-        params = {"name": tool, "arguments": args, "task": rng.choice([{}, {"ttl": -1}, {"ttl": 2**63}, {"ttl": "x"}, 1, None, {"ttl": 1.5}])}
+        params = {
+            "name": tool,
+            "arguments": args,
+            "task": rng.choice([{}, {"ttl": -1}, {"ttl": 2**63}, {"ttl": "x"}, 1, None, {"ttl": 1.5}]),
+        }
     elif variant == "extra":
         params = {"name": tool, "arguments": args, "extra": {"a": [1] * 10_000}}
-    return Case("proto", f"tools/call envelope {variant} {short(name, 20)}", payloads=[request("tools/call", params, rid)], expect_ids=[rid])
+    return Case(
+        "proto",
+        f"tools/call envelope {variant} {short(name, 20)}",
+        payloads=[request("tools/call", params, rid)],
+        expect_ids=[rid],
+    )
 
 
 def fam_misc(rng: random.Random, ctx: Context) -> Case:
     rid = rid_of(rng)
-    variant = rng.choice(["logging", "discover", "tools-list-cursor", "ping-params", "client-method", "roots-response", "list-params"])
+    variant = rng.choice(
+        ["logging", "discover", "tools-list-cursor", "ping-params", "client-method", "roots-response", "list-params"]
+    )
     if variant == "logging":
         level = rng.choice(["debug", "nope", 1, None, "x" * MIB])
-        return Case("proto", f"logging/setLevel {short(level, 20)}", payloads=[request("logging/setLevel", {"level": level}, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"logging/setLevel {short(level, 20)}",
+            payloads=[request("logging/setLevel", {"level": level}, rid)],
+            expect_ids=[rid],
+        )
     if variant == "discover":
         params = rng.choice([None, {}, [], "x", {"_meta": 1}, {"_meta": {"a": "b" * MIB}}, {"a": 1}])
-        return Case("proto", f"server/discover params {short(params, 40)}", payloads=[request("server/discover", params, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"server/discover params {short(params, 40)}",
+            payloads=[request("server/discover", params, rid)],
+            expect_ids=[rid],
+        )
     if variant == "tools-list-cursor":
         cursor = rng.choice(["", "x", "x" * 100_000, 5, None, {}, "\u0000"])
-        return Case("proto", f"tools/list cursor {short(cursor, 20)}", payloads=[request("tools/list", {"cursor": cursor}, rid)], expect_ids=[rid])
+        return Case(
+            "proto",
+            f"tools/list cursor {short(cursor, 20)}",
+            payloads=[request("tools/list", {"cursor": cursor}, rid)],
+            expect_ids=[rid],
+        )
     if variant == "ping-params":
         return Case("proto", "ping with params", payloads=[request("ping", {"a": [1] * 10_000}, rid)], expect_ids=[rid])
     if variant == "client-method":
         method = rng.choice(["sampling/createMessage", "elicitation/create", "roots/list"])
-        return Case("proto", f"client method {method} sent to the server", payloads=[request(method, {}, rid)], expect_ids=[rid])
+        return Case(
+            "proto", f"client method {method} sent to the server", payloads=[request(method, {}, rid)], expect_ids=[rid]
+        )
     if variant == "roots-response":
         result = rng.choice([{}, {"roots": []}, {"roots": [{"uri": "file:///etc"}]}, {"roots": "x"}, None])
-        return Case("proto", "unsolicited roots/list response", payloads=[line({"jsonrpc": "2.0", "id": rng.choice([1, 2, 3, "x"]), "result": result})])
+        return Case(
+            "proto",
+            "unsolicited roots/list response",
+            payloads=[line({"jsonrpc": "2.0", "id": rng.choice([1, 2, 3, "x"]), "result": result})],
+        )
     method = rng.choice(["tools/list", "prompts/list", "resources/list", "resources/templates/list"])
     params = rng.choice([[], "x", 5, {"cursor": []}, {"_meta": []}])
-    return Case("proto", f"{method} params {short(params, 30)}", payloads=[request(method, params, rid)], expect_ids=[rid])
+    return Case(
+        "proto", f"{method} params {short(params, 30)}", payloads=[request(method, params, rid)], expect_ids=[rid]
+    )
 
 
 PROTO_FAMILIES: list[tuple[Callable[[random.Random, Context], Case], int]] = [
@@ -1230,7 +1452,11 @@ def judge_lines(lines: list[bytes]) -> tuple[list[str], list[dict[str, Any]]]:
             problems.append(f"reply with {'both' if has_result else 'neither'} result and error: {short(text, 80)!r}")
         if has_error:
             err = message["error"]
-            if not isinstance(err, dict) or not isinstance(err.get("code"), int) or not isinstance(err.get("message"), str):
+            if (
+                not isinstance(err, dict)
+                or not isinstance(err.get("code"), int)
+                or not isinstance(err.get("message"), str)
+            ):
                 problems.append(f"malformed error object: {short(err, 80)!r}")
     return problems, messages
 
@@ -1414,7 +1640,9 @@ class RawWire:
             replies.append(raw)
             if isinstance(message, dict) and "method" not in message and "id" in message:
                 pending.discard(canon(message["id"]))
-        return Exchange(replies, stale, got, sorted(pending), eof or not self.alive(), not ok, time.monotonic() - started)
+        return Exchange(
+            replies, stale, got, sorted(pending), eof or not self.alive(), not ok, time.monotonic() - started
+        )
 
     def settle(self, quiet: float = 1.0, cap: float = 8.0) -> tuple[list[bytes], bool]:
         """Everything the server says until it falls quiet or exits. Returns the lines and whether it exited."""
@@ -1709,9 +1937,7 @@ def main() -> int:
     fuzzer = Fuzzer(args, iso, binary, repo, out)
     holder.append(fuzzer)
     fuzzer.proto.handshake()
-    schemas = {
-        t["name"]: t.get("inputSchema", {}) for t in fuzzer.sess.request("tools/list", {}).get("tools", [])
-    }
+    schemas = {t["name"]: t.get("inputSchema", {}) for t in fuzzer.sess.request("tools/list", {}).get("tools", [])}
     seeds = seed_calls(schemas)
     cursors = harvest_cursors(fuzzer.sess, schemas)
     log(f"{len(schemas)} tools, {len(seeds)} seed calls, {len(cursors)} cursors; seed {args.seed}")

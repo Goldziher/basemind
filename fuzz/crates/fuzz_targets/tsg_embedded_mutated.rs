@@ -15,7 +15,8 @@ use tree_sitter_graph::Variables;
 use tree_sitter_stack_graphs::{CancelAfterDuration, StackGraphLanguage};
 
 const PYTHON_TSG: &str = include_str!("../../../crates/basemind-engine/src/intel/tsg/python.tsg");
-const SOURCE: &str = "import os\n\nclass A(B):\n    x = 1\n\n    def f(self, y):\n        return os.path.join(y, self.x)\n\nA().f(2)\n";
+const SOURCE: &str =
+    "import os\n\nclass A(B):\n    x = 1\n\n    def f(self, y):\n        return os.path.join(y, self.x)\n\nA().f(2)\n";
 const MAX_EDITS: usize = 16;
 const TIME_LIMIT: Duration = Duration::from_millis(250);
 

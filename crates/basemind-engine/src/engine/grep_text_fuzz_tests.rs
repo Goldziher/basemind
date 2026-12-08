@@ -7,8 +7,11 @@ use super::*;
 
 /// Text of mixed widths: ASCII, two-, three- and four-byte characters.
 fn wide_text(max_chars: usize) -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![Just('a'), Just('é'), Just('語'), Just('🦀'), any::<char>()], 0..max_chars)
-        .prop_map(|chars| chars.into_iter().collect())
+    prop::collection::vec(
+        prop_oneof![Just('a'), Just('é'), Just('語'), Just('🦀'), any::<char>()],
+        0..max_chars,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
 }
 
 proptest! {

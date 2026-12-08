@@ -26,6 +26,9 @@ fuzz_target!(|input: Input| {
     assert_eq!(header, input.header.as_slice());
     assert_eq!(body, input.body.as_slice());
     for cut in 0..(4 + input.header.len()).min(packed.len()) {
-        assert!(unpack_call(&packed[..cut]).is_err(), "a cut inside the header is refused");
+        assert!(
+            unpack_call(&packed[..cut]).is_err(),
+            "a cut inside the header is refused"
+        );
     }
 });

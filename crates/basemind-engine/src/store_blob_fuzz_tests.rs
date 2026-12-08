@@ -238,11 +238,19 @@ mod chunk {
     /// length of a legacy blob without one: every length check accepts it as whole.
     #[test]
     fn a_digest_bearing_chunk_blob_cut_by_the_digest_length_is_not_whole() {
-        let bytes = encode_chunk_blob(&chunk_blob("balanced".to_string(), "0123456789abcdef".to_string(), 2, 7))
-            .expect("encode");
+        let bytes = encode_chunk_blob(&chunk_blob(
+            "balanced".to_string(),
+            "0123456789abcdef".to_string(),
+            2,
+            7,
+        ))
+        .expect("encode");
         let torn = &bytes[..bytes.len() - crate::config::rules::DIGEST_LEN];
         assert!(!blob_bytes_complete(torn), "a torn chunk blob reads as whole");
-        assert!(chunk_payload(blob(), torn).is_err(), "a torn chunk blob yields a payload");
+        assert!(
+            chunk_payload(blob(), torn).is_err(),
+            "a torn chunk blob yields a payload"
+        );
         assert!(
             !crate::store_blob_complete::chunk_prefix_complete(&torn[..torn.len().min(512)], torn.len()),
             "the head of a torn chunk blob reads as whole"

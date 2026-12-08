@@ -93,7 +93,10 @@ fn caller(who: Who) -> Caller {
         Some(sub) => format!("{agent}.{sub}"),
         None => agent.to_string(),
     };
-    Caller::new(Actor::parse(id).expect("actor"), RepoKey::parse("path:/repo").expect("repo"))
+    Caller::new(
+        Actor::parse(id).expect("actor"),
+        RepoKey::parse("path:/repo").expect("repo"),
+    )
 }
 
 fn thread(n: u8) -> String {
@@ -108,9 +111,17 @@ fn check_page(reply: &InboxReply) {
     assert!(reply.messages.len() <= MAX_LIMIT as usize);
     if reply.messages.len() > 1 {
         let spent: usize = reply.messages.iter().map(message_cost).sum();
-        assert!(spent <= RESPONSE_BUDGET_BYTES, "a page past its first message stays in budget");
+        assert!(
+            spent <= RESPONSE_BUDGET_BYTES,
+            "a page past its first message stays in budget"
+        );
     }
-    assert!(reply.messages.iter().all(|m| m.body.len() <= MAX_INLINE_BODY_BYTES || reply.messages.len() == 1));
+    assert!(
+        reply
+            .messages
+            .iter()
+            .all(|m| m.body.len() <= MAX_INLINE_BODY_BYTES || reply.messages.len() == 1)
+    );
 }
 
 fn run(ops: &TestAgents, op: &Op, cursors: &mut std::collections::HashMap<String, String>) {
@@ -130,7 +141,11 @@ fn run(ops: &TestAgents, op: &Op, cursors: &mut std::collections::HashMap<String
             let post = post_body(PostFields {
                 body: text,
                 subject: Some(pick(&SUBJECTS, *subject).to_string()),
-                to: to.iter().take(4).map(|n| AGENTS[usize::from(*n) % AGENTS.len()].to_string()).collect(),
+                to: to
+                    .iter()
+                    .take(4)
+                    .map(|n| AGENTS[usize::from(*n) % AGENTS.len()].to_string())
+                    .collect(),
                 paths: paths.iter().take(4).map(|n| pick(&PATHS, *n).to_string()).collect(),
                 ..PostFields::default()
             });
@@ -148,7 +163,12 @@ fn run(ops: &TestAgents, op: &Op, cursors: &mut std::collections::HashMap<String
                 let _ = ops.post(&caller(*who), post);
             }
         }
-        Op::Reply { who, thread: t, seq, body } => {
+        Op::Reply {
+            who,
+            thread: t,
+            seq,
+            body,
+        } => {
             let post = post_body(PostFields {
                 body: pick(&BODIES, *body).to_string(),
                 reply_to: Some(format!("{}.{}", thread(*t), u32::from(*seq % 5) + 1)),
@@ -198,8 +218,13 @@ fn run(ops: &TestAgents, op: &Op, cursors: &mut std::collections::HashMap<String
                 }
             }
             if call.body.kind().is_ok_and(|kind| !kind.writes()) {
-                let again = ops.inbox(&who, call.body).expect("a read that succeeded succeeds again");
-                assert_eq!(again.messages, reply.messages, "a read that moves nothing is repeatable");
+                let again = ops
+                    .inbox(&who, call.body)
+                    .expect("a read that succeeded succeeds again");
+                assert_eq!(
+                    again.messages, reply.messages,
+                    "a read that moves nothing is repeatable"
+                );
             }
         }
         Op::List {

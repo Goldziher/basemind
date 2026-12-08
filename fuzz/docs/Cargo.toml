@@ -13,13 +13,27 @@ path = "src/lib.rs"
 
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
-basemind-engine = { path = "../../crates/basemind-engine", features = ["documents", "code-search", "unstable-internals", "test-support"] }
+basemind-engine = { path = "../../crates/basemind-engine", features = [
+  "documents",
+  "code-search",
+  "unstable-internals",
+  "test-support",
+] }
 libfuzzer-sys = "0.4"
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
 # ~keep The same source and ref as the engine's, so the fuzz lock holds one copy; the xberg targets call it
 # ~keep directly to tell its faults from the engine's. Pin the lock to the engine's revision as the README says.
-xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = ["tokio-runtime", "pdf", "office", "excel", "email", "html", "xml", "mdx"] }
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
+  "tokio-runtime",
+  "pdf",
+  "office",
+  "excel",
+  "email",
+  "html",
+  "xml",
+  "mdx",
+] }
 
 [workspace]
 

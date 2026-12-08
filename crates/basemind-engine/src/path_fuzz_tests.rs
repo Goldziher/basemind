@@ -29,7 +29,10 @@ fn user_path() -> impl Strategy<Value = String> {
 fn assert_plain_segments(key: &str) -> Result<(), TestCaseError> {
     let body = key.strip_prefix('/').unwrap_or(key);
     for part in body.split('/') {
-        prop_assert!(!part.is_empty() && part != "." && part != "..", "key {key:?} has segment {part:?}");
+        prop_assert!(
+            !part.is_empty() && part != "." && part != "..",
+            "key {key:?} has segment {part:?}"
+        );
     }
     Ok(())
 }

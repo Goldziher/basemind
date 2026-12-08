@@ -245,7 +245,10 @@ mod tests {
     fn base64url_rejects_padding_and_non_canonical_tails() {
         let encoded = base64url_encode(b"ab");
         assert!(base64url_decode(&encoded).is_ok());
-        assert!(base64url_decode(&format!("{encoded}=")).is_err(), "padding is never emitted");
+        assert!(
+            base64url_decode(&format!("{encoded}=")).is_err(),
+            "padding is never emitted"
+        );
         assert!(base64url_decode("YW=I").is_err(), "padding inside the text");
         assert!(base64url_decode("Y").is_err(), "a lone sextet");
         assert!(base64url_decode("YR").is_err(), "set bits past the last byte");

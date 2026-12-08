@@ -272,7 +272,11 @@ fn scanned_span(source: &str, collapsed: &Collapsed, first: usize, last: usize) 
         .iter()
         .position(|&b| b == b'\n')
         .map_or(bytes.len(), |i| at + i);
-    let to = if to > from && bytes[to - 1] == b'\r' { to - 1 } else { to };
+    let to = if to > from && bytes[to - 1] == b'\r' {
+        to - 1
+    } else {
+        to
+    };
     (from, to)
 }
 
@@ -301,7 +305,9 @@ fn source_span_matches_a_scan_for_line_breaks_at_every_offset() {
 #[test]
 fn locating_chunks_of_a_long_single_line_source_stays_linear() {
     let source = "word ".repeat(200_000);
-    let chunks: Vec<&str> = (0..source.len() / 1000).map(|i| &source[i * 1000..(i + 1) * 1000]).collect();
+    let chunks: Vec<&str> = (0..source.len() / 1000)
+        .map(|i| &source[i * 1000..(i + 1) * 1000])
+        .collect();
     let started = std::time::Instant::now();
     let (located, _) = locate_chunks(&source, chunks.iter().copied());
     assert_eq!(located.len(), chunks.len());

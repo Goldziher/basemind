@@ -96,7 +96,11 @@ fn a_document_that_cannot_be_parsed_is_not_re_extracted_by_the_next_scan() {
 
     std::fs::write(&file, b"PK\x03\x04 a different broken archive").expect("rewrite");
     let third = full_scan(root, &mut store, &config);
-    assert_eq!(third.stats.extract_failed, 1, "an edited file is tried again: {:?}", third.stats);
+    assert_eq!(
+        third.stats.extract_failed, 1,
+        "an edited file is tried again: {:?}",
+        third.stats
+    );
 }
 
 /// A document the memory estimate refuses is a verdict on its `(size, mtime)` and the ceiling: the
@@ -131,7 +135,11 @@ fn a_document_refused_by_the_memory_estimate_is_not_read_again_until_the_ceiling
     let second = full_scan(root, &mut store, &config);
     assert_eq!(second.stats.skipped_too_large, 1, "still counted: {:?}", second.stats);
     if locked {
-        assert_eq!(second.stats.read_failed, 0, "an unchanged refusal is not read: {:?}", second.stats);
+        assert_eq!(
+            second.stats.read_failed, 0,
+            "an unchanged refusal is not read: {:?}",
+            second.stats
+        );
     }
     unlock(&file);
 
@@ -139,7 +147,9 @@ fn a_document_refused_by_the_memory_estimate_is_not_read_again_until_the_ceiling
     let third = full_scan(root, &mut store, &config);
     assert_eq!(third.stats.skipped_too_large, 1, "{:?}", third.stats);
     assert_eq!(
-        store.lookup_doc_tombstone("big.md").and_then(|t| t.refusal.as_ref().map(|r| r.footprint_limit_mb)),
+        store
+            .lookup_doc_tombstone("big.md")
+            .and_then(|t| t.refusal.as_ref().map(|r| r.footprint_limit_mb)),
         Some(2),
         "a changed ceiling is evaluated again"
     );

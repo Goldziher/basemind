@@ -70,7 +70,19 @@ def s_nonutf8(root: Path) -> None:
 def s_names(root: Path) -> None:
     git(root, "init", "-q", "-b", "main")
     base(root)
-    for name in ["sp ace.rs", "😀.rs", "é.rs", "‮evil.rs", "a'b.rs", 'q"uote.rs', "new\nline.rs", "-dash.rs", "--help.rs", "tab\there.rs", "very" + "long" * 60 + ".rs"]:
+    for name in [
+        "sp ace.rs",
+        "😀.rs",
+        "é.rs",
+        "‮evil.rs",
+        "a'b.rs",
+        'q"uote.rs',
+        "new\nline.rs",
+        "-dash.rs",
+        "--help.rs",
+        "tab\there.rs",
+        "very" + "long" * 60 + ".rs",
+    ]:
         try:
             (root / "src" / name).write_text("pub fn named() {}\n")
         except OSError:
@@ -124,7 +136,9 @@ def s_shallow(root: Path) -> None:
     for i in range(5):
         (origin / "src" / "lib.rs").write_text(f"pub fn compute_total() -> u32 {{ {i} }}\n")
         commit(origin, f"c{i}")
-    subprocess.run(["git", "clone", "-q", "--depth", "2", f"file://{origin}", str(root)], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "2", f"file://{origin}", str(root)], check=True, capture_output=True
+    )
 
 
 def s_renames(root: Path) -> None:
@@ -224,7 +238,16 @@ VERBS = [
 def run(binary: Path, root: Path, env: dict[str, str], args: list[str]) -> dict:
     started = time.monotonic()
     try:
-        p = subprocess.run([str(binary), *args], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+        p = subprocess.run(
+            [str(binary), *args],
+            cwd=root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TIMEOUT,
+        )
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         rc, out, err = "timeout", "", ""
@@ -265,7 +288,17 @@ def main() -> int:
             build(root)
         except Exception as exc:  # noqa: BLE001
             log(f"{name}: setup failed: {exc}")
-            records.append({"scenario": name, "args": "setup", "rc": "setup", "secs": 0, "problems": [f"setup failed: {exc}"], "out": "", "err": str(exc)[-300:]})
+            records.append(
+                {
+                    "scenario": name,
+                    "args": "setup",
+                    "rc": "setup",
+                    "secs": 0,
+                    "problems": [f"setup failed: {exc}"],
+                    "out": "",
+                    "err": str(exc)[-300:],
+                }
+            )
             continue
         steps = [["scan"], *VERBS, ["scan"]]
         if name == "renames-and-merge":
@@ -290,7 +323,19 @@ def main() -> int:
     (root / "src" / "lib.rs").unlink()
     (root / "src" / "m.py").write_text("def changed():\n    pass\n")
     scan_ok = not initial["problems"]
-    for step in [] if not scan_ok else [["code", "read", "src/lib.rs", "--symbol", "compute_total"], ["code", "outline", "src/lib.rs"], ["code", "read", "src/m.py", "--symbol", "handler"], ["code", "outline", "src/m.py"], ["code", "grep", "handler"], ["git", "diff"], ["scan"]]:
+    for step in (
+        []
+        if not scan_ok
+        else [
+            ["code", "read", "src/lib.rs", "--symbol", "compute_total"],
+            ["code", "outline", "src/lib.rs"],
+            ["code", "read", "src/m.py", "--symbol", "handler"],
+            ["code", "outline", "src/m.py"],
+            ["code", "grep", "handler"],
+            ["git", "diff"],
+            ["scan"],
+        ]
+    ):
         r = {"scenario": "stale-after-edit", **run(binary, root, env, step)}
         records.append(r)
         if r["problems"]:

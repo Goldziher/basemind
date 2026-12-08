@@ -19,22 +19,22 @@ verbatim=001   # octal flag bit 0
 # The index of each extension in `Format::ALL`; empty for one the lane does not take.
 format_index() {
   case "$1" in
-    pdf) echo 0 ;;
-    docx) echo 1 ;;
-    xlsx) echo 2 ;;
-    pptx) echo 3 ;;
-    html | htm) echo 4 ;;
-    eml) echo 5 ;;
-    msg) echo 6 ;;
-    rtf) echo 7 ;;
-    epub) echo 8 ;;
-    csv) echo 9 ;;
-    md | markdown) echo 10 ;;
-    ipynb) echo 11 ;;
-    png) echo 12 ;;
-    jpg | jpeg) echo 13 ;;
-    txt) echo 14 ;;
-    *) echo "" ;;
+  pdf) echo 0 ;;
+  docx) echo 1 ;;
+  xlsx) echo 2 ;;
+  pptx) echo 3 ;;
+  html | htm) echo 4 ;;
+  eml) echo 5 ;;
+  msg) echo 6 ;;
+  rtf) echo 7 ;;
+  epub) echo 8 ;;
+  csv) echo 9 ;;
+  md | markdown) echo 10 ;;
+  ipynb) echo 11 ;;
+  png) echo 12 ;;
+  jpg | jpeg) echo 13 ;;
+  txt) echo 14 ;;
+  *) echo "" ;;
   esac
 }
 

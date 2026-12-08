@@ -197,7 +197,10 @@ impl ArchiveInput {
             }
         }
         for (at, (path, bytes)) in entries.iter().enumerate() {
-            let omitted = at.checked_sub(1).and_then(|i| self.group_files.get(i)).is_some_and(|f| f.omit);
+            let omitted = at
+                .checked_sub(1)
+                .and_then(|i| self.group_files.get(i))
+                .is_some_and(|f| f.omit);
             if !omitted {
                 append(&mut builder, path.as_bytes(), bytes, regular);
             }

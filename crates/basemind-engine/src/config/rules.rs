@@ -744,13 +744,19 @@ mod tests {
     #[test]
     fn doc_guard_digest_changes_with_the_extractor_build() {
         let cfg = DocumentsConfig::default();
-        assert_eq!(doc_guard_digest_for(&cfg, "d", "1.0.0"), doc_guard_digest_for(&cfg, "d", "1.0.0"));
+        assert_eq!(
+            doc_guard_digest_for(&cfg, "d", "1.0.0"),
+            doc_guard_digest_for(&cfg, "d", "1.0.0")
+        );
         assert_ne!(
             doc_guard_digest_for(&cfg, "d", "1.0.0"),
             doc_guard_digest_for(&cfg, "d", "1.0.1"),
             "a tombstone from an older extractor must not match after an upgrade"
         );
-        assert_eq!(doc_guard_digest(&cfg, "d"), doc_guard_digest_for(&cfg, "d", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            doc_guard_digest(&cfg, "d"),
+            doc_guard_digest_for(&cfg, "d", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

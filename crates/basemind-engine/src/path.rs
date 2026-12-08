@@ -91,7 +91,9 @@ impl RelPath {
         {
             match std::str::from_utf8(self.0.as_slice()) {
                 Ok(text) => Cow::Borrowed(OsStr::new(text)),
-                Err(_) => Cow::Owned(std::ffi::OsString::from(String::from_utf8_lossy(self.0.as_slice()).into_owned())),
+                Err(_) => Cow::Owned(std::ffi::OsString::from(
+                    String::from_utf8_lossy(self.0.as_slice()).into_owned(),
+                )),
             }
         }
     }

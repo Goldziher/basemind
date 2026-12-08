@@ -27,9 +27,16 @@ fuzz_target!(|data: &[u8]| {
     ];
     for digest in &digests {
         assert_eq!(digest.len(), rules::DIGEST_LEN, "digest length: {digest:?}");
-        assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()), "digest alphabet: {digest:?}");
+        assert!(
+            digest.bytes().all(|b| b.is_ascii_hexdigit()),
+            "digest alphabet: {digest:?}"
+        );
     }
-    assert_eq!(digests[0], rules::scan_inputs_digest(&cfg), "a digest changed between two calls");
+    assert_eq!(
+        digests[0],
+        rules::scan_inputs_digest(&cfg),
+        "a digest changed between two calls"
+    );
     let doc = &digests[4];
     assert_eq!(
         rules::doc_guard_digest(&cfg.documents, doc),

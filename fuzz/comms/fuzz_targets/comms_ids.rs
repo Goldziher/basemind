@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use basemind::comms::ids::AgentId;
 use basemind::comms::v2::ids::bounded_echo;
-use basemind::comms::v2::{Actor, MessageId, Principal, RepoKey, ReplayKey, SubName, ThreadId};
+use basemind::comms::v2::{Actor, MessageId, Principal, ReplayKey, RepoKey, SubName, ThreadId};
 use libfuzzer_sys::fuzz_target;
 
 const MAX_ECHO: usize = 160;

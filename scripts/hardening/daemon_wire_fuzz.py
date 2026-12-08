@@ -419,7 +419,9 @@ class Fuzz:
         grown = self.rss() - before
         log(f"  {name}: {time.monotonic() - started:.1f}s, rss {before / MIB:.0f} -> {(before + grown) / MIB:.0f} MiB")
         if alive and grown > self.rss_budget:
-            self.finding(name, "resident set grew", f"{grown / MIB:.0f} MiB past the {self.rss_budget / MIB:.0f} MiB budget")
+            self.finding(
+                name, "resident set grew", f"{grown / MIB:.0f} MiB past the {self.rss_budget / MIB:.0f} MiB budget"
+            )
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -625,7 +627,9 @@ def scenario_many_connections(fz: Fuzz) -> None:
         except TimeoutError:
             pass
     if late != len(waiting):
-        fz.finding("many_connections", "connections past the cap were not served once others closed", f"{late}/{len(waiting)}")
+        fz.finding(
+            "many_connections", "connections past the cap were not served once others closed", f"{late}/{len(waiting)}"
+        )
     for link in waiting:
         link.close()
 
@@ -715,7 +719,9 @@ def scenario_rss_growth(fz: Fuzz) -> None:
     growth = samples[-1] - samples[0]
     log(f"  rss_growth: {samples[0] / MIB:.0f} -> {samples[-1] / MIB:.0f} MiB over {cycles - cycles // 3} cycles")
     if growth > 64 * MIB:
-        fz.finding("rss_growth", "connect/hello/ping/close leaks", f"{growth / MIB:.0f} MiB over {cycles - cycles // 3} cycles")
+        fz.finding(
+            "rss_growth", "connect/hello/ping/close leaks", f"{growth / MIB:.0f} MiB over {cycles - cycles // 3} cycles"
+        )
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -723,7 +729,9 @@ def scenario_rss_growth(fz: Fuzz) -> None:
 # ---------------------------------------------------------------------------------------------------
 
 
-def agent_cli(fz: Fuzz, args: list[str], agent_id: str, stdin: str | None = None, timeout: float = 120) -> tuple[int, str, str]:
+def agent_cli(
+    fz: Fuzz, args: list[str], agent_id: str, stdin: str | None = None, timeout: float = 120
+) -> tuple[int, str, str]:
     env = fz.iso.env({"BASEMIND_AGENT_ID": agent_id})
     try:
         done = subprocess.run(  # noqa: S603 - the binary under test
@@ -784,12 +792,18 @@ def scenario_cli_races(fz: Fuzz) -> None:
         listed = {t.get("subject") for t in json.loads(out or "{}").get("threads", [])}
         missing = [subject for subject in subjects if subject not in listed]
         if missing:
-            fz.finding("cli_races", f"{agent}: acknowledged threads are not listed", f"{len(missing)} of {len(subjects)}: {missing[:3]}")
+            fz.finding(
+                "cli_races",
+                f"{agent}: acknowledged threads are not listed",
+                f"{len(missing)} of {len(subjects)}: {missing[:3]}",
+            )
 
 
 def scenario_cli_limit_zero(fz: Fuzz) -> None:
     for n in range(3):
-        code, _, err = agent_cli(fz, ["agent", "post", "--subject", f"limit zero {n}", "--to", "limit-reader", "--body", "b"], "limit-poster")
+        code, _, err = agent_cli(
+            fz, ["agent", "post", "--subject", f"limit zero {n}", "--to", "limit-reader", "--body", "b"], "limit-poster"
+        )
         if code != 0:
             fz.finding("cli_limit_zero", "setup post failed", err[:200])
             return
@@ -820,7 +834,11 @@ def scenario_cli_stdin(fz: Fuzz) -> None:
         input=b"\xff\xfe{", capture_output=True, timeout=60, check=False,
     )  # fmt: skip
     if garbage.returncode != 0:
-        fz.finding("cli_stdin", "a hook that cannot read its event failed the call it watches", garbage.stderr.decode(errors="replace")[:200])
+        fz.finding(
+            "cli_stdin",
+            "a hook that cannot read its event failed the call it watches",
+            garbage.stderr.decode(errors="replace")[:200],
+        )
     code, _, err = agent_cli(fz, ["agent", "post", "--subject", "one megabyte", "--body", "x" * MIB], "big-arg")
     if code not in (-1, 1, 2):
         fz.finding("cli_stdin", "a 1 MiB --body was neither refused nor unrunnable", f"exit {code}: {err[:120]}")
@@ -870,7 +888,13 @@ def main() -> int:
     for name, scenario in scenarios:
         if wanted is None or name in wanted:
             fz.run(name, lambda scenario=scenario: scenario(fz))
-    summary = {"seed": seed, "daemon_pid": fz.daemon_pid, "findings": fz.findings, "observations": fz.observations, "rss_mib": fz.rss() / MIB}
+    summary = {
+        "seed": seed,
+        "daemon_pid": fz.daemon_pid,
+        "findings": fz.findings,
+        "observations": fz.observations,
+        "rss_mib": fz.rss() / MIB,
+    }
     (out / "daemon_wire_fuzz.json").write_text(json.dumps(summary, indent=1))
     log(f"{len(fz.findings)} findings; {out}")
     if os.environ.get("BASEMIND_HARDENING_KEEP") is None:

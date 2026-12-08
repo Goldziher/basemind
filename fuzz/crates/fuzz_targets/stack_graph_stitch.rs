@@ -48,7 +48,13 @@ impl CancellationFlag for PhaseBudget {
     }
 }
 
-fn build(input: &Input) -> (StackGraph, stack_graphs::arena::Handle<stack_graphs::graph::File>, Vec<Handle<Node>>) {
+fn build(
+    input: &Input,
+) -> (
+    StackGraph,
+    stack_graphs::arena::Handle<stack_graphs::graph::File>,
+    Vec<Handle<Node>>,
+) {
     let mut graph = StackGraph::new();
     let file = graph.get_or_create_file("fuzz");
     let mut handles = vec![StackGraph::root_node()];
@@ -96,7 +102,10 @@ fuzz_target!(|input: Input| {
     );
 
     let budget = PhaseBudget(Cell::new(MAX_PHASES));
-    let references: Vec<Handle<Node>> = handles.into_iter().filter(|handle| graph[*handle].is_reference()).collect();
+    let references: Vec<Handle<Node>> = handles
+        .into_iter()
+        .filter(|handle| graph[*handle].is_reference())
+        .collect();
     let _ = ForwardPartialPathStitcher::find_all_complete_partial_paths(
         &mut DatabaseCandidates::new(&graph, &mut partials, &mut database),
         references,

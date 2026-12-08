@@ -92,7 +92,14 @@ impl Store {
 
     /// True when `rel` was refused by the memory estimate at exactly this `(size, mtime)`, under the
     /// limits `guard_digest` describes and the ceiling `limit_mb`, so it can be skipped without a read.
-    pub fn doc_refusal_stands(&self, rel: impl AsRef<[u8]>, size_bytes: u64, mtime: i64, guard_digest: &str, limit_mb: u64) -> bool {
+    pub fn doc_refusal_stands(
+        &self,
+        rel: impl AsRef<[u8]>,
+        size_bytes: u64,
+        mtime: i64,
+        guard_digest: &str,
+        limit_mb: u64,
+    ) -> bool {
         self.lookup_doc_tombstone(rel).is_some_and(|t| {
             t.guard_digest == guard_digest
                 && t.refusal.as_ref().is_some_and(|r| {
@@ -156,7 +163,10 @@ mod tests {
         assert!(!store.doc_refusal_stands("big.docx", 11, 5, "g1", 64), "size change");
         assert!(!store.doc_refusal_stands("big.docx", 10, 6, "g1", 64), "mtime change");
         assert!(!store.doc_refusal_stands("big.docx", 10, 5, "g2", 64), "guard change");
-        assert!(!store.doc_refusal_stands("big.docx", 10, 5, "g1", 128), "ceiling change");
+        assert!(
+            !store.doc_refusal_stands("big.docx", 10, 5, "g1", 128),
+            "ceiling change"
+        );
         assert!(
             !store.doc_tombstoned("big.docx", "aa", "g1"),
             "a refusal is not an extraction failure"

@@ -174,11 +174,13 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
             std::fs::create_dir_all(parent).map_err(io_error("create import staging", parent))?;
         }
         let out = std::fs::File::create(&target).map_err(io_error("stage index entry", &target))?;
-        let (copied, digest) = stream_entry(entry.by_ref().take(record.size), std::io::BufWriter::new(out))
-            .map_err(|error| ArchiveError::Io {
-                context: "stage index entry",
-                path: target.clone(),
-                source: error,
+        let (copied, digest) =
+            stream_entry(entry.by_ref().take(record.size), std::io::BufWriter::new(out)).map_err(|error| {
+                ArchiveError::Io {
+                    context: "stage index entry",
+                    path: target.clone(),
+                    source: error,
+                }
             })?;
         if copied != record.size {
             return Err(bad("the archive ends inside it".to_string()));

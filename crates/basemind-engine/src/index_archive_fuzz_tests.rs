@@ -17,7 +17,10 @@ fn archive_path() -> impl Strategy<Value = String> {
         Just("a\\b".to_string()),
         Just("C:".to_string()),
     ];
-    (prop::sample::select(vec!["", "/", "./", "../"]), prop::collection::vec(segment, 0..6))
+    (
+        prop::sample::select(vec!["", "/", "./", "../"]),
+        prop::collection::vec(segment, 0..6),
+    )
         .prop_map(|(lead, segments)| format!("{lead}{}", segments.join("/")))
 }
 

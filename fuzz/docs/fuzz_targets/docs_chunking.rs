@@ -34,8 +34,14 @@ fn check_linear_spans(input: &TextInput) {
     let mut previous_end = 0;
     for &(start, end) in &spans {
         assert!(input.text.is_char_boundary(start) && input.text.is_char_boundary(end));
-        assert!(start < end && end > previous_end, "spans advance: ({start}, {end}) after {previous_end}");
-        assert!(start <= previous_end, "a gap before ({start}, {end}); the last span ended at {previous_end}");
+        assert!(
+            start < end && end > previous_end,
+            "spans advance: ({start}, {end}) after {previous_end}"
+        );
+        assert!(
+            start <= previous_end,
+            "a gap before ({start}, {end}); the last span ended at {previous_end}"
+        );
         assert!(previous_start.is_none_or(|before| start > before), "starts increase");
         assert!(input.text[start..end].chars().count() <= input.max_chars);
         previous_start = Some(start);
@@ -76,9 +82,19 @@ fn extract_once(
 fn check_document(doc: &basemind_engine::extract::doc::FileMapDoc) {
     assert_eq!(doc.embedding_dim, 0, "embedding is off");
     assert!(doc.processing_warnings.len() <= 8);
-    assert!(doc.chunks.len() <= doc.content.len() + 1, "{} chunks for {} bytes", doc.chunks.len(), doc.content.len());
+    assert!(
+        doc.chunks.len() <= doc.content.len() + 1,
+        "{} chunks for {} bytes",
+        doc.chunks.len(),
+        doc.content.len()
+    );
     for chunk in &doc.chunks {
-        assert!(chunk.byte_start <= chunk.byte_end, "{} > {}", chunk.byte_start, chunk.byte_end);
+        assert!(
+            chunk.byte_start <= chunk.byte_end,
+            "{} > {}",
+            chunk.byte_start,
+            chunk.byte_end
+        );
         if let (Some(first), Some(last)) = (chunk.line_start, chunk.line_end) {
             assert!(first <= last, "lines {first}..{last}");
         }
@@ -95,7 +111,10 @@ fn check_extraction(input: &TextInput) {
     }
     if input.text.len() <= REPEAT_UP_TO_BYTES {
         let second = extract_once(&path, format.mime(), input);
-        assert_eq!(first, second, "the same bytes gave a different result the second time ({format:?})");
+        assert_eq!(
+            first, second,
+            "the same bytes gave a different result the second time ({format:?})"
+        );
     }
 }
 

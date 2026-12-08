@@ -231,8 +231,8 @@ pub(crate) fn snap_start<'a>(
     // The blocks are in order and do not overlap, so the only one that can hold `start` is the first
     // that ends after it: a search per chunk, not a walk over every block of the document.
     let candidate = blocks.get(blocks.partition_point(|&(_, _, close_end)| close_end <= start));
-    if let Some(&(open_start, open_end, close_end)) =
-        candidate.filter(|&&(open_start, open_end, close_end)| open_start < start && start < close_end && start >= open_end)
+    if let Some(&(open_start, open_end, close_end)) = candidate
+        .filter(|&&(open_start, open_end, close_end)| open_start < start && start < close_end && start >= open_end)
     {
         if close_end <= previous_end {
             return (close_end.min(content.len()), None);

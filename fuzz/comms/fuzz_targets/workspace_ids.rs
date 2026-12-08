@@ -20,7 +20,10 @@ struct Input {
 fn assert_safe_component(id: &str) {
     assert!(!id.is_empty() && id.chars().count() <= MAX_ID_CHARS);
     assert!(id != "." && id != "..");
-    assert!(id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')));
+    assert!(
+        id.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    );
     assert!(!id.contains(['/', '\\', '\0']));
 }
 
@@ -48,7 +51,10 @@ fuzz_target!(|input: Input| {
             }
         }
         Err(_) => {
-            let workspace_bad = input.workspace.as_deref().is_some_and(|id| WorkspaceId::new(id).is_err());
+            let workspace_bad = input
+                .workspace
+                .as_deref()
+                .is_some_and(|id| WorkspaceId::new(id).is_err());
             let group_bad = input.group.as_deref().is_some_and(|id| GroupId::new(id).is_err());
             assert!(workspace_bad || group_bad, "a target is refused only for a bad id");
         }

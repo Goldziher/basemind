@@ -31,8 +31,8 @@ use xberg::core::mime;
 use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingPreset};
 
 use crate::config::{DocumentsConfig, ResourcesConfig};
-use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc, extract_doc};
 use crate::extract::ExtractError;
+use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc, extract_doc};
 use crate::extract::doc_guard::ChunkCutovers;
 use crate::hashing::{self, Hash};
 use crate::scan_retrieval::PendingDocBatch;

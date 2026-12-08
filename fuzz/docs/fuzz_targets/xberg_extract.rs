@@ -64,11 +64,7 @@ fn config(chunked: bool) -> ExtractionConfig {
 
 /// The extracted text, or why there is none.
 fn run(input: &DocInput, chunked: bool) -> Result<String, String> {
-    let request = ExtractInput::from_bytes(
-        input.bytes.clone(),
-        input.labelled_as.mime(),
-        Some(input.file_name()),
-    );
+    let request = ExtractInput::from_bytes(input.bytes.clone(), input.labelled_as.mime(), Some(input.file_name()));
     let started = Instant::now();
     let outcome = runtime().block_on(extract(request, &config(chunked)));
     let elapsed = started.elapsed();
@@ -83,7 +79,12 @@ fn run(input: &DocInput, chunked: bool) -> Result<String, String> {
             .results
             .first()
             .map(|result| result.content.clone())
-            .ok_or_else(|| extraction.errors.first().map_or_else(|| "no result".to_string(), |e| e.message.clone())),
+            .ok_or_else(|| {
+                extraction
+                    .errors
+                    .first()
+                    .map_or_else(|| "no result".to_string(), |e| e.message.clone())
+            }),
         Err(error) => Err(error.to_string()),
     }
 }
