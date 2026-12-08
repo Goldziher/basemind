@@ -128,6 +128,7 @@ fn file_names_parse_to_their_tier_and_hash() {
         "abc.fm.msgpack".to_string(),
         format!("{}.fm.msgpack.1.tmp", hex(&h)),
         format!("{}.other.msgpack", hex(&h)),
+        format!("{}.fm.msgpack", hex(&h).to_uppercase()),
     ];
     for name in &bad {
         assert_eq!(BlobTier::parse_file_name(name), None, "{name}");
