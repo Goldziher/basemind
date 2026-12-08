@@ -305,8 +305,7 @@ mod tests {
     #[test]
     fn unparsable_resource_params_are_invalid_params() {
         let error = from_args::<super::super::types_tools::CodeOutlineParams>(json!({ "path": 5 }))
-            .err()
-            .expect("a number is not a path");
+            .expect_err("a number is not a path");
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     }
 

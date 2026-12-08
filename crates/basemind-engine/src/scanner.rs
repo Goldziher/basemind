@@ -145,6 +145,8 @@ pub struct ScanStats {
     pub skipped_too_large: usize,
     pub skipped_no_lang: usize,
     pub skipped_binary: usize,
+    /// Files left out because their names are not valid UTF-8, which an index key must be.
+    pub skipped_non_utf8: usize,
     pub removed: usize,
     pub read_failed: usize,
     pub extract_failed: usize,
@@ -549,6 +551,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         keys: candidates,
         listed,
         sizes: tree_sizes,
+        skipped_non_utf8,
         ..
     } = walked;
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
@@ -571,6 +574,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     let scope = derive_scope(root, &source);
     let mut report = ScanReport::default();
+    report.stats.skipped_non_utf8 = skipped_non_utf8;
     let file_map_before = store.file_map_bytes_written();
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {

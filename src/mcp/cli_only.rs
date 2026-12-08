@@ -183,7 +183,7 @@ mod tests {
     fn a_usage_error_quoting_a_huge_value_is_bounded() {
         let mut arguments = JsonObject::new();
         arguments.insert("window".into(), serde_json::Value::String("w".repeat(1_000_000)));
-        let error = params::<HotFilesParams>("git_churn", Some(arguments)).err().expect("a string is not a window");
+        let error = params::<HotFilesParams>("git_churn", Some(arguments)).expect_err("a string is not a window");
         assert!(error.message.len() < 5_000, "{} bytes", error.message.len());
         assert!(error.message.starts_with("`git_churn`: "), "{}", error.message);
     }
