@@ -317,8 +317,16 @@ mod tests {
         for name in ["index_rescan", "code_search", "docs_search", "code_grep"] {
             assert!(invalid_arguments(name, Some(garbage)).is_some(), "{name}");
         }
-        assert_eq!(invalid_arguments("index_rescan", None), None, "no arguments is the empty object");
-        assert_eq!(invalid_arguments("code_outline", Some(garbage)), None, "a control call is not checked here");
+        assert_eq!(
+            invalid_arguments("index_rescan", None),
+            None,
+            "no arguments is the empty object"
+        );
+        assert_eq!(
+            invalid_arguments("code_outline", Some(garbage)),
+            None,
+            "a control call is not checked here"
+        );
     }
 
     #[tokio::test]

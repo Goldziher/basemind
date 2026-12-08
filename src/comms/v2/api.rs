@@ -673,7 +673,8 @@ const fn is_spoofing_format(c: char) -> bool {
 /// The subject a new thread stores: trimmed, one non-empty line without spoofing format characters, of at most [`MAX_SUBJECT_BYTES`].
 pub fn normalize_subject(subject: &str) -> Result<String, CommsError> {
     let subject = subject.trim();
-    let breaks_the_line = |c: char| c.is_control() || matches!(c, LINE_SEPARATOR | PARAGRAPH_SEPARATOR) || is_spoofing_format(c);
+    let breaks_the_line =
+        |c: char| c.is_control() || matches!(c, LINE_SEPARATOR | PARAGRAPH_SEPARATOR) || is_spoofing_format(c);
     if subject.is_empty() || subject.len() > MAX_SUBJECT_BYTES || subject.chars().any(breaks_the_line) {
         return Err(CommsError::InvalidSubject { max: MAX_SUBJECT_BYTES });
     }

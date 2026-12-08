@@ -28,10 +28,10 @@ use serde_json::{Value, json};
 use super::BasemindServer;
 use super::admission::WorkClass;
 use super::echo::bounded;
+use super::server_handler::LIST_CACHE_TTL_MS;
 use super::tool_contract::{redaction_for, scrub};
 use crate::engine::EngineError;
 use crate::engine::error_kind::ErrorKind;
-use super::server_handler::LIST_CACHE_TTL_MS;
 
 const SCHEME: &str = "basemind://";
 const URI_STATUS: &str = "basemind://status";
@@ -271,7 +271,8 @@ fn contents(uri: &str, text: String, mime: &str) -> ReadResourceResult {
 }
 
 fn from_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, McpError> {
-    serde_json::from_value(args).map_err(|e| McpError::invalid_params(format!("resource params: {}", bounded(&e.to_string())), None))
+    serde_json::from_value(args)
+        .map_err(|e| McpError::invalid_params(format!("resource params: {}", bounded(&e.to_string())), None))
 }
 
 #[cfg(test)]

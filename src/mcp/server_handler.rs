@@ -49,10 +49,9 @@ impl BasemindServer {
             return if self.cli {
                 Err(rmcp::ErrorData::invalid_params(message, None))
             } else {
-                Ok(rmcp::model::CallToolResponse::Complete(super::tool_contract::tool_error(
-                    crate::engine::error_kind::ErrorKind::InvalidArgument,
-                    message,
-                )))
+                Ok(rmcp::model::CallToolResponse::Complete(
+                    super::tool_contract::tool_error(crate::engine::error_kind::ErrorKind::InvalidArgument, message),
+                ))
             };
         }
         let work_class = super::admission::WorkClass::of(&request.name, request.arguments.as_ref());
@@ -255,7 +254,9 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::GetTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::GetTaskResult, rmcp::ErrorData> {
-        Ok(rmcp::model::GetTaskResult::new(self.tasks.get_task(task_id(&request.task_id)?)?))
+        Ok(rmcp::model::GetTaskResult::new(
+            self.tasks.get_task(task_id(&request.task_id)?)?,
+        ))
     }
 
     /// SEP-2663 `tasks/update`: deliver responses to a task's outstanding input requests. basemind's
@@ -266,7 +267,8 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::UpdateTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        self.tasks.update_task(task_id(&request.task_id)?, request.input_responses)
+        self.tasks
+            .update_task(task_id(&request.task_id)?, request.input_responses)
     }
 
     /// SEP-2663 `tasks/cancel`: cooperative cancellation. Acks immediately; the running tool observes

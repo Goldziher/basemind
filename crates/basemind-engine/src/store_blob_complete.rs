@@ -70,7 +70,10 @@ pub(crate) const ZSTD_FRAME_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
 /// leaves the question to the full header parse.
 #[cfg(feature = "code-search")]
 pub(crate) fn digestless_chunk_whole(head: &[u8], frame_start: usize, total_len: usize) -> bool {
-    match frame_start.checked_add(ZSTD_FRAME_MAGIC.len()).and_then(|end| head.get(frame_start..end)) {
+    match frame_start
+        .checked_add(ZSTD_FRAME_MAGIC.len())
+        .and_then(|end| head.get(frame_start..end))
+    {
         Some(magic) => magic == ZSTD_FRAME_MAGIC,
         None => head.len() < total_len,
     }

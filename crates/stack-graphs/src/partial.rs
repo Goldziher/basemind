@@ -209,7 +209,9 @@ impl ScopeStackVariable {
     /// Creates a new scope stack variable that is fresher than all other variables in a partial
     /// path.  (You must calculate the maximum variable number already in use.)
     fn fresher_than(max_used: u32) -> ScopeStackVariable {
-        ScopeStackVariable(unsafe { NonZeroU32::new_unchecked(max_used.checked_add(1).expect("scope stack variable overflow")) })
+        ScopeStackVariable(unsafe {
+            NonZeroU32::new_unchecked(max_used.checked_add(1).expect("scope stack variable overflow"))
+        })
     }
 
     /// Applies an offset to this variable.
