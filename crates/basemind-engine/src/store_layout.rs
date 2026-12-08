@@ -335,7 +335,7 @@ pub fn ensure_workspace_marker_for(basemind_dir: &Path, root: &Path, group: &cra
 /// Read the `workspace.json` marker. `None` when it is absent or unparsable — the caller must then
 /// treat the workspace as *unverifiable* (never as orphaned).
 pub fn read_workspace_marker(basemind_dir: &Path) -> Option<WorkspaceMarker> {
-    let bytes = std::fs::read(basemind_dir.join(WORKSPACE_MARKER_FILE)).ok()?;
+    let bytes = crate::embed_progress::read_state_file(&basemind_dir.join(WORKSPACE_MARKER_FILE)).ok()??;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -503,7 +503,7 @@ pub fn write_status_sidecar(basemind_dir: &Path, file_count: usize, blob_count: 
 /// Read the `status.json` sidecar. `None` when it is absent, unparsable, or carries an unrecognized
 /// `schema_ver` — the caller must then treat the workspace as unscanned (render the "no index" hint).
 pub fn read_status_sidecar(basemind_dir: &Path) -> Option<StatusSidecar> {
-    let bytes = std::fs::read(status_sidecar_path(basemind_dir)).ok()?;
+    let bytes = crate::embed_progress::read_state_file(&status_sidecar_path(basemind_dir)).ok()??;
     let sidecar: StatusSidecar = serde_json::from_slice(&bytes).ok()?;
     (sidecar.schema_ver == STATUS_SIDECAR_SCHEMA_VER).then_some(sidecar)
 }

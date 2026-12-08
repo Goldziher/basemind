@@ -454,3 +454,10 @@ fn a_pending_history_build_is_answered_by_the_live_walk() {
         "the live walk answered, not the index"
     );
 }
+
+#[test]
+fn a_pattern_compiling_past_the_size_limit_is_an_invalid_argument() {
+    let refused = compile_pattern("(?:[a-z]{1000}){100}").expect_err("over the size limit");
+    assert!(matches!(refused, EngineError::InvalidArgument(_)), "{refused}");
+    compile_pattern(r"fix(es)?\s+#\d+").expect("an ordinary pattern compiles");
+}

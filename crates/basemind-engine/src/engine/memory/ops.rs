@@ -121,6 +121,9 @@ pub enum MemoryOpError {
         /// What is wrong with the key.
         reason: &'static str,
     },
+    /// A resume cursor that does not point into the listed namespace.
+    #[error("invalid cursor: it does not belong to this listing")]
+    InvalidCursor,
     /// A key or a note longer than a save or a request may carry.
     #[error("a memory {what} carries at most {most} bytes, and this one has {bytes}")]
     TooLong {
@@ -160,7 +163,7 @@ pub enum MemoryOpError {
 impl From<MemoryOpError> for EngineError {
     fn from(error: MemoryOpError) -> Self {
         match error {
-            MemoryOpError::InvalidKey { .. } | MemoryOpError::TooLong { .. } => {
+            MemoryOpError::InvalidKey { .. } | MemoryOpError::InvalidCursor | MemoryOpError::TooLong { .. } => {
                 EngineError::InvalidArgument(error.to_string())
             }
             _ => EngineError::Internal(error.to_string()),
@@ -614,6 +617,7 @@ pub(crate) fn list_core(idx: &IndexDb, scope: &str, query: &ListQuery<'_>) -> Re
     let ns_prefix = crate::index::keys::memory_by_key_ns_prefix(scope, query.vis_byte, query.owner);
     let upper = prefix_upper_bound(&ns_prefix);
     let lower: Bound<Vec<u8>> = match query.cursor {
+        Some(k) if !k.starts_with(&ns_prefix) => return Err(MemoryOpError::InvalidCursor),
         Some(k) => Bound::Excluded(k.to_vec()),
         None => Bound::Included(ns_prefix.clone()),
     };
@@ -740,6 +744,30 @@ mod tests {
         assert_eq!(listed(&["auth", "perf"]), ["a", "b"]);
         assert!(listed(&["absent"]).is_empty());
         assert!(listed(&["Auth"]).is_empty(), "a tag matches exactly");
+    }
+
+    /// A cursor is a raw key, so one outside the listed namespace is refused rather than listing
+    /// another namespace's notes or building an inverted range.
+    #[test]
+    fn a_listing_refuses_a_cursor_outside_its_namespace() {
+        let dir = tempfile::tempdir().unwrap();
+        let idx = IndexDb::open(dir.path()).unwrap();
+        put_core(&idx, "scope", 0, "", "a", "one", &[]).unwrap();
+        put_core(&idx, "scope", 1, "owner", "b", "two", &[]).unwrap();
+        let foreign = crate::index::keys::memory_by_key_ns_prefix("scope", 1, "owner");
+        for cursor in [Vec::new(), vec![0u8], foreign, vec![0xFF; 8]] {
+            let query = ListQuery {
+                vis_byte: 0,
+                owner: "",
+                key_prefix: "",
+                tags: &[],
+                limit: 10,
+                cursor: Some(&cursor),
+            };
+            let refused = list_core(&idx, "scope", &query).err().expect("a forged cursor is refused");
+            assert!(matches!(refused, MemoryOpError::InvalidCursor), "{cursor:?}");
+            assert!(matches!(EngineError::from(refused), EngineError::InvalidArgument(_)));
+        }
     }
 
     /// One slot per requested key, in the order asked, `None` where no note exists.

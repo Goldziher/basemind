@@ -853,3 +853,11 @@ fn a_contender_with_an_unrepresentable_wait_takes_over_once_the_holder_lets_go()
     releaser.join().expect("release");
     assert!(matches!(outcome, DaemonLockOutcome::Acquired(_)), "got {outcome:?}");
 }
+
+#[test]
+fn an_oversized_pidfile_reads_as_no_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("1.pid");
+    std::fs::write(&file, vec![b' '; (1 << 20) + 1]).unwrap();
+    assert!(read_record(&file).is_none());
+}

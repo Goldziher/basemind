@@ -137,3 +137,33 @@ fn the_notice_names_the_counts_and_the_keyword_fallback() {
     assert!(notice.contains("3 of 9 documents embedded"), "{notice}");
     assert!(notice.contains("matched by keyword only"), "{notice}");
 }
+
+#[test]
+fn a_state_file_past_the_bound_is_read_as_absent_not_buffered() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("state.json");
+    std::fs::write(&file, vec![b' '; STATE_FILE_MAX_BYTES as usize]).unwrap();
+    assert!(read_state_file(&file).unwrap().is_some(), "a file at the bound is read");
+    std::fs::write(&file, vec![b' '; STATE_FILE_MAX_BYTES as usize + 1]).unwrap();
+    assert_eq!(read_state_file(&file).unwrap(), None);
+}
+
+#[test]
+fn an_oversized_progress_record_is_no_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("progress.json");
+    let record = EmbedRecord {
+        total: 1,
+        done: 0,
+        started_unix_ms: None,
+        pid: DEAD_PID,
+        process_start: None,
+        boot: None,
+    };
+    let mut body = serde_json::to_vec(&record).unwrap();
+    std::fs::write(&file, &body).unwrap();
+    assert_eq!(read_record(&file), Some(record), "the record parses unpadded");
+    body.resize(STATE_FILE_MAX_BYTES as usize + 1, b' ');
+    std::fs::write(&file, body).unwrap();
+    assert_eq!(read_record(&file), None);
+}

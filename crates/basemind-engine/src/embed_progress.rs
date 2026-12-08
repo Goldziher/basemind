@@ -74,9 +74,18 @@ pub fn read(cache_dir: &Path) -> Option<EmbedRecord> {
     read_record(&progress_path(cache_dir))
 }
 
-/// Read a record at `path`. `None` when there is none or it is unreadable.
+/// Most bytes a small state file (pidfile, lock sidecar, marker, progress record) may hold; a larger
+/// one is corrupt or hostile and is read as absent.
+const STATE_FILE_MAX_BYTES: u64 = 1 << 20;
+
+/// The whole of the small state file at `path`, refused past [`STATE_FILE_MAX_BYTES`] (`Ok(None)`).
+pub(crate) fn read_state_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    crate::engine::freshness::read_bounded(path, STATE_FILE_MAX_BYTES)
+}
+
+/// Read a record at `path`. `None` when there is none, it is unreadable or it is oversized.
 pub(crate) fn read_record(path: &Path) -> Option<EmbedRecord> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_state_file(path).ok()??;
     serde_json::from_slice(&bytes).ok()
 }
 

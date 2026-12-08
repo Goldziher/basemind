@@ -475,7 +475,7 @@ pub fn read_gc_state(data: &DataRoot) -> Option<GcState> {
 /// [`read_gc_state`] against an explicit path (tests, and `cache_stats` which derives the path
 /// from its injected blob dir).
 pub(crate) fn read_gc_state_at(path: &Path) -> Option<GcState> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = crate::embed_progress::read_state_file(path).ok()??;
     match serde_json::from_slice(&bytes) {
         Ok(state) => Some(state),
         Err(error) => {
