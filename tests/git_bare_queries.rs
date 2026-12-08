@@ -24,7 +24,7 @@ fn run(cwd: &Path, args: &[&str]) {
 /// commit; `b.rs` calls the first one.
 fn fixture(scratch: &Path) -> PathBuf {
     basemind::store::init_isolated_cache();
-    let normal = scratch.canonicalize().expect("canonical scratch").join("normal");
+    let normal = dunce::canonicalize(scratch).expect("canonical scratch").join("normal");
     fs::create_dir_all(&normal).unwrap();
     run(&normal, &["init", "-q", "-b", "main"]);
     run(&normal, &["config", "commit.gpgsign", "false"]);

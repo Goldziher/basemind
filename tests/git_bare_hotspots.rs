@@ -56,7 +56,7 @@ fn append_line(path: &Path, label: &str) {
 /// `warm.rs` in three, every other file in the base commit alone. Returns `(normal, bare)`.
 fn fixture(scratch: &Path) -> (PathBuf, PathBuf) {
     basemind::store::init_isolated_cache();
-    let normal = scratch.canonicalize().expect("canonical scratch").join("normal");
+    let normal = dunce::canonicalize(scratch).expect("canonical scratch").join("normal");
     fs::create_dir_all(&normal).unwrap();
     run(&normal, &["init", "-q", "-b", "main"]);
     run(&normal, &["config", "commit.gpgsign", "false"]);
