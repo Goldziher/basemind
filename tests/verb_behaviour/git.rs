@@ -13,7 +13,9 @@ use tempfile::TempDir;
 
 #[cfg(unix)]
 use super::call;
-use super::{Client, call_err, call_raw, call_until, json_of, serve_synced, text_of};
+use super::{
+    Client, call_err, call_raw, call_until, json_of, serve_synced, started_uncommitted, started_with, text_of,
+};
 
 const LIB_V1: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
 const LIB_V2: &str = "pub fn alpha() -> u32 {\n    10\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
@@ -100,6 +102,74 @@ fn assert_all(rows: &[(String, String, String)]) {
         drifted.len(),
         drifted.join("\n")
     );
+}
+
+/// A repository with no commits is a new project, not a server fault: `git_log` answers an empty
+/// page with a note, and `git_blame` refuses with a message that names the state and the way out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_log_and_git_blame_in_a_repository_without_commits_explain_themselves() {
+    let (_dir, client) = started_uncommitted(&[("src/lib.rs", "pub fn alpha() {}\n")]).await;
+
+    let result = call_raw(&client, "git_log", json!({})).await;
+    assert_ne!(result.is_error, Some(true), "git_log failed: {}", text_of(&result));
+    let log = basemind::wire::decode(&text_of(&result)).expect("git_log json");
+    assert_eq!(log["commits"], json!([]), "{log}");
+    assert_eq!(log["note"], "this repository has no commits yet", "{log}");
+
+    // The kind is the property: a refusal that only reworded an internal error would pass a text
+    // check, because the code lives in structuredContent, not in the text.
+    let refused = call_raw(&client, "git_blame", json!({ "path": "src/lib.rs" })).await;
+    assert_eq!(refused.is_error, Some(true), "{refused:?}");
+    assert_eq!(
+        refused.structured_content,
+        Some(json!({ "error": "unavailable", "retryable": false })),
+        "a new project is not a server fault"
+    );
+    let text = text_of(&refused);
+    assert!(text.contains("no commits yet"), "{text}");
+    assert!(text.contains("basemind scan"), "the refusal names no next step: {text}");
+}
+
+/// A cursor issued before the repository lost its HEAD is refused as stale (or answered with
+/// `cursor_invalidated`), never served as a fresh empty page: the HEAD it was bound to is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_git_log_cursor_from_before_the_head_was_deleted_is_refused() {
+    let (dir, client) = started_with(&[]).await;
+    basemind::testing::git_command()
+        .args(["commit", "--allow-empty", "-qm", "second"])
+        .current_dir(dir.path())
+        .status()
+        .expect("git in PATH");
+    let first = call_raw(&client, "git_log", json!({ "limit": 1 })).await;
+    let first = basemind::wire::decode(&text_of(&first)).expect("git_log json");
+    let cursor = first["next_cursor"].as_str().expect("a second page").to_string();
+    let branch = String::from_utf8(
+        basemind::testing::git_command()
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git in PATH")
+            .stdout,
+    )
+    .expect("utf8")
+    .trim()
+    .to_string();
+    let deleted = basemind::testing::git_command()
+        .args(["update-ref", "-d", &format!("refs/heads/{branch}")])
+        .current_dir(dir.path())
+        .status()
+        .expect("git in PATH");
+    assert!(deleted.success(), "the branch ref was deleted");
+
+    let result = call_raw(&client, "git_log", json!({ "limit": 1, "cursor": cursor })).await;
+    let text = text_of(&result);
+    if result.is_error == Some(true) {
+        assert!(text.contains("cursor"), "the stale cursor is refused: {text}");
+    } else {
+        let log = basemind::wire::decode(&text).expect("git_log json");
+        assert_eq!(log["cursor_invalidated"], true, "{log}");
+        assert_eq!(log["commits"], json!([]), "{log}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

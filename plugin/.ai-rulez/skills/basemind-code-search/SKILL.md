@@ -307,7 +307,9 @@ Every list takes `limit` and `cursor` and returns `next_cursor` while more remai
   moves it, a HEAD move alone does not); `git_log` cursors to HEAD. On a mismatch the tool returns
   an error or an empty page with `cursor_invalidated: true`: repeat without `cursor`.
 - **Notices.** An empty or partial answer with a `notice` (`empty_index`, `warming_up`,
-  `building_index`, `rescanning`) means retry shortly, not "no matches".
+  `building_index`, `rescanning`) means retry shortly, not "no matches". The git family spells
+  an empty answer's reason `note` (`git_log` in a repository with no commits yet) and a walk's
+  boundary `notes`; neither is the lifecycle `notice`, and both are final, not a retry.
 - **Text answers** (ADR-0053). `code_grep` writes other fields as `key: value` lines, then each file as `# <path>` and each
   enclosing symbol as `## <symbol>` over its rows; rows before a symbol header or under a bare
   `##` are outside every symbol. `code_outline`, `git_diff` and a `find_files` list are
