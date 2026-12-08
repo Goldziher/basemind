@@ -938,6 +938,7 @@ def run_cli(
         [str(binary), *args],
         cwd=cwd,
         env=env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=timeout,

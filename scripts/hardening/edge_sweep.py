@@ -33,6 +33,8 @@ from common import (  # noqa: E402
 from fixtures import build_fixture  # noqa: E402
 
 DEADLINE_SECS = 20.0
+# McpError messages that mean the transport is gone, as opposed to a structured JSON-RPC rejection.
+TRANSPORT_LOSS = ("timed out", "server closed stdout", "stdin closed", "write failed")
 MAX_TEXT_BYTES = 400_000
 ERROR_KINDS = {"invalid_argument", "unavailable", "index_unavailable", "busy", "cancelled", "internal"}
 PANIC_MARKERS = ("panicked", "RUST_BACKTRACE", "thread '", "stack backtrace")
@@ -174,7 +176,8 @@ def main() -> int:
             problems = judge(res)
         except McpError as exc:
             record.update(outcome="protocol", head=str(exc)[:200])
-            problems = ["hang or dead server"] if "timed out" in str(exc) or sess.proc.poll() is not None else []
+            lost = any(marker in str(exc) for marker in TRANSPORT_LOSS)
+            problems = ["hang or dead server"] if lost or sess.proc.poll() is not None else []
         record["problems"] = problems
         records.append(record)
         if problems:

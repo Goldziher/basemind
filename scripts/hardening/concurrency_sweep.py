@@ -44,6 +44,8 @@ CALLS = [
     ("index_rescan", {}),
 ]
 DEADLINE = 60.0
+SETTLE_SECS = 10.0
+SETTLE_POLL_SECS = 0.5
 
 
 def main() -> int:
@@ -61,7 +63,11 @@ def main() -> int:
     binary = iso.stage_binary(args.binary.resolve())
     env = iso.env()
     repo = build_fixture(iso.root / "repo")
-    run_cli(binary, ["scan"], repo, env, timeout=1800)
+    scan = run_cli(binary, ["scan"], repo, env, timeout=1800)
+    if scan.returncode != 0:
+        log(f"scan failed: {scan.stderr[-400:]}")
+        (out / "concurrency.json").write_text(json.dumps({"findings": [{"tool": "scan", "why": f"initial scan exits {scan.returncode}", "detail": scan.stderr[-300:]}]}, indent=1))
+        return 1
     sess = McpSession(binary, repo, env, out / "serve-stderr.log", "conc")
     holder.append(sess)
     sess.initialize(timeout=300)
@@ -126,10 +132,25 @@ def main() -> int:
             record("index_status", "final status failed", final.text)
     except McpError as exc:
         record("index_status", "final status transport", str(exc))
-    # determinism: the same read twice with no change in between
+    # determinism: the same read twice with no change in between, once pending watcher publications have settled
+    settle_until = time.monotonic() + SETTLE_SECS
+    previous = None
+    while time.monotonic() < settle_until:
+        try:
+            current = sess.call("index_status", {}, timeout=60).text
+        except McpError:
+            break
+        if current == previous:
+            break
+        previous = current
+        time.sleep(SETTLE_POLL_SECS)
     for tool, call_args in CALLS[:8]:
-        a = sess.call(tool, call_args, timeout=60)
-        b = sess.call(tool, call_args, timeout=60)
+        try:
+            a = sess.call(tool, call_args, timeout=60)
+            b = sess.call(tool, call_args, timeout=60)
+        except McpError as exc:
+            record(tool, "determinism transport", str(exc))
+            break
         a.text, b.text = (re.sub(r"elapsed_us\"?: ?\d+", "elapsed_us", x.text) for x in (a, b))
         if a.text != b.text:
             (out / f"nondeterministic-{tool}-a.txt").write_text(a.text)

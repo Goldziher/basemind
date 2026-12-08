@@ -26,13 +26,15 @@ from fixtures import build_fixture  # noqa: E402
 HELP_ONLY = {("serve",), ("watch",), ("daemon",), ("upgrade",), ("models",), ("hook",), ("statusline",), ("comms",), ("agent",), ("workspace",), ("sessions",)}
 # `--json` is documented as ignored, with a warning, on these (basemind --help).
 JSON_IGNORED = {"init", "watch", "hook", "lang", "completions", "man", "manual", "serve", "statusline"}
+GRAMMAR_CACHE_ENV = "TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"
+BAD_ARG_EXITS = (1, 2, 3)
 PANIC = ("panicked", "RUST_BACKTRACE", "stack backtrace")
 
 
 def call(binary: Path, cwd: Path, env: dict[str, str], args: list[str], timeout: float = 60) -> tuple[object, str, str, float]:
     started = time.monotonic()
     try:
-        p = subprocess.run([str(binary), *args], cwd=cwd, env=env, capture_output=True, text=True, errors="replace", timeout=timeout)
+        p = subprocess.run([str(binary), *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout)
         return p.returncode, p.stdout, p.stderr, time.monotonic() - started
     except subprocess.TimeoutExpired:
         return "timeout", "", "", time.monotonic() - started
@@ -56,9 +58,9 @@ def main() -> int:
     iso = Isolation("cli")
     install_cleanup(lambda: (terminate_owned(iso.root), iso.cleanup()))
     binary = iso.stage_binary(args.binary.resolve())
-    env = {**iso.env(), "NO_COLOR": "1", "BASEMIND_NO_AUTOSPAWN": "1"}
+    # the grammar cache stays inside the run root, so `lang clean` never touches a developer's cache
+    env = {**iso.env(), "NO_COLOR": "1", "BASEMIND_NO_AUTOSPAWN": "1", GRAMMAR_CACHE_ENV: str(iso.root / "grammars")}
     repo = build_fixture(iso.root / "repo")
-    run_cli(binary, ["scan"], repo, env, timeout=1800)
 
     findings: list[dict] = []
     records: list[dict] = []
@@ -66,6 +68,19 @@ def main() -> int:
     def note(path: tuple[str, ...], kind: str, why: str, detail: str = "") -> None:
         findings.append({"command": " ".join(path), "kind": kind, "why": why, "detail": detail[-300:]})
         log(f"FINDING {' '.join(path)} [{kind}]: {why} {detail[-120:]!r}")
+
+    def finish() -> int:
+        (out / "cli_surface.json").write_text(json.dumps({"records": records, "findings": findings}, indent=1))
+        return 1 if findings else 0
+
+    try:
+        scan = run_cli(binary, ["scan"], repo, env, timeout=1800)
+    except subprocess.TimeoutExpired:
+        note(("scan",), "setup", "fixture scan timed out")
+        return finish()
+    if scan.returncode != 0:
+        note(("scan",), "setup", f"fixture scan exits {scan.returncode}", scan.stderr)
+        return finish()
 
     leaves: list[tuple[str, ...]] = []
 
@@ -97,19 +112,21 @@ def main() -> int:
                 note(path, label, f"crash rc={rc}", e)
             elif any(m in o + e for m in PANIC):
                 note(path, label, "panic text", e)
-            elif label == "bad-arg" and rc == 0:
-                note(path, label, "an unknown flag is accepted (exit 0)", o[:100])
-            elif label == "json" and rc == 0 and o.strip() and path[0] not in JSON_IGNORED:
+            elif label == "bad-arg" and rc not in BAD_ARG_EXITS:
+                note(path, label, f"an unknown flag exits {rc}, not 1 to 3", o[:100])
+            elif label == "json" and rc == 0 and path[0] not in JSON_IGNORED:
                 try:
                     json.loads(o)
                 except ValueError:
                     try:
-                        [json.loads(line) for line in o.strip().splitlines()]
+                        lines = o.strip().splitlines()
+                        if not lines:
+                            raise ValueError("no output")
+                        [json.loads(line) for line in lines]
                     except ValueError:
                         note(path, label, "--json output is not JSON", o[:160])
-    (out / "cli_surface.json").write_text(json.dumps({"records": records, "findings": findings}, indent=1))
     log(f"{len(leaves)} leaves, {len(records)} runs, {len(findings)} findings; {out}")
-    return 1 if findings else 0
+    return finish()
 
 
 if __name__ == "__main__":

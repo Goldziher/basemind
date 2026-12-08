@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import Isolation, default_out_root, install_cleanup, log, terminate_owned  # noqa: E402
 
 TIMEOUT = 120
+USAGE_EXIT = 2
 PANIC = ("panicked", "RUST_BACKTRACE", "stack backtrace")
 
 
@@ -196,7 +197,7 @@ VERBS = [
     ["code", "search", "compute the total"],
     ["code", "find", "lib"],
     ["git", "log", "--limit", "5"],
-    ["git", "log", "src/lib.rs"],
+    ["git", "log", "--path", "src/lib.rs"],
     ["git", "blame", "src/lib.rs"],
     ["git", "diff"],
     ["git", "diff", "src/lib.rs", "--structural"],
@@ -208,14 +209,14 @@ VERBS = [
     ["code", "deadcode"],
     ["code", "safe-delete", "compute_total"],
     ["code", "rename-plan", "compute_total", "renamed_total"],
-    ["code", "signature-check", "compute_total"],
+    ["code", "signature-check", "compute_total", "pub fn compute_total() -> u32"],
     ["code", "tests", "src/lib.rs"],
     ["code", "untested"],
     ["code", "contracts"],
     ["code", "path", "handler", "compute_total"],
-    ["code", "callers", "compute_total", "--path", "src/lib.rs"],
+    ["code", "callers", "src/lib.rs", "compute_total"],
     ["code", "dependents", "src/lib.rs"],
-    ["code", "definition", "compute_total", "src/m.py", "2"],
+    ["code", "definition", "src/m.py", "2", "compute_total"],
     ["code", "files"],
 ]
 
@@ -223,7 +224,7 @@ VERBS = [
 def run(binary: Path, root: Path, env: dict[str, str], args: list[str]) -> dict:
     started = time.monotonic()
     try:
-        p = subprocess.run([str(binary), *args], cwd=root, env=env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+        p = subprocess.run([str(binary), *args], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
         rc, out, err = p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
         rc, out, err = "timeout", "", ""
@@ -235,6 +236,8 @@ def run(binary: Path, root: Path, env: dict[str, str], args: list[str]) -> dict:
         problems.append(f"signal {-rc}")
     elif rc in (101, 134, 139):
         problems.append(f"exit {rc}")
+    elif rc == USAGE_EXIT:
+        problems.append("usage error")
     if any(m in out + err for m in PANIC):
         problems.append("panic text")
     return {"args": " ".join(args), "rc": rc, "secs": secs, "problems": problems, "out": out[:300], "err": err[-300:]}
@@ -262,10 +265,11 @@ def main() -> int:
             build(root)
         except Exception as exc:  # noqa: BLE001
             log(f"{name}: setup failed: {exc}")
+            records.append({"scenario": name, "args": "setup", "rc": "setup", "secs": 0, "problems": [f"setup failed: {exc}"], "out": "", "err": str(exc)[-300:]})
             continue
         steps = [["scan"], *VERBS, ["scan"]]
         if name == "renames-and-merge":
-            steps += [["git", "log", "src/core.rs"], ["git", "blame", "src/core.rs"]]
+            steps += [["git", "log", "--path", "src/core.rs"], ["git", "blame", "src/core.rs"]]
         for step in steps:
             r = {"scenario": name, **run(binary, root, env, step)}
             records.append(r)
@@ -278,10 +282,15 @@ def main() -> int:
     root.mkdir()
     s_no_commits(root)
     commit(root)
-    run(binary, root, env, ["scan"])
+    initial = {"scenario": "stale-after-edit", **run(binary, root, env, ["scan"])}
+    records.append(initial)
+    if initial["problems"] or initial["rc"] != 0:
+        initial["problems"].append("initial scan failed")
+        log(f"FINDING stale: initial scan -> {initial['problems']}")
     (root / "src" / "lib.rs").unlink()
     (root / "src" / "m.py").write_text("def changed():\n    pass\n")
-    for step in [["code", "read", "src/lib.rs", "--symbol", "compute_total"], ["code", "outline", "src/lib.rs"], ["code", "read", "src/m.py", "--symbol", "handler"], ["code", "outline", "src/m.py"], ["code", "grep", "handler"], ["git", "diff"], ["scan"]]:
+    scan_ok = not initial["problems"]
+    for step in [] if not scan_ok else [["code", "read", "src/lib.rs", "--symbol", "compute_total"], ["code", "outline", "src/lib.rs"], ["code", "read", "src/m.py", "--symbol", "handler"], ["code", "outline", "src/m.py"], ["code", "grep", "handler"], ["git", "diff"], ["scan"]]:
         r = {"scenario": "stale-after-edit", **run(binary, root, env, step)}
         records.append(r)
         if r["problems"]:
