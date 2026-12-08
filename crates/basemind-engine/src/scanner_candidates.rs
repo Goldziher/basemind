@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ahash::AHashMap;
 use ignore::WalkState;
@@ -359,6 +359,8 @@ enum Seen {
 struct WalkShared {
     budget: Mutex<Budget>,
     stop: AtomicBool,
+    /// Files left out because their path is not valid UTF-8, which an index key cannot hold.
+    non_utf8: AtomicUsize,
 }
 
 /// One walker thread. Filtering (glob matching, the list-only check, a list-only stat) runs here,
@@ -381,6 +383,9 @@ impl WalkLane<'_> {
             return WalkState::Quit;
         }
         let Some(rel) = rel_str(self.root, dent.path(), &mut self.buf) else {
+            if dent.file_type().is_some_and(|t| t.is_file()) {
+                self.shared.non_utf8.fetch_add(1, Ordering::Relaxed);
+            }
             return WalkState::Continue;
         };
         if rel.is_empty() {
@@ -452,6 +457,8 @@ pub struct Candidates {
     /// which sizes on disk. A tree-backed scan passes this to the space check so its tree is listed
     /// once, not once for candidates and again for sizes.
     pub(crate) sizes: AHashMap<RelPath, u64>,
+    /// Files the walk left out because their path is not valid UTF-8; zero for a tree-backed scan.
+    pub(crate) skipped_non_utf8: usize,
 }
 
 /// Enumerate the working tree's candidate files.
@@ -471,6 +478,7 @@ pub(crate) fn walk_candidates(
     let shared = WalkShared {
         budget: Mutex::new(Budget::new(config.scan.max_candidates)),
         stop: AtomicBool::new(false),
+        non_utf8: AtomicUsize::new(0),
     };
     let pruner = filters.dir_pruner(Some(root));
     let walker = ignore_walk_builder(root, config.scan.respect_gitignore, config.scan.follow_symlinks)
@@ -494,12 +502,20 @@ pub(crate) fn walk_candidates(
     // candidates this walk never reached are not mistaken for deletions. It also outranks a pending
     // breach: a drained scan is discarded, and reporting a ceiling error for a walk we deliberately
     // cut short would be a lie. ~keep
+    let skipped_non_utf8 = shared.non_utf8.into_inner();
+    if skipped_non_utf8 > 0 {
+        tracing::warn!(
+            files = skipped_non_utf8,
+            "files not indexed: their path is not valid UTF-8"
+        );
+    }
     let mut budget = shared.budget.into_inner();
     if cancel.is_cancelled() {
         return Ok(Candidates {
             keys: budget.into_keys(),
             listed: Vec::new(),
             sizes: AHashMap::new(),
+            skipped_non_utf8,
         });
     }
     if !budget.over_cap && !budget.over_walk && !cancel.is_cancelled() {
@@ -510,6 +526,7 @@ pub(crate) fn walk_candidates(
             keys: budget.into_keys(),
             listed: Vec::new(),
             sizes: AHashMap::new(),
+            skipped_non_utf8,
         });
     }
     let listed = std::mem::take(&mut budget.listed);
@@ -524,6 +541,7 @@ pub(crate) fn walk_candidates(
         keys: out,
         listed,
         sizes: AHashMap::new(),
+        skipped_non_utf8,
     })
 }
 
@@ -747,7 +765,12 @@ pub(crate) fn candidates_for_source(
     };
     keys.sort();
     keys.dedup();
-    Ok(Candidates { keys, listed, sizes })
+    Ok(Candidates {
+        keys,
+        listed,
+        sizes,
+        skipped_non_utf8: 0,
+    })
 }
 
 #[cfg(test)]

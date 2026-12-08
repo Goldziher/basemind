@@ -260,3 +260,55 @@ fn snap_start_finds_the_same_block_as_a_walk_over_all_of_them() {
         }
     }
 }
+
+/// The whole-line span of a collapsed range, found by scanning the source for line breaks.
+fn scanned_span(source: &str, collapsed: &Collapsed, first: usize, last: usize) -> (usize, usize) {
+    let bytes = source.as_bytes();
+    let origin = |at: usize| collapsed.origin.get(at).map_or(bytes.len(), |&offset| offset as usize);
+    let from = origin(first).min(bytes.len());
+    let from = bytes[..from].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let at = origin(last).min(bytes.len());
+    let to = bytes[at..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(bytes.len(), |i| at + i);
+    let to = if to > from && bytes[to - 1] == b'\r' { to - 1 } else { to };
+    (from, to)
+}
+
+#[test]
+fn source_span_matches_a_scan_for_line_breaks_at_every_offset() {
+    for source in [
+        "",
+        "one line only",
+        "a\nb\n\nc  \n d\r\ne\n",
+        "\n\n x \n\n",
+        "trailing newline\n",
+    ] {
+        let collapsed = Collapsed::of(source);
+        for first in 0..=collapsed.text.len() {
+            for last in first..=collapsed.text.len() {
+                assert_eq!(
+                    collapsed.source_span(source.as_bytes(), first, last),
+                    scanned_span(source, &collapsed, first, last),
+                    "{source:?} {first}..{last}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn locating_chunks_of_a_long_single_line_source_stays_linear() {
+    let source = "word ".repeat(200_000);
+    let chunks: Vec<&str> = (0..source.len() / 1000).map(|i| &source[i * 1000..(i + 1) * 1000]).collect();
+    let started = std::time::Instant::now();
+    let (located, _) = locate_chunks(&source, chunks.iter().copied());
+    assert_eq!(located.len(), chunks.len());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "locating {} chunks took {:?}",
+        chunks.len(),
+        started.elapsed()
+    );
+}
