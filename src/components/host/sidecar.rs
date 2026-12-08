@@ -92,6 +92,7 @@ impl HelperOpener for AlefOpener {
         Ok(Box::new(AlefSidecar {
             component: request.component.to_owned(),
             object_dir: request.installed.path.clone(),
+            timeout: request.timeout,
             manager,
             loaded,
         }))
@@ -114,6 +115,8 @@ fn configure_setup(configure: &Configure) -> SidecarSessionSetup {
 struct AlefSidecar {
     component: String,
     object_dir: PathBuf,
+    /// The call deadline the manager was built with, so a timeout names the bound it missed.
+    timeout: Duration,
     /// Kept alive for the child's lifetime; dropping it reaps the child.
     #[allow(dead_code, reason = "its Drop is the reaper; no method reads it")]
     manager: ComponentManager,
@@ -125,7 +128,7 @@ impl Sidecar for AlefSidecar {
         let bytes = self
             .loaded
             .invoke_bytes(METHOD_DESCRIBE, &[])
-            .map_err(|error| transport(&self.component, error, Duration::ZERO))?;
+            .map_err(|error| transport(&self.component, error, self.timeout))?;
         Ok(decode_describe(&bytes)?)
     }
 
@@ -133,7 +136,7 @@ impl Sidecar for AlefSidecar {
         let payload = pack_call(header, body).map_err(|error| HostError::Refused(error.to_string()))?;
         self.loaded
             .invoke_bytes(METHOD_CALL, &payload)
-            .map_err(|error| transport(&self.component, error, Duration::ZERO))
+            .map_err(|error| transport(&self.component, error, self.timeout))
     }
 
     fn restart_count(&self) -> u32 {

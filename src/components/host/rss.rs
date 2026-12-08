@@ -19,8 +19,10 @@ pub fn resident_mb(object_dir: &Path) -> Option<u64> {
     if pids.is_empty() {
         return None;
     }
-    let bytes: u64 = pids.iter().filter_map(|pid| resident_bytes(*pid)).sum();
-    Some(bytes / (1024 * 1024))
+    let readings: Vec<u64> = pids.iter().filter_map(|pid| resident_bytes(*pid)).collect();
+    // Every read can fail on a locked-down host; that is an unmeasured helper, not a 0 MiB one,
+    // and the watchdog must not read it as comfortably under the ceiling.
+    (!readings.is_empty()).then(|| readings.iter().sum::<u64>() / (1024 * 1024))
 }
 
 /// Every direct child of this process whose executable lives under `object_dir`.

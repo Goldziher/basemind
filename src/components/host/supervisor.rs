@@ -111,6 +111,9 @@ pub struct Supervisor {
     installer: Installer,
     options: SupervisorOptions,
     sessions: Mutex<AHashMap<String, Arc<Session>>>,
+    /// Components whose install failed, with the reason: the supervisor lives one scan, so a
+    /// download that failed is not attempted again on every call.
+    failed_installs: Mutex<AHashMap<String, String>>,
     monitor: AtomicBool,
 }
 
@@ -153,6 +156,7 @@ impl Supervisor {
             installer,
             options,
             sessions: Mutex::new(AHashMap::new()),
+            failed_installs: Mutex::new(AHashMap::new()),
             monitor: AtomicBool::new(false),
         })
     }
@@ -175,8 +179,30 @@ impl Supervisor {
         if let Some(session) = self.sessions().get(component).cloned() {
             return Ok(session);
         }
+        // A failed install is remembered for this supervisor's life: the supervisor is built per
+        // scan, so retrying a download on every call would only repeat the failure.
+        if let Some(reason) = self
+            .failed_installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(component)
+            .cloned()
+        {
+            return Err(HostError::Refused(format!(
+                "component `{component}` could not be installed for this scan: {reason}"
+            )));
+        }
         // Verify before the session exists so a missing component never leaves an empty entry.
-        let installed = (self.installer)(component)?;
+        let installed = match (self.installer)(component) {
+            Ok(installed) => installed,
+            Err(error) => {
+                self.failed_installs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(component.to_owned(), error.to_string());
+                return Err(error.into());
+            }
+        };
         let session = Arc::new(Session {
             component: component.to_owned(),
             installed,
@@ -445,13 +471,17 @@ impl Session {
                 ))),
             },
             Err(error) => {
-                self.record_crash(&mut state);
+                self.record_crash(&mut state, &sidecar);
                 Err(self.crash_error(&state, error))
             }
         }
     }
 
     /// Open the child when there is none, validate its identity, and keep it.
+    ///
+    /// A spawn, describe or identity failure spends the restart budget like a crash in flight:
+    /// otherwise a component that can never start would fork once per file resolved, and one whose
+    /// install fails would retry the download on every call.
     fn ensure_sidecar(&self, state: &mut State) -> Result<(), HostError> {
         if state.spent {
             return Err(HostError::RestartBudget {
@@ -471,12 +501,38 @@ impl Session {
             env_passthrough: &self.env_passthrough,
             on_restart: None,
         };
-        let sidecar = self.opener.open(&request)?;
-        let describe = sidecar.describe()?;
-        validate_identity(&self.component, &self.installed, &describe).inspect_err(|_| sidecar.stop())?;
+        let sidecar = match self.opener.open(&request) {
+            Ok(sidecar) => sidecar,
+            Err(error) => return Err(self.record_start_failure(state, error)),
+        };
+        let describe = match sidecar.describe() {
+            Ok(describe) => describe,
+            Err(error) => {
+                sidecar.stop();
+                return Err(self.record_start_failure(state, error));
+            }
+        };
+        if let Err(error) = validate_identity(&self.component, &self.installed, &describe) {
+            sidecar.stop();
+            return Err(self.record_start_failure(state, error));
+        }
         state.sidecar = Some(Arc::from(sidecar));
         state.last_active = Some(Instant::now());
         Ok(())
+    }
+
+    /// Spend one restart on a child that could not be brought up, and refuse once the budget is.
+    fn record_start_failure(&self, state: &mut State, error: HostError) -> HostError {
+        state.restarts = state.restarts.saturating_add(1);
+        state.spent = state.restarts > self.limits.restart_budget;
+        state.last_active = Some(Instant::now());
+        if state.spent {
+            return HostError::RestartBudget {
+                component: self.component.clone(),
+                restarts: state.restarts,
+            };
+        }
+        error
     }
 
     /// Kill a helper past its resident-set ceiling and spend one restart on it.
@@ -502,8 +558,14 @@ impl Session {
         })
     }
 
-    /// Count one crash, drop the dead child, and spend the budget.
-    fn record_crash(&self, state: &mut State) {
+    /// Count one crash against the child the failed call used, and drop it.
+    ///
+    /// A concurrent call can fail on a child another thread has already retired; that generation
+    /// was counted once, so a second failure of the same child must not spend the budget again.
+    fn record_crash(&self, state: &mut State, used: &Arc<dyn Sidecar>) {
+        if !state.sidecar.as_ref().is_some_and(|current| Arc::ptr_eq(current, used)) {
+            return;
+        }
         if let Some(sidecar) = state.sidecar.take() {
             sidecar.stop();
         }

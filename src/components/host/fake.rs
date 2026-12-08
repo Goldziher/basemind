@@ -124,6 +124,14 @@ impl Sidecar for FakeSidecar {
     }
 
     fn invoke(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, HostError> {
+        // A killed child answers nothing, whatever the script still holds: two calls in flight on
+        // one child both fail when it dies.
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(HostError::Transport {
+                component: "fake".to_owned(),
+                detail: "the fake child is stopped".to_owned(),
+            });
+        }
         let scripted = self
             .control
             .script
@@ -216,7 +224,8 @@ fn facts(file: &BatchFile, _body_len: usize) -> WireFileFacts {
     WireFileFacts {
         language: file.language.clone(),
         precise: true,
-        dialect: String::new(),
+        // Echo the request path so a test can prove each answer reached its own request.
+        dialect: file.path.clone(),
         supersedes: Some(WireEngine::Stackgraph),
         engine_tag: Some("fake@0.36.0".to_owned()),
         degraded: None,

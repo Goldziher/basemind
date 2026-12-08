@@ -123,11 +123,49 @@ fn a_file_past_the_byte_cap_is_declined_without_a_call() {
 #[test]
 fn a_reply_whose_identity_differs_from_the_manifest_is_refused() {
     let control = FakeControl::with_describe(describe(COMPONENT, "9.9.9"));
-    let supervisor = supervisor(&control, Limits::default());
+    let limits = Limits {
+        restart_budget: 0,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
     let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
     assert_eq!(failure(&reply.items[0]), Some("unavailable"));
     assert_eq!(control.opens(), 1);
     assert_eq!(control.alive(), 0);
+
+    // The budget is spent, so a second pass does not fork the same doomed child again.
+    let again = supervisor.resolve(COMPONENT, "ty", &[input("b.py", "python", b"b")]);
+    assert_eq!(failure(&again.items[0]), Some("unavailable"), "restart budget");
+    assert_eq!(control.opens(), 1, "the refused child was not opened again");
+}
+
+#[test]
+fn one_crash_spends_one_restart_with_two_calls_in_flight() {
+    let control = control();
+    // One call hangs, the other kills the child under it: both in-flight calls fail on the same
+    // child. The crash must be counted once, so the budget of one is not spent and the member
+    // retries can respawn.
+    control.script([Script::Hang(Duration::from_millis(200)), Script::Crash]);
+    let limits = Limits {
+        max_batch_files: 1,
+        max_in_flight: 2,
+        restart_budget: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a"), input("b.py", "python", b"b")];
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    assert!(
+        facts(&reply.items[0]),
+        "the first member's retry answers: {:?}",
+        reply.items[0]
+    );
+    assert!(
+        facts(&reply.items[1]),
+        "the second member's retry answers: {:?}",
+        reply.items[1]
+    );
+    assert!(control.opens() >= 2, "a new child was spawned for the retries");
 }
 
 #[test]
@@ -337,6 +375,9 @@ fn the_proxy_maps_every_batch_outcome_in_request_order() {
     let resolved = proxy.resolve_many(&requests);
     assert_eq!(resolved.len(), 2);
     assert_eq!(control.batch_sizes(), vec![2]);
+    // The fake echoes its request path into `dialect`, so each answer is proven to be its own.
+    assert_eq!(resolved[0].dialect, "a.py", "{:?}", resolved[0].dialect);
+    assert_eq!(resolved[1].dialect, "b.py", "{:?}", resolved[1].dialect);
     assert!(
         resolved
             .iter()
