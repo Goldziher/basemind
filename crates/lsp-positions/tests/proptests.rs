@@ -190,3 +190,10 @@ fn a_combining_mark_belongs_to_the_grapheme_it_extends() {
         .map(|offset| offset.grapheme_offset);
     assert_eq!(end, Some(Offset::string_length("e\u{301}").grapheme_offset));
 }
+
+#[test]
+fn trimming_whitespace_before_a_combining_mark_counts_graphemes_of_the_remainder() {
+    let mut line = PositionedSubstring::from_line(" \u{301}x", 0);
+    line.trim_whitespace();
+    assert_eq!(line.grapheme_length, Offset::string_length(line.content).grapheme_offset);
+}

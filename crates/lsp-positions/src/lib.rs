@@ -298,8 +298,7 @@ impl<'a> PositionedSubstring<'a> {
         self.utf8_bounds.end -= right_whitespace.len();
         self.utf16_length -= utf16_len(left_whitespace);
         self.utf16_length -= utf16_len(right_whitespace);
-        self.grapheme_length -= grapheme_len(left_whitespace);
-        self.grapheme_length -= grapheme_len(right_whitespace);
+        self.grapheme_length = grapheme_len(trimmed);
     }
 }
 
