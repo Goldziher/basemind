@@ -549,6 +549,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         keys: candidates,
         listed,
         sizes: tree_sizes,
+        ..
     } = walked;
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
     let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {

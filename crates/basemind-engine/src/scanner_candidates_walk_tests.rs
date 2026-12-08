@@ -195,3 +195,22 @@ fn a_stamp_inside_the_racy_window_is_recorded_unknown() {
     assert_eq!(crate::scanner_file::settled_mtime(now - window, now), now - window);
     assert_eq!(crate::scanner_file::settled_mtime(now + window, now), now + window);
 }
+
+/// A file whose name is not valid UTF-8 cannot be an index key; the walk leaves it out and counts it,
+/// so the scan can say how many files it passed over instead of dropping them silently.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_walk_counts_files_whose_names_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    init_repo(dir.path());
+    std::fs::write(dir.path().join("ok.rs"), "fn ok() {}\n").expect("write");
+    let odd = std::ffi::OsStr::from_bytes(b"bad-\xff-name.rs");
+    std::fs::write(dir.path().join(odd), "fn bad() {}\n").expect("write");
+
+    let config = ConfigV1::with_defaults();
+    let walked = walk_candidates(dir.path(), &config, &filters_for(&config), &ScanCancel::new()).expect("walk");
+    assert_eq!(walked.keys, vec!["ok.rs".to_string()]);
+    assert_eq!(walked.skipped_non_utf8, 1);
+}
