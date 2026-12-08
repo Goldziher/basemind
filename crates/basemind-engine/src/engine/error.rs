@@ -114,10 +114,16 @@ impl From<crate::scan_retrieval::RetrievalError> for EngineError {
 /// What to do about an index or store that cannot be read.
 pub const INDEX_REPAIR: &str = "run `basemind doctor`; `basemind scan` rebuilds it";
 
-/// What to do about one damaged blob, which a full scan does not touch: it answers an unchanged
-/// file from its cache entry after a presence check. A rescan that names the file reads the blob and
-/// rebuilds what it cannot decode (`scanner_incremental`).
+/// What to do about one damaged blob. A full scan answers an unchanged file after a presence check
+/// that a truncated blob passes; a rescan that names the file reads and rebuilds an `.fm` or `.doc`
+/// blob it cannot decode (`scanner_incremental`). A chunk sidecar is checked for presence only
+/// today, so this names the repair the user can run rather than a guarantee per tier.
 pub const BLOB_REPAIR: &str = "run `basemind doctor`; `basemind rescan <path>` rebuilds the damaged blob";
+
+/// What to do when the error cannot tell a damaged entry from a damaged index: a decode failure
+/// carries no path, so both repairs are named.
+pub const REPAIR_EITHER: &str =
+    "run `basemind doctor`; `basemind rescan <path>` rebuilds a damaged entry, `basemind scan` a damaged index";
 
 impl EngineError {
     /// This error as one of the variants that carry their message, worded for the agent that reads it:
@@ -189,7 +195,7 @@ fn io_failure(source: &std::io::Error) -> EngineError {
 }
 
 fn undecodable() -> EngineError {
-    unreadable("the index holds a record this basemind cannot decode")
+    unreadable_with("the index holds a record this basemind cannot decode", REPAIR_EITHER)
 }
 
 /// An index a scan stopped writing to ([`crate::scanner::ScanError::IndexFault`]): the disk is
@@ -350,7 +356,10 @@ mod tests {
             ),
             (
                 StoreError::Decode(undecodable_record()),
-                unreadable("the index holds a record this basemind cannot decode"),
+                (
+                    "index_unavailable",
+                    format!("the index holds a record this basemind cannot decode: {REPAIR_EITHER}"),
+                ),
             ),
             (
                 StoreError::SchemaMismatch { found: 1, expected: 2 },
@@ -472,7 +481,10 @@ mod tests {
             ),
             (
                 IndexError::Decode(undecodable_record()),
-                unreadable("the index holds a record this basemind cannot decode"),
+                (
+                    "index_unavailable",
+                    format!("the index holds a record this basemind cannot decode: {REPAIR_EITHER}"),
+                ),
             ),
             (
                 IndexError::StillOpen {

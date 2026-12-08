@@ -488,8 +488,8 @@ fn a_scan_under_a_caller_supplied_id_indexes_that_workspace_only() {
 }
 
 /// A blob damaged on disk is not repaired by a full scan (an unchanged file is answered from its
-/// cache entry after a presence check) but is by a rescan that names the file, and the refusal the
-/// user sees names that rescan.
+/// cache entry after a presence check) but is by a rescan that names the file. The refusal's exact
+/// words are pinned at the engine level; here only that it names a rescan.
 #[test]
 fn a_damaged_blob_is_repaired_by_a_rescan_that_names_the_file() {
     let dir = build_and_scan();
@@ -500,19 +500,19 @@ fn a_damaged_blob_is_repaired_by_a_rescan_that_names_the_file() {
         let path = store.blob_path_fm_hex(&hash);
         (hash, path)
     };
-    let whole = std::fs::metadata(&path).expect("the outline blob exists").len();
-    assert!(whole > 1, "the outline blob has bytes: {path:?}");
+    // Empty, not half: the first frame is the L1 tier, so a cut past it could still decode.
+    assert!(std::fs::metadata(&path).expect("the outline blob exists").len() > 0);
     std::fs::OpenOptions::new()
         .write(true)
         .open(&path)
         .expect("open the blob")
-        .set_len(whole / 2)
-        .expect("truncate the blob");
+        .set_len(0)
+        .expect("empty the blob");
 
     let refused = run_output(root, &["code", "outline", "a.rs"]);
     assert!(!refused.status.success(), "the damaged outline is refused");
     let text = String::from_utf8_lossy(&refused.stderr);
-    assert!(text.contains("index_rescan"), "the refusal names the repair: {text}");
+    assert!(text.contains("rescan"), "the refusal names the repair: {text}");
 
     // A full scan leaves it alone: the file is unchanged, so the scan answers from its cache entry.
     assert!(run_output(root, &["scan", "--quiet"]).status.success());
