@@ -34,6 +34,18 @@ impl Workspace {
     }
 }
 
+/// Compiled-size ceiling for a client's `pattern`: far under the regex crate's 10 MiB default, so a
+/// pattern like `(?:[a-z]{1000}){1000}` is refused before it costs memory.
+const PATTERN_SIZE_LIMIT: usize = 256 * 1024;
+
+/// `pattern` as a regex of bounded compiled size, or an invalid-argument error.
+fn compile_pattern(pattern: &str) -> Result<regex::Regex, EngineError> {
+    regex::RegexBuilder::new(pattern)
+        .size_limit(PATTERN_SIZE_LIMIT)
+        .build()
+        .map_err(|e| EngineError::invalid_argument(format!("invalid regex: {e}")))
+}
+
 /// One page inspects a window of commits, newest first, starting at the commit offset its cursor
 /// carries. A window that ends before the history does hands back a cursor to the commit after it,
 /// so every match is reachable however far back it lies; a page can then be short, or empty, and
@@ -47,8 +59,7 @@ pub(super) fn by_path(ws: &Workspace, tool: &str, params: FindCommitsByPathParam
         )));
     }
     let repo = require_git_repo(ws)?;
-    let re =
-        regex::Regex::new(&params.pattern).map_err(|e| EngineError::invalid_argument(format!("invalid regex: {e}")))?;
+    let re = compile_pattern(&params.pattern)?;
     let window = params.window.unwrap_or(200).min(1000) as usize;
     let limit = params.limit.unwrap_or(50).min(500) as usize;
 
