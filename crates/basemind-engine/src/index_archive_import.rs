@@ -38,7 +38,7 @@ fn stream_entry(mut from: impl Read, mut to: impl std::io::Write) -> std::io::Re
         copied += read as u64;
     }
     to.flush()?;
-    Ok((copied, crate::hashing::hex(&hasher.finalize())))
+    Ok((copied, crate::hashing::hex(hasher.finalize().as_bytes())))
 }
 
 /// Read the archive `src` into `data`, attaching its index to the workspace and group `options`
