@@ -17,7 +17,9 @@ use std::path::Path;
 
 use basemind::config::ConfigV1;
 use basemind::intel::resolve_state::{ResolveMode, WholesaleReason};
-use basemind::scanner::{EmbedMode, ScanReport, ScanSource, scan, scan_paths};
+#[cfg(feature = "code-intel-js")]
+use basemind::scanner::scan_paths;
+use basemind::scanner::{EmbedMode, ScanReport, ScanSource, scan};
 use basemind::store::{Store, VIEW_WORKING};
 
 type Rows = Vec<(&'static str, Vec<u8>, Vec<u8>)>;
@@ -25,6 +27,7 @@ type Rows = Vec<(&'static str, Vec<u8>, Vec<u8>)>;
 enum Edit<'a> {
     Write(&'a str, &'a str),
     /// A write of the same length that puts the modification time back.
+    #[cfg(feature = "code-intel-js")]
     WriteKeepingMtime(&'a str, &'a str),
     Remove(&'a str),
 }
@@ -33,7 +36,9 @@ enum Edit<'a> {
 enum Hook {
     None,
     ForgetState,
+    #[cfg(feature = "code-intel-js")]
     MarkOwed,
+    #[cfg(feature = "code-intel-js")]
     OverflowInputs,
 }
 
@@ -128,7 +133,9 @@ fn run(case: &Case<'_>, probe: &str) {
     match case.hook {
         Hook::None => {}
         Hook::ForgetState => db.clear_resolve_state().unwrap(),
+        #[cfg(feature = "code-intel-js")]
         Hook::MarkOwed => db.set_resolve_dirty(true).unwrap(),
+        #[cfg(feature = "code-intel-js")]
         Hook::OverflowInputs => basemind::intel::resolve_state::mark_inputs_unbounded(db),
     }
     for edit in case.edits {
@@ -137,6 +144,7 @@ fn run(case: &Case<'_>, probe: &str) {
                 write(dir.path(), case.name, rel, body);
                 files.insert(rel, body);
             }
+            #[cfg(feature = "code-intel-js")]
             Edit::WriteKeepingMtime(rel, body) => {
                 let path = dir.path().join(rel);
                 let (len, mtime) = {
