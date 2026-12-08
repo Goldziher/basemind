@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:4ae1a8c854408939b1d32867979fd4604a83fb7a2b260e1f60c2061bdffa1108'
+tree = 'sha256:9596c5ac31f3fdba964f600571190ad642a68e8780b1bd238778fd996d67caf2'
 
 [[served]]
 name = 'adr-workflow'
