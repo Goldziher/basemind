@@ -208,10 +208,39 @@ fn unknown_field(key: &str, accepted: &[&str]) -> String {
     problem
 }
 
-/// `value` as it is quoted back in an error, cut so a pasted document cannot fill the message.
+/// A writer that keeps the first `limit` bytes it is given and then refuses more, so serializing a
+/// large value stops once enough of it is held to be quoted.
+struct Head {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for Head {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let room = self.limit - self.bytes.len();
+        self.bytes.extend_from_slice(&buf[..buf.len().min(room)]);
+        if buf.len() > room {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `value` as it is quoted back in an error, cut so a pasted document cannot fill the message. Only
+/// the head of the value is serialized.
 fn shown(value: &serde_json::Value) -> String {
     const SHOWN_MAX: usize = 48;
-    let mut text = value.to_string();
+    let mut head = Head {
+        bytes: Vec::with_capacity(SHOWN_MAX + 1),
+        limit: SHOWN_MAX + 1,
+    };
+    // A refusal from `Head` only means the value is longer than the cut; the head is still held.
+    let _ = serde_json::to_writer(&mut head, value);
+    let mut text = String::from_utf8_lossy(&head.bytes).into_owned();
     if text.len() > SHOWN_MAX {
         let mut cut = SHOWN_MAX;
         while !text.is_char_boundary(cut) {
@@ -500,6 +529,14 @@ fn levenshtein(a: &str, b: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_quoted_value_is_cut_without_serializing_all_of_it() {
+        let long = serde_json::json!(["é".repeat(5_000_000)]);
+        let cut = shown(&long);
+        assert_eq!(cut, format!("[\"{}…", "é".repeat(23)));
+        assert_eq!(shown(&serde_json::json!({ "a": 1 })), r#"{"a":1}"#);
+    }
+
     use super::*;
     use crate::mcp::types_tools::CodeGrepParams;
     use serde_json::json;
