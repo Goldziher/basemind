@@ -300,7 +300,8 @@ carries the message id, the thread id, `created`, `pending` and `notices`.
 - A marking read takes no `cursor` (the read position is its cursor). `peek` and history reads page
   with `next_cursor`.
 - Refused combinations: `thread`, `limit`, `cursor`, `peek`, `unread` or `wait_secs` beside `id`;
-  `wait_secs` beside `unread: false`.
+  `wait_secs` beside `unread: false`. The daemon refuses a wait beside any read that has nothing to
+  wait for (by id, history, announcing) as well, so a client on the wire cannot hold one open.
 
 **Announcing read.** A fourth read mode exists for the hooks and is not a field of the MCP tool. In
 the request body it is `mark: notify` (`Mark::Notify`, read kind `ReadKind::Announcing` on the

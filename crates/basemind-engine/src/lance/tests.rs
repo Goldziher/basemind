@@ -581,6 +581,15 @@ fn the_open_lock_is_waited_for_within_a_bound_and_released_on_drop() {
     );
 }
 
+/// A wait too long to represent as a deadline is a wait without one: a free lock is taken, not an
+/// overflow.
+#[test]
+fn an_open_lock_wait_too_long_to_represent_takes_a_free_lock_instead_of_overflowing() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = lock_open(dir.path(), std::time::Duration::MAX).unwrap();
+    assert!(guard.is_some(), "a free lock is taken at once");
+}
+
 /// An open that cannot get the lock in time fails rather than open beside the holder, which may be
 /// wiping the store; it touches nothing, and the store opens once the lock is free.
 #[test]

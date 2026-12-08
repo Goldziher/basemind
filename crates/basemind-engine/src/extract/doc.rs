@@ -106,6 +106,11 @@ pub struct FileMapDoc {
     /// its vectors and is re-extracted once the embedder works. Tail field, absent in older blobs.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub embed_failed: bool,
+    /// xberg's processing warnings for this document as `source: message` lines (at most
+    /// 8): present means the document was extracted only in part (for
+    /// example HTML nested past xberg's depth limit). Tail field, absent in older blobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub processing_warnings: Vec<String>,
 }
 
 #[path = "doc_blobs.rs"]
@@ -218,7 +223,7 @@ pub(crate) mod source;
 
 #[path = "doc_map.rs"]
 mod map;
-use map::{entity_category_str, keyword_algorithm_str, map_language_confidences, metadata_pairs};
+use map::{entity_category_str, keyword_algorithm_str, map_language_confidences, metadata_pairs, warning_lines};
 
 /// Caller-supplied knobs for document extraction.
 ///
@@ -669,6 +674,7 @@ pub(crate) fn extract_unembedded(
         dense_inputs.clear();
     }
     let metadata = metadata_pairs(&result.metadata);
+    let processing_warnings = warning_lines(&result.processing_warnings);
 
     let keywords: Vec<DocKeyword> = result
         .extracted_keywords
@@ -722,6 +728,7 @@ pub(crate) fn extract_unembedded(
         linear_chunked: linear,
         text_fallback,
         embed_failed: false,
+        processing_warnings,
     };
     Ok(Extracted {
         doc,

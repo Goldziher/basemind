@@ -1,0 +1,48 @@
+[package]
+name = "basemind-fuzz-docs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "basemind_fuzz_docs"
+path = "src/lib.rs"
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+basemind-engine = { path = "../../crates/basemind-engine", features = ["documents", "code-search", "unstable-internals", "test-support"] }
+libfuzzer-sys = "0.4"
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+# ~keep The same source and ref as the engine's, so the fuzz lock holds one copy; the xberg targets call it
+# ~keep directly to tell its faults from the engine's. Pin the lock to the engine's revision as the README says.
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = ["tokio-runtime", "pdf", "office", "excel", "email", "html", "xml", "mdx"] }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "docs_scan_file"
+path = "fuzz_targets/docs_scan_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "docs_chunking"
+path = "fuzz_targets/docs_chunking.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xberg_extract"
+path = "fuzz_targets/xberg_extract.rs"
+test = false
+doc = false
+bench = false

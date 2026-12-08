@@ -385,6 +385,14 @@ pub(crate) fn pending_from_doc(
         );
     }
     let emit_rows = embed && embedding_dim > 0 && chunk_count > 0 && !over_cap;
+    if let Some(first) = doc.processing_warnings.first() {
+        tracing::debug!(
+            rel,
+            warnings = doc.processing_warnings.len(),
+            first = %first,
+            "document extracted only in part: xberg reported processing warnings"
+        );
+    }
     PendingDocBatch {
         rel_path: rel.to_string(),
         chunk_count,
@@ -397,13 +405,11 @@ pub(crate) fn pending_from_doc(
         // A document over the cap is never embedded, so it owes no attempt either. ~keep
         embed_attempted: embed && (over_cap || (!reused && !doc.embed_failed)),
         reused,
-        degraded: crate::extract::doc_guard::is_degraded_chunking(
-            &doc.mime_type,
-            doc.linear_chunked,
-            doc.text_fallback,
-        ),
+        degraded: !doc.processing_warnings.is_empty()
+            || crate::extract::doc_guard::is_degraded_chunking(&doc.mime_type, doc.linear_chunked, doc.text_fallback),
         text_fallback: doc.text_fallback,
         over_chunk_cap: over_cap,
+        warnings: doc.processing_warnings.len(),
     }
 }
 

@@ -64,3 +64,44 @@ pub(super) fn metadata_pairs(metadata: &xberg::types::Metadata) -> Vec<(String, 
         _ => Vec::new(),
     }
 }
+
+/// Warnings a blob keeps per document: the first ones say what went wrong, the rest repeat it.
+pub(super) const MAX_KEPT_WARNINGS: usize = 8;
+
+/// xberg's per-document processing warnings as `source: message` lines, at most
+/// [`MAX_KEPT_WARNINGS`]. A document carrying any was extracted only in part.
+pub(super) fn warning_lines(warnings: &[xberg::types::ProcessingWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .take(MAX_KEPT_WARNINGS)
+        .map(|warning| format!("{}: {}", warning.source, warning.message))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning(source: &'static str, message: String) -> xberg::types::ProcessingWarning {
+        xberg::types::ProcessingWarning {
+            source: Cow::Borrowed(source),
+            message: Cow::Owned(message),
+        }
+    }
+
+    #[test]
+    fn warnings_become_source_prefixed_lines_capped_at_the_keep_limit() {
+        let warnings: Vec<_> = (0..MAX_KEPT_WARNINGS + 5)
+            .map(|i| warning("html", format!("depth limit {i}")))
+            .collect();
+        let lines = warning_lines(&warnings);
+        assert_eq!(lines.len(), MAX_KEPT_WARNINGS);
+        assert_eq!(lines[0], "html: depth limit 0");
+        assert_eq!(lines[MAX_KEPT_WARNINGS - 1], format!("html: depth limit {}", MAX_KEPT_WARNINGS - 1));
+    }
+
+    #[test]
+    fn no_warnings_give_no_lines() {
+        assert!(warning_lines(&[]).is_empty());
+    }
+}

@@ -162,6 +162,10 @@ pub struct ScanStats {
     /// Subset of `docs_indexed` chunked by the linear fallback instead of xberg's markdown splitter
     /// because the file exceeded `[documents] markdown_chunk_max_bytes` / `plain_text_chunk_max_bytes`.
     pub docs_degraded: usize,
+    /// Subset of `docs_degraded` (and of `docs_indexed`): xberg extracted the document only in part and
+    /// said so through its processing warnings (HTML nested past its depth limit, a page tree it could
+    /// not read). The first warnings are kept in the document's blob; `-v` debug logs show them.
+    pub docs_with_warnings: usize,
     /// Subset of `docs_degraded` (and of `docs_indexed`): xberg's structured extractor failed with a
     /// parse or security-limit error on a text-like file (a Helm template named `.yaml`, a CSV over the
     /// table-cell limit, an SVG with an oversized entity) and the file was re-read as `text/plain`

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `basemind agent inbox --limit 0` and `agent threads --limit 0` both mean a page of 1, as `docs/comms-v2.md` specifies; the manual and the `--limit` help now say so, and tests pin both commands to it. An empty `(no messages)` after a marking read is the read position, not the limit
+- `basemind agent hook` answers nothing instead of failing when the event on stdin is not UTF-8, as its contract (a hook must not break the call it watches) says. The daemon refuses an `agent_inbox` wait beside a read by id, a history read or an announcing read, as the tools and the CLI already did, instead of holding the link open for the whole wait
 - Java `implements` and interface-`extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so every indexed file is re-extracted once (#840)
 - `basemind index import` into a fresh data home no longer fails with "already holds an index" when the root was admitted through `BASEMIND_ALLOW_ANY_ROOT`: the import's root check now only requires the directory to exist, instead of recording an admission in the target data home that then read as occupied content (#883)
 

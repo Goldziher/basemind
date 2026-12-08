@@ -828,3 +828,28 @@ fn reacquire_after_drop_wins_despite_concurrent_fork_exec() {
     }
     assert_eq!(phantom_holders, 0, "a released lock was reported as held by a peer");
 }
+
+/// A wait too long to represent as a deadline is a wait without one, not an overflow.
+#[test]
+fn a_contender_with_an_unrepresentable_wait_takes_over_once_the_holder_lets_go() {
+    let machine = tempfile::tempdir().expect("machine tempdir");
+    let comms = tempfile::tempdir().expect("comms tempdir");
+    let draining =
+        DaemonLock::acquire_at(DaemonKind::Comms, comms.path(), "9.9.9", machine.path()).expect("holder acquires");
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(draining);
+    });
+    let windows = (std::time::Duration::MAX, std::time::Duration::from_millis(20));
+    let outcome = DaemonLock::acquire_waiting(
+        DaemonKind::Comms,
+        comms.path(),
+        "9.9.9",
+        machine.path(),
+        windows,
+        || false,
+    )
+    .expect("contend");
+    releaser.join().expect("release");
+    assert!(matches!(outcome, DaemonLockOutcome::Acquired(_)), "got {outcome:?}");
+}

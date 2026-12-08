@@ -399,3 +399,19 @@ fn threads_refused_flags_are_a_usage_error() {
         )
     );
 }
+
+#[test]
+fn threads_limit_zero_means_one_like_agent_inbox() {
+    let fake = TestAgents::new();
+    for subject in ["one", "two", "three"] {
+        text(&fake, "a", &["post", "--subject", subject, "--body", "hello"]);
+    }
+
+    let page = json(&fake, "a", &["threads", "--limit", "0"]);
+    assert_eq!(page["threads"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["threads"][0]["id"], "t-aaaaac");
+    assert_eq!(
+        text(&fake, "a", &["threads", "--limit", "0"]),
+        text(&fake, "a", &["threads", "--limit", "1"]),
+    );
+}

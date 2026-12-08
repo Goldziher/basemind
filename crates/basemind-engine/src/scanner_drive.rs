@@ -722,6 +722,9 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 ..
             } => {
                 ctx.stats.docs_indexed += 1;
+                if o.doc_batch.as_ref().is_some_and(|batch| batch.warnings > 0) {
+                    ctx.stats.docs_with_warnings += 1;
+                }
                 if *reused {
                     ctx.stats.reused_doc_extraction += 1;
                 }

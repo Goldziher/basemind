@@ -33,7 +33,7 @@ pub const LINK_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 /// A link hands its buffer to `LengthDelimitedCodec` only once this is true, because the codec
 /// reserves the declared length as soon as it reads the prefix: a peer could otherwise make the
 /// daemon allocate 16 MiB per link before sending a byte of body.
-pub(crate) fn holds_whole_frame(buf: &[u8]) -> std::io::Result<bool> {
+pub fn holds_whole_frame(buf: &[u8]) -> std::io::Result<bool> {
     let Some(&[a, b, c, d]) = buf.get(..4) else {
         return Ok(false);
     };

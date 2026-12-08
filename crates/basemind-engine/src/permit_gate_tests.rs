@@ -49,6 +49,19 @@ fn a_timed_acquire_takes_a_slot_freed_in_time() {
 }
 
 #[test]
+fn a_timed_acquire_of_an_unrepresentable_wait_waits_for_the_slot_instead_of_overflowing() {
+    let gate = PermitGate::new(1);
+    let held = gate.acquire();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        drop(held);
+    });
+
+    assert!(gate.acquire_timeout(Duration::MAX).is_some());
+    releaser.join().expect("releaser");
+}
+
+#[test]
 fn a_blocked_acquire_resumes_when_a_permit_drops() {
     let gate = PermitGate::new(1);
     let held = gate.acquire();

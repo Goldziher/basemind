@@ -33,6 +33,7 @@ fn doc(chunks: usize, dim: u16) -> FileMapDoc {
         linear_chunked: false,
         text_fallback: false,
         embed_failed: false,
+        processing_warnings: Vec::new(),
         schema_ver: crate::extract::SCHEMA_VER,
         mime_type: "text/plain".to_string(),
         content: "body".to_string(),
@@ -362,6 +363,7 @@ fn a_batch_whose_blob_holds_other_vectors_is_settled_not_written() {
         degraded: false,
         text_fallback: false,
         over_chunk_cap: false,
+        warnings: 0,
     };
     let batches = vec![batch("docs/good.txt"), batch("docs/other-dim.txt")];
 

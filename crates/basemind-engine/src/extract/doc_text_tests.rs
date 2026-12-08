@@ -234,3 +234,29 @@ fn a_source_the_extractor_left_alone_keeps_its_offsets() {
     let (chunks, _) = build_chunks(source, "text/plain", Some(source), inputs, false);
     assert_eq!((chunks[0].byte_start, chunks[0].byte_end), (11, 20));
 }
+
+/// `snap_start` finds the fenced block holding a start by search; it must agree with a walk over every
+/// block, for every start of a document holding many blocks.
+#[test]
+fn snap_start_finds_the_same_block_as_a_walk_over_all_of_them() {
+    let content: String = (0..40)
+        .map(|i| format!("prose line {i}\n```rust\nlet a = {i};\nlet b = {i};\n```\n"))
+        .collect();
+    let blocks = fenced_blocks(&content);
+    assert_eq!(blocks.len(), 40);
+    for start in 0..=content.len() {
+        let walked = blocks
+            .iter()
+            .find(|(open_start, open_end, close_end)| *open_start < start && start < *close_end && start >= *open_end);
+        let previous_end = start.saturating_sub(5);
+        let (snapped, opener) = snap_start(&content, &blocks, start, previous_end);
+        if let Some(&(open_start, open_end, close_end)) = walked {
+            match opener {
+                Some(opener) => assert_eq!(opener, content[open_start..open_end].trim_end_matches(['\n', '\r'])),
+                None => assert_eq!(snapped, close_end.min(content.len())),
+            }
+        } else {
+            assert!(opener.is_none(), "no block holds {start}");
+        }
+    }
+}

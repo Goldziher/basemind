@@ -119,22 +119,27 @@ impl PermitGate {
         Some(self.permit())
     }
 
-    /// A slot, waiting at most `wait` for one; `None` when none was freed in time.
+    /// A slot, waiting at most `wait` for one; `None` when none was freed in time. A `wait` too long
+    /// to represent as a deadline waits without one, as [`Self::acquire`] does.
     pub fn acquire_timeout(&self, wait: Duration) -> Option<Permit> {
         if let Some(permit) = self.try_acquire() {
             return Some(permit);
         }
         let started = Instant::now();
-        let deadline = started + wait;
+        let deadline = started.checked_add(wait);
         let mut in_use = self.slots.lock();
         while *in_use >= self.slots.limit {
-            let remaining = deadline.checked_duration_since(Instant::now())?;
-            in_use = self
-                .slots
-                .freed
-                .wait_timeout(in_use, remaining)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            in_use = match deadline {
+                None => self.slots.freed.wait(in_use).unwrap_or_else(PoisonError::into_inner),
+                Some(deadline) => {
+                    let remaining = deadline.checked_duration_since(Instant::now())?;
+                    self.slots
+                        .freed
+                        .wait_timeout(in_use, remaining)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
         }
         *in_use += 1;
         drop(in_use);

@@ -485,3 +485,18 @@ fn inbox_surfaces_a_failure_of_the_waiting_read() {
     assert_eq!(code, ERROR);
     assert!(message.starts_with("agent inbox: the comms store failed"), "{message}");
 }
+
+#[test]
+fn inbox_limit_zero_means_one_like_agent_threads() {
+    let fake = TestAgents::new();
+    start_with_three(&fake);
+
+    assert_eq!(
+        text(&fake, "b", &["inbox", "--peek", "--limit", "0"]),
+        text(&fake, "b", &["inbox", "--peek", "--limit", "1"]),
+    );
+    assert_eq!(
+        text(&fake, "b", &["inbox", "--limit", "0"]),
+        format!("{FIRST}more: call again for the next unread messages\n")
+    );
+}

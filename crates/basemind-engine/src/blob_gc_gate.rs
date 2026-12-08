@@ -59,12 +59,13 @@ impl BlobGcGate {
     /// The right to sweep, once no scan is running, or `None` when scans kept it for all of
     /// `bound`.
     pub fn try_sweep(&self, bound: Duration) -> Option<RwLockWriteGuard<'_, ()>> {
-        let deadline = Instant::now() + bound;
+        let deadline = Instant::now().checked_add(bound);
+        let expired = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
         loop {
             match self.lock.try_write() {
                 Ok(guard) => return Some(guard),
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
-                Err(std::sync::TryLockError::WouldBlock) if Instant::now() >= deadline => return None,
+                Err(std::sync::TryLockError::WouldBlock) if expired() => return None,
                 Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(SWEEP_POLL),
             }
         }

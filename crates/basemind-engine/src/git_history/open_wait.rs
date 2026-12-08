@@ -13,10 +13,12 @@ impl GitHistoryIndex {
     pub fn open_within(basemind_dir: &Path, wait: Duration) -> Result<Self, GitHistoryError> {
         sweep_discarded(basemind_dir);
         let dir = basemind_dir.join(GIT_HISTORY_DIR);
-        let deadline = Instant::now() + wait;
+        let deadline = Instant::now().checked_add(wait);
         loop {
             match Self::open_at(&dir) {
-                Err(GitHistoryError::Fjall(fjall::Error::Locked)) if Instant::now() < deadline => {
+                Err(GitHistoryError::Fjall(fjall::Error::Locked))
+                    if deadline.is_none_or(|deadline| Instant::now() < deadline) =>
+                {
                     std::thread::sleep(GH_OPEN_BACKOFF);
                 }
                 outcome => return outcome,

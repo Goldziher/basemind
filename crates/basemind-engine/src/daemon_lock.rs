@@ -730,11 +730,11 @@ impl DaemonLock {
         (wait, poll): (std::time::Duration, std::time::Duration),
         mut holder_answers: impl FnMut() -> bool,
     ) -> std::io::Result<DaemonLockOutcome> {
-        let deadline = std::time::Instant::now() + wait;
+        let deadline = std::time::Instant::now().checked_add(wait);
         loop {
             let outcome = Self::acquire_at(kind, dir, version, machine_dir)?;
             if matches!(outcome, DaemonLockOutcome::Acquired(_))
-                || std::time::Instant::now() >= deadline
+                || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
                 || holder_answers()
             {
                 return Ok(outcome);
