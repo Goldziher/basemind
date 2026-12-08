@@ -566,7 +566,7 @@ Tesseract 5.5.5 (commit `4292f6890aa86ef64eba32090358f40f69dd6d28`) and compiles
 library, without its optional image, archive, network and ICU dependencies.
 
 - **Source**: <https://github.com/tesseract-ocr/tesseract>
-- **Checked against**: `xberg-tesseract` 1.5.5
+- **Checked against**: `xberg-tesseract` 1.6.0
 - **License**: Apache-2.0
 - **Copyright**: Hewlett-Packard Ltd., Google Inc. and the Tesseract contributors
 - **Licence text**: `licenses/tesseract.txt` (the repository's `LICENSE` at that commit), shipped in
@@ -583,7 +583,7 @@ The image-processing library Tesseract is built on. `xberg-tesseract` downloads 
 zlib, PNG, JPEG, TIFF, WebP, OpenJPEG and GIF support all disabled.
 
 - **Source**: <https://github.com/DanBloomberg/leptonica>
-- **Checked against**: `xberg-tesseract` 1.5.5
+- **Checked against**: `xberg-tesseract` 1.6.0
 - **License**: BSD-2-Clause
 - **Copyright**: Leptonica
 - **Licence text**: `licenses/leptonica.txt` (the repository's `leptonica-license.txt` at that
