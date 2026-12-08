@@ -23,3 +23,7 @@ AR701 = "info"
 AR703 = "info"
 AR801 = "info"
 AR602 = "info"
+# AR902: the cli and code-search reference skills exceed the 5000-token budget and load on demand.
+# AR507: the Cursor hooks file carries Claude-style events on purpose.
+AR902 = "info"
+AR507 = "info"
