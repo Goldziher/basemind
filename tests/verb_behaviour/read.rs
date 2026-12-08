@@ -111,7 +111,16 @@ const DELETED: &str = r#"`code_read`: `src/outline.rs` is in the index but can n
 async fn every_code_read_refusal_keeps_its_exact_words() {
     let (dir, client) = started_frozen().await;
     std::fs::write(dir.path().join("src/late.rs"), "pub fn late() {}\n").unwrap();
+    // The unindexed file's cases come first: the watcher indexes it a debounce after the write.
     let cases = [
+        (
+            json!({ "path": "src/late.rs", "symbol": "late" }),
+            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
+        ),
+        (
+            json!({ "path": "src/late.rs", "line": 1 }),
+            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
+        ),
         (
             json!({ "path": "src/outline.rs" }),
             r#"`code_read`: neither `symbol` nor `line` was given; pass {path, symbol} (a symbol's body; add `line`, any line inside it, or `kind` when several share the name) or {path, line, end_line} (a 1-based inclusive line span)"#,
@@ -159,14 +168,6 @@ async fn every_code_read_refusal_keeps_its_exact_words() {
         (
             json!({ "path": "../outside.rs", "line": 1 }),
             r#"`code_read`: `../outside.rs` is outside this repository. Pass a repo-relative path with no `..`; locate one with `find_files {"query":"…"}`."#,
-        ),
-        (
-            json!({ "path": "src/late.rs", "symbol": "late" }),
-            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
-        ),
-        (
-            json!({ "path": "src/late.rs", "line": 1 }),
-            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
         ),
     ];
     let mut rows = Vec::new();

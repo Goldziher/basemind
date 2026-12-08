@@ -133,9 +133,11 @@ fn trailing_slashes_and_parent_components_in_the_root_do_not_panic() {
     }
 }
 
+/// Index keys are UTF-8 strings, so a file whose name is not valid UTF-8 is left out (`rel_str` in
+/// `scanner_candidates.rs`). The scan must still finish and index its neighbours.
 #[cfg(unix)]
 #[test]
-fn a_non_utf8_file_name_is_indexed_under_its_exact_bytes() {
+fn a_non_utf8_file_name_is_left_out_and_does_not_fail_the_scan() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
@@ -148,11 +150,10 @@ fn a_non_utf8_file_name_is_indexed_under_its_exact_bytes() {
     }
 
     let report = scan_ok(dir.path());
-    assert_eq!(files_seen(&report), 3);
+    assert_eq!(files_seen(&report), 2, "the two files with valid names");
     let store = Store::open(dir.path(), VIEW_WORKING).unwrap();
-    assert!(store.lookup(&b"caf\xe9.rs"[..]).is_some());
-    let hits = basemind::query::search_symbols(&store, "f7", None).unwrap();
-    assert!(hits.iter().any(|hit| hit.path.as_bytes() == b"caf\xe9.rs"));
+    assert!(store.lookup(&b"caf\xe9.rs"[..]).is_none());
+    assert!(store.lookup(&b"m0.rs"[..]).is_some());
 }
 
 #[cfg(unix)]
