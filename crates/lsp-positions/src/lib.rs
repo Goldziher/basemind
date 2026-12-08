@@ -227,6 +227,10 @@ pub struct PositionedSubstring<'a> {
 impl<'a> PositionedSubstring<'a> {
     /// Constructs a new positioned substring.  You must provide the larger string, and the byte
     /// range of the desired substring.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the range is out of bounds or does not lie on `char` boundaries of `string`.
     pub fn from_range(string: &'a str, utf8_bounds: Range<usize>) -> PositionedSubstring<'a> {
         let substring = &string[utf8_bounds.clone()];
         PositionedSubstring {
@@ -240,6 +244,10 @@ impl<'a> PositionedSubstring<'a> {
     /// Constructs a new positioned substring for a newline-terminated line within a file.  You
     /// provide the byte offset of the start of the line, and we automatically find the end of the
     /// line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the offset is out of bounds or not on a `char` boundary of `string`.
     pub fn from_line(string: &'a str, line_utf8_offset: usize) -> PositionedSubstring<'a> {
         let line_plus_others = &string[line_utf8_offset..];
 
@@ -324,6 +332,10 @@ impl<'a> SpanCalculator<'a> {
     /// Constructs a [`Position`][] instance for a particular line and column in the string.
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the UTF-8 byte offset of the character within the line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the column is not the offset of a character in the line, or the end of the line.
     pub fn for_line_and_column(&mut self, line: usize, line_utf8_offset: usize, column_utf8_offset: usize) -> Position {
         self.replace_current_line(line_utf8_offset);
         Position {
@@ -343,6 +355,10 @@ impl<'a> SpanCalculator<'a> {
     }
 
     /// Constructs a [`Position`][] instance for a tree-sitter location.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the point's column exceeds the byte offset, which a tree-sitter node never does.
     #[cfg(feature = "tree-sitter")]
     pub fn position_for_node(&mut self, byte_offset: usize, position: tree_sitter::Point) -> Position {
         let line_utf8_offset = byte_offset - position.column;
@@ -352,6 +368,10 @@ impl<'a> SpanCalculator<'a> {
     /// Constructs a [`Position`][] instance for a particular line and column in the string.
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the grapheme offset of the character within the line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grapheme offset is past the end of the line.
     pub fn for_line_and_grapheme(
         &mut self,
         line: usize,
