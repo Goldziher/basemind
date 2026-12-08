@@ -45,6 +45,16 @@ impl BasemindServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        if let Some(message) = super::admission::invalid_arguments(&request.name, request.arguments.as_ref()) {
+            return if self.cli {
+                Err(rmcp::ErrorData::invalid_params(message, None))
+            } else {
+                Ok(rmcp::model::CallToolResponse::Complete(super::tool_contract::tool_error(
+                    crate::engine::error_kind::ErrorKind::InvalidArgument,
+                    message,
+                )))
+            };
+        }
         let work_class = super::admission::WorkClass::of(&request.name, request.arguments.as_ref());
         let admission_started = std::time::Instant::now();
         let admitted = self.heavy_admission.admit(work_class).await;
