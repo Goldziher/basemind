@@ -44,10 +44,14 @@ impl BlobTier {
     }
 
     /// The tier and the hash a blob file name `<hash>.<tier>.msgpack` names, or `None` for any
-    /// other name (a temporary file, a tier this binary does not know).
+    /// other name (a temporary file, a tier this binary does not know, a hash in uppercase: the
+    /// store writes lowercase, so an uppercase name is not at the path its hash maps to).
     pub fn parse_file_name(name: &str) -> Option<(Self, Hash)> {
         Self::ALL.into_iter().find_map(|tier| {
             let stem = name.strip_suffix(tier.suffix())?;
+            if stem.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                return None;
+            }
             Some((tier, from_hex(stem)?))
         })
     }

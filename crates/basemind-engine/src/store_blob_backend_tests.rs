@@ -135,6 +135,15 @@ fn file_names_parse_to_their_tier_and_hash() {
 }
 
 #[test]
+fn a_file_name_with_an_uppercase_hash_names_no_blob() {
+    let h = hash("name");
+    for tier in BlobTier::ALL {
+        let name = format!("{}{}", hex(&h).to_uppercase(), tier.suffix());
+        assert_eq!(BlobTier::parse_file_name(&name), None, "{name}");
+    }
+}
+
+#[test]
 fn a_delete_removes_a_copy_left_in_the_other_layout() {
     let dir = tempfile::tempdir().unwrap();
     let store = FsBlobStore::new(dir.path());

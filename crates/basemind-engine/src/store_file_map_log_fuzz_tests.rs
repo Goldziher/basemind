@@ -69,3 +69,43 @@ proptest! {
         let _ = rmp_serde::from_slice::<DeltaIn>(&bytes).is_ok();
     }
 }
+
+/// A log whose first frame stamps a base file and whose second is a delta of `index`.
+fn log_with_delta(view_dir: &Path, index: &Index) -> BaseStamp {
+    std::fs::write(view_dir.join(INDEX_FILE), b"base").expect("write a base file");
+    let stamp = BaseStamp::of_path(&view_dir.join(INDEX_FILE)).expect("stamp the base");
+    let state = FileMapState::new();
+    let mut log = Vec::new();
+    push_frame(&mut log, &rmp_serde::to_vec_named(&stamp).expect("encode the stamp")).expect("push the stamp");
+    push_frame(&mut log, &state.encode_delta(index).expect("encode a delta")).expect("push the delta");
+    std::fs::write(view_dir.join(LOG_FILE), log).expect("write the log");
+    stamp
+}
+
+#[test]
+fn a_delta_frame_of_the_current_versions_applies() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut delta = Index::empty();
+    delta.generation = 9;
+    let stamp = log_with_delta(dir.path(), &delta);
+    let mut index = Index::empty();
+    apply_log(dir.path(), stamp, &mut index).expect("apply a current delta");
+    assert_eq!(index.generation, 9);
+}
+
+#[test]
+fn a_delta_frame_of_another_version_is_refused_and_leaves_the_map_unstamped() {
+    let mut newer_schema = Index::empty();
+    newer_schema.schema_ver += 1;
+    let mut newer_layout = Index::empty();
+    newer_layout.blob_layout += 1;
+    for (delta, refused) in [(newer_schema, "schema"), (newer_layout, "layout")] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let stamp = log_with_delta(dir.path(), &delta);
+        let mut index = Index::empty();
+        let before = index.clone();
+        let result = apply_log(dir.path(), stamp, &mut index);
+        assert!(matches!(result, Err(StoreError::NewerSchema { .. })), "a newer {refused} was applied");
+        assert_eq!(index, before, "a newer {refused} stamped the map");
+    }
+}

@@ -122,6 +122,41 @@ proptest! {
     }
 }
 
+/// A header that claims a large uncompressed length over bytes that are no zstd frame is refused as
+/// corrupt before any buffer of that length is reserved.
+#[test]
+fn a_header_length_without_a_frame_behind_it_is_refused_as_corrupt() {
+    let payload = CompressedPayload {
+        uncompressed_len: 400 * 1024 * 1024,
+        bytes: b"not a zstd frame",
+    };
+    assert!(matches!(
+        decompress_payload(blob(), payload),
+        Err(StoreError::CorruptBlob { .. })
+    ));
+}
+
+/// A frame states the length it decodes to; a header that disagrees is corrupt, whichever way.
+#[test]
+fn a_header_length_that_differs_from_the_frames_is_refused_as_corrupt() {
+    let frame = compress_payload(&[7u8; 64]).expect("compress");
+    for claimed in [0usize, 63, 65, 400 * 1024 * 1024] {
+        let payload = CompressedPayload {
+            uncompressed_len: claimed,
+            bytes: &frame,
+        };
+        assert!(
+            matches!(decompress_payload(blob(), payload), Err(StoreError::CorruptBlob { .. })),
+            "a header claiming {claimed} bytes over a 64-byte frame is accepted"
+        );
+    }
+    let whole = CompressedPayload {
+        uncompressed_len: 64,
+        bytes: &frame,
+    };
+    assert_eq!(decompress_payload(blob(), whole).expect("decode"), vec![7u8; 64]);
+}
+
 #[cfg(feature = "code-search")]
 mod chunk {
 
@@ -202,12 +237,40 @@ mod chunk {
     /// A chunk blob that carries a config digest, cut short by exactly the digest's length, has the
     /// length of a legacy blob without one: every length check accepts it as whole.
     #[test]
-    #[ignore = "known torn-blob hole, see fuzz/engine/FINDINGS.md"]
     fn a_digest_bearing_chunk_blob_cut_by_the_digest_length_is_not_whole() {
         let bytes = encode_chunk_blob(&chunk_blob("balanced".to_string(), "0123456789abcdef".to_string(), 2, 7))
             .expect("encode");
         let torn = &bytes[..bytes.len() - crate::config::rules::DIGEST_LEN];
         assert!(!blob_bytes_complete(torn), "a torn chunk blob reads as whole");
         assert!(chunk_payload(blob(), torn).is_err(), "a torn chunk blob yields a payload");
+        assert!(
+            !crate::store_blob_complete::chunk_prefix_complete(&torn[..torn.len().min(512)], torn.len()),
+            "the head of a torn chunk blob reads as whole"
+        );
+        assert!(
+            chunk_header(blob(), &torn[..torn.len().min(512)], torn.len()).is_err(),
+            "a torn chunk blob yields a header"
+        );
+    }
+
+    /// A length field near `u32::MAX` must not wrap the end offset into the file's own length, which
+    /// a 32-bit `usize` would do.
+    #[test]
+    fn a_stated_length_near_the_u32_limit_is_never_whole() {
+        let mut single = MAGIC.to_vec();
+        single.extend_from_slice(&[1, 1]);
+        single.extend_from_slice(&SCHEMA_VER.to_le_bytes());
+        single.extend_from_slice(&0u32.to_le_bytes());
+        single.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!blob_bytes_complete(&single));
+
+        let mut filemap = MAGIC.to_vec();
+        filemap.extend_from_slice(&[1, 2]);
+        filemap.extend_from_slice(&SCHEMA_VER.to_le_bytes());
+        filemap.extend_from_slice(&0u32.to_le_bytes());
+        filemap.extend_from_slice(&u32::MAX.to_le_bytes());
+        filemap.extend_from_slice(&0u32.to_le_bytes());
+        filemap.extend_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!blob_bytes_complete(&filemap));
     }
 }
