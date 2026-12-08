@@ -85,8 +85,10 @@ fn pathological_text_file_completes_quickly_via_linear_chunking() {
     let elapsed = started.elapsed();
 
     assert!(doc.linear_chunked, "a 5 MB text file must bypass the markdown splitter");
+    // The guard separates the linear path from the quadratic one, which needs ~100 s; 60 s keeps
+    // that signal while tolerating a loaded runner, where the linear path has taken 22 s.
     assert!(
-        elapsed < Duration::from_secs(20),
+        elapsed < Duration::from_secs(60),
         "took {elapsed:?}; the quadratic splitter needed ~100 s"
     );
     assert!(doc.chunks.len() > 1000);
