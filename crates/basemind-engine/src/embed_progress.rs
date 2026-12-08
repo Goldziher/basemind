@@ -80,7 +80,13 @@ const STATE_FILE_MAX_BYTES: u64 = 1 << 20;
 
 /// The whole of the small state file at `path`, refused past [`STATE_FILE_MAX_BYTES`] (`Ok(None)`).
 pub(crate) fn read_state_file(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    crate::engine::freshness::read_bounded(path, STATE_FILE_MAX_BYTES)
+    use std::io::Read;
+
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(STATE_FILE_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= STATE_FILE_MAX_BYTES).then_some(bytes))
 }
 
 /// Read a record at `path`. `None` when there is none, it is unreadable or it is oversized.
