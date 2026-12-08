@@ -56,10 +56,9 @@ fn export_edge() -> impl Strategy<Value = WireExportEdge> {
 }
 
 fn reexport_edge() -> impl Strategy<Value = WireReexportEdge> {
-    let named = proptest::option::of((text(), text()).prop_map(|(exported, imported)| WireNamedReexport {
-        exported,
-        imported,
-    }));
+    let named = proptest::option::of(
+        (text(), text()).prop_map(|(exported, imported)| WireNamedReexport { exported, imported }),
+    );
     (text(), any::<u32>(), named, any::<bool>()).prop_map(|(specifier, specifier_start, named, is_type)| {
         WireReexportEdge {
             specifier,
@@ -144,15 +143,14 @@ fn request() -> impl Strategy<Value = Request> {
             toml,
         })
     });
-    let resolve = (any::<u64>(), text(), proptest::collection::vec(batch_file(), 0..4)).prop_map(
-        |(config_id, engine, files)| {
+    let resolve =
+        (any::<u64>(), text(), proptest::collection::vec(batch_file(), 0..4)).prop_map(|(config_id, engine, files)| {
             Request::Resolve(ResolveBatch {
                 config_id,
                 engine,
                 files,
             })
-        },
-    );
+        });
     prop_oneof![configure, resolve, Just(Request::Shutdown)]
 }
 

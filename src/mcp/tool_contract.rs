@@ -246,9 +246,7 @@ mod tests {
     #[test]
     fn a_failure_quoting_a_megabyte_argument_is_bounded() {
         let argument = "p".repeat(1_000_000);
-        let engine = crate::engine::EngineError::invalid_argument(format!(
-            "`git_blame`: no file `{argument}` at HEAD"
-        ));
+        let engine = crate::engine::EngineError::invalid_argument(format!("`git_blame`: no file `{argument}` at HEAD"));
         let result = into_tool_result(Err(crate::dispatch::mcp_error(engine)));
         let text = match result.content.first() {
             Some(ContentBlock::Text(text)) => text.text.clone(),

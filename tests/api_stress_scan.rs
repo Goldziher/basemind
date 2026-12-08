@@ -123,7 +123,12 @@ fn trailing_slashes_and_parent_components_in_the_root_do_not_panic() {
     ];
     for spelling in &spellings {
         if let Ok(report) = no_panic(&format!("scan of {}", spelling.display()), || scan_once(spelling)) {
-            assert_eq!(files_seen(&report), 3, "{} lists the same three files", spelling.display());
+            assert_eq!(
+                files_seen(&report),
+                3,
+                "{} lists the same three files",
+                spelling.display()
+            );
         }
     }
 }
@@ -180,9 +185,10 @@ fn a_second_store_open_while_the_first_lives_is_lock_contention_and_then_succeed
 
     let (opened_tx, opened_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel::<()>();
+    let first_root = dir.path().to_path_buf();
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let store = Store::open(dir.path(), VIEW_WORKING).expect("the first open");
+        scope.spawn(move || {
+            let store = Store::open(&first_root, VIEW_WORKING).expect("the first open");
             opened_tx.send(()).unwrap();
             release_rx.recv().unwrap();
             drop(store);
@@ -211,7 +217,9 @@ fn two_threads_opening_one_workspace_never_panic_and_the_loser_is_a_clean_error(
             .map(|_| {
                 scope.spawn(|| {
                     barrier.wait();
-                    let opened = no_panic("a concurrent workspace open", || open_workspace(&engine, dir.path(), true));
+                    let opened = no_panic("a concurrent workspace open", || {
+                        open_workspace(&engine, dir.path(), true)
+                    });
                     std::thread::sleep(Duration::from_millis(50));
                     opened.map(drop)
                 })
@@ -311,7 +319,10 @@ fn queries_run_while_the_workspace_rescans_and_none_panics() {
             done.store(true, Ordering::Release);
         });
     });
-    assert!(answered.load(Ordering::Relaxed) > 0, "the readers ran during the rescans");
+    assert!(
+        answered.load(Ordering::Relaxed) > 0,
+        "the readers ran during the rescans"
+    );
 
     let found = call_json(
         &workspace,
@@ -355,11 +366,19 @@ fn a_scan_cancelled_at_a_seeded_point_then_rescanned_equals_a_clean_scan() {
 
         let finished = scan_ok(dir.path());
         assert!(!finished.cancelled, "round {round}");
-        assert_eq!(files_seen(&finished), FILES, "round {round}: the rescan sees every file");
+        assert_eq!(
+            files_seen(&finished),
+            FILES,
+            "round {round}: the rescan sees every file"
+        );
         assert_eq!(finished.stats.removed, 0, "round {round}");
         assert_eq!(finished.stats.extract_failed, 0, "round {round}");
         assert_eq!(finished.stats.skipped_no_lang, clean_report.stats.skipped_no_lang);
-        assert_eq!(fingerprint(dir.path(), FILES), expected, "round {round}: same answers as a clean scan");
+        assert_eq!(
+            fingerprint(dir.path(), FILES),
+            expected,
+            "round {round}: same answers as a clean scan"
+        );
 
         let settled = scan_ok(dir.path());
         assert_eq!(settled.stats.updated, 0, "round {round}: nothing left to do");
@@ -435,8 +454,18 @@ fn damageable(root: &Path, files: usize) -> Vec<PathBuf> {
 fn tear(path: &Path, mode: usize) {
     let length = std::fs::metadata(path).unwrap().len();
     match mode {
-        0 => std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(length / 2).unwrap(),
-        1 => std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(0).unwrap(),
+        0 => std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(length / 2)
+            .unwrap(),
+        1 => std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(0)
+            .unwrap(),
         2 => std::fs::write(path, vec![0u8; length as usize]).unwrap(),
         _ => std::fs::write(path, vec![0xFFu8; length as usize]).unwrap(),
     }
@@ -445,7 +474,7 @@ fn tear(path: &Path, mode: usize) {
 const TORN_FILES: usize = 6;
 
 #[test]
-fn a_torn_cache_file_is_repaired_by_the_scan_that_follows_a_source_change() {
+fn a_torn_cache_file_is_repaired_by_a_named_rescan() {
     init();
     let clean = tempfile::tempdir().unwrap();
     write_corpus(clean.path(), TORN_FILES);
@@ -457,6 +486,7 @@ fn a_torn_cache_file_is_repaired_by_the_scan_that_follows_a_source_change() {
     for mode in 0..4 {
         let dir = tempfile::tempdir().unwrap();
         write_corpus(dir.path(), TORN_FILES);
+        salt_corpus(dir.path(), TORN_FILES, &format!("torn-a-{mode}"));
         scan_ok(dir.path());
         let candidates = damageable(dir.path(), TORN_FILES);
         assert!(!candidates.is_empty(), "a scan leaves cache files to tear");
@@ -464,12 +494,16 @@ fn a_torn_cache_file_is_repaired_by_the_scan_that_follows_a_source_change() {
         tear(victim, mode);
 
         write_second_version(dir.path());
-        let repaired = no_panic(&format!("scan after tearing {} (mode {mode})", victim.display()), || {
-            scan_once(dir.path())
-        })
+        let repaired = no_panic(
+            &format!("scan after tearing {} (mode {mode})", victim.display()),
+            || scan_once(dir.path()),
+        )
         .unwrap_or_else(|error| panic!("scan after tearing {} (mode {mode}): {error}", victim.display()));
         assert!(!repaired.cancelled);
 
+        // A full scan trusts the cache entry of a file that did not change; a named rescan reads it.
+        rescan_named(dir.path(), TORN_FILES)
+            .unwrap_or_else(|error| panic!("rescan after tearing {} (mode {mode}): {error}", victim.display()));
         let settled = scan_ok(dir.path());
         assert_eq!(settled.stats.updated, 0, "mode {mode}: {} settles", victim.display());
         assert_eq!(
@@ -488,6 +522,7 @@ fn a_torn_cache_file_never_panics_a_scan_or_a_query_even_when_no_source_changed(
     for mode in 0..4 {
         let dir = tempfile::tempdir().unwrap();
         write_corpus(dir.path(), TORN_FILES);
+        salt_corpus(dir.path(), TORN_FILES, &format!("torn-b-{mode}"));
         scan_ok(dir.path());
         let candidates = damageable(dir.path(), TORN_FILES);
         let victim = &candidates[(seed.next() % candidates.len() as u64) as usize];

@@ -124,7 +124,6 @@ proptest! {
 
 #[cfg(feature = "code-search")]
 mod chunk {
-    use proptest::prelude::*;
 
     use super::*;
 

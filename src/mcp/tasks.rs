@@ -380,7 +380,11 @@ mod tests {
         };
         assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
         assert!(!error.message.contains("secret"), "{}", error.message);
-        assert!(error.message.contains("server log holds the cause"), "{}", error.message);
+        assert!(
+            error.message.contains("server log holds the cause"),
+            "{}",
+            error.message
+        );
     }
 
     #[tokio::test]

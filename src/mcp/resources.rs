@@ -192,8 +192,8 @@ impl BasemindServer {
 
     /// `resources/read`: parse the URI, then run the body of the equivalent tool.
     pub(super) async fn read_resource_uri(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
-        let parsed =
-            parse_uri(uri).map_err(|message| McpError::invalid_params(message, Some(json!({ "uri": bounded(uri) }))))?;
+        let parsed = parse_uri(uri)
+            .map_err(|message| McpError::invalid_params(message, Some(json!({ "uri": bounded(uri) }))))?;
         let _admission = self
             .heavy_admission
             .admit(WorkClass::Control)
@@ -319,7 +319,12 @@ mod tests {
         let query = format!("basemind://outline/a?{}", "q".repeat(1_000_000));
         for uri in [long, mid, escapes, traversal, scheme, query] {
             let message = parse_uri(&uri).expect_err("refused");
-            assert!(message.len() < 1_000, "{} bytes for a {} byte URI", message.len(), uri.len());
+            assert!(
+                message.len() < 1_000,
+                "{} bytes for a {} byte URI",
+                message.len(),
+                uri.len()
+            );
         }
         let accepted = format!("basemind://outline/{}", "a/".repeat(100) + "b.rs");
         assert!(parse_uri(&accepted).is_ok());
@@ -327,9 +332,16 @@ mod tests {
 
     #[test]
     fn a_uri_at_the_length_cap_parses_and_one_past_it_does_not() {
-        let at_cap = format!("basemind://memory/{}", "k".repeat(MAX_URI_BYTES - "basemind://memory/".len()));
+        let at_cap = format!(
+            "basemind://memory/{}",
+            "k".repeat(MAX_URI_BYTES - "basemind://memory/".len())
+        );
         assert!(parse_uri(&at_cap).is_ok());
-        assert!(parse_uri(&format!("{at_cap}k")).expect_err("one byte over").contains("at most 4096"));
+        assert!(
+            parse_uri(&format!("{at_cap}k"))
+                .expect_err("one byte over")
+                .contains("at most 4096")
+        );
     }
 
     #[test]

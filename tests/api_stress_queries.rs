@@ -68,7 +68,7 @@ fn requests(n: &Value, t: &Value) -> Vec<Value> {
         ),
         wire(
             "code_refs",
-            json!({"relation": t, "match_mode": t, "resolution": t, "changed": t}),
+            json!({"relation": t, "match": t, "resolution": t, "changed": t}),
         ),
         wire(
             "find_files",
@@ -89,10 +89,7 @@ fn requests(n: &Value, t: &Value) -> Vec<Value> {
         wire("git_blame", json!({"path": t, "symbol": t})),
         wire("git_diff", json!({"path": t, "from": t, "to": t, "structural": true})),
         wire("index_status", json!({})),
-        wire(
-            "git_churn",
-            json!({"window": n, "top_k": n, "sort": t, "mailmap": t}),
-        ),
+        wire("git_churn", json!({"window": n, "top_k": n, "sort": t, "mailmap": t})),
         wire(
             "git_hotspots",
             json!({"limit": n, "since": t, "until": t, "rev": t, "path": t, "granularity": t, "sort": t}),
@@ -286,11 +283,7 @@ fn every_operation_survives_paths_that_are_not_indexed() {
     let tally = run_all(&workspace, &cases);
     assert_no_panics(&tally, "an unindexed path");
 
-    let answer = call_json(
-        &workspace,
-        &wire("code_outline", json!({"path": "nope/missing.rs"})),
-    )
-    .unwrap();
+    let answer = call_json(&workspace, &wire("code_outline", json!({"path": "nope/missing.rs"}))).unwrap();
     assert!(answer.is_err(), "an unindexed file has no outline");
 }
 
@@ -300,7 +293,11 @@ fn a_non_utf8_path_in_the_wire_form_is_an_error_not_a_panic() {
     let engine = process_engine();
     let workspace = open_workspace(&engine, dir.path(), true).expect("open and scan");
 
-    for path in [json!({"bytes": [255, 254, 0]}), json!({"bytes": []}), json!({"bytes": [47]})] {
+    for path in [
+        json!({"bytes": [255, 254, 0]}),
+        json!({"bytes": []}),
+        json!({"bytes": [47]}),
+    ] {
         for op in ["code_outline", "code_read", "git_blame", "code_chunk"] {
             let params = match op {
                 "code_read" => json!({"path": path, "line": 1}),
@@ -331,7 +328,16 @@ fn forged_and_malformed_cursors_are_refused_or_empty_never_a_panic() {
         "-".repeat(7),
     ];
     for snapshot in 0..8u32 {
-        for offset in [0u64, 1, 2, u64::from(u32::MAX), 1 << 32, (1 << 32) | 7, u64::MAX - 1, u64::MAX] {
+        for offset in [
+            0u64,
+            1,
+            2,
+            u64::from(u32::MAX),
+            1 << 32,
+            (1 << 32) | 7,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
             cursors.push(basemind::testing::encode_in_memory_cursor(offset, snapshot));
         }
     }
@@ -342,7 +348,10 @@ fn forged_and_malformed_cursors_are_refused_or_empty_never_a_panic() {
             wire("code_symbols", json!({"name": "f", "fuzzy": true, "cursor": cursor})),
             wire("code_grep", json!({"pattern": "g", "cursor": cursor})),
             wire("code_refs", json!({"name": "g0", "cursor": cursor})),
-            wire("code_refs", json!({"name": "m0", "relation": "importers", "cursor": cursor})),
+            wire(
+                "code_refs",
+                json!({"name": "m0", "relation": "importers", "cursor": cursor}),
+            ),
             wire("find_files", json!({"cursor": cursor})),
             wire("find_files", json!({"query": "m", "cursor": cursor})),
             wire("git_log", json!({"cursor": cursor})),
@@ -358,7 +367,10 @@ fn forged_and_malformed_cursors_are_refused_or_empty_never_a_panic() {
     for cursor in &cursors {
         for request in with_cursor(cursor) {
             match caught(|| call_json(&workspace, &request)) {
-                Err(message) => panics.push(format!("{}: {message}", request.to_string().chars().take(120).collect::<String>())),
+                Err(message) => panics.push(format!(
+                    "{}: {message}",
+                    request.to_string().chars().take(120).collect::<String>()
+                )),
                 Ok(Ok(_)) => parsed += 1,
                 Ok(Err(_)) => {}
             }
@@ -370,7 +382,13 @@ fn forged_and_malformed_cursors_are_refused_or_empty_never_a_panic() {
 
 #[test]
 fn numbers_outside_a_parameters_range_fail_to_parse_instead_of_wrapping() {
-    for bad in [json!(-1), json!(1.5), json!(u64::MAX), json!("7"), json!(u64::from(u32::MAX) + 1)] {
+    for bad in [
+        json!(-1),
+        json!(1.5),
+        json!(u64::MAX),
+        json!("7"),
+        json!(u64::from(u32::MAX) + 1),
+    ] {
         for (op, field, extra) in [
             ("code_symbols", "limit", json!({"name": "f"})),
             ("code_outline", "max_tokens", json!({"path": "m0.rs"})),
@@ -434,17 +452,26 @@ fn the_free_query_functions_fail_cleanly_on_an_empty_index_and_an_unindexed_path
 
     for name in names {
         no_panic("file_outline", || {
-            assert!(basemind::query::file_outline(&store, name).is_err(), "nothing is indexed");
+            assert!(
+                basemind::query::file_outline(&store, name).is_err(),
+                "nothing is indexed"
+            );
         });
         no_panic("file_outline_l2", || {
             assert!(basemind::query::file_outline_l2(&store, name, dir.path()).is_err());
         });
-        no_panic("search_symbols", || basemind::query::search_symbols(&store, name, None).ok());
+        no_panic("search_symbols", || {
+            basemind::query::search_symbols(&store, name, None).ok()
+        });
         no_panic("dependents_of", || basemind::query::dependents_of(&store, name).ok());
         for position in [0, 1, u32::MAX] {
             let rel = RelPath::from(name);
-            no_panic("resolved_references", || basemind::query::resolved_references(&store, &rel, position));
-            no_panic("definition_of", || basemind::query::definition_of(&store, &rel, position));
+            no_panic("resolved_references", || {
+                basemind::query::resolved_references(&store, &rel, position)
+            });
+            no_panic("definition_of", || {
+                basemind::query::definition_of(&store, &rel, position)
+            });
         }
     }
     no_panic("search_symbols over every kind", || {
@@ -475,7 +502,9 @@ fn rescan_path_resolution_refuses_bad_spellings_without_panicking() {
         vec!["m0.rs".into(), "nope.rs".into()],
     ];
     for raw in spellings {
-        let outcome = no_panic("resolve_rescan_paths", || basemind::engine::scan::resolve_rescan_paths(dir.path(), &raw));
+        let outcome = no_panic("resolve_rescan_paths", || {
+            basemind::engine::scan::resolve_rescan_paths(dir.path(), &raw)
+        });
         if raw.iter().any(|spelling| spelling == "nope.rs") {
             assert!(outcome.is_err(), "a typo is refused loudly");
         }
@@ -520,7 +549,10 @@ fn path_helpers_never_panic_and_never_let_a_result_escape_the_root() {
             prop_assert!(joined.starts_with(&root), "{rel:?} -> {joined:?}");
         }
         if let Ok(read) = basemind::path::contained_file(&root, &rel) {
-            prop_assert!(read.starts_with(&root) || read.starts_with(&canonical), "{rel:?} -> {read:?}");
+            prop_assert!(
+                read.starts_with(&root) || read.starts_with(&canonical),
+                "{rel:?} -> {read:?}"
+            );
         }
         let _ = basemind::path_filter::PathFilter::parse(&text).map(|filter| filter.matches(&bytes));
         let _ = basemind::source_text::as_text(&bytes);
@@ -533,11 +565,13 @@ fn path_helpers_accept_the_extreme_spellings() {
     let root = Path::new("/definitely/not/a/real/root");
     let huge = "q/".repeat(1 << 19);
     for spelling in ["", "\0", ".", "..", "../../..", "/", "//", huge.as_str()] {
-        no_panic("normalize_query_path", || basemind::path::normalize_query_path(spelling, root));
+        no_panic("normalize_query_path", || {
+            basemind::path::normalize_query_path(spelling, root)
+        });
         let rel = RelPath::from(spelling);
-        no_panic("lexical_file", || basemind::path::lexical_file(root, &rel));
-        no_panic("contained_file", || basemind::path::contained_file(root, &rel));
-        no_panic("PathFilter", || {
+        let _ = no_panic("lexical_file", || basemind::path::lexical_file(root, &rel));
+        let _ = no_panic("contained_file", || basemind::path::contained_file(root, &rel));
+        let _ = no_panic("PathFilter", || {
             basemind::path_filter::PathFilter::parse(spelling).map(|filter| filter.matches(spelling.as_bytes()))
         });
     }

@@ -125,8 +125,13 @@ fn an_event_that_is_not_text_is_ignored_not_an_error() {
     for event in [HookEvent::PreToolUse, HookEvent::Name] {
         for injection in [Some(Injection::Plain), Some(Injection::WithAllow), None] {
             let mut out = Vec::new();
-            run_for(event, injection, &mut &b"\xff\xfe{\"session_id\":\"abc\"}"[..], &mut out)
-                .expect("bytes that are not UTF-8 are an event the hook cannot read");
+            run_for(
+                event,
+                injection,
+                &mut &b"\xff\xfe{\"session_id\":\"abc\"}"[..],
+                &mut out,
+            )
+            .expect("bytes that are not UTF-8 are an event the hook cannot read");
             assert!(out.is_empty(), "{event:?} {injection:?} answers nothing");
         }
     }

@@ -936,6 +936,7 @@ name = "basemind-component-protocol"
 version = "0.35.0"
 dependencies = [
  "blake3",
+ "proptest",
  "rmp-serde",
  "schemars 1.2.3",
  "serde",
@@ -1018,6 +1019,7 @@ version = "0.35.0"
 dependencies = [
  "bincode",
  "memchr",
+ "proptest",
  "serde",
  "tree-sitter",
  "unicode-segmentation",

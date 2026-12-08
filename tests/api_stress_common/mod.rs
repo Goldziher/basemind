@@ -70,6 +70,17 @@ pub fn write_corpus(dir: &Path, files: usize) {
     }
 }
 
+/// Make the corpus under `dir` unique to `salt`. Blobs are content addressed and shared by every test
+/// of the process, so a test that damages cache files must not share them with the others.
+pub fn salt_corpus(dir: &Path, files: usize, salt: &str) {
+    for index in 0..files {
+        let path = dir.join(format!("m{index}.rs"));
+        let mut text = std::fs::read_to_string(&path).expect("read a corpus file");
+        text.push_str(&format!("// salt {salt}\n"));
+        std::fs::write(&path, text).expect("salt a corpus file");
+    }
+}
+
 /// Rewrite `m0.rs` with its second version.
 pub fn write_second_version(dir: &Path) {
     std::fs::write(dir.join("m0.rs"), corpus_text(0, true)).expect("rewrite m0.rs");
@@ -85,6 +96,23 @@ pub fn scan_with(root: &Path, cancel: &ScanCancel) -> Result<ScanReport, ScanErr
         ScanSource::WorkingTree,
         EmbedMode::Inline,
         cancel,
+        basemind::retrieval_wiring::backend(),
+    )
+}
+
+/// A named rescan of the corpus files `m0.rs` .. : the repair path for a damaged cache entry, since a
+/// full scan answers an unchanged file from its entry without reading its blobs.
+pub fn rescan_named(root: &Path, files: usize) -> Result<ScanReport, ScanError> {
+    let mut store = Store::open(root, VIEW_WORKING)?;
+    let paths: Vec<std::path::PathBuf> = (0..files).map(|index| root.join(format!("m{index}.rs"))).collect();
+    basemind::scanner::scan_named_paths_with_observer(
+        root,
+        &mut store,
+        &scan_config(),
+        &paths,
+        EmbedMode::Inline,
+        &ScanCancel::new(),
+        &mut basemind::scanner::NullObserver,
         basemind::retrieval_wiring::backend(),
     )
 }

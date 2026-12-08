@@ -165,21 +165,29 @@ fn an_empty_file_has_no_lines() {
 
 #[test]
 fn a_file_without_a_trailing_newline_keeps_its_last_line() {
-    let lines: Vec<&str> = PositionedSubstring::lines_iter("a\nb").map(|line| line.content).collect();
+    let lines: Vec<&str> = PositionedSubstring::lines_iter("a\nb")
+        .map(|line| line.content)
+        .collect();
     assert_eq!(lines, ["a", "b"]);
 }
 
 #[test]
 fn a_crlf_line_keeps_its_carriage_return_and_a_lone_cr_does_not_split() {
-    let lines: Vec<&str> = PositionedSubstring::lines_iter("a\r\nb\rc").map(|line| line.content).collect();
+    let lines: Vec<&str> = PositionedSubstring::lines_iter("a\r\nb\rc")
+        .map(|line| line.content)
+        .collect();
     assert_eq!(lines, ["a\r", "b\rc"]);
 }
 
 #[test]
 #[ignore = "known bug: a combining mark gets the next grapheme's index, see fuzz/crates/FINDINGS.md"]
 fn a_combining_mark_belongs_to_the_grapheme_it_extends() {
-    let indexes: Vec<usize> = Offset::all_chars("e\u{301}x").map(|offset| offset.grapheme_offset).collect();
+    let indexes: Vec<usize> = Offset::all_chars("e\u{301}x")
+        .map(|offset| offset.grapheme_offset)
+        .collect();
     assert_eq!(indexes, [0, 0, 1, 2]);
-    let end = Offset::all_chars("e\u{301}").last().map(|offset| offset.grapheme_offset);
+    let end = Offset::all_chars("e\u{301}")
+        .last()
+        .map(|offset| offset.grapheme_offset);
     assert_eq!(end, Some(Offset::string_length("e\u{301}").grapheme_offset));
 }

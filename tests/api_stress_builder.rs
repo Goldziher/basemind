@@ -92,14 +92,18 @@ fn an_engine_builder_accepts_every_width_and_builds_a_working_engine_for_the_sma
         let dir = tempfile::tempdir().unwrap();
         git_init(dir.path());
         write_corpus(dir.path(), 3);
-        let workspace = open_workspace(&engine, dir.path(), true).unwrap_or_else(|error| panic!("width {width}: {error}"));
+        let workspace =
+            open_workspace(&engine, dir.path(), true).unwrap_or_else(|error| panic!("width {width}: {error}"));
         let found = call_json(
             &workspace,
             &serde_json::json!({"op": "code_symbols", "params": {"name": "f1"}}),
         )
         .unwrap()
         .unwrap_or_else(|error| panic!("width {width}: {error}"));
-        assert!(serde_json::to_string(&found).unwrap().contains("m1.rs"), "width {width}");
+        assert!(
+            serde_json::to_string(&found).unwrap().contains("m1.rs"),
+            "width {width}"
+        );
     }
 
     for width in [usize::MAX, usize::MAX / 2, u32::MAX as usize] {
