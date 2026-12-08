@@ -29,6 +29,12 @@ fn u16_at(bytes: &[u8], offset: usize) -> Option<usize> {
         .map(|raw| u16::from_le_bytes(raw) as usize)
 }
 
+/// `header` plus the stored frame lengths, `None` when the sum does not fit `usize` (a `u32` field
+/// read on a 32-bit target can): such a length is never the length of a blob.
+fn envelope_len(header: usize, frames: &[usize]) -> Option<usize> {
+    frames.iter().try_fold(header, |total, &frame| total.checked_add(frame))
+}
+
 /// Whether `bytes` is a whole blob rather than the prefix a writer that died mid-`put` left at the
 /// blob's name. Every envelope states the length of its frames, so a prefix is recognisable: it is
 /// shorter than its own header says it must be. A blob that does not start with the envelope magic
@@ -141,5 +147,18 @@ pub(crate) fn read_if_exists(path: &Path) -> Result<Option<Vec<u8>>, StoreError>
             path: path.to_path_buf(),
             source,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_envelope_length_that_overflows_is_no_length() {
+        assert_eq!(envelope_len(16, &[4]), Some(20));
+        assert_eq!(envelope_len(24, &[1, 2]), Some(27));
+        assert_eq!(envelope_len(24, &[usize::MAX, 1]), None);
+        assert_eq!(envelope_len(usize::MAX, &[1]), None);
     }
 }
