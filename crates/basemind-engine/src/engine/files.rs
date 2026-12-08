@@ -249,7 +249,7 @@ fn not_indexed_because(root: &std::path::Path, tool: &str, path: &RelPath, facts
     } else if facts.blob_lost {
         format!(
             "`{tool}`: `{shown}` is indexed, but its cache entry is missing or damaged. Run \
-             `index_rescan {{\"paths\":[\"{shown}\"]}}` to rebuild it and retry."
+             `index_rescan` with this path to rebuild it and retry."
         )
     } else if let Some(reason) = facts.skip.filter(|_| on_disk.as_ref().is_ok_and(|file| file.is_file())) {
         format!(
@@ -258,7 +258,7 @@ fn not_indexed_because(root: &std::path::Path, tool: &str, path: &RelPath, facts
         )
     } else if on_disk.is_ok_and(|file| file.is_file()) {
         format!(
-            "`{tool}`: `{shown}` exists but is not indexed. Run `index_rescan {{\"paths\":[\"{shown}\"]}}` and retry; \
+            "`{tool}`: `{shown}` exists but is not indexed. Run `index_rescan` with this path and retry; \
              if it is still missing the file is ignored or not a supported language."
         )
     } else {
