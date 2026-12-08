@@ -99,6 +99,15 @@ impl BasemindServer {
     }
 }
 
+/// `id` when it can name a task. The manager quotes an unknown id whole in its error, and ids it
+/// issues are short, so a long one is refused here without being echoed.
+fn task_id(id: &str) -> Result<&str, rmcp::ErrorData> {
+    if id.len() > super::echo::ECHO_MAX_BYTES {
+        return Err(rmcp::ErrorData::invalid_params("unknown task id", None));
+    }
+    Ok(id)
+}
+
 /// The error a request that fell through to rmcp's catch-all gets.
 ///
 /// rmcp's `ClientRequest` is an untagged union whose last variant is [`CustomRequest`], so a
@@ -246,7 +255,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::GetTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::GetTaskResult, rmcp::ErrorData> {
-        Ok(rmcp::model::GetTaskResult::new(self.tasks.get_task(&request.task_id)?))
+        Ok(rmcp::model::GetTaskResult::new(self.tasks.get_task(task_id(&request.task_id)?)?))
     }
 
     /// SEP-2663 `tasks/update`: deliver responses to a task's outstanding input requests. basemind's
@@ -257,7 +266,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::UpdateTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        self.tasks.update_task(&request.task_id, request.input_responses)
+        self.tasks.update_task(task_id(&request.task_id)?, request.input_responses)
     }
 
     /// SEP-2663 `tasks/cancel`: cooperative cancellation. Acks immediately; the running tool observes
@@ -267,7 +276,7 @@ impl ServerHandler for BasemindServer {
         request: rmcp::model::CancelTaskParams,
         _context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        self.tasks.cancel_task(&request.task_id)
+        self.tasks.cancel_task(task_id(&request.task_id)?)
     }
 
     /// `get_tool` introspection: the router lookup the macro would generate.
@@ -442,5 +451,19 @@ mod trace_tests {
     fn no_traceparent_is_none() {
         assert_eq!(traceparent_of(None, &meta(None)), None);
         assert_eq!(traceparent_of(Some(&meta(None)), &meta(None)), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_oversized_task_id_is_refused_without_being_echoed() {
+        let long = "t".repeat(100_000);
+        let error = task_id(&long).expect_err("longer than any issued id");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(!error.message.contains("ttt"), "{}", error.message);
+        assert_eq!(task_id("task-1").ok(), Some("task-1"));
     }
 }
