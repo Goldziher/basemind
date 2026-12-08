@@ -309,6 +309,18 @@ fn subject_is_one_trimmed_bounded_line() {
         "two\nlines",
         "two\u{2028}lines",
         "two\u{2029}paragraphs",
+        "bidi\u{202E}override",
+        "bidi\u{202A}embedding",
+        "bidi\u{2066}isolate",
+        "bidi\u{2069}isolate end",
+        "mark\u{200E}left",
+        "mark\u{200F}right",
+        "mark\u{061C}letter",
+        "zero\u{200B}width space",
+        "zero\u{200C}non-joiner",
+        "zero\u{200D}joiner",
+        "word\u{2060}joiner",
+        "bom\u{FEFF}inside",
         too_long.as_str(),
     ] {
         assert_eq!(

@@ -656,10 +656,24 @@ pub fn normalize_thread_paths(paths: &[RelPath]) -> Result<Vec<RelPath>, CommsEr
 const LINE_SEPARATOR: char = '\u{2028}';
 const PARAGRAPH_SEPARATOR: char = '\u{2029}';
 
-/// The subject a new thread stores: trimmed, one non-empty line of at most [`MAX_SUBJECT_BYTES`].
+/// Characters that draw nothing or reorder what is drawn, so one subject can pose as another in a
+/// listing: bidirectional marks, embeddings, overrides and isolates, and zero-width format characters.
+const fn is_spoofing_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{061C}'
+            | '\u{FEFF}'
+    )
+}
+
+/// The subject a new thread stores: trimmed, one non-empty line without spoofing format characters, of at most [`MAX_SUBJECT_BYTES`].
 pub fn normalize_subject(subject: &str) -> Result<String, CommsError> {
     let subject = subject.trim();
-    let breaks_the_line = |c: char| c.is_control() || matches!(c, LINE_SEPARATOR | PARAGRAPH_SEPARATOR);
+    let breaks_the_line = |c: char| c.is_control() || matches!(c, LINE_SEPARATOR | PARAGRAPH_SEPARATOR) || is_spoofing_format(c);
     if subject.is_empty() || subject.len() > MAX_SUBJECT_BYTES || subject.chars().any(breaks_the_line) {
         return Err(CommsError::InvalidSubject { max: MAX_SUBJECT_BYTES });
     }
