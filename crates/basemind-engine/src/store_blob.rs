@@ -977,3 +977,7 @@ mod tests;
 #[cfg(test)]
 #[path = "store_blob_write_tests.rs"]
 mod write_tests;
+
+#[cfg(test)]
+#[path = "store_blob_fuzz_tests.rs"]
+mod fuzz_tests;

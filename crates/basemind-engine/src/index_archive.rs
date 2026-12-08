@@ -853,3 +853,7 @@ pub use import::import_archive;
 #[cfg(test)]
 #[path = "index_archive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index_archive_fuzz_tests.rs"]
+mod fuzz_tests;

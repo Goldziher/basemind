@@ -634,3 +634,7 @@ mod tests {
         assert_eq!(m.get(key), Some(&1));
     }
 }
+
+#[cfg(test)]
+#[path = "path_fuzz_tests.rs"]
+mod fuzz_tests;

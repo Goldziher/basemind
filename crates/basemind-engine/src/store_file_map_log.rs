@@ -462,3 +462,7 @@ fn append_durably(view_dir: &Path, log_path: &Path, bytes: &[u8], creating: bool
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_file_map_log_fuzz_tests.rs"]
+mod fuzz_tests;

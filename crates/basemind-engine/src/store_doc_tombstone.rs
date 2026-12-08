@@ -137,3 +137,7 @@ mod tests {
         assert!(index.doc_tombstones.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "store_doc_tombstone_fuzz_tests.rs"]
+mod fuzz_tests;

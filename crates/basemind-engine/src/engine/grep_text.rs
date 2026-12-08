@@ -175,3 +175,7 @@ mod tests {
         assert_eq!(line_text(source, &starts, 2), "three");
     }
 }
+
+#[cfg(test)]
+#[path = "grep_text_fuzz_tests.rs"]
+mod fuzz_tests;

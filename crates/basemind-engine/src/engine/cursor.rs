@@ -294,3 +294,7 @@ mod tests {
         assert_eq!(prefix_upper_bound(&[0xFF, 0xFF]), None);
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_fuzz_tests.rs"]
+mod fuzz_tests;

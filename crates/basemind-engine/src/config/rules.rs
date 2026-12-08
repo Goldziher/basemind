@@ -814,3 +814,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "rules_fuzz_tests.rs"]
+mod fuzz_tests;
