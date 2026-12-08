@@ -538,11 +538,11 @@ fn path_helpers_never_panic_and_never_let_a_result_escape_the_root() {
     run_property(spelling, |bytes| {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let normalized = basemind::path::normalize_query_path(&text, &root);
-        if !text.starts_with('/') {
-            if let Some(key) = normalized {
-                prop_assert!(!key.starts_with('/'), "{text:?} -> {key:?}");
-                prop_assert!(!key.split('/').any(|part| part == ".."), "{text:?} -> {key:?}");
-            }
+        if !text.starts_with('/')
+            && let Some(key) = normalized
+        {
+            prop_assert!(!key.starts_with('/'), "{text:?} -> {key:?}");
+            prop_assert!(!key.split('/').any(|part| part == ".."), "{text:?} -> {key:?}");
         }
         let rel = RelPath::from(bytes.as_slice());
         if let Ok(joined) = basemind::path::lexical_file(&root, &rel) {
