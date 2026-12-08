@@ -13,7 +13,7 @@ use tempfile::TempDir;
 
 #[cfg(unix)]
 use super::call;
-use super::{Client, call_err, call_raw, call_until, json_of, serve_synced, text_of};
+use super::{Client, call_err, call_raw, call_until, json_of, serve_synced, started_uncommitted, text_of};
 
 const LIB_V1: &str = "pub fn alpha() -> u32 {\n    1\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
 const LIB_V2: &str = "pub fn alpha() -> u32 {\n    10\n}\n\npub fn beta() -> u32 {\n    2\n}\n";
@@ -99,6 +99,30 @@ fn assert_all(rows: &[(String, String, String)]) {
         "{} answers drifted:\n{}",
         drifted.len(),
         drifted.join("\n")
+    );
+}
+
+/// A repository with no commits is a new project, not a server fault: `git_log` answers an empty
+/// page with a note, and `git_blame` refuses with a message that names the state and the way out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn git_log_and_git_blame_in_a_repository_without_commits_explain_themselves() {
+    let (_dir, client) = started_uncommitted(&[("src/lib.rs", "pub fn alpha() {}\n")]).await;
+
+    let result = call_raw(&client, "git_log", json!({})).await;
+    assert_ne!(result.is_error, Some(true), "git_log failed: {}", text_of(&result));
+    let log = basemind::wire::decode(&text_of(&result)).expect("git_log json");
+    assert_eq!(log["commits"], json!([]), "{log}");
+    assert_eq!(log["note"], "this repository has no commits yet", "{log}");
+
+    let refused = call_err(&client, "git_blame", json!({ "path": "src/lib.rs" })).await;
+    assert!(refused.contains("no commits yet"), "{refused}");
+    assert!(
+        refused.contains("basemind scan"),
+        "the refusal names no next step: {refused}"
+    );
+    assert!(
+        !refused.contains("internal"),
+        "a new project is not a server fault: {refused}"
     );
 }
 

@@ -8,8 +8,8 @@
 
 use super::by_path::{LIVE_WALK, MATCHED_EARLIER, by_path};
 use super::common::{
-    LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, commit_to_view, git_history_if_fresh, head_sha, head_snapshot_id, live_walk_span,
-    require_git_repo,
+    LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, commit_to_view, git_history_if_fresh, head_sha, head_sha_opt, head_snapshot_id,
+    live_walk_span, require_git_repo,
 };
 use super::search::{no_such_path, run_search};
 use super::show::{budget_commits, budget_commits_with_files, run_show};
@@ -566,7 +566,21 @@ fn on_disk(repo: &crate::git::Repo, path: &RelPath) -> bool {
 fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChangesResponse, EngineError> {
     let repo = require_git_repo(ws)?;
     let limit = params.limit.unwrap_or(LOG_LIMIT_DEFAULT).min(LOG_LIMIT_MAX) as usize;
-    let head = head_sha(repo)?;
+    // A repository with no commits is a new project, not a faulty server: an empty page and a note
+    // say so, where the other shapes have no answer to give and refuse with `unavailable`.
+    let Some(head) = head_sha_opt(repo)? else {
+        return Ok(RecentChangesResponse {
+            commits: Vec::new(),
+            files: Vec::new(),
+            files_more: Vec::new(),
+            truncated: false,
+            truncated_reason: None,
+            next_cursor: None,
+            budgeted: false,
+            cursor_invalidated: false,
+            note: Some("this repository has no commits yet".to_owned()),
+        });
+    };
     let Some((skip, issued)) = walk_cursor(params.cursor.as_ref(), &head)? else {
         return Ok(RecentChangesResponse {
             commits: Vec::new(),
@@ -577,6 +591,7 @@ fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChang
             next_cursor: None,
             budgeted: false,
             cursor_invalidated: true,
+            note: None,
         });
     };
     let skip = usize::try_from(skip).unwrap_or(usize::MAX);
@@ -617,6 +632,7 @@ fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChang
         truncated_reason: truncated.then_some(("shallow_clone").to_string()),
         next_cursor,
         cursor_invalidated: false,
+        note: None,
     })
 }
 

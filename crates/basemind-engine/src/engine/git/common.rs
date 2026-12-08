@@ -379,11 +379,23 @@ pub(super) fn blame_symbol_too_large_response(
     }
 }
 
-/// Resolve the current HEAD sha string — keys every HEAD-anchored cache entry.
-pub(super) fn head_sha(repo: &crate::git::Repo) -> Result<String, EngineError> {
+/// The current HEAD sha, or `None` in a repository with no commits.
+pub(super) fn head_sha_opt(repo: &crate::git::Repo) -> Result<Option<String>, EngineError> {
     let info = repo.info().map_err(|e| EngineError::internal(format!("HEAD: {e}")))?;
-    info.head_sha
-        .ok_or_else(|| EngineError::internal("repository has no HEAD"))
+    Ok(info.head_sha)
+}
+
+/// Resolve the current HEAD sha string — keys every HEAD-anchored cache entry.
+///
+/// A repository with no commits is a normal state for a new project, so the refusal is
+/// `unavailable` and names the way out, not an internal error.
+pub(super) fn head_sha(repo: &crate::git::Repo) -> Result<String, EngineError> {
+    head_sha_opt(repo)?.ok_or_else(|| {
+        EngineError::unavailable(
+            "this repository has no commits yet, so there is no HEAD to answer from; make a commit, then run \
+             `basemind scan`",
+        )
+    })
 }
 
 #[cfg(test)]
