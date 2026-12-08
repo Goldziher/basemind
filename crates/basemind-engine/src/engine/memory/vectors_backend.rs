@@ -358,7 +358,7 @@ pub(super) fn backend_search(
     .flatten()
     .collect();
     Ok(MemorySearchResponse {
-        query: params.query,
+        query: crate::engine::quote::excerpt(&params.query),
         hits,
         lexical: false,
         notice: (!notices.is_empty()).then(|| notices.join(". ")),

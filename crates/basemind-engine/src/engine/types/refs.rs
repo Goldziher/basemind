@@ -399,7 +399,8 @@ impl ResolutionFilter {
             let Some(resolution) = Resolution::ALL.into_iter().find(|r| r.as_str() == value) else {
                 let accepted: Vec<&str> = Resolution::ALL.iter().map(|r| r.as_str()).collect();
                 return Err(format!(
-                    "unknown resolution `{value}`; expected one or more of {}, comma-separated",
+                    "unknown resolution `{}`; expected one or more of {}, comma-separated",
+                    crate::engine::quote::excerpt(value),
                     accepted.join(", ")
                 ));
             };

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A caller-supplied value is quoted bounded in answers: an error or an echoed field keeps at most 120 characters of the argument, an ellipsis and its real length (`xxxxxxxx… (1000000 chars)`), where a one-megabyte argument used to come back as a one-to-three-megabyte error and the search tools echoed the whole query. Covers `path`, `language`, `kind`, `resolution`, `changed`, `format`, `rev`/`from`/`to`, `symbol`, `index_rescan` paths, and the revision refusals that used to repeat git's own text (#893)
 - Java `implements` and interface-`extends` lists capture a generic (`Handler<Event>`), a qualified (`pkg.Handler`) and a generic qualified interface, so `code_refs --relation implementations` finds a class, enum, record or sub-interface whose list names the interface's last segment, not only a bare name. `EXTRACT_EPOCH` is 30, so every indexed file is re-extracted once (#840)
 - `basemind index import` into a fresh data home no longer fails with "already holds an index" when the root was admitted through `BASEMIND_ALLOW_ANY_ROOT`: the import's root check now only requires the directory to exist, instead of recording an admission in the target data home that then read as occupied content (#883)
 

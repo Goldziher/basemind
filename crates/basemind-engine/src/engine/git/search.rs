@@ -155,8 +155,9 @@ pub(super) fn no_such_path(ws: &Workspace, path: &RelPath) -> EngineError {
         format!(" Nearest paths in the history: {}.", nearest.join(", "))
     };
     EngineError::invalid_argument(format!(
-        "`git_log`: no commit reachable from HEAD touches `{path}` and no such {kind} exists. `path` is a \
-             repo-relative file path, or a directory when it ends with `/`; locate it with `find_files`.{hint}"
+        "`git_log`: no commit reachable from HEAD touches `{}` and no such {kind} exists. `path` is a \
+             repo-relative file path, or a directory when it ends with `/`; locate it with `find_files`.{hint}",
+        crate::engine::quote::excerpt(&path.to_string())
     ))
 }
 

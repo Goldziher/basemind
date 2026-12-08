@@ -113,7 +113,8 @@ impl Filters<'_> {
                     String::new()
                 };
                 format!(
-                    "`{tool}`: no indexed file has language `{wanted}`. Indexed languages: {}.{documents}",
+                    "`{tool}`: no indexed file has language `{}`. Indexed languages: {}.{documents}",
+                    crate::engine::quote::excerpt(wanted),
                     names.join(", ")
                 )
             }
@@ -121,13 +122,15 @@ impl Filters<'_> {
                 let value = filter.as_str();
                 if filter.is_glob() {
                     format!(
-                        "`{tool}`: no indexed path matches the glob `{value}`; `*` stays within one segment and \
-                         `**` crosses `/`. List what is indexed with `find_files`."
+                        "`{tool}`: no indexed path matches the glob `{}`; `*` stays within one segment and \
+                         `**` crosses `/`. List what is indexed with `find_files`.",
+                        crate::engine::quote::excerpt(value)
                     )
                 } else {
                     format!(
-                        "`{tool}`: no indexed path starts with `{value}`; `path` is a repo-relative prefix, or a \
-                         glob when it holds `*`. List what is indexed with `find_files`."
+                        "`{tool}`: no indexed path starts with `{}`; `path` is a repo-relative prefix, or a \
+                         glob when it holds `*`. List what is indexed with `find_files`.",
+                        crate::engine::quote::excerpt(value)
                     )
                 }
             }

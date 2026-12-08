@@ -18,6 +18,7 @@ pub mod error;
 pub mod error_kind;
 pub mod files;
 pub mod filters;
+pub mod quote;
 pub mod freshness;
 pub mod git;
 pub mod grep_text;

@@ -98,8 +98,9 @@ fn or_head(side: &str) -> String {
 
 fn refuse_form(value: &str, why: &str) -> EngineError {
     EngineError::invalid_argument(format!(
-        "change `{value}` {why}; pass a revision (\"\" for HEAD), `A..B` or `A...B`, optionally followed \
-         by `{IMPORTERS_SUFFIX}`"
+        "change `{}` {why}; pass a revision (\"\" for HEAD), `A..B` or `A...B`, optionally followed \
+         by `{IMPORTERS_SUFFIX}`",
+        crate::engine::quote::excerpt(value)
     ))
 }
 
@@ -253,8 +254,10 @@ fn merge_base(repo: &Repo, one: &str, two: &str, value: &str) -> Result<String, 
         .map_err(|error| unknown_revision(error, value))?
         .ok_or_else(|| {
             EngineError::invalid_argument(format!(
-                "`{one}` and `{two}` share no commit, so `{value}` has no merge base; pass `{one}..{two}` to \
-                 diff their trees"
+                "`{}` and `{}` share no commit, so `{}` has no merge base; pass `A..B` to diff their trees",
+                crate::engine::quote::excerpt(one),
+                crate::engine::quote::excerpt(two),
+                crate::engine::quote::excerpt(value)
             ))
         })
 }
@@ -262,9 +265,10 @@ fn merge_base(repo: &Repo, one: &str, two: &str, value: &str) -> Result<String, 
 /// A revision git cannot resolve is the caller's to fix; any other git failure is the engine's.
 fn unknown_revision(error: GitError, value: &str) -> EngineError {
     match error {
-        GitError::RevParse { msg, .. } => EngineError::invalid_argument(format!(
-            "`{value}` does not name a revision in this repository ({msg}); pass a commit, branch or tag \
-             (\"\" for HEAD), `A..B` or `A...B`"
+        GitError::RevParse { .. } => EngineError::invalid_argument(format!(
+            "`{}` does not name a revision in this repository; pass a commit, branch or tag (\"\" for HEAD), \
+             `A..B` or `A...B`",
+            crate::engine::quote::excerpt(value)
         )),
         other => other.into(),
     }

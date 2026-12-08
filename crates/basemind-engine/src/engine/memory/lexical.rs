@@ -95,7 +95,7 @@ pub(crate) fn search(
         })
         .collect();
     Ok(MemorySearchResponse {
-        query: params.query,
+        query: crate::engine::quote::excerpt(&params.query),
         hits,
         lexical: true,
         notice: Some(notice(reason)),
