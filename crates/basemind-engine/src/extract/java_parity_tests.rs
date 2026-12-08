@@ -43,7 +43,11 @@ fn java_override_matches_what_the_tslp_fallback_extracted() {
             // the generic/qualified `implements` entries the fallback misses, and may not lose one
             // it found.
             let missing: Vec<_> = want.iter().filter(|c| !got.contains(c)).collect();
-            assert!(missing.is_empty(), "java {} lost fallback captures: {missing:?}", kind.name());
+            assert!(
+                missing.is_empty(),
+                "java {} lost fallback captures: {missing:?}",
+                kind.name()
+            );
         } else {
             assert_eq!(got, want, "java {} section differs from the TSLP fallback", kind.name());
         }

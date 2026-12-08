@@ -250,10 +250,11 @@ pub(crate) fn stitch_module_edges(
     // The namespace index reads every file of a namespace language, so build it only when an
     // importer speaks one of them, and keep it for the store's scan generation: an incremental
     // pass reuses the index the pass before it built instead of re-reading every outline.
-    let namespaces = if keys
-        .iter()
-        .any(|importer| store.lookup(importer).is_some_and(|entry| NamespaceIndex::covers(&entry.language)))
-    {
+    let namespaces = if keys.iter().any(|importer| {
+        store
+            .lookup(importer)
+            .is_some_and(|entry| NamespaceIndex::covers(&entry.language))
+    }) {
         store
             .namespace_cache
             .get_or_build(store.index.generation, || NamespaceIndex::build(store))
@@ -607,7 +608,19 @@ mod tests {
     #[test]
     fn every_module_resolver_language_builds_a_resolver() {
         for language in [
-            "rust", "go", "proto", "starlark", "hcl", "terraform", "bash", "java", "csharp", "kotlin", "scala", "php", "ruby",
+            "rust",
+            "go",
+            "proto",
+            "starlark",
+            "hcl",
+            "terraform",
+            "bash",
+            "java",
+            "csharp",
+            "kotlin",
+            "scala",
+            "php",
+            "ruby",
             "swift",
         ] {
             assert!(ModuleResolver::supports(language), "{language}");

@@ -207,17 +207,16 @@ async fn every_reference_read_answers_from_the_session_view() {
     assert_eq!(log.entries(), ["prefix:calls_by_path"], "resolved callers");
 
     log.clear();
-    let impls =
-        crate::engine::refs::impls::scan_impls_session(
-            &*view,
-            &cache,
-            "Tr",
-            Matching::Substring,
-            crate::engine::refs::impls::ImplLanguage::default(),
-            50,
-            None,
-        )
-            .expect("impls");
+    let impls = crate::engine::refs::impls::scan_impls_session(
+        &*view,
+        &cache,
+        "Tr",
+        Matching::Substring,
+        crate::engine::refs::impls::ImplLanguage::default(),
+        50,
+        None,
+    )
+    .expect("impls");
     assert_eq!(impls.total, FILES);
     assert_eq!(log.entries(), ["trait_keys_matching"], "implementations");
 

@@ -69,14 +69,22 @@ fn build_support_bits(root: &Path) -> Result<SupportBits> {
 ///
 /// Intended for integration tests only — gated behind `feature = "test-support"`.
 pub async fn serve_in_memory(root: &Path, view: &str) -> Result<tokio::io::DuplexStream> {
-    serve_in_memory_configured(root, view, None, false).await
+    serve_in_memory_configured(root, view, None, false, false).await
+}
+
+/// Like [`serve_in_memory`], but nothing runs in the background: no filesystem watcher, no boot
+/// scan, no history sync, no cache warm. Answers describe the index exactly as the scan left it,
+/// which is what a test pinning refusal wording needs — a live watcher would index a file the test
+/// writes after the scan and turn the refusal it asserts into a successful read.
+pub async fn serve_in_memory_frozen(root: &Path, view: &str) -> Result<tokio::io::DuplexStream> {
+    serve_in_memory_configured(root, view, None, false, true).await
 }
 
 /// Like [`serve_in_memory`], but the session is a CLI session: the CLI-only commands
 /// (`code safe-delete`, `code context` and the rest of the CLI-only table) are answered by name, as they are for a `basemind`
 /// command on the daemon's socket, so a harness can drive `code safe-delete` and the other analyses.
 pub async fn serve_in_memory_cli(root: &Path, view: &str) -> Result<tokio::io::DuplexStream> {
-    serve_in_memory_configured(root, view, None, true).await
+    serve_in_memory_configured(root, view, None, true, false).await
 }
 
 /// Like [`serve_in_memory`], but an offload-eligible call becomes a SEP-2663 task after
@@ -87,7 +95,7 @@ pub async fn serve_in_memory_with_task_threshold(
     view: &str,
     threshold: std::time::Duration,
 ) -> Result<tokio::io::DuplexStream> {
-    serve_in_memory_configured(root, view, Some(threshold), false).await
+    serve_in_memory_configured(root, view, Some(threshold), false, false).await
 }
 
 async fn serve_in_memory_configured(
@@ -95,6 +103,7 @@ async fn serve_in_memory_configured(
     view: &str,
     task_threshold: Option<std::time::Duration>,
     cli: bool,
+    frozen: bool,
 ) -> Result<tokio::io::DuplexStream> {
     crate::cli::env_config::ensure_env_data_home_installed().map_err(anyhow::Error::msg)?;
     // Mirror the old in-process `serve` fallback: hold the write lock when free, else open read-only
@@ -108,6 +117,8 @@ async fn serve_in_memory_configured(
     let (config, repo, git_cache) = build_support_bits(root)?;
     let options = ServerOptions {
         read_only,
+        background: !frozen,
+        watch: !frozen,
         ..ServerOptions::default()
     };
     let mut server = BasemindServer::new_with_options(store, root.to_path_buf(), config, repo, git_cache, options);

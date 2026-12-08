@@ -410,9 +410,7 @@ mod tests {
         let report = reap_orphaned_group_stores_in(&cache).expect("reap");
 
         assert_eq!(report.reaped, 1);
-        assert!(
-            crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join("live")).exists()
-        );
+        assert!(crate::store_layout::group_index_path_in(&cache.join(GROUPS_DIR).join("live")).exists());
         assert!(!cache.join(GROUPS_DIR).join("gone").exists());
         assert!(memory.exists(), "memory notes are not derived state");
     }

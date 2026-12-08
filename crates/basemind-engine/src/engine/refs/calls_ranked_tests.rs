@@ -4,9 +4,9 @@
 
 use super::tests::{local_index, scan_fixture};
 use crate::engine::cursor::Cursor;
-use crate::engine::types::refs::{FindCallersParams, FindCallersResponse, ResolutionFilter};
 #[cfg(feature = "code-intel-stack")]
 use crate::engine::types::refs::Resolution;
+use crate::engine::types::refs::{FindCallersParams, FindCallersResponse, ResolutionFilter};
 use crate::path::RelPath;
 
 fn write(root: &std::path::Path, name: &str, text: &str) {
@@ -99,7 +99,10 @@ fn files(entries: &[(&str, &str)]) -> Vec<(String, String)> {
 /// A definition `entries` called from its own file, and `copies` files that call a method of the
 /// same name on something else.
 fn entries_fixture(copies: usize) -> Fixture {
-    let mut all = files(&[("a.py", "def entries():\n    return []\n\ndef use():\n    return entries()\n")]);
+    let mut all = files(&[(
+        "a.py",
+        "def entries():\n    return []\n\ndef use():\n    return entries()\n",
+    )]);
     all.extend((1..=copies).map(|i| (format!("m{i}.py"), format!("def f{i}(o):\n    return o.entries()\n"))));
     Fixture::new(&all)
 }
@@ -113,7 +116,11 @@ fn a_resolution_filter_fills_the_first_page_and_totals_the_filtered_rows() {
 
     let first = fixture.callers("a.py", "entries", 20, None, Some("same_file"));
     let rows: Vec<(String, u32)> = first.hits.iter().map(|hit| (hit.path.to_string(), hit.line)).collect();
-    assert_eq!(rows, [("a.py".to_string(), 5)], "the proven caller is on the first page");
+    assert_eq!(
+        rows,
+        [("a.py".to_string(), 5)],
+        "the proven caller is on the first page"
+    );
     assert_eq!(first.total, 1, "total counts the rows the filter admits");
     assert!(first.next_cursor.is_none(), "nothing remains past the one admitted row");
 
@@ -191,7 +198,10 @@ fn total_is_the_same_on_every_page_and_every_row_is_listed_once() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), rows.len(), "no row repeats across pages");
-    assert!(totals.len() > 1 && totals.iter().all(|total| *total == 26), "{totals:?}");
+    assert!(
+        totals.len() > 1 && totals.iter().all(|total| *total == 26),
+        "{totals:?}"
+    );
 }
 
 /// The proven/filtered provenance these page over is produced by the stack-graph engine, which
@@ -224,7 +234,10 @@ fn callers_total_counts_only_the_definitions_language_family() {
 fn a_javascript_definition_still_sees_typescript_callers() {
     let fixture = Fixture::new(&files(&[
         ("def.js", "export function target() {\n  return 1;\n}\n"),
-        ("use.ts", "import { target } from './def';\n\nexport function go() {\n  return target();\n}\n"),
+        (
+            "use.ts",
+            "import { target } from './def';\n\nexport function go() {\n  return target();\n}\n",
+        ),
         ("other.py", "def go():\n    return x.target()\n"),
     ]));
     let page = fixture.callers("def.js", "target", 20, None, None);
@@ -256,7 +269,10 @@ fn a_cursor_that_is_not_an_offset_is_refused() {
         },
         || None,
     );
-    assert!(result.is_err(), "a cursor that carries no generation and offset is stale");
+    assert!(
+        result.is_err(),
+        "a cursor that carries no generation and offset is stale"
+    );
 }
 
 /// A base defined nowhere in the index with no subtype spelling its name answers empty with a note
@@ -292,6 +308,9 @@ fn an_external_base_with_no_implementations_carries_the_textual_name_note() {
     let external = notes("NoSuchLibraryBase");
     assert_eq!(external.len(), 1, "{external:?}");
     assert!(external[0].contains("matched by its textual name"), "{external:?}");
-    assert!(notes("LibBase").is_empty(), "a base with a subtype has rows, so no note");
+    assert!(
+        notes("LibBase").is_empty(),
+        "a base with a subtype has rows, so no note"
+    );
     assert!(notes("Own").is_empty(), "a base the index defines carries no note");
 }

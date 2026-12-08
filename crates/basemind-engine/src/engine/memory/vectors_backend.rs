@@ -12,13 +12,13 @@ use ahash::AHashMap;
 
 use super::lance_visibility;
 use super::ops::WireMemoryEntry;
+#[cfg(test)]
+use super::vectors::test_hooks;
 use super::vectors::{
     BACKFILL_BATCH, BACKFILL_NOTES_PER_CALL, BACKFILL_PAGE, BACKFILL_TIME_BUDGET, CATCHING_UP, Claim, FETCH_SLACK,
     MEMORY_SEARCH_MEANWHILE, Progress, PurgeOutcome, RunningMark, UNRELATED_DISTANCE, claim_backfill, current_keys,
     decidable, level_ttl, rows_owed, truth_join, unrelated_notice, whole_notes,
 };
-#[cfg(test)]
-use super::vectors::test_hooks;
 use crate::engine::timing::elapsed_us;
 use crate::engine::types::memory::{
     MemoryPutParams, MemorySearchHit, MemorySearchParams, MemorySearchResponse, Visibility,
@@ -57,7 +57,12 @@ pub(super) fn backend_upsert_note(
 
 /// Remove a note's row through the host's backend, named by its whole identity: a memory row is
 /// located by (scope, visibility, owner), which the note key alone does not carry.
-pub(super) fn backend_delete_note(ws: &Workspace, visibility: Visibility, owner: &str, key: &str) -> Result<(), String> {
+pub(super) fn backend_delete_note(
+    ws: &Workspace,
+    visibility: Visibility,
+    owner: &str,
+    key: &str,
+) -> Result<(), String> {
     let backend = ws.vector_backend().map_err(|error| error.to_string())?;
     let ns = ws.vector_namespace().map_err(|error| error.to_string())?;
     let visibility = lance_visibility(visibility);

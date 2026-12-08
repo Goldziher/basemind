@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use super::{CACHE_TTL, ConfineCache, is_inside_root};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::handle_is_inside_root;
+use super::{CACHE_TTL, ConfineCache, is_inside_root};
 #[cfg(unix)]
 use super::{is_symlink_refusal, open_for_read};
 

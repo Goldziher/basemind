@@ -334,10 +334,7 @@ pub trait PageDocs {
     fn documents(&self, keys: &[String]) -> Result<Vec<DocMeta>, crate::scan_retrieval::RetrievalError>;
 
     /// The chunks `wanted` names, as `(doc_key, chunk ordinals)`.
-    fn chunks(
-        &self,
-        wanted: &[(String, Vec<u32>)],
-    ) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError>;
+    fn chunks(&self, wanted: &[(String, Vec<u32>)]) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError>;
 }
 
 impl PageDocs for DocStore {
@@ -345,10 +342,7 @@ impl PageDocs for DocStore {
         DocStore::documents(self, keys)
     }
 
-    fn chunks(
-        &self,
-        wanted: &[(String, Vec<u32>)],
-    ) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError> {
+    fn chunks(&self, wanted: &[(String, Vec<u32>)]) -> Result<Vec<DocChunkHit>, crate::scan_retrieval::RetrievalError> {
         DocStore::chunks(self, wanted)
     }
 }

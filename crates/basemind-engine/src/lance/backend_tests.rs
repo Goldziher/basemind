@@ -280,7 +280,10 @@ fn a_code_upsert_replaces_only_its_own_chunk_rows() {
         .upsert(
             &ns,
             Collection::Code,
-            RowBatch(vec![chunk("content:0", [1.0, 0.0, 0.0, 0.0]), chunk("content:1", [0.0, 1.0, 0.0, 0.0])]),
+            RowBatch(vec![
+                chunk("content:0", [1.0, 0.0, 0.0, 0.0]),
+                chunk("content:1", [0.0, 1.0, 0.0, 0.0]),
+            ]),
         )
         .expect("the first write");
     backend
@@ -346,16 +349,8 @@ fn a_document_upsert_replaces_only_its_own_chunk_rows() {
         .nearest(&ns, Collection::Documents, &[0.0, 0.0, 1.0, 0.0], &filter, 5)
         .unwrap();
 
-    assert_eq!(
-        keys(&old),
-        ["doc\u{1}1", "doc\u{1}0"],
-        "chunk 1 kept its old vector"
-    );
-    assert_eq!(
-        keys(&updated),
-        ["doc\u{1}0", "doc\u{1}1"],
-        "chunk 0 took the new one"
-    );
+    assert_eq!(keys(&old), ["doc\u{1}1", "doc\u{1}0"], "chunk 1 kept its old vector");
+    assert_eq!(keys(&updated), ["doc\u{1}0", "doc\u{1}1"], "chunk 0 took the new one");
     // A batch naming fewer chunks than the document holds is a row-level update: the metadata row
     // (its title, keywords and chunk count) is not rewritten from the batch.
     let store = crate::lance::docs::DocStore::shared_existing(&group_store_dir_of(&group, "fixed", 4), 4, "fixed")
@@ -398,10 +393,7 @@ fn a_wrong_dimension_upsert_leaves_the_rows_already_written() {
     );
 
     assert!(
-        matches!(
-            refused,
-            Err(crate::scan_retrieval::RetrievalError::Store(_))
-        ),
+        matches!(refused, Err(crate::scan_retrieval::RetrievalError::Store(_))),
         "a wrong dimension is a store error: {refused:?}"
     );
     let filter = Filter {
@@ -435,7 +427,10 @@ fn a_memory_delete_without_a_filter_finds_the_namespace_in_the_key() {
         .upsert(
             &ns,
             Collection::Memory,
-            RowBatch(vec![row("scope", [1.0, 0.0, 0.0, 0.0]), row("another-scope", [0.0, 1.0, 0.0, 0.0])]),
+            RowBatch(vec![
+                row("scope", [1.0, 0.0, 0.0, 0.0]),
+                row("another-scope", [0.0, 1.0, 0.0, 0.0]),
+            ]),
         )
         .unwrap();
 
@@ -484,7 +479,10 @@ fn a_memory_clear_honours_every_field_the_filter_sets() {
         updated_at: Some(7),
         visibility: Some(visibility.to_string()),
         owner: Some(owner.to_string()),
-        ..VectorRow::new(crate::vector_backend::memory_row_key("scope", visibility, owner, "n1").0, vector.to_vec())
+        ..VectorRow::new(
+            crate::vector_backend::memory_row_key("scope", visibility, owner, "n1").0,
+            vector.to_vec(),
+        )
     };
     backend
         .upsert(

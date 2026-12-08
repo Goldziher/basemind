@@ -4,7 +4,8 @@
 
 use super::callers_page::{COLLECT_MAX, language_family, offset_of, rank_and_page};
 use super::calls_scan::{
-    CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls, scan_calls_admitting,
+    CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
+    scan_calls_admitting,
 };
 use super::matching::Matching;
 use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};

@@ -53,13 +53,10 @@ impl PhpNamespaces {
                     ModuleTarget::External
                 } else {
                     composer
-                        .and_then(|(manifest_dir, composer)| {
-                            psr4_target(probe, manifest_dir, composer, specifier)
-                        })
+                        .and_then(|(manifest_dir, composer)| psr4_target(probe, manifest_dir, composer, specifier))
                         .unwrap_or_else(|| {
                             let parts = php_parts(specifier);
-                            namespace_target(probe, namespaces, &parts, '\\', true)
-                                .unwrap_or(ModuleTarget::External)
+                            namespace_target(probe, namespaces, &parts, '\\', true).unwrap_or(ModuleTarget::External)
                         })
                 };
                 Some(ModuleImport {
@@ -83,9 +80,10 @@ impl PhpNamespaces {
             let parsed = match self.composers.get(&manifest) {
                 Some(known) => known.clone(),
                 None => {
-                    let parsed = resolver_io::read_to_string(&probe.root.join(&manifest), resolver_io::Coverage::Probed)
-                        .ok()
-                        .map(|text| Composer::parse(&text));
+                    let parsed =
+                        resolver_io::read_to_string(&probe.root.join(&manifest), resolver_io::Coverage::Probed)
+                            .ok()
+                            .map(|text| Composer::parse(&text));
                     self.composers.insert(manifest.clone(), parsed.clone());
                     parsed
                 }
@@ -136,7 +134,9 @@ fn psr4_target(
         };
         let rel = remainder.replace('\\', "/");
         for dir in dirs {
-            let Some(base) = root_dir(manifest_dir, dir) else { continue };
+            let Some(base) = root_dir(manifest_dir, dir) else {
+                continue;
+            };
             let candidate = format!("{}.php", join(&base, &rel));
             if probe.indexed(&candidate) {
                 return Some(ModuleTarget::Files(vec![candidate]));
@@ -239,7 +239,11 @@ mod tests {
     #[test]
     fn a_nested_manifest_anchors_its_psr4_roots_to_its_own_directory() {
         let dir = tempfile::tempdir().unwrap();
-        for rel in ["packages/api/composer.json", "packages/api/src/Models/User.php", "src/Models/User.php"] {
+        for rel in [
+            "packages/api/composer.json",
+            "packages/api/src/Models/User.php",
+            "src/Models/User.php",
+        ] {
             let path = dir.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let body = if rel.ends_with("composer.json") {
@@ -271,11 +275,16 @@ mod tests {
             .collect();
         assert_eq!(
             targets,
-            [ModuleTarget::Files(vec!["packages/api/src/Models/User.php".to_string()])],
+            [ModuleTarget::Files(vec![
+                "packages/api/src/Models/User.php".to_string()
+            ])],
             "the same-named file at the repository root is not the package's class"
         );
         assert!(probes.contains("packages/api/composer.json"));
-        assert!(!probes.contains("composer.json"), "no manifest above the package is read");
+        assert!(
+            !probes.contains("composer.json"),
+            "no manifest above the package is read"
+        );
     }
 
     #[test]
@@ -312,5 +321,4 @@ mod tests {
             ]
         );
     }
-
 }
