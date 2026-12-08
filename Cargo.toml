@@ -47,7 +47,8 @@ cargo-args = ["--config", 'env.TSLP_OFFLINE="1"']
 
 [workspace]
 # ~keep The embed check and the tower adapters are downstream crates of workspaces of their own (CI builds each apart).
-exclude = ["crates/engine-embed", "crates/basemind-engine-tower"]
+# ~keep `fuzz/` holds the local cargo-fuzz crates (nightly, never built in CI).
+exclude = ["crates/engine-embed", "crates/basemind-engine-tower", "fuzz"]
 members = [
   "crates/basemind-agents",
   "crates/basemind-component-protocol",
