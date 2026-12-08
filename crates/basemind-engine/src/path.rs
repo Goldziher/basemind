@@ -77,31 +77,56 @@ impl RelPath {
         String::from_utf8_lossy(self.0.as_slice())
     }
 
-    /// Borrow the path as an `&OsStr`. Lossless on Unix (raw bytes). On Windows the bytes
-    /// must be WTF-8 (the output of `OsStr::as_encoded_bytes`); construction from `&[u8]` /
-    /// `Vec<u8>` violates that invariant for arbitrary input. Treat as Unix-correct,
-    /// Windows-best-effort until we tighten the byte-form constructors.
-    pub fn as_os_str(&self) -> &OsStr {
-        // SAFETY: see the doc comment above. `from_encoded_bytes_unchecked` accepts either
-        unsafe { OsStr::from_encoded_bytes_unchecked(self.0.as_slice()) }
+    /// The path as an `OsStr`. Lossless and zero-cost (`Cow::Borrowed`) on Unix, where an
+    /// `OsStr` is raw bytes. On Windows an `OsStr` must be WTF-8, which arbitrary bytes are not:
+    /// valid UTF-8 borrows, anything else is converted lossily (invalid sequences become U+FFFD)
+    /// so the result is always a well-formed `OsStr`.
+    pub fn as_os_str(&self) -> Cow<'_, OsStr> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Cow::Borrowed(OsStr::from_bytes(self.0.as_slice()))
+        }
+        #[cfg(not(unix))]
+        {
+            match std::str::from_utf8(self.0.as_slice()) {
+                Ok(text) => Cow::Borrowed(OsStr::new(text)),
+                Err(_) => Cow::Owned(std::ffi::OsString::from(String::from_utf8_lossy(self.0.as_slice()).into_owned())),
+            }
+        }
     }
 
-    /// Convert to a `PathBuf` suitable for filesystem operations. Lossless on both Unix
-    /// (raw bytes) and Windows (WTF-8 → UTF-16 round-trip via `OsStr::from_encoded_bytes`).
+    /// Borrow the path as an `&OsStr` for the `AsRef` impls. Lossless on Unix. On Windows a path
+    /// that is not valid UTF-8 cannot be borrowed as a well-formed `OsStr`, so it yields the empty
+    /// `OsStr`: a filesystem operation on it fails instead of touching a different file.
+    fn borrow_os_str(&self) -> &OsStr {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            OsStr::from_bytes(self.0.as_slice())
+        }
+        #[cfg(not(unix))]
+        {
+            OsStr::new(std::str::from_utf8(self.0.as_slice()).unwrap_or(""))
+        }
+    }
+
+    /// Convert to a `PathBuf` suitable for filesystem operations. Lossless on Unix (raw bytes);
+    /// on Windows non-UTF-8 bytes are converted lossily (see [`RelPath::as_os_str`]).
     pub fn to_path_buf(&self) -> PathBuf {
-        PathBuf::from(self.as_os_str())
+        PathBuf::from(self.as_os_str().into_owned())
     }
 }
 
 impl AsRef<OsStr> for RelPath {
     fn as_ref(&self) -> &OsStr {
-        self.as_os_str()
+        self.borrow_os_str()
     }
 }
 
 impl AsRef<Path> for RelPath {
     fn as_ref(&self) -> &Path {
-        Path::new(self.as_os_str())
+        Path::new(self.borrow_os_str())
     }
 }
 
@@ -298,7 +323,8 @@ pub struct OutsideRoot;
 pub fn lexical_file(root: &Path, rel: &RelPath) -> Result<PathBuf, OutsideRoot> {
     use std::path::Component;
 
-    let relative = Path::new(rel.as_os_str());
+    let os_rel = rel.as_os_str();
+    let relative = Path::new(&*os_rel);
     if rel.is_empty() || rel.is_external() || relative.is_absolute() {
         return Err(OutsideRoot);
     }
@@ -451,6 +477,30 @@ mod tests {
         let bytes = rmp_serde::to_vec_named(&bad).unwrap();
         let back: RelPath = rmp_serde::from_slice(&bytes).unwrap();
         assert_eq!(bad.as_bytes(), back.as_bytes());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn as_os_str_borrows_and_round_trips_non_utf8_bytes_on_unix() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = [b'a', 0xff, b'b'];
+        let rel = RelPath::from(raw.as_slice());
+        let os = rel.as_os_str();
+        assert!(matches!(os, Cow::Borrowed(_)));
+        assert_eq!(os.as_bytes(), raw.as_slice());
+        assert_eq!(rel.to_path_buf().as_os_str().as_bytes(), raw.as_slice());
+        assert_eq!(AsRef::<Path>::as_ref(&rel).as_os_str().as_bytes(), raw.as_slice());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn as_os_str_handles_invalid_bytes_without_ub_on_windows() {
+        let rel = RelPath::from([b'a', 0xff, b'b'].as_slice());
+        assert_eq!(rel.as_os_str().to_string_lossy(), "a\u{FFFD}b");
+        assert_eq!(rel.to_path_buf().to_string_lossy(), "a\u{FFFD}b");
+        assert!(AsRef::<OsStr>::as_ref(&rel).is_empty());
+        let valid = RelPath::from("dir/file.rs");
+        assert!(matches!(valid.as_os_str(), Cow::Borrowed(_)));
     }
 
     #[test]
