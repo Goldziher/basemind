@@ -1587,3 +1587,39 @@ fn can_parse_inherit_directives() {
     let file = File::from_str(tree_sitter_python::LANGUAGE.into(), source).expect("parse to succeed");
     assert!(file.inherited_variables.contains("scope"));
 }
+
+#[test]
+fn an_integer_constant_over_u32_is_a_parse_error() {
+    let source = r#"
+        (function_definition name: (identifier) @_name) {
+          var x = 4294967296
+        }
+    "#;
+    match File::from_str(tree_sitter_python::LANGUAGE.into(), source) {
+        Err(ParseError::InvalidIntegerConstant(location)) => assert_eq!(location, Location { row: 2, column: 18 }),
+        other => panic!("expected an out of range integer, got {:?}", other.map(|_| ())),
+    }
+}
+
+#[test]
+fn the_largest_u32_integer_constant_parses() {
+    let source = r#"
+        (function_definition name: (identifier) @_name) {
+          var x = 4294967295
+        }
+    "#;
+    File::from_str(tree_sitter_python::LANGUAGE.into(), source).expect("parse to succeed");
+}
+
+#[test]
+fn a_regex_capture_index_over_usize_is_a_parse_error() {
+    let source = r#"
+        (function_definition name: (identifier) @_name) {
+          var x = $99999999999999999999999999
+        }
+    "#;
+    assert!(matches!(
+        File::from_str(tree_sitter_python::LANGUAGE.into(), source),
+        Err(ParseError::InvalidRegexCapture(_))
+    ));
+}

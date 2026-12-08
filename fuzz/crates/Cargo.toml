@@ -1,0 +1,84 @@
+[package]
+name = "basemind-fuzz-crates"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+basemind-component-protocol = { path = "../../crates/basemind-component-protocol" }
+basemind-engine = { path = "../../crates/basemind-engine", features = ["code-search", "unstable-internals"] }
+basemind-engine-tower = { path = "../../crates/basemind-engine-tower" }
+libfuzzer-sys = "0.4"
+lsp-positions = { package = "basemind-lsp-positions", path = "../../crates/lsp-positions" }
+stack-graphs = { package = "basemind-stack-graphs", path = "../../crates/stack-graphs" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tree-sitter = "0.27"
+tree-sitter-graph = { package = "basemind-tree-sitter-graph", path = "../../crates/tree-sitter-graph" }
+tree-sitter-python = "0.25.0"
+tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", path = "../../crates/tree-sitter-stack-graphs" }
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "component_protocol_codec"
+path = "fuzz_targets/component_protocol_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "component_protocol_sidecar"
+path = "fuzz_targets/component_protocol_sidecar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tsg_parse"
+path = "fuzz_targets/tsg_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tsg_embedded_mutated"
+path = "fuzz_targets/tsg_embedded_mutated.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tsg_stack_graph_build"
+path = "fuzz_targets/tsg_stack_graph_build.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "stack_graph_stitch"
+path = "fuzz_targets/stack_graph_stitch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lsp_positions"
+path = "fuzz_targets/lsp_positions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_tower_classify"
+path = "fuzz_targets/engine_tower_classify.rs"
+test = false
+doc = false
+bench = false

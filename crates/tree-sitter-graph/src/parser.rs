@@ -61,6 +61,8 @@ pub enum ParseError {
     InvalidRegex(String, Location),
     #[error("Expected integer constant in regex capture at {0}")]
     InvalidRegexCapture(Location),
+    #[error("Integer constant out of range at {0}")]
+    InvalidIntegerConstant(Location),
     #[error("Invalid query pattern: {}", _0.message)]
     QueryError(#[from] QueryError),
     #[error("Unexpected character '{0}' in {1} at {2}")]
@@ -102,6 +104,7 @@ impl std::fmt::Display for DisplayParseErrorPretty<'_> {
             ParseError::ExpectedUnscopedVariable(location) => *location,
             ParseError::InvalidRegex(_, location) => *location,
             ParseError::InvalidRegexCapture(location) => *location,
+            ParseError::InvalidIntegerConstant(location) => *location,
             ParseError::QueryError(err) => Location {
                 row: err.row,
                 column: err.column,
@@ -877,10 +880,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_integer_constant(&mut self) -> Result<ast::Expression, ParseError> {
+        let location = self.location;
         let start = self.offset;
         self.consume_while(|ch| ch.is_ascii_digit());
         let end = self.offset;
-        let value = self.source[start..end].parse::<u32>().unwrap();
+        let value = self.source[start..end]
+            .parse::<u32>()
+            .map_err(|_| ParseError::InvalidIntegerConstant(location))?;
         Ok(ast::IntegerConstant { value }.into())
     }
 
@@ -908,7 +914,9 @@ impl<'a> Parser<'a> {
         if start == end {
             return Err(ParseError::InvalidRegexCapture(regex_capture_location));
         }
-        let match_index = self.source[start..end].parse::<usize>().unwrap();
+        let match_index = self.source[start..end]
+            .parse::<usize>()
+            .map_err(|_| ParseError::InvalidRegexCapture(regex_capture_location))?;
         Ok(ast::RegexCapture { match_index })
     }
 
