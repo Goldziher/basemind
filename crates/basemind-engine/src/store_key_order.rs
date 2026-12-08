@@ -105,6 +105,7 @@ mod tests {
                 hash_hex: String::new(),
                 guard_digest: String::new(),
                 timeout_secs: 0,
+                ..Default::default()
             },
         );
         let mut order = KeyOrder::of(&index);

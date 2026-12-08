@@ -10,6 +10,7 @@ fn tombstone() -> impl Strategy<Value = DocTombstone> {
         hash_hex,
         guard_digest,
         timeout_secs,
+        refusal: None,
     })
 }
 
