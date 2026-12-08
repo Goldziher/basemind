@@ -99,7 +99,9 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# xberg is tracked by git ref until its next release; a published crate cannot carry this, so the
+# dependency returns to a crates.io version before basemind is released.
+allow-git = ["https://github.com/xberg-io/xberg"]
 
 [sources.allow-org]
 github = []
