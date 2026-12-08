@@ -25,11 +25,11 @@ fn anonymous_link() -> CommsError {
     }
 }
 
-/// The resolved path a `Hello`'s root registers as: none when it does not resolve or resolves to
-/// a filesystem root, which is no workspace.
+/// The resolved path a `Hello`'s root registers as: none when the root guard that `scan` and `serve`
+/// apply refuses it (a filesystem root, a path that does not resolve, a directory that is no
+/// project), since the root arrives off the wire and must not fill the machine registry.
 fn registrable(root: &std::path::Path) -> Option<PathBuf> {
-    let resolved = root.canonicalize().ok()?;
-    resolved.parent().is_some().then_some(resolved)
+    crate::config::root_guard::workspace_root_verdict(root).ok()
 }
 
 fn refused(error: CommsError) -> CommsResponse {

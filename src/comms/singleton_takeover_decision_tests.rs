@@ -411,3 +411,8 @@ async fn the_forced_kill_waits_on_the_lock_and_pidfile_read_again_after_the_grac
         assert!(!left.killed.get(), "no forced kill: {why}");
     }
 }
+
+#[tokio::test]
+async fn wait_until_with_an_unrepresentable_limit_returns_the_verdict_instead_of_panicking() {
+    assert!(wait_until(Duration::MAX, || true).await);
+}

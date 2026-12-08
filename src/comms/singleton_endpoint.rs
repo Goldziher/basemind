@@ -205,12 +205,12 @@ mod pipe {
     pub(super) async fn open(socket_path: &Path, wait: Duration) -> Opened {
         const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
-        let deadline = std::time::Instant::now() + wait;
+        let deadline = std::time::Instant::now().checked_add(wait);
         loop {
             match crate::comms::pipe_owner::open_verified(socket_path) {
                 Ok(client) => return Opened::Open(client),
                 Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
-                    if std::time::Instant::now() >= deadline {
+                    if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                         return Opened::Busy;
                     }
                     tokio::time::sleep(RETRY_INTERVAL).await;

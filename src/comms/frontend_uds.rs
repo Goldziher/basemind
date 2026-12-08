@@ -31,7 +31,9 @@ mod imp {
     use crate::comms::accept_gate::{self, AcceptBackoff};
     use crate::comms::daemon::Broker;
     use crate::comms::protocol::{CommsOut, CommsRequest, CommsResponse};
-    use crate::comms::transport::{CommsFrontend, CommsLink, MAX_FRAME_BYTES, PeerCred, holds_whole_frame, serve_link};
+    use crate::comms::transport::{
+        CommsFrontend, CommsLink, MAX_FRAME_BYTES, PeerCred, holds_whole_frame, read_within_frame, serve_link,
+    };
 
     /// Read chunk size pulled from the socket per `read_buf` call.
     const READ_CHUNK: usize = 8 * 1024;
@@ -46,6 +48,7 @@ mod imp {
         stream: UnixStream,
         codec: LengthDelimitedCodec,
         read_buf: BytesMut,
+        frame_started: Option<tokio::time::Instant>,
         peer: PeerCred,
     }
 
@@ -57,6 +60,7 @@ mod imp {
                 stream,
                 codec,
                 read_buf: BytesMut::with_capacity(READ_CHUNK),
+                frame_started: None,
                 peer,
             }
         }
@@ -81,9 +85,16 @@ mod imp {
                 {
                     let req = rmp_serde::from_slice(&frame)
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+                    self.frame_started = None;
                     return Ok(Some(req));
                 }
-                let n = self.stream.read_buf(&mut self.read_buf).await?;
+                let mid_frame = !self.read_buf.is_empty();
+                let n = read_within_frame(
+                    &mut self.frame_started,
+                    mid_frame,
+                    self.stream.read_buf(&mut self.read_buf),
+                )
+                .await?;
                 if n == 0 {
                     if self.read_buf.is_empty() {
                         return Ok(None);

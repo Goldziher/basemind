@@ -276,3 +276,29 @@ async fn concurrent_rescan_and_blob_gc_never_reaps_a_referenced_blob() {
         assert!(present, "referenced blob {stem} was reaped by a concurrent GC sweep");
     }
 }
+
+/// 2^64 milliseconds: `as_millis() as u64` wraps it to zero, which made an enormous idle window reap
+/// a daemon that had just started.
+const WRAPS_TO_ZERO_MILLIS: Duration = Duration::new(18_446_744_073_709_551, 616_000_000);
+
+#[tokio::test]
+async fn an_idle_window_too_large_for_u64_millis_never_reaps() {
+    let (_d, broker) = temp_broker();
+
+    assert!(!broker.is_idle_for(WRAPS_TO_ZERO_MILLIS).await);
+    assert!(!broker.try_begin_idle_drain(WRAPS_TO_ZERO_MILLIS).await);
+    assert!(!broker.is_idle_for(Duration::MAX).await);
+}
+
+#[tokio::test]
+async fn drain_links_with_an_unrepresentable_grace_waits_for_the_links_instead_of_panicking() {
+    let (_d, broker) = temp_broker();
+    let link = broker.register_link();
+
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(link);
+    });
+    assert_eq!(broker.drain_links(Duration::MAX).await, 0);
+    release.await.expect("the release task finished");
+}
