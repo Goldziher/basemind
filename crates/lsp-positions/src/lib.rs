@@ -182,28 +182,30 @@ impl Offset {
     ///
     /// [lsp-utf16]: https://microsoft.github.io/language-server-protocol/specification#textDocuments
     pub fn all_chars(line: &str) -> impl Iterator<Item = Offset> + '_ {
-        let mut grapheme_utf8_offsets = line
+        let mut grapheme_starts = line
             .grapheme_indices(true)
-            .map(|(utf8_offset, cluster)| Range {
-                start: utf8_offset,
-                end: utf8_offset + cluster.len(),
-            })
+            .map(|(utf8_offset, _)| utf8_offset)
             .peekable();
+        let line_len = line.len();
+        let mut clusters_started = 0;
         line.chars()
             .chain(std::iter::once(' '))
             .scan(Offset::default(), move |offset, ch| {
-                let result = Some(*offset);
-                if grapheme_utf8_offsets
-                    .peek()
-                    .map(|r| r.start == offset.utf8_offset)
-                    .unwrap_or(true)
-                {
-                    grapheme_utf8_offsets.next();
-                    offset.grapheme_offset += 1;
+                let mut result = *offset;
+                if offset.utf8_offset >= line_len {
+                    // The end-of-line sentinel sits after every cluster.
+                    result.grapheme_offset = clusters_started;
+                } else {
+                    if grapheme_starts.peek() == Some(&offset.utf8_offset) {
+                        grapheme_starts.next();
+                        clusters_started += 1;
+                    }
+                    // A character belongs to the cluster that started at or before it.
+                    result.grapheme_offset = clusters_started - 1;
                 }
                 offset.utf8_offset += ch.len_utf8();
                 offset.utf16_offset += ch.len_utf16();
-                result
+                Some(result)
             })
     }
 }
@@ -225,6 +227,10 @@ pub struct PositionedSubstring<'a> {
 impl<'a> PositionedSubstring<'a> {
     /// Constructs a new positioned substring.  You must provide the larger string, and the byte
     /// range of the desired substring.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the range is out of bounds or does not lie on `char` boundaries of `string`.
     pub fn from_range(string: &'a str, utf8_bounds: Range<usize>) -> PositionedSubstring<'a> {
         let substring = &string[utf8_bounds.clone()];
         PositionedSubstring {
@@ -238,6 +244,10 @@ impl<'a> PositionedSubstring<'a> {
     /// Constructs a new positioned substring for a newline-terminated line within a file.  You
     /// provide the byte offset of the start of the line, and we automatically find the end of the
     /// line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the offset is out of bounds or not on a `char` boundary of `string`.
     pub fn from_line(string: &'a str, line_utf8_offset: usize) -> PositionedSubstring<'a> {
         let line_plus_others = &string[line_utf8_offset..];
 
@@ -296,8 +306,7 @@ impl<'a> PositionedSubstring<'a> {
         self.utf8_bounds.end -= right_whitespace.len();
         self.utf16_length -= utf16_len(left_whitespace);
         self.utf16_length -= utf16_len(right_whitespace);
-        self.grapheme_length -= grapheme_len(left_whitespace);
-        self.grapheme_length -= grapheme_len(right_whitespace);
+        self.grapheme_length = grapheme_len(trimmed);
     }
 }
 
@@ -323,6 +332,10 @@ impl<'a> SpanCalculator<'a> {
     /// Constructs a [`Position`][] instance for a particular line and column in the string.
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the UTF-8 byte offset of the character within the line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the column is not the offset of a character in the line, or the end of the line.
     pub fn for_line_and_column(&mut self, line: usize, line_utf8_offset: usize, column_utf8_offset: usize) -> Position {
         self.replace_current_line(line_utf8_offset);
         Position {
@@ -342,6 +355,10 @@ impl<'a> SpanCalculator<'a> {
     }
 
     /// Constructs a [`Position`][] instance for a tree-sitter location.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the point's column exceeds the byte offset, which a tree-sitter node never does.
     #[cfg(feature = "tree-sitter")]
     pub fn position_for_node(&mut self, byte_offset: usize, position: tree_sitter::Point) -> Position {
         let line_utf8_offset = byte_offset - position.column;
@@ -351,6 +368,10 @@ impl<'a> SpanCalculator<'a> {
     /// Constructs a [`Position`][] instance for a particular line and column in the string.
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the grapheme offset of the character within the line.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grapheme offset is past the end of the line.
     pub fn for_line_and_grapheme(
         &mut self,
         line: usize,

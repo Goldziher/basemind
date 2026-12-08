@@ -199,7 +199,7 @@ impl<T> Arena<T> {
     /// Note that we do not deduplicate instances of `T` in any way.  If you add two instances that
     /// have the same content, you will get distinct handles for each one.
     pub fn add(&mut self, item: T) -> Handle<T> {
-        let index = self.items.len() as u32;
+        let index = u32::try_from(self.items.len()).expect("arena holds more items than a handle can address");
         self.items.push(MaybeUninit::new(item));
         Handle::new(unsafe { NonZeroU32::new_unchecked(index) })
     }
