@@ -207,16 +207,24 @@ mod tests {
             .spawn()
             .expect("spawn the helper");
 
+        // Both reads walk the same process table, so poll them together: a reading taken in the
+        // instant between the kernel publishing the child and its executable being readable is a
+        // shrug in production (an unmeasurable helper is never killed), not a failure.
         let deadline = Instant::now() + Duration::from_secs(10);
-        let found = loop {
+        let (found, resident) = loop {
             let pids = helper_pids(dir.path());
-            if !pids.is_empty() || Instant::now() > deadline {
-                break pids;
+            let resident = resident_mb(dir.path());
+            if (!pids.is_empty() && resident.is_some()) || Instant::now() > deadline {
+                break (pids, resident);
             }
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(found, vec![child.id()], "the child runs this directory's executable");
-        assert!(resident_mb(dir.path()).is_some(), "a live child has a resident set");
+        assert!(
+            resident.is_some(),
+            "a live child has a resident set (found {found:?}, wait {:?})",
+            child.try_wait()
+        );
 
         kill_helpers(dir.path());
         let deadline = Instant::now() + Duration::from_secs(10);
