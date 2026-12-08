@@ -140,6 +140,14 @@ pub enum HostError {
     /// The registry could not produce or verify the component.
     #[error(transparent)]
     Registry(#[from] crate::components::RegistryError),
+    /// The component is unusable for the rest of this scan: its install failed earlier.
+    #[error("component `{component}` is unavailable: {detail}")]
+    Unavailable {
+        /// The component.
+        component: String,
+        /// Why it cannot be used.
+        detail: String,
+    },
     /// A message did not encode or decode.
     #[error("component protocol: {0}")]
     Protocol(#[from] basemind_component_protocol::ProtocolError),
@@ -226,9 +234,11 @@ impl HostError {
         match self {
             Self::Timeout { .. } => "timeout",
             Self::MemoryCeiling { .. } => "memory",
-            Self::RestartBudget { .. } | Self::Registry(_) | Self::Identity { .. } | Self::ProtocolVersion { .. } => {
-                "unavailable"
-            }
+            Self::RestartBudget { .. }
+            | Self::Unavailable { .. }
+            | Self::Registry(_)
+            | Self::Identity { .. }
+            | Self::ProtocolVersion { .. } => "unavailable",
             Self::Protocol(_) | Self::Transport { .. } | Self::Refused(_) => "error",
         }
     }

@@ -188,9 +188,10 @@ impl Supervisor {
             .get(component)
             .cloned()
         {
-            return Err(HostError::Refused(format!(
-                "component `{component}` could not be installed for this scan: {reason}"
-            )));
+            return Err(HostError::Unavailable {
+                component: component.to_owned(),
+                detail: format!("could not be installed for this scan: {reason}"),
+            });
         }
         // Verify before the session exists so a missing component never leaves an empty entry.
         let installed = match (self.installer)(component) {
@@ -523,6 +524,12 @@ impl Session {
 
     /// Spend one restart on a child that could not be brought up, and refuse once the budget is.
     fn record_start_failure(&self, state: &mut State, error: HostError) -> HostError {
+        // The caller sees `RestartBudget` once this latches, so the cause has to reach the log.
+        tracing::warn!(
+            component = %self.component,
+            error = %error,
+            "the helper could not be started; spending a restart"
+        );
         state.restarts = state.restarts.saturating_add(1);
         state.spent = state.restarts > self.limits.restart_budget;
         state.last_active = Some(Instant::now());

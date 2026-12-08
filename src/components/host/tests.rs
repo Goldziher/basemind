@@ -145,7 +145,7 @@ fn one_crash_spends_one_restart_with_two_calls_in_flight() {
     // One call hangs, the other kills the child under it: both in-flight calls fail on the same
     // child. The crash must be counted once, so the budget of one is not spent and the member
     // retries can respawn.
-    control.script([Script::Hang(Duration::from_millis(200)), Script::Crash]);
+    control.script([Script::Hang(Duration::from_secs(2)), Script::Crash]);
     let limits = Limits {
         max_batch_files: 1,
         max_in_flight: 2,
@@ -411,6 +411,11 @@ fn an_unknown_component_reports_unavailable_without_spawning() {
     let supervisor = supervisor(&control, Limits::default());
     let reply = supervisor.resolve("resolver-absent", "ty", &[input("a.py", "python", b"a")]);
     assert_eq!(failure(&reply.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 0);
+    // The failed install is remembered: the next file is refused with the same vocabulary, not
+    // re-attempted and reported as an error.
+    let again = supervisor.resolve("resolver-absent", "ty", &[input("b.py", "python", b"b")]);
+    assert_eq!(failure(&again.items[0]), Some("unavailable"), "{:?}", again.items[0]);
     assert_eq!(control.opens(), 0);
 }
 
