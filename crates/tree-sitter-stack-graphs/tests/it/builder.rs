@@ -43,7 +43,7 @@ fn can_support_preexisting_nodes() {
 #[test]
 fn can_support_several_clashing_preexisting_nodes() {
     let tsg = r#"
-    (module)@mod {
+    (module) {
       node first
       node second
       node third

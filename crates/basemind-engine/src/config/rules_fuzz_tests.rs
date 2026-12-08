@@ -40,7 +40,7 @@ proptest! {
         for path in [name.clone(), format!("a/{name}"), format!("{name}/b"), format!("a/{name}/b/c")] {
             prop_assert!(set.is_match(&path), "{name:?} does not match {path:?}");
         }
-        for path in [format!("{name}z"), format!("z{name}"), format!("a/{name}z/b")] {
+        for path in [format!("{name}z"), format!("z{name}"), format!("0/{name}z/0"), format!("0/z{name}/0")] {
             prop_assert!(!set.is_match(&path), "{name:?} matches {path:?}");
         }
     }
