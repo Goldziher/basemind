@@ -1,7 +1,7 @@
 //! Extracted-text-shaped input through the document chunkers: the linear chunker directly, and the
 //! full extraction (source-text chunking, line lookup, entity placement) of a file holding the text.
 //!
-//! Inputs include a single 50 MB line, an email with only a header, and HTML nested thousands of
+//! Inputs include a single 4 MiB line, an email with only a header, and HTML nested thousands of
 //! levels deep. Invariants: no panic or abort; the linear spans are ordered, gap-free and within the
 //! window; a chunk never ends before it starts; extraction finishes within its budget; and the same
 //! bytes give the same document (or the same error) twice.

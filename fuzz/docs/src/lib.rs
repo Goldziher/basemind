@@ -575,7 +575,6 @@ pub enum LineLength {
     SixtyFourKib,
     Mib,
     FourMib,
-    SixteenMib,
 }
 
 impl LineLength {
@@ -585,20 +584,21 @@ impl LineLength {
             Self::SixtyFourKib => 64 * 1024,
             Self::Mib => 1024 * 1024,
             Self::FourMib => 4 * 1024 * 1024,
-            Self::SixteenMib => 16 * 1024 * 1024,
         }
     }
 }
 
-/// The 50 MB single line the document-lane issues were found with.
-pub const HUGE_LINE_BYTES: usize = 50 * 1024 * 1024;
+/// The longest single line a target builds. The 50 MB lines the document-lane issues were found with
+/// need the black-box sweeps against a release binary: under the sanitizer an 8 MiB line already takes
+/// 19 s and 1.3 GB (5 s and 0.3 GB for the same file in a release scan), so the fuzz targets stop here.
+pub const HUGE_LINE_BYTES: usize = 4 * 1024 * 1024;
 
 /// What a [`TextInput`] holds.
 #[derive(Debug, Clone, Arbitrary)]
 pub enum TextBody {
     /// Arbitrary text.
     Raw(String),
-    /// One line of one repeated character, optionally long enough to be the 50 MB case.
+    /// One line of one repeated character, optionally as long as a target builds.
     LongLine { length: LineLength, byte: u8, huge: bool },
     /// An email with one header line and no body.
     HeaderOnlyEml { length: LineLength, huge: bool },
@@ -676,7 +676,7 @@ impl TextBody {
 impl<'a> Arbitrary<'a> for TextInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> Result<Self> {
         let kind = TextKind::arbitrary(u)?;
-        // The 50 MB cases are slow, so they are rare: one input in 32 may ask for one.
+        // The longest lines are slow, so they are rare: one input in 32 may ask for one.
         let allow_huge = u.ratio(1, 32)?;
         let body = match TextBody::arbitrary(u)? {
             TextBody::LongLine { length, byte, huge } => TextBody::LongLine {
