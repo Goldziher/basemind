@@ -609,3 +609,37 @@ fn a_document_over_the_chunk_cap_is_settled_without_vectors() {
     assert!(cached_doc_is_reusable(&over, &cfg, true, ""));
     assert!(!pending_from_doc(&doc_fixture(2, 0), "docs/a.pdf", &cfg, true, false).over_chunk_cap);
 }
+
+/// A file that changed under its own extraction, or a blob that could not be stored, is not a verdict
+/// on the document: it is deferred so the next scan extracts it again instead of tombstoning it.
+#[test]
+fn a_file_changed_during_extraction_is_deferred_not_failed() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, b"# Notes\n\nPhotosynthesis turns light into sugar.\n").expect("write");
+    let store = Store::open(dir.path(), crate::store::VIEW_WORKING).expect("open");
+    let documents = DocumentsConfig {
+        embed: false,
+        ..DocumentsConfig::default()
+    };
+    let filters = filters_for(documents.clone());
+    let stale_stamp = (0, 0);
+    let error = extract_and_persist_doc(
+        &store,
+        "notes.md",
+        &file,
+        &hashing::hash_bytes(b"other"),
+        stale_stamp,
+        "text/markdown",
+        &documents,
+        &ResourcesConfig::default(),
+        &filters,
+        EmbedMode::Inline,
+    )
+    .expect_err("the stamp no longer matches the file");
+    assert!(
+        matches!(error.downcast_ref::<ExtractError>(), Some(ExtractError::DocDeferred(_))),
+        "{error:#}"
+    );
+}

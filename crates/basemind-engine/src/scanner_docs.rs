@@ -32,6 +32,7 @@ use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingPreset};
 
 use crate::config::{DocumentsConfig, ResourcesConfig};
 use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc, extract_doc};
+use crate::extract::ExtractError;
 use crate::extract::doc_guard::ChunkCutovers;
 use crate::hashing::{self, Hash};
 use crate::scan_retrieval::PendingDocBatch;
@@ -281,12 +282,12 @@ pub(crate) fn extract_and_persist_doc(
     // xberg read the file by path after `hash` was taken from an earlier read; a blob stored under
     // that hash must describe those bytes, or a later revert to them would reuse the wrong text.
     if file_stamp(abs) != Some(read_stamp) {
-        anyhow::bail!("{rel} changed while it was being extracted; the next scan extracts it again");
+        return Err(ExtractError::DocDeferred(format!("{rel} changed while it was being extracted")).into());
     }
     doc.config_digest.clone_from(&filters.doc_digest);
     store
         .write_doc(hash, &doc)
-        .with_context(|| format!("write doc blob for {rel}"))?;
+        .map_err(|error| ExtractError::DocDeferred(format!("write doc blob for {rel}: {error:#}")))?;
 
     Ok(Some(pending_from_doc(&doc, rel, cfg, embed, false)))
 }
