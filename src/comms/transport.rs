@@ -27,6 +27,34 @@ pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// How long one reply may take to write before the link is dropped.
 pub const LINK_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a frame, once its first byte has arrived, may take to arrive whole before the link is
+/// dropped. A link idle between frames is by design and is not bounded here; a peer that sends part
+/// of a frame and stalls would otherwise hold its connection slot for as long as it stays connected.
+/// Local peers move a frame of [`MAX_FRAME_BYTES`] in milliseconds, so the bound is generous.
+pub const FRAME_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Run one socket read for a link, bounding it by [`FRAME_READ_TIMEOUT`] counted from when the
+/// current frame started (`started` lives on the link, so a read the caller cancels and restarts
+/// does not restart the clock). `mid_frame` is whether the link already buffers part of a frame; a
+/// read between frames has no deadline and clears `started`.
+pub async fn read_within_frame(
+    started: &mut Option<tokio::time::Instant>,
+    mid_frame: bool,
+    read: impl std::future::Future<Output = std::io::Result<usize>>,
+) -> std::io::Result<usize> {
+    if !mid_frame {
+        *started = None;
+        return read.await;
+    }
+    let deadline = *started.get_or_insert_with(tokio::time::Instant::now) + FRAME_READ_TIMEOUT;
+    tokio::time::timeout_at(deadline, read).await.unwrap_or_else(|_| {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "peer stalled mid-frame",
+        ))
+    })
+}
+
 /// Whether `buf` holds one whole length-delimited frame (`u32` big-endian length, then the body).
 /// A declared length past [`MAX_FRAME_BYTES`] is an error.
 ///
@@ -268,6 +296,32 @@ mod tests {
             "{} bytes reserved for a frame whose body has not arrived",
             link.buffered_capacity()
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn a_link_that_stalls_mid_frame_is_dropped_after_the_frame_timeout() {
+        use tokio::io::AsyncWriteExt;
+
+        let (mut client, server) = tokio::net::UnixStream::pair().expect("pair");
+        let mut link = crate::comms::frontend_uds::UdsLink::for_test(server);
+        client.write_all(&[0u8]).await.expect("one byte of a prefix");
+
+        let outcome = tokio::time::timeout(FRAME_READ_TIMEOUT * 2, link.recv()).await;
+        let error = outcome
+            .expect("the link gave up on its own before the outer timeout")
+            .expect_err("a stalled frame is an error");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn a_link_idle_between_frames_is_not_dropped_by_the_frame_timeout() {
+        let (_client, server) = tokio::net::UnixStream::pair().expect("pair");
+        let mut link = crate::comms::frontend_uds::UdsLink::for_test(server);
+
+        let outcome = tokio::time::timeout(FRAME_READ_TIMEOUT * 4, link.recv()).await;
+        assert!(outcome.is_err(), "an idle link stays open: {outcome:?}");
     }
 
     #[test]
