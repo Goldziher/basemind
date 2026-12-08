@@ -107,6 +107,10 @@ pub struct ResolveBatch {
     pub config_id: u64,
     /// The engine id the host expects facts from.
     pub engine: String,
+    /// The worker budget the host grants this call, so the helper and the host do not oversubscribe
+    /// the machine between them. `0` means the helper's own default.
+    #[serde(default)]
+    pub threads: u16,
     /// The files, each naming a range of the request body.
     pub files: Vec<BatchFile>,
 }

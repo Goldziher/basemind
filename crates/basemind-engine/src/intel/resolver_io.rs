@@ -331,6 +331,16 @@ pub(crate) fn link(path: &Path, target: Option<&Path>, canonical: bool, coverage
     record(class, path, seen, coverage);
 }
 
+/// Record one observation a resolver made outside this process: a component helper reports the
+/// paths it read, and the host folds them into the pass's probe set here so an incremental
+/// re-stitch sees them exactly as an in-process resolver's reads (ADR-0063, #848).
+///
+/// The component cannot say whether an importer probed the path, so every such observation is
+/// [`Coverage::Unprobed`]: a change to it refreshes more than strictly necessary, never less.
+pub(crate) fn note_external(class: Class, path: &Path, seen: Seen) {
+    record(class, path, seen, Coverage::Unprobed);
+}
+
 /// The entries of the directory at `path`, recording its listing.
 pub(crate) fn read_dir(path: &Path) -> io::Result<std::vec::IntoIter<io::Result<fs::DirEntry>>> {
     let listing = fs::read_dir(path).map(|entries| entries.collect::<Vec<_>>());

@@ -73,6 +73,11 @@ pub enum DegradedReason {
     Error,
     /// The engine has no ruleset, grammar or recognised file type for the file.
     Unsupported,
+    /// A component helper was killed for exceeding its memory budget (ADR-0063, #848).
+    Memory,
+    /// The component that would have produced the facts is missing or incompatible, so the
+    /// built-in engine answered instead.
+    Unavailable,
 }
 
 impl DegradedReason {
@@ -84,6 +89,8 @@ impl DegradedReason {
             Self::NonUtf8 => "non_utf8",
             Self::Error => "error",
             Self::Unsupported => "unsupported",
+            Self::Memory => "memory",
+            Self::Unavailable => "unavailable",
         }
     }
 }

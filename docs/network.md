@@ -130,6 +130,33 @@ network. A store (or the directory above it) another user could write is refused
 `basemind component install <name>`; a `file://` mirror or a store still serves, because both are
 local.
 
+## How a component runs
+
+A component is an alef stdio sidecar (ADR-0063). The supervisor spawns one child per component, on
+first need, from the verified object directory under `<data home>/components/sha256/<digest>/`, and
+stops it again when it has gone unused for its idle window (300 s by default), when the scan or the
+daemon ends, or when its restart budget is spent.
+
+The child gets a cleared environment: alef's fixed allowlist (`PATH`, `HOME`, `USER`, `LOGNAME`,
+`TMPDIR`, `TEMP`, `TMP`, `TZ`, `LANG`, `LANGUAGE`, `LC_*`, and on Windows `SYSTEMROOT`, `WINDIR`,
+`SYSTEMDRIVE`, `USERPROFILE`, `PATHEXT`, `COMSPEC`), plus `ALEF_STDIO_PROTOCOLS=1,2` and any names
+the host passes through. Its working directory is the verified object directory, never the scanned
+repository; stdin and stdout carry frames only. The child's stderr is inherited, so a helper's
+diagnostics go to the daemon's or the scan's stderr — the pinned alef release has no option to
+redirect it into a per-component log.
+
+Each helper call carries a batch: at most 256 files or 8 MiB of content, up to `max_in_flight`
+calls in flight, and the batch's `threads` field tells the helper how many workers the host grants
+it so the two do not oversubscribe the machine. A call that misses its deadline (120 s by default)
+is cancelled the only way the protocol allows: the child is killed and the next call respawns it
+within the restart budget (2 crashes per scan by default; past it the component degrades as
+`unavailable`). A helper that passes its per-component resident-set ceiling is killed too, its
+files degrade with `memory`, and the next call starts a fresh child.
+
+A daemon that owns a supervisor reaps every helper when it stops, and a scan reaps them when its
+resolve pass is done; the CLI and daemon wiring is part of the component configuration work that
+follows the registry and host layers.
+
 ## Compiled in but unused
 
 The release build enables lancedb's `remote` feature, which links an HTTP and gRPC client (`tonic`,

@@ -92,12 +92,21 @@ class ForkVersionTests(unittest.TestCase):
                 text,
             )
             text = self.module.re.sub(
-                r'(?m)^(basemind-(?:agents|engine) = \{ version = ")[^"]+(")',
+                r'(?m)^(basemind-(?:agents|engine|component-protocol) = \{ version = ")[^"]+(")',
                 rf"\g<1>{VERSION}\g<2>",
                 text,
             )
             path.write_text(text, encoding="utf-8")
         self.assertEqual([], self.problems(VERSION))
+
+    def test_a_stale_protocol_requirement_is_reported(self) -> None:
+        self.rewrite(
+            "Cargo.toml",
+            'basemind-component-protocol = { version = "0.',
+            'basemind-component-protocol = { version = "9.',
+        )
+        lines = self.problems(VERSION)
+        self.assertIn("Cargo.toml: expected 0.36.0, got 9.35.0", lines)
 
     def test_a_stale_requirement_on_a_fork_is_reported(self) -> None:
         self.rewrite(

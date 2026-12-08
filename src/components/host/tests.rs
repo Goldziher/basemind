@@ -1,0 +1,471 @@
+//! The supervisor's contract, against an in-process fake sidecar: batching, identity, crash
+//! isolation, deadlines, the memory watchdog, the restart budget, idle exit and reaping.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use basemind_component_protocol::{FileOutcome, ProbeClass, ProbeRecord, ProbeSeen};
+use basemind_engine::intel::file_resolver::{FileResolver, ResolveRequest};
+use basemind_engine::intel::model::{DegradedReason, ResolveEngine};
+
+use super::fake::{FakeControl, FakeOpener, Script, describe};
+use super::supervisor::{BatchInput, SupervisorOptions};
+use super::{ComponentLimits, HelperProxy, HostError, Limits, Supervisor};
+use crate::components::Installed;
+
+const COMPONENT: &str = "resolver-python";
+const VERSION: &str = "0.36.0";
+
+fn install(component: &str) -> Installed {
+    Installed {
+        component: component.to_owned(),
+        version: VERSION.to_owned(),
+        root: PathBuf::from("/nonexistent/components"),
+        path: PathBuf::from("/nonexistent/components/sha256/abc"),
+        digest: "ab".repeat(32),
+        from_store: false,
+    }
+}
+
+fn control() -> Arc<FakeControl> {
+    Arc::new(FakeControl::default())
+}
+
+fn options(root: &str, limits: Limits) -> SupervisorOptions {
+    let mut options = SupervisorOptions::new(root);
+    options.limits = limits;
+    options
+}
+
+fn supervisor(control: &Arc<FakeControl>, limits: Limits) -> Arc<Supervisor> {
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(control),
+    });
+    Supervisor::for_test(options("/repo", limits), opener, vec![install(COMPONENT)])
+}
+
+fn input<'a>(path: &str, language: &'a str, source: &'a [u8]) -> BatchInput<'a> {
+    BatchInput {
+        path: path.to_owned(),
+        language,
+        source,
+    }
+}
+
+fn facts(item: &FileOutcome) -> bool {
+    matches!(item, FileOutcome::Facts(_))
+}
+
+fn failure(item: &FileOutcome) -> Option<&str> {
+    match item {
+        FileOutcome::Failed(reason) => Some(reason.as_str()),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_batch_resolves_every_file_and_sends_the_threads_budget() {
+    let control = control();
+    let limits = Limits {
+        threads: 7,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a = 1"), input("b.py", "python", b"b = 2")];
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(reply.items.len(), 2);
+    assert!(reply.items.iter().all(facts));
+    assert_eq!(control.batch_sizes(), vec![2]);
+    assert_eq!(control.thread_budgets(), vec![7]);
+}
+
+#[test]
+fn a_batch_is_capped_at_the_file_limit() {
+    let control = control();
+    let limits = Limits {
+        threads: 0,
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let sources: Vec<[u8; 1]> = (0..300).map(|index| [index as u8]).collect();
+    let files: Vec<BatchInput<'_>> = sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| input(&format!("f{index}.py"), "python", source))
+        .collect();
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(reply.items.len(), 300);
+    assert_eq!(control.batch_sizes(), vec![256, 44]);
+}
+
+#[test]
+fn a_file_past_the_byte_cap_is_declined_without_a_call() {
+    let control = control();
+    let limits = Limits {
+        max_batch_bytes: 8,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let large = [0u8; 16];
+    let files = [
+        input("large.py", "python", &large),
+        input("small.py", "python", b"x = 1"),
+    ];
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    let reason = failure(&reply.items[0]).expect("the oversized file fails");
+    assert!(reason.contains("batch budget"), "unexpected reason: {reason}");
+    assert!(facts(&reply.items[1]));
+    assert_eq!(control.batch_sizes(), vec![1]);
+}
+
+#[test]
+fn a_reply_whose_identity_differs_from_the_manifest_is_refused() {
+    let control = FakeControl::with_describe(describe(COMPONENT, "9.9.9"));
+    let limits = Limits {
+        restart_budget: 0,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
+    assert_eq!(failure(&reply.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 1);
+    assert_eq!(control.alive(), 0);
+
+    // The budget is spent, so a second pass does not fork the same doomed child again.
+    let again = supervisor.resolve(COMPONENT, "ty", &[input("b.py", "python", b"b")]);
+    assert_eq!(failure(&again.items[0]), Some("unavailable"), "restart budget");
+    assert_eq!(control.opens(), 1, "the refused child was not opened again");
+}
+
+#[test]
+fn one_crash_spends_one_restart_with_two_calls_in_flight() {
+    let control = control();
+    // One call hangs, the other kills the child under it: both in-flight calls fail on the same
+    // child. The crash must be counted once, so the budget of one is not spent and the member
+    // retries can respawn.
+    control.script([Script::Hang(Duration::from_secs(2)), Script::Crash]);
+    let limits = Limits {
+        max_batch_files: 1,
+        max_in_flight: 2,
+        restart_budget: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a"), input("b.py", "python", b"b")];
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    assert!(
+        facts(&reply.items[0]),
+        "the first member's retry answers: {:?}",
+        reply.items[0]
+    );
+    assert!(
+        facts(&reply.items[1]),
+        "the second member's retry answers: {:?}",
+        reply.items[1]
+    );
+    assert!(control.opens() >= 2, "a new child was spawned for the retries");
+}
+
+#[test]
+fn a_crash_fails_only_the_member_in_flight() {
+    let control = control();
+    control.script([Script::Answer, Script::Crash, Script::Crash, Script::Answer]);
+    let limits = Limits {
+        max_batch_files: 1,
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [
+        input("a.py", "python", b"a"),
+        input("b.py", "python", b"b"),
+        input("c.py", "python", b"c"),
+    ];
+    let reply = supervisor.resolve(COMPONENT, "ty", &files);
+    assert!(facts(&reply.items[0]));
+    assert_eq!(failure(&reply.items[1]), Some("error"));
+    assert!(facts(&reply.items[2]));
+    // The two answering calls are the first batch and the third file's batch; the crash and its
+    // retry answered nothing.
+    assert_eq!(control.batch_sizes(), vec![1, 1]);
+}
+
+#[test]
+fn a_hang_is_killed_at_its_deadline() {
+    let control = control();
+    control.script([Script::Hang(Duration::from_secs(5))]);
+    let limits = Limits {
+        request_timeout: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let started = Instant::now();
+    let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
+    assert_eq!(failure(&reply.items[0]), Some("timeout"));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the deadline did not bound the call"
+    );
+    assert_eq!(control.alive(), 0);
+}
+
+#[test]
+fn an_over_budget_helper_is_killed_degraded_and_restarted() {
+    let control = control();
+    control.set_rss_mb(Some(2048));
+    let limits = Limits {
+        memory_mb: Some(1024),
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a")];
+    let over = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(failure(&over.items[0]), Some("memory"));
+    assert_eq!(control.opens(), 1);
+    assert_eq!(control.alive(), 0);
+
+    control.set_rss_mb(Some(64));
+    let again = supervisor.resolve(COMPONENT, "ty", &files);
+    assert!(facts(&again.items[0]));
+    assert_eq!(control.opens(), 2);
+}
+
+#[test]
+fn the_restart_budget_stops_the_respawns() {
+    let control = control();
+    control.script([Script::Crash, Script::Crash, Script::Crash]);
+    let limits = Limits {
+        restart_budget: 1,
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a")];
+    let first = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(failure(&first.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 2);
+
+    let second = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(failure(&second.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 2, "a spent budget must not spawn again");
+}
+
+#[test]
+fn an_idle_helper_is_stopped_after_its_idle_exit() {
+    let control = control();
+    let limits = Limits {
+        idle_exit: Duration::from_secs(60),
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let files = [input("a.py", "python", b"a")];
+    assert!(facts(&supervisor.resolve(COMPONENT, "ty", &files).items[0]));
+    assert_eq!(control.alive(), 1);
+    assert_eq!(supervisor.reap_idle(Instant::now()), 0);
+    assert_eq!(supervisor.reap_idle(Instant::now() + Duration::from_secs(61)), 1);
+    assert_eq!(control.alive(), 0);
+}
+
+#[test]
+fn the_idle_monitor_stops_a_helper_without_a_caller() {
+    let control = control();
+    let limits = Limits {
+        idle_exit: Duration::from_millis(40),
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    assert!(facts(
+        &supervisor
+            .resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")])
+            .items[0]
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while control.alive() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(control.alive(), 0, "the idle monitor did not stop the helper");
+}
+
+#[test]
+fn dropping_the_supervisor_reaps_every_helper() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(
+        options("/repo", Limits::default()),
+        opener,
+        vec![install(COMPONENT), install("resolver-go")],
+    );
+    let files = [input("a.py", "python", b"a")];
+    assert!(facts(&supervisor.resolve(COMPONENT, "ty", &files).items[0]));
+    assert!(facts(&supervisor.resolve("resolver-go", "gopls", &files).items[0]));
+    assert_eq!(control.alive(), 2);
+    drop(supervisor);
+    assert_eq!(control.alive(), 0);
+}
+
+#[test]
+fn stopping_the_supervisor_reaps_every_helper_and_a_later_call_respawns() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let files = [input("a.py", "python", b"a")];
+    assert!(facts(&supervisor.resolve(COMPONENT, "ty", &files).items[0]));
+    supervisor.stop_all();
+    assert_eq!(control.alive(), 0);
+    assert!(facts(&supervisor.resolve(COMPONENT, "ty", &files).items[0]));
+    assert_eq!(control.opens(), 2);
+}
+
+#[test]
+fn reads_from_a_reply_are_reported_for_the_host_to_fold() {
+    let control = control();
+    control.set_reads(vec![ProbeRecord {
+        path: "pkg/tsconfig.json".to_owned(),
+        absolute: false,
+        class: ProbeClass::File,
+        seen: ProbeSeen::Hashed,
+        digest: Some(vec![7; 16]),
+    }]);
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
+    assert_eq!(reply.reads.len(), 1);
+    assert_eq!(reply.reads[0].path, "pkg/tsconfig.json");
+}
+
+#[test]
+fn the_proxy_maps_wire_facts_onto_the_engine_record() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let proxy = HelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let facts = proxy.resolve(ResolveRequest {
+        path: std::path::Path::new("/repo/pkg/mod.py"),
+        language: "python",
+        source: b"def f(): pass",
+        precise: true,
+    });
+    assert_eq!(facts.language, "python");
+    assert!(facts.precise);
+    assert_eq!(facts.engine, Some(ResolveEngine::Stackgraph));
+    assert_eq!(facts.exports.len(), 1);
+    assert!(facts.degraded_reason.is_none());
+}
+
+#[test]
+fn the_proxy_maps_every_batch_outcome_in_request_order() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let proxy = HelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let requests = [
+        ResolveRequest {
+            path: std::path::Path::new("/repo/a.py"),
+            language: "python",
+            source: b"a",
+            precise: true,
+        },
+        ResolveRequest {
+            path: std::path::Path::new("/repo/b.py"),
+            language: "python",
+            source: b"b",
+            precise: true,
+        },
+    ];
+    let resolved = proxy.resolve_many(&requests);
+    assert_eq!(resolved.len(), 2);
+    assert_eq!(control.batch_sizes(), vec![2]);
+    // The fake echoes its request path into `dialect`, so each answer is proven to be its own.
+    assert_eq!(resolved[0].dialect, "a.py", "{:?}", resolved[0].dialect);
+    assert_eq!(resolved[1].dialect, "b.py", "{:?}", resolved[1].dialect);
+    assert!(
+        resolved
+            .iter()
+            .all(|facts| facts.engine == Some(ResolveEngine::Stackgraph))
+    );
+}
+
+#[test]
+fn a_memory_kill_degrades_the_proxy_record_with_memory() {
+    let control = control();
+    control.set_rss_mb(Some(4096));
+    let limits = Limits {
+        memory_mb: Some(1024),
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let proxy = HelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let facts = proxy.resolve(ResolveRequest {
+        path: std::path::Path::new("/repo/a.py"),
+        language: "python",
+        source: b"a",
+        precise: true,
+    });
+    assert_eq!(facts.degraded_reason, Some(DegradedReason::Memory));
+    assert!(facts.intra.is_empty());
+}
+
+#[test]
+fn an_unknown_component_reports_unavailable_without_spawning() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor.resolve("resolver-absent", "ty", &[input("a.py", "python", b"a")]);
+    assert_eq!(failure(&reply.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 0);
+    // The failed install is remembered: the next file is refused with the same vocabulary, not
+    // re-attempted and reported as an error.
+    let again = supervisor.resolve("resolver-absent", "ty", &[input("b.py", "python", b"b")]);
+    assert_eq!(failure(&again.items[0]), Some("unavailable"), "{:?}", again.items[0]);
+    assert_eq!(control.opens(), 0);
+}
+
+#[test]
+fn a_component_override_keeps_the_other_limits() {
+    let base = Limits::default();
+    let limits = ComponentLimits {
+        memory_mb: Some(512),
+        idle_exit: Some(Duration::from_secs(5)),
+        max_in_flight: Some(1),
+        request_timeout: None,
+    }
+    .resolve(&base);
+    assert_eq!(limits.memory_mb, Some(512));
+    assert_eq!(limits.idle_exit, Duration::from_secs(5));
+    assert_eq!(limits.max_in_flight, 1);
+    assert_eq!(limits.request_timeout, base.request_timeout);
+    assert_eq!(limits.max_batch_files, base.max_batch_files);
+}
+
+#[test]
+fn a_budget_spent_error_names_the_component() {
+    let error = HostError::RestartBudget {
+        component: COMPONENT.to_owned(),
+        restarts: 3,
+    };
+    assert_eq!(error.degrade(), "unavailable");
+    assert!(error.to_string().contains(COMPONENT));
+}
+
+#[test]
+fn a_crash_in_one_component_leaves_another_serving() {
+    let control = control();
+    control.script([Script::Crash, Script::Crash]);
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let limits = Limits {
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = Supervisor::for_test(
+        options("/repo", limits),
+        opener,
+        vec![install(COMPONENT), install("resolver-go")],
+    );
+    let files = [input("a.py", "python", b"a")];
+    let crashed = supervisor.resolve(COMPONENT, "ty", &files);
+    assert_eq!(failure(&crashed.items[0]), Some("error"));
+    let served = supervisor.resolve("resolver-go", "gopls", &files);
+    assert!(facts(&served.items[0]), "the second helper must keep serving");
+    assert_eq!(control.alive(), 1);
+}
