@@ -577,7 +577,9 @@ fn run_recent(ws: &Workspace, params: RecentChangesParams) -> Result<RecentChang
             truncated_reason: None,
             next_cursor: None,
             budgeted: false,
-            cursor_invalidated: false,
+            // A cursor here was issued against a HEAD that no longer exists (the branch was
+            // deleted or the repository re-initialised): the same stale-HEAD contract as a move.
+            cursor_invalidated: params.cursor.is_some(),
             note: Some("this repository has no commits yet".to_owned()),
         });
     };
