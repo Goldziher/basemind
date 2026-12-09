@@ -24,7 +24,7 @@ pub(super) fn cmd_rescan(
     // ~keep A running daemon is the sole index writer: hand it the scan instead of opening a second,
     // ~keep unlocked-by-it writer. Never fall through to a local scan after a daemon failure.
     #[cfg(all(feature = "comms", any(unix, windows)))]
-    if basemind::cli::rescan::daemon_is_up() {
+    if basemind::cli::rescan::daemon_takes_rescans() {
         let report =
             basemind::cli::rescan::rescan_via_daemon(root, workspace_id, group_id, (!full).then_some(abs), full)?;
         return output.forwarded(&mut out, "rescan", root, &report, None);

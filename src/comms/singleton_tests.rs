@@ -545,3 +545,17 @@ fn a_foreign_daemon_record_is_named_before_a_spawn() {
         "a record with no host is judged as before, never assumed foreign"
     );
 }
+
+#[test]
+fn a_daemon_shares_this_builds_index_only_within_one_release_minor() {
+    for (daemon, ours, expected) in [
+        ("0.35.0", "0.35.2", true),
+        ("0.35.0-rc.1", "0.35.0", true),
+        ("0.34.0", "0.35.0", false),
+        ("1.35.0", "0.35.0", false),
+        ("", "0.35.0", false),
+        ("garbage", "garbage", false),
+    ] {
+        assert_eq!(shares_release_minor(daemon, ours), expected, "{daemon} against {ours}");
+    }
+}

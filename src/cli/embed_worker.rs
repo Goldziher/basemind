@@ -414,7 +414,7 @@ pub fn run_with_ids(
     let pass = crate::embeddings::begin_embed_pass();
     #[cfg(feature = "intelligence")]
     let _pass_span = pass.span().clone().entered();
-    if super::rescan::daemon_is_up() {
+    if super::rescan::daemon_takes_rescans() {
         return via_daemon(root, workspace_id, group_id).map(Some);
     }
     let asks = Asks::of_target(&target);
