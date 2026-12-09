@@ -421,6 +421,19 @@ pub(crate) mod js {
             }
         }
 
+        /// Record what a `symlink_metadata` probe of `path` found. oxc asks for this, not `metadata`,
+        /// about nearly every candidate (it resolves a link through `canonicalize` afterwards), so it
+        /// is where an absent candidate such as a shadowing `gen.ts` is seen. A directory or a link is
+        /// not recorded here: a directory carries no state of its own, and a link is recorded by the
+        /// `canonicalize` and `metadata` calls that follow it.
+        fn record_link_probe(path: &Path, result: &io::Result<FileMetadata>) {
+            match result {
+                Ok(meta) if meta.is_dir() || meta.is_symlink() => {}
+                Ok(meta) => resolver_io::probe(path, meta.is_file(), Coverage::Probed),
+                Err(_) => resolver_io::probe(path, false, Coverage::Probed),
+            }
+        }
+
         /// The bytes at `path`, read from disk once per pass; the read is recorded on every call.
         fn read_memoised(&self, path: &Path) -> io::Result<Arc<[u8]>> {
             self.log.note(path);
@@ -459,6 +472,7 @@ pub(crate) mod js {
                 .cache
                 .symlink_metadata(path, || FileSystem::symlink_metadata(&self.inner, path));
             self.note_unless_dir(path, &result);
+            Self::record_link_probe(path, &result);
             result
         }
 
@@ -855,6 +869,27 @@ mod js_tests {
         );
         assert!(probes.contains("tsconfig.json"));
         assert!(probes.contains("lib/thing.ts"));
+    }
+
+    /// A candidate oxc found absent (`util.ts`, tried before the `util.js` it resolved to) is part of
+    /// the resolver's recorded inputs, so a rescan that finds it present sees an input changed even
+    /// though the file is not indexed.
+    #[test]
+    fn an_absent_candidate_is_recorded_as_a_resolver_input() {
+        let tmp = TempDir::new().unwrap();
+        write(tmp.path(), "util.js", "export const x = 1;\n");
+        write(tmp.path(), "app.ts", "");
+        let recording = resolver_io::Recording::begin(tmp.path(), |rel| rel.ends_with(".js") || rel == "app.ts");
+        let resolver = SpecifierResolver::for_language("typescript").unwrap();
+        resolver.begin_importer();
+        let (hit, _) = resolve(&resolver, tmp.path(), "app.ts", "./util");
+        let recorded = recording.finish();
+        assert!(hit.is_some());
+        let seen = recorded.file("util.ts").expect("the absent candidate is recorded");
+        assert_eq!(seen.seen, resolver_io::Seen::Absent);
+        assert!(seen.probed);
+        write(tmp.path(), "util.ts", "");
+        assert!(recorded.differs(tmp.path()), "the candidate appearing must differ");
     }
 
     /// A config file is read from disk once per resolver: a later importer is served the bytes read
