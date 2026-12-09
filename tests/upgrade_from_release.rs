@@ -43,6 +43,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[cfg(feature = "comms")]
+use basemind_engine::version::BLOB_FORMAT;
 use serde_json::Value;
 
 const NEW_BIN: &str = env!("CARGO_BIN_EXE_basemind");
@@ -65,11 +67,6 @@ const PIN_ENV: &str = "BASEMIND_UPGRADE_FROM_BIN";
 /// process of that release runs (`BASEMIND_PRUNE_AFTER_DAYS`), as once the launcher's retention of
 /// that release has passed.
 const NO_MARGIN: [(&str, &str); 2] = [("BASEMIND_BLOB_GC_GRACE_SECS", "0"), ("BASEMIND_PRUNE_AFTER_DAYS", "0")];
-
-/// Last release minor that keeps its blobs directly in the blobs root; later ones keep them in a
-/// namespace of their own, `v<minor>/`.
-#[cfg(feature = "comms")]
-const LAST_UNNAMESPACED_MINOR: u32 = 33;
 
 /// First release minor on the comms v2 protocol (`basemind agent ...`): its threads are in the
 /// store this build reads, where an older release's `agents` store is a generation apart.
@@ -299,16 +296,26 @@ impl Env {
             .unwrap_or_default()
     }
 
-    /// Whether the blob store holds blobs where a release of `minor` keeps them: directly in the
-    /// blobs root up to [`LAST_UNNAMESPACED_MINOR`], in `v<minor>/` after it.
+    /// The directory an old release keeps its blobs in, read from what it wrote: the blobs root for
+    /// a release before blob namespaces, `v<format>/` for a later one, whose format is the release's
+    /// own and not its minor.
     #[cfg(feature = "comms")]
-    fn holds_blobs_of(&self, minor: u32) -> bool {
+    fn blob_dir_written_by_old(&self) -> PathBuf {
         let root = self.data.join("cache").join("blobs");
-        let dir = if minor <= LAST_UNNAMESPACED_MINOR {
-            root
-        } else {
-            root.join(format!("v{minor}"))
-        };
+        if Self::holds_blobs_in(&root) {
+            return root;
+        }
+        fs::read_dir(&root)
+            .expect("the old release wrote a blob store")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|dir| Self::holds_blobs_in(dir))
+            .expect("the old release wrote blobs")
+    }
+
+    /// Whether `dir` holds blob files directly.
+    #[cfg(feature = "comms")]
+    fn holds_blobs_in(dir: &Path) -> bool {
         fs::read_dir(dir).is_ok_and(|entries| {
             entries
                 .flatten()
@@ -800,6 +807,7 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     other.ok(old, &["scan"], &[]);
     env.ok(old, &["comms", "start"], &[]);
     env.ok(old, &["comms", "status"], &[]);
+    let old_blobs = env.blob_dir_written_by_old();
 
     // The old daemon is never stopped. A writer it runs may hold the workspace for a moment; the
     // new scan names it and exits 3, and is retried, but it must get through.
@@ -834,11 +842,12 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     );
 
     // The old release, its daemon still up, answers for the repository the new build never saw.
-    // A release of this build's minor shares its namespace, which the superseded sweep never takes.
+    // A release whose blob format is this build's shares its namespace, which the superseded sweep
+    // never takes, whatever its minor.
     let minor = release_minor(&env, old);
-    let superseded = minor <= LAST_UNNAMESPACED_MINOR || minor < current_minor();
+    let superseded = old_blobs != env.data.join("cache").join("blobs").join(format!("v{BLOB_FORMAT}"));
     assert!(
-        env.holds_blobs_of(minor),
+        Env::holds_blobs_in(&old_blobs),
         "{}: the GC reaped the blobs of a running release",
         old.display()
     );
@@ -866,12 +875,12 @@ fn upgrading_while_the_old_release_s_daemon_still_runs() {
     }
     let _ = env.run(old, &["comms", "stop"], &[]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while env.holds_blobs_of(minor) && std::time::Instant::now() < deadline {
+    while Env::holds_blobs_in(&old_blobs) && std::time::Instant::now() < deadline {
         let _ = env.run(new, &["cache", "gc"], &NO_MARGIN);
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     assert!(
-        !env.holds_blobs_of(minor),
+        !Env::holds_blobs_in(&old_blobs),
         "{}: the GC kept the blobs of a release that is no longer running",
         old.display()
     );
