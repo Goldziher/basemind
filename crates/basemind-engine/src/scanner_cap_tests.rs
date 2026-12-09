@@ -81,7 +81,10 @@ fn a_raised_byte_cap_completes_without_re_extracting_the_files_the_cut_kept() {
     assert!(cut.cap_hit);
     let indexed_by_the_cut = cut.stats.updated;
 
-    let full = scan_with(dir.path(), &mut store, index_cap(64 * 1024 * 1024));
+    // Headroom over what the cut left on disk: a preallocated journal counts at its full length on
+    // Windows, so a fixed cap could already be below the usage.
+    let raised = room_for_a_few_files(&store) + 64 * 1024 * 1024;
+    let full = scan_with(dir.path(), &mut store, index_cap(raised));
     assert!(!full.cap_hit, "{full:?}");
     assert_eq!(
         full.stats.skipped_unchanged, indexed_by_the_cut,
@@ -247,14 +250,18 @@ fn a_second_pass_at_the_same_cap_keeps_the_coverage_the_first_reached() {
     let second = scan_with(dir.path(), &mut store, index_cap(cap));
     assert!(second.cap_hit);
     let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
+    // Where the cache keeps preallocated files (a Windows journal counts at its full length), the
+    // measured usage can shrink between passes and the second pass may still add files; either way
+    // the coverage is the first pass's plus whatever this one indexed, never less.
+    let held = first_done + second.stats.updated;
     assert_eq!(
         sidecar.progress_done,
-        Some(first_done),
-        "the pass that indexes nothing must not overwrite the coverage the index already holds"
+        Some(held),
+        "a pass must not overwrite the coverage the index already holds"
     );
     assert_eq!(sidecar.progress_total, Some(FILES));
     let summary = sidecar.degraded_summary().expect("still partial");
-    assert!(summary.contains(&format!("{first_done}/{FILES}")), "{summary}");
+    assert!(summary.contains(&format!("{held}/{FILES}")), "{summary}");
 }
 
 #[test]
