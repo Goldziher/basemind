@@ -64,8 +64,89 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_one() {
-    assert_eq!(PROTOCOL_VERSION, 1);
+fn the_protocol_version_is_two() {
+    // 2 adds `ResolveModule`/`Modules`; the host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 2);
+}
+
+/// A module batch round trips, defaults included, and one unanswered lookup stays `None`.
+#[test]
+fn a_module_batch_and_its_answer_round_trip() {
+    let batch = ModuleBatch {
+        config_id: 7,
+        engine: "ty".to_string(),
+        lookups: vec![
+            ModuleItem {
+                importer: "pkg/app.py".to_string(),
+                specifier: "pkg.mod".to_string(),
+                imported: Some("mod".to_string()),
+                submodule: false,
+                package: None,
+            },
+            ModuleItem {
+                importer: "pkg/app.py".to_string(),
+                specifier: ".".to_string(),
+                imported: Some("views".to_string()),
+                submodule: true,
+                package: Some("pkg/__init__.py".to_string()),
+            },
+            ModuleItem {
+                importer: "pkg/app.py".to_string(),
+                specifier: "missing".to_string(),
+                imported: None,
+                submodule: false,
+                package: None,
+            },
+        ],
+    };
+    let encoded = encode_request(&Request::ResolveModule(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::ResolveModule(batch));
+
+    let answer = ModuleBatchResult {
+        targets: vec![Some("pkg/mod.py".to_string()), Some("pkg/views.py".to_string()), None],
+        reads: vec!["pkg".to_string(), "pkg/views.py".to_string()],
+    };
+    let encoded = encode_response(&Response::Modules(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Modules(answer));
+}
+
+/// Every optional field of a module item may be absent from the wire, so a host that records
+/// neither `imported` nor `package` still asks a well-formed question.
+#[test]
+fn a_module_item_with_only_its_required_fields_decodes() {
+    let value = serde_json::json!({
+        "resolve_module": {
+            "engine": "ty",
+            "lookups": [{ "importer": "a.py", "specifier": "b" }]
+        }
+    });
+    let bytes = rmp_serde::to_vec_named(&value).expect("encode");
+    let Request::ResolveModule(batch) = decode_request(&bytes).expect("decode") else {
+        panic!("a module batch");
+    };
+    assert_eq!(batch.config_id, 0);
+    assert_eq!(batch.lookups[0].imported, None);
+    assert!(!batch.lookups[0].submodule);
+    assert_eq!(batch.lookups[0].package, None);
+}
+
+/// An empty batch and an empty answer are both valid: a stitch with nothing to ask sends neither
+/// work nor probes.
+#[test]
+fn an_empty_module_batch_round_trips() {
+    let batch = ModuleBatch {
+        config_id: 0,
+        engine: "ty".to_string(),
+        lookups: Vec::new(),
+    };
+    let encoded = encode_request(&Request::ResolveModule(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::ResolveModule(batch));
+    let answer = ModuleBatchResult {
+        targets: Vec::new(),
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Modules(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Modules(answer));
 }
 
 #[test]
@@ -174,7 +255,7 @@ fn describe_keeps_named_fields_and_ignores_an_unknown_one() {
         "component": "resolver-python",
         "version": "0.36.0+c4f1e9a07b2d3c815",
         "input_hash": "blake3:9c2e",
-        "protocol": 1,
+        "protocol": PROTOCOL_VERSION,
         "capabilities": [{
             "capability": "resolve.file",
             "languages": ["python"],

@@ -29,13 +29,17 @@ pub use codec::{
     ProtocolError, decode_describe, decode_request, decode_response, encode_describe, encode_request, encode_response,
 };
 pub use wire::{
-    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ProbeClass, ProbeRecord, ProbeSeen,
-    Request, ResolveBatch, ResolveBatchResult, Response, WireEngine, WireExportEdge, WireFileFacts, WireImportEdge,
-    WireNamedReexport, WireReexportEdge, WireResolvedEdge, content_digest, link_digest, listing_digest,
+    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ModuleBatch, ModuleBatchResult,
+    ModuleItem, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response, WireEngine,
+    WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
+    content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
-pub const PROTOCOL_VERSION: u16 = 1;
+///
+/// 2 adds [`Request::ResolveModule`] and [`Response::Modules`], the lookups the cross-file stitch
+/// asks and a per-file resolver cannot answer.
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).
