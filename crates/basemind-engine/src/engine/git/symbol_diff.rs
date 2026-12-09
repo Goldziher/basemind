@@ -49,12 +49,7 @@ impl Workspace {
 }
 
 fn resolve(repo: &crate::git::Repo, rev: &str) -> Result<String, EngineError> {
-    repo.resolve_rev(rev).map_err(|_| {
-        EngineError::invalid_argument(format!(
-            "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-            crate::quote::excerpt(rev)
-        ))
-    })
+    super::common::resolve_rev(repo, "git_diff", rev)
 }
 
 fn outline_of_blob(

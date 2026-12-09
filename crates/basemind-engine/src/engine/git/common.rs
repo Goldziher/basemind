@@ -399,6 +399,21 @@ pub(super) fn head_sha(repo: &crate::git::Repo) -> Result<String, EngineError> {
     })
 }
 
+/// Resolve `rev` to a commit sha for `tool`.
+///
+/// A revision that does not resolve in a repository with no commits is the repository's state, not
+/// the caller's argument: it is refused as `unavailable` (as [`head_sha`] does), not as an invalid
+/// argument.
+pub(super) fn resolve_rev(repo: &crate::git::Repo, tool: &str, rev: &str) -> Result<String, EngineError> {
+    repo.resolve_rev(rev).or_else(|_| {
+        head_sha(repo)?;
+        Err(EngineError::invalid_argument(format!(
+            "`{tool}`: cannot resolve revision `{}`; pass a commit, branch or tag",
+            crate::quote::excerpt(rev)
+        )))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::normalize_for_history;

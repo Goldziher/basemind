@@ -130,6 +130,33 @@ async fn git_log_and_git_blame_in_a_repository_without_commits_explain_themselve
     assert!(text.contains("basemind scan"), "the refusal names no next step: {text}");
 }
 
+/// With no commit there is no `HEAD` to diff, blame or show against: every revision-taking shape
+/// refuses as `unavailable` and names the state, never as the caller's invalid argument.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revision_shapes_in_a_repository_without_commits_refuse_as_unavailable() {
+    let (_dir, client) = started_uncommitted(&[("src/lib.rs", "pub fn alpha() {}\n")]).await;
+    let cases = [
+        ("git_diff", json!({ "path": "src/lib.rs" })),
+        ("git_diff", json!({ "path": "src/lib.rs", "from": "HEAD", "to": "HEAD" })),
+        ("git_diff", json!({ "path": "src/lib.rs", "structural": true })),
+        ("git_blame", json!({ "path": "src/lib.rs", "rev": "HEAD" })),
+        ("git_blame", json!({ "path": "src/lib.rs", "symbol": "alpha" })),
+        ("git_log", json!({ "rev": "HEAD" })),
+    ];
+    for (tool, arguments) in cases {
+        let refused = call_raw(&client, tool, arguments.clone()).await;
+        assert_eq!(refused.is_error, Some(true), "{tool} {arguments}: {refused:?}");
+        assert_eq!(
+            refused.structured_content,
+            Some(json!({ "error": "unavailable", "retryable": false })),
+            "{tool} {arguments}: a new project is not the caller's invalid argument"
+        );
+        let text = text_of(&refused);
+        assert!(text.contains("no commits yet"), "{tool} {arguments}: {text}");
+        assert!(!text.contains("rev-spec"), "{tool} {arguments}: gix text leaked: {text}");
+    }
+}
+
 /// A cursor issued before the repository lost its HEAD is refused as stale (or answered with
 /// `cursor_invalidated`), never served as a fresh empty page: the HEAD it was bound to is gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

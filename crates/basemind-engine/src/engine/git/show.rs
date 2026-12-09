@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 
-use super::common::require_git_repo;
+use super::common::{head_sha, require_git_repo};
 use crate::engine::budget::{apply_budget, keep_prefix};
 use crate::engine::error::EngineError;
 use crate::engine::tokens::bytes_to_tokens;
@@ -131,11 +131,12 @@ pub(super) fn budget_commits_with_files(
 /// changed files. The file list is held to `max_tokens`, and what it leaves out is counted.
 pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Result<GitShowResponse, EngineError> {
     let repo = require_git_repo(ws)?;
-    let full = repo.resolve_rev(sha).map_err(|_| {
-        EngineError::invalid_argument(format!(
+    let full = repo.resolve_rev(sha).or_else(|_| {
+        head_sha(repo)?;
+        Err(EngineError::invalid_argument(format!(
             "`git_log`: cannot resolve `{}`; pass a commit, branch or tag",
             crate::quote::excerpt(sha)
-        ))
+        )))
     })?;
     let info = repo.commit_record(&full).ok_or_else(|| {
         EngineError::invalid_argument(format!("`git_log`: `{}` is not a commit", crate::quote::excerpt(sha)))

@@ -7,7 +7,7 @@
 
 use super::common::{
     blame_resume_after, blame_symbol_too_large_response, blame_too_large_response, head_sha, head_snapshot_id,
-    paginate_blame_hunks, require_git_repo,
+    paginate_blame_hunks, require_git_repo, resolve_rev,
 };
 use super::fingerprint::outline_entry_for_blob;
 use super::log::reject_external_path;
@@ -39,14 +39,7 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
     // working-tree side reads the disk, and `diff_file_worktree` resolves the path before it does.
     crate::path::lexical_file(repo.workdir(), &params.path)
         .map_err(|_| crate::engine::files::outside_repository("git_diff", &params.path))?;
-    let resolve = |rev: &str| {
-        repo.resolve_rev(rev).map_err(|_| {
-            EngineError::invalid_argument(format!(
-                "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::quote::excerpt(rev)
-            ))
-        })
-    };
+    let resolve = |rev: &str| resolve_rev(repo, "git_diff", rev);
     let old_sha = resolve(&params.rev_old)?;
     let (result, to) = match params.rev_new.as_deref() {
         Some(rev_new) => {
@@ -193,12 +186,7 @@ pub(super) fn detect_lang(ws: &Workspace, path: impl AsRef<std::ffi::OsStr>) -> 
 pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Result<DiffOutlineResponse, EngineError> {
     let repo = require_git_repo(ws)?;
     let rev_spec = params.rev.as_deref().unwrap_or("HEAD");
-    let rev_sha = repo.resolve_rev(rev_spec).map_err(|_| {
-        EngineError::invalid_argument(format!(
-            "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-            crate::quote::excerpt(rev_spec)
-        ))
-    })?;
+    let rev_sha = resolve_rev(repo, "git_diff", rev_spec)?;
 
     let here = match detect_lang(ws, &params.path) {
         Some(lang) => git_form_outline(ws, repo, &params.path, lang)?.map(|l1| {
@@ -397,12 +385,7 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
     let repo = require_git_repo(ws)?;
     reject_external_path(&params.path)?;
     let suspect_sha = match params.rev.as_deref() {
-        Some(r) => repo.resolve_rev(r).map_err(|_| {
-            EngineError::invalid_argument(format!(
-                "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::quote::excerpt(r)
-            ))
-        })?,
+        Some(r) => resolve_rev(repo, "git_blame", r)?,
         None => head_sha(repo)?,
     };
     let range = match (params.line_start, params.line_end) {
@@ -468,12 +451,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
     reject_external_path(&params.path)?;
     let kind = params.kind.as_deref().map(parse_kind).transpose()?;
     let suspect_sha = match params.rev.as_deref() {
-        Some(r) => repo.resolve_rev(r).map_err(|_| {
-            EngineError::invalid_argument(format!(
-                "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::quote::excerpt(r)
-            ))
-        })?,
+        Some(r) => resolve_rev(repo, "git_blame", r)?,
         None => head_sha(repo)?,
     };
     let at = params.rev.as_deref().unwrap_or("HEAD");
