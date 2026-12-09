@@ -353,7 +353,7 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_log",
             json!({ "rev": "nope" }),
-            r#"`git_log`: cannot resolve `nope`: rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_log`: cannot resolve `nope`; pass a commit, branch or tag"#,
         ),
         (
             "git_log",
@@ -418,12 +418,12 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_blame",
             json!({ "path": "missing.rs", "line": 1 }),
-            r#"`git_blame`: no file `missing.rs` at c48e32cbf7dde9e9c1a4ee2a1decb1560000d2d6"#,
+            r#"`git_blame`: no file `missing.rs` at `c48e32cbf7dde9e9c1a4ee2a1decb1560000d2d6`"#,
         ),
         (
             "git_blame",
             json!({ "path": "src/lib.rs", "rev": "nope" }),
-            r#"resolve_rev(nope): rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_blame`: cannot resolve revision `nope`; pass a commit, branch or tag"#,
         ),
         (
             "git_blame",
@@ -483,12 +483,12 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_diff",
             json!({ "path": "src/lib.rs", "from": "nope" }),
-            r#"`git_diff`: cannot resolve revision `nope`: rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_diff`: cannot resolve revision `nope`; pass a commit, branch or tag"#,
         ),
         (
             "git_diff",
             json!({ "path": "src/lib.rs", "from": "HEAD", "to": "nope" }),
-            r#"`git_diff`: cannot resolve revision `nope`: rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_diff`: cannot resolve revision `nope`; pass a commit, branch or tag"#,
         ),
         (
             "git_diff",
@@ -498,12 +498,12 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_diff",
             json!({ "path": "missing.rs", "structural": true }),
-            r#"path not present in current view or at HEAD: missing.rs"#,
+            r#"`path` not present in the current view or at `HEAD`: `missing.rs`; locate it with `find_files`"#,
         ),
         (
             "git_diff",
             json!({ "path": "src/lib.rs", "structural": true, "from": "nope" }),
-            r#"resolve_rev(nope): rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_diff`: cannot resolve revision `nope`; pass a commit, branch or tag"#,
         ),
     ];
     let mut rows = Vec::new();

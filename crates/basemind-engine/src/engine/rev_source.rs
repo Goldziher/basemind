@@ -87,21 +87,22 @@ impl RevSource {
     pub(crate) fn load(&self, tool: &str, path: &RelPath) -> Result<Vec<u8>, EngineError> {
         self.read(path).map_err(|reason| {
             let short = self.short();
+            let shown = crate::quote::excerpt(&path.to_string());
             let message = match reason {
                 RevReadError::Absent => format!(
-                    "`{tool}`: `{path}` is not in revision {short}: it was added after it, or renamed or deleted \
+                    "`{tool}`: `{shown}` is not in revision {short}: it was added after it, or renamed or deleted \
                      before it. Locate the file as it is named there with `find_files {{\"query\":\"…\"}}` in \
                      this view."
                 ),
                 RevReadError::TooLarge => format!(
-                    "`{tool}`: `{path}` at revision {short} is larger than {} bytes (`scan.max_file_bytes`) and is \
+                    "`{tool}`: `{shown}` at revision {short} is larger than {} bytes (`scan.max_file_bytes`) and is \
                      not read whole.",
                     self.max_bytes
                 ),
                 RevReadError::Unreadable(error) => {
-                    format!("`{tool}`: `{path}` at revision {short} could not be read from git: {error}")
+                    format!("`{tool}`: `{shown}` at revision {short} could not be read from git: {error}")
                 }
-                RevReadError::Cancelled => format!("`{tool}`: the call was cancelled before `{path}` was read"),
+                RevReadError::Cancelled => format!("`{tool}`: the call was cancelled before `{shown}` was read"),
             };
             EngineError::invalid_argument(message)
         })
@@ -161,20 +162,21 @@ impl ContentSource {
         match self {
             Self::Rev(rev) => rev.load(tool, path),
             Self::Tree { max_bytes, .. } => self.read(path).map_err(|reason| {
+                let shown = crate::quote::excerpt(&path.to_string());
                 let message = match reason {
                     RevReadError::Absent => format!(
-                        "`{tool}`: `{path}` is not in the source tree this workspace indexes. Locate the file as \
+                        "`{tool}`: `{shown}` is not in the source tree this workspace indexes. Locate the file as \
                          it is named there with `find_files {{\"query\":\"…\"}}` in this view."
                     ),
                     RevReadError::TooLarge => format!(
-                        "`{tool}`: `{path}` in the source tree is larger than {max_bytes} bytes \
+                        "`{tool}`: `{shown}` in the source tree is larger than {max_bytes} bytes \
                          (`scan.max_file_bytes`) and is not read whole."
                     ),
                     RevReadError::Unreadable(error) => {
-                        format!("`{tool}`: `{path}` could not be read from the source tree: {error}")
+                        format!("`{tool}`: `{shown}` could not be read from the source tree: {error}")
                     }
                     RevReadError::Cancelled => {
-                        format!("`{tool}`: the call was cancelled before `{path}` was read")
+                        format!("`{tool}`: the call was cancelled before `{shown}` was read")
                     }
                 };
                 EngineError::invalid_argument(message)
@@ -192,14 +194,15 @@ impl ContentSource {
         if store.lookup(path).is_some() || store.lookup_doc(path).is_some() {
             return Ok(());
         }
+        let shown = crate::quote::excerpt(&path.to_string());
         let message = match self {
             Self::Rev(rev) => format!(
-                "`{tool}`: `{path}` is not indexed in revision {}. Locate the file as it is named there with \
+                "`{tool}`: `{shown}` is not indexed in revision {}. Locate the file as it is named there with \
                  `find_files {{\"query\":\"…\"}}` in this view.",
                 rev.short()
             ),
             Self::Tree { .. } => format!(
-                "`{tool}`: `{path}` is not indexed in this workspace's source tree. Locate the file as it is \
+                "`{tool}`: `{shown}` is not indexed in this workspace's source tree. Locate the file as it is \
                  named there with `find_files {{\"query\":\"…\"}}` in this view."
             ),
         };

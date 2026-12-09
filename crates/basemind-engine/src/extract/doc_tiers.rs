@@ -125,7 +125,8 @@ pub fn extractor_filter_refusal(cfg: &DocumentsConfig, entity: Option<&str>, key
         .collect();
     (!accepted.iter().any(|known| known.eq_ignore_ascii_case(entity))).then(|| {
         format!(
-            "unknown `entity` {entity:?}: no document can carry it. Accepted categories: {}.",
+            "unknown `entity` `{}`: no document can carry it. Accepted categories: {}.",
+            crate::quote::excerpt(entity),
             accepted.join(", ")
         )
     })

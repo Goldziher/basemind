@@ -142,7 +142,7 @@ async fn every_code_read_refusal_keeps_its_exact_words() {
         ),
         (
             json!({ "path": "src/outline.rs", "symbol": "render", "kind": "bogus" }),
-            r#"`code_read`: invalid kind Some("bogus"): unknown symbol kind: bogus"#,
+            r#"`code_read`: invalid `kind`: unknown symbol kind: bogus"#,
         ),
         (
             json!({ "path": "src/outline.rs", "symbol": "render", "line": 1 }),
@@ -162,11 +162,11 @@ async fn every_code_read_refusal_keeps_its_exact_words() {
         ),
         (
             json!({ "path": "src/late.rs", "symbol": "late" }),
-            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
+            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan` with this path and retry; if it is still missing the file is ignored or not a supported language."#,
         ),
         (
             json!({ "path": "src/late.rs", "line": 1 }),
-            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan {"paths":["src/late.rs"]}` and retry; if it is still missing the file is ignored or not a supported language."#,
+            r#"`code_read`: `src/late.rs` exists but is not indexed. Run `index_rescan` with this path and retry; if it is still missing the file is ignored or not a supported language."#,
         ),
     ];
     let mut rows = Vec::new();

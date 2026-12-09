@@ -250,7 +250,7 @@ fn run_expand(ws: &Workspace, params: ExpandParams) -> Result<ExpandResponse, En
         .as_deref()
         .map(parse_kind)
         .transpose()
-        .map_err(|e| EngineError::invalid_argument(format!("`code_read`: invalid kind {:?}: {e}", params.kind)))?;
+        .map_err(|e| EngineError::invalid_argument(format!("`code_read`: invalid `kind`: {e}")))?;
 
     let content = ContentSource::of(ws, "code_read")?;
     let (indexed, entry, source) = {

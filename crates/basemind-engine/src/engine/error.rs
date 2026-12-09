@@ -273,6 +273,11 @@ fn git_error(error: &crate::git::GitError) -> EngineError {
         GitError::NotARepo(_) => EngineError::Unavailable("this workspace is not inside a git repository".to_string()),
         GitError::OutsideRepo(_) => EngineError::InvalidArgument(error.to_string()),
         GitError::NoWorkTree { .. } => EngineError::Unavailable(error.to_string()),
+        // A revision that reached here may be the caller's or the engine's (a parent lookup), so
+        // the failure stays internal; the value is still bounded and gix's text is not repeated.
+        GitError::RevParse { rev, .. } => {
+            EngineError::Internal(format!("could not resolve revision `{}`", crate::quote::excerpt(rev)))
+        }
         _ => EngineError::Internal(error.to_string()),
     }
 }

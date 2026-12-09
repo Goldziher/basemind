@@ -173,7 +173,7 @@ pub(super) fn retrieve(
         None => hits,
     };
     Ok(CodeSearchRanking {
-        query,
+        query: crate::quote::excerpt(&query),
         truncated_reason: (hydrated.omitted > 0).then(|| "stale_chunks".to_string()),
         omitted: hydrated.omitted,
         hits,

@@ -408,8 +408,12 @@ pub(super) fn run_symbol_history(
     let kind = params.kind.as_deref().map(parse_kind).transpose()?;
     let encoding = params.encoding;
     let limit = params.limit.unwrap_or(20).min(100) as usize;
-    let lang = detect_lang(ws, &params.path)
-        .ok_or_else(|| EngineError::invalid_argument(format!("unsupported language: {}", params.path)))?;
+    let lang = detect_lang(ws, &params.path).ok_or_else(|| {
+        EngineError::invalid_argument(format!(
+            "`git_log`: `{}` is not in a language whose symbols have a history; locate it with `find_files`",
+            crate::quote::excerpt(&params.path.to_string())
+        ))
+    })?;
     let hash_mode = match params.hash_mode.as_deref() {
         Some(s) => parse_hash_mode(s)?,
         None => HashMode::Normalized,
