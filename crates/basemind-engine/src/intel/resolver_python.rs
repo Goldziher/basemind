@@ -89,8 +89,9 @@ impl PythonResolver {
     }
 
     /// A resolver that asks ty's module resolver over `files` (the indexed repo-relative paths)
-    /// first, and falls back to path arithmetic when ty misses or cannot be built.
-    #[cfg(feature = "code-intel-python")]
+    /// first, and falls back to path arithmetic when ty misses or cannot be built. Tests build a
+    /// resolver this way; the stitch starts from [`for_stitch`](Self::for_stitch).
+    #[cfg(all(test, feature = "code-intel-python"))]
     pub(crate) fn with_ty<'a>(files: impl IntoIterator<Item = &'a str>) -> Self {
         Self::default().ty_over(files)
     }

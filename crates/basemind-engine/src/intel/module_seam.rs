@@ -58,10 +58,12 @@ impl ModuleAnswer {
 /// A module-resolution engine the stitch can ask before the ones compiled into the core.
 ///
 /// Implementations are synchronous, infallible and stateless: an engine that cannot answer returns
-/// [`ModuleAnswer::none`] (or [`ModuleAnswer::missed`] with the paths it tried), and a panic is
-/// contained by the caller. Both methods take everything they need — the importer, the import and
-/// the package file — because the stitch calls them concurrently from rayon workers and re-checks
-/// re-export hops without any per-importer notification.
+/// [`ModuleAnswer::none`] (or [`ModuleAnswer::missed`] with the paths it tried). A panic is not
+/// contained per lookup — the resolve pass is the enclosing lane, so one aborting lookup degrades
+/// the whole pass — and an implementation must therefore turn every failure into a miss. Both
+/// methods take everything they need (the importer, the import, the package file) because the
+/// stitch calls them concurrently from rayon workers and re-checks re-export hops without any
+/// per-importer notification.
 pub trait ModuleResolver: Send + Sync {
     /// Resolve `import`'s specifier, relative to `importer` (a repo-relative forward-slashed path).
     fn resolve(&self, importer: &str, import: &ImportEdge) -> ModuleAnswer;

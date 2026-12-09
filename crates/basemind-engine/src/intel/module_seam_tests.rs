@@ -58,10 +58,7 @@ mod python {
             self.calls.fetch_add(1, Ordering::Relaxed);
             match self.target {
                 Some(target) => ModuleAnswer::hit(RelPath::new(target), self.reads.clone()),
-                None => ModuleAnswer {
-                    target: None,
-                    reads: self.reads.clone(),
-                },
+                None => ModuleAnswer::missed(self.reads.clone()),
             }
         }
     }
@@ -168,10 +165,13 @@ mod python {
     fn should_answer_before_ty_when_both_are_present() {
         let fake = Arc::new(Fake::hitting("pkg/other.py", &[]));
         let helper: Arc<dyn ModuleResolver> = fake.clone();
-        let resolver = PythonResolver::with_ty(["pkg/mod.py"]).with_helper(Some(helper));
+        // ty anchors an import on the importer, so `app.py` must be indexed for ty to answer at
+        // all; with it indexed, any reordering that puts ty first fails the assertion below.
+        let resolver = PythonResolver::with_ty(["app.py", "pkg/mod.py"]).with_helper(Some(helper));
         let mut probes = ProbeSet::default();
         let hit = resolver.resolve(Path::new("/repo"), "app.py", &import("pkg.mod", None), &mut probes);
         assert_eq!(hit.as_ref().and_then(RelPath::as_str), Some("pkg/other.py"));
+        assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
     }
 
     /// The stitch's own resolver takes the component from the store, which is the only wiring a

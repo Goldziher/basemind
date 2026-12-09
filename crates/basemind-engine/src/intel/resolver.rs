@@ -59,9 +59,9 @@ impl ProbeSet {
         self.0.insert(dir.to_string());
     }
 
-    /// Record a component's reads verbatim: files and directory listings, `""` for the root
-    /// included. The wire reports paths the engine did not probe itself, so nothing here may
-    /// normalise one away.
+    /// Record a component's probe paths verbatim: the candidate files and directory listings it
+    /// tried. The wire reports paths the engine did not probe itself, so nothing here may
+    /// normalise one away; a path no consumer queries is inert rather than wrong.
     pub(crate) fn extend_paths(&mut self, paths: &[String]) {
         self.0.extend(paths.iter().cloned());
     }
