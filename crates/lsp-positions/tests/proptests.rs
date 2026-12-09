@@ -200,3 +200,38 @@ fn trimming_whitespace_before_a_combining_mark_counts_graphemes_of_the_remainder
         Offset::string_length(line.content).grapheme_offset
     );
 }
+
+#[test]
+fn a_column_inside_a_character_resolves_to_the_start_of_that_character() {
+    let text = "a\u{e9}b";
+    let mut calculator = SpanCalculator::new(text);
+    let column = calculator.for_line_and_column(0, 0, 2).column;
+    assert_eq!((column.utf8_offset, column.utf16_offset), (1, 1));
+}
+
+#[test]
+fn a_column_past_the_end_of_the_line_resolves_to_the_end_of_the_line() {
+    let text = "a\u{e9}b";
+    let mut calculator = SpanCalculator::new(text);
+    let column = calculator.for_line_and_column(0, 0, 99).column;
+    assert_eq!(
+        (column.utf8_offset, column.utf16_offset, column.grapheme_offset),
+        (4, 3, 3)
+    );
+}
+
+#[test]
+fn a_grapheme_past_the_end_of_the_line_resolves_to_the_end_of_the_line() {
+    let text = "e\u{301}x";
+    let mut calculator = SpanCalculator::new(text);
+    let column = calculator.for_line_and_grapheme(0, 0, 99).column;
+    assert_eq!((column.utf8_offset, column.grapheme_offset), (4, 2));
+}
+
+#[test]
+fn a_grapheme_after_a_multi_code_point_cluster_starts_after_the_whole_cluster() {
+    let text = "e\u{301}x";
+    let mut calculator = SpanCalculator::new(text);
+    let column = calculator.for_line_and_grapheme(0, 0, 1).column;
+    assert_eq!(column.utf8_offset, 3);
+}
