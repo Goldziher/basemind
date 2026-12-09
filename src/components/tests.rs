@@ -553,5 +553,5 @@ fn a_helper_manager_is_built_over_the_verified_cache() {
         let text = path.to_string_lossy();
         std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned())
     };
-    assert_eq!(plain(&manager.cache_root()), plain(&fixture.root.join("cache")));
+    assert_eq!(plain(manager.cache_root()), plain(&fixture.root.join("cache")));
 }
