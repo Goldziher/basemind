@@ -12,9 +12,9 @@
 //! - [`SpecifierResolver::Js`] (feature `code-intel-js`) — Node/tsconfig-style resolution via
 //!   `oxc_resolver`. The single source of truth for the oxc config the whole crate uses.
 //! - [`SpecifierResolver::Python`] / [`SpecifierResolver::Java`] (feature `code-intel-stack`) —
-//!   pure path-arithmetic resolvers over conventional package/source-root layouts. With feature
-//!   `code-intel-python`, the stitch's Python resolver asks ty's module resolver first
-//!   (`resolver_python_ty.rs`) and keeps the path arithmetic as its fallback.
+//!   pure path-arithmetic resolvers over conventional package/source-root layouts. The stitch's
+//!   Python resolver first asks a component the host installed (`module_seam`), then ty's module
+//!   resolver when the core links it (`resolver_python_ty.rs`), then the path arithmetic.
 //!
 //! All resolvers are conservative: an ambiguous or unrecognized specifier resolves to `None` rather
 //! than a wrong guess. A miss simply leaves that import unstitched (the same fallback JS had for
@@ -57,6 +57,13 @@ impl ProbeSet {
     /// [`Self::insert_rel`] does not record.
     pub(crate) fn insert_dir(&mut self, dir: &str) {
         self.0.insert(dir.to_string());
+    }
+
+    /// Record a component's probe paths verbatim: the candidate files and directory listings it
+    /// tried. The wire reports paths the engine did not probe itself, so nothing here may
+    /// normalise one away; a path no consumer queries is inert rather than wrong.
+    pub(crate) fn extend_paths(&mut self, paths: &[String]) {
+        self.0.extend(paths.iter().cloned());
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -128,20 +135,19 @@ impl SpecifierResolver {
     }
 
     /// The resolver the cross-file stitch uses for `language`: [`for_language`](Self::for_language),
-    /// except that with feature `code-intel-python` a Python import is first resolved by ty's module
-    /// resolver over the files indexed in `store`. Build it once per worker of a stitch, like the JS
-    /// resolver, over the stitch's shared probe cache `fs`.
+    /// except that Python is built over the store so it can ask an installed component and, when the
+    /// core links it, ty's module resolver over the indexed files. Build it once per worker of a
+    /// stitch, like the JS resolver, over the stitch's shared probe cache `fs`.
     #[cfg_attr(
-        not(feature = "code-intel-python"),
-        allow(unused_variables, reason = "only the ty-backed Python resolver reads the index")
+        not(feature = "code-intel-stack"),
+        allow(unused_variables, reason = "only the Python arm reads the store")
     )]
     pub(crate) fn for_stitch(language: &str, store: &crate::store::Store, fs: &Arc<FsProbeCache>) -> Option<Self> {
-        #[cfg(feature = "code-intel-python")]
+        // The Python arm is the one that consults a component. It exists only with
+        // `code-intel-stack`; a JS-only build has no Python resolver at all.
+        #[cfg(feature = "code-intel-stack")]
         if language == "python" {
-            let files = store.index.files.keys().filter_map(RelPath::as_str);
-            return Some(Self::Python(
-                python::PythonResolver::with_ty(files).with_fs(Arc::clone(fs)),
-            ));
+            return Some(Self::Python(python::PythonResolver::for_stitch(store, fs)));
         }
         Self::for_language_cached(language, fs)
     }

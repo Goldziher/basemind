@@ -322,6 +322,29 @@ pub use fields::Store;
 pub type IndexSource = std::sync::Arc<dyn Fn() -> Option<IndexDb> + Send + Sync>;
 
 impl Store {
+    /// The module resolver an installed component backs, if the host set one.
+    ///
+    /// The cross-file stitch asks it before the engine compiled into the core, so a build without
+    /// the engine still resolves precise imports once the component is installed (ADR-0063).
+    #[must_use]
+    pub fn module_resolver(&self) -> Option<&std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>> {
+        self.module_resolver.as_ref()
+    }
+
+    /// Install `resolver` as the stitch's first module resolver, replacing any earlier one.
+    ///
+    /// Set once per store, when the host opens the workspace and knows which components are
+    /// installed. A miss falls through to the engine compiled into the core; an answer is trusted,
+    /// so the component's answers are what a `full` build would get from its own engine.
+    #[must_use]
+    pub fn with_module_resolver(
+        mut self,
+        resolver: std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>,
+    ) -> Self {
+        self.module_resolver = Some(resolver);
+        self
+    }
+
     /// The repository root this store was opened at.
     pub fn root(&self) -> &Path {
         &self.root
@@ -459,6 +482,7 @@ impl Store {
             key_order: KeyOrder::of(&index),
             index,
             index_db: Some(index_db),
+            module_resolver: None,
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]
@@ -639,6 +663,7 @@ impl Store {
             key_order: KeyOrder::of(&index),
             index,
             index_db,
+            module_resolver: None,
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]
