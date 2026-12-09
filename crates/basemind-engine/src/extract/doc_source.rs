@@ -220,16 +220,20 @@ pub(crate) fn line_ranges(text: &str, spans: &[(usize, usize)]) -> Vec<(u32, u32
 }
 
 /// The chunks of `source` and, when `embed`, the text each is embedded from: the chunk itself, with
-/// the header line in front of every CSV or TSV chunk but the first.
+/// the header line in front of every CSV or TSV chunk but the first. No embedding text is built for a
+/// document of more than `max_chunks` chunks, which is indexed without vectors. Fails with
+/// `DocTimeout` once `budget` is spent.
 pub(crate) fn chunks(
     source: &str,
     shape: Shape,
-    max_chars: usize,
-    overlap: usize,
+    limits: &ChunkLimits<'_>,
     embed: bool,
-) -> (Vec<DocChunk>, Vec<String>) {
-    let spans = spans(source, shape, max_chars, overlap);
+) -> Result<(Vec<DocChunk>, Vec<String>), super::ExtractError> {
+    let spans = spans(source, shape, limits.max_characters, limits.overlap);
+    limits.budget.check()?;
+    let embed = embed && spans.len() <= limits.max_chunks;
     let lines = line_ranges(source, &spans);
+    limits.budget.check()?;
     let header = match shape {
         Shape::Records { header: true, .. } => source.lines().next().filter(|line| !line.trim().is_empty()),
         _ => None,
@@ -256,7 +260,17 @@ pub(crate) fn chunks(
             }
         })
         .collect();
-    (chunks, dense)
+    limits.budget.check()?;
+    Ok((chunks, dense))
+}
+
+/// What bounds the chunking of one document: the size of a chunk, the chunk count past which no
+/// vectors are made, and the time chunking may take.
+pub(crate) struct ChunkLimits<'a> {
+    pub max_characters: usize,
+    pub overlap: usize,
+    pub max_chunks: usize,
+    pub budget: &'a super::text::ChunkBudget,
 }
 
 /// A document's chunks, the text they were cut from and their embedding inputs.
@@ -278,19 +292,26 @@ pub(crate) fn chunk_document(
     linear: bool,
     config: &super::DocConfig,
     embed: bool,
-) -> Chunked {
+    budget: &super::text::ChunkBudget,
+) -> Result<Chunked, super::ExtractError> {
     let content = std::mem::take(&mut result.content);
     let shape = shape.or_else(|| self::shape(&result.mime_type));
     if let Some(shape) = shape
         && let Some(source) = read(path)
     {
-        let (chunks, dense) = chunks(&source, shape, config.max_characters, config.overlap, embed);
-        return Chunked {
+        let limits = ChunkLimits {
+            max_characters: config.max_characters,
+            overlap: config.overlap,
+            max_chunks: config.max_chunks_per_document,
+            budget,
+        };
+        let (chunks, dense) = chunks(&source, shape, &limits, embed)?;
+        return Ok(Chunked {
             content: source,
             chunks,
             dense,
             from_source: true,
-        };
+        });
     }
     let inputs: Vec<super::text::ChunkInput<'_>> = match result.chunks.as_deref() {
         Some(chunks) if !linear => chunks.iter().map(super::text::ChunkInput::of_xberg).collect(),
@@ -299,14 +320,17 @@ pub(crate) fn chunk_document(
             .map(|(start, end)| super::text::ChunkInput::of_span(&content, start, end))
             .collect(),
     };
+    budget.check()?;
+    let embed = embed && inputs.len() <= config.max_chunks_per_document;
     let source = super::text::read_text_source(path, &result.mime_type);
-    let (chunks, dense) = super::text::build_chunks(&content, &result.mime_type, source.as_deref(), inputs, embed);
-    Chunked {
+    let (chunks, dense) =
+        super::text::build_chunks(&content, &result.mime_type, source.as_deref(), inputs, embed, budget)?;
+    Ok(Chunked {
         content,
         chunks,
         dense,
         from_source: false,
-    }
+    })
 }
 
 /// Bytes past the previous entity in which the next one is looked for.
