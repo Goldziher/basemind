@@ -329,12 +329,19 @@ mod tests {
     }
 
     #[test]
+    fn a_document_size_limit_beyond_the_32_bit_offset_range_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_toml(dir.path(), "[documents]\nmax_file_bytes = 4294967296\n");
+        assert!(load_daemon(dir.path()).is_err());
+    }
+
+    #[test]
     fn repo_document_scan_and_watch_knobs_are_clamped() {
         let dir = tempfile::tempdir().expect("tempdir");
         write_toml(
             dir.path(),
             "[scan]\nmax_file_bytes = 9223372036854775807\n\
-             [documents]\nmax_file_bytes = 9223372036854775807\nmax_pages = 4000000000\n\
+             [documents]\nmax_file_bytes = 4294967295\nmax_pages = 4000000000\n\
              extraction_timeout_secs = 999999\nphase_budget_secs = 999999\nmax_abandoned_extractions = 64\nmax_chunks_per_document = 4000000000\n\
              [watch]\ndebounce_ms = 0\n",
         );
