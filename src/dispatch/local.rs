@@ -68,7 +68,9 @@ fn with_history_notice(
 
 impl LocalEngine {
     /// Open the one-shot workspace over `store`. `read_only` is set when another process (the
-    /// daemon) holds the index, so this one answers from it and writes nothing.
+    /// daemon) holds the index, so this one answers from it and writes nothing. `with_history` says
+    /// the command reads the git-history index; a command that does not leaves its keyspace unopened
+    /// (a second LSM recovery per process) and carries no history notice.
     pub(crate) fn open(
         store: Store,
         root: PathBuf,
@@ -76,10 +78,12 @@ impl LocalEngine {
         repo: Option<Arc<Repo>>,
         git_cache: Arc<GitCache>,
         read_only: bool,
+        with_history: bool,
     ) -> Self {
         let history_dir = crate::git_history::shared_history_basemind_dir(&root);
-        let git_history = super::open_git_history(&history_dir, repo.is_some(), false, read_only);
-        let history_notice = (repo.is_some()
+        let has_history_repo = with_history && repo.is_some();
+        let git_history = super::open_git_history(&history_dir, has_history_repo, false, read_only);
+        let history_notice = (has_history_repo
             && git_history.is_none()
             && crate::git_history::index_enabled()
             && crate::git_history::GitHistoryIndex::exists(&history_dir))
@@ -229,3 +233,7 @@ async fn blocking(
         .await
         .unwrap_or_else(|join| Err(task_failed(&join)))
 }
+
+#[cfg(test)]
+#[path = "local_tests.rs"]
+mod tests;

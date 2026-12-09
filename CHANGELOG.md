@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Windows a document worker that aborts is reported as `worker_crashed` instead of a resource-limit failure, and the PDF and Office evaluation fixtures are checked out byte for byte (`*.pdf` and `*.docx` are binary in `.gitattributes`), so line-ending conversion no longer corrupts them
+- A one-shot CLI command that never reads git history (`code` verbs other than `code analysis`, `memory`, `docs`) no longer opens the git-history index, skipping a second LSM recovery per process (#782)
 - Files of one Java package no longer form a false import cycle: their implicit same-package edges carry their own kind (`EdgeKinds::PACKAGE`, `INDEX_FORMAT` 42, so the index rebuilds), which importer and impact answers follow and `basemind code cycles` leaves out unless `--include-package-edges` is given (#898)
 - `basemind index import` refuses a manifest that lists a blob larger than the codec's 512 MiB bound before it reads anything, and stages each blob to disk in chunks instead of holding it whole, keeping only its envelope prefix for the schema check
 - A document whose stat fails is reported as failed with the path and error instead of being chunked as if empty, and `[documents] max_file_bytes` above 4 GiB - 1 is rejected, since chunk offsets are 32-bit and would saturate

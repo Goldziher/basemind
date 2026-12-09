@@ -23,6 +23,7 @@ fn engine(root: &std::path::Path) -> LocalEngine {
         None,
         cache,
         false,
+        true,
     )
 }
 

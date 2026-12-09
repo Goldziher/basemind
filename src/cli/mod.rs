@@ -97,6 +97,19 @@ pub enum ToolCmd {
     Overview(overview::OverviewArgs),
 }
 
+impl ToolCmd {
+    /// Whether the command may read the git-history index. Only the verbs that provably never reach
+    /// it answer `false`; `code analysis` can (co-change evidence), and `admin`, `status` and
+    /// `overview` stay conservative.
+    fn reads_git_history(&self) -> bool {
+        match self {
+            Self::Code(code::CodeCmd::Analysis(_)) => true,
+            Self::Code(_) | Self::Memory(_) | Self::Docs(_) => false,
+            Self::Git(_) | Self::Admin(_) | Self::Status | Self::Overview(_) => true,
+        }
+    }
+}
+
 /// Resolve a user-supplied CLI path into the repo-relative `RelPath` key the index is keyed by
 /// (scanner-produced: no leading `./`, never absolute). Every path argument of every tool subcommand
 /// goes through this, so `/abs/repo/src/foo.rs`, `./src/foo.rs` and `src/foo.rs` are the same file.
@@ -198,7 +211,8 @@ pub fn run(
             ToolCmd::Git(git) if git::reads_only_the_repository(git) => context::Forward::AnyView,
             _ => context::Forward::WorkingView,
         };
-        let tools = context::build_tools(root, view, workspace_id, group_id, documents, forward).await?;
+        let with_history = cmd.reads_git_history();
+        let tools = context::build_tools(root, view, workspace_id, group_id, documents, forward, with_history).await?;
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
         let opts = Emit {
@@ -235,6 +249,27 @@ mod memory_busy_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(clap::Parser)]
+    struct Probe {
+        #[command(subcommand)]
+        cmd: ToolCmd,
+    }
+
+    /// Only verbs that never reach the git-history index skip opening it.
+    #[test]
+    fn only_verbs_that_never_read_history_skip_the_history_index() {
+        for (argv, reads) in [
+            (&["probe", "code", "symbols", "name"][..], false),
+            (&["probe", "code", "grep", "name"][..], false),
+            (&["probe", "code", "cycles"][..], true),
+            (&["probe", "git", "log"][..], true),
+            (&["probe", "status"][..], true),
+        ] {
+            let probe = <Probe as clap::Parser>::try_parse_from(argv).expect("parse");
+            assert_eq!(probe.cmd.reads_git_history(), reads, "{argv:?}");
+        }
+    }
 
     /// A rescan refused because another process holds the workspace lock exits `3`, as every other
     /// lock contention does, not `1`.
