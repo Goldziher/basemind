@@ -15,9 +15,10 @@ name = "basemind_component_protocol"
 path = "src/lib.rs"
 
 [dependencies]
-# ~keep A producer links alef's framed stdio helpers and manifest shape, never its loader: the
-# ~keep runtime and ABI move together and alef asks every host to pin both exactly until 1.0.
-alef-component-runtime = "=0.134.17"
+# ~keep A producer calls alef's framed stdio helpers and reads its manifest shape; Cargo links the
+# ~keep whole runtime (download, cache, loader) with it, which a sidecar already links anyway. The
+# ~keep pin lives in the workspace table so the host and its components cannot drift apart.
+alef-component-runtime = { workspace = true }
 blake3 = "1"
 rmp-serde = "1"
 schemars = { version = "1.2", optional = true }

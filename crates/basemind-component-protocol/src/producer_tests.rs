@@ -1,12 +1,13 @@
 //! The sidecar loop over real pipes: describe, both framings, dispatch and the failure split.
 
 use std::io::{PipeReader, PipeWriter};
+use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
 use alef_component_runtime::ComponentManifest;
 use alef_component_runtime::stdio::{
-    BinaryFrame, BinaryFrameKind, MAX_FRAME_SIZE, StdioRequest, decode_response_header, encode_call_header,
-    read_binary_frame, read_frame, write_binary_frame, write_frame,
+    BinaryFrame, BinaryFrameKind, MAX_FRAME_SIZE, StdioRequest, StdioResponse, decode_response_header,
+    encode_call_header, read_binary_frame, read_frame, write_binary_frame, write_frame,
 };
 use serde_json::{Value, json};
 
@@ -94,16 +95,6 @@ fn manifest() -> ComponentManifest {
     serde_json::from_value(manifest_json()).expect("the fixture is a manifest")
 }
 
-/// The bytes of a protocol-1 envelope's `payload` array.
-fn payload_bytes(envelope: &Value) -> Vec<u8> {
-    envelope["payload"]
-        .as_array()
-        .expect("payload bytes")
-        .iter()
-        .map(|byte| u8::try_from(byte.as_u64().expect("a byte")).expect("a byte"))
-        .collect()
-}
-
 /// One live sidecar: the host writes requests and reads answers; dropping the writer ends it.
 struct Sidecar {
     host_read: PipeReader,
@@ -128,16 +119,18 @@ fn start(component: Echo, protocols: &'static str) -> Sidecar {
 }
 
 impl Sidecar {
+    /// Describe, decoded with alef's own envelope type so a malformed answer cannot pass here and
+    /// fail in the host.
     fn describe(&mut self) -> Value {
         let frame = serde_json::to_vec(&StdioRequest::Describe).expect("encode describe");
         write_frame(&mut self.host_write, &frame).expect("write describe");
         let answer = read_frame(&mut self.host_read).expect("read describe answer");
-        let envelope: Value = serde_json::from_slice(&answer).expect("describe envelope");
-        assert_eq!(envelope["status"], 0, "describe failed: {envelope}");
-        serde_json::from_slice(&payload_bytes(&envelope)).expect("descriptor json")
+        let envelope: StdioResponse = serde_json::from_slice(&answer).expect("describe envelope");
+        assert_eq!(envelope.status, 0, "describe failed");
+        serde_json::from_slice(&envelope.payload).expect("descriptor json")
     }
 
-    fn json_call(&mut self, request: &StdioRequest) -> Value {
+    fn json_call(&mut self, request: &StdioRequest) -> StdioResponse {
         let frame = serde_json::to_vec(request).expect("encode call");
         write_frame(&mut self.host_write, &frame).expect("write call");
         let answer = read_frame(&mut self.host_read).expect("read call answer");
@@ -221,11 +214,11 @@ fn should_send_describe_to_the_component_and_refuse_a_second_handshake() {
         method: METHOD_DESCRIBE.to_string(),
         payload: Vec::new(),
     });
-    assert_eq!(answer["status"], 0);
-    assert_eq!(payload_bytes(&answer), b"basemind-describe");
+    assert_eq!(answer.status, 0);
+    assert_eq!(answer.payload, b"basemind-describe");
 
     let again = sidecar.json_call(&StdioRequest::Describe);
-    assert_eq!(again["status"], STATUS_INVALID_ARGUMENT);
+    assert_eq!(again.status, STATUS_INVALID_ARGUMENT);
 
     let payload = pack_call(b"still", b"here").expect("pack");
     let answer = sidecar.json_call(&StdioRequest::Call {
@@ -233,7 +226,7 @@ fn should_send_describe_to_the_component_and_refuse_a_second_handshake() {
         method: METHOD_CALL.to_string(),
         payload,
     });
-    assert_eq!(answer["status"], 0);
+    assert_eq!(answer.status, 0);
 }
 
 /// A host mistake gets a status and leaves the connection usable.
@@ -313,9 +306,47 @@ fn should_require_describe_as_the_first_frame() {
     let frame = serde_json::to_vec(&request).expect("encode call");
     write_frame(&mut sidecar.host_write, &frame).expect("write call");
     let answer = read_frame(&mut sidecar.host_read).expect("read refusal");
-    let envelope: Value = serde_json::from_slice(&answer).expect("refusal envelope");
-    assert_eq!(envelope["status"], STATUS_INVALID_ARGUMENT);
+    let envelope: StdioResponse = serde_json::from_slice(&answer).expect("refusal envelope");
+    assert_eq!(envelope.status, STATUS_INVALID_ARGUMENT);
     assert!(matches!(sidecar.finish(), Err(ServeError::DescribeRequired)));
+}
+
+/// The transport spec asks a sidecar to ignore unknown fields in `describe`; a field a later host
+/// adds must not end the handshake.
+#[test]
+fn should_ignore_an_unknown_field_in_the_describe_request() {
+    let mut sidecar = start(Echo::new(), "1,2");
+    let frame = serde_json::to_vec(&json!({ "op": "describe", "future_field": true })).expect("encode");
+    write_frame(&mut sidecar.host_write, &frame).expect("write describe");
+    let answer = read_frame(&mut sidecar.host_read).expect("read describe answer");
+    let envelope: StdioResponse = serde_json::from_slice(&answer).expect("describe envelope");
+    assert_eq!(envelope.status, 0);
+}
+
+/// A call header that does not decode is answered, not fatal: the frame carries the id, and the
+/// host reads a nonzero status as a failed call.
+#[test]
+fn should_answer_a_call_header_that_does_not_decode() {
+    let mut sidecar = start(Echo::new(), "1,2");
+    sidecar.describe();
+    // A contract length past the end of the header.
+    write_binary_frame(&mut sidecar.host_write, BinaryFrameKind::Call, 5, b"\x09\x00ab", b"").expect("write frame");
+    let answer = read_binary_frame(&mut sidecar.host_read).expect("read answer");
+    assert_eq!(answer.id, 5);
+    assert_eq!(
+        decode_response_header(&answer.header).expect("status"),
+        STATUS_INVALID_ARGUMENT
+    );
+    assert!(
+        String::from_utf8_lossy(&answer.payload).contains("call header"),
+        "{}",
+        String::from_utf8_lossy(&answer.payload)
+    );
+
+    let payload = pack_call(b"still", b"here").expect("pack");
+    let answer = sidecar.binary_call(6, CONTRACT, METHOD_CALL, &payload);
+    assert_eq!(decode_response_header(&answer.header).expect("status"), 0);
+    assert_eq!(answer.payload, b"stillhere");
 }
 
 /// A frame the negotiated protocol does not carry ends the connection.
@@ -344,8 +375,8 @@ fn should_answer_a_protocol_one_call() {
         method: METHOD_CALL.to_string(),
         payload,
     });
-    assert_eq!(envelope["status"], 0);
-    assert_eq!(payload_bytes(&envelope), b"jsonenvelope");
+    assert_eq!(envelope.status, 0);
+    assert_eq!(envelope.payload, b"jsonenvelope");
 }
 
 /// An answer larger than a frame is reported as the component's failure instead of ending the
@@ -379,8 +410,8 @@ fn should_report_a_protocol_one_answer_that_outgrows_the_frame() {
         method: METHOD_CALL.to_string(),
         payload,
     });
-    assert_eq!(envelope["status"], STATUS_INTERNAL_ERROR);
-    let message = String::from_utf8(payload_bytes(&envelope)).expect("utf8");
+    assert_eq!(envelope.status, STATUS_INTERNAL_ERROR);
+    let message = String::from_utf8(envelope.payload).expect("utf8");
     assert!(message.contains("protocol 2"), "{message}");
 }
 
@@ -389,7 +420,9 @@ fn should_report_a_protocol_one_answer_that_outgrows_the_frame() {
 fn should_report_eof_as_an_error() {
     let mut sidecar = start(Echo::new(), "1,2");
     sidecar.describe();
-    assert!(matches!(sidecar.finish(), Err(ServeError::Frame(_))));
+    let error = sidecar.finish().expect_err("EOF is not a clean exit");
+    assert!(matches!(error, ServeError::Frame(_)));
+    assert!(error.to_string().contains("stream closed"), "{error}");
 }
 
 /// A missing manifest names the path it read.
@@ -399,4 +432,35 @@ fn should_name_the_path_of_an_unreadable_manifest() {
     let error = read_manifest(&path).expect_err("a missing manifest is an error");
     let text = error.to_string();
     assert!(text.contains("component-manifest-that-does-not-exist"), "{text}");
+}
+
+/// The manifest sits in the installed object directory, which is the executable's own directory.
+#[test]
+fn should_locate_the_manifest_beside_the_executable() {
+    let executable = Path::new("/opt/basemind/components/sha256/abc/resolver-python");
+    assert_eq!(
+        manifest_path(None, Some(executable)),
+        Path::new("/opt/basemind/components/sha256/abc/component.json")
+    );
+}
+
+/// An explicit path wins, which is what a sidecar run from a build tree needs.
+#[test]
+fn should_prefer_an_explicit_manifest_path() {
+    let path = PathBuf::from("/tmp/basemind-component.json");
+    assert_eq!(manifest_path(Some(path.clone()), Some(Path::new("/opt/comp"))), path);
+}
+
+/// When the platform cannot report the executable's path, the working directory is the object
+/// directory alef set, so the bare name still finds it.
+#[test]
+fn should_fall_back_to_the_working_directory_manifest() {
+    assert_eq!(manifest_path(None, None), Path::new("component.json"));
+}
+
+/// A directory is named as such instead of surfacing a raw read error.
+#[test]
+fn should_refuse_a_manifest_that_is_not_a_file() {
+    let error = read_manifest(&std::env::temp_dir()).expect_err("a directory is not a manifest");
+    assert!(error.to_string().contains("is not a file"), "{error}");
 }
