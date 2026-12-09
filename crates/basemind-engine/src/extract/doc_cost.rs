@@ -172,7 +172,9 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// Sum of the uncompressed sizes recorded in a zip's central directory, without inflating anything.
-/// A zip64 size (`0xFFFFFFFF`) counts as 4 GiB. `None` when the directory cannot be located.
+/// The directory is walked by its recorded byte length, not the end record's entry count, which a
+/// crafted archive can understate. A zip64 size (`0xFFFFFFFF`) counts as 4 GiB. `None` when the
+/// directory cannot be located.
 fn zip_uncompressed_bytes(bytes: &[u8]) -> Option<u64> {
     const EOCD_SIG: &[u8] = b"PK\x05\x06";
     const CD_SIG: &[u8] = b"PK\x01\x02";
@@ -181,10 +183,11 @@ fn zip_uncompressed_bytes(bytes: &[u8]) -> Option<u64> {
     let eocd = (tail_start..=bytes.len().checked_sub(EOCD_MIN)?)
         .rev()
         .find(|&i| bytes.get(i..i + 4) == Some(EOCD_SIG))?;
-    let entries = le_u16(bytes, eocd + 10)? as usize;
+    let directory_len = le_u32(bytes, eocd + 12)? as usize;
     let mut at = le_u32(bytes, eocd + 16)? as usize;
+    let directory_end = at.checked_add(directory_len)?;
     let mut total: u64 = 0;
-    for _ in 0..entries {
+    while at < directory_end {
         if bytes.get(at..at + 4)? != CD_SIG {
             return None;
         }
@@ -232,6 +235,22 @@ mod tests {
         eocd[16..20].copy_from_slice(&cd_offset.to_le_bytes());
         out.extend_from_slice(&eocd);
         out
+    }
+
+    #[test]
+    fn a_zip_end_record_understating_its_entry_count_cannot_hide_entries() {
+        let mut zip = zip_with_entries(&[1000, 2000, 3000]);
+        let eocd = zip.len() - 22;
+        zip[eocd + 10..eocd + 12].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(zip_uncompressed_bytes(&zip), Some(6000));
+    }
+
+    #[test]
+    fn a_zip_end_record_overstating_its_entry_count_is_still_summed() {
+        let mut zip = zip_with_entries(&[1000, 2000]);
+        let eocd = zip.len() - 22;
+        zip[eocd + 10..eocd + 12].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert_eq!(zip_uncompressed_bytes(&zip), Some(3000));
     }
 
     #[test]

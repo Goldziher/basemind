@@ -219,7 +219,7 @@ fn build_chunks_byte_span_slices_source_text_for_markdown() {
                    ## Running tests\n\nRun the test suite with the runner.\n";
     let second = "## Running tests\n\nRun the test suite with the runner.";
     let inputs = vec![input_at(content, "# Title"), input_at(content, second)];
-    let (chunks, _) = build_chunks(content, "text/markdown", Some(source), inputs, false);
+    let (chunks, _) = build_chunks(content, "text/markdown", Some(source), inputs, false, &ChunkBudget::unbounded()).unwrap();
     let slice = |chunk: &super::super::DocChunk| &source[chunk.byte_start as usize..chunk.byte_end as usize];
     assert_eq!(slice(&chunks[0]), "# Title");
     assert_eq!(slice(&chunks[1]), second);
@@ -231,7 +231,7 @@ fn build_chunks_byte_span_slices_source_text_for_markdown() {
 fn a_source_the_extractor_left_alone_keeps_its_offsets() {
     let source = "alpha line\nbeta line\ngamma line\n";
     let inputs = vec![input_at(source, "beta line")];
-    let (chunks, _) = build_chunks(source, "text/plain", Some(source), inputs, false);
+    let (chunks, _) = build_chunks(source, "text/plain", Some(source), inputs, false, &ChunkBudget::unbounded()).unwrap();
     assert_eq!((chunks[0].byte_start, chunks[0].byte_end), (11, 20));
 }
 
@@ -309,7 +309,7 @@ fn locating_chunks_of_a_long_single_line_source_stays_linear() {
         .map(|i| &source[i * 1000..(i + 1) * 1000])
         .collect();
     let started = std::time::Instant::now();
-    let (located, _) = locate_chunks(&source, chunks.iter().copied());
+    let (located, _) = locate_chunks(&source, chunks.iter().copied(), &ChunkBudget::unbounded()).unwrap();
     assert_eq!(located.len(), chunks.len());
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
@@ -317,4 +317,27 @@ fn locating_chunks_of_a_long_single_line_source_stays_linear() {
         chunks.len(),
         started.elapsed()
     );
+}
+
+#[test]
+fn building_chunks_past_the_time_budget_is_a_document_timeout() {
+    let source = "alpha line\nbeta line\n";
+    let spent = ChunkBudget::new(std::time::Duration::ZERO);
+    let error = build_chunks(
+        source,
+        "text/plain",
+        Some(source),
+        vec![input_at(source, "beta line")],
+        false,
+        &spent,
+    )
+    .unwrap_err();
+    assert!(matches!(error, super::super::ExtractError::DocTimeout(d) if d.is_zero()), "{error:?}");
+}
+
+#[test]
+fn locating_chunks_past_the_time_budget_is_a_document_timeout() {
+    let spent = ChunkBudget::new(std::time::Duration::ZERO);
+    let error = locate_chunks("alpha line\n", ["alpha line"], &spent).unwrap_err();
+    assert!(matches!(error, super::super::ExtractError::DocTimeout(_)), "{error:?}");
 }

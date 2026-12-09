@@ -507,11 +507,11 @@ fn run_guarded(
     mime_type: Option<&str>,
     krz_config: ExtractionConfig,
     config: &DocConfig,
+    budget: std::time::Duration,
 ) -> Result<xberg::Result<xberg::ExtractionResult>, ExtractError> {
     let mut input = ExtractInput::from_uri(path.to_string_lossy().into_owned());
     input.mime_type = mime_type.map(str::to_string);
     let runtime = extraction_runtime()?;
-    let budget = std::time::Duration::from_secs(config.extraction_timeout_secs);
     let ledger = doc_guard::AbandonedThreads::global();
     let stall = doc_guard::stall_ticket(path);
     doc_guard::run_with_deadline(ledger, config.max_abandoned_extractions, budget, move || {
@@ -562,6 +562,22 @@ fn admit_to_phase(path: &Path, phase: &DocPhase) -> Result<(), ExtractError> {
             spent.budget.as_secs()
         ))
     })
+}
+
+/// The time left for the text/plain retry of a failed extraction: what the first attempt left of
+/// `timeout`, so the pair is bounded like one extraction. `None` when it left nothing, or when the
+/// document phase's budget is spent, in which case the original error stands.
+fn retry_budget(
+    path: &Path,
+    timeout: std::time::Duration,
+    elapsed: std::time::Duration,
+    config: &DocConfig,
+) -> Option<std::time::Duration> {
+    let left = timeout.checked_sub(elapsed).filter(|left| !left.is_zero())?;
+    match &config.phase {
+        Some(phase) => admit_to_phase(path, phase).ok().map(|()| left),
+        None => Some(left),
+    }
 }
 
 /// Run xberg against `path` and translate the result into a `FileMapDoc`.
@@ -622,10 +638,13 @@ pub(crate) fn extract_unembedded(
     if shape.is_some() {
         krz_config.chunking = None;
     }
-    let mut outcome = run_guarded(path, mime_type, krz_config.clone(), config)?;
+    let timeout = std::time::Duration::from_secs(config.extraction_timeout_secs);
+    let started = std::time::Instant::now();
+    let mut outcome = run_guarded(path, mime_type, krz_config.clone(), config, timeout)?;
     let mut text_fallback = false;
     if let Err(error) = &outcome
         && super::doc_fallback::should_retry_as_text(mime_type, error)
+        && let Some(retry_budget) = retry_budget(path, timeout, started.elapsed(), config)
     {
         tracing::warn!(
             path = %path.display(),
@@ -634,7 +653,7 @@ pub(crate) fn extract_unembedded(
             "structured document extraction failed; retrying as text/plain with linear chunking"
         );
         krz_config.chunking = None;
-        match run_guarded(path, Some("text/plain"), krz_config, config)? {
+        match run_guarded(path, Some("text/plain"), krz_config, config, retry_budget)? {
             Ok(result) => {
                 outcome = Ok(result);
                 text_fallback = true;
@@ -661,8 +680,17 @@ pub(crate) fn extract_unembedded(
         tracing::warn!(path = %path.display(), "{warning}");
     }
 
-    let chunked = source::chunk_document(path, shape, &mut result, linear, config, embedding_requested(config));
-    let (chunks, mut dense_inputs) = (chunked.chunks, chunked.dense);
+    let budget = text::ChunkBudget::new(std::time::Duration::from_secs(config.extraction_timeout_secs));
+    let chunked = source::chunk_document(
+        path,
+        shape,
+        &mut result,
+        linear,
+        config,
+        embedding_requested(config),
+        &budget,
+    )?;
+    let (chunks, dense_inputs) = (chunked.chunks, chunked.dense);
 
     if chunks.len() > config.max_chunks_per_document {
         tracing::warn!(
@@ -671,7 +699,6 @@ pub(crate) fn extract_unembedded(
             cap = config.max_chunks_per_document,
             "document exceeds max_chunks_per_document; indexed without vectors"
         );
-        dense_inputs.clear();
     }
     let metadata = metadata_pairs(&result.metadata);
     let processing_warnings = warning_lines(&result.processing_warnings);
@@ -796,6 +823,31 @@ mod tests {
             document_models: profile,
             ..DocConfig::default()
         }
+    }
+
+    #[test]
+    fn the_text_retry_gets_only_the_budget_the_first_attempt_left() {
+        use std::time::Duration;
+        let path = Path::new("a.yaml");
+        let config = DocConfig::default();
+        let secs = Duration::from_secs;
+        assert_eq!(retry_budget(path, secs(60), secs(45), &config), Some(secs(15)));
+        assert_eq!(retry_budget(path, secs(60), secs(60), &config), None);
+        assert_eq!(retry_budget(path, secs(60), secs(90), &config), None);
+    }
+
+    #[test]
+    fn the_text_retry_is_refused_once_the_phase_budget_is_spent() {
+        use std::time::Duration;
+        let phase = Arc::new(DocPhase::with_budget(Duration::ZERO));
+        let config = DocConfig {
+            phase: Some(phase),
+            ..DocConfig::default()
+        };
+        assert_eq!(
+            retry_budget(Path::new("a.yaml"), Duration::from_secs(60), Duration::from_secs(1), &config),
+            None
+        );
     }
 
     #[test]
@@ -935,7 +987,15 @@ mod tests {
         };
 
         let (stored, retrieval) =
-            text::build_chunks(source, "text/markdown", None, vec![input(source, Some(&context))], true);
+            text::build_chunks(
+                source,
+                "text/markdown",
+                None,
+                vec![input(source, Some(&context))],
+                true,
+                &text::ChunkBudget::unbounded(),
+            )
+            .unwrap();
 
         assert_eq!(stored[0].text, source);
         assert_eq!((stored[0].byte_start, stored[0].byte_end), (0, 31));
@@ -950,7 +1010,15 @@ mod tests {
     #[test]
     fn paged_formats_keep_their_pages_and_embedding_off_builds_no_input() {
         let source = "Exact source span";
-        let (stored, retrieval) = text::build_chunks(source, "application/pdf", None, vec![input(source, None)], false);
+        let (stored, retrieval) = text::build_chunks(
+            source,
+            "application/pdf",
+            None,
+            vec![input(source, None)],
+            false,
+            &text::ChunkBudget::unbounded(),
+        )
+        .unwrap();
         assert_eq!(stored[0].text, "Exact source span");
         assert_eq!((stored[0].page_start, stored[0].page_end), (Some(3), Some(4)));
         assert!(retrieval.is_empty());

@@ -6,17 +6,16 @@
 - Large email chunking (`extract/doc_guard.rs`): `message/rfc822` counts as text-like, so a large mail is chunked linearly and counted under `docs_degraded`.
 - xberg `processing_warnings` surfaced: `FileMapDoc.processing_warnings` (up to 8 lines), `ScanStats.docs_with_warnings`, one DEBUG line per document.
 - `snap_start` in `extract/doc_text.rs` binary-searches fenced blocks instead of walking them per chunk.
+- Post-extraction chunking (`build_chunks`, `locate_chunks`, `doc_source::chunks`) checks a `ChunkBudget` of `extraction_timeout_secs` between chunks and fails with `DocTimeout`.
+- A document over `max_chunks_per_document` builds no embedding text instead of building and discarding it.
+- Structured data near the chunk cap is bounded by characters, not bytes (`structured_data_over_chunk_cap`), and a document the memory estimate refused is skipped from its `(size, mtime)` without a read (`unchanged_refusal`).
+- The text/plain retry gets only the time the first attempt left and is refused once the document phase budget is spent.
+- `zip_uncompressed_bytes` walks the central directory by its recorded byte length, not the end record's entry count.
 
 ## Suspected basemind bugs, not fixed
 
-1. `extract/doc.rs:664`, `doc_text.rs` (`build_chunks`, `locate_chunks`) run after `run_guarded` returned, so the extraction timeout does not bound them.
-2. `doc.rs:667` applies the chunk cap only after all chunks exist.
-3. `scanner_docs_lane.rs:394` `structured_data_over_chunk_cap` divides bytes by `max_characters`; non-ASCII structured data near the cap is skipped wrongly.
-4. `scanner_docs_lane.rs:188-230` a document refused by the memory estimate is read and hashed on every scan (not tombstoned).
-5. `doc.rs:637` the text/plain retry gets a second full budget and bypasses phase admission.
 6. `doc.rs:609` `file_len` falls back to 0 on a failed stat.
 7. `doc_text.rs:592-615`, `doc_source.rs:250` chunk offsets saturate at `u32::MAX`.
-8. `doc_cost.rs:184` `zip_uncompressed_bytes` trusts the end record's entry count.
 
 ## Suspected xberg defects (unmeasured)
 

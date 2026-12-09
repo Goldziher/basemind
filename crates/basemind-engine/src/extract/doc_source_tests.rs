@@ -126,7 +126,7 @@ fn records_do_not_overlap_and_repeat_the_header_only_for_embedding() {
     let csv: String = std::iter::once("id,name,amount\n".to_string())
         .chain((0..200).map(|i| format!("{i},item number {i},{}\n", i * 7)))
         .collect();
-    let (chunks, dense) = chunks(&csv, shape("text/csv").unwrap(), 500, 200, true);
+    let (chunks, dense) = chunks(&csv, shape("text/csv").unwrap(), &limits(500, 200, usize::MAX, &unbounded()), true).unwrap();
     assert!(chunks.len() > 5);
     assert!(
         chunks.windows(2).all(|w| w[0].byte_end == w[1].byte_start),
@@ -138,8 +138,43 @@ fn records_do_not_overlap_and_repeat_the_header_only_for_embedding() {
         assert!(dense.starts_with("id,name,amount\n"), "{dense:?}");
     }
     assert_eq!(dense[0], chunks[0].text, "the first chunk holds the header already");
-    let (_, none) = super::chunks(&csv, shape("text/csv").unwrap(), 500, 0, false);
+    let (_, none) = super::chunks(&csv, shape("text/csv").unwrap(), &limits(500, 0, usize::MAX, &unbounded()), false).unwrap();
     assert!(none.is_empty());
+}
+
+fn unbounded() -> crate::extract::doc::text::ChunkBudget {
+    crate::extract::doc::text::ChunkBudget::unbounded()
+}
+
+fn limits<'a>(max_characters: usize, overlap: usize, max_chunks: usize, budget: &'a crate::extract::doc::text::ChunkBudget) -> ChunkLimits<'a> {
+    ChunkLimits { max_characters, overlap, max_chunks, budget }
+}
+
+#[test]
+fn a_document_over_the_chunk_cap_builds_no_embedding_text() {
+    let csv: String = std::iter::once("id,name\n".to_string())
+        .chain((0..200).map(|i| format!("{i},item number {i}\n")))
+        .collect();
+    let shape = shape("text/csv").unwrap();
+    let (all, within) = chunks(&csv, shape, &limits(300, 0, usize::MAX, &unbounded()), true).unwrap();
+    assert!(all.len() > 4);
+    assert_eq!(within.len(), all.len());
+    let (capped, dense) = chunks(&csv, shape, &limits(300, 0, all.len() - 1, &unbounded()), true).unwrap();
+    assert_eq!(capped.len(), all.len(), "the chunks are still indexed for keyword search");
+    assert!(dense.is_empty());
+}
+
+#[test]
+fn chunking_past_the_time_budget_is_a_document_timeout() {
+    let budget = crate::extract::doc::text::ChunkBudget::new(std::time::Duration::ZERO);
+    let error = chunks(
+        "a,b\n1,2\n",
+        shape("text/csv").unwrap(),
+        &limits(500, 0, usize::MAX, &budget),
+        false,
+    )
+    .unwrap_err();
+    assert!(matches!(error, crate::extract::ExtractError::DocTimeout(d) if d.is_zero()), "{error:?}");
 }
 
 #[test]

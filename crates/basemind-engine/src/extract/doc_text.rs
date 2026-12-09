@@ -413,8 +413,45 @@ pub(crate) fn source_lines_counted<'a>(
     source: &str,
     chunks: impl IntoIterator<Item = &'a str>,
 ) -> (Vec<Option<(u32, u32)>>, usize) {
-    let (located, searched) = locate_chunks(source, chunks);
+    let (located, searched) =
+        locate_chunks(source, chunks, &ChunkBudget::unbounded()).expect("an unbounded budget never expires");
     (located.into_iter().map(|at| at.map(|at| at.lines)).collect(), searched)
+}
+
+/// The wall-clock bound on turning an extracted document into chunks: the same `extraction_timeout_secs`
+/// that bounds the extraction, started when chunking starts. Chunking runs on the calling thread after
+/// the guarded extraction returned, so it can only be bounded by checking the clock between chunks.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChunkBudget {
+    started: std::time::Instant,
+    limit: Option<std::time::Duration>,
+}
+
+impl ChunkBudget {
+    /// A budget of `limit`, its clock started now.
+    pub(crate) fn new(limit: std::time::Duration) -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            limit: Some(limit),
+        }
+    }
+
+    /// No bound, for callers that chunk text they already hold in memory.
+    #[cfg(test)]
+    pub(crate) fn unbounded() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            limit: None,
+        }
+    }
+
+    /// `Err(DocTimeout)` once the budget is spent.
+    pub(crate) fn check(&self) -> Result<(), super::ExtractError> {
+        match self.limit {
+            Some(limit) if self.started.elapsed() >= limit => Err(super::ExtractError::DocTimeout(limit)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Where a chunk sits in its source: its 1-based lines, and the byte span of those whole lines.
@@ -435,7 +472,8 @@ pub(crate) struct SourceSpan {
 pub(crate) fn locate_chunks<'a>(
     source: &str,
     chunks: impl IntoIterator<Item = &'a str>,
-) -> (Vec<Option<SourceSpan>>, usize) {
+    budget: &ChunkBudget,
+) -> Result<(Vec<Option<SourceSpan>>, usize), super::ExtractError> {
     let collapsed = Collapsed::of(source);
     let bytes = collapsed.text.as_slice();
     let mut spill_left = source.len().saturating_mul(SOURCE_LINES_SPILL_FACTOR);
@@ -460,9 +498,7 @@ pub(crate) fn locate_chunks<'a>(
         memchr::memmem::find(&bytes[resume..], needle.as_bytes()).map(|i| resume + i)
     };
     let mut cursor = 0;
-    let lines = chunks
-        .into_iter()
-        .map(|chunk| {
+    let mut locate = |chunk: &str| -> Option<SourceSpan> {
             let window = chunk.len().saturating_mul(8).saturating_add(4096);
             let distinctive: Vec<&str> = chunk
                 .lines()
@@ -487,9 +523,13 @@ pub(crate) fn locate_chunks<'a>(
                 lines: (collapsed.line_of(start), collapsed.line_of(last)),
                 bytes: collapsed.source_span(source.as_bytes(), start, last),
             })
-        })
-        .collect();
-    (lines, searched)
+    };
+    let mut lines = Vec::new();
+    for chunk in chunks {
+        budget.check()?;
+        lines.push(locate(chunk));
+    }
+    Ok((lines, searched))
 }
 
 /// Whether `line` can locate a chunk in its source: long enough, and not a fence, a rule or a
@@ -550,14 +590,15 @@ impl<'a> ChunkInput<'a> {
 /// Turn the chunks of one document into stored chunks and, when `embed`, the text each is embedded
 /// from (the heading breadcrumb goes there only). Starts are snapped out of carried-over fences and
 /// words, entities decoded for Markdown-family sources, pages kept for paged formats, and source
-/// lines found for text sources (`source`).
+/// lines found for text sources (`source`). Fails with `DocTimeout` once `budget` is spent.
 pub(crate) fn build_chunks(
     content: &str,
     mime: &str,
     source: Option<&str>,
     inputs: Vec<ChunkInput<'_>>,
     embed: bool,
-) -> (Vec<super::DocChunk>, Vec<String>) {
+    budget: &ChunkBudget,
+) -> Result<(Vec<super::DocChunk>, Vec<String>), super::ExtractError> {
     let blocks = fenced_blocks(content);
     let decode = decodes_entities(mime);
     let decode_in_code = decode && source.is_some_and(|source| !has_entity(source));
@@ -566,6 +607,7 @@ pub(crate) fn build_chunks(
     let mut chunks = Vec::with_capacity(inputs.len());
     let mut dense = Vec::new();
     for (i, mut input) in inputs.into_iter().enumerate() {
+        budget.check()?;
         let exact = content.get(input.byte_start..input.byte_end) == Some(input.text.as_str());
         if i > 0 && exact {
             let (start, opener) = snap_start(content, &blocks, input.byte_start, previous_end);
@@ -610,7 +652,7 @@ pub(crate) fn build_chunks(
         // The extractor's offsets index its own text; where that text is not the file, the span of
         // the located lines is what a reader can seek to in the file.
         let rewritten = source != content;
-        let (located, _) = locate_chunks(source, chunks.iter().map(|chunk| chunk.text.as_str()));
+        let (located, _) = locate_chunks(source, chunks.iter().map(|chunk| chunk.text.as_str()), budget)?;
         for (chunk, at) in chunks.iter_mut().zip(located) {
             let Some(at) = at else { continue };
             chunk.line_start = Some(at.lines.0);
@@ -621,7 +663,7 @@ pub(crate) fn build_chunks(
             }
         }
     }
-    (chunks, dense)
+    Ok((chunks, dense))
 }
 
 /// Give `chunks` the vectors `embed` returns for `inputs` (one per chunk) and return their
