@@ -22,8 +22,8 @@ use crate::engine::budget::{apply_budget, budget};
 use crate::engine::changed::admits;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
-use crate::engine::map_cache::MapCache;
 use crate::engine::filters::{Filters, grep_selects_no_file, parse_path};
+use crate::engine::map_cache::MapCache;
 use crate::engine::scope::ChangeScope;
 use crate::engine::types::SCAN_CAP;
 use crate::engine::types::code::{

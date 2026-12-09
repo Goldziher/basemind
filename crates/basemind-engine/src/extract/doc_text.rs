@@ -499,30 +499,30 @@ pub(crate) fn locate_chunks<'a>(
     };
     let mut cursor = 0;
     let mut locate = |chunk: &str| -> Option<SourceSpan> {
-            let window = chunk.len().saturating_mul(8).saturating_add(4096);
-            let distinctive: Vec<&str> = chunk
-                .lines()
-                .map(str::trim)
-                .filter(|line| is_distinctive(line))
-                .collect();
-            let start = distinctive
-                .iter()
-                .take(LOOKUP_LINES)
-                .find_map(|line| needles(line, false).find_map(|needle| find(cursor, &needle, window, true)))?;
-            let end = distinctive
-                .iter()
-                .rev()
-                .take(LOOKUP_LINES)
-                .find_map(|line| {
-                    needles(line, true).find_map(|needle| find(start, &needle, window, false).map(|i| i + needle.len()))
-                })
-                .unwrap_or(start + 1);
-            cursor = start;
-            let last = end.saturating_sub(1).max(start);
-            Some(SourceSpan {
-                lines: (collapsed.line_of(start), collapsed.line_of(last)),
-                bytes: collapsed.source_span(source.as_bytes(), start, last),
+        let window = chunk.len().saturating_mul(8).saturating_add(4096);
+        let distinctive: Vec<&str> = chunk
+            .lines()
+            .map(str::trim)
+            .filter(|line| is_distinctive(line))
+            .collect();
+        let start = distinctive
+            .iter()
+            .take(LOOKUP_LINES)
+            .find_map(|line| needles(line, false).find_map(|needle| find(cursor, &needle, window, true)))?;
+        let end = distinctive
+            .iter()
+            .rev()
+            .take(LOOKUP_LINES)
+            .find_map(|line| {
+                needles(line, true).find_map(|needle| find(start, &needle, window, false).map(|i| i + needle.len()))
             })
+            .unwrap_or(start + 1);
+        cursor = start;
+        let last = end.saturating_sub(1).max(start);
+        Some(SourceSpan {
+            lines: (collapsed.line_of(start), collapsed.line_of(last)),
+            bytes: collapsed.source_span(source.as_bytes(), start, last),
+        })
     };
     let mut lines = Vec::new();
     for chunk in chunks {

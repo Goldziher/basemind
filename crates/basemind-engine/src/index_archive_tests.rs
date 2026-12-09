@@ -462,7 +462,11 @@ fn a_blob_listed_over_the_codec_bound_is_refused_before_it_is_read() {
     let (name, bytes) = blob("big", b"payload");
     let mut record = record(&name, &bytes);
     record.size = MAX_BLOB_BYTES + 1;
-    craft(&archive, &listed(vec![record]), &archive_entries(&[(name.clone(), bytes)]));
+    craft(
+        &archive,
+        &listed(vec![record]),
+        &archive_entries(&[(name.clone(), bytes)]),
+    );
 
     let error = import_archive(&target, &archive, options()).expect_err("an oversized blob");
 

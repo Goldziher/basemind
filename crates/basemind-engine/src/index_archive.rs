@@ -803,7 +803,9 @@ fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), Archiv
             return Err(bad("the manifest lists it twice"));
         }
         if blob.size > MAX_BLOB_BYTES {
-            return Err(bad("the manifest gives it a size larger than any blob the store writes"));
+            return Err(bad(
+                "the manifest gives it a size larger than any blob the store writes",
+            ));
         }
         total = total
             .checked_add(blob.size)

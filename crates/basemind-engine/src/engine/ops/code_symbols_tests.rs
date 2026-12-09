@@ -26,7 +26,11 @@ fn params(limit: u32) -> CodeSymbolsParams {
 fn corpus(root: &Path) {
     let defining = |extra: &str| format!("pub fn {NAME}() {{}}\n{extra}");
     std::fs::write(root.join("a_one.rs"), defining("pub struct ExactLaneKeepA;\n")).unwrap();
-    std::fs::write(root.join("b_two.rs"), defining(&format!("pub fn {NAME}_second() {{}}\n"))).unwrap();
+    std::fs::write(
+        root.join("b_two.rs"),
+        defining(&format!("pub fn {NAME}_second() {{}}\n")),
+    )
+    .unwrap();
     std::fs::write(
         root.join("c_three.rs"),
         format!("pub struct Holder;\nimpl Holder {{ pub fn {NAME}(&self) {{}} }}\npub fn {NAME}() {{}}\n"),
@@ -91,7 +95,10 @@ fn exact_symbol_lookup_decodes_only_hit_outlines() {
     let response = ws.code_symbols(params(2)).expect("code_symbols");
 
     let decoded = ws.cache.load_full().l1_cache().misses() - before;
-    assert_eq!(decoded, 3, "only the three files defining the name are decoded, not all 30");
+    assert_eq!(
+        decoded, 3,
+        "only the three files defining the name are decoded, not all 30"
+    );
     assert_eq!(
         rows(&response),
         vec![("a_one.rs".to_string(), 1), ("b_two.rs".to_string(), 1)]
@@ -131,10 +138,7 @@ fn pages_through_the_fast_path_and_the_sweep_list_every_match_once_in_rank_order
     let mut cursor = None;
     loop {
         let response = ws
-            .code_symbols(CodeSymbolsParams {
-                cursor,
-                ..params(2)
-            })
+            .code_symbols(CodeSymbolsParams { cursor, ..params(2) })
             .expect("code_symbols");
         seen.extend(rows(&response));
         cursor = response.next_cursor;
@@ -147,6 +151,14 @@ fn pages_through_the_fast_path_and_the_sweep_list_every_match_once_in_rank_order
     assert_eq!(seen, rows(&all));
     assert_eq!(
         seen.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
-        ["a_one.rs", "b_two.rs", "c_three.rs", "c_three.rs", "b_two.rs", "d_prefix.rs", "e_substring.rs"]
+        [
+            "a_one.rs",
+            "b_two.rs",
+            "c_three.rs",
+            "c_three.rs",
+            "b_two.rs",
+            "d_prefix.rs",
+            "e_substring.rs"
+        ]
     );
 }

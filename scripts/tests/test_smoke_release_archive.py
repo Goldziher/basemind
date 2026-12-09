@@ -166,7 +166,12 @@ class MissingNoticesTests(unittest.TestCase):
             ),
             (
                 ("basemind", "LICENSE", "ATTRIBUTIONS.md", "THIRD_PARTY_LICENSES", "licenses/onnxruntime.txt"),
-                ["licenses/onnxruntime-ThirdPartyNotices.txt", "licenses/tesseract.txt", "licenses/leptonica.txt", "licenses/typeshed.txt"],
+                [
+                    "licenses/onnxruntime-ThirdPartyNotices.txt",
+                    "licenses/tesseract.txt",
+                    "licenses/leptonica.txt",
+                    "licenses/typeshed.txt",
+                ],
             ),
         )
         for files, missing in cases:

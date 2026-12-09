@@ -106,8 +106,7 @@ impl HistoryAt<'_> {
         take: usize,
         include_files: bool,
     ) -> Result<(Vec<(u32, CommitInfo)>, bool), GitHistoryError> {
-        self.db
-            .commits_under(&self.reach, dir, before, take, include_files)
+        self.db.commits_under(&self.reach, dir, before, take, include_files)
     }
 
     /// Newest-first global commit log (the source for `recent_changes`).

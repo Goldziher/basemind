@@ -161,8 +161,8 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
             let target = blob_stage.join(&record.name);
             let out = std::fs::File::create(&target).map_err(io_error("stage blob", &target))?;
             let mut tap = EnvelopeTap::new(std::io::BufWriter::new(out));
-            let (copied, digest) = stream_entry(entry.by_ref().take(record.size), &mut tap)
-                .map_err(io_error("stage blob", &target))?;
+            let (copied, digest) =
+                stream_entry(entry.by_ref().take(record.size), &mut tap).map_err(io_error("stage blob", &target))?;
             if copied != record.size {
                 return Err(bad("the archive ends inside it".to_string()));
             }

@@ -670,7 +670,10 @@ fn a_filtered_page_resumes_after_its_last_admitted_row() {
 
     let listed: Vec<Vec<&str>> = pages.iter().map(paths_of).collect();
     assert_eq!(listed, [vec!["x.rs"], vec!["y.rs"]]);
-    assert_eq!(pages[0]["truncated"], true, "a cursor remains, so the total is a lower bound");
+    assert_eq!(
+        pages[0]["truncated"], true,
+        "a cursor remains, so the total is a lower bound"
+    );
     assert_eq!(pages[1]["truncated"], serde_json::Value::Null);
 }
 

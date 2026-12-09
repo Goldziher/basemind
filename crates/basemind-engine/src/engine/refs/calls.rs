@@ -3,11 +3,11 @@
 //! definition first.
 
 use super::callers_page::{COLLECT_MAX, language_family, offset_of, rank_and_page};
+use super::calls_filtered::scan_admitted;
 use super::calls_scan::{
     CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
     scan_calls_admitting,
 };
-use super::calls_filtered::scan_admitted;
 use super::matching::Matching;
 use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};
 use super::routes::{Endpoint, handler_links, scan_route_calls};
@@ -123,7 +123,11 @@ pub(crate) fn run_find_references(
         }
     };
     refuse_stale(stamped, generation)?;
-    let post_filter = if admitted_counts.is_some() { None } else { params.resolution };
+    let post_filter = if admitted_counts.is_some() {
+        None
+    } else {
+        params.resolution
+    };
     mark_shared_lines(idx, &mut scan.hits, &scan.hit_keys);
     let total = scan.total;
     let total_is_partial = scan.total_is_partial;

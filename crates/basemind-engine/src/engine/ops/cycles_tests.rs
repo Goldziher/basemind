@@ -2,8 +2,8 @@
 //! through a scanned Rust crate (the chain with its lines, the check, the refusals).
 
 use super::*;
-use crate::index::keys::EdgeKinds;
 use crate::engine::ops::graph_report::tests::{I, T, graph_of, paths};
+use crate::index::keys::EdgeKinds;
 
 fn selected(graph: &ImportGraph, tiers: Tiers, scope: Option<&str>, max: Option<u32>) -> (Vec<Vec<String>>, usize) {
     let (cycles, over) = select(graph, tiers, scope, max);
@@ -58,7 +58,10 @@ fn package_clique() -> ImportGraph {
             }
         }
     }
-    edges.extend([("q/A.java", "q/B.java", I.union(package)), ("q/B.java", "q/A.java", I.union(package))]);
+    edges.extend([
+        ("q/A.java", "q/B.java", I.union(package)),
+        ("q/B.java", "q/A.java", I.union(package)),
+    ]);
     graph_of(&edges, "java", true)
 }
 
@@ -66,11 +69,18 @@ fn package_clique() -> ImportGraph {
 fn sibling_files_of_a_package_make_no_cycle_unless_package_edges_are_asked_for_but_still_import_each_other() {
     let graph = package_clique();
     let (default, _) = selected(&graph, tiers(false, false, false), None, None);
-    assert_eq!(default, [vec!["q/A.java", "q/B.java"]], "an explicit import between siblings is a real cycle");
+    assert_eq!(
+        default,
+        [vec!["q/A.java", "q/B.java"]],
+        "an explicit import between siblings is a real cycle"
+    );
     let (with_package, _) = selected(&graph, tiers(false, false, true), None, None);
     assert_eq!(
         with_package,
-        [vec!["q/A.java", "q/B.java"], vec!["p/One.java", "p/Three.java", "p/Two.java"]]
+        [
+            vec!["q/A.java", "q/B.java"],
+            vec!["p/One.java", "p/Three.java", "p/Two.java"]
+        ]
     );
     let one = graph.node("p/One.java").unwrap();
     let importers: Vec<&str> = graph

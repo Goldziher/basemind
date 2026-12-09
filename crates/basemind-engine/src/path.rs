@@ -620,7 +620,10 @@ mod tests {
             normalize_query_path("/abs/repo/../other/foo.rs", root),
             Some("/abs/other/foo.rs".to_string())
         );
-        assert_eq!(normalize_query_path("/abs/repo/src/../foo.rs", root), Some("foo.rs".to_string()));
+        assert_eq!(
+            normalize_query_path("/abs/repo/src/../foo.rs", root),
+            Some("foo.rs".to_string())
+        );
     }
 
     #[test]

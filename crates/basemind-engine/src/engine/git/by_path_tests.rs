@@ -483,7 +483,10 @@ fn sparse_directory_repo(root: &Path) -> Vec<String> {
             git(root, &["add", "-A"]);
             git(root, &["commit", "-qm", &format!("dir {round}")]);
         } else {
-            git(root, &["commit", "-q", "--allow-empty", "-m", &format!("filler {round}")]);
+            git(
+                root,
+                &["commit", "-q", "--allow-empty", "-m", &format!("filler {round}")],
+            );
         }
     }
     git(root, &["mv", "dir/f1", "moved"]);
@@ -495,7 +498,11 @@ fn sparse_directory_repo(root: &Path) -> Vec<String> {
         .current_dir(root)
         .output()
         .expect("git log");
-    String::from_utf8(listed.stdout).unwrap().lines().map(str::to_string).collect()
+    String::from_utf8(listed.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 fn indexed_workspace(root: &Path, cache: &Path) -> Workspace {

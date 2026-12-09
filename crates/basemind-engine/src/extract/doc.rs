@@ -857,7 +857,12 @@ mod tests {
             ..DocConfig::default()
         };
         assert_eq!(
-            retry_budget(Path::new("a.yaml"), Duration::from_secs(60), Duration::from_secs(1), &config),
+            retry_budget(
+                Path::new("a.yaml"),
+                Duration::from_secs(60),
+                Duration::from_secs(1),
+                &config
+            ),
             None
         );
     }
@@ -998,16 +1003,15 @@ mod tests {
             ],
         };
 
-        let (stored, retrieval) =
-            text::build_chunks(
-                source,
-                "text/markdown",
-                None,
-                vec![input(source, Some(&context))],
-                true,
-                &text::ChunkBudget::unbounded(),
-            )
-            .unwrap();
+        let (stored, retrieval) = text::build_chunks(
+            source,
+            "text/markdown",
+            None,
+            vec![input(source, Some(&context))],
+            true,
+            &text::ChunkBudget::unbounded(),
+        )
+        .unwrap();
 
         assert_eq!(stored[0].text, source);
         assert_eq!((stored[0].byte_start, stored[0].byte_end), (0, 31));

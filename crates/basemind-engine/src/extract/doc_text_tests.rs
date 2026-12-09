@@ -219,7 +219,15 @@ fn build_chunks_byte_span_slices_source_text_for_markdown() {
                    ## Running tests\n\nRun the test suite with the runner.\n";
     let second = "## Running tests\n\nRun the test suite with the runner.";
     let inputs = vec![input_at(content, "# Title"), input_at(content, second)];
-    let (chunks, _) = build_chunks(content, "text/markdown", Some(source), inputs, false, &ChunkBudget::unbounded()).unwrap();
+    let (chunks, _) = build_chunks(
+        content,
+        "text/markdown",
+        Some(source),
+        inputs,
+        false,
+        &ChunkBudget::unbounded(),
+    )
+    .unwrap();
     let slice = |chunk: &super::super::DocChunk| &source[chunk.byte_start as usize..chunk.byte_end as usize];
     assert_eq!(slice(&chunks[0]), "# Title");
     assert_eq!(slice(&chunks[1]), second);
@@ -231,7 +239,15 @@ fn build_chunks_byte_span_slices_source_text_for_markdown() {
 fn a_source_the_extractor_left_alone_keeps_its_offsets() {
     let source = "alpha line\nbeta line\ngamma line\n";
     let inputs = vec![input_at(source, "beta line")];
-    let (chunks, _) = build_chunks(source, "text/plain", Some(source), inputs, false, &ChunkBudget::unbounded()).unwrap();
+    let (chunks, _) = build_chunks(
+        source,
+        "text/plain",
+        Some(source),
+        inputs,
+        false,
+        &ChunkBudget::unbounded(),
+    )
+    .unwrap();
     assert_eq!((chunks[0].byte_start, chunks[0].byte_end), (11, 20));
 }
 
@@ -332,7 +348,10 @@ fn building_chunks_past_the_time_budget_is_a_document_timeout() {
         &spent,
     )
     .unwrap_err();
-    assert!(matches!(error, super::super::ExtractError::DocTimeout(d) if d.is_zero()), "{error:?}");
+    assert!(
+        matches!(error, super::super::ExtractError::DocTimeout(d) if d.is_zero()),
+        "{error:?}"
+    );
 }
 
 #[test]

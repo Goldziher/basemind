@@ -11,7 +11,6 @@ target.
   regex capture above `usize::MAX` panicked instead of returning a `ParseError`. Both now return an
   error (`InvalidIntegerConstant`, `InvalidRegexCapture`); tests are in
   `crates/tree-sitter-graph/tests/it/parser.rs`.
-
 - `lsp-positions` (grapheme offsets, boundary and range panics, `trim_whitespace`) and the stack-graphs
   `arena.rs` length check are fixed.
 - `basemind-component-protocol`: `pack_call` / `unpack_call` enforce `MAX_PAYLOAD`;
