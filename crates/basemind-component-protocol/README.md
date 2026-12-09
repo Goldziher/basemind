@@ -26,5 +26,10 @@ impl BasemindComponent for PythonResolver {
 }
 ```
 
+A component binary does not write the frame loop itself: `producer::serve_stdio(&PythonResolver)`
+answers the handshake from the signed `component.json` alef installs beside the executable, then
+dispatches calls to that trait. It speaks alef's protocol 2 (binary frames) to a host that offers
+it and protocol 1 (JSON envelopes) otherwise.
+
 `schemas/component-protocol.json` is generated from the message types (`--features schemars`) and
 is kept in step by `tests/schema.rs`.

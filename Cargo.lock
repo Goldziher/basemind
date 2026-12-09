@@ -936,6 +936,7 @@ dependencies = [
 name = "basemind-component-protocol"
 version = "0.35.0"
 dependencies = [
+ "alef-component-runtime",
  "blake3",
  "proptest",
  "rmp-serde",
