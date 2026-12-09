@@ -9,15 +9,19 @@
 //! (ADR-0063, #853).
 //!
 //! A resolver answers one file or nothing, never fails: a specifier it does not cover is a miss,
-//! and the arm falls through to the engine compiled into the core. Every path it consulted comes
-//! back with the answer, which the arm folds into the stitch's probe set so an incremental
-//! re-stitch re-reads exactly the inputs the answer depended on.
+//! and the arm falls through to the engine compiled into the core. Every probe path it consulted
+//! comes back with the answer — the candidate files it tried and the directories it listed, in the
+//! same form the built-in resolvers record — and the arm folds them into the stitch's probe set,
+//! which is what an incremental re-stitch re-reads. A path it reports that the built-in resolver
+//! would not is extra work, never a wrong answer; an omitted one leaves that importer stale until
+//! the next wholesale pass, so the implementer contract is to report every candidate it looked at.
 
 use crate::intel::model::ImportEdge;
 use crate::path::RelPath;
 
-/// One answer: the target file, or nothing, plus every repository-relative path the resolver
-/// consulted on the way — files and directory listings, hit or miss. `""` is the repository root.
+/// One answer: the target file, or nothing, plus every repository-relative probe path the resolver
+/// consulted on the way — candidate files and the directories it listed, hit or miss.
+#[derive(Debug, Clone)]
 pub struct ModuleAnswer {
     /// The file the lookup names, or `None` when it names nothing the stitch may use.
     pub target: Option<RelPath>,
@@ -35,6 +39,12 @@ impl ModuleAnswer {
         }
     }
 
+    /// A miss that tried `reads`.
+    #[must_use]
+    pub fn missed(reads: Vec<String>) -> Self {
+        Self { target: None, reads }
+    }
+
     /// `target`, having consulted `reads`.
     #[must_use]
     pub fn hit(target: RelPath, reads: Vec<String>) -> Self {
@@ -47,10 +57,11 @@ impl ModuleAnswer {
 
 /// A module-resolution engine the stitch can ask before the ones compiled into the core.
 ///
-/// Implementations are synchronous and infallible like the built-in resolver: an engine that
-/// cannot answer returns [`ModuleAnswer::none`] (or a miss carrying the paths it tried), and a
-/// panic is contained by the caller. Both methods take the importer and the extractor's own
-/// `ImportEdge`, so a helper needs no engine state of its own.
+/// Implementations are synchronous, infallible and stateless: an engine that cannot answer returns
+/// [`ModuleAnswer::none`] (or [`ModuleAnswer::missed`] with the paths it tried), and a panic is
+/// contained by the caller. Both methods take everything they need — the importer, the import and
+/// the package file — because the stitch calls them concurrently from rayon workers and re-checks
+/// re-export hops without any per-importer notification.
 pub trait ModuleResolver: Send + Sync {
     /// Resolve `import`'s specifier, relative to `importer` (a repo-relative forward-slashed path).
     fn resolve(&self, importer: &str, import: &ImportEdge) -> ModuleAnswer;
@@ -59,10 +70,6 @@ pub trait ModuleResolver: Send + Sync {
     /// `from . import views` imports `views.py`. `package` is the file the module itself resolved
     /// to, when the host already knows it.
     fn resolve_submodule(&self, importer: &str, package: Option<&RelPath>, import: &ImportEdge) -> ModuleAnswer;
-
-    /// Start resolving a new importer, before its first call. A resolver that caches per importer
-    /// state resets it here; the default does nothing.
-    fn begin_importer(&self) {}
 }
 
 #[cfg(test)]

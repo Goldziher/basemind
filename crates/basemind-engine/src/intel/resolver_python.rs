@@ -56,7 +56,8 @@ pub struct PythonResolver {
     /// The probe cache the candidate files are checked through.
     fs: Arc<FsProbeCache>,
     /// The component the host installed, asked before anything built into the core: the same
-    /// answers a `full` build gets from ty, in a `slim` build that links no ty at all.
+    /// answers a `full` build gets from ty, in a `slim` build that links no ty at all. Asked
+    /// concurrently for different importers, so it must keep no per-importer state.
     helper: Option<Arc<dyn crate::intel::module_seam::ModuleResolver>>,
     /// ty's module resolver over the indexed Python files, asked when no component is installed;
     /// `None` resolves by path arithmetic alone.
@@ -74,14 +75,6 @@ impl PythonResolver {
     /// leaves the built-in path unchanged.
     pub(crate) fn with_helper(self, helper: Option<Arc<dyn crate::intel::module_seam::ModuleResolver>>) -> Self {
         Self { helper, ..self }
-    }
-
-    /// Start a new importer: an installed component may cache per-importer state, so it is told
-    /// before the stitch's first lookup for this file.
-    pub(crate) fn begin_importer(&self) {
-        if let Some(helper) = &self.helper {
-            helper.begin_importer();
-        }
     }
 
     /// The resolver the cross-file stitch uses for Python: an installed component first, then ty
@@ -123,6 +116,9 @@ impl PythonResolver {
             let answer = helper.resolve(importer_rel, import);
             probes.extend_paths(&answer.reads);
             if let Some(target) = answer.target {
+                // The target is the one path the answer is known to depend on, whether or not the
+                // helper repeated it: a deleted or replaced target must re-stitch this importer.
+                probes.insert_rel(&target);
                 return Some(target);
             }
         }
@@ -157,6 +153,7 @@ impl PythonResolver {
             let answer = helper.resolve_submodule(importer_rel, package, import);
             probes.extend_paths(&answer.reads);
             if let Some(target) = answer.target {
+                probes.insert_rel(&target);
                 return Some(target);
             }
         }

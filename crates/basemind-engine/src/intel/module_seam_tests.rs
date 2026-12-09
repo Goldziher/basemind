@@ -104,18 +104,38 @@ mod python {
     }
 
     /// A miss is not an error: the reads are still recorded, and the built-in path arithmetic
-    /// answers next (nothing on disk here, so the miss stands).
+    /// answers the lookup the component could not.
     #[test]
     fn should_record_the_reads_of_a_miss_and_fall_through() {
-        let fake = Arc::new(Fake::missing(&["", "pkg"]));
+        let tmp = tempfile::TempDir::new().expect("a temp repository");
+        std::fs::create_dir(tmp.path().join("pkg")).expect("pkg");
+        std::fs::write(tmp.path().join("pkg/views.py"), "value = 1\n").expect("views.py");
+        let fake = Arc::new(Fake::missing(&["pkg", "pkg/views.py"]));
         let helper: Arc<dyn ModuleResolver> = fake.clone();
         let resolver = PythonResolver::default().with_helper(Some(helper));
         let mut probes = ProbeSet::default();
-        let hit = resolver.resolve(Path::new("/repo"), "app.py", &import("nope", None), &mut probes);
-        assert!(hit.is_none());
+        let hit = resolver.resolve(tmp.path(), "app.py", &import("pkg.views", None), &mut probes);
+        assert_eq!(
+            hit.as_ref().and_then(RelPath::as_str),
+            Some("pkg/views.py"),
+            "the built-in path arithmetic answers the miss"
+        );
         assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
-        assert!(probes.contains(""), "the repository root is a read");
-        assert!(probes.contains("pkg"));
+        assert!(probes.contains("pkg"), "the read reaches the probe set");
+        assert!(probes.contains("pkg/views.py"));
+    }
+
+    /// A target is a probe even when the component did not repeat it: deleting or replacing that
+    /// file must re-stitch the importer.
+    #[test]
+    fn should_record_the_target_the_component_answered() {
+        let fake = Arc::new(Fake::hitting("pkg/mod.py", &["pkg"]));
+        let helper: Arc<dyn ModuleResolver> = fake.clone();
+        let resolver = PythonResolver::default().with_helper(Some(helper));
+        let mut probes = ProbeSet::default();
+        let hit = resolver.resolve(Path::new("/repo"), "app.py", &import("pkg.mod", None), &mut probes);
+        assert_eq!(hit.as_ref().and_then(RelPath::as_str), Some("pkg/mod.py"));
+        assert!(probes.contains("pkg/mod.py"), "the answered target is a probe");
     }
 
     /// The submodule shape carries the package file the host already resolved.
@@ -139,6 +159,41 @@ mod python {
             Some("pkg/__init__.py")
         );
         assert!(probes.contains("pkg/__init__.py"));
+    }
+
+    /// The component answers before ty: with both present the component's target wins, so a later
+    /// reordering cannot silently put the core's engine back in front.
+    #[cfg(feature = "code-intel-python")]
+    #[test]
+    fn should_answer_before_ty_when_both_are_present() {
+        let fake = Arc::new(Fake::hitting("pkg/other.py", &[]));
+        let helper: Arc<dyn ModuleResolver> = fake.clone();
+        let resolver = PythonResolver::with_ty(["pkg/mod.py"]).with_helper(Some(helper));
+        let mut probes = ProbeSet::default();
+        let hit = resolver.resolve(Path::new("/repo"), "app.py", &import("pkg.mod", None), &mut probes);
+        assert_eq!(hit.as_ref().and_then(RelPath::as_str), Some("pkg/other.py"));
+    }
+
+    /// The stitch's own resolver takes the component from the store, which is the only wiring a
+    /// host needs.
+    #[test]
+    fn the_stitch_resolver_takes_the_store_component() {
+        let tmp = tempfile::TempDir::new().expect("a temp store");
+        let fake = Arc::new(Fake::hitting("pkg/mod.py", &["pkg"]));
+        let helper: Arc<dyn ModuleResolver> = fake.clone();
+        let store = crate::store::Store::open(tmp.path(), "working")
+            .expect("store")
+            .with_module_resolver(helper);
+        let resolver = crate::intel::resolver::SpecifierResolver::for_stitch(
+            "python",
+            &store,
+            &Arc::new(crate::intel::resolver::FsProbeCache::default()),
+        )
+        .expect("a python resolver");
+        let mut probes = ProbeSet::default();
+        let hit = resolver.resolve(tmp.path(), "app.py", &import("pkg.mod", None), &mut probes);
+        assert_eq!(hit.as_ref().and_then(RelPath::as_str), Some("pkg/mod.py"));
+        assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
     }
 
     /// Without a component the arm is exactly what it was: path arithmetic decides and answers no

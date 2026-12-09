@@ -334,8 +334,8 @@ impl Store {
     /// Install `resolver` as the stitch's first module resolver, replacing any earlier one.
     ///
     /// Set once per store, when the host opens the workspace and knows which components are
-    /// installed. A resolver that cannot answer is a miss, and the stitch falls through to the
-    /// engine compiled into the core, so installing one never makes resolution worse.
+    /// installed. A miss falls through to the engine compiled into the core; an answer is trusted,
+    /// so the component's answers are what a `full` build would get from its own engine.
     #[must_use]
     pub fn with_module_resolver(
         mut self,
