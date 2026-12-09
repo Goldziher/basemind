@@ -59,6 +59,13 @@ impl ProbeSet {
         self.0.insert(dir.to_string());
     }
 
+    /// Record a component's reads verbatim: files and directory listings, `""` for the root
+    /// included. The wire reports paths the engine did not probe itself, so nothing here may
+    /// normalise one away.
+    pub(crate) fn extend_paths(&mut self, paths: &[String]) {
+        self.0.extend(paths.iter().cloned());
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -136,12 +143,8 @@ impl SpecifierResolver {
         allow(unused_variables, reason = "only the ty-backed Python resolver reads the index")
     )]
     pub(crate) fn for_stitch(language: &str, store: &crate::store::Store, fs: &Arc<FsProbeCache>) -> Option<Self> {
-        #[cfg(feature = "code-intel-python")]
         if language == "python" {
-            let files = store.index.files.keys().filter_map(RelPath::as_str);
-            return Some(Self::Python(
-                python::PythonResolver::with_ty(files).with_fs(Arc::clone(fs)),
-            ));
+            return Some(Self::Python(python::PythonResolver::for_stitch(store, fs)));
         }
         Self::for_language_cached(language, fs)
     }
@@ -173,7 +176,9 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-js")]
             Self::Js(resolver) => resolver.begin_importer(),
             #[cfg(feature = "code-intel-stack")]
-            Self::Python(_) | Self::Java(_) => {}
+            Self::Python(resolver) => resolver.begin_importer(),
+            #[cfg(feature = "code-intel-stack")]
+            Self::Java(_) => {}
         }
     }
 
