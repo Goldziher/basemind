@@ -254,7 +254,9 @@ impl Merge {
                 }
                 (None, Some(lane)) => self.walk(lane)?,
                 (Some((_, lane)), _) => {
-                    let (seq, meta) = self.lanes[lane].front.take().expect("the best lane has a front");
+                    let Some((seq, meta)) = self.lanes[lane].front.take() else {
+                        continue;
+                    };
                     return Ok(Some((lane, seq, meta)));
                 }
                 (None, None) => return Ok(None),

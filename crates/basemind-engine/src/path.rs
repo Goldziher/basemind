@@ -234,11 +234,9 @@ pub fn normalize_query_path(user_path: &str, repo_root: &std::path::Path) -> Opt
     let path = std::path::Path::new(user_path);
 
     if path.is_absolute() {
-        if let Ok(inside) = path.strip_prefix(repo_root) {
-            return normalize_relative_components(inside);
-        }
+        // Collapse `..` over the whole path before looking for the root, so a `..` after the root
+        // prefix is resolved against it instead of being read as an escape from it.
         let collapsed = normalize_absolute_components(path)?;
-        // A `..` detour out of the root and back in names a repo file: key it as one.
         return match std::path::Path::new(&collapsed).strip_prefix(repo_root) {
             Ok(inside) => normalize_relative_components(inside),
             Err(_) => Some(collapsed),
@@ -605,6 +603,24 @@ mod tests {
             Some("src/foo.rs".to_string())
         );
         assert_eq!(normalize_query_path("/abs/other/../repo", root), None);
+    }
+
+    /// A `..` that follows the root prefix is resolved against the whole absolute path, so a detour
+    /// out of the root and back is the repo file, and a step out to a sibling is that sibling's
+    /// external key rather than a path that "escapes".
+    #[cfg(unix)]
+    #[test]
+    fn normalize_absolute_parent_after_the_root_is_resolved_lexically() {
+        let root = std::path::Path::new("/abs/repo");
+        assert_eq!(
+            normalize_query_path("/abs/repo/../repo/src/foo.rs", root),
+            Some("src/foo.rs".to_string())
+        );
+        assert_eq!(
+            normalize_query_path("/abs/repo/../other/foo.rs", root),
+            Some("/abs/other/foo.rs".to_string())
+        );
+        assert_eq!(normalize_query_path("/abs/repo/src/../foo.rs", root), Some("foo.rs".to_string()));
     }
 
     #[test]
