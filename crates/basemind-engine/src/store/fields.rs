@@ -72,6 +72,10 @@ pub struct Store {
     /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
     /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
     pub index_source: Option<IndexSource>,
+    /// The module resolver an installed component backs, if the host set one ([`Store::with_module_resolver`]):
+    /// the cross-file stitch asks it before the engine compiled into the core, so a `slim` build
+    /// still resolves precise imports once the component is installed (ADR-0063).
+    pub(crate) module_resolver: Option<std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).
@@ -170,6 +174,10 @@ pub struct Store {
     /// writer's current handle, looked up per call. The store keeps no handle of its own, so a
     /// reopen of a poisoned database has only in-flight calls to wait for. `None` everywhere else.
     pub(crate) index_source: Option<IndexSource>,
+    /// The module resolver an installed component backs, if the host set one ([`Store::with_module_resolver`]):
+    /// the cross-file stitch asks it before the engine compiled into the core, so a `slim` build
+    /// still resolves precise imports once the component is installed (ADR-0063).
+    pub(crate) module_resolver: Option<std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).

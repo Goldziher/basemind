@@ -55,8 +55,12 @@ pub struct PythonResolver {
     roots: OnceLock<Vec<SourceRoot>>,
     /// The probe cache the candidate files are checked through.
     fs: Arc<FsProbeCache>,
-    /// ty's module resolver over the indexed Python files, asked first; `None` resolves by path
-    /// arithmetic alone.
+    /// The component the host installed, asked before anything built into the core: the same
+    /// answers a `full` build gets from ty, in a `slim` build that links no ty at all. Asked
+    /// concurrently for different importers, so it must keep no per-importer state.
+    helper: Option<Arc<dyn crate::intel::module_seam::ModuleResolver>>,
+    /// ty's module resolver over the indexed Python files, asked when no component is installed;
+    /// `None` resolves by path arithmetic alone.
     #[cfg(feature = "code-intel-python")]
     ty: Option<Box<super::python_ty::TyResolver>>,
 }
@@ -67,13 +71,37 @@ impl PythonResolver {
         Self { fs, ..self }
     }
 
+    /// This resolver, asking `helper` before the engine compiled into the core (ADR-0063). `None`
+    /// leaves the built-in path unchanged.
+    pub(crate) fn with_helper(self, helper: Option<Arc<dyn crate::intel::module_seam::ModuleResolver>>) -> Self {
+        Self { helper, ..self }
+    }
+
+    /// The resolver the cross-file stitch uses for Python: an installed component first, then ty
+    /// over the store's indexed files when the core links it, then path arithmetic.
+    pub(crate) fn for_stitch(store: &crate::store::Store, fs: &Arc<FsProbeCache>) -> Self {
+        let resolver = Self::default()
+            .with_fs(Arc::clone(fs))
+            .with_helper(store.module_resolver().cloned());
+        #[cfg(feature = "code-intel-python")]
+        let resolver = resolver.ty_over(store.index.files.keys().filter_map(RelPath::as_str));
+        resolver
+    }
+
     /// A resolver that asks ty's module resolver over `files` (the indexed repo-relative paths)
-    /// first, and falls back to path arithmetic when ty misses or cannot be built.
-    #[cfg(feature = "code-intel-python")]
+    /// first, and falls back to path arithmetic when ty misses or cannot be built. Tests build a
+    /// resolver this way; the stitch starts from [`for_stitch`](Self::for_stitch).
+    #[cfg(all(test, feature = "code-intel-python"))]
     pub(crate) fn with_ty<'a>(files: impl IntoIterator<Item = &'a str>) -> Self {
+        Self::default().ty_over(files)
+    }
+
+    /// This resolver with ty's module resolver over `files` added.
+    #[cfg(feature = "code-intel-python")]
+    fn ty_over<'a>(self, files: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
             ty: super::python_ty::TyResolver::new(files).map(Box::new),
-            ..Self::default()
+            ..self
         }
     }
 
@@ -85,6 +113,16 @@ impl PythonResolver {
         import: &ImportEdge,
         probes: &mut ProbeSet,
     ) -> Option<RelPath> {
+        if let Some(helper) = &self.helper {
+            let answer = helper.resolve(importer_rel, import);
+            probes.extend_paths(&answer.reads);
+            if let Some(target) = answer.target {
+                // The target is the one path the answer is known to depend on, whether or not the
+                // helper repeated it: a deleted or replaced target must re-stitch this importer.
+                probes.insert_rel(&target);
+                return Some(target);
+            }
+        }
         #[cfg(feature = "code-intel-python")]
         if let Some(hit) = self
             .ty
@@ -112,6 +150,14 @@ impl PythonResolver {
         probes: &mut ProbeSet,
     ) -> Option<RelPath> {
         let name = import.imported.as_deref()?;
+        if let Some(helper) = &self.helper {
+            let answer = helper.resolve_submodule(importer_rel, package, import);
+            probes.extend_paths(&answer.reads);
+            if let Some(target) = answer.target {
+                probes.insert_rel(&target);
+                return Some(target);
+            }
+        }
         #[cfg(feature = "code-intel-python")]
         if let Some(hit) = self.ty.as_ref().and_then(|ty| match package {
             Some(package) => ty.submodule(package.as_str()?, name, probes),

@@ -48,6 +48,10 @@ pub(crate) mod module_rust;
 /// What a `Cargo.toml` tells the Rust module resolver: target roots, dependencies, workspace paths.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust_crates;
+/// The seam a downloadable module resolver implements, and the answer shape the stitch folds into
+/// its probe set (ADR-0063): the built-in Python arm asks the component first, then the engine
+/// compiled into the core.
+pub mod module_seam;
 /// Shell `source ./lib.sh` resolution (a literal script path → the script file).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_shell;
