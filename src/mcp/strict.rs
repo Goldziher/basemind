@@ -181,19 +181,23 @@ fn misplaced_objects<T: ToolArgs>(
 ) -> Vec<String> {
     use serde_json::Value;
 
-    let parses_keeping = |kept: Option<&String>| {
-        let mut probe = arguments.clone();
-        for key in objects.iter().filter(|key| Some(*key) != kept) {
-            probe.insert(key.clone(), Value::String(String::new()));
-        }
-        serde_json::from_value::<T>(Value::Object(probe)).is_ok()
-    };
-    if !parses_keeping(None) {
+    // One working copy: every candidate is blanked, then each is restored in turn.
+    let mut probe = serde_json::Value::Object(arguments.clone());
+    let parses = |probe: &Value| T::deserialize(probe).is_ok();
+    for key in objects {
+        probe[key.as_str()] = Value::String(String::new());
+    }
+    if !parses(&probe) {
         return Vec::new();
     }
     objects
         .iter()
-        .filter(|key| !parses_keeping(Some(key)))
+        .filter(|key| {
+            probe[key.as_str()] = arguments[key.as_str()].clone();
+            let parsed = parses(&probe);
+            probe[key.as_str()] = Value::String(String::new());
+            !parsed
+        })
         .map(|key| format!("`{key}` must be a string (got {})", shown(&arguments[key.as_str()])))
         .collect()
 }
