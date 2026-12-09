@@ -158,6 +158,29 @@ fn a_helper_speaking_another_protocol_version_is_refused() {
     assert_eq!(control.alive(), 0);
 }
 
+/// The refusal itself, not just the degraded answer: the message names both versions, so a user
+/// can tell a stale install from a broken component.
+#[test]
+fn a_protocol_version_mismatch_names_both_versions() {
+    let installed = install(COMPONENT);
+    let mut described = describe(COMPONENT, VERSION);
+    described.protocol = PROTOCOL_VERSION - 1;
+    let error = super::sidecar::validate_identity(COMPONENT, &installed, &described).expect_err("a mismatch");
+    assert!(
+        matches!(
+            error,
+            HostError::ProtocolVersion { got, expected, .. }
+                if got == PROTOCOL_VERSION - 1 && expected == PROTOCOL_VERSION
+        ),
+        "{error}"
+    );
+    let text = error.to_string();
+    assert!(
+        text.contains(&(PROTOCOL_VERSION - 1).to_string()) && text.contains(&PROTOCOL_VERSION.to_string()),
+        "{text}"
+    );
+}
+
 #[test]
 fn one_crash_spends_one_restart_with_two_calls_in_flight() {
     let control = control();
