@@ -203,7 +203,11 @@ mod tests {
         let lock = include_str!("../../../Cargo.lock");
         let locked = lock
             .split("[[package]]")
-            .find(|block| block.lines().any(|line| line.trim_end() == "name = \"tree-sitter-language-pack\""))
+            .find(|block| {
+                block
+                    .lines()
+                    .any(|line| line.trim_end() == "name = \"tree-sitter-language-pack\"")
+            })
             .and_then(|block| block.lines().find_map(|line| line.strip_prefix("version = \"")))
             .and_then(|rest| rest.trim_end().strip_suffix('"'))
             .expect("Cargo.lock locks tree-sitter-language-pack");

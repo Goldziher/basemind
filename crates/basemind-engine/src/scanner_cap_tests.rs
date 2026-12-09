@@ -227,7 +227,10 @@ fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     )
     .expect("scan");
     assert_eq!(report.stats.updated, FILES, "the drive itself fit under the cap");
-    assert!(report.cap_hit, "the bytes written after the drive took the index over: {report:?}");
+    assert!(
+        report.cap_hit,
+        "the bytes written after the drive took the index over: {report:?}"
+    );
 
     let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
     assert!(sidecar.partial, "the pass is recorded partial");
