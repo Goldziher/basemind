@@ -133,10 +133,20 @@ pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Re
     let repo = require_git_repo(ws)?;
     let full = repo
         .resolve_rev(sha)
-        .map_err(|e| EngineError::invalid_argument(format!("`git_log`: cannot resolve `{sha}`: {e}")))?;
+        .map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "`git_log`: cannot resolve `{}`; pass a commit sha",
+                crate::engine::quote::excerpt(sha)
+            ))
+        })?;
     let info = repo
         .commit_record(&full)
-        .ok_or_else(|| EngineError::invalid_argument(format!("`git_log`: `{sha}` is not a commit")))?;
+        .ok_or_else(|| {
+            EngineError::invalid_argument(format!(
+                "`git_log`: `{}` is not a commit",
+                crate::engine::quote::excerpt(sha)
+            ))
+        })?;
     let files: Vec<CommitFileView> = info
         .files
         .iter()

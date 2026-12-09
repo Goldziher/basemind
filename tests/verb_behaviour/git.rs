@@ -283,7 +283,7 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_log",
             json!({ "rev": "nope" }),
-            r#"`git_log`: cannot resolve `nope`: rev parse failed for nope: couldn't parse revision, input="nope""#,
+            r#"`git_log`: cannot resolve `nope`; pass a commit sha"#,
         ),
         (
             "git_log",

@@ -105,9 +105,8 @@ async fn every_refusal_keeps_its_exact_words() {
     let refusals = [
         (
             json!({ "path": "src/late.rs" }),
-            "`code_outline`: `src/late.rs` exists but is not indexed. Run `index_rescan \
-             {\"paths\":[\"src/late.rs\"]}` and retry; if it is still missing the file is ignored or not a \
-             supported language.",
+            "`code_outline`: `src/late.rs` exists but is not indexed. Run `index_rescan` with this path and \
+             retry; if it is still missing the file is ignored or not a supported language.",
         ),
         (
             json!({ "path": "nope.rs" }),

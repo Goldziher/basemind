@@ -28,9 +28,10 @@ impl PathFilter {
         let glob = GlobBuilder::new(value)
             .literal_separator(true)
             .build()
-            .map_err(|error| {
+            .map_err(|_| {
                 format!(
-                    "`path` holds `*`, so it is read as a glob, and `{value}` is not one ({error}); e.g. `src/**/*.rs`"
+                    "`path` holds `*`, so it is read as a glob, and `{}` is not one; e.g. `src/**/*.rs`",
+                    crate::engine::quote::excerpt(value)
                 )
             })?;
         Ok(Self::Glob(value.to_string(), Box::new(glob.compile_matcher())))
@@ -115,10 +116,10 @@ mod tests {
     fn a_star_value_that_is_no_glob_is_refused_with_an_example() {
         let error = PathFilter::parse("src/[*.rs").expect_err("unclosed class");
         assert!(
-            error.starts_with("`path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one ("),
+            error.starts_with("`path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one; e.g. "),
             "{error}"
         );
-        assert!(error.ends_with("e.g. `src/**/*.rs`"), "{error}");
+        assert!(error.ends_with("`src/**/*.rs`"), "{error}");
     }
 
     #[test]

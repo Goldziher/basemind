@@ -1,9 +1,9 @@
 //! No caller-supplied value is echoed back in full: a one-million-character argument yields a small
 //! answer, whether the call is refused or answered.
 //!
-//! The hardening edge sweep (`scripts/hardening/edge_sweep.py`) found errors and results that
+//! The hardening sweep (`scripts/hardening/functional_sweep.py`) found errors and results that
 //! carried the offending argument whole, so a stray pasted log cost the caller its context window.
-//! The bound is a quote, not a cut: the first [`QUOTE_CHARS`] characters with an ellipsis and the
+//! The bound is a quote, not a cut: the first [`EXCERPT_CHARS`](basemind_engine::engine::quote::EXCERPT_CHARS) characters with an ellipsis and the
 //! real length, so the caller can still see what it sent without paying for all of it (#893).
 
 use std::path::Path;
@@ -122,8 +122,16 @@ fn hostile_cases() -> Vec<(&'static str, Value)> {
         ("git_diff", json!({ "from": big })),
         ("git_diff", json!({ "to": big })),
         ("git_log", json!({ "path": big })),
-        ("git_log", json!({ "symbol": big })),
-        ("index_rescan", json!({ "paths": vec![big.clone(); 1_000] })),
+        ("git_log", json!({ "symbol": big, "path": "src/outline.rs" })),
+        ("git_log", json!({ "rev": big })),
+        ("code_read", json!({ "path": "src/outline.rs", "symbol": big })),
+        (
+            "code_read",
+            json!({ "path": "src/outline.rs", "symbol": "f", "kind": big }),
+        ),
+        ("git_blame", json!({ "path": "src/outline.rs", "symbol": big })),
+        ("code_grep", json!({ "pattern": "fn", "path": format!("{big}*[") })),
+        ("index_rescan", json!({ "paths": vec![big.clone(); 3] })),
     ]
 }
 
@@ -147,7 +155,8 @@ async fn a_hostile_argument_is_quoted_not_echoed() {
             })
             .map(|(key, _)| key.clone())
             .unwrap_or_default();
-        if text.len() > ANSWER_CEILING || text.contains(&"x".repeat(500)) {
+        let past_the_quote = "x".repeat(basemind::engine::quote::EXCERPT_CHARS + 1);
+        if text.len() > ANSWER_CEILING || text.contains(&past_the_quote) {
             leaked.push(format!(
                 "{tool} `{field}` answered {} bytes: {}",
                 text.len(),

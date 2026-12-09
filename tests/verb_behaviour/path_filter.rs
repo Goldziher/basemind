@@ -95,7 +95,7 @@ async fn code_grep_path_is_a_prefix_or_a_glob_with_a_star() {
     )
     .await;
     assert!(
-        broken.starts_with("`code_grep`: `path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one ("),
+        broken.starts_with("`code_grep`: `path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one; e.g."),
         "{broken}"
     );
 }

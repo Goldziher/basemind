@@ -243,7 +243,8 @@ fn date_text(seconds: i64) -> String {
 /// its last for an `until`. A count of days (`d`), weeks (`w`), months of 30 days (`m`) or years of
 /// 365 days (`y`) is that long before `now`.
 fn parse_bound(name: &str, value: &str, now: i64, end_of_day: bool) -> Result<i64, EngineError> {
-    let refuse = || EngineError::invalid_argument(format!("`git_log`: `{name}` must be {BOUND_FORMS}, not `{value}`"));
+    let shown = crate::engine::quote::excerpt(value.trim());
+    let refuse = || EngineError::invalid_argument(format!("`git_log`: `{name}` must be {BOUND_FORMS}, not `{shown}`"));
     let value = value.trim();
     if let Some(day) = parse_date(value) {
         return Ok(if end_of_day { day + SECS_PER_DAY - 1 } else { day });

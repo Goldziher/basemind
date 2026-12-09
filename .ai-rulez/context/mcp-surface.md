@@ -88,6 +88,10 @@ Off the MCP surface and reachable only from the CLI: `git churn`, `git by-path <
   into an `isError: true` result whose text names the fix and whose `structuredContent` carries its
   `error` code and `retryable` flag (`crates/basemind-engine/src/engine/error_kind.rs`); an overloaded server answers the same
   way (`busy`, with `retry_after_ms`).
+- **Arguments are quoted, not echoed.** A caller-supplied value named in a refusal or an echo keeps
+  at most 120 characters, an ellipsis and its real length (`xxxxxxxx… (1000000 chars)`), via
+  `crates/basemind-engine/src/engine/quote.rs`; a list of problems lists a few and counts the rest.
+  An answer never costs as much as a stray pasted log (#893).
 - **Notices.** An empty index is never a plain empty result: a `notice` (`empty_index`,
   `warming_up`, `building_index`, `rescanning`) says why.
 - **Inline results.** A Task only for a call still running past `tasks::SLOW_CALLS`

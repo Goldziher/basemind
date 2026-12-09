@@ -356,8 +356,9 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
     for spelling in raw {
         let Some(rel) = normalize_query_path(spelling, root) else {
             problems.push(format!(
-                "{spelling:?} is outside the repository root or names the root itself (pass no path to rescan \
-                 everything)"
+                "`{}` is outside the repository root or names the root itself (pass no path to rescan \
+                 everything)",
+                crate::engine::quote::excerpt(spelling)
             ));
             continue;
         };
@@ -367,9 +368,15 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
         let external = is_external_key(rel.as_bytes());
         if (external || !abs.exists()) && !is_indexed(root, &mut indexed, &rel) {
             problems.push(if external {
-                format!("{spelling:?} is outside the repository and not an indexed extra root")
+                format!(
+                    "`{}` is outside the repository and not an indexed extra root",
+                    crate::engine::quote::excerpt(spelling)
+                )
             } else {
-                format!("{spelling:?} does not exist and is not in the index")
+                format!(
+                    "`{}` does not exist and is not in the index",
+                    crate::engine::quote::excerpt(spelling)
+                )
             });
             continue;
         }
@@ -378,7 +385,16 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
     if problems.is_empty() {
         return Ok(resolved);
     }
-    Err(format!("invalid rescan path(s):\n  {}", problems.join("\n  ")))
+    // A caller can pass thousands of paths; list a few problems and count the rest, so the
+    // refusal stays an answer rather than a copy of the request.
+    const LISTED_PROBLEMS: usize = 5;
+    let omitted = problems.len().saturating_sub(LISTED_PROBLEMS);
+    let mut listed = problems;
+    if omitted > 0 {
+        listed.truncate(LISTED_PROBLEMS);
+        listed.push(format!("and {omitted} more"));
+    }
+    Err(format!("invalid rescan path(s):\n  {}", listed.join("\n  ")))
 }
 
 /// Whether the working-view index holds `rel` (a file) or anything beneath it (a directory).
