@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `basemind git log <dir>` answers from the git-history path postings instead of a 200-commit window walk when the index is fresh (`GIT_HISTORY_FORMAT` 49 adds the path-name keyspace, so the index rebuilds once) (#779)
+- The `trace-symbol` and `explain-file` prompts refuse an argument holding a backtick or a control character (`invalid_params`) instead of letting it end the quoted span and add lines to the prompt text
 - A resolution filter on unpinned `callers` fills the page from later scan keys instead of filtering after the page was cut (#767)
 - `git_diff`, `git_blame` and `git_log` with a revision in a repository with no commits answer `unavailable` ("no commits yet") instead of echoing the revision parser's error (#902)
 - Dependency recovery lines from `fjall` and `lsm-tree` no longer reach stderr at the default verbosity (#782)
