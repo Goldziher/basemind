@@ -94,7 +94,24 @@ fn basemind(root: &Path, args: &[&str]) -> Output {
 fn json(root: &Path, args: &[&str]) -> Value {
     let mut full = vec!["--json"];
     full.extend_from_slice(args);
-    let output = basemind(root, &full);
+    json_of(args, basemind(root, &full))
+}
+
+/// [`json`] with no daemon started for the call.
+fn json_in_process(root: &Path, args: &[&str]) -> Value {
+    let mut full = vec!["--json"];
+    full.extend_from_slice(args);
+    let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
+        .arg("--root")
+        .arg(root)
+        .args(&full)
+        .output()
+        .expect("run basemind");
+    json_of(args, output)
+}
+
+fn json_of(args: &[&str], output: Output) -> Value {
     assert!(
         output.status.success(),
         "{args:?}: {}",
@@ -268,7 +285,7 @@ fn base_and_head_with_a_removed_function() -> (tempfile::TempDir, String) {
 fn impact_symbols_reads_dependents_from_the_index_of_each_revision() {
     let (dir, base) = base_and_head_with_a_removed_function();
     let root = dir.path();
-    let report = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    let report = json_in_process(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
     let symbols = report["changes"]["symbols"].as_array().expect("changed symbols");
 
     let gone = symbols
@@ -300,7 +317,7 @@ fn impact_symbols_reads_dependents_from_the_index_of_each_revision() {
         "src/b.rs",
         "// shifted\n\nuse crate::a::gone;\npub fn caller() { gone(); }\n",
     );
-    let dirty = json(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
+    let dirty = json_in_process(root, &["code", "impact", "--diff", "HEAD~1..HEAD", "--symbols"]);
     assert_eq!(
         dirty["changes"]["symbols"], report["changes"]["symbols"],
         "dependents and revisions are the index's"
