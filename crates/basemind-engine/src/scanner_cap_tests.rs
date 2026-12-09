@@ -168,6 +168,25 @@ fn linked_workspace() -> (tempfile::TempDir, Store) {
     (dir, store)
 }
 
+/// Writes `pad_bytes` into the workspace's index tree once the drive has reported its last file:
+/// growth the per-file ledger never charged, landing before the resolve pass's re-measure the way
+/// the resolve pass's own rows do.
+struct PadAfterDrive {
+    seen: usize,
+    total: usize,
+    pad_path: std::path::PathBuf,
+    pad_bytes: usize,
+}
+
+impl crate::scanner::ScanObserver for PadAfterDrive {
+    fn on_file(&mut self, _result: crate::scanner::FileResult) {
+        self.seen += 1;
+        if self.seen == self.total {
+            std::fs::write(&self.pad_path, vec![0u8; self.pad_bytes]).expect("pad write");
+        }
+    }
+}
+
 #[test]
 fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     // The uncapped run says what the two phases write together.
@@ -178,12 +197,34 @@ fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     let growth = workspace_usage(&full_store.basemind_dir).expect("usage").index_bytes - base_full;
     assert!(growth > 1, "the fixture must write index bytes to bound");
 
-    // One byte short of the uncapped total: the drive fits, the resolve pass does not.
+    // The per-file ledger charges resident bytes, which can differ from the bytes the files take
+    // on disk, so a cap placed at the disk total could trip inside the drive. Place the cap at
+    // twice the growth, where the drive always fits, and write uncharged bytes after the drive
+    // that carry the index well past it, as the resolve pass's rows do.
     let (dir, mut store) = linked_workspace();
     let base = workspace_usage(&store.basemind_dir).expect("usage").index_bytes;
-    let report = scan_with(dir.path(), &mut store, index_cap(base + growth - 1));
+    let growth_bytes = usize::try_from(growth).expect("growth fits usize");
+    let mut observer = PadAfterDrive {
+        seen: 0,
+        total: FILES,
+        pad_path: store.basemind_dir.join(crate::store::VIEWS_DIR).join("uncharged.pad"),
+        pad_bytes: 4 * growth_bytes,
+    };
+    let report = scan_with_observer_capped_with_sink(
+        &crate::events::Sink::process_default(),
+        dir.path(),
+        &mut store,
+        &ConfigV1::with_defaults(),
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::new(),
+        &mut observer,
+        crate::scan_retrieval::Retrieval::none(),
+        index_cap(base + 2 * growth),
+    )
+    .expect("scan");
     assert_eq!(report.stats.updated, FILES, "the drive itself fit under the cap");
-    assert!(report.cap_hit, "the resolve pass took the index over: {report:?}");
+    assert!(report.cap_hit, "the bytes written after the drive took the index over: {report:?}");
 
     let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
     assert!(sidecar.partial, "the pass is recorded partial");
