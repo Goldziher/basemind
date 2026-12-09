@@ -30,10 +30,11 @@ pub(super) fn index_not_ready(ws: &Workspace, command: &str) -> Option<crate::en
 }
 
 /// The tiers a request's flags name.
-pub(super) fn tiers(type_imports: bool, module_decls: bool) -> Tiers {
+pub(super) fn tiers(type_imports: bool, module_decls: bool, package: bool) -> Tiers {
     Tiers {
         type_imports,
         module_decls,
+        package,
     }
 }
 

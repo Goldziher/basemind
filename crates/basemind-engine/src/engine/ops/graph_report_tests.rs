@@ -155,7 +155,7 @@ fn a_chain_follows_only_the_tiers_asked_for() {
         shortest_chain(&graph, a, Tiers::RUNTIME, |_| true, |node| node == a),
         None
     );
-    let with_types = super::tiers(true, false);
+    let with_types = super::tiers(true, false, false);
     let chain = shortest_chain(&graph, a, with_types, |_| true, |node| node == a).unwrap();
     assert_eq!(paths(&graph, &chain), ["a", "b", "a"]);
 }

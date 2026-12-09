@@ -72,7 +72,7 @@ impl FileEdge {
 
 /// The kinds of import behind one [`FileEdge`], a bit set (the edge's flag byte). An edge belongs to
 /// the runtime tier when it holds [`Self::IMPORT`] or [`Self::MODULE_ONLY`]; an edge made only of
-/// [`Self::TYPE_ONLY`] or [`Self::MODULE_DECL`] imports is in that tier alone.
+/// [`Self::TYPE_ONLY`], [`Self::MODULE_DECL`] or [`Self::PACKAGE`] imports is in that tier alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct EdgeKinds(u8);
 
@@ -87,7 +87,10 @@ impl EdgeKinds {
     /// A Rust `mod x;` declaration: the parent module contains the child's file. Structural
     /// containment, not a use of it.
     pub const MODULE_DECL: Self = Self(0b1000);
-    const ALL: u8 = 0b1111;
+    /// A Java file's implicit use of the other files of its own package: no import names them, so
+    /// the edge is containment-like, and N files of a package make a clique that is no cycle of use.
+    pub const PACKAGE: Self = Self(0b10000);
+    const ALL: u8 = 0b11111;
 
     /// The set's flag byte.
     pub fn bits(self) -> u8 {
@@ -336,6 +339,7 @@ mod tests {
             EdgeKinds::TYPE_ONLY,
             EdgeKinds::MODULE_ONLY,
             EdgeKinds::MODULE_DECL,
+            EdgeKinds::PACKAGE,
         ];
         let mut bits: Vec<u8> = kinds.iter().map(|kind| kind.bits()).collect();
         bits.sort_unstable();
@@ -347,11 +351,13 @@ mod tests {
         let all = kinds.iter().fold(EdgeKinds::default(), |set, kind| set.union(*kind));
         assert_eq!(EdgeKinds::from_bits(all.bits()), Some(all));
         assert_eq!(EdgeKinds::from_bits(0), None, "an empty set is malformed");
-        assert_eq!(EdgeKinds::from_bits(0x10), None, "an unknown bit is malformed");
+        assert_eq!(EdgeKinds::from_bits(0x20), None, "an unknown bit is malformed");
 
         assert!(EdgeKinds::IMPORT.runtime() && EdgeKinds::MODULE_ONLY.runtime());
         assert!(!EdgeKinds::TYPE_ONLY.runtime() && !EdgeKinds::MODULE_DECL.runtime());
         assert!(EdgeKinds::MODULE_DECL.union(EdgeKinds::IMPORT).runtime());
+        assert!(!EdgeKinds::PACKAGE.runtime());
+        assert!(EdgeKinds::PACKAGE.union(EdgeKinds::IMPORT).runtime());
 
         let edge = |kinds| FileEdge {
             target: RelPath::from("x.rs"),

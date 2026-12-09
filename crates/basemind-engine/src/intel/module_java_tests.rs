@@ -120,6 +120,7 @@ fn files_of_the_importers_package_are_targets_without_an_import() {
         [files(&["src/main/java/a/Helper.java", "src/main/java/a/Other.java"])]
     );
     assert_eq!(resolved[0].specifier, "package a");
+    assert_eq!(resolved[0].kind, EdgeKinds::PACKAGE);
 }
 
 #[test]

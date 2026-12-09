@@ -263,6 +263,9 @@ pub struct CyclesParams {
     /// Also follow Rust `mod x;` declarations.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_module_decls: bool,
+    /// Also follow the implicit edges between the files of one Java package.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_package_edges: bool,
 }
 
 /// The [`CycleRow::note`] of a cycle whose files are all Rust: modules of one crate, which the

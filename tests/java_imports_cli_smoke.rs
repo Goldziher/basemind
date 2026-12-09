@@ -130,17 +130,48 @@ fn impact_of_the_class_file_reaches_both_importers() {
     assert_eq!(affected, [PLAIN, STATIC], "{impact}");
 }
 
-/// `A` and `B` import each other. Files of one package also see each other without an import, so
-/// `Plain` and `Stat` (both in `com.y`) close a cycle of their own through the implicit package edge.
+/// `A` and `B` import each other, so they are a cycle. `Plain` and `Stat` share a package and see
+/// each other without an import: the implicit edge is no cycle unless `--include-package-edges` asks
+/// for it.
 #[test]
-fn cycles_reports_the_explicit_and_the_same_package_java_cycles() {
+fn cycles_reports_the_explicit_java_cycle_and_the_package_cycle_only_when_asked() {
     let dir = java_repo();
     let report = json(dir.path(), &["code", "cycles"]);
-    assert_eq!(report["cycle_count"], 2, "{report}");
-    assert_eq!(strings(&report["cycles"][0]["files"]), [PLAIN, STATIC], "{report}");
+    assert_eq!(report["cycle_count"], 1, "{report}");
     assert_eq!(
-        strings(&report["cycles"][1]["files"]),
+        strings(&report["cycles"][0]["files"]),
         ["com/z/A.java", "com/z/B.java"],
         "{report}"
     );
+
+    let with_package = json(dir.path(), &["code", "cycles", "--include-package-edges"]);
+    assert_eq!(with_package["cycle_count"], 2, "{with_package}");
+    assert_eq!(
+        strings(&with_package["cycles"][0]["files"]),
+        [PLAIN, STATIC],
+        "{with_package}"
+    );
+}
+
+/// Files of one package that import nothing from each other still depend on each other: each is an
+/// importer of the rest, and a change to one reaches the others.
+#[test]
+fn package_siblings_are_importers_and_impact_dependents_but_no_cycle() {
+    let dir = java_repo();
+    let root = dir.path();
+    let importers = json(root, &["code", "refs", "--relation", "importers", "--path", PLAIN]);
+    assert_eq!(
+        importers["by_depth"],
+        serde_json::json!({ "1": [STATIC] }),
+        "{importers}"
+    );
+
+    let impact = json(root, &["code", "impact", PLAIN]);
+    let affected: Vec<&str> = impact["affected"]
+        .as_array()
+        .unwrap_or_else(|| panic!("affected rows: {impact}"))
+        .iter()
+        .map(|row| row["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(affected, [STATIC], "{impact}");
 }

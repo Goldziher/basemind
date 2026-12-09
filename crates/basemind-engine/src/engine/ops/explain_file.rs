@@ -187,7 +187,7 @@ fn neighbours(
             ))
         };
     };
-    let walk = graph.walk(&[node], direction, WalkLimits::new(Some(1)), tiers(false, false));
+    let walk = graph.walk(&[node], direction, WalkLimits::new(Some(1)), tiers(false, false, true));
     let mut files: Vec<RelPath> = walk.reached.iter().map(|hit| graph.path(hit.node).clone()).collect();
     files.sort_unstable();
     Ok((files, notes))

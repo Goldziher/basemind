@@ -1,5 +1,5 @@
 {
-  "index_format": 41,
+  "index_format": 42,
   "file_map_l1": {
     "schema_ver": 34,
     "language": "rust",

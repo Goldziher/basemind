@@ -53,7 +53,7 @@ impl JavaPackages {
                     anchor: 0,
                     specifier: format!("package {package}"),
                     target: ModuleTarget::Files(siblings),
-                    kind: EdgeKinds::IMPORT,
+                    kind: EdgeKinds::PACKAGE,
                 });
             }
         }

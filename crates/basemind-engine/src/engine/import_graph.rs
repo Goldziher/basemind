@@ -10,8 +10,10 @@
 //! walk and the cycle search unless the caller's [`Tiers`] asks for them: type-only imports
 //! (`import type`), which create cycles that do not exist at run time, and Rust `mod x;`
 //! declarations, which say a parent module contains a child file, not that it uses it (with them, a
-//! child's `use crate::…` closes a cycle through every parent above it). An edge holding a runtime
-//! import is in the default tier whatever else it holds.
+//! child's `use crate::…` closes a cycle through every parent above it). Java package siblings, whose
+//! edges say only that two files share a package, are followed by walks but left out of the cycle
+//! search unless asked, for the same reason. An edge holding a runtime import is in the default tier
+//! whatever else it holds.
 //!
 //! The graph is as good as the resolvers. [`Coverage`] says, per language, how many files a
 //! resolver read and how many imports it could not place, so a caller states what the graph knows:
@@ -51,24 +53,38 @@ pub struct Tiers {
     /// Also follow Rust `mod x;` declarations from a parent module to its child file (the CLI's
     /// `--include-module-decls`).
     pub(crate) module_decls: bool,
+    /// Follow the implicit edges between the files of one Java package. Every file of a package
+    /// reaches every other, so a cycle search leaves them out unless asked (the CLI's
+    /// `--include-package-edges`); importer and impact walks follow them.
+    pub(crate) package: bool,
 }
 
 impl Tiers {
-    /// Runtime imports only: the default of every graph answer.
+    /// Runtime imports and Java package siblings: the default of every walk. A cycle search takes
+    /// [`Self::without_package`] of it.
     pub(crate) const RUNTIME: Self = Self {
         type_imports: false,
         module_decls: false,
+        package: true,
     };
     /// Every edge.
     pub(crate) const ALL: Self = Self {
         type_imports: true,
         module_decls: true,
+        package: true,
     };
+
+    /// The tiers without the Java package-sibling edges.
+    pub(crate) const fn without_package(mut self) -> Self {
+        self.package = false;
+        self
+    }
 
     fn admits(self, edge: &Edge) -> bool {
         edge.kinds.runtime()
             || (self.type_imports && edge.kinds.contains(EdgeKinds::TYPE_ONLY))
             || (self.module_decls && edge.kinds.contains(EdgeKinds::MODULE_DECL))
+            || (self.package && edge.kinds.contains(EdgeKinds::PACKAGE))
     }
 }
 

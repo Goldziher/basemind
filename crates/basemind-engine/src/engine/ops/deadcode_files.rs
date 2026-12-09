@@ -253,6 +253,7 @@ pub(super) struct Judged<'a> {
 const COMPILED: Tiers = Tiers {
     type_imports: false,
     module_decls: true,
+    package: true,
 };
 
 /// The files of `judged` that no entry point reaches, each with its tier and reason.

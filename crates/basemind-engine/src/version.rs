@@ -46,7 +46,7 @@ pub const BLOB_FORMAT: u16 = 34;
 /// `+7` the key-per-restart data blocks of the scan-read keyspaces (`DENSE_RESTART_KEYSPACES`),
 /// persisted at create time too, and the write-only `imports_by_module` / `imports_by_path`
 /// partitions dropped (ADR-0028 rule 6).
-pub const INDEX_FORMAT: u32 = 41;
+pub const INDEX_FORMAT: u32 = 42;
 
 /// Version of the git-cache payloads. A mismatch on read is a cache miss: the value is recomputed
 /// from `gix` and rewritten, so this rebuilds lazily and cheaply with no destructive wipe.
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn the_formats_start_at_the_values_the_release_minor_derived() {
         assert_eq!(BLOB_FORMAT, 34);
-        assert_eq!(INDEX_FORMAT, 41);
+        assert_eq!(INDEX_FORMAT, 42);
         assert_eq!(GIT_CACHE_FORMAT, 39);
         assert_eq!(GIT_HISTORY_FORMAT, 49);
     }

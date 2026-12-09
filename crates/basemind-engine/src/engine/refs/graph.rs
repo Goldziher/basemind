@@ -1,6 +1,6 @@
 //! `code_refs` over the file-level import graph ([`crate::engine::import_graph`]): `importers` with
 //! `path` (the files that reach one file within `depth` hops, #121) and `cycles` (the import cycles,
-//! or the one holding a file, #135). Both follow the default edge tier, `Tiers::RUNTIME`: no MCP
+//! or the one holding a file, #135). Both follow the default edge tier, `Tiers::RUNTIME` (`cycles` without its Java package-sibling edges): no MCP
 //! argument selects another (ADR-0047 decision 4).
 
 use std::collections::{BTreeMap, VecDeque};
@@ -174,7 +174,7 @@ pub(crate) fn run_cycles(
     let skip = page.skip(generation)?;
     let graph = import_graph(ws)?;
 
-    let mut components = graph.cycles(Tiers::RUNTIME);
+    let mut components = graph.cycles(Tiers::RUNTIME.without_package());
     if let Some(path) = path {
         let node = graph.node(&path.to_str_lossy());
         components.retain(|members| node.is_some_and(|node| members.binary_search(&node).is_ok()));

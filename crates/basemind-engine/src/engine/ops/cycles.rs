@@ -26,7 +26,7 @@ impl Workspace {
     pub fn code_cycles_until(&self, p: CyclesParams, control: &CallControl) -> Result<CyclesResponse, EngineError> {
         control.check()?;
         let started = std::time::Instant::now();
-        let tiers = tiers(p.include_type_imports, p.include_module_decls);
+        let tiers = tiers(p.include_type_imports, p.include_module_decls, p.include_package_edges);
         match (p.check_from, p.check_to) {
             (Some(from), Some(to)) => {
                 if p.path.is_some() || p.max_size.is_some() {

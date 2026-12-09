@@ -460,12 +460,14 @@ struct TargetImports {
     anchor_rank: u8,
 }
 
-/// Which import anchors an edge: a runtime one before a module declaration before a type-only one.
+/// Which import anchors an edge: a runtime one before a module declaration before a type-only one before a package sibling.
 fn anchor_rank(kind: EdgeKinds) -> u8 {
     if kind.runtime() {
         0
     } else if kind.contains(EdgeKinds::MODULE_DECL) {
         1
+    } else if kind.contains(EdgeKinds::PACKAGE) {
+        3
     } else {
         2
     }

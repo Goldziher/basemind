@@ -185,7 +185,9 @@ These read the index (the daemon answers them when one runs) and have no MCP too
   crate, which the compiler accepts, fails it only with `--strict`; a report from an index that is
   not ready exits 1 instead of passing.
   Both commands take `--include-type-imports` and `--include-module-decls` to follow type-only
-  imports and Rust `mod` declarations too.
+  imports and Rust `mod` declarations too. `code cycles` also takes `--include-package-edges` to follow
+  the implicit edges between the files of one Java package, which it leaves out by default because every
+  file of a package reaches every other; importer and impact answers always follow them.
 - `basemind code explain <target>` briefs one symbol, file or `path:line` (the innermost definition
   holding that line) in one answer. A symbol gets its definition (line span, signature, the doc
   comment above it, across attributes and decorators), its body when it has 60 lines or fewer, its

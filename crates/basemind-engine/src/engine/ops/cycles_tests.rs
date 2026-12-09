@@ -2,6 +2,7 @@
 //! through a scanned Rust crate (the chain with its lines, the check, the refusals).
 
 use super::*;
+use crate::index::keys::EdgeKinds;
 use crate::engine::ops::graph_report::tests::{I, T, graph_of, paths};
 
 fn selected(graph: &ImportGraph, tiers: Tiers, scope: Option<&str>, max: Option<u32>) -> (Vec<Vec<String>>, usize) {
@@ -40,9 +41,44 @@ fn cycles_come_smallest_first_and_type_only_ones_only_when_asked() {
         ]
     );
     assert_eq!(over, 0);
-    let (with_types, _) = selected(&graph, tiers(true, false), None, None);
+    let (with_types, _) = selected(&graph, tiers(true, false, false), None, None);
     assert_eq!(with_types.len(), 4);
     assert!(with_types.contains(&vec!["d/t.ts".to_string(), "d/u.ts".to_string()]));
+}
+
+/// Three files of one Java package, each with a package edge to the other two, and `A` and `B`
+/// beside them that import each other.
+fn package_clique() -> ImportGraph {
+    let package = EdgeKinds::PACKAGE;
+    let mut edges = Vec::new();
+    for from in ["p/One.java", "p/Two.java", "p/Three.java"] {
+        for to in ["p/One.java", "p/Two.java", "p/Three.java"] {
+            if from != to {
+                edges.push((from, to, package));
+            }
+        }
+    }
+    edges.extend([("q/A.java", "q/B.java", I.union(package)), ("q/B.java", "q/A.java", I.union(package))]);
+    graph_of(&edges, "java", true)
+}
+
+#[test]
+fn sibling_files_of_a_package_make_no_cycle_unless_package_edges_are_asked_for_but_still_import_each_other() {
+    let graph = package_clique();
+    let (default, _) = selected(&graph, tiers(false, false, false), None, None);
+    assert_eq!(default, [vec!["q/A.java", "q/B.java"]], "an explicit import between siblings is a real cycle");
+    let (with_package, _) = selected(&graph, tiers(false, false, true), None, None);
+    assert_eq!(
+        with_package,
+        [vec!["q/A.java", "q/B.java"], vec!["p/One.java", "p/Three.java", "p/Two.java"]]
+    );
+    let one = graph.node("p/One.java").unwrap();
+    let importers: Vec<&str> = graph
+        .importers(one, Tiers::RUNTIME)
+        .map(|edge| graph.path(edge.node).as_str().unwrap())
+        .collect();
+    assert_eq!(importers, ["p/Three.java", "p/Two.java"]);
+    assert_eq!(graph.importers(one, Tiers::RUNTIME.without_package()).count(), 0);
 }
 
 #[test]

@@ -56,7 +56,7 @@ impl Workspace {
         }
         let id_pin = pin_from_symbol_id(self, &mut p)?;
         let limits = WalkLimits::new(p.depth);
-        let tiers = tiers(p.include_type_imports, p.include_module_decls);
+        let tiers = tiers(p.include_type_imports, p.include_module_decls, true);
         let symbol = p.symbol.clone();
         let follow_name_unique = p.follow_name_unique;
         let changed_symbols = if p.symbols {

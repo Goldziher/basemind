@@ -14,6 +14,7 @@ const M: EdgeKinds = EdgeKinds::MODULE_DECL;
 const TYPES: Tiers = Tiers {
     type_imports: true,
     module_decls: false,
+    package: true,
 };
 
 /// Edge rows from `(importer, [(target, kinds)])`.

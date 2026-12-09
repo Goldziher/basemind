@@ -30,6 +30,10 @@ pub struct CyclesArgs {
     /// Also follow Rust `mod x;` declarations from a parent module to its child.
     #[arg(long)]
     include_module_decls: bool,
+    /// Also follow the implicit edges between the files of one Java package, which every file of the
+    /// package has to every other and which close a cycle of their own.
+    #[arg(long)]
+    include_package_edges: bool,
     /// Exit 1 when a cycle is listed (after `--path` and `--max-size`), for CI. A cycle among Rust
     /// modules of one crate, which the compiler accepts, does not fail the run unless `--strict` is
     /// given. A report from an index that is not ready also exits 1, saying why, instead of passing.
@@ -52,6 +56,7 @@ pub(super) async fn call(tools: &CliContext, args: CyclesArgs) -> Result<CallToo
         check_to,
         include_type_imports: args.include_type_imports,
         include_module_decls: args.include_module_decls,
+        include_package_edges: args.include_package_edges,
     };
     tools.call("code_cycles", p, async |s, p| s.cli_request(p).await).await
 }
