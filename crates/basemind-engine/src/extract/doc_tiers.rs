@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(extractor_filter_refusal(&cfg, Some("PERSON"), true), None);
         assert_eq!(extractor_filter_refusal(&cfg, Some("vessel"), false), None);
         let unknown = extractor_filter_refusal(&cfg, Some("planet"), false).expect("refused");
-        assert!(unknown.contains("\"planet\"") && unknown.contains("person") && unknown.contains("Vessel"));
+        assert!(unknown.contains("`planet`") && unknown.contains("person") && unknown.contains("Vessel"));
     }
 
     fn ner_enabled(backend: NerBackend) -> DocumentsConfig {

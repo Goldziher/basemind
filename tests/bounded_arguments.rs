@@ -199,8 +199,9 @@ async fn a_successful_search_echoes_a_bounded_query() {
             continue;
         };
         if let Some(query) = value.get("query").and_then(Value::as_str) {
-            assert!(
-                query.chars().count() <= basemind_engine::quote::EXCERPT_CHARS,
+            assert_eq!(
+                query,
+                basemind_engine::quote::excerpt(&big()),
                 "{tool} echoed a {} character query",
                 query.chars().count()
             );

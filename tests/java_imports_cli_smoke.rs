@@ -130,13 +130,16 @@ fn impact_of_the_class_file_reaches_both_importers() {
     assert_eq!(affected, [PLAIN, STATIC], "{impact}");
 }
 
+/// `A` and `B` import each other. Files of one package also see each other without an import, so
+/// `Plain` and `Stat` (both in `com.y`) close a cycle of their own through the implicit package edge.
 #[test]
-fn cycles_reports_the_two_file_java_cycle() {
+fn cycles_reports_the_explicit_and_the_same_package_java_cycles() {
     let dir = java_repo();
     let report = json(dir.path(), &["code", "cycles"]);
-    assert_eq!(report["cycle_count"], 1, "{report}");
+    assert_eq!(report["cycle_count"], 2, "{report}");
+    assert_eq!(strings(&report["cycles"][0]["files"]), [PLAIN, STATIC], "{report}");
     assert_eq!(
-        strings(&report["cycles"][0]["files"]),
+        strings(&report["cycles"][1]["files"]),
         ["com/z/A.java", "com/z/B.java"],
         "{report}"
     );

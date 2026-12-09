@@ -548,6 +548,9 @@ fn cli(root: &Path, args: &[&str]) -> String {
         .arg("--json")
         .arg("git")
         .args(args)
+        // A daemon the first command spawned would build the history index under the later ones,
+        // so their answers would stop being the live walks the goldens record.
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .output()
         .expect("run basemind");
     if !out.status.success() {
