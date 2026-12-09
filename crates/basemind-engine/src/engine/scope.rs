@@ -100,7 +100,7 @@ fn refuse_form(value: &str, why: &str) -> EngineError {
     EngineError::invalid_argument(format!(
         "change `{}` {why}; pass a revision (\"\" for HEAD), `A..B` or `A...B`, optionally followed \
          by `{IMPORTERS_SUFFIX}`",
-        crate::engine::quote::excerpt(value)
+        crate::quote::excerpt(value)
     ))
 }
 
@@ -255,9 +255,9 @@ fn merge_base(repo: &Repo, one: &str, two: &str, value: &str) -> Result<String, 
         .ok_or_else(|| {
             EngineError::invalid_argument(format!(
                 "`{}` and `{}` share no commit, so `{}` has no merge base; pass `A..B` to diff their trees",
-                crate::engine::quote::excerpt(one),
-                crate::engine::quote::excerpt(two),
-                crate::engine::quote::excerpt(value)
+                crate::quote::excerpt(one),
+                crate::quote::excerpt(two),
+                crate::quote::excerpt(value)
             ))
         })
 }
@@ -268,7 +268,7 @@ fn unknown_revision(error: GitError, value: &str) -> EngineError {
         GitError::RevParse { .. } => EngineError::invalid_argument(format!(
             "`{}` does not name a revision in this repository; pass a commit, branch or tag (\"\" for HEAD), \
              `A..B` or `A...B`",
-            crate::engine::quote::excerpt(value)
+            crate::quote::excerpt(value)
         )),
         other => other.into(),
     }

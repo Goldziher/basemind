@@ -112,6 +112,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("pool_config", Core),
     ("process_start", Core),
     ("query", Core),
+    ("quote", Core),
     ("registry", Core),
     ("render", Root),
     ("retrieval_wiring", Engine),

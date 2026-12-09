@@ -87,7 +87,7 @@ impl RevSource {
     pub(crate) fn load(&self, tool: &str, path: &RelPath) -> Result<Vec<u8>, EngineError> {
         self.read(path).map_err(|reason| {
             let short = self.short();
-            let shown = crate::engine::quote::excerpt(&path.to_string());
+            let shown = crate::quote::excerpt(&path.to_string());
             let message = match reason {
                 RevReadError::Absent => format!(
                     "`{tool}`: `{shown}` is not in revision {short}: it was added after it, or renamed or deleted \
@@ -162,7 +162,7 @@ impl ContentSource {
         match self {
             Self::Rev(rev) => rev.load(tool, path),
             Self::Tree { max_bytes, .. } => self.read(path).map_err(|reason| {
-                let shown = crate::engine::quote::excerpt(&path.to_string());
+                let shown = crate::quote::excerpt(&path.to_string());
                 let message = match reason {
                     RevReadError::Absent => format!(
                         "`{tool}`: `{shown}` is not in the source tree this workspace indexes. Locate the file as \
@@ -194,7 +194,7 @@ impl ContentSource {
         if store.lookup(path).is_some() || store.lookup_doc(path).is_some() {
             return Ok(());
         }
-        let shown = crate::engine::quote::excerpt(&path.to_string());
+        let shown = crate::quote::excerpt(&path.to_string());
         let message = match self {
             Self::Rev(rev) => format!(
                 "`{tool}`: `{shown}` is not indexed in revision {}. Locate the file as it is named there with \

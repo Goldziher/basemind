@@ -411,7 +411,7 @@ pub(super) fn run_symbol_history(
     let lang = detect_lang(ws, &params.path).ok_or_else(|| {
         EngineError::invalid_argument(format!(
             "`git_log`: `{}` is not in a language whose symbols have a history; locate it with `find_files`",
-            crate::engine::quote::excerpt(&params.path.to_string())
+            crate::quote::excerpt(&params.path.to_string())
         ))
     })?;
     let hash_mode = match params.hash_mode.as_deref() {

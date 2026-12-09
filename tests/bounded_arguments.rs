@@ -3,7 +3,7 @@
 //!
 //! The hardening sweep (`scripts/hardening/functional_sweep.py`) found errors and results that
 //! carried the offending argument whole, so a stray pasted log cost the caller its context window.
-//! The bound is a quote, not a cut: the first [`EXCERPT_CHARS`](basemind_engine::engine::quote::EXCERPT_CHARS) characters with an ellipsis and the
+//! The bound is a quote, not a cut: the first [`EXCERPT_CHARS`](basemind_engine::quote::EXCERPT_CHARS) characters with an ellipsis and the
 //! real length, so the caller can still see what it sent without paying for all of it (#893).
 
 use std::path::Path;
@@ -159,7 +159,7 @@ async fn a_hostile_argument_is_quoted_not_echoed() {
             })
             .map(|(key, _)| key.clone())
             .unwrap_or_default();
-        let past_the_quote = "x".repeat(basemind::engine::quote::EXCERPT_CHARS + 1);
+        let past_the_quote = "x".repeat(basemind_engine::quote::EXCERPT_CHARS + 1);
         if text.len() > ANSWER_CEILING || text.contains(&past_the_quote) {
             leaked.push(format!(
                 "{tool} `{field}` answered {} bytes: {}",
@@ -200,7 +200,7 @@ async fn a_successful_search_echoes_a_bounded_query() {
         };
         if let Some(query) = value.get("query").and_then(Value::as_str) {
             assert!(
-                query.chars().count() <= basemind::engine::quote::EXCERPT_CHARS,
+                query.chars().count() <= basemind_engine::quote::EXCERPT_CHARS,
                 "{tool} echoed a {} character query",
                 query.chars().count()
             );

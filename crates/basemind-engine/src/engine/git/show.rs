@@ -136,7 +136,7 @@ pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Re
         .map_err(|_| {
             EngineError::invalid_argument(format!(
                 "`git_log`: cannot resolve `{}`; pass a commit, branch or tag",
-                crate::engine::quote::excerpt(sha)
+                crate::quote::excerpt(sha)
             ))
         })?;
     let info = repo
@@ -144,7 +144,7 @@ pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Re
         .ok_or_else(|| {
             EngineError::invalid_argument(format!(
                 "`git_log`: `{}` is not a commit",
-                crate::engine::quote::excerpt(sha)
+                crate::quote::excerpt(sha)
             ))
         })?;
     let files: Vec<CommitFileView> = info

@@ -3,7 +3,7 @@
 //! file the index names goes through here, so each refusal reads the same from every tool.
 
 use crate::engine::error::EngineError;
-use crate::engine::quote;
+use crate::quote;
 use crate::engine::rev_source::ContentSource;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;

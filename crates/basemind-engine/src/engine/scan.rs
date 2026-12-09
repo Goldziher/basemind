@@ -358,7 +358,7 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
             problems.push(format!(
                 "`{}` is outside the repository root or names the root itself (pass no path to rescan \
                  everything)",
-                crate::engine::quote::excerpt(spelling)
+                crate::quote::excerpt(spelling)
             ));
             continue;
         };
@@ -370,12 +370,12 @@ pub fn resolve_rescan_paths(root: &Path, raw: &[String]) -> Result<Vec<PathBuf>,
             problems.push(if external {
                 format!(
                     "`{}` is outside the repository and not an indexed extra root",
-                    crate::engine::quote::excerpt(spelling)
+                    crate::quote::excerpt(spelling)
                 )
             } else {
                 format!(
                     "`{}` does not exist and is not in the index",
-                    crate::engine::quote::excerpt(spelling)
+                    crate::quote::excerpt(spelling)
                 )
             });
             continue;

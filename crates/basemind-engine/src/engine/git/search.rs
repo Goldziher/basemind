@@ -157,7 +157,7 @@ pub(super) fn no_such_path(ws: &Workspace, path: &RelPath) -> EngineError {
     EngineError::invalid_argument(format!(
         "`git_log`: no commit reachable from HEAD touches `{}` and no such {kind} exists. `path` is a \
              repo-relative file path, or a directory when it ends with `/`; locate it with `find_files`.{hint}",
-        crate::engine::quote::excerpt(&path.to_string())
+        crate::quote::excerpt(&path.to_string())
     ))
 }
 
@@ -243,7 +243,7 @@ fn date_text(seconds: i64) -> String {
 /// its last for an `until`. A count of days (`d`), weeks (`w`), months of 30 days (`m`) or years of
 /// 365 days (`y`) is that long before `now`.
 fn parse_bound(name: &str, value: &str, now: i64, end_of_day: bool) -> Result<i64, EngineError> {
-    let shown = crate::engine::quote::excerpt(value.trim());
+    let shown = crate::quote::excerpt(value.trim());
     let refuse = || EngineError::invalid_argument(format!("`git_log`: `{name}` must be {BOUND_FORMS}, not `{shown}`"));
     let value = value.trim();
     if let Some(day) = parse_date(value) {

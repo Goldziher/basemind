@@ -31,7 +31,7 @@ impl PathFilter {
             .map_err(|_| {
                 format!(
                     "`path` holds `*`, so it is read as a glob, and `{}` is not one; e.g. `src/**/*.rs`",
-                    crate::engine::quote::excerpt(value)
+                    crate::quote::excerpt(value)
                 )
             })?;
         Ok(Self::Glob(value.to_string(), Box::new(glob.compile_matcher())))

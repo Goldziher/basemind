@@ -48,7 +48,7 @@ impl Relation {
             other => Err(EngineError::invalid_argument(format!(
                 "`code_refs`: unknown relation `{}`; expected `callers`, `implementations`, \
                  `importers`, `definition` or `cycles`",
-                crate::engine::quote::excerpt(other)
+                crate::quote::excerpt(other)
             ))),
         }
     }

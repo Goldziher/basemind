@@ -104,7 +104,7 @@ impl Filters {
         {
             return Err(DocsSearchError::InvalidArgument(format!(
                 "unknown `format` `{}`; one of {}",
-                crate::engine::quote::excerpt(format),
+                crate::quote::excerpt(format),
                 MIME_GROUPS.join(", ")
             )));
         }
@@ -216,7 +216,7 @@ pub fn rank_until(
     };
     stop()?;
     let mut ranking = DocsRanking {
-        query: crate::engine::quote::excerpt(query),
+        query: crate::quote::excerpt(query),
         ..DocsRanking::default()
     };
     let Some(store) = inputs.store else {
@@ -334,7 +334,7 @@ pub fn rank_backend(
     };
     stop()?;
     let mut ranking = DocsRanking {
-        query: crate::engine::quote::excerpt(query),
+        query: crate::quote::excerpt(query),
         ..DocsRanking::default()
     };
     let caps = backend

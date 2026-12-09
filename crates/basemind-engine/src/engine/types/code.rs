@@ -208,7 +208,7 @@ pub(crate) fn parse_kind(s: &str) -> Result<SymbolKind, EngineError> {
         other => {
             return Err(EngineError::invalid_argument(format!(
                 "unknown symbol kind: {}",
-                crate::engine::quote::excerpt(other)
+                crate::quote::excerpt(other)
             )));
         }
     })

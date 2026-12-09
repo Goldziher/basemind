@@ -262,7 +262,7 @@ fn git_error(error: &crate::git::GitError) -> EngineError {
         // the failure stays internal; the value is still bounded and gix's text is not repeated.
         GitError::RevParse { rev, .. } => EngineError::Internal(format!(
             "could not resolve revision `{}`",
-            crate::engine::quote::excerpt(rev)
+            crate::quote::excerpt(rev)
         )),
         _ => EngineError::Internal(error.to_string()),
     }

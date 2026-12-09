@@ -44,7 +44,7 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
             .map_err(|_| {
                 EngineError::invalid_argument(format!(
                     "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::engine::quote::excerpt(rev)
+                    crate::quote::excerpt(rev)
                 ))
             })
     };
@@ -161,15 +161,15 @@ fn span_in_file(
         .map_err(|e| {
             EngineError::internal(format!(
                 "`git_blame`: read `{}` at `{}`: {e}",
-                crate::engine::quote::excerpt(rev),
-                crate::engine::quote::excerpt(&path.to_string())
+                crate::quote::excerpt(rev),
+                crate::quote::excerpt(&path.to_string())
             ))
         })?
         .ok_or_else(|| {
                 EngineError::invalid_argument(format!(
                     "`git_blame`: no file `{}` at `{}`",
-                    crate::engine::quote::excerpt(&path.to_string()),
-                    crate::engine::quote::excerpt(rev)
+                    crate::quote::excerpt(&path.to_string()),
+                    crate::quote::excerpt(rev)
                 ))
             })?;
     let newlines = memchr::memchr_iter(b'\n', &blob).count() as u32;
@@ -199,7 +199,7 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
         .map_err(|_| {
             EngineError::invalid_argument(format!(
                 "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::engine::quote::excerpt(rev_spec)
+                crate::quote::excerpt(rev_spec)
             ))
         })?;
 
@@ -218,7 +218,7 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
         .map_err(|e| {
             EngineError::internal(format!(
                 "read blob `{rev_sha}` at `{}`: {e}",
-                crate::engine::quote::excerpt(&params.path.to_string())
+                crate::quote::excerpt(&params.path.to_string())
             ))
         })?;
 
@@ -283,8 +283,8 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
         (None, None) => {
             return Err(EngineError::invalid_argument(format!(
                 "`path` not present in the current view or at `{}`: `{}`; locate it with `find_files`",
-                crate::engine::quote::excerpt(rev_spec),
-                crate::engine::quote::excerpt(&params.path.to_string())
+                crate::quote::excerpt(rev_spec),
+                crate::quote::excerpt(&params.path.to_string())
             )));
         }
     };
@@ -407,7 +407,7 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
             .map_err(|_| {
                 EngineError::invalid_argument(format!(
                     "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::engine::quote::excerpt(r)
+                    crate::quote::excerpt(r)
                 ))
             })?,
         None => head_sha(repo)?,
@@ -436,13 +436,13 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
             {
                 return Err(EngineError::invalid_argument(format!(
                     "`git_blame`: no file `{}` at `{}`",
-                    crate::engine::quote::excerpt(&params.path.to_string()),
-                    crate::engine::quote::excerpt(params.rev.as_deref().unwrap_or("HEAD"))
+                    crate::quote::excerpt(&params.path.to_string()),
+                    crate::quote::excerpt(params.rev.as_deref().unwrap_or("HEAD"))
                 )));
             }
             return Err(EngineError::internal(format!(
                 "blame: {}",
-                crate::engine::quote::excerpt(&e.to_string())
+                crate::quote::excerpt(&e.to_string())
             )));
         }
     };
@@ -480,7 +480,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
             .map_err(|_| {
                 EngineError::invalid_argument(format!(
                     "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::engine::quote::excerpt(r)
+                    crate::quote::excerpt(r)
                 ))
             })?,
         None => head_sha(repo)?,
@@ -490,7 +490,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
         EngineError::invalid_argument(format!(
             "`git_blame`: `{}` is not in a language with symbols; blame a line span with `line` and \
                  `end_line` instead, or locate it with `find_files`.",
-            crate::engine::quote::excerpt(&params.path.to_string())
+            crate::quote::excerpt(&params.path.to_string())
         ))
     })?;
     let (bytes, oid) = repo
@@ -536,7 +536,7 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
             }
             return Err(EngineError::internal(format!(
                 "blame: {}",
-                crate::engine::quote::excerpt(&e.to_string())
+                crate::quote::excerpt(&e.to_string())
             )));
         }
     };

@@ -53,7 +53,7 @@ fn resolve(repo: &crate::git::Repo, rev: &str) -> Result<String, EngineError> {
         .map_err(|_| {
             EngineError::invalid_argument(format!(
                 "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::engine::quote::excerpt(rev)
+                crate::quote::excerpt(rev)
             ))
         })
 }
