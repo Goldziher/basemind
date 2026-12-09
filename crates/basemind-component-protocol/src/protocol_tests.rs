@@ -194,3 +194,48 @@ fn describe_keeps_named_fields_and_ignores_an_unknown_one() {
     value.as_object_mut().expect("object").remove("future");
     assert_eq!(decoded, value);
 }
+
+fn batch_file(start: u32, len: u32) -> BatchFile {
+    BatchFile {
+        path: "a.py".to_string(),
+        language: "python".to_string(),
+        digest: String::new(),
+        start,
+        len,
+    }
+}
+
+#[test]
+fn a_batch_file_range_must_lie_inside_the_body() {
+    assert_eq!(batch_file(2, 3).body_range(5), Some(2..5));
+    assert_eq!(batch_file(5, 0).body_range(5), Some(5..5));
+    assert_eq!(batch_file(2, 4).body_range(5), None);
+    assert_eq!(batch_file(6, 0).body_range(5), None);
+    assert_eq!(
+        batch_file(u32::MAX, u32::MAX).body_range(usize::MAX),
+        Some(u32::MAX as usize..2 * u32::MAX as usize)
+    );
+    assert_eq!(batch_file(u32::MAX, u32::MAX).body_range(5), None);
+}
+
+fn probe(seen: ProbeSeen, digest: Option<Vec<u8>>) -> ProbeRecord {
+    ProbeRecord {
+        path: "x".to_string(),
+        absolute: false,
+        class: ProbeClass::File,
+        seen,
+        digest,
+    }
+}
+
+#[test]
+fn only_a_hashed_probe_with_a_16_byte_digest_yields_one() {
+    assert_eq!(
+        probe(ProbeSeen::Hashed, Some(vec![7; 16])).hashed_digest(),
+        Some([7; 16])
+    );
+    assert_eq!(probe(ProbeSeen::Hashed, Some(vec![7; 15])).hashed_digest(), None);
+    assert_eq!(probe(ProbeSeen::Hashed, Some(vec![7; 17])).hashed_digest(), None);
+    assert_eq!(probe(ProbeSeen::Hashed, None).hashed_digest(), None);
+    assert_eq!(probe(ProbeSeen::Present, Some(vec![7; 16])).hashed_digest(), None);
+}

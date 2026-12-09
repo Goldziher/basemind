@@ -12,38 +12,23 @@ target.
   error (`InvalidIntegerConstant`, `InvalidRegexCapture`); tests are in
   `crates/tree-sitter-graph/tests/it/parser.rs`.
 
+- `lsp-positions` (grapheme offsets, boundary and range panics, `trim_whitespace`) and the stack-graphs
+  `arena.rs` length check are fixed.
+- `basemind-component-protocol`: `pack_call` / `unpack_call` enforce `MAX_PAYLOAD`;
+  `BatchFile::body_range` checks the `start`/`len` range; `ProbeRecord::hashed_digest` checks the
+  16-byte digest.
+- `basemind-engine-tower`: `Caller::call` returns `RetrievalError::Runtime` from inside an async
+  runtime instead of panicking in `block_on`.
+
 ## Suspected, not fixed
-
-### lsp-positions (`crates/lsp-positions/src/lib.rs`)
-
-- `all_chars` (184-208) gives a character that is not the first of a multi-character grapheme
-  cluster the index of the next cluster, and `unwrap_or(true)` on the exhausted peek keeps
-  incrementing, so the end sentinel of a line whose last cluster has several code points is one too
-  high. `"e\u{301}x"` yields `[0, 1, 1, 2]` where `[0, 0, 1, 2]` is the cluster index, and
-  `"e\u{301}"` ends at 2 where `Offset::string_length` says 1. `for_grapheme_offset` (398-413) then
-  returns the combining mark, a position inside a cluster, for the grapheme after it. An ignored
-  test in `crates/lsp-positions/tests/proptests.rs` states the expected values. Not changed: the
-  fix alters the grapheme column of every position after a multi-code-point cluster, and nothing
-  could be run to check the consumers.
-- `for_utf8_offset` (388-394) and `for_grapheme_offset` (398-403) `unwrap` a binary search, so
-  `for_line_and_column` (326) and `for_line_and_grapheme` (354) panic when the column is not a char
-  boundary of the line or lies past its end. The doc comments state the arguments but not the
-  panic.
-- `PositionedSubstring::from_range` (228-229) and `from_line` (241-242) slice the string and panic
-  on a non-boundary or out-of-range offset.
-- `position_for_node` (346-347) computes `byte_offset - position.column`, which underflows (a panic
-  in debug, a wrapped offset in release) when a tree-sitter node's column exceeds its byte offset.
-- `trim_whitespace` (274-301) subtracts the grapheme count of the trimmed ends from the whole;
-  a cluster that spans the trimmed edge (a space followed by a combining mark) leaves a wrong
-  `grapheme_length`. The subtraction does not appear to underflow.
 
 ### stack-graphs (`crates/stack-graphs/src`)
 
 - `arena.rs:202-204`: `self.items.len() as u32` truncates, and `NonZeroU32::new_unchecked` is
   undefined behaviour if the arena ever holds 2^32 items. Unreachable at realistic sizes; a
   long-lived shared arena has no cap.
-- `partial.rs:150`, `218`: `with_offset` adds two `u32` values without a check and builds a
-  `NonZeroU32` with `new_unchecked`; an overflow wraps to 0 (release) or panics (debug).
+- `partial.rs` `with_offset` and `fresher_than` use `checked_add` and panic with a message on
+  overflow; reaching it needs about 2^32 variables.
 - `partial.rs:2195`, `2208`: `panic!` when halfopening a pre- or postcondition fails while
   concatenating two partial paths. The stitcher only joins compatible endpoints, so these need a
   graph the stitcher builds wrongly; `stack_graph_stitch` is the check.
@@ -71,20 +56,9 @@ target.
 
 ### component-protocol (`crates/basemind-component-protocol/src`)
 
-- `sidecar.rs:28`: `MAX_PAYLOAD` is documented as the frame cap but neither `pack_call`,
-  `unpack_call` nor the `decode_*` functions enforce it; only alef's transport does.
-- `wire.rs:117-131`: `BatchFile::start` and `len` are `u32` offsets into the call body with no
-  check in this crate. A consumer must use `checked_add` and compare with the body length.
-- `wire.rs:292-306`: `ProbeRecord::digest` is documented as 16 bytes for `hashed` and absent
-  otherwise, but any `Vec<u8>` decodes.
 - Decoding goes through `rmp-serde` 1.3.1: strings are read with `take(len).read_to_end`, so a
   declared length does not allocate ahead of the data, and nesting is capped at 1024 levels. An
   unknown field is skipped recursively up to that depth.
-
-### engine-tower (`crates/basemind-engine-tower/src`)
-
-- `classify.rs:15-37` is total over any error string. `caller.rs:41` calls `Handle::block_on`,
-  which panics when the caller is a task on that runtime; the type docs say so, nothing enforces it.
 
 ### basemind-agents (`crates/basemind-agents/src`)
 

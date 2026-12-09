@@ -225,9 +225,6 @@ fn seen(read: &ProbeRecord) -> Option<ExternalSeen> {
         ProbeSeen::Absent => ExternalSeen::Absent,
         ProbeSeen::Present => ExternalSeen::Present,
         ProbeSeen::Unstable => ExternalSeen::Unstable,
-        ProbeSeen::Hashed => {
-            let digest = read.digest.as_deref()?;
-            ExternalSeen::Hashed(<[u8; 16]>::try_from(digest).ok()?)
-        }
+        ProbeSeen::Hashed => ExternalSeen::Hashed(read.hashed_digest()?),
     })
 }
