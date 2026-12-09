@@ -25,15 +25,12 @@ impl PathFilter {
         if !value.contains('*') {
             return Ok(Self::Prefix(value.to_string()));
         }
-        let glob = GlobBuilder::new(value)
-            .literal_separator(true)
-            .build()
-            .map_err(|_| {
-                format!(
-                    "`path` holds `*`, so it is read as a glob, and `{}` is not one; e.g. `src/**/*.rs`",
-                    crate::quote::excerpt(value)
-                )
-            })?;
+        let glob = GlobBuilder::new(value).literal_separator(true).build().map_err(|_| {
+            format!(
+                "`path` holds `*`, so it is read as a glob, and `{}` is not one; e.g. `src/**/*.rs`",
+                crate::quote::excerpt(value)
+            )
+        })?;
         Ok(Self::Glob(value.to_string(), Box::new(glob.compile_matcher())))
     }
 

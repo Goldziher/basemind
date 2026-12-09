@@ -40,13 +40,12 @@ pub(super) fn run_diff(ws: &Workspace, params: DiffFileParams) -> Result<DiffFil
     crate::path::lexical_file(repo.workdir(), &params.path)
         .map_err(|_| crate::engine::files::outside_repository("git_diff", &params.path))?;
     let resolve = |rev: &str| {
-        repo.resolve_rev(rev)
-            .map_err(|_| {
-                EngineError::invalid_argument(format!(
-                    "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::quote::excerpt(rev)
-                ))
-            })
+        repo.resolve_rev(rev).map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
+                crate::quote::excerpt(rev)
+            ))
+        })
     };
     let old_sha = resolve(&params.rev_old)?;
     let (result, to) = match params.rev_new.as_deref() {
@@ -166,12 +165,12 @@ fn span_in_file(
             ))
         })?
         .ok_or_else(|| {
-                EngineError::invalid_argument(format!(
-                    "`git_blame`: no file `{}` at `{}`",
-                    crate::quote::excerpt(&path.to_string()),
-                    crate::quote::excerpt(rev)
-                ))
-            })?;
+            EngineError::invalid_argument(format!(
+                "`git_blame`: no file `{}` at `{}`",
+                crate::quote::excerpt(&path.to_string()),
+                crate::quote::excerpt(rev)
+            ))
+        })?;
     let newlines = memchr::memchr_iter(b'\n', &blob).count() as u32;
     let total = newlines + u32::from(blob.last().is_some_and(|byte| *byte != b'\n'));
     if line > total.max(1) {
@@ -194,14 +193,12 @@ pub(super) fn detect_lang(ws: &Workspace, path: impl AsRef<std::ffi::OsStr>) -> 
 pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Result<DiffOutlineResponse, EngineError> {
     let repo = require_git_repo(ws)?;
     let rev_spec = params.rev.as_deref().unwrap_or("HEAD");
-    let rev_sha = repo
-        .resolve_rev(rev_spec)
-        .map_err(|_| {
-            EngineError::invalid_argument(format!(
-                "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                crate::quote::excerpt(rev_spec)
-            ))
-        })?;
+    let rev_sha = repo.resolve_rev(rev_spec).map_err(|_| {
+        EngineError::invalid_argument(format!(
+            "`git_diff`: cannot resolve revision `{}`; pass a commit, branch or tag",
+            crate::quote::excerpt(rev_spec)
+        ))
+    })?;
 
     let here = match detect_lang(ws, &params.path) {
         Some(lang) => git_form_outline(ws, repo, &params.path, lang)?.map(|l1| {
@@ -213,14 +210,12 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
         None => None,
     };
 
-    let rev_blob = repo
-        .read_blob_at_rev(&rev_sha, &params.path)
-        .map_err(|e| {
-            EngineError::internal(format!(
-                "read blob `{rev_sha}` at `{}`: {e}",
-                crate::quote::excerpt(&params.path.to_string())
-            ))
-        })?;
+    let rev_blob = repo.read_blob_at_rev(&rev_sha, &params.path).map_err(|e| {
+        EngineError::internal(format!(
+            "read blob `{rev_sha}` at `{}`: {e}",
+            crate::quote::excerpt(&params.path.to_string())
+        ))
+    })?;
 
     let there: Option<Vec<(String, &'static str)>> = match rev_blob {
         Some(bytes) => {
@@ -402,14 +397,12 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
     let repo = require_git_repo(ws)?;
     reject_external_path(&params.path)?;
     let suspect_sha = match params.rev.as_deref() {
-        Some(r) => repo
-            .resolve_rev(r)
-            .map_err(|_| {
-                EngineError::invalid_argument(format!(
-                    "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::quote::excerpt(r)
-                ))
-            })?,
+        Some(r) => repo.resolve_rev(r).map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
+                crate::quote::excerpt(r)
+            ))
+        })?,
         None => head_sha(repo)?,
     };
     let range = match (params.line_start, params.line_end) {
@@ -475,14 +468,12 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
     reject_external_path(&params.path)?;
     let kind = params.kind.as_deref().map(parse_kind).transpose()?;
     let suspect_sha = match params.rev.as_deref() {
-        Some(r) => repo
-            .resolve_rev(r)
-            .map_err(|_| {
-                EngineError::invalid_argument(format!(
-                    "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
-                    crate::quote::excerpt(r)
-                ))
-            })?,
+        Some(r) => repo.resolve_rev(r).map_err(|_| {
+            EngineError::invalid_argument(format!(
+                "`git_blame`: cannot resolve revision `{}`; pass a commit, branch or tag",
+                crate::quote::excerpt(r)
+            ))
+        })?,
         None => head_sha(repo)?,
     };
     let at = params.rev.as_deref().unwrap_or("HEAD");

@@ -3,10 +3,10 @@
 //! file the index names goes through here, so each refusal reads the same from every tool.
 
 use crate::engine::error::EngineError;
-use crate::quote;
 use crate::engine::rev_source::ContentSource;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
+use crate::quote;
 
 /// The error for a caller-supplied path that leaves the repository.
 pub(crate) fn outside_repository(tool: &str, path: &RelPath) -> EngineError {
@@ -262,9 +262,7 @@ fn not_indexed_because(root: &std::path::Path, tool: &str, path: &RelPath, facts
              if it is still missing the file is ignored or not a supported language."
         )
     } else {
-        format!(
-            "`{tool}`: no file `{shown}` in this repository. Locate it with `find_files {{\"query\":\"…\"}}`."
-        )
+        format!("`{tool}`: no file `{shown}` in this repository. Locate it with `find_files {{\"query\":\"…\"}}`.")
     };
     EngineError::invalid_argument(message)
 }
