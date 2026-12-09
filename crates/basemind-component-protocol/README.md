@@ -31,7 +31,8 @@ answers the handshake from the verified `component.json` alef installs beside th
 dispatches calls to that trait. It speaks alef's protocol 2 (binary frames) to a host that offers
 it and protocol 1 (JSON envelopes) otherwise.
 
-The wire carries two kinds of work: per-file `Resolve` facts, and the module lookups the cross-file
+The wire carries three kinds of work: per-file `Resolve` facts, one `Index` that names the corpus a
+module resolver answers over (the repository's Python files), and the module lookups the cross-file
 stitch asks (`ResolveModule`: which file does this specifier, or this `from … import x` submodule,
 name) with the repository-relative paths the component consulted, so the incremental stitch stays
 exact.

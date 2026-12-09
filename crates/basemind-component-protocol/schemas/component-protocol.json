@@ -211,6 +211,20 @@
       },
       "required": ["targets", "reads"]
     },
+    "ModuleIndex": {
+      "description": "The corpus a module resolver answers over: the repository's indexed Python sources.\n\nA module resolver cannot answer from one file: whether `import a.b` names a file depends on\nevery module the repository holds. The host sends the corpus once per session instead of\nrepeating it on every batch, and a session restart replays it.",
+      "type": "object",
+      "properties": {
+        "files": {
+          "description": "Repository-relative, forward-slashed paths of the indexed Python sources (`.py`/`.pyi`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["files"]
+    },
     "ModuleItem": {
       "description": "One import lookup.",
       "type": "object",
@@ -352,6 +366,17 @@
           "required": ["resolve"]
         },
         {
+          "description": "Replace the corpus a module resolver sees.",
+          "type": "object",
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/ModuleIndex"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["index"]
+        },
+        {
           "description": "Resolve a batch of import specifiers to the files they name.",
           "type": "object",
           "properties": {
@@ -441,6 +466,11 @@
           },
           "additionalProperties": false,
           "required": ["resolved"]
+        },
+        {
+          "description": "The corpus was replaced.",
+          "type": "string",
+          "const": "indexed"
         },
         {
           "description": "The batch's targets, one per input item in request order.",

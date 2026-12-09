@@ -947,6 +947,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "basemind-component-resolver-python"
+version = "0.0.0"
+dependencies = [
+ "alef-component-runtime",
+ "basemind-component-protocol",
+ "ruff_db",
+ "ruff_python_ast",
+ "salsa",
+ "serde_json",
+ "tempfile",
+ "ty_module_resolver",
+]
+
+[[package]]
 name = "basemind-engine"
 version = "0.35.0"
 dependencies = [

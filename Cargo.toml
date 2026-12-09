@@ -52,6 +52,7 @@ exclude = ["crates/engine-embed", "crates/basemind-engine-tower", "fuzz"]
 members = [
   "crates/basemind-agents",
   "crates/basemind-component-protocol",
+  "crates/basemind-component-resolver-python",
   "crates/basemind-engine",
   "crates/lsp-positions",
   "crates/stack-graphs",

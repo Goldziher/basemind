@@ -79,6 +79,8 @@ pub enum Request {
     Configure(Configure),
     /// Resolve a batch of files.
     Resolve(ResolveBatch),
+    /// Replace the corpus a module resolver sees.
+    Index(ModuleIndex),
     /// Resolve a batch of import specifiers to the files they name.
     ResolveModule(ModuleBatch),
     /// Release resources and exit.
@@ -94,6 +96,8 @@ pub enum Response {
     Configured,
     /// The batch's outcomes, one per input file in request order.
     Resolved(ResolveBatchResult),
+    /// The corpus was replaced.
+    Indexed,
     /// The batch's targets, one per input item in request order.
     Modules(ModuleBatchResult),
     /// The component is shutting down.
@@ -156,6 +160,18 @@ pub struct ResolveBatchResult {
     /// Paths the component read outside the batch, so the host folds them into `resolver_io` and
     /// keeps the incremental re-stitch exact.
     pub reads: Vec<ProbeRecord>,
+}
+
+/// The corpus a module resolver answers over: the repository's indexed Python sources.
+///
+/// A module resolver cannot answer from one file: whether `import a.b` names a file depends on
+/// every module the repository holds. The host sends the corpus once per session instead of
+/// repeating it on every batch, and a session restart replays it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ModuleIndex {
+    /// Repository-relative, forward-slashed paths of the indexed Python sources (`.py`/`.pyi`).
+    pub files: Vec<String>,
 }
 
 /// A batch of import lookups: the question the cross-file stitch asks a component, and the one a

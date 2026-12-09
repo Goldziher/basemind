@@ -130,6 +130,18 @@ fn a_module_item_with_only_its_required_fields_decodes() {
     assert_eq!(batch.lookups[0].package, None);
 }
 
+/// The corpus travels once as the paths of the indexed Python sources.
+#[test]
+fn an_index_round_trips_its_files() {
+    let index = ModuleIndex {
+        files: vec!["app.py".to_string(), "pkg/__init__.py".to_string()],
+    };
+    let encoded = encode_request(&Request::Index(index.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Index(index));
+    let encoded = encode_response(&Response::Indexed).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Indexed);
+}
+
 /// An empty batch and an empty answer are both valid: a stitch with nothing to ask sends neither
 /// work nor probes.
 #[test]
