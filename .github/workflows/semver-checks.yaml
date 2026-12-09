@@ -72,6 +72,11 @@ jobs:
           cargo semver-checks --package "${{ matrix.package }}" --default-features 2>&1 | tee "$report"
           status="${PIPESTATUS[0]}"
           # ~keep A failure with no listed break is the tool failing (no baseline, no network), not an API break.
+          # ~keep A crate with no published release has nothing to compare against; that is no API break.
+          if [ "$status" -ne 0 ] && grep -q 'not found in registry' "$report"; then
+            echo "::notice::${{ matrix.package }} has no published release to compare against; skipping"
+            exit 0
+          fi
           if [ "$status" -ne 0 ] && ! grep -q '^--- failure' "$report"; then
             exit "$status"
           fi
