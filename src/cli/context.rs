@@ -85,7 +85,8 @@ pub enum Forward {
 
 /// The backend for one CLI command: the daemon when `forward` allows it for `view` (started first
 /// unless `BASEMIND_NO_AUTOSPAWN` forbids it), else an in-process server. `workspace_id` / `group_id` are the caller's, when it named a
-/// workspace and group instead of relying on the root-derived key.
+/// workspace and group instead of relying on the root-derived key. `with_history` opens the git-history
+/// index in process; a command that never reads it passes `false`.
 pub async fn build_tools(
     root: &Path,
     view: &str,
@@ -93,6 +94,7 @@ pub async fn build_tools(
     group_id: Option<&str>,
     documents: DocumentsCliOverrides,
     forward: Forward,
+    with_history: bool,
 ) -> Result<CliContext> {
     // Validated before the daemon is asked, so a bad id is a usage error on this side whichever
     // backend would have run the call.
@@ -143,6 +145,7 @@ pub async fn build_tools(
             target.identity,
             documents,
             daemon_holds_index,
+            with_history,
         )?)),
     })
 }
@@ -182,6 +185,7 @@ pub(crate) fn build_engine(
     identity: crate::workspace_id::StoreIdentity,
     documents: DocumentsCliOverrides,
     daemon: bool,
+    with_history: bool,
 ) -> Result<LocalEngine> {
     let store = if daemon {
         Store::open_read_only_no_index_with_identity(root, view, identity)
@@ -206,6 +210,7 @@ pub(crate) fn build_engine(
         repo,
         git_cache,
         daemon,
+        with_history,
     ))
 }
 
