@@ -166,7 +166,7 @@
       ]
     },
     "ModuleBatch": {
-      "description": "A batch of import lookups: the question the cross-file stitch asks a component, and the one a\nper-file resolver cannot answer. The core's built-in path arithmetic and ty both answer it, so a\nhelper that answers this can stand in for either.",
+      "description": "A batch of import lookups: the question the cross-file stitch asks a component, and the one a\nper-file resolver cannot answer.\n\nOne batch answers `SpecifierResolver::resolve` for every lookup, and\n`SpecifierResolver::resolve_submodule` for the lookups that set [`ModuleItem::submodule`]; both\nreturn a single file. The engine's other module seam — `ModuleTarget` with several files per\ntarget, and the external and unresolved verdicts a Go package or a Terraform module directory\nneeds — is not on this wire.",
       "type": "object",
       "properties": {
         "config_id": {
@@ -180,7 +180,7 @@
           "description": "The engine id the host expects the targets from.",
           "type": "string"
         },
-        "items": {
+        "lookups": {
           "description": "The lookups, in the order the stitch made them.",
           "type": "array",
           "items": {
@@ -188,21 +188,21 @@
           }
         }
       },
-      "required": ["engine", "items"]
+      "required": ["engine", "lookups"]
     },
     "ModuleBatchResult": {
       "description": "The lookups' answers.",
       "type": "object",
       "properties": {
         "reads": {
-          "description": "Every repository-relative path the component consulted — files and directory listings, on a\nhit or a miss. The host folds them into the stitch's probe set, so a later re-stitch re-reads\nexactly the inputs this answer depended on. A resolver that answers without reporting its\ninputs makes the incremental stitch inexact, so the host refuses an empty list.",
+          "description": "Every repository-relative path the component consulted — files and directory listings, on a\nhit or a miss. `\"\"` is the repository root, and a directory is an entry in its own right: a\nlisting decides later lookups, so dropping either makes an incremental re-stitch miss a new\ntop-level module. The host folds the list into the stitch's probe set; a non-empty batch that\nanswers with no reads is refused, because an answer that reports no inputs cannot be\nre-checked, while an empty batch has nothing to report.",
           "type": "array",
           "items": {
             "type": "string"
           }
         },
         "targets": {
-          "description": "One target per input item, in request order: the repository-relative file the lookup names,\nor `None` when it names nothing the host may use.",
+          "description": "One target per lookup, in request order: the repository-relative file the lookup names, or\n`None` when it names nothing the host may use. `None` is an answer, never an omission: the\nhost refuses a list whose length differs from the request, because an omitted element cannot\nbe told from a miss.",
           "type": "array",
           "items": {
             "type": ["string", "null"]
@@ -216,7 +216,7 @@
       "type": "object",
       "properties": {
         "imported": {
-          "description": "The name a `from` import binds, when the extractor recorded one.",
+          "description": "The name a `from` import binds, when the extractor recorded one. Required with `submodule`;\nignored otherwise.",
           "type": ["string", "null"],
           "default": null
         },
@@ -224,13 +224,8 @@
           "description": "Repository-relative path of the file that holds the import.",
           "type": "string"
         },
-        "is_type": {
-          "description": "Whether the import is type-only, for engines that resolve it differently.",
-          "type": "boolean",
-          "default": false
-        },
         "package": {
-          "description": "The file the module named by `specifier` resolved to, when the host already knows it: a\nsubmodule lookup starts from the package file rather than from the specifier alone.",
+          "description": "The file the module named by `specifier` resolved to, when the host already knows it: a\nsubmodule lookup starts from the package file rather than from the specifier alone. Read only\nwhen `submodule` is set.",
           "type": ["string", "null"],
           "default": null
         },
@@ -239,7 +234,7 @@
           "type": "string"
         },
         "submodule": {
-          "description": "Resolve `imported` as a submodule of the module `specifier` names, rather than the specifier\nitself: a Python `from . import views` imports `views.py`. Only Python has this shape.",
+          "description": "Resolve `imported` as a submodule of the module `specifier` names, rather than the specifier\nitself: a Python `from . import views` imports `views.py`. Only Python has this shape. A\nsubmodule lookup without `imported` names nothing and is refused by the host.",
           "type": "boolean",
           "default": false
         }

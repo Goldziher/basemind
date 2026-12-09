@@ -75,12 +75,11 @@ fn a_module_batch_and_its_answer_round_trip() {
     let batch = ModuleBatch {
         config_id: 7,
         engine: "ty".to_string(),
-        items: vec![
+        lookups: vec![
             ModuleItem {
                 importer: "pkg/app.py".to_string(),
                 specifier: "pkg.mod".to_string(),
                 imported: Some("mod".to_string()),
-                is_type: false,
                 submodule: false,
                 package: None,
             },
@@ -88,7 +87,6 @@ fn a_module_batch_and_its_answer_round_trip() {
                 importer: "pkg/app.py".to_string(),
                 specifier: ".".to_string(),
                 imported: Some("views".to_string()),
-                is_type: false,
                 submodule: true,
                 package: Some("pkg/__init__.py".to_string()),
             },
@@ -96,7 +94,6 @@ fn a_module_batch_and_its_answer_round_trip() {
                 importer: "pkg/app.py".to_string(),
                 specifier: "missing".to_string(),
                 imported: None,
-                is_type: true,
                 submodule: false,
                 package: None,
             },
@@ -113,14 +110,14 @@ fn a_module_batch_and_its_answer_round_trip() {
     assert_eq!(decode_response(&encoded).expect("decode"), Response::Modules(answer));
 }
 
-/// Every optional field of a module item may be absent from the wire, so a host that does not
-/// record `imported` or `is_type` still asks a well-formed question.
+/// Every optional field of a module item may be absent from the wire, so a host that records
+/// neither `imported` nor `package` still asks a well-formed question.
 #[test]
 fn a_module_item_with_only_its_required_fields_decodes() {
     let value = serde_json::json!({
         "resolve_module": {
             "engine": "ty",
-            "items": [{ "importer": "a.py", "specifier": "b" }]
+            "lookups": [{ "importer": "a.py", "specifier": "b" }]
         }
     });
     let bytes = rmp_serde::to_vec_named(&value).expect("encode");
@@ -128,10 +125,9 @@ fn a_module_item_with_only_its_required_fields_decodes() {
         panic!("a module batch");
     };
     assert_eq!(batch.config_id, 0);
-    assert_eq!(batch.items[0].imported, None);
-    assert!(!batch.items[0].is_type);
-    assert!(!batch.items[0].submodule);
-    assert_eq!(batch.items[0].package, None);
+    assert_eq!(batch.lookups[0].imported, None);
+    assert!(!batch.lookups[0].submodule);
+    assert_eq!(batch.lookups[0].package, None);
 }
 
 /// An empty batch and an empty answer are both valid: a stitch with nothing to ask sends neither
@@ -141,7 +137,7 @@ fn an_empty_module_batch_round_trips() {
     let batch = ModuleBatch {
         config_id: 0,
         engine: "ty".to_string(),
-        items: Vec::new(),
+        lookups: Vec::new(),
     };
     let encoded = encode_request(&Request::ResolveModule(batch.clone())).expect("encode");
     assert_eq!(decode_request(&encoded).expect("decode"), Request::ResolveModule(batch));
@@ -259,7 +255,7 @@ fn describe_keeps_named_fields_and_ignores_an_unknown_one() {
         "component": "resolver-python",
         "version": "0.36.0+c4f1e9a07b2d3c815",
         "input_hash": "blake3:9c2e",
-        "protocol": 1,
+        "protocol": PROTOCOL_VERSION,
         "capabilities": [{
             "capability": "resolve.file",
             "languages": ["python"],
