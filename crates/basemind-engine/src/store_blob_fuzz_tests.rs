@@ -261,6 +261,19 @@ mod chunk {
         );
     }
 
+    /// A header that counts more items than its payload has bytes must not size the peek's item
+    /// vectors off the count.
+    #[test]
+    fn a_header_counting_more_items_than_payload_bytes_is_corrupt() {
+        let mut bytes = encode_chunk_blob(&chunk_blob("balanced".to_string(), String::new(), 2, 7)).expect("encode");
+        assert!(chunk_header(blob(), &bytes, bytes.len()).is_ok());
+        bytes[20..24].copy_from_slice(&5_000_000u32.to_le_bytes());
+        assert!(chunk_header(blob(), &bytes, bytes.len()).is_err());
+        bytes[20..24].copy_from_slice(&0u32.to_le_bytes());
+        bytes[24..28].copy_from_slice(&5_000_000u32.to_le_bytes());
+        assert!(chunk_header(blob(), &bytes, bytes.len()).is_err());
+    }
+
     /// A length field near `u32::MAX` must not wrap the end offset into the file's own length, which
     /// a 32-bit `usize` would do.
     #[test]

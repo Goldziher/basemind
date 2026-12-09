@@ -2,7 +2,7 @@
 
 Roughly by severity. Each needs a minimised input from a fuzz run or a failing test before it is fixed.
 
-1. **Torn chunk blob accepted as whole** (`store_blob_complete.rs:75`, `:97`; `store_blob.rs:336-342`, `:957-962`). A chunk blob with the 16-byte config digest, cut by exactly 16 bytes, has the length of a digest-less blob, so it passes `blob_bytes_complete`, `chunk_prefix_complete` and `chunk_header`. `peek_chunk_state` trusts the header and a later full read fails to decompress. Pinned by the ignored test `a_digest_bearing_chunk_blob_cut_by_the_digest_length_is_not_whole`.
+1. **Torn chunk blob accepted as whole** (`store_blob_complete.rs:75`, `:97`; `store_blob.rs:336-342`, `:957-962`). A chunk blob with the 16-byte config digest, cut by exactly 16 bytes, has the length of a digest-less blob, so it passes `blob_bytes_complete`, `chunk_prefix_complete` and `chunk_header`. `peek_chunk_state` trusts the header and a later full read fails to decompress. Fixed; covered by `a_digest_bearing_chunk_blob_cut_by_the_digest_length_is_not_whole`.
 2. **Decompression allocation before frame validation** (`store_blob_codec.rs:11`, `:91-105`). `decompress_payload` allocates the header's `uncompressed_len` (up to 512 MiB) through `zstd::bulk::decompress` before the frame is checked.
 3. **Forgeable fjall cursors** (`engine/cursor.rs:47-53`, `engine/memory/ops.rs:614-621`). A cursor is a raw key with no authentication and no prefix check; a low forged cursor can list other namespaces and one above the upper bound builds an inverted range. Same shape to check in `engine/memory/mod.rs:282`, `engine/refs/impls.rs:57`, `engine/refs/calls.rs:353-373`.
 4. **`DeltaIn::apply` skips header checks** (`store_file_map_log.rs:166-183`, `:249-256`).
