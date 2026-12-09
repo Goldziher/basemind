@@ -219,6 +219,7 @@ fn with<'a>(fixture: &[(&'a str, &'a str)], filler: &[(&'a str, &'a str)]) -> Ve
 
 const SCOPED: ResolveMode = ResolveMode::Incremental;
 const CONFIG_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::ConfigChanged);
+#[cfg(feature = "code-intel-js")]
 const INPUTS_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::InputsChanged);
 
 #[cfg(feature = "code-intel-js")]
