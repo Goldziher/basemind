@@ -130,8 +130,12 @@ fn hostile_cases() -> Vec<(&'static str, Value)> {
             json!({ "path": "src/outline.rs", "symbol": "f", "kind": big }),
         ),
         ("git_blame", json!({ "path": "src/outline.rs", "symbol": big })),
+        ("git_blame", json!({ "path": big, "symbol": "f" })),
+        ("git_log", json!({ "path": big, "symbol": "f" })),
+        ("git_diff", json!({ "path": big, "structural": true })),
         ("code_grep", json!({ "pattern": "fn", "path": format!("{big}*[") })),
-        ("index_rescan", json!({ "paths": vec![big.clone(); 3] })),
+        // Seven, so the refusal's "and N more" branch is exercised.
+        ("index_rescan", json!({ "paths": vec![big.clone(); 7] })),
     ]
 }
 
@@ -184,12 +188,19 @@ async fn a_successful_search_echoes_a_bounded_query() {
             "{tool} echoed its query: {} bytes",
             text.len()
         );
+        // Either the feature is not built (the refusal names it and is short), or the answer's
+        // echoed query is bounded: the skip must not let a full query through.
         let Ok(value) = basemind::wire::decode(&text) else {
+            assert!(
+                text.len() <= ANSWER_CEILING,
+                "{tool} answered {} bytes: {text}",
+                text.len()
+            );
             continue;
         };
         if let Some(query) = value.get("query").and_then(Value::as_str) {
             assert!(
-                query.chars().count() <= 200,
+                query.chars().count() <= basemind::engine::quote::EXCERPT_CHARS,
                 "{tool} echoed a {} character query",
                 query.chars().count()
             );

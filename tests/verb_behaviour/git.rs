@@ -283,7 +283,7 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_log",
             json!({ "rev": "nope" }),
-            r#"`git_log`: cannot resolve `nope`; pass a commit sha"#,
+            r#"`git_log`: cannot resolve `nope`; pass a commit, branch or tag"#,
         ),
         (
             "git_log",
@@ -428,7 +428,7 @@ async fn every_git_refusal_keeps_its_exact_words() {
         (
             "git_diff",
             json!({ "path": "missing.rs", "structural": true }),
-            r#"path not present in current view or at HEAD: missing.rs"#,
+            r#"`path` not present in the current view or at `HEAD`: `missing.rs`; locate it with `find_files`"#,
         ),
         (
             "git_diff",

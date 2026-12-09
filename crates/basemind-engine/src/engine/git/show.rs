@@ -135,7 +135,7 @@ pub(super) fn run_show(ws: &Workspace, sha: &str, max_tokens: Option<u32>) -> Re
         .resolve_rev(sha)
         .map_err(|_| {
             EngineError::invalid_argument(format!(
-                "`git_log`: cannot resolve `{}`; pass a commit sha",
+                "`git_log`: cannot resolve `{}`; pass a commit, branch or tag",
                 crate::engine::quote::excerpt(sha)
             ))
         })?;

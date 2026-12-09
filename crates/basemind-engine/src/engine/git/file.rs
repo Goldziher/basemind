@@ -277,8 +277,9 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
         ),
         (None, None) => {
             return Err(EngineError::invalid_argument(format!(
-                "path not present in current view or at {rev_spec}: {}",
-                params.path
+                "`path` not present in the current view or at `{}`: `{}`; locate it with `find_files`",
+                crate::engine::quote::excerpt(rev_spec),
+                crate::engine::quote::excerpt(&params.path.to_string())
             )));
         }
     };
@@ -434,7 +435,10 @@ pub(super) fn run_blame(ws: &Workspace, params: BlameFileParams) -> Result<Blame
                     crate::engine::quote::excerpt(params.rev.as_deref().unwrap_or("HEAD"))
                 )));
             }
-            return Err(EngineError::internal(format!("blame: {e}")));
+            return Err(EngineError::internal(format!(
+                "blame: {}",
+                crate::engine::quote::excerpt(&e.to_string())
+            )));
         }
     };
     let page = paginate_blame_hunks(
@@ -480,8 +484,8 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
     let lang = detect_lang(ws, &params.path).ok_or_else(|| {
         EngineError::invalid_argument(format!(
             "`git_blame`: `{}` is not in a language with symbols; blame a line span with `line` and \
-                 `end_line` instead.",
-            params.path
+                 `end_line` instead, or locate it with `find_files`.",
+            crate::engine::quote::excerpt(&params.path.to_string())
         ))
     })?;
     let (bytes, oid) = repo
