@@ -133,6 +133,16 @@ pub struct BatchFile {
     pub len: u32,
 }
 
+impl BatchFile {
+    /// The file's byte range in a request body of `body_len` bytes, or `None` when `start + len`
+    /// overflows or runs past the body.
+    pub fn body_range(&self, body_len: usize) -> Option<std::ops::Range<usize>> {
+        let start = usize::try_from(self.start).ok()?;
+        let end = start.checked_add(usize::try_from(self.len).ok()?)?;
+        (end <= body_len).then_some(start..end)
+    }
+}
+
 /// The outcomes of one [`ResolveBatch`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -308,6 +318,17 @@ pub struct ProbeRecord {
     /// `None` for every other observation.
     #[serde(default)]
     pub digest: Option<Vec<u8>>,
+}
+
+impl ProbeRecord {
+    /// The 16-byte digest of a `hashed` observation, or `None` for any other observation or a
+    /// digest of another length.
+    pub fn hashed_digest(&self) -> Option<[u8; 16]> {
+        if self.seen != ProbeSeen::Hashed {
+            return None;
+        }
+        <[u8; 16]>::try_from(self.digest.as_deref()?).ok()
+    }
 }
 
 /// How a component reached a path outside its batch.

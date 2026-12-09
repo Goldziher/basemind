@@ -43,16 +43,24 @@ pub enum PayloadError {
     /// The header alone does not fit the `u32` length prefix.
     #[error("call header is {0} bytes, which does not fit a u32 length")]
     HeaderTooLarge(usize),
+    /// The payload exceeds [`MAX_PAYLOAD`], the most one frame carries.
+    #[error("call payload is {0} bytes, over the {MAX_PAYLOAD}-byte frame cap")]
+    PayloadTooLarge(usize),
 }
 
 /// Pack a `call(header, body)` into one `invoke_bytes` payload.
 ///
 /// # Errors
 ///
-/// [`PayloadError::HeaderTooLarge`] when `header` is longer than `u32::MAX` bytes.
+/// [`PayloadError::HeaderTooLarge`] when `header` is longer than `u32::MAX` bytes, and
+/// [`PayloadError::PayloadTooLarge`] when the packed payload would exceed [`MAX_PAYLOAD`].
 pub fn pack_call(header: &[u8], body: &[u8]) -> Result<Vec<u8>, PayloadError> {
     let length = u32::try_from(header.len()).map_err(|_| PayloadError::HeaderTooLarge(header.len()))?;
-    let mut payload = Vec::with_capacity(4 + header.len() + body.len());
+    let size = header.len().saturating_add(body.len()).saturating_add(4);
+    if size > MAX_PAYLOAD {
+        return Err(PayloadError::PayloadTooLarge(size));
+    }
+    let mut payload = Vec::with_capacity(size);
     payload.extend_from_slice(&length.to_le_bytes());
     payload.extend_from_slice(header);
     payload.extend_from_slice(body);
@@ -63,8 +71,11 @@ pub fn pack_call(header: &[u8], body: &[u8]) -> Result<Vec<u8>, PayloadError> {
 ///
 /// # Errors
 ///
-/// [`PayloadError`] when the payload is shorter than its declared header.
+/// [`PayloadError`] when the payload is over [`MAX_PAYLOAD`] or shorter than its declared header.
 pub fn unpack_call(payload: &[u8]) -> Result<(&[u8], &[u8]), PayloadError> {
+    if payload.len() > MAX_PAYLOAD {
+        return Err(PayloadError::PayloadTooLarge(payload.len()));
+    }
     let (prefix, rest) = payload.split_first_chunk::<4>().ok_or(PayloadError::TooShort)?;
     let declared = u32::from_le_bytes(*prefix);
     let length = usize::try_from(declared).unwrap_or(usize::MAX);
@@ -103,5 +114,19 @@ mod tests {
                 available: 1
             })
         );
+    }
+
+    #[test]
+    fn a_payload_over_the_frame_cap_is_refused_both_ways() {
+        let body = vec![0u8; MAX_PAYLOAD];
+        assert_eq!(
+            pack_call(b"h", &body),
+            Err(PayloadError::PayloadTooLarge(MAX_PAYLOAD + 5))
+        );
+        let at_cap = pack_call(b"h", &body[..MAX_PAYLOAD - 5]).expect("a payload at the cap packs");
+        assert_eq!(at_cap.len(), MAX_PAYLOAD);
+        assert!(unpack_call(&at_cap).is_ok());
+        let over = vec![0u8; MAX_PAYLOAD + 1];
+        assert_eq!(unpack_call(&over), Err(PayloadError::PayloadTooLarge(MAX_PAYLOAD + 1)));
     }
 }
