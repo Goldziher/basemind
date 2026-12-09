@@ -133,6 +133,17 @@ package `@goldziher/basemind-plugin`, configure it with
 without it the OIDC token exchange returns 404 and the publish fails. Hermes publishing needs its
 PyPI trusted publisher. Configure those account settings before requesting a release.
 
+## ty, ruff and salsa versions
+
+The `ruff_*` and `ty_*` crates (`code-intel-python`) release together and move as one set: bump
+them in one change, keep their caret or `=` requirements consistent, and let cargo rewrite
+`Cargo.lock`. `ruff_db` and ty's crates build on a single `salsa::Database`, so `salsa`,
+`salsa-macros` and `salsa-macro-rules` are pinned to the exact version ty compiles against
+(`=0.28.5` in `crates/basemind-engine/Cargo.toml`); this pin is forced by the build, every other
+dependency keeps a caret requirement. Revisit it whenever ty or rust-analyzer moves.
+`scripts/check_salsa_lockstep.py` runs in CI and fails when `Cargo.lock` holds more than one salsa
+version or the `ruff_*` and `ty_*` versions differ.
+
 ## Changelog
 
 User-visible changes get an entry under `## [Unreleased]` in `CHANGELOG.md`, grouped under `### Added`,
