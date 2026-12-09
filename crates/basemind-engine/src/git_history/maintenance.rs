@@ -19,12 +19,13 @@ pub(super) const APPEND_WRITE_BUFFER_BYTES: u64 = 8 * 1_024 * 1_024;
 const SMALL_KEYSPACE_BYTES: u64 = 16 * 1_024 * 1_024;
 
 impl LocalDb {
-    fn keyspaces(&self) -> [&Keyspace; 10] {
+    fn keyspaces(&self) -> [&Keyspace; 11] {
         [
             &self.meta,
             &self.commit_by_ord,
             &self.ord_by_sha,
             &self.path_id_by_path,
+            &self.path_by_name,
             &self.path_by_id,
             &self.path_to_ords,
             &self.commit_text_by_ord,
