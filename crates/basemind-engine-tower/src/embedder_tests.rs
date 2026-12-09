@@ -107,3 +107,15 @@ fn a_current_thread_runtime_is_refused() {
         .expect("a current-thread runtime is refused");
     assert!(error.to_string().contains("multi-thread"), "{error}");
 }
+
+#[test]
+fn a_call_from_inside_a_runtime_is_refused_instead_of_panicking() {
+    let runtime = runtime();
+    let embedder = ServiceEmbedder::new(service_fn(answer), runtime.handle().clone()).expect("embedder");
+    let error = runtime
+        .block_on(async { embedder.dim(&spec()) })
+        .expect_err("the call would block a runtime thread");
+    assert!(matches!(error, RetrievalError::Runtime(_)), "{error}");
+    assert!(!error.retryable(), "{error}");
+    assert!(error.to_string().contains("outside any async runtime"), "{error}");
+}
