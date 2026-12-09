@@ -103,8 +103,8 @@ mod windows {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
-        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn CloseHandle(handle: isize) -> i32;
     }
 
     /// The working set of the process `pid`, read through its pid rather than a handle the caller
@@ -114,10 +114,10 @@ mod windows {
         // to `windows_working_set_of` or `CloseHandle`.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
+            if handle == 0 {
                 return None;
             }
-            let bytes = crate::sysres::windows_working_set_of(handle);
+            let bytes = crate::sysres::windows_working_set_of(handle as *mut core::ffi::c_void);
             CloseHandle(handle);
             bytes
         }
