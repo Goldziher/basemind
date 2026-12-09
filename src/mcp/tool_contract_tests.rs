@@ -568,7 +568,7 @@ async fn a_failure_is_reported_without_host_paths() {
     assert_eq!(corrupt.is_error, Some(true));
     assert_eq!(
         text_of(&corrupt),
-        format!("a stored blob is corrupt: {}", crate::engine::error::INDEX_REPAIR)
+        format!("a stored blob is corrupt: {}", crate::engine::error::BLOB_REPAIR)
     );
     assert_eq!(
         corrupt.structured_content,

@@ -97,7 +97,6 @@ mod tests {
 
     #[test]
     fn a_pool_store_or_scan_failure_names_the_repair_and_no_path() {
-        let repair = crate::engine::error::INDEX_REPAIR;
         let corrupt = pool_error(
             "host rescan",
             WorkspacePoolError::Store(StoreError::CorruptBlob {
@@ -107,7 +106,10 @@ mod tests {
         assert!(matches!(corrupt, EngineError::IndexUnavailable(_)), "{corrupt:?}");
         assert_eq!(
             corrupt.to_string(),
-            format!("host rescan: a stored blob is corrupt: {repair}")
+            format!(
+                "host rescan: a stored blob is corrupt: {}",
+                crate::engine::error::BLOB_REPAIR
+            )
         );
 
         let poisoned = pool_error(
@@ -119,7 +121,10 @@ mod tests {
         assert!(matches!(poisoned, EngineError::IndexUnavailable(_)), "{poisoned:?}");
         assert_eq!(
             poisoned.to_string(),
-            format!("host rescan: a write to the code index failed, so it takes no more writes: {repair}")
+            format!(
+                "host rescan: a write to the code index failed, so it takes no more writes: {}",
+                crate::engine::error::INDEX_REPAIR
+            )
         );
     }
 

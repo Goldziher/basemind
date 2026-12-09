@@ -114,6 +114,17 @@ impl From<crate::scan_retrieval::RetrievalError> for EngineError {
 /// What to do about an index or store that cannot be read.
 pub const INDEX_REPAIR: &str = "run `basemind doctor`; `basemind scan` rebuilds it";
 
+/// What to do about one damaged blob. A full scan answers an unchanged file after a presence check
+/// that a truncated blob passes; a rescan that names the file reads and rebuilds an `.fm` or `.doc`
+/// blob it cannot decode (`scanner_incremental`). A chunk sidecar is checked for presence only
+/// today, so this names the repair the user can run rather than a guarantee per tier.
+pub const BLOB_REPAIR: &str = "run `basemind doctor`; `basemind rescan <path>` rebuilds the damaged blob";
+
+/// What to do when the error cannot tell a damaged entry from a damaged index: a decode failure
+/// carries no path, so both repairs are named.
+pub const REPAIR_EITHER: &str =
+    "run `basemind doctor`; `basemind rescan <path>` rebuilds a damaged entry, `basemind scan` a damaged index";
+
 impl EngineError {
     /// This error as one of the variants that carry their message, worded for the agent that reads it:
     /// a store, index, git or I/O failure says what the caller can do, not which library failed or
@@ -172,7 +183,11 @@ impl EngineError {
 
 /// An index that cannot be read, with what is wrong with it and the repair.
 fn unreadable(what: &str) -> EngineError {
-    EngineError::IndexUnavailable(format!("{what}: {INDEX_REPAIR}"))
+    unreadable_with(what, INDEX_REPAIR)
+}
+
+fn unreadable_with(what: &str, repair: &str) -> EngineError {
+    EngineError::IndexUnavailable(format!("{what}: {repair}"))
 }
 
 fn io_failure(source: &std::io::Error) -> EngineError {
@@ -180,7 +195,7 @@ fn io_failure(source: &std::io::Error) -> EngineError {
 }
 
 fn undecodable() -> EngineError {
-    unreadable("the index holds a record this basemind cannot decode")
+    unreadable_with("the index holds a record this basemind cannot decode", REPAIR_EITHER)
 }
 
 /// An index a scan stopped writing to ([`crate::scanner::ScanError::IndexFault`]): the disk is
@@ -212,8 +227,8 @@ pub(crate) fn store_error(error: &crate::store::StoreError) -> EngineError {
         StoreError::Decode(_) => undecodable(),
         StoreError::SchemaMismatch { .. } => unreadable("the index was written under an older schema"),
         StoreError::StaleBlobLayout { .. } => unreadable("the file map names blobs of an older store layout"),
-        StoreError::CorruptBlob { .. } => unreadable("a stored blob is corrupt"),
-        StoreError::Decompression { .. } => unreadable("a stored blob does not decompress"),
+        StoreError::CorruptBlob { .. } => unreadable_with("a stored blob is corrupt", BLOB_REPAIR),
+        StoreError::Decompression { .. } => unreadable_with("a stored blob does not decompress", BLOB_REPAIR),
         StoreError::UnreadableFileMap { .. } => unreadable("the file map is unreadable"),
         StoreError::Locked { .. } => EngineError::Busy(error.to_string()),
         StoreError::FileMapUnsettled { .. } => {
@@ -317,6 +332,10 @@ mod tests {
         ("index_unavailable", format!("{what}: {INDEX_REPAIR}"))
     }
 
+    fn blob_unreadable(what: &str) -> (&'static str, String) {
+        ("index_unavailable", format!("{what}: {BLOB_REPAIR}"))
+    }
+
     fn denied() -> io::Error {
         io::Error::from(io::ErrorKind::PermissionDenied)
     }
@@ -337,7 +356,10 @@ mod tests {
             ),
             (
                 StoreError::Decode(undecodable_record()),
-                unreadable("the index holds a record this basemind cannot decode"),
+                (
+                    "index_unavailable",
+                    format!("the index holds a record this basemind cannot decode: {REPAIR_EITHER}"),
+                ),
             ),
             (
                 StoreError::SchemaMismatch { found: 1, expected: 2 },
@@ -351,14 +373,14 @@ mod tests {
                 StoreError::CorruptBlob {
                     path: PathBuf::from(DATA),
                 },
-                unreadable("a stored blob is corrupt"),
+                blob_unreadable("a stored blob is corrupt"),
             ),
             (
                 StoreError::Decompression {
                     path: PathBuf::from(DATA),
                     source: denied(),
                 },
-                unreadable("a stored blob does not decompress"),
+                blob_unreadable("a stored blob does not decompress"),
             ),
             (
                 StoreError::UnreadableFileMap {
@@ -459,7 +481,10 @@ mod tests {
             ),
             (
                 IndexError::Decode(undecodable_record()),
-                unreadable("the index holds a record this basemind cannot decode"),
+                (
+                    "index_unavailable",
+                    format!("the index holds a record this basemind cannot decode: {REPAIR_EITHER}"),
+                ),
             ),
             (
                 IndexError::StillOpen {
@@ -529,7 +554,7 @@ mod tests {
                 EngineError::Scan(ScanError::Store(StoreError::CorruptBlob {
                     path: PathBuf::from(DATA),
                 })),
-                unreadable("a stored blob is corrupt"),
+                blob_unreadable("a stored blob is corrupt"),
             ),
             (
                 EngineError::Scan(ScanError::BadGlob("[".to_string())),
@@ -677,7 +702,11 @@ mod tests {
         .in_context("rescan");
         assert_eq!(
             error.to_string(),
-            format!("rescan: a stored blob is corrupt: {INDEX_REPAIR}")
+            format!("rescan: a stored blob is corrupt: {BLOB_REPAIR}")
         );
+        // A damaged blob is rebuilt by naming the file; a plain scan answers the unchanged file
+        // from its cache entry and never reads it.
+        assert!(error.to_string().contains("`basemind rescan <path>`"), "{error}");
+        assert!(!error.to_string().contains("`basemind scan` rebuilds"), "{error}");
     }
 }
