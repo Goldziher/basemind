@@ -188,6 +188,8 @@ fn changed_scopes_on_a_bare_root_answer_like_a_normal_clone() {
     // A scope against the working tree has nothing to read in a bare repository: it says so instead
     // of resolving to an empty change.
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        // One-shot like every other call here: the file compares answers, not daemon behaviour.
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args([
             "--root",
             bare.to_str().unwrap(),
