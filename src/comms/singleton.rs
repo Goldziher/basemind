@@ -894,6 +894,18 @@ pub fn probe_liveness(socket_path: &Path) -> Liveness {
     verdict
 }
 
+/// Whether two package versions name the same release minor (`MAJOR.MINOR`). Each release minor
+/// keeps its index in a directory of its own and answers requests in its own wire shape, so a daemon
+/// of another one is not this build's writer or query host: a scan or a verb handed to it would land
+/// in an index this build never reads, or be refused for a field it does not know.
+pub fn shares_release_minor(daemon: &str, ours: &str) -> bool {
+    fn minor(version: &str) -> Option<(&str, &str)> {
+        let mut parts = version.split('.');
+        Some((parts.next()?, parts.next()?))
+    }
+    minor(daemon).is_some() && minor(daemon) == minor(ours)
+}
+
 /// Whether a machine daemon is up — and therefore holds this machine's git-history databases.
 ///
 /// This is the ROUTING question for a process that does not already know the answer. `serve` knows it

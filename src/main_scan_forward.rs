@@ -108,7 +108,7 @@ pub(super) async fn route(identity: &basemind::workspace_id::StoreIdentity) -> R
         }
     };
     let pid = match client.status().await {
-        Ok(status) if !shares_release_minor(&status.version, env!("CARGO_PKG_VERSION")) => {
+        Ok(status) if !basemind::comms::singleton::shares_release_minor(&status.version, env!("CARGO_PKG_VERSION")) => {
             tracing::debug!(
                 daemon_version = %status.version,
                 "scan: the daemon is of another release minor and writes another index; scanning directly"
@@ -131,18 +131,6 @@ pub(super) async fn route(identity: &basemind::workspace_id::StoreIdentity) -> R
         pid,
         holds_lock,
     }
-}
-
-/// Whether two package versions name the same release minor (`MAJOR.MINOR`). Each release minor
-/// keeps its index in a directory of its own, so a daemon of another one is not this build's
-/// writer: a scan handed to it would land in an index this build never reads.
-#[cfg(all(feature = "comms", any(unix, windows)))]
-fn shares_release_minor(daemon: &str, ours: &str) -> bool {
-    fn minor(version: &str) -> Option<(&str, &str)> {
-        let mut parts = version.split('.');
-        Some((parts.next()?, parts.next()?))
-    }
-    minor(daemon).is_some() && minor(daemon) == minor(ours)
 }
 
 /// How long [`identify_writer`] waits for a lock holder to name itself.
@@ -352,21 +340,6 @@ mod tests {
             .try_get_matches_from(argv.iter().copied())
             .expect("parse");
         matches.subcommand_matches("scan").expect("scan").clone()
-    }
-
-    #[cfg(all(feature = "comms", any(unix, windows)))]
-    #[test]
-    fn a_daemon_shares_this_builds_index_only_within_one_release_minor() {
-        for (daemon, ours, expected) in [
-            ("0.35.0", "0.35.2", true),
-            ("0.35.0-rc.1", "0.35.0", true),
-            ("0.34.0", "0.35.0", false),
-            ("1.35.0", "0.35.0", false),
-            ("", "0.35.0", false),
-            ("garbage", "garbage", false),
-        ] {
-            assert_eq!(shares_release_minor(daemon, ours), expected, "{daemon} against {ours}");
-        }
     }
 
     #[test]
