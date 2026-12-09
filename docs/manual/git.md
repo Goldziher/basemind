@@ -48,6 +48,11 @@ repository.
 - A shallow clone sets `truncated` with `truncated_reason: "shallow_clone"`: an absent commit is
   then inconclusive. Answers taken while the clone is shallow are not cached, so the call after a
   `git fetch --unshallow` answers from the full history.
+- A repository with no commits yet answers as a new project, not a fault: `git_log` with no
+  filter returns an empty `commits` list with `note: "this repository has no commits yet"`, and
+  every operation that needs a HEAD (blame, a path's or a symbol's history, a revision, a search)
+  refuses with `unavailable` and names the way out: commit, and for a one-shot CLI run
+  `basemind scan`. `git_diff` with no arguments still reports the working-tree status.
 
 ## Bare repositories
 
