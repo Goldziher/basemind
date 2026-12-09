@@ -165,6 +165,87 @@
         }
       ]
     },
+    "ModuleBatch": {
+      "description": "A batch of import lookups: the question the cross-file stitch asks a component, and the one a\nper-file resolver cannot answer. The core's built-in path arithmetic and ty both answer it, so a\nhelper that answers this can stand in for either.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "engine": {
+          "description": "The engine id the host expects the targets from.",
+          "type": "string"
+        },
+        "items": {
+          "description": "The lookups, in the order the stitch made them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModuleItem"
+          }
+        }
+      },
+      "required": ["engine", "items"]
+    },
+    "ModuleBatchResult": {
+      "description": "The lookups' answers.",
+      "type": "object",
+      "properties": {
+        "reads": {
+          "description": "Every repository-relative path the component consulted — files and directory listings, on a\nhit or a miss. The host folds them into the stitch's probe set, so a later re-stitch re-reads\nexactly the inputs this answer depended on. A resolver that answers without reporting its\ninputs makes the incremental stitch inexact, so the host refuses an empty list.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "targets": {
+          "description": "One target per input item, in request order: the repository-relative file the lookup names,\nor `None` when it names nothing the host may use.",
+          "type": "array",
+          "items": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "required": ["targets", "reads"]
+    },
+    "ModuleItem": {
+      "description": "One import lookup.",
+      "type": "object",
+      "properties": {
+        "imported": {
+          "description": "The name a `from` import binds, when the extractor recorded one.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "importer": {
+          "description": "Repository-relative path of the file that holds the import.",
+          "type": "string"
+        },
+        "is_type": {
+          "description": "Whether the import is type-only, for engines that resolve it differently.",
+          "type": "boolean",
+          "default": false
+        },
+        "package": {
+          "description": "The file the module named by `specifier` resolved to, when the host already knows it: a\nsubmodule lookup starts from the package file rather than from the specifier alone.",
+          "type": ["string", "null"],
+          "default": null
+        },
+        "specifier": {
+          "description": "The specifier exactly as the extractor recorded it: `a.b`, `..pkg`, `views`, `@scope/m`.",
+          "type": "string"
+        },
+        "submodule": {
+          "description": "Resolve `imported` as a submodule of the module `specifier` names, rather than the specifier\nitself: a Python `from . import views` imports `views.py`. Only Python has this shape.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": ["importer", "specifier"]
+    },
     "ProbeClass": {
       "description": "How a component reached a path outside its batch.",
       "oneOf": [
@@ -276,6 +357,17 @@
           "required": ["resolve"]
         },
         {
+          "description": "Resolve a batch of import specifiers to the files they name.",
+          "type": "object",
+          "properties": {
+            "resolve_module": {
+              "$ref": "#/$defs/ModuleBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["resolve_module"]
+        },
+        {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
@@ -354,6 +446,17 @@
           },
           "additionalProperties": false,
           "required": ["resolved"]
+        },
+        {
+          "description": "The batch's targets, one per input item in request order.",
+          "type": "object",
+          "properties": {
+            "modules": {
+              "$ref": "#/$defs/ModuleBatchResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["modules"]
         },
         {
           "description": "The component is shutting down.",
