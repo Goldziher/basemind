@@ -21,13 +21,41 @@ use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
 use basemind_component_protocol::{
-    Configure, FileOutcome, ProbeRecord, Request, ResolveBatch, ResolveBatchResult, Response, decode_response,
-    encode_request,
+    Configure, FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem, ProbeRecord, Request,
+    ResolveBatch, ResolveBatchResult, Response, decode_response, encode_request,
 };
 
 use super::sidecar::{AlefOpener, validate_identity};
 use super::{ComponentLimits, HelperOpener, HostError, Limits, OpenRequest, Sidecar};
 use crate::components::{InstallPolicy, Installed, Registry};
+
+/// One module lookup a module component answers: the importer, the specifier as extracted, and
+/// the `from … import x` submodule shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleLookup {
+    /// Repository-relative path of the importing file.
+    pub importer: String,
+    /// The specifier exactly as the extractor recorded it.
+    pub specifier: String,
+    /// The name a `from` import binds.
+    pub imported: Option<String>,
+    /// Resolve `imported` as a submodule of `package` rather than the specifier itself.
+    pub submodule: bool,
+    /// The file the module resolved to, for a submodule lookup.
+    pub package: Option<String>,
+}
+
+/// What a module batch answered: one target per lookup, the paths the component consulted, and a
+/// component-wide failure reason when the call could not be made at all.
+#[derive(Debug, Clone, Default)]
+pub struct ModuleReply {
+    /// One target per lookup, in order; `None` is a miss.
+    pub targets: Vec<Option<String>>,
+    /// Repository-relative paths the component consulted.
+    pub reads: Vec<String>,
+    /// Why the whole batch failed, when it did; the targets are then all `None`.
+    pub failed: Option<String>,
+}
 
 /// How the supervisor is built.
 #[derive(Clone)]
@@ -44,6 +72,9 @@ pub struct SupervisorOptions {
     pub env_passthrough: Vec<String>,
     /// Whether a missing component may be installed when a scan needs it.
     pub install: InstallPolicy,
+    /// The repository's indexed Python sources, sent to a module component once per session so it
+    /// can answer module lookups without the core shipping its corpus on every call.
+    pub module_index: Arc<Vec<String>>,
 }
 
 impl std::fmt::Debug for SupervisorOptions {
@@ -59,6 +90,7 @@ impl std::fmt::Debug for SupervisorOptions {
             )
             .field("env_passthrough", &self.env_passthrough)
             .field("install", &self.install)
+            .field("module_index", &self.module_index.len())
             .finish()
     }
 }
@@ -74,6 +106,7 @@ impl SupervisorOptions {
             configure: None,
             env_passthrough: Vec::new(),
             install: InstallPolicy::Never,
+            module_index: Arc::new(Vec::new()),
         }
     }
 
@@ -110,6 +143,8 @@ pub struct Supervisor {
     opener: Arc<dyn HelperOpener>,
     installer: Installer,
     options: SupervisorOptions,
+    /// The corpus a module component answers over, from the options.
+    module_index: Arc<Vec<String>>,
     sessions: Mutex<AHashMap<String, Arc<Session>>>,
     /// Components whose install failed, with the reason: the supervisor lives one scan, so a
     /// download that failed is not attempted again on every call.
@@ -151,10 +186,12 @@ impl Supervisor {
     }
 
     fn build(options: SupervisorOptions, opener: Arc<dyn HelperOpener>, installer: Installer) -> Arc<Self> {
+        let module_index = Arc::clone(&options.module_index);
         Arc::new(Self {
             opener,
             installer,
             options,
+            module_index,
             sessions: Mutex::new(AHashMap::new()),
             failed_installs: Mutex::new(AHashMap::new()),
             monitor: AtomicBool::new(false),
@@ -212,6 +249,8 @@ impl Supervisor {
             env_passthrough: self.options.env_passthrough.clone(),
             opener: Arc::clone(&self.opener),
             state: Mutex::new(State::default()),
+            module_index: Arc::clone(&self.module_index),
+            indexed: AtomicBool::new(false),
         });
         let mut sessions = self.sessions();
         let session = Arc::clone(sessions.entry(component.to_owned()).or_insert(session));
@@ -252,7 +291,45 @@ impl Supervisor {
         reply
     }
 
-    /// Run the planned chunks, at most `max_in_flight` at a time.
+    /// Answer `lookups` through `component`'s helper as module lookups.
+    ///
+    /// Never fails: a component-wide failure is reported once in the reply and every target is
+    /// `None`, so the caller falls back to the engine compiled into the core for the whole batch.
+    pub fn resolve_modules(self: &Arc<Self>, component: &str, engine: &str, lookups: &[ModuleLookup]) -> ModuleReply {
+        let mut reply = ModuleReply {
+            targets: vec![None; lookups.len()],
+            ..ModuleReply::default()
+        };
+        let session = match self.session(component) {
+            Ok(session) => session,
+            Err(error) => {
+                reply.failed = Some(error.degrade().to_owned());
+                return reply;
+            }
+        };
+        for (chunk_index, chunk) in lookups.chunks(super::MAX_BATCH_FILES).enumerate() {
+            match session.resolve_modules(engine, chunk) {
+                Ok(result) if result.targets.len() == chunk.len() => {
+                    let base = chunk_index * super::MAX_BATCH_FILES;
+                    for (offset, target) in result.targets.into_iter().enumerate() {
+                        reply.targets[base + offset] = target;
+                    }
+                    reply.reads.extend(result.reads);
+                }
+                Ok(result) => {
+                    reply.failed = Some(format!(
+                        "helper returned {} targets for {} lookups",
+                        result.targets.len(),
+                        chunk.len()
+                    ));
+                }
+                Err(error) => reply.failed = Some(error.degrade().to_owned()),
+            }
+        }
+        reply
+    }
+
+    /// Run the planned chunks, at most `max_in_flight` a time.
     fn resolve_chunks(
         &self,
         session: &Arc<Session>,
@@ -368,6 +445,10 @@ pub(super) struct Session {
     env_passthrough: Vec<String>,
     opener: Arc<dyn HelperOpener>,
     state: Mutex<State>,
+    /// The corpus sent once per child; empty until the host provides one.
+    module_index: Arc<Vec<String>>,
+    /// Whether this child has been sent the corpus. Reset whenever a new child is installed.
+    indexed: AtomicBool,
 }
 
 impl Session {
@@ -441,7 +522,20 @@ impl Session {
             threads: self.limits.threads,
             files: batch_files(inputs, chunk),
         };
-        let header = encode_request(&Request::Resolve(batch))?;
+        let bytes = self.call_request(&Request::Resolve(batch), body)?;
+        match decode_response(&bytes)? {
+            Response::Resolved(reply) => Ok(reply),
+            other => Err(HostError::Refused(format!(
+                "component `{}` answered a resolve with {other:?}",
+                self.component
+            ))),
+        }
+    }
+
+    /// One request through the child: spawn if needed, check memory, time the call and record a
+    /// crash. `body` carries the request's raw file bytes, empty for a header-only request.
+    fn call_request(&self, request: &Request, body: Vec<u8>) -> Result<Vec<u8>, HostError> {
+        let header = encode_request(request)?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.ensure_sidecar(&mut state)?;
         self.check_memory(&mut state)?;
@@ -464,17 +558,58 @@ impl Session {
         state.in_flight = state.in_flight.saturating_sub(1);
         state.last_active = Some(Instant::now());
         match result {
-            Ok(bytes) => match decode_response(&bytes)? {
-                Response::Resolved(reply) => Ok(reply),
-                other => Err(HostError::Refused(format!(
-                    "component `{}` answered a resolve with {other:?}",
-                    self.component
-                ))),
-            },
+            Ok(bytes) => Ok(bytes),
             Err(error) => {
                 self.record_crash(&mut state, &sidecar);
                 Err(self.crash_error(&state, error))
             }
+        }
+    }
+
+    /// Send the corpus to this child unless it already has it. Alef replays the session on a
+    /// respawn, so a new child is marked unindexed when it is installed.
+    fn ensure_index(&self) -> Result<(), HostError> {
+        if self.indexed.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let request = Request::Index(ModuleIndex {
+            files: (*self.module_index).clone(),
+        });
+        match decode_response(&self.call_request(&request, Vec::new())?)? {
+            Response::Indexed => {
+                self.indexed.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            other => Err(HostError::Refused(format!(
+                "component `{}` answered an index with {other:?}",
+                self.component
+            ))),
+        }
+    }
+
+    /// Answer module lookups over the indexed corpus.
+    fn resolve_modules(&self, engine: &str, lookups: &[ModuleLookup]) -> Result<ModuleBatchResult, HostError> {
+        self.ensure_index()?;
+        let batch = ModuleBatch {
+            config_id: self.configure.as_ref().map_or(0, |configure| configure.config_id),
+            engine: engine.to_owned(),
+            lookups: lookups
+                .iter()
+                .map(|lookup| ModuleItem {
+                    importer: lookup.importer.clone(),
+                    specifier: lookup.specifier.clone(),
+                    imported: lookup.imported.clone(),
+                    submodule: lookup.submodule,
+                    package: lookup.package.clone(),
+                })
+                .collect(),
+        };
+        match decode_response(&self.call_request(&Request::ResolveModule(batch), Vec::new())?)? {
+            Response::Modules(result) => Ok(result),
+            other => Err(HostError::Refused(format!(
+                "component `{}` answered a module batch with {other:?}",
+                self.component
+            ))),
         }
     }
 
@@ -519,6 +654,8 @@ impl Session {
         }
         state.sidecar = Some(Arc::from(sidecar));
         state.last_active = Some(Instant::now());
+        // A fresh child has no corpus: the next module call sends it.
+        self.indexed.store(false, Ordering::Relaxed);
         Ok(())
     }
 

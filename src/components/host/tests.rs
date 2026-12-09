@@ -141,6 +141,103 @@ fn a_reply_whose_identity_differs_from_the_manifest_is_refused() {
 
 /// A child built against another protocol version is refused the way an identity mismatch is: the
 /// connection never becomes ready, so no call is sent to a helper whose answers mean something else.
+/// A module batch indexes the corpus once, sends one lookup, and returns its target and reads.
+#[test]
+fn should_index_once_and_answer_a_module_lookup() {
+    let control = control();
+    *control
+        .module_targets
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![Some("pkg/mod.py".to_owned())];
+    let mut options = options("/repo", Limits::default());
+    options.module_index = Arc::new(vec![
+        "app.py".to_owned(),
+        "pkg/__init__.py".to_owned(),
+        "pkg/mod.py".to_owned(),
+    ]);
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options, opener, vec![install(COMPONENT)]);
+    let proxy = super::ModuleHelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let import = basemind_engine::intel::model::ImportEdge {
+        local: "mod".to_owned(),
+        specifier: "pkg.mod".to_owned(),
+        imported: None,
+        is_type: false,
+        local_start: 0,
+        module_only: false,
+    };
+
+    let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve(&proxy, "app.py", &import);
+    assert_eq!(
+        answer.target.as_ref().and_then(|path| path.as_str()),
+        Some("pkg/mod.py")
+    );
+    assert_eq!(answer.reads, ["pkg"]);
+    assert_eq!(
+        control
+            .indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_slice(),
+        [3],
+        "the corpus is sent once"
+    );
+
+    // The second lookup does not re-index the same child.
+    let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve(&proxy, "app.py", &import);
+    assert!(answer.target.is_some());
+    assert_eq!(
+        control
+            .indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len(),
+        1
+    );
+}
+
+/// A submodule lookup carries the package file the stitch already resolved.
+#[test]
+fn should_carry_the_package_of_a_submodule_lookup() {
+    let control = control();
+    *control
+        .module_targets
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = vec![Some("pkg/views.py".to_owned())];
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, vec![install(COMPONENT)]);
+    let proxy = super::ModuleHelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let import = basemind_engine::intel::model::ImportEdge {
+        local: "views".to_owned(),
+        specifier: ".".to_owned(),
+        imported: Some("views".to_owned()),
+        is_type: false,
+        local_start: 0,
+        module_only: false,
+    };
+    let package = basemind_engine::path::RelPath::new("pkg/__init__.py");
+    let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve_submodule(
+        &proxy,
+        "pkg/__init__.py",
+        Some(&package),
+        &import,
+    );
+    assert_eq!(
+        answer.target.as_ref().and_then(|path| path.as_str()),
+        Some("pkg/views.py")
+    );
+    let lookups = control
+        .module_lookups
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(lookups[0].submodule);
+    assert_eq!(lookups[0].package.as_deref(), Some("pkg/__init__.py"));
+}
+
 #[test]
 fn a_helper_speaking_another_protocol_version_is_refused() {
     let mut described = describe(COMPONENT, VERSION);
