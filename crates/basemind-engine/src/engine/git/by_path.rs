@@ -122,7 +122,7 @@ pub(super) fn directory_page(
         response: FindCommitsByPathResponse {
             window_inspected: u32::try_from(hits.len()).unwrap_or(u32::MAX),
             commits_reached: hits.len() as u64,
-            total_commits: None,
+            total_commits: (before.is_none() && !continues).then_some(hits.len() as u64),
             unmatched: None,
             truncated: false,
             truncated_reason: None,

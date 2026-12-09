@@ -108,16 +108,10 @@ fn the_fast_path_ranks_exactly_as_the_term_sweep() {
     let ws = workspace(tmp.path());
     let cache = ws.cache.load_full();
     let finder = memchr::memmem::Finder::new(NAME.as_bytes());
-    let any = |_: &RelPath| true;
-    let only_functions = Some(SymbolKind::Function);
-    let not_c = |path: &RelPath| path.as_bytes() != b"c_three.rs";
+    let functions = Some(SymbolKind::Function);
 
-    let cases: [(Option<SymbolKind>, &dyn Fn(&RelPath) -> bool); 3] = [
-        (None, &any),
-        (only_functions, &any),
-        (only_functions, &not_c),
-    ];
-    for (kind, selected) in cases {
+    for (kind, skip_c) in [(None, false), (functions, false), (functions, true)] {
+        let selected = |path: &RelPath| !(skip_c && path.as_bytes() == b"c_three.rs");
         let (swept, _) = sweep_literals(&cache, &finder, NAME.as_bytes(), kind, usize::MAX, &selected);
         let expected: Vec<_> = swept[0].iter().map(|c| (c.path.clone(), c.symbol)).collect();
         let fast = exact_candidates(&ws, &cache, NAME, kind, &selected).expect("the index answers");

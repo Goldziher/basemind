@@ -82,7 +82,7 @@ store. In order:
    (34) and `INDEX_FORMAT` (41) are the values 0.34 had, so no blob is rewritten. The 0.35 group index is
    built fresh under `v35/` from the stored file maps. The extractors and the resolver changed what
    they emit (`EXTRACT_EPOCH` 22, `RESOLVE_EPOCH` 6), so each file is re-extracted and re-resolved
-   once with no wipe, and `GIT_HISTORY_FORMAT` 48 rebuilds the git-history index. With
+   once with no wipe, and `GIT_HISTORY_FORMAT` 49 rebuilds the git-history index. With
    `[code_search] embed = true`, the code-chunk vectors move to `cache/groups/<group>/code-lance/` and
    are written again from the cached chunks without embedding.
 3. Expect the scan to return before the vectors and a first git-history index exist. A working-tree

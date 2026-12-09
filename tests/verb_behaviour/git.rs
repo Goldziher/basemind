@@ -137,7 +137,10 @@ async fn revision_shapes_in_a_repository_without_commits_refuse_as_unavailable()
     let (_dir, client) = started_uncommitted(&[("src/lib.rs", "pub fn alpha() {}\n")]).await;
     let cases = [
         ("git_diff", json!({ "path": "src/lib.rs" })),
-        ("git_diff", json!({ "path": "src/lib.rs", "from": "HEAD", "to": "HEAD" })),
+        (
+            "git_diff",
+            json!({ "path": "src/lib.rs", "from": "HEAD", "to": "HEAD" }),
+        ),
         ("git_diff", json!({ "path": "src/lib.rs", "structural": true })),
         ("git_blame", json!({ "path": "src/lib.rs", "rev": "HEAD" })),
         ("git_blame", json!({ "path": "src/lib.rs", "symbol": "alpha" })),
@@ -153,7 +156,10 @@ async fn revision_shapes_in_a_repository_without_commits_refuse_as_unavailable()
         );
         let text = text_of(&refused);
         assert!(text.contains("no commits yet"), "{tool} {arguments}: {text}");
-        assert!(!text.contains("rev-spec"), "{tool} {arguments}: gix text leaked: {text}");
+        assert!(
+            !text.contains("rev-spec"),
+            "{tool} {arguments}: gix text leaked: {text}"
+        );
     }
 }
 
