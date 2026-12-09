@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use basemind_component_protocol::{FileOutcome, ProbeClass, ProbeRecord, ProbeSeen};
+use basemind_component_protocol::{FileOutcome, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen};
 use basemind_engine::intel::file_resolver::{FileResolver, ResolveRequest};
 use basemind_engine::intel::model::{DegradedReason, ResolveEngine};
 
@@ -137,6 +137,24 @@ fn a_reply_whose_identity_differs_from_the_manifest_is_refused() {
     let again = supervisor.resolve(COMPONENT, "ty", &[input("b.py", "python", b"b")]);
     assert_eq!(failure(&again.items[0]), Some("unavailable"), "restart budget");
     assert_eq!(control.opens(), 1, "the refused child was not opened again");
+}
+
+/// A child built against another protocol version is refused the way an identity mismatch is: the
+/// connection never becomes ready, so no call is sent to a helper whose answers mean something else.
+#[test]
+fn a_helper_speaking_another_protocol_version_is_refused() {
+    let mut described = describe(COMPONENT, VERSION);
+    described.protocol = PROTOCOL_VERSION + 1;
+    let control = FakeControl::with_describe(described);
+    let limits = Limits {
+        restart_budget: 0,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
+    assert_eq!(failure(&reply.items[0]), Some("unavailable"));
+    assert_eq!(control.opens(), 1);
+    assert_eq!(control.alive(), 0);
 }
 
 #[test]

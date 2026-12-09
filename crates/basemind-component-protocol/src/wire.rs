@@ -159,8 +159,13 @@ pub struct ResolveBatchResult {
 }
 
 /// A batch of import lookups: the question the cross-file stitch asks a component, and the one a
-/// per-file resolver cannot answer. The core's built-in path arithmetic and ty both answer it, so a
-/// helper that answers this can stand in for either.
+/// per-file resolver cannot answer.
+///
+/// One batch answers `SpecifierResolver::resolve` for every lookup, and
+/// `SpecifierResolver::resolve_submodule` for the lookups that set [`ModuleItem::submodule`]; both
+/// return a single file. The engine's other module seam — `ModuleTarget` with several files per
+/// target, and the external and unresolved verdicts a Go package or a Terraform module directory
+/// needs — is not on this wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ModuleBatch {
@@ -171,7 +176,7 @@ pub struct ModuleBatch {
     /// The engine id the host expects the targets from.
     pub engine: String,
     /// The lookups, in the order the stitch made them.
-    pub items: Vec<ModuleItem>,
+    pub lookups: Vec<ModuleItem>,
 }
 
 /// One import lookup.
@@ -182,18 +187,18 @@ pub struct ModuleItem {
     pub importer: String,
     /// The specifier exactly as the extractor recorded it: `a.b`, `..pkg`, `views`, `@scope/m`.
     pub specifier: String,
-    /// The name a `from` import binds, when the extractor recorded one.
+    /// The name a `from` import binds, when the extractor recorded one. Required with `submodule`;
+    /// ignored otherwise.
     #[serde(default)]
     pub imported: Option<String>,
-    /// Whether the import is type-only, for engines that resolve it differently.
-    #[serde(default)]
-    pub is_type: bool,
     /// Resolve `imported` as a submodule of the module `specifier` names, rather than the specifier
-    /// itself: a Python `from . import views` imports `views.py`. Only Python has this shape.
+    /// itself: a Python `from . import views` imports `views.py`. Only Python has this shape. A
+    /// submodule lookup without `imported` names nothing and is refused by the host.
     #[serde(default)]
     pub submodule: bool,
     /// The file the module named by `specifier` resolved to, when the host already knows it: a
-    /// submodule lookup starts from the package file rather than from the specifier alone.
+    /// submodule lookup starts from the package file rather than from the specifier alone. Read only
+    /// when `submodule` is set.
     #[serde(default)]
     pub package: Option<String>,
 }
@@ -202,13 +207,17 @@ pub struct ModuleItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct ModuleBatchResult {
-    /// One target per input item, in request order: the repository-relative file the lookup names,
-    /// or `None` when it names nothing the host may use.
+    /// One target per lookup, in request order: the repository-relative file the lookup names, or
+    /// `None` when it names nothing the host may use. `None` is an answer, never an omission: the
+    /// host refuses a list whose length differs from the request, because an omitted element cannot
+    /// be told from a miss.
     pub targets: Vec<Option<String>>,
     /// Every repository-relative path the component consulted — files and directory listings, on a
-    /// hit or a miss. The host folds them into the stitch's probe set, so a later re-stitch re-reads
-    /// exactly the inputs this answer depended on. A resolver that answers without reporting its
-    /// inputs makes the incremental stitch inexact, so the host refuses an empty list.
+    /// hit or a miss. `""` is the repository root, and a directory is an entry in its own right: a
+    /// listing decides later lookups, so dropping either makes an incremental re-stitch miss a new
+    /// top-level module. The host folds the list into the stitch's probe set; a non-empty batch that
+    /// answers with no reads is refused, because an answer that reports no inputs cannot be
+    /// re-checked, while an empty batch has nothing to report.
     pub reads: Vec<String>,
 }
 

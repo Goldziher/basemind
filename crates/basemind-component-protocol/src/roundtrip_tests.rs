@@ -135,6 +135,33 @@ fn batch_file() -> impl Strategy<Value = BatchFile> {
     })
 }
 
+fn module_item() -> impl Strategy<Value = ModuleItem> {
+    (
+        text(),
+        text(),
+        proptest::option::of(text()),
+        any::<bool>(),
+        proptest::option::of(text()),
+    )
+        .prop_map(|(importer, specifier, imported, submodule, package)| ModuleItem {
+            importer,
+            specifier,
+            imported,
+            submodule,
+            package,
+        })
+}
+
+fn module_batch() -> impl Strategy<Value = ModuleBatch> {
+    (any::<u64>(), text(), proptest::collection::vec(module_item(), 0..4)).prop_map(|(config_id, engine, lookups)| {
+        ModuleBatch {
+            config_id,
+            engine,
+            lookups,
+        }
+    })
+}
+
 fn request() -> impl Strategy<Value = Request> {
     let configure = (any::<u64>(), text(), text()).prop_map(|(config_id, fingerprint, toml)| {
         Request::Configure(Configure {
@@ -157,7 +184,8 @@ fn request() -> impl Strategy<Value = Request> {
                 files,
             })
         });
-    prop_oneof![configure, resolve, Just(Request::Shutdown)]
+    let resolve_module = module_batch().prop_map(Request::ResolveModule);
+    prop_oneof![configure, resolve, resolve_module, Just(Request::Shutdown)]
 }
 
 fn outcome() -> impl Strategy<Value = FileOutcome> {
@@ -174,7 +202,17 @@ fn response() -> impl Strategy<Value = Response> {
         proptest::collection::vec(probe(), 0..3),
     )
         .prop_map(|(items, reads)| Response::Resolved(ResolveBatchResult { items, reads }));
-    prop_oneof![Just(Response::Configured), resolved, Just(Response::ShuttingDown)]
+    let modules = (
+        proptest::collection::vec(proptest::option::of(text()), 0..4),
+        proptest::collection::vec(text(), 0..4),
+    )
+        .prop_map(|(targets, reads)| Response::Modules(ModuleBatchResult { targets, reads }));
+    prop_oneof![
+        Just(Response::Configured),
+        resolved,
+        modules,
+        Just(Response::ShuttingDown)
+    ]
 }
 
 fn describe() -> impl Strategy<Value = Describe> {
