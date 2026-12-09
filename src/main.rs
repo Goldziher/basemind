@@ -371,9 +371,10 @@ fn default_log_directive(verbosity: Verbosity) -> &'static str {
 /// `info`, except for dependencies that log their own internals at INFO on every call. A target
 /// directive matches by prefix, so `lance` also covers `lancedb` and the `lance_*` crates, which
 /// log each dataset load, commit, deletion and query plan; `rmcp` logs every session's handshake,
-/// the client's whole `initialize` request included, and its close. The daemon's stderr is
+/// the client's whole `initialize` request included, and its close; `fjall` and `lsm_tree` log one
+/// recovery line per keyspace on every open, 25 to 65 per CLI call. The daemon's stderr is
 /// `daemon.log`, and under a soak these lines were 93% of it, about 1.2 MiB a minute.
-const CHATTY_DEPENDENCIES: &str = "info,lance=warn,rmcp=warn";
+const CHATTY_DEPENDENCIES: &str = "info,lance=warn,rmcp=warn,fjall=warn,lsm_tree=warn";
 
 // mimalloc (why: `basemind::allocator`); the leak-check build (`system-allocator`) keeps the system
 // allocator so `leaks` and valgrind can scan the whole heap.
@@ -947,7 +948,7 @@ mod log_directive_tests {
     use tracing::Level;
     use tracing_subscriber::{EnvFilter, layer::SubscriberExt};
 
-    fn enabled_by_default() -> [bool; 6] {
+    fn enabled_by_default() -> [bool; 9] {
         let subscriber = tracing_subscriber::registry().with(EnvFilter::new(default_log_directive(Verbosity::Default)));
         tracing::subscriber::with_default(subscriber, || {
             [
@@ -957,13 +958,16 @@ mod log_directive_tests {
                 tracing::enabled!(target: "rmcp::service", Level::INFO),
                 tracing::enabled!(target: "lance::dataset::scanner", Level::WARN),
                 tracing::enabled!(target: "rmcp::service", Level::WARN),
+                tracing::enabled!(target: "lsm_tree::tree", Level::INFO),
+                tracing::enabled!(target: "fjall::db", Level::INFO),
+                tracing::enabled!(target: "fjall::db", Level::WARN),
             ]
         })
     }
 
     #[test]
     fn default_verbosity_keeps_basemind_info_and_dependency_warnings_only() {
-        assert_eq!(enabled_by_default(), [true, false, false, false, true, true]);
+        assert_eq!(enabled_by_default(), [true, false, false, false, true, true, false, false, true]);
     }
 }
 
