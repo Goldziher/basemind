@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:58caf0f62ca674b4b58febd396df862ff6cf0b84c3e04522a6cf74e67cd26425
-Source-Hash: blake3:8ea484172129de0932ecc89e8710238acd792cdcd9bcc0dea92659f85a8bb867
+Content-Hash: blake3:ca17a61a04dc9092f7aff7e62ca85d538dc67dc6c49b505337dd1ce15ed9dbb3
+Source-Hash: blake3:5447ba794f98e72580ac9dee4b96c5d76ee9b5384828179966a12b2feaeb2499
 Schema-Version: v1
 -->
 
@@ -304,7 +304,9 @@ Every list takes `limit` and `cursor` and returns `next_cursor` while more remai
   moves it, a HEAD move alone does not); `git_log` cursors to HEAD. On a mismatch the tool returns
   an error or an empty page with `cursor_invalidated: true`: repeat without `cursor`.
 - **Notices.** An empty or partial answer with a `notice` (`empty_index`, `warming_up`,
-  `building_index`, `rescanning`) means retry shortly, not "no matches".
+  `building_index`, `rescanning`) means retry shortly, not "no matches". The git family spells
+  an empty answer's reason `note` (`git_log` in a repository with no commits yet) and a walk's
+  boundary `notes`; neither is the lifecycle `notice`, and both are final, not a retry.
 - **Text answers** (ADR-0053). `code_grep` writes other fields as `key: value` lines, then each file as `# <path>` and each
   enclosing symbol as `## <symbol>` over its rows; rows before a symbol header or under a bare
   `##` are outside every symbol. `code_outline`, `git_diff` and a `find_files` list are

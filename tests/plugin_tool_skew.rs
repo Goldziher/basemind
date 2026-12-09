@@ -84,6 +84,14 @@ const RESULT_VOCABULARY: &[(&str, &str)] = &[
         "rescan_needed",
         "index_status on an index only a scan can rebuild (src/engine/types/index.rs)",
     ),
+    (
+        "resolution_degraded",
+        "index_status when a precise engine gave up on files, absent when none did (crates/basemind-engine/src/engine/types/index.rs)",
+    ),
+    (
+        "resolution_note",
+        "code_refs when a file's resolution degraded (crates/basemind-engine/src/engine/types/refs.rs)",
+    ),
     ("byte_budget", "code_grep `truncated_reason` (src/engine/types/grep.rs)"),
     ("byte_cap", "git_diff `truncated_reason` (src/engine/git/file.rs)"),
     ("hunk_cap", "git_diff `truncated_reason` (src/engine/git/file.rs)"),

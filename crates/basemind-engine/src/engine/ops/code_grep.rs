@@ -168,7 +168,8 @@ fn workspace_grep(
         .build()
         .map_err(|e| {
             EngineError::invalid_argument(format!(
-                "invalid regex: {e}. Drop `regex` to search for the pattern as literal text."
+                "invalid regex: {}. Drop `regex` to search for the pattern as literal text.",
+                crate::quote::excerpt(&e.to_string())
             ))
         })
         .map(LineRegex::new)?;

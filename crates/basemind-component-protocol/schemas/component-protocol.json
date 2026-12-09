@@ -303,6 +303,14 @@
           "items": {
             "$ref": "#/$defs/BatchFile"
           }
+        },
+        "threads": {
+          "description": "The worker budget the host grants this call, so the helper and the host do not oversubscribe\nthe machine between them. `0` means the helper's own default.",
+          "type": "integer",
+          "format": "uint16",
+          "default": 0,
+          "maximum": 65535,
+          "minimum": 0
         }
       },
       "required": ["engine", "files"]

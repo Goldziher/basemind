@@ -279,10 +279,7 @@ async fn a_file_that_is_not_indexed_says_what_to_do_about_it() {
     std::fs::write(tmp.path().join("late.rs"), "pub fn late() {}\n").expect("late.rs");
     let unscanned = text_of(&into_tool_result(server.code_outline_call(outline("late.rs")).await));
     assert!(unscanned.contains("exists but is not indexed"), "{unscanned}");
-    assert!(
-        unscanned.contains("index_rescan {\"paths\":[\"late.rs\"]}"),
-        "{unscanned}"
-    );
+    assert!(unscanned.contains("Run `index_rescan` with this path"), "{unscanned}");
 
     let missing = text_of(&into_tool_result(server.code_outline_call(outline("nope.rs")).await));
     assert!(missing.contains("no file `nope.rs`"), "{missing}");
@@ -329,7 +326,7 @@ async fn an_indexed_file_whose_blob_is_unreadable_says_so_and_the_rescan_it_name
     assert_eq!(refused.is_error, Some(true));
     let text = text_of(&refused);
     assert!(text.contains("missing or damaged"), "{text}");
-    assert!(text.contains(r#"index_rescan {"paths":["a.rs"]}"#), "{text}");
+    assert!(text.contains("Run `index_rescan` with this path"), "{text}");
     assert!(!text.contains("is not indexed"), "{text}");
 
     // What `index_rescan {"paths":["a.rs"]}` runs.
@@ -568,7 +565,7 @@ async fn a_failure_is_reported_without_host_paths() {
     assert_eq!(corrupt.is_error, Some(true));
     assert_eq!(
         text_of(&corrupt),
-        format!("a stored blob is corrupt: {}", crate::engine::error::INDEX_REPAIR)
+        format!("a stored blob is corrupt: {}", crate::engine::error::BLOB_REPAIR)
     );
     assert_eq!(
         corrupt.structured_content,

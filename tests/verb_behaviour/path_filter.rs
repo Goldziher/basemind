@@ -95,7 +95,7 @@ async fn code_grep_path_is_a_prefix_or_a_glob_with_a_star() {
     )
     .await;
     assert!(
-        broken.starts_with("`code_grep`: `path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one ("),
+        broken.starts_with("`code_grep`: `path` holds `*`, so it is read as a glob, and `src/[*.rs` is not one; e.g."),
         "{broken}"
     );
 }
@@ -238,7 +238,9 @@ fn docs_search_path_is_a_prefix_or_a_glob_with_a_star() {
         );
         let broken = call_err(&client, "docs_search", json!({ "query": "harbour", "path": "docs/[*" })).await;
         assert!(
-            broken.starts_with("`docs_search`: `path` holds `*`, so it is read as a glob, and `docs/[*` is not one ("),
+            broken.starts_with(
+                "`docs_search`: `path` holds `*`, so it is read as a glob, and `docs/[*` is not one; e.g."
+            ),
             "{broken}"
         );
         let _ = client.cancel().await;

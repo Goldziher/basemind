@@ -6,12 +6,14 @@ use crate::engine::error::EngineError;
 use crate::engine::rev_source::ContentSource;
 use crate::engine::workspace::Workspace;
 use crate::path::RelPath;
+use crate::quote;
 
 /// The error for a caller-supplied path that leaves the repository.
 pub(crate) fn outside_repository(tool: &str, path: &RelPath) -> EngineError {
     EngineError::invalid_argument(format!(
-        "`{tool}`: `{path}` is outside this repository. Pass a repo-relative path with no `..`; locate one \
-             with `find_files {{\"query\":\"…\"}}`."
+        "`{tool}`: `{}` is outside this repository. Pass a repo-relative path with no `..`; locate one \
+             with `find_files {{\"query\":\"…\"}}`.",
+        quote::excerpt(&path.to_string())
     ))
 }
 
@@ -228,37 +230,39 @@ fn index_facts(store: &crate::store::Store, path: &RelPath) -> IndexFacts {
 
 fn not_indexed_because(root: &std::path::Path, tool: &str, path: &RelPath, facts: IndexFacts) -> EngineError {
     let on_disk = crate::path::contained_file(root, path);
+    // A caller-supplied path is quoted bounded: a pasted log passed as a path must not come back.
+    let shown = quote::excerpt(&path.to_string());
     let message = if facts.empty {
         format!("`{tool}`: {EMPTY_INDEX_FIX}")
     } else if on_disk.is_err() {
         return outside_repository(tool, path);
     } else if facts.is_document && is_text_document(path) {
         format!(
-            "`{tool}`: `{path}` is a document, not code, so it has no outline or symbols. Find exact text in \
+            "`{tool}`: `{shown}` is a document, not code, so it has no outline or symbols. Find exact text in \
              it with `code_grep`, search it by meaning with `docs_search`, or read a line span with `code_read`."
         )
     } else if facts.is_document {
         format!(
-            "`{tool}`: `{path}` is a document, not code, so it has no outline or symbols. Search it by meaning \
+            "`{tool}`: `{shown}` is a document, not code, so it has no outline or symbols. Search it by meaning \
              with `docs_search`."
         )
     } else if facts.blob_lost {
         format!(
-            "`{tool}`: `{path}` is indexed, but its cache entry is missing or damaged. Run \
-             `index_rescan {{\"paths\":[\"{path}\"]}}` to rebuild it and retry."
+            "`{tool}`: `{shown}` is indexed, but its cache entry is missing or damaged. Run \
+             `index_rescan` with this path to rebuild it and retry."
         )
     } else if let Some(reason) = facts.skip.filter(|_| on_disk.as_ref().is_ok_and(|file| file.is_file())) {
         format!(
-            "`{tool}`: `{path}` exists but is not indexed: it {reason}. `index_rescan` cannot change that: change \
+            "`{tool}`: `{shown}` exists but is not indexed: it {reason}. `index_rescan` cannot change that: change \
              that rule in `basemind.toml` first."
         )
     } else if on_disk.is_ok_and(|file| file.is_file()) {
         format!(
-            "`{tool}`: `{path}` exists but is not indexed. Run `index_rescan {{\"paths\":[\"{path}\"]}}` and retry; \
+            "`{tool}`: `{shown}` exists but is not indexed. Run `index_rescan` with this path and retry; \
              if it is still missing the file is ignored or not a supported language."
         )
     } else {
-        format!("`{tool}`: no file `{path}` in this repository. Locate it with `find_files {{\"query\":\"…\"}}`.")
+        format!("`{tool}`: no file `{shown}` in this repository. Locate it with `find_files {{\"query\":\"…\"}}`.")
     };
     EngineError::invalid_argument(message)
 }

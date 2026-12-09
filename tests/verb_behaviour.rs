@@ -183,6 +183,25 @@ async fn started_with(extra: &[(&str, &str)]) -> (TempDir, Client) {
     serve_synced(dir).await
 }
 
+/// Like [`started_with`], but the repository has no commit: a new project, which the git tools
+/// must answer as a normal state rather than a server fault.
+async fn started_uncommitted(extra: &[(&str, &str)]) -> (TempDir, Client) {
+    basemind::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    for (path, contents) in extra {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().expect("parent")).unwrap();
+        std::fs::write(file, contents).unwrap();
+    }
+    scan(root);
+    let client = serve(root).await;
+    history_synced(&client).await;
+    (dir, client)
+}
+
 async fn serve_synced(dir: TempDir) -> (TempDir, Client) {
     scan(dir.path());
     let client = serve(dir.path()).await;

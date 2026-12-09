@@ -214,7 +214,8 @@ pub(crate) fn pick_symbol<'a>(
             format!("it defines: {}", bounded_list(others.into_iter()))
         };
         return Err(EngineError::invalid_argument(format!(
-            "`{tool}`: no symbol `{name}`{of_kind} in {place}; {available}"
+            "`{tool}`: no symbol `{}`{of_kind} in {place}; {available}",
+            crate::quote::excerpt(name)
         )));
     }
 
@@ -232,8 +233,9 @@ pub(crate) fn pick_symbol<'a>(
             });
         }
         return Err(EngineError::invalid_argument(format!(
-            "`{tool}`: `{name}` names {} definitions in {place}: {}. Pass `line` (any line inside the one \
+            "`{tool}`: `{}` names {} definitions in {place}: {}. Pass `line` (any line inside the one \
                  you mean).",
+            crate::quote::excerpt(name),
             candidates.len(),
             listed()
         )));
@@ -252,7 +254,8 @@ pub(crate) fn pick_symbol<'a>(
             occurrence: occurrence_of(symbols, &candidates, symbol),
         }),
         None => Err(EngineError::invalid_argument(format!(
-            "`{tool}`: `line` {line} is inside no definition of `{name}` in {place}: {}",
+            "`{tool}`: `line` {line} is inside no definition of `{}` in {place}: {}",
+            crate::quote::excerpt(name),
             listed()
         ))),
     }

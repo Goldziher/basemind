@@ -310,7 +310,7 @@ fn a_projection_widens_until_enough_live_hits_and_says_when_it_gave_up() {
 fn filters_are_checked_before_anything_runs() {
     let unknown_format = Filters::parse(&request("q", Some("slides"), None, None), None);
     assert!(
-        matches!(unknown_format, Err(DocsSearchError::InvalidArgument(text)) if text.starts_with("unknown `format` \"slides\"; one of ") && text.contains("markdown"))
+        matches!(unknown_format, Err(DocsSearchError::InvalidArgument(text)) if text.starts_with("unknown `format` `slides`; one of ") && text.contains("markdown"))
     );
     let bad_glob = Filters::parse(&request("q", None, None, Some("docs/[*")), None);
     assert!(matches!(bad_glob, Err(DocsSearchError::InvalidArgument(text)) if text.contains("read as a glob")));

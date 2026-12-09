@@ -46,6 +46,7 @@ echo "→ Cargo.toml         → $VERSION"
 sed -i.bak -E "s/^version = \"[^\"]+\"$/version = \"$VERSION\"/" Cargo.toml
 sed -i.bak -E "s/^(basemind-agents = \{ version = \")[^\"]+(\")/\1$VERSION\2/" Cargo.toml
 sed -i.bak -E "s/^(basemind-engine = \{ version = \")[^\"]+(\")/\1$VERSION\2/" Cargo.toml
+sed -i.bak -E "s/^(basemind-component-protocol = \{ version = \")[^\"]+(\")/\1$VERSION\2/" Cargo.toml
 rm Cargo.toml.bak
 
 # basemind-engine is published to crates.io with basemind and moves with it (ADR-0039).

@@ -652,6 +652,10 @@ pub struct RecentChangesResponse {
     /// moved between calls). The caller must restart pagination from the top.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cursor_invalidated: bool,
+    /// Why `commits` is empty when the repository itself explains it: no commits yet, so `HEAD`
+    /// names nothing. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]

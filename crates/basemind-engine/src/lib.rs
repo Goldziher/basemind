@@ -128,6 +128,12 @@ internal_module!(
     pub mod git;
 );
 internal_module!(
+    /// Bounded quotes of caller-supplied values for answers: the first characters, an ellipsis and
+    /// the real length, so a refusal never costs as much as a stray pasted argument (#893).
+    pub mod quote;
+);
+
+internal_module!(
     pub mod git_cache;
 );
 internal_module!(

@@ -285,16 +285,10 @@ async fn python_per_function_params_resolve_to_distinct_definitions() {
     service.cancel().await.expect("shutdown");
 }
 
-/// The real Python trap: `python-locals.scm` has no `list_comprehension` scope node today, so the
-/// comprehension's own loop variable `x` wrongly resolves to the outer function-scope `x`. The
-/// stack-graphs engine fixes the first half (the comprehension's own `x` now resolves to its own
-/// binding at 21:20, not the outer 20:4) but currently OVER-corrects: the post-comprehension
-/// `return x, values` at line 22 also resolves to 21:20 instead of staying pinned to the outer
-/// `x` at 20:4. Empirically verified via the CLI (`--json query goto-definition app.py 22
-/// --column 11`) — this is a genuine leak-forward regression the spec explicitly warned about
-/// ("a naive per-comprehension scope fix must not also make the comprehension variable leak
-/// forward"), not a test-position error. Asserting the actual (broken) behavior here — do not
-/// weaken this to look passing; the second assertion documents the discrepancy against the spec.
+/// The real Python trap: a comprehension's own loop variable must resolve to its own binding and
+/// must not leak forward. Both halves hold: the comprehension's `x` resolves to the binding at
+/// 21:20, and the post-comprehension `return x, values` stays pinned to the outer `x` at 20:4.
+/// Pinned here because a naive per-comprehension scope fix leaks the loop variable forward.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn python_comprehension_variable_resolves_to_its_own_binding_not_outer_scope() {
     let dir = build_python_repo();
@@ -328,15 +322,13 @@ async fn python_comprehension_variable_resolves_to_its_own_binding_not_outer_sco
     let outer_x = goto_definition(&service, "app.py", 22, 11, "x").await;
     assert_eq!(
         def_field(&outer_x, "line").as_u64(),
-        Some(21),
-        "KNOWN GAP: spec requires line 20 (the outer x) — the comprehension's own x at line 21 is \
-         currently leaking forward into the post-comprehension `return x, values`: {outer_x}"
+        Some(20),
+        "the post-comprehension `return x` stays pinned to the outer x at line 20: {outer_x}"
     );
     assert_eq!(
         def_field(&outer_x, "column").as_u64(),
-        Some(21),
-        "KNOWN GAP: spec requires column 4 (the outer x) — got the comprehension binding's column \
-         instead: {outer_x}"
+        Some(5),
+        "the outer x's definition column: {outer_x}"
     );
 
     service.cancel().await.expect("shutdown");

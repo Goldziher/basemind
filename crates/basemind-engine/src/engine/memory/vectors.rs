@@ -835,7 +835,7 @@ pub(crate) fn search(ws: &Workspace, params: MemorySearchParams) -> Result<Memor
     .flatten()
     .collect();
     Ok(MemorySearchResponse {
-        query: params.query,
+        query: crate::quote::excerpt(&params.query),
         hits,
         lexical: false,
         notice: (!notices.is_empty()).then(|| notices.join(". ")),

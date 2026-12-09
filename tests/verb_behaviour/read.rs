@@ -151,7 +151,7 @@ async fn every_code_read_refusal_keeps_its_exact_words() {
         ),
         (
             json!({ "path": "src/outline.rs", "symbol": "render", "kind": "bogus" }),
-            r#"`code_read`: invalid kind Some("bogus"): unknown symbol kind: bogus"#,
+            r#"`code_read`: invalid `kind`: unknown symbol kind: bogus"#,
         ),
         (
             json!({ "path": "src/outline.rs", "symbol": "render", "line": 1 }),

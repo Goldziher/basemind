@@ -50,6 +50,7 @@ fn fixture(scratch: &Path) -> (PathBuf, PathBuf) {
 
 fn basemind_git(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args(["--root", root.to_str().unwrap(), "--json", "git"])
         .args(args)
         .output()
@@ -77,6 +78,7 @@ fn git_text(cwd: &Path, args: &[&str]) -> String {
 /// Run `basemind --root <root> scan …`, asserting it succeeds.
 fn scan(root: &Path, extra: &[&str]) {
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args(["--root", root.to_str().unwrap(), "scan", "--quiet", "--no-git-history"])
         .args(extra)
         .output()
@@ -91,7 +93,10 @@ fn scan(root: &Path, extra: &[&str]) {
 
 /// The JSON a successful tool call printed from `view`, without the timing fields.
 fn tool_answer(root: &Path, view: &str, args: &[&str]) -> Value {
+    // One-shot: a daemon left by an earlier call rescans the fixture and attaches a lifecycle
+    // notice to the normal clone's answer but not the bare revision view's.
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args(["--root", root.to_str().unwrap(), "--json", "--view", view])
         .args(args)
         .output()
@@ -183,6 +188,8 @@ fn changed_scopes_on_a_bare_root_answer_like_a_normal_clone() {
     // A scope against the working tree has nothing to read in a bare repository: it says so instead
     // of resolving to an empty change.
     let output = Command::new(env!("CARGO_BIN_EXE_basemind"))
+        // One-shot like every other call here: the file compares answers, not daemon behaviour.
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args([
             "--root",
             bare.to_str().unwrap(),

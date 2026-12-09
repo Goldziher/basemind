@@ -68,3 +68,60 @@ fn a_panicking_resolver_is_contained() {
     std::fs::write(&file, b"def target():\n    return 1\n").expect("write");
     assert!(crate::intel::resolve_pass::resolve_source(&file, "a.py", "python", true, None, &Panicking).is_none());
 }
+
+/// A resolver that overrides nothing still answers a batch: the default asks `resolve` once per
+/// file, in order, so an in-process engine needs no batch implementation.
+#[test]
+fn the_default_batch_resolves_each_file_once_in_order() {
+    struct Counting(AtomicUsize);
+    impl FileResolver for Counting {
+        fn resolve(&self, _request: ResolveRequest<'_>) -> FileResolvedRefs {
+            let index = self.0.fetch_add(1, Ordering::Relaxed);
+            let mut facts = FileResolvedRefs::new("python");
+            facts.dialect = index.to_string();
+            facts
+        }
+    }
+
+    let counting = Counting(AtomicUsize::new(0));
+    let requests = [
+        ResolveRequest {
+            path: std::path::Path::new("/repo/a.py"),
+            language: "python",
+            source: b"a",
+            precise: true,
+        },
+        ResolveRequest {
+            path: std::path::Path::new("/repo/b.py"),
+            language: "python",
+            source: b"b",
+            precise: true,
+        },
+    ];
+    let facts = counting.resolve_batch(&requests);
+    assert_eq!(counting.0.load(Ordering::Relaxed), 2);
+    assert_eq!(facts.len(), 2);
+    assert_eq!(facts[0].dialect, "0");
+    assert_eq!(facts[1].dialect, "1");
+}
+
+/// A component helper's out-of-batch read lands in the open resolver recording with the class,
+/// path and digest it reported, so the incremental re-stitch sees a helper's inputs exactly as it
+/// sees an in-process engine's (#848).
+#[test]
+fn a_component_read_folds_into_the_open_recording() {
+    use std::path::PathBuf;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let recording = crate::intel::resolver_io::Recording::begin(dir.path(), |_| false);
+    let path: PathBuf = dir.path().join("tsconfig.json");
+    note_external_read(ExternalObservation {
+        path: &path,
+        class: ExternalClass::File,
+        seen: ExternalSeen::Hashed([7; 16]),
+    });
+    let recorded = recording.finish();
+    let observation = recorded.file("tsconfig.json").expect("the read is recorded");
+    assert_eq!(observation.seen, crate::intel::resolver_io::Seen::Hashed([7; 16]));
+    assert!(!observation.probed);
+}
