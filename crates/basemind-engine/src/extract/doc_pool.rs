@@ -434,11 +434,24 @@ fn usage_of(usage: &libc::rusage) -> Usage {
     Usage { peak_rss_bytes, cpu }
 }
 
+/// The exit code `std::process::abort` produces on Windows (`STATUS_STACK_BUFFER_OVERRUN`, raised by
+/// `__fastfail`). A job-object ceiling does not end a worker this way, and with no usage figures to
+/// show the worker was near a ceiling it is a parser abort.
+#[cfg(any(windows, test))]
+const WINDOWS_ABORT_EXIT_CODE: u32 = 0xc000_0409;
+
 /// On Windows a job-object ceiling terminates the worker with an exit code that does not distinguish
-/// it from a parser crash, so any abnormal exit under a ceiling the worker applied is a limit kill.
+/// it from other crashes, so an abnormal exit under a ceiling the worker applied is a limit kill,
+/// except the abort exit code, which stays a crash.
+#[cfg(any(windows, test))]
+fn windows_limit_hit(exit_code: Option<u32>, applied: Option<WorkerLimits>) -> Option<&'static str> {
+    let abnormal = exit_code.is_none_or(|code| code != 0 && code != WINDOWS_ABORT_EXIT_CODE);
+    (abnormal && applied.is_some_and(WorkerLimits::is_armed)).then_some("resource")
+}
+
 #[cfg(windows)]
 fn limit_hit(reaped: &Reaped, applied: Option<WorkerLimits>) -> Option<&'static str> {
-    (!reaped.status.success() && applied.is_some_and(WorkerLimits::is_armed)).then_some("resource")
+    windows_limit_hit(reaped.status.code().map(|code| code as u32), applied)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -643,6 +656,20 @@ mod tests {
             ..DocConfig::default()
         };
         assert_eq!(answer_limit(&config), Duration::from_secs(245));
+    }
+
+    #[test]
+    fn a_windows_abort_under_a_ceiling_is_a_crash_and_other_abnormal_exits_are_limit_kills() {
+        let armed = Some(WorkerLimits {
+            memory_bytes: Some(1 << 30),
+            cpu_secs: None,
+        });
+        assert_eq!(windows_limit_hit(Some(WINDOWS_ABORT_EXIT_CODE), armed), None);
+        assert_eq!(windows_limit_hit(Some(0), armed), None);
+        assert_eq!(windows_limit_hit(Some(1), armed), Some("resource"));
+        assert_eq!(windows_limit_hit(None, armed), Some("resource"));
+        assert_eq!(windows_limit_hit(Some(1), Some(WorkerLimits::default())), None);
+        assert_eq!(windows_limit_hit(Some(1), None), None);
     }
 
     #[test]
