@@ -11,11 +11,8 @@
 - Structured data near the chunk cap is bounded by characters, not bytes (`structured_data_over_chunk_cap`), and a document the memory estimate refused is skipped from its `(size, mtime)` without a read (`unchanged_refusal`).
 - The text/plain retry gets only the time the first attempt left and is refused once the document phase budget is spent.
 - `zip_uncompressed_bytes` walks the central directory by its recorded byte length, not the end record's entry count.
-
-## Suspected basemind bugs, not fixed
-
-6. `doc.rs:609` `file_len` falls back to 0 on a failed stat.
-7. `doc_text.rs:592-615`, `doc_source.rs:250` chunk offsets saturate at `u32::MAX`.
+- A failed stat of a document fails the extraction with the path and error instead of choosing the markdown splitter as if the file were empty.
+- `[documents] max_file_bytes` is capped at `u32::MAX` (config validation and schema), so no document's chunk offsets saturate.
 
 ## Suspected xberg defects (unmeasured)
 

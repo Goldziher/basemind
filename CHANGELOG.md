@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Files of one Java package no longer form a false import cycle: their implicit same-package edges carry their own kind (`EdgeKinds::PACKAGE`, `INDEX_FORMAT` 42, so the index rebuilds), which importer and impact answers follow and `basemind code cycles` leaves out unless `--include-package-edges` is given (#898)
 - `basemind index import` refuses a manifest that lists a blob larger than the codec's 512 MiB bound before it reads anything, and stages each blob to disk in chunks instead of holding it whole, keeping only its envelope prefix for the schema check
+- A document whose stat fails is reported as failed with the path and error instead of being chunked as if empty, and `[documents] max_file_bytes` above 4 GiB - 1 is rejected, since chunk offsets are 32-bit and would saturate
 - `basemind git log <dir>` answers from the git-history path postings instead of a 200-commit window walk when the index is fresh (`GIT_HISTORY_FORMAT` 49 adds the path-name keyspace, so the index rebuilds once) (#779)
 - The `trace-symbol` and `explain-file` prompts refuse an argument holding a backtick or a control character (`invalid_params`) instead of letting it end the quoted span and add lines to the prompt text
 - A resolution filter on unpinned `callers` fills the page from later scan keys instead of filtering after the page was cut (#767)

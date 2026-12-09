@@ -206,9 +206,10 @@ pub struct DocumentsConfig {
     pub exclude: Vec<String>,
     /// Per-document size cap in bytes, independent of `[scan] max_file_bytes` (which only bounds
     /// source files). Default 50 MiB, so PDFs and Office files above the 2 MiB scan cap are still
-    /// extracted. Larger files are skipped and counted in the scan summary as too large.
+    /// extracted. Larger files are skipped and counted in the scan summary as too large. At most
+    /// 4 GiB - 1, the range chunk offsets (32-bit) can address.
     #[serde(default = "DocumentsConfig::default_max_file_bytes")]
-    #[schemars(range(min = 1024))]
+    #[schemars(range(min = 1024, max = 4_294_967_295u64))]
     pub max_file_bytes: u64,
     /// File extensions to skip on top of the built-in archive/binary denylist (`pdf` and `.PDF` are
     /// equivalent: case-insensitive, leading dot optional). The built-in floor

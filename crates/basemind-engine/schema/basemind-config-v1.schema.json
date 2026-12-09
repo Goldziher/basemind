@@ -1129,10 +1129,11 @@
           ]
         },
         "max_file_bytes": {
-          "description": "Per-document size cap in bytes, independent of `[scan] max_file_bytes` (which only bounds\nsource files). Default 50 MiB, so PDFs and Office files above the 2 MiB scan cap are still\nextracted. Larger files are skipped and counted in the scan summary as too large.",
+          "description": "Per-document size cap in bytes, independent of `[scan] max_file_bytes` (which only bounds\nsource files). Default 50 MiB, so PDFs and Office files above the 2 MiB scan cap are still\nextracted. Larger files are skipped and counted in the scan summary as too large. At most\n4 GiB - 1, the range chunk offsets (32-bit) can address.",
           "type": "integer",
           "format": "uint64",
           "minimum": 1024,
+          "maximum": 4294967295,
           "default": 52428800
         },
         "extension_denylist": {
