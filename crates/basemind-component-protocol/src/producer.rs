@@ -20,8 +20,9 @@ use std::path::{Path, PathBuf};
 
 use alef_component_runtime::ComponentManifest;
 use alef_component_runtime::stdio::{
-    BinaryFrameKind, STDIO_BINARY_PROTOCOL_VERSION, STDIO_PROTOCOL_VERSION, STDIO_PROTOCOLS_ENV, StdioRequest,
-    decode_call_header, encode_response_header, read_binary_frame, read_frame, write_binary_frame, write_frame,
+    BinaryFrameKind, MAX_FRAME_SIZE, STDIO_BINARY_PROTOCOL_VERSION, STDIO_PROTOCOL_VERSION, STDIO_PROTOCOLS_ENV,
+    StdioRequest, decode_call_header, encode_response_header, read_binary_frame, read_frame, write_binary_frame,
+    write_frame,
 };
 use serde_json::{Value, json};
 
@@ -236,7 +237,7 @@ fn serve_binary(
             });
         }
         let (contract, method) = decode_call_header(&frame.header)?;
-        let (status, payload) = dispatch(component, contract, method, &frame.payload);
+        let (status, payload) = within_frame(dispatch(component, contract, method, &frame.payload));
         write_binary_frame(
             writer,
             BinaryFrameKind::Response,
@@ -245,6 +246,22 @@ fn serve_binary(
             &payload,
         )?;
     }
+}
+
+/// An answer larger than one frame is the component's bug; report it instead of dying, because a
+/// reaped child costs a restart and the batch in flight.
+fn within_frame((status, payload): (i32, Vec<u8>)) -> (i32, Vec<u8>) {
+    if payload.len() <= MAX_FRAME_SIZE {
+        return (status, payload);
+    }
+    (
+        STATUS_INTERNAL_ERROR,
+        format!(
+            "the answer is {} bytes, over the {MAX_FRAME_SIZE}-byte frame limit",
+            payload.len()
+        )
+        .into_bytes(),
+    )
 }
 
 /// Route one call to the component. Every failure here answers a status, never ends the loop.
@@ -278,9 +295,24 @@ fn answer(result: Result<Vec<u8>, ComponentCallError>) -> (i32, Vec<u8>) {
 }
 
 /// Write one protocol-1 response envelope.
+///
+/// A protocol-1 payload travels as a JSON byte array, so it costs about four bytes per byte and can
+/// outgrow the frame even when the payload itself fits. That is reported, not left to end the
+/// connection: the host that needs the larger answer must offer protocol 2.
 fn write_json_response(writer: &mut impl Write, status: i32, payload: &[u8]) -> Result<(), ServeError> {
     let envelope = json!({ "status": status, "payload": payload });
-    write_frame(writer, &serde_json::to_vec(&envelope)?)?;
+    let bytes = serde_json::to_vec(&envelope)?;
+    if bytes.len() > MAX_FRAME_SIZE {
+        let message = format!(
+            "a {}-byte answer is {} bytes as a protocol-1 JSON array, over the {MAX_FRAME_SIZE}-byte frame limit; the host must offer protocol 2",
+            payload.len(),
+            bytes.len()
+        );
+        let refusal = json!({ "status": STATUS_INTERNAL_ERROR, "payload": message.into_bytes() });
+        write_frame(writer, &serde_json::to_vec(&refusal)?)?;
+        return Ok(());
+    }
+    write_frame(writer, &bytes)?;
     Ok(())
 }
 

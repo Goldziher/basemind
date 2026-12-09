@@ -5,26 +5,42 @@ use std::thread::{self, JoinHandle};
 
 use alef_component_runtime::ComponentManifest;
 use alef_component_runtime::stdio::{
-    BinaryFrame, BinaryFrameKind, StdioRequest, decode_response_header, encode_call_header, read_binary_frame,
-    read_frame, write_binary_frame, write_frame,
+    BinaryFrame, BinaryFrameKind, MAX_FRAME_SIZE, StdioRequest, decode_response_header, encode_call_header,
+    read_binary_frame, read_frame, write_binary_frame, write_frame,
 };
 use serde_json::{Value, json};
 
 use super::*;
 use crate::sidecar::pack_call;
 
+/// How a test component answers.
+enum Kind {
+    /// Echo the call's header and body back.
+    Echo,
+    /// Fail every call.
+    Fail,
+    /// Answer every call with these bytes.
+    Answer(Vec<u8>),
+}
+
 /// A component whose answers show which call reached it.
 struct Echo {
-    fail: bool,
+    kind: Kind,
 }
 
 impl Echo {
     fn new() -> Self {
-        Self { fail: false }
+        Self { kind: Kind::Echo }
     }
 
     fn failing() -> Self {
-        Self { fail: true }
+        Self { kind: Kind::Fail }
+    }
+
+    fn answering(bytes: Vec<u8>) -> Self {
+        Self {
+            kind: Kind::Answer(bytes),
+        }
     }
 }
 
@@ -34,12 +50,15 @@ impl BasemindComponent for Echo {
     }
 
     fn call(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, ComponentCallError> {
-        if self.fail {
-            return Err(ComponentCallError::new("the engine gave up"));
+        match &self.kind {
+            Kind::Echo => {
+                let mut answer = header.to_vec();
+                answer.extend_from_slice(body);
+                Ok(answer)
+            }
+            Kind::Fail => Err(ComponentCallError::new("the engine gave up")),
+            Kind::Answer(bytes) => Ok(bytes.clone()),
         }
-        let mut answer = header.to_vec();
-        answer.extend_from_slice(body);
-        Ok(answer)
     }
 }
 
@@ -327,6 +346,42 @@ fn should_answer_a_protocol_one_call() {
     });
     assert_eq!(envelope["status"], 0);
     assert_eq!(payload_bytes(&envelope), b"jsonenvelope");
+}
+
+/// An answer larger than a frame is reported as the component's failure instead of ending the
+/// connection, which would cost a restart and the batch in flight.
+#[test]
+fn should_report_a_binary_answer_larger_than_a_frame() {
+    let mut sidecar = start(Echo::answering(vec![0; MAX_FRAME_SIZE + 1]), "1,2");
+    sidecar.describe();
+    let payload = pack_call(b"h", b"b").expect("pack");
+    let answer = sidecar.binary_call(1, CONTRACT, METHOD_CALL, &payload);
+    assert_eq!(
+        decode_response_header(&answer.header).expect("status"),
+        STATUS_INTERNAL_ERROR
+    );
+    assert!(
+        String::from_utf8_lossy(&answer.payload).contains("frame limit"),
+        "{}",
+        String::from_utf8_lossy(&answer.payload)
+    );
+}
+
+/// A protocol-1 answer inflates about four times as a JSON byte array, so a payload that fits a
+/// frame can still overflow it; that is reported as the host needing protocol 2.
+#[test]
+fn should_report_a_protocol_one_answer_that_outgrows_the_frame() {
+    let mut sidecar = start(Echo::answering(vec![0xFF; MAX_FRAME_SIZE / 4 + 4096]), "1");
+    sidecar.describe();
+    let payload = pack_call(b"h", b"b").expect("pack");
+    let envelope = sidecar.json_call(&StdioRequest::Call {
+        contract: CONTRACT.to_string(),
+        method: METHOD_CALL.to_string(),
+        payload,
+    });
+    assert_eq!(envelope["status"], STATUS_INTERNAL_ERROR);
+    let message = String::from_utf8(payload_bytes(&envelope)).expect("utf8");
+    assert!(message.contains("protocol 2"), "{message}");
 }
 
 /// Closing the host end is an error, never a clean exit: alef reaps the child.
