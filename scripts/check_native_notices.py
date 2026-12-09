@@ -9,7 +9,7 @@ through ``xberg-tesseract``. ``ATTRIBUTIONS.md`` covers that code by hand, and e
 the crate that brings it in at the version it was checked against, as "`<crate>` <version>". This
 fails when:
 
-1. a crate in ``PINNED`` is locked at a version ``ATTRIBUTIONS.md`` does not name, so a bump that can
+1. a crate in ``PINNED`` (or in ``PINNED_WHEN_LOCKED``, while it is locked) is locked at a version ``ATTRIBUTIONS.md`` does not name, so a bump that can
    change the native code or its licence gets the entry re-checked;
 2. ``scripts/package-release.sh`` and ``scripts/smoke_release_archive.py`` disagree on the linked
    notices every archive ships;
@@ -30,6 +30,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Crates whose ATTRIBUTIONS.md entry describes code or data cargo-about does not see.
 PINNED = ("ort-sys", "xberg-tesseract", "tree-sitter-language-pack")
+# Crates whose entry is checked only while Cargo.lock holds them: ty_vendored embeds the typeshed stubs
+# and arrives with the Python type-resolution stack, which is not in the lock before then.
+PINNED_WHEN_LOCKED = ("ty_vendored",)
 SHELL_LIST = re.compile(r"^LINKED_NOTICES=\(\n(?P<body>.*?)\n\)$", re.MULTILINE | re.DOTALL)
 # A version token: it ends in a letter or digit, so a sentence's closing period is not part of it.
 VERSION_TOKEN = r"(\d[0-9A-Za-z.+-]*[0-9A-Za-z])"
@@ -119,9 +122,9 @@ def problems(root: Path) -> list[str]:
     attributions = (root / "ATTRIBUTIONS.md").read_text(encoding="utf-8")
     lock = (root / "Cargo.lock").read_text(encoding="utf-8")
     found = []
-    for crate in PINNED:
+    for crate in (*PINNED, *PINNED_WHEN_LOCKED):
         versions = locked_versions(lock, crate)
-        if not versions:
+        if not versions and crate in PINNED:
             found.append(f"{crate} is not in Cargo.lock; drop it from PINNED and ATTRIBUTIONS.md")
         named = attributed_versions(attributions, crate)
         found.extend(

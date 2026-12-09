@@ -135,6 +135,24 @@ class ProblemsTests(unittest.TestCase):
                 repo = Repo(locked=locked).write(self.root / f"repo-{index}")
                 self.assertEqual(self.checker.problems(repo), expected)
 
+    def test_an_optional_crate_is_checked_only_when_locked(self) -> None:
+        cases = (
+            ({}, {}, []),
+            ({"ty_vendored": ["0.0.23"]}, {"ty_vendored": "0.0.23"}, []),
+            (
+                {"ty_vendored": ["0.0.24"]},
+                {"ty_vendored": "0.0.23"},
+                ["Cargo.lock has ty_vendored 0.0.24, ATTRIBUTIONS.md does not name `ty_vendored` 0.0.24"],
+            ),
+        )
+        for index, (extra_locked, extra_named, expected) in enumerate(cases):
+            with self.subTest(locked=extra_locked, named=extra_named):
+                repo = Repo(
+                    locked={**{name: [v] for name, v in VERSIONS.items()}, **extra_locked},
+                    named={**VERSIONS, **extra_named},
+                ).write(self.root / f"repo-{index}")
+                self.assertEqual(self.checker.problems(repo), expected)
+
     def test_a_version_is_named_only_by_the_whole_token(self) -> None:
         cases = (
             ("2.0.0", "2.0.0-rc.15", ["Cargo.lock has ort-sys 2.0.0, ATTRIBUTIONS.md does not name `ort-sys` 2.0.0"]),
@@ -259,6 +277,7 @@ class ProblemsTests(unittest.TestCase):
                 "licenses/onnxruntime-ThirdPartyNotices.txt",
                 "licenses/tesseract.txt",
                 "licenses/leptonica.txt",
+                "licenses/typeshed.txt",
             ),
         )
         self.assertEqual(self.checker.smoke_notices(ROOT), shipped)

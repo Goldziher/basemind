@@ -538,6 +538,28 @@ bundles it as a shared library: `lib/libde265.so.0` on Linux, `lib/libde265.0.dy
 
 ---
 
+## typeshed stubs and the ruff and ty crates (embedded in the Python-resolution builds)
+
+`ty_vendored`, which ty's module resolver builds on, embeds typeshed's standard-library `.pyi`
+stubs in the binary as data. basemind reads them in memory to resolve Python imports and never
+ships them as files. cargo-about reports `ty_vendored`'s own MIT licence, not the terms of the
+embedded stubs, so they are listed here.
+
+- **Source**: <https://github.com/python/typeshed>
+- **Checked against**: `ty_vendored` 0.0.23, which records typeshed commit
+  `2e4d4dcf657f82305709bbe3e86bca4d27d4dd46` in `vendor/typeshed/source_commit.txt`
+- **License**: Apache-2.0, with parts under MIT (the terms are in typeshed's `LICENSE`)
+- **Copyright**: the typeshed contributors
+- **Licence text**: `licenses/typeshed.txt` (the `LICENSE` of the `ty_vendored` crate's
+  `vendor/typeshed`), shipped in every archive
+- **Modifications**: none to the stubs in this repository; `ty_vendored` applies its own
+  `typeshed_patches` when it vendors them
+
+The `ruff_*` and `ty_*` crates (Astral, MIT) are used as libraries and reach `THIRD_PARTY_LICENSES`
+through cargo-about like any other crate.
+
+---
+
 ## ONNX Runtime (linked into every release binary)
 
 Microsoft's inference engine for the embedding, reranker and named-entity models. `ort-sys`

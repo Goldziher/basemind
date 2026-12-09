@@ -50,6 +50,7 @@ LINKED_NOTICES = (
     "licenses/onnxruntime-ThirdPartyNotices.txt",
     "licenses/tesseract.txt",
     "licenses/leptonica.txt",
+    "licenses/typeshed.txt",
 )
 
 

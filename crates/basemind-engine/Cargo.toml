@@ -122,7 +122,7 @@ code-intel-stack = ["dep:stack-graphs", "dep:tree-sitter-graph", "dep:tree-sitte
 # Python imports resolved by ty's module resolver (`src/intel/resolver_python_ty.rs`) before the
 # `code-intel-stack` path arithmetic, which stays the fallback. Default and `code-intel-stack`-only builds
 # omit it; `code-intel` and `full` include it. It adds salsa and ruff's parser and AST crates to the binary.
-code-intel-python = ["code-intel-stack", "dep:ruff_db", "dep:ruff_python_ast", "dep:salsa", "dep:ty_module_resolver"]
+code-intel-python = ["code-intel-stack", "dep:ruff_db", "dep:ruff_python_ast", "dep:salsa", "dep:salsa-macro-rules", "dep:salsa-macros", "dep:ty_module_resolver"]
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
@@ -175,7 +175,13 @@ rmp-serde = "1"
 # ~keep Internal components of ruff with no stable API: pinned exactly, used only in `resolver_python_ty.rs`.
 ruff_db = { version = "=0.0.23", default-features = false, optional = true }
 ruff_python_ast = { version = "=0.0.23", default-features = false, optional = true }
-salsa = { version = "0.28.7", default-features = false, features = ["macros"], optional = true }
+# ~keep salsa, salsa-macros and salsa-macro-rules are pinned exactly: ty_python_core 0.0.23 declares `salsa ^0.28.5` but its
+# ~keep macro-expanded code compiles only against 0.28.5, and ruff_db, ty_module_resolver, ty_python_semantic and ty_python_core must
+# ~keep share one salsa. Lift the pin once a ty release builds against a newer salsa (rust-analyzer needs `^0.28.6`, #842).
+# ~keep `scripts/check_salsa_lockstep.py` fails when Cargo.lock holds two salsa versions or the ruff_* and ty_* versions differ.
+salsa = { version = "=0.28.5", default-features = false, features = ["macros"], optional = true }
+salsa-macro-rules = { version = "=0.28.5", optional = true }
+salsa-macros = { version = "=0.28.5", optional = true }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
