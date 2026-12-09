@@ -458,9 +458,41 @@ fn should_fall_back_to_the_working_directory_manifest() {
     assert_eq!(manifest_path(None, None), Path::new("component.json"));
 }
 
+/// A bare executable name has an empty parent, so the relative manifest name still comes out.
+#[test]
+fn should_locate_the_manifest_of_a_bare_executable_name() {
+    assert_eq!(
+        manifest_path(None, Some(Path::new("resolver-python"))),
+        Path::new("component.json")
+    );
+}
+
 /// A directory is named as such instead of surfacing a raw read error.
 #[test]
 fn should_refuse_a_manifest_that_is_not_a_file() {
     let error = read_manifest(&std::env::temp_dir()).expect_err("a directory is not a manifest");
     assert!(error.to_string().contains("is not a file"), "{error}");
+}
+
+/// A file far too large to be a manifest is refused at the stat, before it is read.
+#[test]
+fn should_refuse_a_manifest_over_the_size_limit() {
+    let path = std::env::temp_dir().join(format!("basemind-manifest-{}.json", std::process::id()));
+    let file = std::fs::File::create(&path).expect("create the oversize manifest");
+    file.set_len(MAX_MANIFEST_BYTES + 1).expect("size the file");
+    let error = read_manifest(&path).expect_err("an oversize manifest is refused");
+    assert!(error.to_string().contains("manifest limit"), "{error}");
+    let _ = std::fs::remove_file(&path);
+}
+
+/// An operation the sidecar does not serve is a protocol violation, unlike an unknown field.
+#[test]
+fn should_end_the_connection_on_an_operation_it_does_not_serve() {
+    let mut sidecar = start(Echo::new(), "1,2");
+    let frame = serde_json::to_vec(&json!({ "op": "notify" })).expect("encode");
+    write_frame(&mut sidecar.host_write, &frame).expect("write frame");
+    let error = sidecar.finish().expect_err("an unknown operation ends the connection");
+    assert!(matches!(error, ServeError::Json(_)), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("describe") && text.contains("call"), "{text}");
 }
