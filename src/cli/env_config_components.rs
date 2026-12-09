@@ -69,10 +69,7 @@ mod tests {
             (COMPONENT_CACHE_ENV, cache.to_str().unwrap()),
             (RELEASE_BASE_URL_ENV, "https://mirror.example/basemind"),
         ]);
-        assert_eq!(
-            config.components.store_dirs,
-            [first, second]
-        );
+        assert_eq!(config.components.store_dirs, [first, second]);
         assert_eq!(config.components.cache_dir.as_deref(), Some(cache.as_path()));
         assert_eq!(
             config.components.release_base.as_deref(),
