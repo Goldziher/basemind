@@ -16,6 +16,10 @@ const MAX_RERANK_TOP_K: usize = 50;
 /// Largest accepted `max_abandoned_extractions`; mirrors the schema maximum.
 pub const MAX_ABANDONED_EXTRACTIONS: usize = 64;
 
+/// Largest accepted `max_file_bytes`: chunk and entity offsets are `u32`, so a larger text document
+/// would clamp its tail offsets to `u32::MAX`. Mirrors the schema maximum.
+pub const MAX_DOCUMENT_FILE_BYTES: u64 = u32::MAX as u64;
+
 impl DocumentsConfig {
     /// The document-phase budget actually enforced: `phase_budget_secs`, but never below
     /// `extraction_timeout_secs`, so a raised per-file timeout is not silently cut short by the default
@@ -37,6 +41,12 @@ impl DocumentsConfig {
                 "[documents] overlap ({}) must be less than max_characters ({}); an overlap \
                  >= max_characters collapses the chunker step to 1 character",
                 self.overlap, self.max_characters
+            ));
+        }
+        if self.max_file_bytes > MAX_DOCUMENT_FILE_BYTES {
+            return Err(format!(
+                "[documents] max_file_bytes ({}) must be at most {MAX_DOCUMENT_FILE_BYTES}; chunk offsets are 32-bit",
+                self.max_file_bytes
             ));
         }
         for (name, value) in [
@@ -141,6 +151,17 @@ mod tests {
         d.validate().expect("50 is the limit");
         d.reranker.top_k = 51;
         assert!(d.validate().unwrap_err().contains("top_k"));
+    }
+
+    #[test]
+    fn rejects_a_document_size_cap_that_u32_offsets_cannot_address() {
+        let mut d = DocumentsConfig {
+            max_file_bytes: MAX_DOCUMENT_FILE_BYTES,
+            ..Default::default()
+        };
+        d.validate().expect("u32::MAX bytes is the limit");
+        d.max_file_bytes = MAX_DOCUMENT_FILE_BYTES + 1;
+        assert!(d.validate().unwrap_err().contains("max_file_bytes"));
     }
 
     #[test]

@@ -622,7 +622,9 @@ pub(crate) fn extract_unembedded(
     config: &DocConfig,
 ) -> Result<Extracted, ExtractError> {
     let mut krz_config = config.to_xberg();
-    let file_len = std::fs::metadata(path).map_or(0, |m| m.len());
+    let file_len = std::fs::metadata(path)
+        .map_err(|e| ExtractError::Document(format!("cannot stat {}: {e}", path.display())))?
+        .len();
     let linear = doc_guard::prefers_linear_chunking(mime_type.unwrap_or(""), file_len, config.chunk_cutovers);
     if linear {
         tracing::debug!(
@@ -823,6 +825,16 @@ mod tests {
             document_models: profile,
             ..DocConfig::default()
         }
+    }
+
+    #[test]
+    fn an_unreadable_document_fails_with_the_stat_error_instead_of_picking_a_chunker_blind() {
+        let missing = std::env::temp_dir().join("basemind-no-such-document.md");
+        let error = extract_unembedded(&missing, Some("text/markdown"), &DocConfig::default())
+            .expect_err("a missing file cannot be extracted");
+        let message = error.to_string();
+        assert!(message.contains("cannot stat"), "{message}");
+        assert!(message.contains("basemind-no-such-document.md"), "{message}");
     }
 
     #[test]

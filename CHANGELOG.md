@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A document whose stat fails is reported as failed with the path and error instead of being chunked as if empty, and `[documents] max_file_bytes` above 4 GiB - 1 is rejected, since chunk offsets are 32-bit and would saturate
 - `basemind git log <dir>` answers from the git-history path postings instead of a 200-commit window walk when the index is fresh (`GIT_HISTORY_FORMAT` 49 adds the path-name keyspace, so the index rebuilds once) (#779)
 - A resolution filter on unpinned `callers` fills the page from later scan keys instead of filtering after the page was cut (#767)
 - `git_diff`, `git_blame` and `git_log` with a revision in a repository with no commits answer `unavailable` ("no commits yet") instead of echoing the revision parser's error (#902)
