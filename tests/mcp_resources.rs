@@ -82,7 +82,8 @@ async fn resources_list_read_and_complete() {
         .unwrap();
     let strip = |s: &str| {
         let mut v = basemind::wire::decode(s).unwrap_or_else(|e| panic!("{e}\n{s}"));
-        v.as_object_mut().map(|o| o.remove("elapsed_us"));
+        // `notice` reports the index warming up, which only the earlier of the two reads can meet.
+        v.as_object_mut().map(|o| (o.remove("elapsed_us"), o.remove("notice")));
         v
     };
     assert_eq!(strip(&body), strip(&tool_body));

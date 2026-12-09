@@ -170,7 +170,7 @@ fn a_scan_over_a_rootless_tree_writes_no_directory_evidence() {
 fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
     let expected = checked_out();
     let scratch = tempfile::tempdir().expect("tempdir");
-    let normal = scratch.path().canonicalize().unwrap().join("normal");
+    let normal = crate::testing::canonical_path(scratch.path()).join("normal");
     std::fs::create_dir_all(&normal).unwrap();
     git(&normal, &["init", "-q", "-b", "main"]);
     git(&normal, &["config", "commit.gpgsign", "false"]);
@@ -181,7 +181,7 @@ fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
     }
     git(&normal, &["add", "."]);
     git(&normal, &["commit", "-qm", "init"]);
-    let bare = scratch.path().canonicalize().unwrap().join("mirror.git");
+    let bare = crate::testing::canonical_path(scratch.path()).join("mirror.git");
     git(
         scratch.path(),
         &[
@@ -219,7 +219,7 @@ fn a_bare_repository_commit_scans_like_the_checked_out_tree() {
 #[test]
 fn a_working_tree_index_commit_and_memory_tree_agree() {
     let scratch = tempfile::tempdir().expect("tempdir");
-    let repo_root = scratch.path().canonicalize().unwrap().join("repo");
+    let repo_root = crate::testing::canonical_path(scratch.path()).join("repo");
     std::fs::create_dir_all(&repo_root).unwrap();
     git(&repo_root, &["init", "-q", "-b", "main"]);
     git(&repo_root, &["config", "commit.gpgsign", "false"]);

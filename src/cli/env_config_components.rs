@@ -28,7 +28,6 @@ pub(super) fn apply(lookup: &impl Fn(&str) -> Option<OsString>, offline_all: boo
 mod tests {
     use std::collections::HashMap;
     use std::ffi::OsString;
-    use std::path::Path;
 
     use crate::cli::env_config::{
         COMPONENT_CACHE_ENV, COMPONENT_STORE_ENV, GRAMMAR_OFFLINE_ENV, OFFLINE_ENV, RELEASE_BASE_URL_ENV,
@@ -60,19 +59,21 @@ mod tests {
 
     #[test]
     fn the_component_store_cache_and_mirror_variables_are_read() {
-        let first = Path::new("/srv/components-a");
-        let second = Path::new("/srv/components-b");
-        let joined = std::env::join_paths([first, second]).unwrap().into_string().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let first = cwd.join("srv").join("components-a");
+        let second = cwd.join("srv").join("components-b");
+        let joined = std::env::join_paths([&first, &second]).unwrap().into_string().unwrap();
+        let cache = cwd.join("var").join("cache").join("bm");
         let config = config_of(&[
             (COMPONENT_STORE_ENV, &joined),
-            (COMPONENT_CACHE_ENV, "/var/cache/bm"),
+            (COMPONENT_CACHE_ENV, cache.to_str().unwrap()),
             (RELEASE_BASE_URL_ENV, "https://mirror.example/basemind"),
         ]);
         assert_eq!(
             config.components.store_dirs,
-            [first.to_path_buf(), second.to_path_buf()]
+            [first, second]
         );
-        assert_eq!(config.components.cache_dir.as_deref(), Some(Path::new("/var/cache/bm")));
+        assert_eq!(config.components.cache_dir.as_deref(), Some(cache.as_path()));
         assert_eq!(
             config.components.release_base.as_deref(),
             Some("https://mirror.example/basemind")

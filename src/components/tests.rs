@@ -36,6 +36,16 @@ fn test_dir() -> tempfile::TempDir {
         .unwrap()
 }
 
+/// The `file:///` mirror base for a local directory: Windows paths gain a leading slash and use `/`.
+fn file_base(root: &std::path::Path) -> String {
+    let path = root.display().to_string().replace('\\', "/");
+    if path.starts_with('/') {
+        format!("file://{path}")
+    } else {
+        format!("file:///{path}")
+    }
+}
+
 /// A signed archive and its lock, plus the release directory a mirror serves it from.
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -51,7 +61,7 @@ impl Fixture {
             cache_root: self.root.join("cache"),
             target: Some(TARGET.to_owned()),
             version: self.version.clone(),
-            release_base: Some(format!("file://{}", self.root.display())),
+            release_base: Some(file_base(&self.root)),
             ..RegistryOptions::default()
         }
     }
@@ -353,7 +363,7 @@ fn a_store_copy_that_fails_verification_is_corrupt_and_is_not_replaced() {
         &fixture.lock_json,
         &RegistryOptions {
             cache_root: store.clone(),
-            release_base: Some(format!("file://{}", fixture.root.display())),
+            release_base: Some(file_base(&fixture.root)),
             ..fixture.options()
         },
     )
