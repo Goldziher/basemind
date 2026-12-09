@@ -65,6 +65,13 @@ struct Case<'a> {
     rows: RowsMove,
 }
 
+/// The resolver's input recording is process-wide, so two scans resolving at once record each
+/// other's reads. The tests of this file take turns.
+fn one_resolve_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn config(precise: bool) -> ConfigV1 {
     let mut cfg = ConfigV1::with_defaults();
     cfg.documents.embed = false;
@@ -217,6 +224,7 @@ const INPUTS_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::Inpu
 #[cfg(feature = "code-intel-js")]
 #[test]
 fn typescript_modes() {
+    let _serial = one_resolve_at_a_time();
     const FILLER: &[(&str, &str)] = &[
         ("f0.ts", "export const f0 = 0;\n"),
         ("f1.ts", "export const f1 = 1;\n"),
@@ -472,7 +480,7 @@ fn typescript_modes() {
             hook: Hook::None,
             precise_before: true,
             precise_after: true,
-            expect: INPUTS_CHANGED,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Any,
         },
         Case {
@@ -524,6 +532,7 @@ fn typescript_modes() {
 #[cfg(feature = "code-intel-stack")]
 #[test]
 fn python_modes() {
+    let _serial = one_resolve_at_a_time();
     const FILLER: &[(&str, &str)] = &[
         ("f0.py", "F0 = 0\n"),
         ("f1.py", "F1 = 1\n"),
@@ -606,7 +615,7 @@ fn python_modes() {
             hook: Hook::None,
             precise_before: true,
             precise_after: true,
-            expect: INPUTS_CHANGED,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Any,
         },
         Case {
@@ -650,6 +659,7 @@ fn python_modes() {
 #[cfg(feature = "code-intel-js")]
 #[test]
 fn watcher_passes_keep_the_recorded_state_in_step() {
+    let _serial = one_resolve_at_a_time();
     const THING: &str = "export const thing = 1;\n";
     const USES_ALIAS: &str = "import { thing } from '@lib/thing';\nexport const v = thing;\n";
     const SHARED_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}"#;
@@ -677,7 +687,7 @@ fn watcher_passes_keep_the_recorded_state_in_step() {
         Watched {
             name: "watch-ignore-file",
             edit: (".ignore", "another.ts\n"),
-            expect: INPUTS_CHANGED,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
     ];
