@@ -35,11 +35,7 @@ impl DaemonSession {
     /// another release minor answers `None`: it keeps another index and may not know this command's
     /// arguments, so the command runs in this process. The ids are the caller's, when it named a
     /// workspace and group; the daemon derives them from `root` otherwise.
-    pub(crate) async fn open(
-        root: &Path,
-        workspace_id: Option<&str>,
-        group_id: Option<&str>,
-    ) -> Result<Option<Self>> {
+    pub(crate) async fn open(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>) -> Result<Option<Self>> {
         let paths = crate::comms::singleton::resolve_paths().context("resolve comms paths")?;
         let identity =
             crate::comms::v2::identity::resolve_for_root(root).context("resolve this command's agent identity")?;
