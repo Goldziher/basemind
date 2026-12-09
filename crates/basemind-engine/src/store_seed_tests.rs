@@ -258,7 +258,12 @@ fn two_worktrees_of_one_commit_share_a_key_that_a_local_edit_removes() {
     let main_revision = crate::index_provenance::revision_at(&main);
     let linked_revision = crate::index_provenance::revision_at(&linked);
     assert_eq!(key_of(main_revision.as_ref()), Ok(expected.as_str()));
-    assert_eq!(key_of(linked_revision.as_ref()), Ok(expected.as_str()));
+    assert_eq!(
+        key_of(linked_revision.as_ref()),
+        Ok(expected.as_str()),
+        "status of the linked worktree: {}",
+        git_stdout(&linked, &["status", "--porcelain=v1", "--ignored"])
+    );
 
     std::fs::write(linked.join("a.rs"), "fn changed() {}\n").expect("edit");
     let edited = crate::index_provenance::revision_at(&linked);

@@ -190,6 +190,12 @@ impl crate::scanner::ScanObserver for PadAfterDrive {
     }
 }
 
+// Windows has no sparse-aware size here: `on_disk_size` counts the journal fjall preallocates at its
+// apparent length, so the measured growth is not the resident charge this test places its cap by.
+#[cfg_attr(
+    windows,
+    ignore = "on_disk_size counts preallocated journals at their apparent length on Windows"
+)]
 #[test]
 fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     // The uncapped run says what the two phases write together.

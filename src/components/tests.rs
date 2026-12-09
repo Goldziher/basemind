@@ -549,5 +549,9 @@ fn a_helper_manager_is_built_over_the_verified_cache() {
     let manager = registry
         .helper_manager(&session)
         .expect("a manager for the verified cache");
-    assert_eq!(manager.cache_root(), fixture.root.join("cache"));
+    let plain = |path: &std::path::Path| -> std::path::PathBuf {
+        let text = path.to_string_lossy();
+        std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned())
+    };
+    assert_eq!(plain(&manager.cache_root()), plain(&fixture.root.join("cache")));
 }
