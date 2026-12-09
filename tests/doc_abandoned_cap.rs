@@ -73,9 +73,14 @@ fn at_the_cap_further_documents_are_deferred_not_spawned() {
     assert!(reason.contains("cap 1"), "{reason}");
     assert_eq!(abandoned_extractions(), 1, "a refusal adds no thread");
 
-    // Once the stuck thread finishes, capacity returns.
+    // Once the stuck thread finishes, capacity returns. This is the process's first real extraction,
+    // so it pays xberg's one-time start-up: it gets a realistic budget, not the 1s overrun lever.
     drain();
-    let doc = extract_doc(&tiny, Some("text/plain"), &config).expect("capacity is back");
+    let roomy = DocConfig {
+        extraction_timeout_secs: 60,
+        ..config
+    };
+    let doc = extract_doc(&tiny, Some("text/plain"), &roomy).expect("capacity is back");
     assert!(!doc.chunks.is_empty());
 }
 
