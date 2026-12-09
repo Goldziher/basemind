@@ -143,11 +143,17 @@ fn request() -> impl Strategy<Value = Request> {
             toml,
         })
     });
-    let resolve =
-        (any::<u64>(), text(), proptest::collection::vec(batch_file(), 0..4)).prop_map(|(config_id, engine, files)| {
+    let resolve = (
+        any::<u64>(),
+        text(),
+        any::<u16>(),
+        proptest::collection::vec(batch_file(), 0..4),
+    )
+        .prop_map(|(config_id, engine, threads, files)| {
             Request::Resolve(ResolveBatch {
                 config_id,
                 engine,
+                threads,
                 files,
             })
         });

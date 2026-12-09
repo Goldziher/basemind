@@ -4,7 +4,7 @@
 version = 1
 ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:9596c5ac31f3fdba964f600571190ad642a68e8780b1bd238778fd996d67caf2'
+tree = 'sha256:2d22fcd1793133e92fc01d0a24e53996fb4f821db2c6f8d92bccf16e55194ca1'
 
 [[served]]
 name = 'adr-workflow'
@@ -232,7 +232,7 @@ digest = 'sha256:c56f2040b16431b6bb0ee7a3f41c88566519060078e277aa80b435173283d0f
 kind = 'context'
 id = 'mcp-surface'
 path = 'context/mcp-surface.md'
-digest = 'sha256:d9e63cb3fdd66ad4f9657ca8bc1f8098d1f40a21719fa01bb68d72fb091881c3'
+digest = 'sha256:5667665872f62dc614717fb94771cb91fc6e94569b38e821e120ffc9cbbff1bb'
 
 [[item]]
 kind = 'context'
