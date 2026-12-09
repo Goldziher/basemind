@@ -5,7 +5,13 @@
 //! fuzzy subsequence of. Only the returned page is decoded from the L1 cache. The old sweep
 //! returned substring matches in file order, so the definition asked for by its exact name could
 //! sit anywhere in the page, or past it.
+//!
+//! A page the exact rank alone fills is answered without the sweep: the persisted name index lists
+//! the files that define the name, and only their outlines are decoded. The term index is then
+//! never built, which is what a process without a warm map would otherwise pay for on every call.
+//! The total is then a lower bound (`truncated`), since the lower ranks were not counted.
 
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
@@ -16,6 +22,7 @@ use crate::engine::budget::{apply_budget, budget};
 use crate::engine::changed::admits;
 use crate::engine::cursor::Cursor;
 use crate::engine::error::EngineError;
+use crate::engine::map_cache::MapCache;
 use crate::engine::filters::{Filters, grep_selects_no_file, parse_path};
 use crate::engine::scope::ChangeScope;
 use crate::engine::types::SCAN_CAP;
@@ -23,6 +30,7 @@ use crate::engine::types::code::{
     CodeSymbolsParams, SearchHitView, SearchResponse, SearchSymbolsParams, kind_to_str, parse_kind,
 };
 use crate::engine::workspace::Workspace;
+use crate::extract::SymbolKind;
 use crate::path::RelPath;
 
 /// Fuzzy candidates held while ranking. A needle of two letters is a subsequence of most names in
@@ -31,6 +39,10 @@ const FUZZY_CANDIDATES_MAX: usize = 50_000;
 
 /// A fuzzy match scoring below this share of the best one is noise, not a near-miss.
 const FUZZY_SCORE_FLOOR_PCT: u32 = 85;
+
+/// Files the persisted name index may list for one exact name before the term sweep answers
+/// instead.
+const EXACT_FILES_MAX: usize = 4_096;
 
 /// One symbol that matched, before its outline is decoded.
 struct Candidate<'a> {
@@ -54,6 +66,67 @@ fn literal_rank(name: &[u8], needle: &[u8]) -> usize {
     } else {
         2
     }
+}
+
+/// Candidates ranked by how their name holds the needle: exact, prefix, substring.
+type LiteralRanks<'a> = [Vec<Candidate<'a>>; 3];
+
+/// The literal ranks from a sweep of the term index, each holding at most `want` candidates, and
+/// the number of symbols that matched.
+fn sweep_literals<'a>(
+    cache: &'a MapCache,
+    finder: &memchr::memmem::Finder<'_>,
+    needle: &[u8],
+    kind: Option<SymbolKind>,
+    want: usize,
+    selected: &impl Fn(&RelPath) -> bool,
+) -> (LiteralRanks<'a>, usize) {
+    let mut literal: LiteralRanks<'a> = [Vec::new(), Vec::new(), Vec::new()];
+    let mut found = 0usize;
+    for (path, terms) in cache.terms().iter().filter(|&(path, _)| selected(path)) {
+        for symbol in terms.matching_symbols(finder, kind) {
+            let rank = literal_rank(terms.name(symbol), needle);
+            found += 1;
+            if literal[rank].len() < want {
+                literal[rank].push(Candidate { path, symbol });
+            }
+        }
+    }
+    (literal, found)
+}
+
+/// Every symbol named exactly `needle`, in sweep order, answered from the persisted name index and
+/// the outlines of the files it names, so the term index is never built. `None` when the index
+/// cannot answer: the store is busy, holds no index, or more files define the name than
+/// [`EXACT_FILES_MAX`].
+fn exact_candidates<'a>(
+    ws: &Workspace,
+    cache: &'a MapCache,
+    needle: &str,
+    kind: Option<SymbolKind>,
+    selected: &impl Fn(&RelPath) -> bool,
+) -> Option<Vec<Candidate<'a>>> {
+    let index = ws.try_store_read().ok()?.read_index_view()?;
+    let rows = index.symbols_by_name_lookup(needle, EXACT_FILES_MAX);
+    if rows.len() >= EXACT_FILES_MAX {
+        return None;
+    }
+    let holders: HashSet<&RelPath> = rows.iter().map(|(_, _, path, _)| path).collect();
+    let mut found = Vec::new();
+    for path in cache.paths().filter(|path| holders.contains(path) && selected(path)) {
+        let Some(outline) = cache.get(path) else {
+            continue;
+        };
+        found.extend(
+            outline
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, symbol)| symbol.name == needle && kind.is_none_or(|k| symbol.kind == k))
+                .map(|(symbol, _)| Candidate { path, symbol }),
+        );
+    }
+    Some(found)
 }
 
 impl Workspace {
@@ -146,19 +219,23 @@ fn search_symbols(
 
     // The sweep walks every symbol name of the corpus: off the reactor.
     let (page, offsets, window_end, total, total_is_partial) = {
-        let mut literal: [Vec<Candidate<'_>>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        let mut literal_total = 0usize;
-        for (path, terms) in cache.terms().iter().filter(|&(path, _)| selected(path)) {
-            for symbol in terms.matching_symbols(&finder, kind) {
-                let rank = literal_rank(terms.name(symbol), needle);
-                literal_total += 1;
-                if literal[rank].len() < want {
-                    literal[rank].push(Candidate { path, symbol });
-                }
+        let exact = if params.fuzzy {
+            None
+        } else {
+            exact_candidates(ws, &cache, &params.needle, kind, &selected).filter(|exact| exact.len() > want)
+        };
+        let (literal, literal_total, mut total_is_partial) = match exact {
+            Some(mut exact) => {
+                let found = exact.len();
+                exact.truncate(want);
+                ([exact, Vec::new(), Vec::new()], found, true)
             }
-        }
+            None => {
+                let (literal, found) = sweep_literals(&cache, &finder, needle, kind, want, &selected);
+                (literal, found, false)
+            }
+        };
 
-        let mut total_is_partial = false;
         let mut fuzzy: Vec<(u32, Candidate<'_>)> = Vec::new();
         if params.fuzzy {
             let pattern = Pattern::parse(&params.needle, CaseMatching::Ignore, Normalization::Smart);
@@ -290,3 +367,7 @@ mod tests {
         assert_eq!(literal_rank(b"my_file_outline", b"file_outline"), 2);
     }
 }
+
+#[cfg(test)]
+#[path = "code_symbols_tests.rs"]
+mod exact_tests;
