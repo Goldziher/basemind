@@ -586,6 +586,94 @@ fn a_references_cursor_cut_before_an_edit_is_refused_after_it() {
     assert!(refused.to_string().contains("changed since this cursor"), "{refused:?}");
 }
 
+/// Pages of `name` under a `resolution` filter, `limit` rows each, as JSON.
+fn filtered_pages(root: &std::path::Path, filter: &str, limit: u32) -> Vec<serde_json::Value> {
+    use crate::engine::types::refs::{FindReferencesParams, ResolutionFilter};
+
+    let (store, cache) = scan_fixture(root);
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = decode(
+            &super::run_find_references(
+                &local_index(&store),
+                crate::engine::files::IndexedFiles::contained(root),
+                &cache,
+                FindReferencesParams {
+                    substring: true,
+                    name: "entries".to_string(),
+                    limit: Some(limit),
+                    max_tokens: None,
+                    cursor: cursor.take(),
+                    resolution: Some(ResolutionFilter::parse(filter).expect("a resolution")),
+                    scope: None,
+                },
+                || None,
+                |_| {},
+            )
+            .expect("a page"),
+        );
+        cursor = page["next_cursor"].as_str().map(|next| super::Cursor(next.to_string()));
+        pages.push(page);
+        if cursor.is_none() {
+            return pages;
+        }
+    }
+}
+
+/// The paths a page lists, hits being grouped by path.
+fn paths_of(page: &serde_json::Value) -> Vec<&str> {
+    page["hits"]
+        .as_object()
+        .unwrap_or_else(|| panic!("hits in {page}"))
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// A `resolution` filter applies to the scan, not to the page the scan cut: rows the filter
+/// refuses do not use up the page's `limit`, so a later scan key that it admits still fills it.
+/// `entries` is defined, so its calls are `name_only`; `entries_x` is not, so its call is `external`.
+#[test]
+fn an_unpinned_resolution_filter_fills_the_page_from_later_scan_keys() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("def.rs"), b"fn entries() {}\n").expect("def.rs");
+    for name in ["a", "b", "c", "d", "e"] {
+        std::fs::write(root.join(format!("{name}.rs")), b"fn f() { entries(); }\n").expect("caller");
+    }
+    std::fs::write(root.join("x.rs"), b"fn g() { entries_x(); }\n").expect("x.rs");
+
+    let pages = filtered_pages(root, "external", 2);
+
+    assert_eq!(pages.len(), 1, "the admitted row is found on the first page: {pages:?}");
+    assert_eq!(paths_of(&pages[0]), ["x.rs"]);
+    assert_eq!(pages[0]["total"], 1);
+    assert_eq!(pages[0]["truncated"], serde_json::Value::Null);
+    assert_eq!(pages[0]["next_cursor"], serde_json::Value::Null);
+}
+
+/// A resumed filtered page continues from the last row the page answered for: no admitted row is
+/// skipped or repeated, however many refused rows lie between them.
+#[test]
+fn a_filtered_page_resumes_after_its_last_admitted_row() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(root.join("def.rs"), b"fn entries() {}\n").expect("def.rs");
+    for name in ["a", "b", "c"] {
+        std::fs::write(root.join(format!("{name}.rs")), b"fn f() { entries(); }\n").expect("caller");
+    }
+    std::fs::write(root.join("x.rs"), b"fn g() { entries_x(); }\n").expect("x.rs");
+    std::fs::write(root.join("y.rs"), b"fn g() { entries_y(); }\n").expect("y.rs");
+
+    let pages = filtered_pages(root, "external", 1);
+
+    let listed: Vec<Vec<&str>> = pages.iter().map(paths_of).collect();
+    assert_eq!(listed, [vec!["x.rs"], vec!["y.rs"]]);
+    assert_eq!(pages[0]["truncated"], true, "a cursor remains, so the total is a lower bound");
+    assert_eq!(pages[1]["truncated"], serde_json::Value::Null);
+}
+
 /// A daemon-hosted store whose index the daemon took back (a poisoned handle being reopened, or an
 /// evicted workspace) is told so, not that no daemon serves it.
 #[test]

@@ -7,6 +7,7 @@ use super::calls_scan::{
     CallRef, CallScanPage, calls_in_files, content_keys, mark_shared_lines, names_call, scan_calls,
     scan_calls_admitting,
 };
+use super::calls_filtered::scan_admitted;
 use super::matching::Matching;
 use super::resolution::{UseSources, classify_references, confirm_elsewhere, finish_page, grade_name_unique};
 use super::routes::{Endpoint, handler_links, scan_route_calls};
@@ -94,24 +95,43 @@ pub(crate) fn run_find_references(
         .filter(|matching| *matching == Matching::Exact)
         .and_then(|_| Endpoint::parse(&params.name));
     let scope = params.scope.as_ref();
-    let (mut scan, generation) = match &route {
-        Some(target) => scan_route_calls(idx, cache, target, limit, cursor_bytes.as_deref(), scope)?,
-        None => scan_calls(idx, &params.name, matching, limit, cursor_bytes.as_deref(), scope)?,
+    let mut uses = UseSources::new(files, cache);
+    let name = route.as_ref().map_or_else(|| params.name.clone(), Endpoint::name);
+    let (mut scan, generation, admitted_counts) = match (&route, params.resolution) {
+        (Some(target), _) => {
+            let (scan, generation) = scan_route_calls(idx, cache, target, limit, cursor_bytes.as_deref(), scope)?;
+            (scan, generation, None)
+        }
+        (None, Some(filter)) => {
+            let (admitted, generation) = scan_admitted(
+                idx,
+                &mut uses,
+                &params.name,
+                matching,
+                limit,
+                cursor_bytes.as_deref(),
+                scope,
+                filter,
+            )?;
+            (admitted.page, generation, Some(admitted.counts))
+        }
+        (None, None) => {
+            let (mut scan, generation) =
+                scan_calls(idx, &params.name, matching, limit, cursor_bytes.as_deref(), scope)?;
+            classify_references(idx, &mut uses, &mut scan.hits, &scan.hit_starts);
+            (scan, generation, None)
+        }
     };
     refuse_stale(stamped, generation)?;
-    if route.is_none() {
-        classify_references(
-            idx,
-            &mut UseSources::new(files, cache),
-            &mut scan.hits,
-            &scan.hit_starts,
-        );
-    }
+    let post_filter = if admitted_counts.is_some() { None } else { params.resolution };
     mark_shared_lines(idx, &mut scan.hits, &scan.hit_keys);
     let total = scan.total;
     let total_is_partial = scan.total_is_partial;
-    let name = route.as_ref().map_or_else(|| params.name.clone(), Endpoint::name);
-    let mut finished = finish_page(scan, params.resolution, &name, params.max_tokens);
+    let mut finished = finish_page(scan, post_filter, &name, params.max_tokens);
+    if let Some(counts) = admitted_counts.filter(|_| !finished.page.budgeted) {
+        let says_nothing_more = counts.len() == 1 && counts.keys().next() == finished.default.as_ref();
+        finished.counts = (!counts.is_empty() && !says_nothing_more).then_some(counts);
+    }
     flag_stale(&mut finished.page.hits);
     Ok(FindReferencesResponse {
         resolution_default: finished.default,

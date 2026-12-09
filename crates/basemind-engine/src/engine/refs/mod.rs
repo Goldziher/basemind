@@ -6,6 +6,7 @@
 
 pub mod callers_page;
 pub mod calls;
+pub mod calls_filtered;
 pub mod calls_scan;
 pub mod go_package;
 pub mod graph;
