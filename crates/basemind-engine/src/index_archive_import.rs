@@ -11,6 +11,7 @@ use super::{
     read_manifest, safe_id, unexpected,
 };
 use crate::data_root::DataRoot;
+use crate::store_blob_codec::ENVELOPE_PREFIX_LEN;
 use crate::store_layout::group_db_dir_in;
 use crate::workspace_id::{GroupId, WorkspaceId};
 
@@ -39,6 +40,35 @@ fn stream_entry(mut from: impl Read, mut to: impl std::io::Write) -> std::io::Re
     }
     to.flush()?;
     Ok((copied, crate::hashing::hex(hasher.finalize().as_bytes())))
+}
+
+/// A writer that keeps the first [`ENVELOPE_PREFIX_LEN`] bytes written through it, the only part of
+/// a blob its envelope check reads.
+struct EnvelopeTap<W> {
+    head: Vec<u8>,
+    inner: W,
+}
+
+impl<W> EnvelopeTap<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            head: Vec::with_capacity(ENVELOPE_PREFIX_LEN),
+            inner,
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for EnvelopeTap<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        let room = ENVELOPE_PREFIX_LEN.saturating_sub(self.head.len());
+        self.head.extend_from_slice(&buf[..written.min(room)]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// Read the archive `src` into `data`, attaching its index to the workspace and group `options`
@@ -128,23 +158,20 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
                     record.size
                 )));
             }
-            let mut bytes = Vec::new();
-            entry
-                .by_ref()
-                .take(record.size)
-                .read_to_end(&mut bytes)
-                .map_err(io_error("read archive", src))?;
-            if bytes.len() as u64 != record.size {
+            let target = blob_stage.join(&record.name);
+            let out = std::fs::File::create(&target).map_err(io_error("stage blob", &target))?;
+            let mut tap = EnvelopeTap::new(std::io::BufWriter::new(out));
+            let (copied, digest) = stream_entry(entry.by_ref().take(record.size), &mut tap)
+                .map_err(io_error("stage blob", &target))?;
+            if copied != record.size {
                 return Err(bad("the archive ends inside it".to_string()));
             }
-            if super::blake3_hex(&bytes) != record.blake3 {
+            if digest != record.blake3 {
                 return Err(bad("its content does not match the manifest digest".to_string()));
             }
-            if let Some(reason) = envelope_refusal(&path, &bytes) {
+            if let Some(reason) = envelope_refusal(&path, &tap.head) {
                 return Err(bad(reason));
             }
-            let target = blob_stage.join(&record.name);
-            std::fs::write(&target, &bytes).map_err(io_error("stage blob", &target))?;
             staged.push(record);
             continue;
         }
@@ -363,6 +390,18 @@ mod tests {
         assert_eq!(copied, data.len() as u64);
         assert_eq!(out, data);
         assert_eq!(digest, super::super::blake3_hex(&data));
+    }
+
+    #[test]
+    fn the_envelope_tap_keeps_only_the_prefix_across_chunked_writes() {
+        use std::io::Write;
+
+        let mut tap = EnvelopeTap::new(Vec::new());
+        for chunk in [&b"BMB"[..], b"1\x01\x00\x02", b"\x00tail past the prefix"] {
+            tap.write_all(chunk).unwrap();
+        }
+        assert_eq!(tap.head, b"BMB1\x01\x00\x02\x00");
+        assert_eq!(tap.inner, b"BMB1\x01\x00\x02\x00tail past the prefix");
     }
 
     #[test]

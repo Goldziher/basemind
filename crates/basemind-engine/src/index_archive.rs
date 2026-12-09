@@ -61,6 +61,9 @@ pub const ARCHIVE_LAYOUT: u32 = 2;
 /// The default bound on the bytes one import reads: 32 GiB.
 pub const DEFAULT_MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
+/// The most bytes one blob of an archive may take: the bound its decompression already keeps.
+const MAX_BLOB_BYTES: u64 = crate::store_blob_codec::MAX_DECOMPRESSED_BLOB_BYTES as u64;
+
 /// The name of the manifest entry, the first of an archive.
 const MANIFEST_NAME: &str = "manifest.json";
 /// The directory prefix of a blob entry.
@@ -798,6 +801,9 @@ fn check_listing(manifest: &Manifest, limits: ImportLimits) -> Result<(), Archiv
         }
         if !names.insert(blob.name.as_str()) {
             return Err(bad("the manifest lists it twice"));
+        }
+        if blob.size > MAX_BLOB_BYTES {
+            return Err(bad("the manifest gives it a size larger than any blob the store writes"));
         }
         total = total
             .checked_add(blob.size)

@@ -452,6 +452,28 @@ fn a_tampered_view_map_fails_its_digest() {
     assert!(!target.cache_dir().exists());
 }
 
+/// A blob is read whole to be placed, and no blob the store writes decompresses past the codec's
+/// bound, so a manifest listing one larger is refused before any entry is read.
+#[test]
+fn a_blob_listed_over_the_codec_bound_is_refused_before_it_is_read() {
+    let (dir, _) = data_home();
+    let (_target_dir, target) = data_home();
+    let archive = dir.path().join("seed.tar");
+    let (name, bytes) = blob("big", b"payload");
+    let mut record = record(&name, &bytes);
+    record.size = MAX_BLOB_BYTES + 1;
+    craft(&archive, &listed(vec![record]), &archive_entries(&[(name.clone(), bytes)]));
+
+    let error = import_archive(&target, &archive, options()).expect_err("an oversized blob");
+
+    assert!(
+        matches!(&error, ArchiveError::BadBlob { name: refused, reason }
+            if *refused == name && reason.contains("larger than")),
+        "{error}"
+    );
+    assert!(!target.cache_dir().exists());
+}
+
 #[test]
 fn an_archive_over_the_byte_bound_is_refused() {
     let (dir, _) = data_home();

@@ -5,10 +5,11 @@ use std::path::Path;
 use crate::store::StoreError;
 
 const BLOB_MAGIC: &[u8; 4] = b"BMB1";
-const ENVELOPE_PREFIX_LEN: usize = 8;
+pub(crate) const ENVELOPE_PREFIX_LEN: usize = 8;
 const ZSTD_CODEC: u8 = 1;
 const ZSTD_LEVEL: i32 = 1;
-const MAX_DECOMPRESSED_BLOB_BYTES: usize = 512 * 1024 * 1024;
+/// The most bytes a blob may decompress to; no blob the store writes is larger.
+pub(crate) const MAX_DECOMPRESSED_BLOB_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
