@@ -86,12 +86,10 @@ The decoders that are crate-private also have proptests, in `*_fuzz_tests.rs` ne
 
 ```sh
 cargo test -p basemind-engine --features code-search,documents,test-support fuzz_tests
-cargo test -p basemind-engine --features code-search -- --ignored fuzz_tests
 ```
 
-The second command runs the one `#[ignore]`d test, which pins a known torn-blob hole: a chunk blob that
-carries a config digest, cut short by exactly the digest length, has the length of a digest-less blob
-and reads as whole. It is red until the length rule changes.
+They include the torn-blob checks: a chunk blob that carries a config digest and is cut short by exactly the
+digest length is never taken as whole.
 
 ## Layout
 

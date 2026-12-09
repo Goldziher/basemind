@@ -323,7 +323,9 @@ fn chunk_header(path: &Path, bytes: &[u8], total_len: usize) -> Result<ChunkHead
     let model_len = read_u16(path, bytes, 18)? as usize;
     let chunk_count = read_u32(path, bytes, 20)?;
     let embedding_count = read_u32(path, bytes, 24)?;
-    if chunk_count > MAX_PEEK_ITEMS || embedding_count > MAX_PEEK_ITEMS {
+    // Every item occupies at least one decoded byte, so a count beyond the decoded length is a lie.
+    let item_cap = uncompressed_len.min(MAX_PEEK_ITEMS);
+    if chunk_count > item_cap || embedding_count > item_cap {
         return Err(corrupt_blob(path));
     }
     // An envelope written before the epoch was stamped reads as epoch 0: stale, never an error.
