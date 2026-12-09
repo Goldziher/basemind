@@ -68,6 +68,8 @@ jobs:
       - name: Check the public API against the last published release
         run: |
           set -uo pipefail
+          # ~keep The runner shell is `bash -e`; the tool's own status is read below, so a failing pipeline must not end the step here.
+          set +e
           report="$RUNNER_TEMP/semver-report.txt"
           cargo semver-checks --package "${{ matrix.package }}" --default-features 2>&1 | tee "$report"
           status="${PIPESTATUS[0]}"
