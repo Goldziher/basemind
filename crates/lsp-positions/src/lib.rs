@@ -333,9 +333,8 @@ impl<'a> SpanCalculator<'a> {
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the UTF-8 byte offset of the character within the line.
     ///
-    /// # Panics
-    ///
-    /// Panics if the column is not the offset of a character in the line, or the end of the line.
+    /// A column inside a character resolves to the start of that character, and a column past the
+    /// end of the line resolves to the end of the line.
     pub fn for_line_and_column(&mut self, line: usize, line_utf8_offset: usize, column_utf8_offset: usize) -> Position {
         self.replace_current_line(line_utf8_offset);
         Position {
@@ -369,9 +368,7 @@ impl<'a> SpanCalculator<'a> {
     /// You must provide the 0-indexed line number, the byte offset of the line within the string,
     /// and the grapheme offset of the character within the line.
     ///
-    /// # Panics
-    ///
-    /// Panics if the grapheme offset is past the end of the line.
+    /// A grapheme offset past the end of the line resolves to the end of the line.
     pub fn for_line_and_grapheme(
         &mut self,
         line: usize,
@@ -407,20 +404,23 @@ impl<'a> SpanCalculator<'a> {
     /// Returns the offset of the character at a particular UTF-8 offset in the line.
     /// Assumes that you've already called `replace_current_line` for the containing line.
     fn for_utf8_offset(&self, utf8_offset: usize) -> &Offset {
-        let index = self
-            .columns
-            .binary_search_by_key(&utf8_offset, |pos| pos.utf8_offset)
-            .unwrap();
+        let index = match self.columns.binary_search_by_key(&utf8_offset, |pos| pos.utf8_offset) {
+            Ok(index) => index,
+            Err(insertion) => insertion.saturating_sub(1),
+        };
         &self.columns[index]
     }
 
     /// Returns the offset of the character at a particular grapheme offset in the line.
     /// Assumes that you've already called `replace_current_line` for the containing line.
     fn for_grapheme_offset(&self, grapheme_offset: usize) -> &Offset {
-        let mut index = self
+        let mut index = match self
             .columns
             .binary_search_by_key(&grapheme_offset, |pos| pos.grapheme_offset)
-            .unwrap();
+        {
+            Ok(index) => index,
+            Err(insertion) => insertion.saturating_sub(1),
+        };
         let mut offset = &self.columns[index];
         while index > 0 {
             index -= 1;
