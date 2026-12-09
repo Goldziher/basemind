@@ -38,6 +38,7 @@
 //! The token is presented as `Authorization: Bearer <token>`, the standard MCP client form. A token
 //! in the query string is not accepted: it would end up in logs and shell history.
 
+use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
@@ -207,9 +208,18 @@ pub fn write_portfile(comms_dir: &Path, addr: &SocketAddr, token: &HttpToken) ->
     published
 }
 
+/// Most bytes of the portfile read back: an address and a token take well under a kilobyte.
+const MAX_PORTFILE_BYTES: u64 = 4096;
+
 /// Read the published address and token back, if the portfile is present and its address parses.
 pub fn read_portfile(comms_dir: &Path) -> Option<Portfile> {
-    let raw = std::fs::read_to_string(portfile_path(comms_dir)).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(portfile_path(comms_dir))
+        .ok()?
+        .take(MAX_PORTFILE_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let raw = String::from_utf8_lossy(&bytes);
     let mut lines = raw.lines();
     let addr: SocketAddr = lines.next()?.trim().parse().ok()?;
     let token = lines
@@ -264,6 +274,18 @@ mod tests {
         assert_eq!(presented_token(Some("Bearer")), None);
         assert_eq!(presented_token(Some("Bearer ")), None);
         assert_eq!(presented_token(None), None);
+    }
+
+    #[test]
+    fn portfile_read_stops_at_its_size_cap() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut raw = b"127.0.0.1:51786\nsecret\n".to_vec();
+        raw.resize(MAX_PORTFILE_BYTES as usize + 16, 0xff);
+        std::fs::write(portfile_path(dir.path()), raw).expect("write portfile");
+
+        let read = read_portfile(dir.path()).expect("the lines inside the cap parse");
+        assert_eq!(read.addr, "127.0.0.1:51786".parse::<SocketAddr>().unwrap());
+        assert_eq!(read.token.as_deref(), Some("secret"));
     }
 
     #[test]

@@ -136,3 +136,31 @@ fn an_event_that_is_not_text_is_ignored_not_an_error() {
         }
     }
 }
+
+struct Counting<'a> {
+    left: usize,
+    read: &'a std::cell::Cell<usize>,
+}
+
+impl Read for Counting<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(self.left);
+        buf[..n].fill(b' ');
+        self.left -= n;
+        self.read.set(self.read.get() + n);
+        Ok(n)
+    }
+}
+
+#[test]
+fn an_event_is_read_up_to_its_cap_and_no_further() {
+    let read = std::cell::Cell::new(0);
+    let mut input = Counting {
+        left: 3 * MAX_EVENT_BYTES as usize,
+        read: &read,
+    };
+    let mut out = Vec::new();
+    run_for(HookEvent::Name, Some(Injection::Plain), &mut input, &mut out).expect("an oversized event is ignored");
+    assert!(out.is_empty());
+    assert_eq!(read.get(), MAX_EVENT_BYTES as usize);
+}

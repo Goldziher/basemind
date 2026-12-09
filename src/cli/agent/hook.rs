@@ -99,6 +99,9 @@ pub fn pre_tool_use(event: &Value, injection: Injection) -> Option<Value> {
     Some(json!({ "hookSpecificOutput": answer }))
 }
 
+/// Most bytes of an event the hook reads; a longer one is cut short, fails to parse and is left alone.
+const MAX_EVENT_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Answer one hook event read from `input`, for the host `BASEMIND_HOST` names. Prints nothing for
 /// an event it leaves alone or a host that cannot take a rewritten input; never fails on an event
 /// it cannot read, because a hook must not break the call it watches.
@@ -115,7 +118,10 @@ pub fn run_for(
     out: &mut dyn Write,
 ) -> Result<()> {
     let mut bytes = Vec::new();
-    input.read_to_end(&mut bytes).context("read the hook event")?;
+    input
+        .take(MAX_EVENT_BYTES)
+        .read_to_end(&mut bytes)
+        .context("read the hook event")?;
     let (Some(injection), Ok(parsed)) = (injection, serde_json::from_slice::<Value>(&bytes)) else {
         return Ok(());
     };
