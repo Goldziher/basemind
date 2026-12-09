@@ -144,7 +144,8 @@ fn a_reply_whose_identity_differs_from_the_manifest_is_refused() {
 #[test]
 fn a_helper_speaking_another_protocol_version_is_refused() {
     let mut described = describe(COMPONENT, VERSION);
-    described.protocol = PROTOCOL_VERSION + 1;
+    // The helper a protocol bump strands: built for the version this core used to speak.
+    described.protocol = PROTOCOL_VERSION - 1;
     let control = FakeControl::with_describe(described);
     let limits = Limits {
         restart_budget: 0,
