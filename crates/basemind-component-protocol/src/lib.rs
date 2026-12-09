@@ -13,7 +13,7 @@
 //! component is an executable sidecar: [`sidecar::pack_call`] carries a request header and its raw
 //! file body in one alef `invoke_bytes` payload, because alef's protocol frames a single payload
 //! and has no notification channel. The sidecar's frame loop is [`producer::serve_stdio`], which
-//! answers alef's handshake from the signed manifest and dispatches to a [`BasemindComponent`].
+//! answers alef's handshake from the verified manifest and dispatches to a [`BasemindComponent`].
 //! It has no dependency on basemind's engine or store, so a component crate links only this and
 //! alef.
 //!

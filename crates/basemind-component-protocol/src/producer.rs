@@ -18,7 +18,8 @@
 //!
 //! Requests are parsed leniently on purpose. Alef's own request type denies unknown fields, while
 //! the transport spec asks a sidecar to ignore them; a field a later host adds must not end the
-//! handshake.
+//! handshake. An operation the sidecar does not serve is still a protocol violation: only `describe`
+//! and `call` are understood, and anything else ends the connection.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,8 +37,9 @@ use crate::{BasemindComponent, ComponentCallError};
 
 /// The ABI status of a successful answer.
 pub const STATUS_OK: i32 = 0;
-/// The ABI status of a call the host got wrong: an unknown contract or method, or a payload that
-/// does not split. The component stays usable.
+/// The ABI status of a call the host got wrong: an unknown contract or method, a payload that does
+/// not split, a call header that does not decode, or a second `describe` on one connection. The
+/// component stays usable.
 pub const STATUS_INVALID_ARGUMENT: i32 = 1;
 /// The ABI status of a call the component itself failed to answer.
 pub const STATUS_INTERNAL_ERROR: i32 = 3;
@@ -121,6 +123,9 @@ fn manifest_path(override_path: Option<PathBuf>, executable: Option<&Path>) -> P
 }
 
 /// Parse the manifest at `path`.
+///
+/// A path that is not a file, or a file larger than [`MAX_MANIFEST_BYTES`], is refused with the path
+/// in the message; only then is the file read.
 pub fn read_manifest(path: &Path) -> Result<ComponentManifest, ServeError> {
     let unreadable = |source: Box<dyn std::error::Error + Send + Sync>| ServeError::Manifest {
         path: path.to_path_buf(),
@@ -128,7 +133,7 @@ pub fn read_manifest(path: &Path) -> Result<ComponentManifest, ServeError> {
     };
     let metadata = std::fs::metadata(path).map_err(|source| unreadable(Box::new(source)))?;
     if !metadata.is_file() {
-        return Err(unreadable(format!("{} is not a file", path.display()).into()));
+        return Err(unreadable("it is not a file".into()));
     }
     if metadata.len() > MAX_MANIFEST_BYTES {
         return Err(unreadable(
