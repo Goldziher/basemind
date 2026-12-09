@@ -57,13 +57,15 @@ mkdir -p "$STAGING_DIR/lib"
 cp LICENSE ATTRIBUTIONS.md THIRD_PARTY_LICENSES "$STAGING_DIR/"
 
 # Native code linked statically into every release binary, which cargo metadata does not see:
-# ONNX Runtime (through ort-sys) and Tesseract with Leptonica (through xberg-tesseract). ATTRIBUTIONS.md
+# ONNX Runtime (through ort-sys), Tesseract with Leptonica (through xberg-tesseract) and the typeshed stubs
+# (through ty_vendored). ATTRIBUTIONS.md
 # names each file; scripts/smoke_release_archive.py holds the same list as LINKED_NOTICES.
 LINKED_NOTICES=(
   licenses/onnxruntime.txt
   licenses/onnxruntime-ThirdPartyNotices.txt
   licenses/tesseract.txt
   licenses/leptonica.txt
+  licenses/typeshed.txt
 )
 mkdir -p "$STAGING_DIR/licenses"
 cp "${LINKED_NOTICES[@]}" "$STAGING_DIR/licenses/"
