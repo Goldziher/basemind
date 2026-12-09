@@ -61,7 +61,7 @@ pub const GIT_CACHE_FORMAT: u16 = 39;
 /// Version of the git-history store, independent of the code-map index. An older on-disk format
 /// wipes `git-history.fjall/` on open and the next scan rebuilds; a newer one is refused. Its
 /// history is in the documentation of `crate::git_history::GIT_HISTORY_SCHEMA`.
-pub const GIT_HISTORY_FORMAT: u32 = 48;
+pub const GIT_HISTORY_FORMAT: u32 = 49;
 
 /// Reported when the running executable cannot be located or read.
 pub const UNKNOWN_BUILD_ID: &str = "unknown";
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(BLOB_FORMAT, 34);
         assert_eq!(INDEX_FORMAT, 41);
         assert_eq!(GIT_CACHE_FORMAT, 39);
-        assert_eq!(GIT_HISTORY_FORMAT, 48);
+        assert_eq!(GIT_HISTORY_FORMAT, 49);
     }
 
     #[test]

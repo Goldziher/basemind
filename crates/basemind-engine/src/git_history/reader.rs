@@ -95,6 +95,21 @@ impl HistoryAt<'_> {
         self.db.commits_touching(&self.reach, rel, skip, take)
     }
 
+    /// The commits that touched a file under `dir` (a path ending in `/`), newest first, each with its
+    /// ordinal: the `take` after the commit whose ordinal is `before`, or the newest when `None`. The
+    /// flag says whether older commits follow. Served from the per-path postings, so a page is full
+    /// however sparse the directory's history is.
+    pub fn commits_under(
+        &self,
+        dir: &RelPath,
+        before: Option<u32>,
+        take: usize,
+        include_files: bool,
+    ) -> Result<(Vec<(u32, CommitInfo)>, bool), GitHistoryError> {
+        self.db
+            .commits_under(&self.reach, dir, before, take, include_files)
+    }
+
     /// Newest-first global commit log (the source for `recent_changes`).
     pub fn recent_commits(&self, skip: usize, take: usize, include_files: bool) -> Vec<CommitInfo> {
         self.db.recent_commits(&self.reach, skip, take, include_files)
@@ -206,6 +221,44 @@ impl LocalDb {
                     .map(|meta| self.meta_to_info(meta, &mut cache))
             })
             .collect()
+    }
+
+    fn commits_under(
+        &self,
+        reach: &Reach,
+        dir: &RelPath,
+        before: Option<u32>,
+        take: usize,
+        include_files: bool,
+    ) -> Result<(Vec<(u32, CommitInfo)>, bool), GitHistoryError> {
+        let mut ords: Vec<u32> = Vec::new();
+        for guard in self.path_by_name.prefix(dir.as_bytes()) {
+            let (_, value) = guard.into_inner()?;
+            let path_id = keys::parse_u32(&value)
+                .ok_or_else(|| GitHistoryError::Corrupt(format!("a path id under `{dir}` does not decode")))?;
+            let Some(buf) = self.stored_posting(path_id)? else {
+                continue;
+            };
+            ords.extend(encoding::try_decode_ords_head(&buf, usize::MAX).ok_or_else(|| {
+                GitHistoryError::Corrupt(format!("the posting list of a path under `{dir}` does not decode"))
+            })?);
+        }
+        ords.sort_unstable_by(|a, b| b.cmp(a));
+        ords.dedup();
+        let mut older = ords
+            .into_iter()
+            .filter(|ord| before.is_none_or(|last| *ord < last) && reach.contains(*ord));
+        let page: Vec<u32> = older.by_ref().take(take).collect();
+        let more = older.next().is_some();
+        let mut cache = PathCache::new();
+        let commits = page
+            .into_iter()
+            .map(|ord| {
+                self.stored_commit(ord, include_files)
+                    .map(|meta| (ord, self.meta_to_info(meta, &mut cache)))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((commits, more))
     }
 
     fn recent_commits(&self, reach: &Reach, skip: usize, take: usize, include_files: bool) -> Vec<CommitInfo> {

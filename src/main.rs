@@ -967,7 +967,10 @@ mod log_directive_tests {
 
     #[test]
     fn default_verbosity_keeps_basemind_info_and_dependency_warnings_only() {
-        assert_eq!(enabled_by_default(), [true, false, false, false, true, true, false, false, true]);
+        assert_eq!(
+            enabled_by_default(),
+            [true, false, false, false, true, true, false, false, true]
+        );
     }
 }
 

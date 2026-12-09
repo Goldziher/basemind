@@ -52,6 +52,7 @@
 //! | `gh_commit_by_ord` | `ord:u32_be` | msgpack [`CommitMeta`] (interned file list) |
 //! | `gh_ord_by_sha` | `sha:20 raw` | `ord:u32_be` |
 //! | `gh_path_id_by_path` | `u16:len ‖ rel` | `path_id:u32_be` |
+//! | `gh_path_by_name` | raw `rel` bytes | `path_id:u32_be`; sorts by path, so a directory is one prefix scan |
 //! | `gh_path_by_id` | `path_id:u32_be` | raw `rel` bytes |
 //! | `gh_path_to_ords` | `path_id:u32_be` | delta-varint ordinal posting list |
 //! | `gh_commit_text_by_ord` | `ord:u32_be` | full commit message body (FTS) |
@@ -117,6 +118,9 @@ use crate::path::RelPath;
 /// `+14` adds the `gh_file_stats_by_ord` keyspace: per commit, the lines each changed file gained and
 /// lost and the path a moved file came from (see [`stats`]). A store built before has no rows, so
 /// it is rebuilt rather than answering a ranking by lines from a partial index.
+///
+/// `+15` adds the `gh_path_by_name` keyspace, keyed by the raw path so the paths under a directory
+/// are one prefix scan; a store built before has no such rows, so it is rebuilt.
 pub const GIT_HISTORY_SCHEMA: u32 = crate::version::GIT_HISTORY_FORMAT;
 
 /// How many tips the index keeps reachability for. Each is a bitset of one bit per indexed commit
@@ -363,6 +367,7 @@ pub struct LocalDb {
     commit_by_ord: Keyspace,
     ord_by_sha: Keyspace,
     path_id_by_path: Keyspace,
+    path_by_name: Keyspace,
     path_by_id: Keyspace,
     path_to_ords: Keyspace,
     /// `gh_commit_text_by_ord`: ord → full commit message body. Kept out of `gh_commit_by_ord` so
@@ -473,6 +478,7 @@ impl GitHistoryIndex {
         let commit_by_ord = db.keyspace("gh_commit_by_ord", keyspace_options)?;
         let ord_by_sha = db.keyspace("gh_ord_by_sha", keyspace_options)?;
         let path_id_by_path = db.keyspace("gh_path_id_by_path", keyspace_options)?;
+        let path_by_name = db.keyspace("gh_path_by_name", keyspace_options)?;
         let path_by_id = db.keyspace("gh_path_by_id", keyspace_options)?;
         let path_to_ords = db.keyspace("gh_path_to_ords", keyspace_options)?;
         let commit_text_by_ord = db.keyspace("gh_commit_text_by_ord", keyspace_options)?;
@@ -487,6 +493,7 @@ impl GitHistoryIndex {
                 commit_by_ord,
                 ord_by_sha,
                 path_id_by_path,
+                path_by_name,
                 path_by_id,
                 path_to_ords,
                 commit_text_by_ord,
@@ -663,6 +670,7 @@ impl LocalDb {
             &self.commit_by_ord,
             &self.ord_by_sha,
             &self.path_id_by_path,
+            &self.path_by_name,
             &self.path_by_id,
             &self.path_to_ords,
             &self.commit_text_by_ord,
@@ -906,6 +914,8 @@ impl GitHistoryWriter {
         if let Some(key) = keys::path_id_by_path_key(rel) {
             self.batch.insert(&self.db.path_id_by_path, key, keys::u32_key(path_id));
         }
+        self.batch
+            .insert(&self.db.path_by_name, rel.as_bytes().to_vec(), keys::u32_key(path_id));
         self.batch
             .insert(&self.db.path_by_id, keys::u32_key(path_id), rel.as_bytes().to_vec());
         self.maybe_flush()

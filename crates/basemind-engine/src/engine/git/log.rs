@@ -6,7 +6,7 @@
 //! `diff_outline`, `blame`, `blame_symbol`, `symbol_history`) in `file.rs`. The split
 //! is only about the 1000-line per-file cap.
 
-use super::by_path::{LIVE_WALK, MATCHED_EARLIER, by_path};
+use super::by_path::{LIVE_WALK, MATCHED_EARLIER, by_path, directory_page};
 use super::common::{
     LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, commit_to_view, git_history_if_fresh, head_sha, head_sha_opt, head_snapshot_id,
     live_walk_span, require_git_repo,
@@ -165,18 +165,18 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
     }
     match p.path.map(|path| as_directory(ws, path)) {
         Some(path) if path.as_bytes().ends_with(b"/") => {
-            let mut page = by_path(
-                ws,
-                "git_log",
-                FindCommitsByPathParams {
-                    pattern: format!("^{}", regex::escape(&path.to_str_lossy())),
-                    window: None,
-                    limit: Some(p.limit.unwrap_or(LOG_LIMIT_DEFAULT)),
-                    cursor: p.cursor,
-                    max_tokens,
-                    include_files: p.files,
-                },
-            )?;
+            let params = FindCommitsByPathParams {
+                pattern: format!("^{}", regex::escape(&path.to_str_lossy())),
+                window: None,
+                limit: Some(p.limit.unwrap_or(LOG_LIMIT_DEFAULT)),
+                cursor: p.cursor,
+                max_tokens,
+                include_files: p.files,
+            };
+            let mut page = match directory_page(ws, "git_log", &path, &params)? {
+                Some(page) => page,
+                None => by_path(ws, "git_log", params)?,
+            };
             // A directory is held to what a file is: no commit in the whole history and nothing on
             // disk means the path is wrong. The last page says so as an error; a page before it
             // has not seen the whole history, and says why it is empty.

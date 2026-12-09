@@ -461,3 +461,83 @@ fn a_pattern_compiling_past_the_size_limit_is_an_invalid_argument() {
     assert!(matches!(refused, EngineError::InvalidArgument(_)), "{refused}");
     compile_pattern(r"fix(es)?\s+#\d+").expect("an ordinary pattern compiles");
 }
+
+/// More commits than one window inspects: the directory's are the early ones, `DIR_ROUNDS` of them,
+/// then filler; the last two move one of its files out and delete another.
+const FILLER: usize = 230;
+const DIR_ROUNDS: usize = 5;
+
+/// A repository whose directory `dir/` is touched sparsely, then renamed away; returns the
+/// summaries `git log -- dir/` lists, newest first.
+fn sparse_directory_repo(root: &Path) -> Vec<String> {
+    crate::store::init_isolated_cache();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    std::fs::create_dir_all(root.join("dir")).unwrap();
+    std::fs::write(root.join("README"), "r\n").unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "init"]);
+    for round in 1..=FILLER {
+        if round <= DIR_ROUNDS {
+            std::fs::write(root.join(format!("dir/f{round}")), format!("{round}\n")).unwrap();
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-qm", &format!("dir {round}")]);
+        } else {
+            git(root, &["commit", "-q", "--allow-empty", "-m", &format!("filler {round}")]);
+        }
+    }
+    git(root, &["mv", "dir/f1", "moved"]);
+    git(root, &["commit", "-qm", "move out"]);
+    git(root, &["rm", "-q", "dir/f2"]);
+    git(root, &["commit", "-qm", "delete"]);
+    let listed = crate::testing::git_command()
+        .args(["log", "--format=%s", "--", "dir/"])
+        .current_dir(root)
+        .output()
+        .expect("git log");
+    String::from_utf8(listed.stdout).unwrap().lines().map(str::to_string).collect()
+}
+
+fn indexed_workspace(root: &Path, cache: &Path) -> Workspace {
+    let history_dir = tempfile::tempdir().unwrap();
+    let index = crate::git_history::GitHistoryIndex::open(history_dir.path()).expect("open the index");
+    let repo = crate::git::Repo::discover(root).expect("repo");
+    crate::git_history::builder::sync(&index, &repo, history_dir.path()).expect("build the index");
+    let ws = workspace_with_index(root, cache, Some(Arc::new(index)));
+    std::mem::forget(history_dir);
+    ws
+}
+
+/// A directory whose commits are sparse in a long history fills every page but the last from the
+/// per-path postings, and the walk lists exactly what `git log -- dir/` does, the commits that moved
+/// or deleted a file under it included.
+#[test]
+fn a_directory_log_with_a_fresh_index_fills_the_page_from_the_path_postings() {
+    let repo_dir = tempfile::tempdir().unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    let expected = sparse_directory_repo(repo_dir.path());
+    assert!(expected.len() >= 7, "the fixture has a sparse directory: {expected:?}");
+    let ws = indexed_workspace(repo_dir.path(), cache_dir.path());
+
+    let mut cursor = None;
+    let mut pages = Vec::new();
+    for _ in 0..expected.len() {
+        let mut next = log(Some("dir/"), None, cursor.take());
+        next.limit = Some(3);
+        let body = json_of(&ws.git_log(next).expect("page"));
+        let page: Vec<String> = body["commits"]
+            .as_array()
+            .expect("commits")
+            .iter()
+            .map(|c| c["subject"].as_str().expect("subject").to_string())
+            .collect();
+        pages.push(page);
+        match body.get("next_cursor") {
+            Some(c) => cursor = Some(serde_json::from_value(c.clone()).expect("cursor")),
+            None => break,
+        }
+    }
+    assert_eq!(pages[0].len(), 3, "the first page is full: {pages:?}");
+    assert!(pages[..pages.len() - 1].iter().all(|page| page.len() == 3), "{pages:?}");
+    assert_eq!(pages.concat(), expected);
+}
