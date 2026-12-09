@@ -764,3 +764,17 @@ fn can_resolve_to_node() -> Result<(), PathResolutionError> {
 
     Ok(())
 }
+
+#[test]
+#[should_panic(expected = "symbol stack variable overflow")]
+fn symbol_stack_variable_offset_overflow_panics() {
+    let variable = SymbolStackVariable::try_from(u32::MAX).unwrap();
+    variable.with_offset(1);
+}
+
+#[test]
+#[should_panic(expected = "scope stack variable overflow")]
+fn scope_stack_variable_offset_overflow_panics() {
+    let variable = ScopeStackVariable::new(u32::MAX).unwrap();
+    variable.with_offset(1);
+}

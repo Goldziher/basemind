@@ -574,7 +574,13 @@ fn a_torn_chunk_sidecar_is_rebuilt_by_the_next_pass() {
     let sidecar = store.blob_path_chunk_hex(&hash_hex);
     let whole = std::fs::read(&sidecar).expect("the scan wrote a chunk sidecar");
     std::fs::write(&sidecar, &whole[..whole.len() - 1]).expect("tear the sidecar");
-    assert!(store.peek_chunk_state(&hash_hex).is_err());
+    assert!(
+        store
+            .peek_chunk_state(&hash_hex)
+            .expect("a torn sidecar is not an error")
+            .is_none(),
+        "a torn sidecar reads as absent"
+    );
     assert_eq!(
         pass(&mut store).stats.skipped_unchanged,
         1,

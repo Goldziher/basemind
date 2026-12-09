@@ -32,10 +32,13 @@ pub struct ChunkCutovers {
 
 /// True for formats whose extracted text is roughly the size of the file. Binary containers (PDF,
 /// Office, images) are excluded: their file size says nothing about the text they yield, and a
-/// degraded chunker would throw away page structure they rely on.
+/// degraded chunker would throw away page structure they rely on. An email is text (RFC 822 is its
+/// own header and body markup): one with a multi-megabyte header line made the splitter run over
+/// 54,000 chunks for over a minute, so a large message takes the linear chunker like a large log.
 fn is_text_like(mime: &str) -> bool {
     let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     mime.starts_with("text/")
+        || mime == "message/rfc822"
         || ["json", "yaml", "xml", "toml", "csv"]
             .iter()
             .any(|marker| mime.contains(marker))
@@ -479,6 +482,29 @@ mod tests {
         ] {
             assert!(prefers_linear_chunking(mime, 10, CUTOVERS), "{mime} under the cutover");
         }
+    }
+
+    #[test]
+    fn a_large_email_takes_the_linear_chunker_and_counts_as_degraded() {
+        assert!(prefers_linear_chunking("message/rfc822", 1001, CUTOVERS));
+        assert!(prefers_linear_chunking("Message/RFC822; charset=utf-8", 1001, CUTOVERS));
+        assert!(!prefers_linear_chunking("message/rfc822", 1000, CUTOVERS));
+        assert!(is_degraded_chunking("message/rfc822", true, false));
+    }
+
+    #[test]
+    fn a_single_line_header_is_cut_in_linear_time_into_bounded_chunks() {
+        // The shape of a 50 MB `Subject:` header, at a size that keeps the test quick.
+        let text = format!("Subject: {}\n\nbody", "x".repeat(2 * 1024 * 1024));
+        let spans = linear_chunk_spans(&text, 1000, 200);
+        assert_valid(&text, &spans, 1000);
+        assert_eq!(spans.last().unwrap().1, text.len());
+        assert!(
+            spans.len() < text.len() / 800 + 8,
+            "{} chunks for {} bytes: each chunk must advance by about a window",
+            spans.len(),
+            text.len()
+        );
     }
 
     #[test]

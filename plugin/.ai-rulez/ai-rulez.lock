@@ -2,9 +2,9 @@
 # Refresh it with `ai-rulez lock`; `ai-rulez generate --locked` fails when it is stale.
 
 version = 1
-ai_rulez_version = '5.16.0'
+ai_rulez_version = '5.18.0'
 scope = 'all'
-tree = 'sha256:df9eaa0174b4240a5a34bf07fa1ac7efeb86d79166d4cc411193a4c5c835ad59'
+tree = 'sha256:87f37351b89ce093a44b627b57a63558bc06fdd51554519fd07ce7a65f78bbc2'
 
 [[item]]
 kind = 'command'
@@ -52,13 +52,13 @@ digest = 'sha256:124cb21e9eb10b6e585a0acf718c64035b658b4a2b4fd33e257a8600164428e
 kind = 'skill'
 id = 'basemind-cli'
 path = 'skills/basemind-cli'
-digest = 'sha256:19b647f6041e0aa1c00f0fd876ee67691a6c70b238e0989950f50ebd8f82cd5c'
+digest = 'sha256:387ce0932a28ab674313334c68d522eeb02da51314d72472b271ca13ef287057'
 
 [[item]]
 kind = 'skill'
 id = 'basemind-code-search'
 path = 'skills/basemind-code-search'
-digest = 'sha256:0074cc002b3c3b83d1a8b5cdde727dba5904050bd8274cc6725bfcec07f2b351'
+digest = 'sha256:67394f56dd3db84368d447ef0a736a3328dfd2b87986923aae0f6a0a2d7cce7b'
 
 [[item]]
 kind = 'skill'

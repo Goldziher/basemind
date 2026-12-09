@@ -514,6 +514,9 @@ impl AgentHub {
         if wait.is_zero() {
             return self.inbox_now(&caller, body, gone).await;
         }
+        if let Some(with) = nothing_to_wait_for(kind) {
+            return Err(CommsError::not_applicable("wait_secs", with));
+        }
         let key = caller
             .replay_key
             .as_ref()
@@ -820,6 +823,19 @@ impl AgentOps for HubOps<'_> {
 
     fn arrivals(&self) -> u64 {
         self.hub.store().map_or(0, |store| store.arrivals())
+    }
+}
+
+/// The field that makes a wait pointless, for a read that waits for nothing: a message read by id,
+/// a history read and an announcing read each answer from what is stored now. The tools and the
+/// CLI refuse the combination before the request leaves the client; a client that speaks the wire
+/// directly is refused here, so it cannot hold a read open for the whole wait.
+fn nothing_to_wait_for(kind: ReadKind) -> Option<&'static str> {
+    match kind {
+        ReadKind::ById => Some("id"),
+        ReadKind::History => Some("unread"),
+        ReadKind::Announcing => Some(super::v2::front::ANNOUNCE_FIELD),
+        ReadKind::Marking | ReadKind::Peek => None,
     }
 }
 

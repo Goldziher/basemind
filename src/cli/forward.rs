@@ -31,10 +31,11 @@ pub(crate) struct DaemonSession {
 
 impl DaemonSession {
     /// Open a CLI relay session for the working view of `root` and initialize it. A daemon that
-    /// declines, or one too old to take a CLI session, is an error naming what to do. The ids are
-    /// the caller's, when it named a workspace and group; the daemon derives them from `root`
-    /// otherwise.
-    pub(crate) async fn open(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>) -> Result<Self> {
+    /// declines, or one too old to take a CLI session, is an error naming what to do. A daemon of
+    /// another release minor answers `None`: it keeps another index and may not know this command's
+    /// arguments, so the command runs in this process. The ids are the caller's, when it named a
+    /// workspace and group; the daemon derives them from `root` otherwise.
+    pub(crate) async fn open(root: &Path, workspace_id: Option<&str>, group_id: Option<&str>) -> Result<Option<Self>> {
         let paths = crate::comms::singleton::resolve_paths().context("resolve comms paths")?;
         let identity =
             crate::comms::v2::identity::resolve_for_root(root).context("resolve this command's agent identity")?;
@@ -57,12 +58,19 @@ impl DaemonSession {
         let welcome = relay::client_handshake(&mut stream, &hello)
             .await
             .context("relay handshake with the daemon")?;
+        if !is_forwardable_to(&welcome) {
+            tracing::debug!(
+                daemon_version = %welcome.daemon_version,
+                "the daemon is of another release minor; running the command in this process"
+            );
+            return Ok(None);
+        }
         refusal(&welcome)?;
         let session = Self {
             stream: Mutex::new(BufReader::new(stream)),
         };
         session.initialize().await?;
-        Ok(session)
+        Ok(Some(session))
     }
 
     async fn initialize(&self) -> Result<()> {
@@ -111,6 +119,12 @@ impl DaemonSession {
         serde_json::from_value(result)
             .map_err(|error| McpError::internal_error(format!("daemon relay: unreadable result: {error}"), None))
     }
+}
+
+/// Whether the daemon that sent `welcome` is of this build's release minor, so a command may be
+/// forwarded to it.
+fn is_forwardable_to(welcome: &RelayWelcome) -> bool {
+    crate::comms::singleton::shares_release_minor(&welcome.daemon_version, env!("CARGO_PKG_VERSION"))
 }
 
 /// Why the daemon's welcome does not let this command forward, as the error the CLI exits with.
@@ -194,6 +208,16 @@ mod tests {
             detail: None,
             cli,
         }
+    }
+
+    #[test]
+    fn a_command_is_forwarded_only_to_a_daemon_of_this_release_minor() {
+        let mut current = welcome(true, true, None);
+        current.daemon_version = env!("CARGO_PKG_VERSION").to_string();
+        assert!(is_forwardable_to(&current));
+        let mut other = welcome(true, true, None);
+        other.daemon_version = "0.0.1".to_string();
+        assert!(!is_forwardable_to(&other));
     }
 
     /// The daemon may send a request of its own (`roots/list`, `sampling/createMessage`) whose id

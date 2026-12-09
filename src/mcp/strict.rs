@@ -35,6 +35,9 @@ const NEAR_MISS_MAX_DISTANCE: usize = 2;
 /// within two edits (`to` -> `tag`, `id` -> `kind`), so the hint would be noise.
 const NEAR_MISS_MIN_KEY_LEN: usize = 4;
 
+/// Longest unknown key the edit-distance suggestion applies to.
+const NEAR_MISS_MAX_KEY_LEN: usize = 64;
+
 /// Names agents reach for that mean the same thing. An unknown key is matched to the accepted
 /// field sharing its group, which catches the renames edit distance cannot (`glob` for `path`).
 ///
@@ -196,7 +199,7 @@ fn misplaced_objects<T: ToolArgs>(
 }
 
 fn unknown_field(key: &str, accepted: &[&str]) -> String {
-    let mut problem = format!("unknown field `{key}`");
+    let mut problem = format!("unknown field `{}`", super::echo::bounded(key));
     if key == "mode" {
         problem.push_str(" (mode-dispatched tools were replaced: each operation is its own tool)");
     } else if let Some(suggestion) = suggest(key, accepted) {
@@ -205,10 +208,39 @@ fn unknown_field(key: &str, accepted: &[&str]) -> String {
     problem
 }
 
-/// `value` as it is quoted back in an error, cut so a pasted document cannot fill the message.
+/// A writer that keeps the first `limit` bytes it is given and then refuses more, so serializing a
+/// large value stops once enough of it is held to be quoted.
+struct Head {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl std::io::Write for Head {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let room = self.limit - self.bytes.len();
+        self.bytes.extend_from_slice(&buf[..buf.len().min(room)]);
+        if buf.len() > room {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `value` as it is quoted back in an error, cut so a pasted document cannot fill the message. Only
+/// the head of the value is serialized.
 fn shown(value: &serde_json::Value) -> String {
     const SHOWN_MAX: usize = 48;
-    let mut text = value.to_string();
+    let mut head = Head {
+        bytes: Vec::with_capacity(SHOWN_MAX + 1),
+        limit: SHOWN_MAX + 1,
+    };
+    // A refusal from `Head` only means the value is longer than the cut; the head is still held.
+    let _ = serde_json::to_writer(&mut head, value);
+    let mut text = String::from_utf8_lossy(&head.bytes).into_owned();
     if text.len() > SHOWN_MAX {
         let mut cut = SHOWN_MAX;
         while !text.is_char_boundary(cut) {
@@ -416,12 +448,12 @@ impl Fields {
 
     /// `problems` as one message, followed by the accepted set.
     fn message<T: ToolArgs>(&self, problems: &[String]) -> String {
-        format!(
+        super::echo::bounded_message(format!(
             "`{}`: {}. Accepted fields: {}",
             T::TOOL,
             problems.join("; "),
             render_fields(&self.names(), &self.required)
-        )
+        ))
     }
 }
 
@@ -461,7 +493,10 @@ fn suggest<'a>(key: &str, accepted: &[&'a str]) -> Option<&'a str> {
             return Some(field);
         }
     }
-    if key.chars().count() < NEAR_MISS_MIN_KEY_LEN {
+    // A key longer than any field name is no misspelling of one, and the edit distance of a
+    // megabyte key against every field is work a caller should not be able to demand.
+    let length = key.chars().take(NEAR_MISS_MAX_KEY_LEN + 1).count();
+    if !(NEAR_MISS_MIN_KEY_LEN..=NEAR_MISS_MAX_KEY_LEN).contains(&length) {
         return None;
     }
     accepted
@@ -494,6 +529,14 @@ fn levenshtein(a: &str, b: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_quoted_value_is_cut_without_serializing_all_of_it() {
+        let long = serde_json::json!(["é".repeat(5_000_000)]);
+        let cut = shown(&long);
+        assert_eq!(cut, format!("[\"{}…", "é".repeat(23)));
+        assert_eq!(shown(&serde_json::json!({ "a": 1 })), r#"{"a":1}"#);
+    }
+
     use super::*;
     use crate::mcp::types_tools::CodeGrepParams;
     use serde_json::json;
@@ -683,6 +726,24 @@ mod tests {
             Err(message) => message,
         };
         assert!(!direction.contains("did you mean `relation`"), "{direction}");
+    }
+
+    #[test]
+    fn an_oversized_unknown_key_is_quoted_bounded_and_gets_no_suggestion() {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert("pattern".to_string(), json!("x"));
+        arguments.insert("k".repeat(1_000_000), json!(1));
+        let message = error(serde_json::Value::Object(arguments));
+        assert!(message.contains("unknown field `kkkk"), "{message}");
+        assert!(message.len() < 2_000, "{} bytes", message.len());
+        assert!(!message.contains("did you mean"), "{message}");
+    }
+
+    #[test]
+    fn a_serde_error_that_quotes_the_value_is_bounded() {
+        let huge = "v".repeat(1_000_000);
+        let message = error(json!({ "pattern": { "bytes": huge } }));
+        assert!(message.len() < 2_000, "{} bytes", message.len());
     }
 
     #[test]

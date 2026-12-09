@@ -68,6 +68,26 @@ impl WorkClass {
     }
 }
 
+/// Why `arguments` would be refused for a call to `name` that is admitted onto a bounded lane, or
+/// `None` when they parse (or the call takes no such lane). Checked before admission, so a call that
+/// the tool would refuse anyway never waits for or holds a permit real work needs.
+pub(crate) fn invalid_arguments(
+    name: &str,
+    arguments: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> Option<String> {
+    use super::strict::parse;
+    use super::types_tools::{CodeGrepParams, CodeSearchParams, DocsSearchParams, IndexRescanParams};
+
+    let value = serde_json::Value::Object(arguments.cloned().unwrap_or_default());
+    match name {
+        "index_rescan" => parse::<IndexRescanParams>(value).err(),
+        "code_search" => parse::<CodeSearchParams>(value).err(),
+        "docs_search" => parse::<DocsSearchParams>(value).err(),
+        "code_grep" => parse::<CodeGrepParams>(value).err(),
+        _ => None,
+    }
+}
+
 /// Admission result. Holding the permit for the operation's lifetime bounds concurrency.
 pub(crate) enum Admission {
     Control,
@@ -289,6 +309,25 @@ pub(crate) mod events_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_the_tool_would_refuse_are_found_before_admission() {
+        let garbage = serde_json::json!({ "no_such_argument": 1 });
+        let garbage = garbage.as_object().expect("an object");
+        for name in ["index_rescan", "code_search", "docs_search", "code_grep"] {
+            assert!(invalid_arguments(name, Some(garbage)).is_some(), "{name}");
+        }
+        assert_eq!(
+            invalid_arguments("index_rescan", None),
+            None,
+            "no arguments is the empty object"
+        );
+        assert_eq!(
+            invalid_arguments("code_outline", Some(garbage)),
+            None,
+            "a control call is not checked here"
+        );
+    }
 
     #[tokio::test]
     async fn heavy_work_is_bounded_and_excess_requests_fail_busy() {

@@ -22,6 +22,10 @@ Three MCP tools carry it, mirrored by `basemind agent`. They need a build with t
 - `agent_inbox` returns the oldest unread messages across your threads with bodies inline and marks
   them read. A body over 4 KiB is cut; `id` reads one message whole. `unread: false` with `thread`
   reads history. `wait_secs` (at most 40) waits in the daemon instead of polling.
+- `limit` sets the page size of `agent_inbox` and `agent_threads` alike: default 20, at most 100. A
+  larger value means 100 and `0` means 1, in both; neither returns an empty page for `0`. A read
+  that marks (`basemind agent inbox` without `--peek`) leaves nothing unread behind it, so the same
+  command run twice prints `(no messages)` the second time whatever its `--limit`.
 - Any member may `invite`; only the creator archives a thread through the tool. Messages are kept
   30 days, at most 1,000 per thread.
 

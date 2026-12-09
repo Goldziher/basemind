@@ -707,10 +707,23 @@ fn write_archive(
 /// The name an entry path stands for, refusing a path that leaves the archive's tree.
 fn entry_name(path: &Path) -> Result<String, ArchiveError> {
     let shown = path.display().to_string();
-    if path.components().any(|part| !matches!(part, Component::Normal(_))) {
+    let Some(text) = path.to_str() else {
+        return Err(ArchiveError::UnsafePath(shown));
+    };
+    let mut rejoined = String::with_capacity(text.len());
+    for part in path.components() {
+        let Component::Normal(name) = part else {
+            return Err(ArchiveError::UnsafePath(shown));
+        };
+        if !rejoined.is_empty() {
+            rejoined.push('/');
+        }
+        rejoined.push_str(&name.to_string_lossy());
+    }
+    if rejoined != text {
         return Err(ArchiveError::UnsafePath(shown));
     }
-    path.to_str().map(str::to_string).ok_or(ArchiveError::UnsafePath(shown))
+    Ok(rejoined)
 }
 
 fn unexpected(path: &str, reason: &'static str) -> ArchiveError {
@@ -853,3 +866,7 @@ pub use import::import_archive;
 #[cfg(test)]
 #[path = "index_archive_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "index_archive_fuzz_tests.rs"]
+mod fuzz_tests;

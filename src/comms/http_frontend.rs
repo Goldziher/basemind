@@ -698,14 +698,14 @@ async fn accept_loop(listener: &TcpListener, router: &Arc<HttpRouter>, shutdown:
 /// spawn the daemon from its own environment (`basemind daemon ensure`) can and does short-circuit on
 /// the grant before calling this; a caller probing a daemon it did not spawn must go by the portfile.
 pub async fn await_http_ready(comms_dir: &Path, timeout: Duration) -> Result<String> {
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = std::time::Instant::now().checked_add(timeout);
     loop {
         if let Some(portfile) = http_auth::read_portfile(comms_dir)
             && tokio::net::TcpStream::connect(portfile.addr).await.is_ok()
         {
             return Ok(portfile.addr.to_string());
         }
-        if std::time::Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
             anyhow::bail!("streamable-HTTP MCP transport did not become ready within {timeout:?}");
         }
         tokio::time::sleep(HTTP_READY_POLL).await;

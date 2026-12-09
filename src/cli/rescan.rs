@@ -72,6 +72,43 @@ pub fn daemon_is_up() -> bool {
     false
 }
 
+/// Whether the daemon that is up shares this build's release minor, and so may be handed a rescan.
+/// A daemon of another minor writes another index, so a scan handed to it would land where this build
+/// never reads; the caller scans in process instead. Asks the daemon its version, never starts one.
+#[cfg(all(feature = "comms", any(unix, windows)))]
+pub fn daemon_takes_rescans() -> bool {
+    use crate::comms::client::{ClientHello, CommsClient};
+
+    if !daemon_is_up() {
+        return false;
+    }
+    let Ok(paths) = crate::comms::singleton::resolve_paths() else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return false;
+    };
+    runtime.block_on(async {
+        let connected = CommsClient::connect_with_respawn(&paths, ClientHello::anonymous(), |_| {
+            Err(std::io::Error::other("a rescan does not start a daemon"))
+        })
+        .await;
+        let Ok(mut client) = connected else {
+            return false;
+        };
+        match client.status().await {
+            Ok(status) => crate::comms::singleton::shares_release_minor(&status.version, env!("CARGO_PKG_VERSION")),
+            Err(_) => false,
+        }
+    })
+}
+
+/// Without the `comms` feature there is no daemon to defer to.
+#[cfg(not(all(feature = "comms", any(unix, windows))))]
+pub fn daemon_takes_rescans() -> bool {
+    false
+}
+
 /// Forward a rescan of `paths` (`None` = the whole working tree) to the running daemon and wait for
 /// its counts. The caller has already established that a daemon is up via [`daemon_is_up`]; a
 /// failure here is a real error, never a cue to scan locally.

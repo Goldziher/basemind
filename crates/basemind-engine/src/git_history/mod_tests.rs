@@ -268,3 +268,15 @@ fn a_tip_is_ordered_only_when_its_stamp_says_so_and_loses_it_when_restamped_unor
         "an unordered tip is read by the live walk"
     );
 }
+
+#[test]
+fn open_within_an_unrepresentable_wait_opens_a_free_index_instead_of_overflowing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    GitHistoryIndex::open_within(dir.path(), std::time::Duration::MAX).expect("a free index opens");
+}
+
+#[test]
+fn open_within_a_zero_wait_makes_one_attempt() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    GitHistoryIndex::open_within(dir.path(), std::time::Duration::ZERO).expect("a free index opens at once");
+}

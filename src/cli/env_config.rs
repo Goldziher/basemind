@@ -646,10 +646,9 @@ mod tests {
         };
         assert_eq!(tokenizer_hub_cache(lookup(None)), None);
         assert_eq!(tokenizer_hub_cache(lookup(Some(" "))), None);
-        assert_eq!(
-            tokenizer_hub_cache(lookup(Some("/srv/tokenizers"))),
-            Some((HF_HUB_CACHE_ENV, PathBuf::from("/srv/tokenizers")))
-        );
+        let dir = std::env::current_dir().expect("cwd").join("srv").join("tokenizers");
+        let value: &'static str = Box::leak(dir.to_str().expect("utf-8 path").to_owned().into_boxed_str());
+        assert_eq!(tokenizer_hub_cache(lookup(Some(value))), Some((HF_HUB_CACHE_ENV, dir)));
     }
 
     #[test]

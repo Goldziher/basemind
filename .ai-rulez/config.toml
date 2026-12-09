@@ -43,8 +43,16 @@ allow_overrides = ["adr-immutability"]
 # launchers (node for a local checkout, ${PLUGIN_ROOT} once installed) — a harness reads one of
 # them, so the collision is intended.
 [lint.severity]
+# AR902 flags the longer reference skills (cli, code-search) over the 5000-token budget; they are
+# loaded on demand, not always-on. AR507 checks the generated Cursor hooks file against a Cursor
+# schema the shipped plugin deliberately does not use (it carries Claude-style events). AR9C9 reads
+# the manual pages under docs/ and website/ as Codex AGENTS.md files; they are documentation, not
+# agent instructions.
 AR701 = "info"
 AR602 = "info"
+AR902 = "info"
+AR507 = "info"
+AR9C9 = "info"
 
 [lock]
 include_outputs = false

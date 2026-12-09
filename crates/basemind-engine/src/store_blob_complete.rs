@@ -45,15 +45,37 @@ pub(crate) fn blob_bytes_complete(bytes: &[u8]) -> bool {
     };
     match prefix[5] {
         // Single: a 16-byte header and one stored frame.
-        1 => u32_at(bytes, 12).is_some_and(|stored| bytes.len() == SINGLE_HEADER_LEN + stored),
+        1 => u32_at(bytes, 12).is_some_and(|stored| SINGLE_HEADER_LEN.checked_add(stored) == Some(bytes.len())),
         // File map: a 24-byte header and two stored frames.
         2 => match (u32_at(bytes, 12), u32_at(bytes, 20)) {
-            (Some(l1), Some(l2)) => bytes.len() == FILEMAP_HEADER_LEN + l1 + l2,
+            (Some(l1), Some(l2)) => {
+                FILEMAP_HEADER_LEN.checked_add(l1).and_then(|end| end.checked_add(l2)) == Some(bytes.len())
+            }
             _ => false,
         },
         3 | 4 => chunk_bytes_complete(prefix[5], bytes),
         // A kind this release does not know: let the decoder report it as corrupt.
         _ => true,
+    }
+}
+
+/// The first four bytes of every zstd frame, little-endian `0xFD2FB528`.
+#[cfg(feature = "code-search")]
+pub(crate) const ZSTD_FRAME_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+
+/// Whether a chunk envelope of the digest-less length (`legacy_end`) is whole: its compressed frame
+/// starts right after the model name, so the frame magic is there. A digest-bearing blob cut by the
+/// digest's length has the same length but holds the digest's text at that offset instead.
+/// `total_len` is the file's length; a `head` that ends before the magic and before the file does
+/// leaves the question to the full header parse.
+#[cfg(feature = "code-search")]
+pub(crate) fn digestless_chunk_whole(head: &[u8], frame_start: usize, total_len: usize) -> bool {
+    match frame_start
+        .checked_add(ZSTD_FRAME_MAGIC.len())
+        .and_then(|end| head.get(frame_start..end))
+    {
+        Some(magic) => magic == ZSTD_FRAME_MAGIC,
+        None => head.len() < total_len,
     }
 }
 
@@ -69,10 +91,14 @@ fn chunk_bytes_complete(kind: u8, bytes: &[u8]) -> bool {
     let (Some(stored), Some(model_len)) = (u32_at(bytes, 12), u16_at(bytes, 18)) else {
         return false;
     };
-    let Some(legacy_end) = header.checked_add(model_len).and_then(|end| end.checked_add(stored)) else {
+    let Some(model_end) = header.checked_add(model_len) else {
         return false;
     };
-    bytes.len() == legacy_end || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(bytes.len())
+    let Some(legacy_end) = model_end.checked_add(stored) else {
+        return false;
+    };
+    (bytes.len() == legacy_end && digestless_chunk_whole(bytes, model_end, bytes.len()))
+        || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(bytes.len())
 }
 
 /// Whether a chunk envelope's leading bytes describe a blob of `total_len`: the prefix a header read
@@ -91,10 +117,14 @@ pub(crate) fn chunk_prefix_complete(head: &[u8], total_len: usize) -> bool {
     let (Some(stored), Some(model_len)) = (u32_at(head, 12), u16_at(head, 18)) else {
         return false;
     };
-    let Some(legacy_end) = header.checked_add(model_len).and_then(|end| end.checked_add(stored)) else {
+    let Some(model_end) = header.checked_add(model_len) else {
         return false;
     };
-    total_len == legacy_end || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(total_len)
+    let Some(legacy_end) = model_end.checked_add(stored) else {
+        return false;
+    };
+    (total_len == legacy_end && digestless_chunk_whole(head, model_end, total_len))
+        || legacy_end.checked_add(crate::config::rules::DIGEST_LEN) == Some(total_len)
 }
 
 /// A build without the chunk writer has no chunk envelope to describe; leave the bytes to the

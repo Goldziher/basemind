@@ -221,6 +221,9 @@ pub struct PendingDocBatch {
     /// True when the document has more chunks than `[documents] max_chunks_per_document`, so it was
     /// not embedded and is found by the lexical lane only. Drives the `docs_over_chunk_cap` counter.
     pub over_chunk_cap: bool,
+    /// Number of xberg processing warnings the extraction carried (a partial extraction). A document
+    /// with any is `degraded`; drives the `docs_with_warnings` scan counter.
+    pub warnings: usize,
 }
 
 /// Where the scan hands a document: extraction, its blob, its chunk rows and their removal.

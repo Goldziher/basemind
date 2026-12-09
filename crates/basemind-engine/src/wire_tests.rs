@@ -202,6 +202,27 @@ fn a_malformed_block_is_an_error_naming_the_line() {
     assert!(decode("hits: 3\n# a.rs\n1: x").unwrap_err().contains("hits"));
 }
 
+/// `toon_format::decode_default` is strict, so an array cut short of its declared `[N]` is an error,
+/// not a shorter document.
+#[test]
+fn a_toon_array_cut_short_of_its_declared_length_is_an_error() {
+    assert!(decode("tags[3]: a,b,c").is_ok());
+    assert!(decode("tags[3]: a,b").is_err());
+    assert!(decode("rows[3]{a,b}:\n  1,2\n  3,4\n  5,6").is_ok());
+    assert!(decode("rows[3]{a,b}:\n  1,2\n  3,4").is_err());
+    assert!(decode("items[2]:\n  - a\n  - b").is_ok());
+    assert!(decode("items[2]:\n  - a").is_err());
+}
+
+/// TOON states a length only for arrays: an answer cut off between whole top-level lines has lost
+/// keys it never declared, and decodes as a smaller object. This documents that limit.
+#[test]
+fn a_toon_object_cut_between_whole_lines_decodes_without_the_lost_keys() {
+    let whole = decode("total: 2\nnext_cursor: c").unwrap();
+    assert_eq!(whole, json!({"total": 2, "next_cursor": "c"}));
+    assert_eq!(decode("total: 2").unwrap(), json!({"total": 2}));
+}
+
 #[test]
 fn an_empty_first_group_keeps_its_bare_symbol_header() {
     let value = json!({"hits": {"a.rs": {"": []}, "b.rs": {}}});

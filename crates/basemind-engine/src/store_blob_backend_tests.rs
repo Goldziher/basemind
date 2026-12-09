@@ -128,9 +128,19 @@ fn file_names_parse_to_their_tier_and_hash() {
         "abc.fm.msgpack".to_string(),
         format!("{}.fm.msgpack.1.tmp", hex(&h)),
         format!("{}.other.msgpack", hex(&h)),
+        format!("{}.fm.msgpack", hex(&h).to_uppercase()),
     ];
     for name in &bad {
         assert_eq!(BlobTier::parse_file_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn a_file_name_with_an_uppercase_hash_names_no_blob() {
+    let h = hash("name");
+    for tier in BlobTier::ALL {
+        let name = format!("{}{}", hex(&h).to_uppercase(), tier.suffix());
+        assert_eq!(BlobTier::parse_file_name(&name), None, "{name}");
     }
 }
 

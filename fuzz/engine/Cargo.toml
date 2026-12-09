@@ -1,0 +1,129 @@
+[package]
+name = "basemind-fuzz-engine"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "cargo-fuzz targets for the untrusted-input decoders of basemind-engine."
+
+[package.metadata]
+cargo-fuzz = true
+
+# Standalone: not a member of the repository workspace, and built only by `cargo +nightly fuzz`.
+[workspace]
+
+[lib]
+name = "basemind_fuzz_engine"
+path = "src/lib.rs"
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+basemind-engine = { path = "../../crates/basemind-engine", features = [
+  "unstable-internals",
+  "test-support",
+  "documents",
+  "code-search",
+] }
+libfuzzer-sys = "0.4"
+memchr = "2"
+nucleo-matcher = "0.3.1"
+regex = "1"
+rmp-serde = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tar = "0.4"
+tempfile = "3"
+zstd = "0.14.5"
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "blob_filemap"
+path = "fuzz_targets/blob_filemap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_chunk"
+path = "fuzz_targets/blob_chunk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_single"
+path = "fuzz_targets/blob_single.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_envelope"
+path = "fuzz_targets/blob_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "serde_records"
+path = "fuzz_targets/serde_records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_decode"
+path = "fuzz_targets/wire_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_encode_decode"
+path = "fuzz_targets/wire_encode_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config_toml"
+path = "fuzz_targets/config_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "path_inputs"
+path = "fuzz_targets/path_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "query_inputs"
+path = "fuzz_targets/query_inputs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "state_files"
+path = "fuzz_targets/state_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_manifest"
+path = "fuzz_targets/archive_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_import"
+path = "fuzz_targets/archive_import.rs"
+test = false
+doc = false
+bench = false

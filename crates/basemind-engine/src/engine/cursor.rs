@@ -175,7 +175,6 @@ fn base64url_decode(s: &str) -> Result<Vec<u8>, &'static str> {
             b'0'..=b'9' => b - b'0' + 52,
             b'-' => 62,
             b'_' => 63,
-            b'=' => continue,
             _ => return Err("non-base64url byte"),
         };
         buf = (buf << 6) | (v as u32);
@@ -185,6 +184,11 @@ fn base64url_decode(s: &str) -> Result<Vec<u8>, &'static str> {
             decoded.push((buf >> bits) as u8);
             buf &= (1 << bits) - 1;
         }
+    }
+    // A cursor is only ever what `base64url_encode` wrote: a lone trailing sextet or set bits past
+    // the last whole byte name no byte string, so the text is not one of ours.
+    if bits >= 6 || buf != 0 {
+        return Err("non-canonical base64url");
     }
     Ok(decoded)
 }
@@ -235,6 +239,19 @@ mod tests {
     #[test]
     fn base64url_rejects_invalid_chars() {
         assert!(base64url_decode("**").is_err());
+    }
+
+    #[test]
+    fn base64url_rejects_padding_and_non_canonical_tails() {
+        let encoded = base64url_encode(b"ab");
+        assert!(base64url_decode(&encoded).is_ok());
+        assert!(
+            base64url_decode(&format!("{encoded}=")).is_err(),
+            "padding is never emitted"
+        );
+        assert!(base64url_decode("YW=I").is_err(), "padding inside the text");
+        assert!(base64url_decode("Y").is_err(), "a lone sextet");
+        assert!(base64url_decode("YR").is_err(), "set bits past the last byte");
     }
 
     #[test]
@@ -294,3 +311,7 @@ mod tests {
         assert_eq!(prefix_upper_bound(&[0xFF, 0xFF]), None);
     }
 }
+
+#[cfg(test)]
+#[path = "cursor_fuzz_tests.rs"]
+mod fuzz_tests;

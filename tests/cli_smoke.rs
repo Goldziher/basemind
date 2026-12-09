@@ -389,7 +389,7 @@ fn a_caller_supplied_id_names_the_workspace_a_cli_command_opens() {
     assert_eq!(named["group_id"], "issued-group");
     let cache_dir = named["cache_dir"].as_str().expect("cache_dir");
     assert!(
-        cache_dir.ends_with("/workspaces/issued-ws"),
+        cache_dir.replace('\\', "/").ends_with("/workspaces/issued-ws"),
         "the command opened the id's cache directory: {cache_dir}"
     );
 

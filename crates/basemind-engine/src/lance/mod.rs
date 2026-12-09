@@ -119,12 +119,12 @@ fn lock_open(dir: &Path, wait: std::time::Duration) -> Result<Option<crate::stor
     else {
         return Ok(None);
     };
-    let deadline = std::time::Instant::now() + wait;
+    let deadline = std::time::Instant::now().checked_add(wait);
     loop {
         if fs2::FileExt::try_lock_exclusive(&file).is_ok() {
             return Ok(Some(crate::store_lock::LockGuard::held(file)));
         }
-        if std::time::Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
             return Err(anyhow!(
                 "another open of the vector store at {} held its lock for over {} s; not opening beside it",
                 dir.display(),

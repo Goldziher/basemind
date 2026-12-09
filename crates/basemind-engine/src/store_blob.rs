@@ -335,6 +335,10 @@ fn chunk_header(path: &Path, bytes: &[u8], total_len: usize) -> Result<ChunkHead
     let model_end = header_len.checked_add(model_len).ok_or_else(|| corrupt_blob(path))?;
     let legacy_end = model_end.checked_add(stored_len).ok_or_else(|| corrupt_blob(path))?;
     let digest_len = if legacy_end == total_len {
+        // A digest-bearing blob cut by the digest's length ends here too, but its frame never starts.
+        if !crate::store_blob_complete::digestless_chunk_whole(bytes, model_end, total_len) {
+            return Err(corrupt_blob(path));
+        }
         0
     } else {
         crate::config::rules::DIGEST_LEN
@@ -977,3 +981,7 @@ mod tests;
 #[cfg(test)]
 #[path = "store_blob_write_tests.rs"]
 mod write_tests;
+
+#[cfg(test)]
+#[path = "store_blob_fuzz_tests.rs"]
+mod fuzz_tests;

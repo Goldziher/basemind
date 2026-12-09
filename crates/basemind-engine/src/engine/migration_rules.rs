@@ -550,3 +550,7 @@ fn compile(source: &str, lines: bool) -> Result<Regex, regex::Error> {
 #[cfg(test)]
 #[path = "migration_rules_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "migration_rules_fuzz_tests.rs"]
+mod fuzz_tests;

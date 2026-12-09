@@ -267,7 +267,7 @@ pub use crate::boot_identity::pid_is_live;
 /// holder (the caller reaps the file), which is why [`DaemonRecord`]'s shape only ever grows in
 /// backward-compatible ways.
 fn read_record(path: &Path) -> Option<DaemonRecord> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    serde_json::from_slice(&crate::embed_progress::read_state_file(path).ok()??).ok()
 }
 
 /// The record `<dir>/daemon.pid` holds, whatever its namespace or liveness: the entry as written.
@@ -555,10 +555,10 @@ fn records_in(dir: &Path, pre_generation: bool) -> (Vec<RegisteredDaemon>, bool)
         if path.extension().and_then(|e| e.to_str()) != Some("pid") {
             continue;
         }
-        match std::fs::read(&path) {
+        match crate::embed_progress::read_state_file(&path) {
             Ok(bytes) => records.extend(
-                serde_json::from_slice::<DaemonRecord>(&bytes)
-                    .ok()
+                bytes
+                    .and_then(|bytes| serde_json::from_slice::<DaemonRecord>(&bytes).ok())
                     .map(|record| RegisteredDaemon { record, pre_generation }),
             ),
             Err(error) => complete &= error.kind() == std::io::ErrorKind::NotFound,
@@ -730,11 +730,11 @@ impl DaemonLock {
         (wait, poll): (std::time::Duration, std::time::Duration),
         mut holder_answers: impl FnMut() -> bool,
     ) -> std::io::Result<DaemonLockOutcome> {
-        let deadline = std::time::Instant::now() + wait;
+        let deadline = std::time::Instant::now().checked_add(wait);
         loop {
             let outcome = Self::acquire_at(kind, dir, version, machine_dir)?;
             if matches!(outcome, DaemonLockOutcome::Acquired(_))
-                || std::time::Instant::now() >= deadline
+                || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
                 || holder_answers()
             {
                 return Ok(outcome);

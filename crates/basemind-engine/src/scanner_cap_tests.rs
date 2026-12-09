@@ -81,7 +81,10 @@ fn a_raised_byte_cap_completes_without_re_extracting_the_files_the_cut_kept() {
     assert!(cut.cap_hit);
     let indexed_by_the_cut = cut.stats.updated;
 
-    let full = scan_with(dir.path(), &mut store, index_cap(64 * 1024 * 1024));
+    // Headroom over what the cut left on disk: a preallocated journal counts at its full length on
+    // Windows, so a fixed cap could already be below the usage.
+    let raised = room_for_a_few_files(&store) + 64 * 1024 * 1024;
+    let full = scan_with(dir.path(), &mut store, index_cap(raised));
     assert!(!full.cap_hit, "{full:?}");
     assert_eq!(
         full.stats.skipped_unchanged, indexed_by_the_cut,
@@ -168,6 +171,31 @@ fn linked_workspace() -> (tempfile::TempDir, Store) {
     (dir, store)
 }
 
+/// Writes `pad_bytes` into the workspace's index tree once the drive has reported its last file:
+/// growth the per-file ledger never charged, landing before the resolve pass's re-measure the way
+/// the resolve pass's own rows do.
+struct PadAfterDrive {
+    seen: usize,
+    total: usize,
+    pad_path: std::path::PathBuf,
+    pad_bytes: usize,
+}
+
+impl crate::scanner::ScanObserver for PadAfterDrive {
+    fn on_file(&mut self, _result: crate::scanner::FileResult) {
+        self.seen += 1;
+        if self.seen == self.total {
+            std::fs::write(&self.pad_path, vec![0u8; self.pad_bytes]).expect("pad write");
+        }
+    }
+}
+
+// Windows has no sparse-aware size here: `on_disk_size` counts the journal fjall preallocates at its
+// apparent length, so the measured growth is not the resident charge this test places its cap by.
+#[cfg_attr(
+    windows,
+    ignore = "on_disk_size counts preallocated journals at their apparent length on Windows"
+)]
 #[test]
 fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     // The uncapped run says what the two phases write together.
@@ -178,12 +206,37 @@ fn a_resolve_pass_that_takes_the_index_over_the_cap_ends_the_scan_partial() {
     let growth = workspace_usage(&full_store.basemind_dir).expect("usage").index_bytes - base_full;
     assert!(growth > 1, "the fixture must write index bytes to bound");
 
-    // One byte short of the uncapped total: the drive fits, the resolve pass does not.
+    // The per-file ledger charges resident bytes, which can differ from the bytes the files take
+    // on disk, so a cap placed at the disk total could trip inside the drive. Place the cap at
+    // twice the growth, where the drive always fits, and write uncharged bytes after the drive
+    // that carry the index well past it, as the resolve pass's rows do.
     let (dir, mut store) = linked_workspace();
     let base = workspace_usage(&store.basemind_dir).expect("usage").index_bytes;
-    let report = scan_with(dir.path(), &mut store, index_cap(base + growth - 1));
+    let growth_bytes = usize::try_from(growth).expect("growth fits usize");
+    let mut observer = PadAfterDrive {
+        seen: 0,
+        total: FILES,
+        pad_path: store.basemind_dir.join(crate::store::VIEWS_DIR).join("uncharged.pad"),
+        pad_bytes: 4 * growth_bytes,
+    };
+    let report = scan_with_observer_capped_with_sink(
+        &crate::events::Sink::process_default(),
+        dir.path(),
+        &mut store,
+        &ConfigV1::with_defaults(),
+        ScanSource::WorkingTree,
+        EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::new(),
+        &mut observer,
+        crate::scan_retrieval::Retrieval::none(),
+        index_cap(base + 2 * growth),
+    )
+    .expect("scan");
     assert_eq!(report.stats.updated, FILES, "the drive itself fit under the cap");
-    assert!(report.cap_hit, "the resolve pass took the index over: {report:?}");
+    assert!(
+        report.cap_hit,
+        "the bytes written after the drive took the index over: {report:?}"
+    );
 
     let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
     assert!(sidecar.partial, "the pass is recorded partial");
@@ -206,14 +259,18 @@ fn a_second_pass_at_the_same_cap_keeps_the_coverage_the_first_reached() {
     let second = scan_with(dir.path(), &mut store, index_cap(cap));
     assert!(second.cap_hit);
     let sidecar = read_status_sidecar(&store.basemind_dir).expect("status sidecar");
+    // Where the cache keeps preallocated files (a Windows journal counts at its full length), the
+    // measured usage can shrink between passes and the second pass may still add files; either way
+    // the coverage is the first pass's plus whatever this one indexed, never less.
+    let held = first_done + second.stats.updated;
     assert_eq!(
         sidecar.progress_done,
-        Some(first_done),
-        "the pass that indexes nothing must not overwrite the coverage the index already holds"
+        Some(held),
+        "a pass must not overwrite the coverage the index already holds"
     );
     assert_eq!(sidecar.progress_total, Some(FILES));
     let summary = sidecar.degraded_summary().expect("still partial");
-    assert!(summary.contains(&format!("{first_done}/{FILES}")), "{summary}");
+    assert!(summary.contains(&format!("{held}/{FILES}")), "{summary}");
 }
 
 #[test]

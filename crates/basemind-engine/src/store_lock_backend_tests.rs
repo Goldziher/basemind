@@ -106,3 +106,19 @@ fn a_timed_acquire_waits_out_a_wait_shorter_than_the_retry_interval() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_timed_acquire_of_an_unrepresentable_wait_waits_for_the_holder_instead_of_overflowing() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = FlockLock
+        .acquire(dir.path(), LockHolder::Scan, Some(Duration::ZERO))
+        .unwrap();
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(guard);
+    });
+    FlockLock
+        .acquire(dir.path(), LockHolder::Rescan, Some(Duration::MAX))
+        .expect("the lock is granted once the holder releases");
+    releaser.join().unwrap();
+}

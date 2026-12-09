@@ -29,6 +29,7 @@ fn the_sorted_key_set_follows_every_store_mutation() {
         hash_hex: "cc".to_string(),
         guard_digest: String::new(),
         timeout_secs: 1,
+        ..Default::default()
     };
     let under = |store: &Store, dir: &str| -> Vec<String> {
         store

@@ -147,7 +147,11 @@ impl SymbolStackVariable {
     /// variable on the left-hand side, and add this “offset” to the values of all of the variables
     /// on the right-hand side.
     pub fn with_offset(self, symbol_variable_offset: u32) -> SymbolStackVariable {
-        let offset_value = self.0.get() + symbol_variable_offset;
+        let offset_value = self
+            .0
+            .get()
+            .checked_add(symbol_variable_offset)
+            .expect("symbol stack variable overflow");
         SymbolStackVariable(unsafe { NonZeroU32::new_unchecked(offset_value) })
     }
 
@@ -205,7 +209,9 @@ impl ScopeStackVariable {
     /// Creates a new scope stack variable that is fresher than all other variables in a partial
     /// path.  (You must calculate the maximum variable number already in use.)
     fn fresher_than(max_used: u32) -> ScopeStackVariable {
-        ScopeStackVariable(unsafe { NonZeroU32::new_unchecked(max_used + 1) })
+        ScopeStackVariable(unsafe {
+            NonZeroU32::new_unchecked(max_used.checked_add(1).expect("scope stack variable overflow"))
+        })
     }
 
     /// Applies an offset to this variable.
@@ -215,7 +221,11 @@ impl ScopeStackVariable {
     /// variable on the left-hand side, and add this “offset” to the values of all of the variables
     /// on the right-hand side.
     pub fn with_offset(self, scope_variable_offset: u32) -> ScopeStackVariable {
-        let offset_value = self.0.get() + scope_variable_offset;
+        let offset_value = self
+            .0
+            .get()
+            .checked_add(scope_variable_offset)
+            .expect("scope stack variable overflow");
         ScopeStackVariable(unsafe { NonZeroU32::new_unchecked(offset_value) })
     }
 

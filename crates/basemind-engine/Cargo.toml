@@ -212,7 +212,10 @@ ty_module_resolver = { version = "=0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
 ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
-xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
+  "tokio-runtime",
+  "simd-utf8",
+], optional = true }
 zstd = "0.14.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]

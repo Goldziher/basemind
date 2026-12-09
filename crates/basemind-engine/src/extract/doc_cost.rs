@@ -25,6 +25,11 @@ const ARCHIVE_FACTOR: u64 = 8;
 /// Working-set bytes per byte of file for everything else (PDF, HTML, text, email, ...).
 const DEFAULT_FACTOR: u64 = 32;
 
+/// Working-set bytes per `<` of an HTML document. xberg builds a node per element and the scan holds
+/// its text and chunks besides: 3 million `<p>x</p>` elements (21 MB, 6 million `<`) peaked at 4.5 GB,
+/// about 750 per `<`, where the size-based factor priced the file at 0.7 GB. Rounded up.
+const HTML_BYTES_PER_TAG: u64 = 768;
+
 /// Floor: even an empty document pays for runtime buffers.
 const MIN_ESTIMATE: u64 = 32 * 1024 * 1024;
 
@@ -41,10 +46,22 @@ pub fn estimate_peak_bytes(bytes: &[u8], mime: &str) -> u64 {
             ARCHIVE_FACTOR
         };
         uncompressed.saturating_mul(factor)
+    } else if is_html(mime) {
+        size.saturating_mul(DEFAULT_FACTOR).max(html_tag_cost(bytes))
     } else {
         size.saturating_mul(DEFAULT_FACTOR)
     };
     estimate.max(MIN_ESTIMATE)
+}
+
+/// HTML and XHTML: their cost follows the element count, not the size on disk.
+fn is_html(mime: &str) -> bool {
+    mime.starts_with("text/html") || mime.starts_with("application/xhtml")
+}
+
+/// Working-set bytes of `bytes` as HTML, from one cheap pass counting `<`.
+fn html_tag_cost(bytes: &[u8]) -> u64 {
+    (memchr::memchr_iter(b'<', bytes).count() as u64).saturating_mul(HTML_BYTES_PER_TAG)
 }
 
 /// Estimated peak resident bytes extracting a file of `len` bytes and type `mime`, from its size alone.
@@ -287,6 +304,39 @@ mod tests {
         assert_eq!(estimate_peak_from_len(mib, docx), mib * OFFICE_FACTOR);
         assert_eq!(estimate_peak_from_len(10, "text/plain"), MIN_ESTIMATE);
         assert_eq!(estimate_peak_from_len(u64::MAX, "text/plain"), u64::MAX);
+    }
+
+    #[test]
+    fn html_cost_follows_the_element_count_not_the_file_size() {
+        let html = format!("<html><body>{}</body></html>", "<p>x</p>".repeat(100_000));
+        assert!(html.len() < 1024 * 1024, "under a megabyte on disk");
+        let tags = 200_000 + 4;
+        assert_eq!(
+            estimate_peak_bytes(html.as_bytes(), "text/html"),
+            tags * HTML_BYTES_PER_TAG
+        );
+        assert!(
+            estimate_peak_bytes(html.as_bytes(), "text/html") > html.len() as u64 * DEFAULT_FACTOR,
+            "the element count prices it above the size-based estimate"
+        );
+        assert_eq!(
+            estimate_peak_bytes(html.as_bytes(), "application/xhtml+xml; charset=utf-8"),
+            tags * HTML_BYTES_PER_TAG
+        );
+    }
+
+    #[test]
+    fn html_prose_without_markup_keeps_the_size_factor() {
+        let prose = vec![b'a'; 4 * 1024 * 1024];
+        assert_eq!(
+            estimate_peak_bytes(&prose, "text/html"),
+            4 * 1024 * 1024 * DEFAULT_FACTOR
+        );
+        assert_eq!(
+            estimate_peak_bytes(b"<p>hi</p>", "text/html"),
+            MIN_ESTIMATE,
+            "a small page is priced at the floor"
+        );
     }
 
     #[test]

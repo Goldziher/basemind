@@ -770,3 +770,47 @@ fn the_repository_cache_is_bounded() {
     }
     assert!(lock(&hub.repos).len() <= REPO_CACHE_CAP);
 }
+
+#[tokio::test]
+async fn a_wait_beside_a_read_that_has_nothing_to_wait_for_is_refused_not_held_open() {
+    let (hub, _dir) = hub();
+    let thread = hub
+        .post(caller("a"), new_thread(&["b"]), &live())
+        .await
+        .expect("start")
+        .thread;
+    let message = crate::comms::v2::api::MessageId::new(thread, 1).expect("message id");
+    let reads = [
+        (
+            InboxBody {
+                select: InboxSelect::Message(message),
+                ..InboxBody::default()
+            },
+            "id",
+        ),
+        (
+            InboxBody {
+                unread: false,
+                ..InboxBody::default()
+            },
+            "unread",
+        ),
+        (
+            InboxBody {
+                mark: Mark::Notify,
+                ..InboxBody::default()
+            },
+            "announce",
+        ),
+    ];
+    for (body, with) in reads {
+        let refused = tokio::time::timeout(
+            Duration::from_secs(5),
+            hub.read(caller("b"), body, Duration::from_secs(30), &live()),
+        )
+        .await
+        .expect("the refusal does not wait")
+        .expect_err("a wait is refused beside this read");
+        assert_eq!(refused, CommsError::not_applicable("wait_secs", with));
+    }
+}

@@ -108,6 +108,13 @@ pub(super) async fn route(identity: &basemind::workspace_id::StoreIdentity) -> R
         }
     };
     let pid = match client.status().await {
+        Ok(status) if !basemind::comms::singleton::shares_release_minor(&status.version, env!("CARGO_PKG_VERSION")) => {
+            tracing::debug!(
+                daemon_version = %status.version,
+                "scan: the daemon is of another release minor and writes another index; scanning directly"
+            );
+            return Route::Direct;
+        }
         Ok(status) => status.pid,
         Err(error) => {
             tracing::debug!(%error, "scan: the daemon did not report its pid; scanning directly");

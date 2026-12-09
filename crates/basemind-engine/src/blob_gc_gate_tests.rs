@@ -49,3 +49,21 @@ fn a_registration_counts_until_it_is_dropped() {
     drop(second);
     assert!(!gate.has_host());
 }
+
+#[test]
+fn a_sweep_bound_too_long_to_represent_as_a_deadline_still_waits_for_the_scans() {
+    let gate = Arc::new(BlobGcGate::default());
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let scan = {
+        let gate = Arc::clone(&gate);
+        std::thread::spawn(move || {
+            let _scanning = gate.scanning();
+            held_tx.send(()).expect("announce the scan");
+            std::thread::sleep(Duration::from_millis(30));
+        })
+    };
+    held_rx.recv().expect("the scan holds the gate");
+
+    assert!(gate.try_sweep(Duration::MAX).is_some(), "the sweep waits out the scan");
+    scan.join().expect("scan");
+}

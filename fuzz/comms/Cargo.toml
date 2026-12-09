@@ -1,0 +1,106 @@
+[package]
+name = "basemind-fuzz-comms"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+basemind = { path = "../..", features = ["comms", "test-support"] }
+clap = { version = "4", features = ["derive"] }
+libfuzzer-sys = "0.4"
+rmp-serde = "1"
+serde = "1"
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "wire_frames"
+path = "fuzz_targets/wire_frames.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_json"
+path = "fuzz_targets/wire_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_ids"
+path = "fuzz_targets/comms_ids.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_cursor"
+path = "fuzz_targets/comms_cursor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_fields"
+path = "fuzz_targets/comms_fields.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_text"
+path = "fuzz_targets/comms_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_tools_json"
+path = "fuzz_targets/comms_tools_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "comms_ops_sequence"
+path = "fuzz_targets/comms_ops_sequence.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "agent_cli_args"
+path = "fuzz_targets/agent_cli_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hook_event"
+path = "fuzz_targets/hook_event.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "workspace_ids"
+path = "fuzz_targets/workspace_ids.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_auth_inputs"
+path = "fuzz_targets/http_auth_inputs.rs"
+test = false
+doc = false
+bench = false

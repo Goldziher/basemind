@@ -101,26 +101,9 @@ mod windows {
     /// `PROCESS_QUERY_LIMITED_INFORMATION`.
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 
-    /// `PROCESS_MEMORY_COUNTERS`; `usize` stands in for `SIZE_T`.
-    #[repr(C)]
-    #[derive(Default)]
-    struct ProcessMemoryCounters {
-        cb: u32,
-        page_fault_count: u32,
-        peak_working_set_size: usize,
-        working_set_size: usize,
-        quota_peak_paged_pool_usage: usize,
-        quota_paged_pool_usage: usize,
-        quota_peak_non_paged_pool_usage: usize,
-        quota_non_paged_pool_usage: usize,
-        pagefile_usage: usize,
-        peak_pagefile_usage: usize,
-    }
-
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
-        fn K32GetProcessMemoryInfo(process: isize, counters: *mut ProcessMemoryCounters, cb: u32) -> i32;
         fn CloseHandle(handle: isize) -> i32;
     }
 
@@ -128,19 +111,15 @@ mod windows {
     /// already holds.
     pub(super) fn resident_bytes_of(pid: u32) -> Option<u64> {
         // SAFETY: `OpenProcess` returns either a valid handle or 0; a zero handle is never passed
-        // to `K32GetProcessMemoryInfo` or `CloseHandle`.
+        // to `windows_working_set_of` or `CloseHandle`.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle == 0 {
                 return None;
             }
-            let mut counters = ProcessMemoryCounters {
-                cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
-                ..ProcessMemoryCounters::default()
-            };
-            let ok = K32GetProcessMemoryInfo(handle, &mut counters, counters.cb);
+            let bytes = crate::sysres::windows_working_set_of(handle as *mut core::ffi::c_void);
             CloseHandle(handle);
-            (ok != 0).then_some(counters.working_set_size as u64)
+            bytes
         }
     }
 }

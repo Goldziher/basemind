@@ -6,7 +6,10 @@
 //!
 //! Each case scans a small repo, applies edits, rescans, and checks two things: the mode the rescan
 //! reports, and that the persisted resolution rows equal those of a fresh scan of the final tree,
-//! so a scoped or skipped pass is never compared with itself. A case that expects rows to move
+//! so a scoped or skipped pass is never compared with itself. Both scans run with
+//! `precise_resolution` on, except in the cases that flip it: only the precise engines record the
+//! imports, probes and inputs whose change these cases exercise, so a locals-only index has none
+//! to move. A case that expects rows to move
 //! asserts they did, so equality is never two unchanged indexes agreeing. Cases skip (rather than
 //! fail) when a grammar cannot be fetched.
 #![cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -54,9 +57,19 @@ struct Case<'a> {
     files: &'a [(&'a str, &'a str)],
     edits: &'a [Edit<'a>],
     hook: Hook,
+    /// The precision setting of the first scan.
+    precise_before: bool,
+    /// The precision setting of the rescan, and of the fresh scan the rows are compared with.
     precise_after: bool,
     expect: ResolveMode,
     rows: RowsMove,
+}
+
+/// The resolver's input recording is process-wide, so two scans resolving at once record each
+/// other's reads. The tests of this file take turns.
+fn one_resolve_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn config(precise: bool) -> ConfigV1 {
@@ -107,7 +120,7 @@ fn run(case: &Case<'_>, probe: &str) {
         write(dir.path(), case.name, rel, body);
     }
     let mut store = Store::open(dir.path(), VIEW_WORKING).unwrap();
-    let first = scan_working(dir.path(), &mut store, false);
+    let first = scan_working(dir.path(), &mut store, case.precise_before);
     if store.lookup(probe).is_none() {
         basemind::testing::unavailable(
             "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
@@ -211,6 +224,7 @@ const INPUTS_CHANGED: ResolveMode = ResolveMode::Wholesale(WholesaleReason::Inpu
 #[cfg(feature = "code-intel-js")]
 #[test]
 fn typescript_modes() {
+    let _serial = one_resolve_at_a_time();
     const FILLER: &[(&str, &str)] = &[
         ("f0.ts", "export const f0 = 0;\n"),
         ("f1.ts", "export const f1 = 1;\n"),
@@ -304,7 +318,8 @@ fn typescript_modes() {
             files: &barrel,
             edits: &[],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
@@ -313,7 +328,8 @@ fn typescript_modes() {
             files: &barrel,
             edits: &[Edit::Write("impl.ts", HELPER_MOVED)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: SCOPED,
             rows: RowsMove::Change,
         },
@@ -326,7 +342,8 @@ fn typescript_modes() {
                 Edit::Write("f1.ts", "export const f1 = 11;\n"),
             ],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::TooManyChanges),
             rows: RowsMove::Change,
         },
@@ -335,7 +352,8 @@ fn typescript_modes() {
             files: &util,
             edits: &[Edit::Remove("app.ts")],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: SCOPED,
             rows: RowsMove::Change,
         },
@@ -344,7 +362,8 @@ fn typescript_modes() {
             files: &aliased,
             edits: &[Edit::Write("tsconfig.json", TSCONFIG_LIB)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: CONFIG_CHANGED,
             rows: RowsMove::Change,
         },
@@ -353,7 +372,8 @@ fn typescript_modes() {
             files: &barrel_with_manifest,
             edits: &[Edit::Write("package.json", r#"{"name":"ab"}"#)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: CONFIG_CHANGED,
             rows: RowsMove::Any,
         },
@@ -365,7 +385,8 @@ fn typescript_modes() {
                 Edit::Write("impl.ts", HELPER_MOVED),
             ],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: CONFIG_CHANGED,
             rows: RowsMove::Change,
         },
@@ -374,7 +395,8 @@ fn typescript_modes() {
             files: &extending,
             edits: &[],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
@@ -383,7 +405,8 @@ fn typescript_modes() {
             files: &extending,
             edits: &[Edit::Write("shared.paths.json", SHARED_PATHS_ELSEWHERE)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Change,
         },
@@ -392,7 +415,8 @@ fn typescript_modes() {
             files: &extending,
             edits: &[Edit::WriteKeepingMtime("shared.paths.json", SHARED_PATHS_ELSEWHERE)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Change,
         },
@@ -404,7 +428,8 @@ fn typescript_modes() {
                 Edit::Write("lib/thing.ts", "export const thing = 2;\n"),
             ],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Change,
         },
@@ -413,7 +438,8 @@ fn typescript_modes() {
             files: &hidden_manifest,
             edits: &[],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
@@ -422,7 +448,8 @@ fn typescript_modes() {
             files: &hidden_manifest,
             edits: &[Edit::Write("packages/ui/package.json", IGNORED_MANIFEST_OTHER)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Change,
         },
@@ -431,7 +458,8 @@ fn typescript_modes() {
             files: &shadowed,
             edits: &[Edit::Write("gen.ts", "export const value = 3;\n")],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Any,
         },
@@ -440,7 +468,8 @@ fn typescript_modes() {
             files: &shadowing,
             edits: &[Edit::Remove("gen.ts")],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: INPUTS_CHANGED,
             rows: RowsMove::Any,
         },
@@ -449,8 +478,9 @@ fn typescript_modes() {
             files: &shadowed,
             edits: &[Edit::Write(".ignore", "other.ts\n")],
             hook: Hook::None,
-            precise_after: false,
-            expect: INPUTS_CHANGED,
+            precise_before: true,
+            precise_after: true,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Any,
         },
         Case {
@@ -458,7 +488,8 @@ fn typescript_modes() {
             files: &barrel,
             edits: &[],
             hook: Hook::OverflowInputs,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::InputsUnbounded),
             rows: RowsMove::Same,
         },
@@ -467,16 +498,18 @@ fn typescript_modes() {
             files: &barrel,
             edits: &[],
             hook: Hook::None,
+            precise_before: false,
             precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::PreciseChanged),
-            rows: RowsMove::Any,
+            rows: RowsMove::Change,
         },
         Case {
             name: "ts-missing-state",
             files: &barrel,
             edits: &[Edit::Write("impl.ts", HELPER_MOVED)],
             hook: Hook::ForgetState,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::NoState),
             rows: RowsMove::Change,
         },
@@ -485,19 +518,21 @@ fn typescript_modes() {
             files: &barrel,
             edits: &[Edit::Write("impl.ts", HELPER_MOVED)],
             hook: Hook::MarkOwed,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::Interrupted),
             rows: RowsMove::Change,
         },
     ];
     for case in &cases {
-        run(case, "impl.ts");
+        run(case, "f0.ts");
     }
 }
 
 #[cfg(feature = "code-intel-stack")]
 #[test]
 fn python_modes() {
+    let _serial = one_resolve_at_a_time();
     const FILLER: &[(&str, &str)] = &[
         ("f0.py", "F0 = 0\n"),
         ("f1.py", "F1 = 1\n"),
@@ -538,7 +573,8 @@ fn python_modes() {
             files: &package,
             edits: &[],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
@@ -547,7 +583,8 @@ fn python_modes() {
             files: &package,
             edits: &[Edit::Write("pkg/impl.py", IMPL_MOVED)],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: SCOPED,
             rows: RowsMove::Change,
         },
@@ -556,7 +593,8 @@ fn python_modes() {
             files: &package,
             edits: &[Edit::Remove("app.py")],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: SCOPED,
             rows: RowsMove::Change,
         },
@@ -565,7 +603,8 @@ fn python_modes() {
             files: &package,
             edits: &[Edit::Write("pyproject.toml", "[project]\nname = \"a\"\n")],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: CONFIG_CHANGED,
             rows: RowsMove::Any,
         },
@@ -574,8 +613,9 @@ fn python_modes() {
             files: &project,
             edits: &[Edit::Write("svc/vendored/m.py", "X = 1\n")],
             hook: Hook::None,
-            precise_after: false,
-            expect: INPUTS_CHANGED,
+            precise_before: true,
+            precise_after: true,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Any,
         },
         Case {
@@ -583,7 +623,8 @@ fn python_modes() {
             files: &project,
             edits: &[],
             hook: Hook::None,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
@@ -592,22 +633,24 @@ fn python_modes() {
             files: &package,
             edits: &[],
             hook: Hook::None,
+            precise_before: false,
             precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::PreciseChanged),
-            rows: RowsMove::Any,
+            rows: RowsMove::Change,
         },
         Case {
             name: "py-missing-state",
             files: &package,
             edits: &[Edit::Write("pkg/impl.py", IMPL_MOVED)],
             hook: Hook::ForgetState,
-            precise_after: false,
+            precise_before: true,
+            precise_after: true,
             expect: ResolveMode::Wholesale(WholesaleReason::NoState),
             rows: RowsMove::Change,
         },
     ];
     for case in &cases {
-        run(case, "pkg/impl.py");
+        run(case, "f0.py");
     }
 }
 
@@ -616,6 +659,7 @@ fn python_modes() {
 #[cfg(feature = "code-intel-js")]
 #[test]
 fn watcher_passes_keep_the_recorded_state_in_step() {
+    let _serial = one_resolve_at_a_time();
     const THING: &str = "export const thing = 1;\n";
     const USES_ALIAS: &str = "import { thing } from '@lib/thing';\nexport const v = thing;\n";
     const SHARED_PATHS: &str = r#"{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}"#;
@@ -643,7 +687,7 @@ fn watcher_passes_keep_the_recorded_state_in_step() {
         Watched {
             name: "watch-ignore-file",
             edit: (".ignore", "another.ts\n"),
-            expect: INPUTS_CHANGED,
+            expect: ResolveMode::Skipped,
             rows: RowsMove::Same,
         },
     ];
@@ -654,7 +698,7 @@ fn watcher_passes_keep_the_recorded_state_in_step() {
             write(dir.path(), case.name, rel, body);
         }
         let mut store = Store::open(dir.path(), VIEW_WORKING).unwrap();
-        scan_working(dir.path(), &mut store, false);
+        scan_working(dir.path(), &mut store, true);
         if store.lookup("src/app.ts").is_none() {
             basemind::testing::unavailable(
                 "BASEMIND_TEST_ALLOW_NO_GRAMMAR",
@@ -668,13 +712,13 @@ fn watcher_passes_keep_the_recorded_state_in_step() {
         scan_paths(
             dir.path(),
             &mut store,
-            &config(false),
+            &config(true),
             &[dir.path().join(rel)],
             EmbedMode::Inline,
             basemind::retrieval_wiring::backend(),
         )
         .unwrap();
-        let second = scan_working(dir.path(), &mut store, false);
+        let second = scan_working(dir.path(), &mut store, true);
         assert_eq!(
             second.resolve_mode,
             Some(case.expect),
@@ -688,7 +732,7 @@ fn watcher_passes_keep_the_recorded_state_in_step() {
             write(fresh_dir.path(), case.name, path, content);
         }
         let mut fresh_store = Store::open(fresh_dir.path(), VIEW_WORKING).unwrap();
-        scan_working(fresh_dir.path(), &mut fresh_store, false);
+        scan_working(fresh_dir.path(), &mut fresh_store, true);
         let after = rows(&store);
         assert!(
             after == rows(&fresh_store),

@@ -17,6 +17,7 @@ fn cached_doc_not_reusable_when_preset_model_differs_at_same_dim() {
         linear_chunked: false,
         text_fallback: false,
         embed_failed: false,
+        processing_warnings: Vec::new(),
         schema_ver: 0,
         mime_type: "application/pdf".to_string(),
         content: "hello".to_string(),
@@ -88,6 +89,7 @@ fn pending_doc_batch_is_metadata_only() {
         degraded: false,
         text_fallback: false,
         over_chunk_cap: false,
+        warnings: 0,
     };
     assert!(batch.emit_rows);
     assert_eq!(batch.chunk_count, 3);
@@ -111,6 +113,7 @@ fn doc_fixture(chunk_count: usize, embedding_dim: u16) -> crate::extract::doc::F
         linear_chunked: false,
         text_fallback: false,
         embed_failed: false,
+        processing_warnings: Vec::new(),
         schema_ver: 0,
         mime_type: "application/pdf".to_string(),
         content: "body".to_string(),
@@ -167,6 +170,7 @@ fn pending_from_doc_marks_a_failed_embed_as_attempted_not_embedded() {
 
     let owed = FileMapDoc {
         embed_failed: true,
+        processing_warnings: Vec::new(),
         ..doc_fixture(3, 0)
     };
     let batch = pending_from_doc(&owed, "docs/a.pdf", &cfg, true, false);
@@ -174,6 +178,26 @@ fn pending_from_doc_marks_a_failed_embed_as_attempted_not_embedded() {
         !batch.embedded && !batch.embed_attempted,
         "a failed embedder leaves the vectors owed"
     );
+}
+
+/// A document xberg extracted only in part (it says so through `processing_warnings`) is indexed as
+/// degraded and counted, where it used to pass as a complete extraction.
+#[test]
+fn a_document_with_processing_warnings_is_degraded_and_counted() {
+    let cfg = DocumentsConfig::default();
+    let clean = pending_from_doc(&doc_fixture(2, 0), "docs/a.html", &cfg, false, false);
+    assert!(!clean.degraded);
+    assert_eq!(clean.warnings, 0);
+
+    let partial = FileMapDoc {
+        mime_type: "text/html".to_string(),
+        processing_warnings: vec!["html: DOM traversal reached the depth limit".to_string()],
+        ..doc_fixture(2, 0)
+    };
+    let batch = pending_from_doc(&partial, "docs/a.html", &cfg, false, false);
+    assert!(batch.degraded, "a partial extraction counts under docs_degraded");
+    assert_eq!(batch.warnings, 1);
+    assert!(!batch.text_fallback, "it is not a text/plain re-read");
 }
 
 /// GAP-2 regression (#44 follow-up): the fast-path predicate must treat an already-attempted doc
@@ -584,4 +608,38 @@ fn a_document_over_the_chunk_cap_is_settled_without_vectors() {
     }
     assert!(cached_doc_is_reusable(&over, &cfg, true, ""));
     assert!(!pending_from_doc(&doc_fixture(2, 0), "docs/a.pdf", &cfg, true, false).over_chunk_cap);
+}
+
+/// A file that changed under its own extraction, or a blob that could not be stored, is not a verdict
+/// on the document: it is deferred so the next scan extracts it again instead of tombstoning it.
+#[test]
+fn a_file_changed_during_extraction_is_deferred_not_failed() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, b"# Notes\n\nPhotosynthesis turns light into sugar.\n").expect("write");
+    let store = Store::open(dir.path(), crate::store::VIEW_WORKING).expect("open");
+    let documents = DocumentsConfig {
+        embed: false,
+        ..DocumentsConfig::default()
+    };
+    let filters = filters_for(documents.clone());
+    let stale_stamp = (0, 0);
+    let error = extract_and_persist_doc(
+        &store,
+        "notes.md",
+        &file,
+        &hashing::hash_bytes(b"other"),
+        stale_stamp,
+        "text/markdown",
+        &documents,
+        &ResourcesConfig::default(),
+        &filters,
+        EmbedMode::Inline,
+    )
+    .expect_err("the stamp no longer matches the file");
+    assert!(
+        matches!(error.downcast_ref::<ExtractError>(), Some(ExtractError::DocDeferred(_))),
+        "{error:#}"
+    );
 }

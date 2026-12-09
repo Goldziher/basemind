@@ -21,6 +21,20 @@ pub fn unavailable(allow: &str, what: &str) {
     let _ = writeln!(std::io::stderr().lock(), "SKIP ({allow}): {what}");
 }
 
+/// `path` made canonical without the `\\?\` verbatim prefix Windows adds, which `git` rejects as an
+/// argument (`git clone`, `git worktree add`).
+///
+/// # Panics
+///
+/// When `path` does not exist.
+pub fn canonical_path(path: &std::path::Path) -> std::path::PathBuf {
+    let canonical = path.canonicalize().expect("canonical path");
+    match canonical.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(plain),
+        _ => canonical,
+    }
+}
+
 /// The null device, which `GIT_CONFIG_GLOBAL` takes as an empty global config (git and gix
 /// both name it `nul` on Windows).
 pub const NULL_DEVICE: &str = if cfg!(windows) { "nul" } else { "/dev/null" };

@@ -92,6 +92,13 @@ pub(crate) fn decompress_payload(path: &Path, payload: CompressedPayload<'_>) ->
     if payload.uncompressed_len > MAX_DECOMPRESSED_BLOB_BYTES {
         return Err(corrupt_blob(path));
     }
+    // `bulk::decompress` reserves the stated length before it reads the frame, so a header that
+    // claims more than its frame holds would cost that reservation: the frame's own header says
+    // what it decodes to, and a blob this release wrote always states it.
+    match zstd::zstd_safe::get_frame_content_size(payload.bytes) {
+        Ok(Some(declared)) if declared == payload.uncompressed_len as u64 => {}
+        _ => return Err(corrupt_blob(path)),
+    }
     let decoded = zstd::bulk::decompress(payload.bytes, payload.uncompressed_len).map_err(|source| {
         StoreError::Decompression {
             path: path.to_path_buf(),

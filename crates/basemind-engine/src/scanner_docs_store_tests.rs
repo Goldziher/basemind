@@ -8,6 +8,7 @@ fn blob(text: &str, vectors: bool) -> FileMapDoc {
         linear_chunked: false,
         text_fallback: false,
         embed_failed: false,
+        processing_warnings: Vec::new(),
         schema_ver: crate::extract::SCHEMA_VER,
         mime_type: "text/markdown".to_string(),
         content: format!("{text} one\n{text} two\n"),

@@ -525,6 +525,7 @@ mod enabled {
                 linear_chunked: false,
                 text_fallback: false,
                 embed_failed: false,
+                processing_warnings: Vec::new(),
             };
             let hash = crate::hashing::hash_bytes(doc.content.as_bytes());
             store.write_doc(&hash, &doc).expect("write blob");

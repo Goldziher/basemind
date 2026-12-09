@@ -194,6 +194,7 @@ mod tests {
                 hash_hex: String::new(),
                 guard_digest: String::new(),
                 timeout_secs: 1,
+                ..Default::default()
             },
         );
 

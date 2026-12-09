@@ -22,6 +22,25 @@ fn free(path: &Path) -> bool {
     }
 }
 
+/// Copy `from` to `to` in bounded chunks, so an entry is never held whole: the bytes copied and
+/// their blake3 digest as hex.
+fn stream_entry(mut from: impl Read, mut to: impl std::io::Write) -> std::io::Result<(u64, String)> {
+    let mut hasher = blake3::Hasher::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let read = from.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&chunk[..read]);
+        to.write_all(&chunk[..read])?;
+        copied += read as u64;
+    }
+    to.flush()?;
+    Ok((copied, crate::hashing::hex(hasher.finalize().as_bytes())))
+}
+
 /// Read the archive `src` into `data`, attaching its index to the workspace and group `options`
 /// names.
 ///
@@ -150,23 +169,25 @@ pub fn import_archive(data: &DataRoot, src: &Path, options: ImportOptions<'_>) -
                 record.size
             )));
         }
-        let mut bytes = Vec::new();
-        entry
-            .by_ref()
-            .take(record.size)
-            .read_to_end(&mut bytes)
-            .map_err(io_error("read archive", src))?;
-        if bytes.len() as u64 != record.size {
-            return Err(bad("the archive ends inside it".to_string()));
-        }
-        if super::blake3_hex(&bytes) != record.blake3 {
-            return Err(bad("its content does not match the manifest digest".to_string()));
-        }
         let target = staged_entry(&tree, &name);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(io_error("create import staging", parent))?;
         }
-        std::fs::write(&target, &bytes).map_err(io_error("stage index entry", &target))?;
+        let out = std::fs::File::create(&target).map_err(io_error("stage index entry", &target))?;
+        let (copied, digest) =
+            stream_entry(entry.by_ref().take(record.size), std::io::BufWriter::new(out)).map_err(|error| {
+                ArchiveError::Io {
+                    context: "stage index entry",
+                    path: target.clone(),
+                    source: error,
+                }
+            })?;
+        if copied != record.size {
+            return Err(bad("the archive ends inside it".to_string()));
+        }
+        if digest != record.blake3 {
+            return Err(bad("its content does not match the manifest digest".to_string()));
+        }
     }
 
     let excluded = if options.exclude_vectors {
@@ -328,4 +349,25 @@ fn place(data: &DataRoot, staging: &Path, staged: &[&ManifestBlob]) -> Result<(u
         bytes += record.size;
     }
     Ok((imported, already_present, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_entry_copies_in_chunks_and_digests_the_whole() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let mut out = Vec::new();
+        let (copied, digest) = stream_entry(std::io::Cursor::new(&data), &mut out).unwrap();
+        assert_eq!(copied, data.len() as u64);
+        assert_eq!(out, data);
+        assert_eq!(digest, super::super::blake3_hex(&data));
+    }
+
+    #[test]
+    fn stream_entry_reports_a_short_source_by_its_count() {
+        let (copied, _) = stream_entry(std::io::Cursor::new(vec![1u8; 10]), Vec::new()).unwrap();
+        assert_eq!(copied, 10);
+    }
 }

@@ -70,3 +70,7 @@ impl ChunkStamp {
 #[cfg(test)]
 #[path = "chunk_stamp_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chunk_stamp_fuzz_tests.rs"]
+mod fuzz_tests;

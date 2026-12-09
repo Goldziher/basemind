@@ -47,7 +47,8 @@ cargo-args = ["--config", 'env.TSLP_OFFLINE="1"']
 
 [workspace]
 # ~keep The embed check and the tower adapters are downstream crates of workspaces of their own (CI builds each apart).
-exclude = ["crates/engine-embed", "crates/basemind-engine-tower"]
+# ~keep `fuzz/` holds the local cargo-fuzz crates (nightly, never built in CI).
+exclude = ["crates/engine-embed", "crates/basemind-engine-tower", "fuzz"]
 members = [
   "crates/basemind-agents",
   "crates/basemind-component-protocol",
@@ -230,7 +231,10 @@ toml = "1.2"
 tracing = "0.1"
 tracing-chrome = { version = "0.7", optional = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-xberg = { version = "1.5.5", default-features = false, features = ["tokio-runtime", "simd-utf8"], optional = true }
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
+  "tokio-runtime",
+  "simd-utf8",
+], optional = true }
 zstd = "0.14.5"
 
 # ~keep `basemind serve --lead` (ADR-0040) hosts the agent-launch supervisor; launching is Unix-only.

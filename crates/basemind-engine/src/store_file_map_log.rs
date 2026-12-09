@@ -162,8 +162,28 @@ struct DeltaIn {
     docs_removed: Vec<RelPath>,
 }
 
+impl HeaderIn {
+    /// Refuse a header of another schema or blob layout than this binary's, as the base file is
+    /// refused: a frame a newer release wrote must not stamp its versions onto the map.
+    fn check_version(&self) -> Result<(), StoreError> {
+        super::check_schema(self.schema_ver)?;
+        match self.blob_layout.cmp(&crate::store_layout::BLOB_LAYOUT) {
+            std::cmp::Ordering::Equal => Ok(()),
+            std::cmp::Ordering::Less => Err(StoreError::StaleBlobLayout {
+                found: self.blob_layout,
+                expected: crate::store_layout::BLOB_LAYOUT,
+            }),
+            std::cmp::Ordering::Greater => Err(StoreError::NewerSchema {
+                stored: u16::from(self.blob_layout),
+                current: u16::from(crate::store_layout::BLOB_LAYOUT),
+            }),
+        }
+    }
+}
+
 impl DeltaIn {
-    fn apply(self, index: &mut Index) {
+    fn apply(self, index: &mut Index) -> Result<(), StoreError> {
+        self.header.check_version()?;
         let Self {
             header,
             files,
@@ -189,6 +209,7 @@ impl DeltaIn {
             index.doc_files.remove(&rel);
         }
         index.doc_files.extend(docs);
+        Ok(())
     }
 }
 
@@ -248,7 +269,7 @@ pub(super) fn apply_log(view_dir: &Path, base: BaseStamp, index: &mut Index) -> 
     }
     for payload in payloads {
         match rmp_serde::from_slice::<DeltaIn>(payload) {
-            Ok(delta) => delta.apply(index),
+            Ok(delta) => delta.apply(index)?,
             Err(error) => {
                 tracing::warn!(%error, "file map delta frame does not decode; the log is replayed up to it");
                 return Ok(());
@@ -462,3 +483,7 @@ fn append_durably(view_dir: &Path, log_path: &Path, bytes: &[u8], creating: bool
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "store_file_map_log_fuzz_tests.rs"]
+mod fuzz_tests;

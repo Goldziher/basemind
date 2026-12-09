@@ -55,6 +55,10 @@ pub trait BasemindComponent: Send + Sync {
 #[path = "protocol_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "roundtrip_tests.rs"]
+mod roundtrip_tests;
+
 /// The JSON Schema of this protocol, pretty-printed with a trailing newline.
 ///
 /// Behind the `schemars` feature: the released core does not publish the schema, so it does not

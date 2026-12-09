@@ -348,6 +348,23 @@ async fn a_hello_from_the_filesystem_root_registers_nothing() {
     );
 }
 
+/// A hello names its root off the wire; a directory that is no project (no git workdir, no config
+/// marker) is refused by the guard `scan` and `serve` apply, so it is not registered either.
+#[tokio::test]
+async fn a_hello_from_a_directory_that_is_no_project_registers_nothing() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let broker = broker_with_registry(dir.path());
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("mkdir plain");
+
+    hello(&broker, "alice", &plain).await;
+    assert!(
+        broker.machine_registry.lock().await.workspaces().is_empty(),
+        "a directory the root guard refuses was registered"
+    );
+}
+
 /// A file where a directory must be: neither registry under it can be created.
 fn blocked_dir(dir: &tempfile::TempDir) -> std::path::PathBuf {
     let blocker = dir.path().join("blocker");

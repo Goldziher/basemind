@@ -203,9 +203,13 @@ mod tests {
         let lock = include_str!("../../../Cargo.lock");
         let locked = lock
             .split("[[package]]")
-            .find(|block| block.contains("name = \"tree-sitter-language-pack\"\n"))
+            .find(|block| {
+                block
+                    .lines()
+                    .any(|line| line.trim_end() == "name = \"tree-sitter-language-pack\"")
+            })
             .and_then(|block| block.lines().find_map(|line| line.strip_prefix("version = \"")))
-            .and_then(|rest| rest.strip_suffix('"'))
+            .and_then(|rest| rest.trim_end().strip_suffix('"'))
             .expect("Cargo.lock locks tree-sitter-language-pack");
         let pinned = &table().as_ref().expect("table parses").pack_version;
         assert_eq!(

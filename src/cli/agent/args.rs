@@ -89,7 +89,7 @@ pub struct InboxArgs {
     /// Wait up to this many seconds (0-40) for a message when nothing is unread.
     #[arg(long, value_name = "SECONDS")]
     pub wait_secs: Option<u32>,
-    /// Most messages to return (default 20, at most 100).
+    /// Most messages to return (default 20, at most 100; 0 means 1).
     #[arg(long)]
     pub limit: Option<u32>,
     /// Resume token: the previous page's `next_cursor`. Only with `--peek` or `--unread false`.
@@ -127,7 +127,7 @@ pub struct ThreadsArgs {
     /// Include archived threads in a listing.
     #[arg(long)]
     pub archived: bool,
-    /// Most threads to return (default 20, at most 100).
+    /// Most threads to return (default 20, at most 100; 0 means 1).
     #[arg(long)]
     pub limit: Option<u32>,
     /// Resume token: the previous page's `next_cursor`.

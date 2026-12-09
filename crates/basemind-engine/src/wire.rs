@@ -244,3 +244,7 @@ fn scalar_cell_bytes(value: &Value) -> u64 {
 #[cfg(test)]
 #[path = "wire_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "wire_fuzz_tests.rs"]
+mod fuzz_tests;

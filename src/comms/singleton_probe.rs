@@ -131,8 +131,8 @@ pub fn force_terminate(pid: u32, grace: Duration, before_kill: &dyn Fn() -> bool
         return true;
     }
     unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
-    let deadline = std::time::Instant::now() + grace;
-    while std::time::Instant::now() < deadline {
+    let deadline = std::time::Instant::now().checked_add(grace);
+    while deadline.is_none_or(|deadline| std::time::Instant::now() < deadline) {
         if !pid_is_live(pid) {
             return true;
         }

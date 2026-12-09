@@ -114,9 +114,9 @@ pub fn run_for(
     input: &mut dyn Read,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let mut text = String::new();
-    input.read_to_string(&mut text).context("read the hook event")?;
-    let (Some(injection), Ok(parsed)) = (injection, serde_json::from_str::<Value>(&text)) else {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).context("read the hook event")?;
+    let (Some(injection), Ok(parsed)) = (injection, serde_json::from_slice::<Value>(&bytes)) else {
         return Ok(());
     };
     let answer = match event {

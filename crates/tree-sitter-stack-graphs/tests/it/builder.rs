@@ -41,6 +41,39 @@ fn can_support_preexisting_nodes() {
 }
 
 #[test]
+fn can_support_several_clashing_preexisting_nodes() {
+    let tsg = r#"
+    (module) {
+      node first
+      node second
+      node third
+    }
+    "#;
+    let python = "pass";
+
+    let file_name = "test.py";
+
+    let mut graph = StackGraph::new();
+    let file = graph.get_or_create_file(file_name);
+    for _ in 0..2 {
+        let node_id = graph.new_node_id(file);
+        graph.add_scope_node(node_id, true).unwrap();
+    }
+
+    let mut globals = Variables::new();
+    globals
+        .add(FILE_PATH_VAR.into(), file_name.into())
+        .expect("failed to add file path variable");
+
+    let language = StackGraphLanguage::from_str(tree_sitter_python::LANGUAGE.into(), tsg).unwrap();
+    language
+        .build_stack_graph_into(&mut graph, file, python, &globals, &NoCancellation)
+        .expect("Failed to build graph");
+
+    assert_eq!(graph.nodes_for_file(file).count(), 5);
+}
+
+#[test]
 fn can_support_injected_nodes() {
     let tsg = r#"
     global EXT_NODE

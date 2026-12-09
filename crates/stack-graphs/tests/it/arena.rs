@@ -280,3 +280,13 @@ fn clear_drops_supplemental_arena_items_and_keeps_capacity() {
     assert!(x.is_empty());
     assert_eq!(capacity, x.capacity());
 }
+
+#[test]
+#[ignore = "adds 2^32 zero-sized items; slow"]
+#[should_panic(expected = "arena holds more items than a handle can address")]
+fn arena_rejects_more_items_than_a_handle_can_address() {
+    let mut arena = Arena::<()>::new();
+    for _ in 0..=u32::MAX {
+        arena.add(());
+    }
+}

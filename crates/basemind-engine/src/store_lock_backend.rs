@@ -92,13 +92,15 @@ impl WorkspaceLock for FlockLock {
 
 /// Try for `wait`, with one attempt at least.
 fn acquire_within(basemind_dir: &Path, holder: LockHolder, wait: Duration) -> Result<LockGuard, StoreError> {
-    let deadline = Instant::now() + wait;
+    let deadline = Instant::now().checked_add(wait);
     loop {
         let outcome = try_acquire_lock_as(basemind_dir, holder);
         if !matches!(outcome, Err(StoreError::Locked { .. })) {
             return outcome;
         }
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.map_or(RETRY_INTERVAL, |deadline| {
+            deadline.saturating_duration_since(Instant::now())
+        });
         if remaining.is_zero() {
             return outcome;
         }

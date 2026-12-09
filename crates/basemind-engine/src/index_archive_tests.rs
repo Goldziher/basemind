@@ -519,3 +519,16 @@ fn is_blob_name_accepts_only_a_lowercase_hash_with_a_known_suffix() {
         assert_eq!(is_blob_name(&name), expected, "{name}");
     }
 }
+
+#[test]
+fn an_entry_name_must_be_plain_components_joined_by_single_slashes() {
+    for plain in ["manifest.json", "group/file.sst", "a/b/c"] {
+        assert_eq!(entry_name(Path::new(plain)).as_deref().ok(), Some(plain), "{plain}");
+    }
+    for bad in ["a/./b", "./a", "a/b/.", "a//b", "a/b/", "a/../b", "/a"] {
+        assert!(
+            matches!(entry_name(Path::new(bad)), Err(ArchiveError::UnsafePath(_))),
+            "{bad}"
+        );
+    }
+}

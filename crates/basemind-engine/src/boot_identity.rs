@@ -927,3 +927,7 @@ mod tests {
         assert!(first.as_ref().is_none_or(|id| id.starts_with(HOST_PREFIX)), "{first:?}");
     }
 }
+
+#[cfg(test)]
+#[path = "boot_identity_fuzz_tests.rs"]
+mod fuzz_tests;

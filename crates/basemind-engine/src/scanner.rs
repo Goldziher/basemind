@@ -145,6 +145,8 @@ pub struct ScanStats {
     pub skipped_too_large: usize,
     pub skipped_no_lang: usize,
     pub skipped_binary: usize,
+    /// Files left out because their names are not valid UTF-8, which an index key must be.
+    pub skipped_non_utf8: usize,
     pub removed: usize,
     pub read_failed: usize,
     pub extract_failed: usize,
@@ -162,6 +164,10 @@ pub struct ScanStats {
     /// Subset of `docs_indexed` chunked by the linear fallback instead of xberg's markdown splitter
     /// because the file exceeded `[documents] markdown_chunk_max_bytes` / `plain_text_chunk_max_bytes`.
     pub docs_degraded: usize,
+    /// Subset of `docs_degraded` (and of `docs_indexed`): xberg extracted the document only in part and
+    /// said so through its processing warnings (HTML nested past its depth limit, a page tree it could
+    /// not read). The first warnings are kept in the document's blob; `-v` debug logs show them.
+    pub docs_with_warnings: usize,
     /// Subset of `docs_degraded` (and of `docs_indexed`): xberg's structured extractor failed with a
     /// parse or security-limit error on a text-like file (a Helm template named `.yaml`, a CSV over the
     /// table-cell limit, an SVG with an oversized entity) and the file was re-read as `text/plain`
@@ -545,6 +551,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         keys: candidates,
         listed,
         sizes: tree_sizes,
+        skipped_non_utf8,
+        ..
     } = walked;
     // What the last resolve pass's record is checked against, taken before the drive moves anything. ~keep
     let resolve_inputs = matches!(source, ScanSource::WorkingTree).then(|| {
@@ -566,6 +574,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     let scope = derive_scope(root, &source);
     let mut report = ScanReport::default();
+    report.stats.skipped_non_utf8 = skipped_non_utf8;
     let file_map_before = store.file_map_bytes_written();
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {

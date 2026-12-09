@@ -228,9 +228,11 @@ pub(crate) fn snap_start<'a>(
     start: usize,
     previous_end: usize,
 ) -> (usize, Option<&'a str>) {
-    if let Some(&(open_start, open_end, close_end)) = blocks
-        .iter()
-        .find(|(open_start, open_end, close_end)| *open_start < start && start < *close_end && start >= *open_end)
+    // The blocks are in order and do not overlap, so the only one that can hold `start` is the first
+    // that ends after it: a search per chunk, not a walk over every block of the document.
+    let candidate = blocks.get(blocks.partition_point(|&(_, _, close_end)| close_end <= start));
+    if let Some(&(open_start, open_end, close_end)) = candidate
+        .filter(|&&(open_start, open_end, close_end)| open_start < start && start < close_end && start >= open_end)
     {
         if close_end <= previous_end {
             return (close_end.min(content.len()), None);
@@ -293,6 +295,8 @@ struct Collapsed {
     /// For each byte of `text`, the offset of the source byte it stands for (the first of a
     /// collapsed run of whitespace), saturating at `u32::MAX`.
     origin: Vec<u32>,
+    /// The offset in the source at which each line starts, in order, the first being 0.
+    line_starts: Vec<usize>,
 }
 
 impl Collapsed {
@@ -300,6 +304,7 @@ impl Collapsed {
         let mut text = Vec::with_capacity(source.len());
         let mut origin = Vec::with_capacity(source.len());
         let mut line_marks = vec![0];
+        let mut line_starts = vec![0];
         let mut in_space = false;
         for (at, &byte) in source.as_bytes().iter().enumerate() {
             if byte.is_ascii_whitespace() {
@@ -310,6 +315,7 @@ impl Collapsed {
                 }
                 if byte == b'\n' {
                     line_marks.push(text.len());
+                    line_starts.push(at + 1);
                 }
             } else {
                 text.push(byte);
@@ -321,6 +327,7 @@ impl Collapsed {
             text,
             line_marks,
             origin,
+            line_starts,
         }
     }
 
@@ -330,12 +337,12 @@ impl Collapsed {
     fn source_span(&self, source: &[u8], first: usize, last: usize) -> (usize, usize) {
         let origin = |at: usize| self.origin.get(at).map_or(source.len(), |&offset| offset as usize);
         let from = origin(first).min(source.len());
-        let from = source[..from].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let from = self.line_starts[self.line_starts.partition_point(|&start| start <= from) - 1];
         let at = origin(last).min(source.len());
-        let to = source[at..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(source.len(), |i| at + i);
+        let to = self
+            .line_starts
+            .get(self.line_starts.partition_point(|&start| start <= at))
+            .map_or(source.len(), |&next| next - 1);
         let to = if to > from && source[to - 1] == b'\r' {
             to - 1
         } else {

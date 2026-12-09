@@ -118,16 +118,32 @@ pub async fn build_tools(
         spawn_daemon().await;
     }
     #[cfg(all(feature = "comms", any(unix, windows)))]
-    if forwarded && super::rescan::daemon_is_up() {
-        return Ok(CliContext {
-            root: root.to_path_buf(),
-            backend: Backend::Daemon(super::forward::DaemonSession::open(root, workspace_id, group_id).await?),
-        });
+    let mut daemon_holds_index = super::rescan::daemon_is_up();
+    #[cfg(not(all(feature = "comms", any(unix, windows))))]
+    let daemon_holds_index = false;
+    #[cfg(all(feature = "comms", any(unix, windows)))]
+    if forwarded && daemon_holds_index {
+        match super::forward::DaemonSession::open(root, workspace_id, group_id).await? {
+            Some(session) => {
+                return Ok(CliContext {
+                    root: root.to_path_buf(),
+                    backend: Backend::Daemon(session),
+                });
+            }
+            // A daemon of another release minor holds another index: this one is read in process.
+            None => daemon_holds_index = false,
+        }
     }
     let _ = forwarded;
     Ok(CliContext {
         root: root.to_path_buf(),
-        backend: Backend::Local(Box::new(build_engine(root, view, target.identity, documents)?)),
+        backend: Backend::Local(Box::new(build_engine(
+            root,
+            view,
+            target.identity,
+            documents,
+            daemon_holds_index,
+        )?)),
     })
 }
 
@@ -157,7 +173,7 @@ const CLI_GIT_CACHE_MEM: usize = 256;
 ///
 /// Mirrors the construction `cmd_serve` performs (config load, repo discover,
 /// git cache open) but opens the store read-only and disables all background
-/// facilities. With the daemon up the daemon holds the index, so the store is blobs only and the
+/// facilities. With `daemon` set the daemon holds the index, so the store is blobs only and the
 /// engine writes nothing. `documents` flows the `#[command(flatten)]` document overrides
 /// into the resolved config the same way `serve` does.
 pub(crate) fn build_engine(
@@ -165,8 +181,8 @@ pub(crate) fn build_engine(
     view: &str,
     identity: crate::workspace_id::StoreIdentity,
     documents: DocumentsCliOverrides,
+    daemon: bool,
 ) -> Result<LocalEngine> {
-    let daemon = super::rescan::daemon_is_up();
     let store = if daemon {
         Store::open_read_only_no_index_with_identity(root, view, identity)
             .context("open store (blobs only; the daemon holds the index)")?

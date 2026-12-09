@@ -125,3 +125,7 @@ mod tests {
         assert_eq!(PathFilter::parse("src/**").expect("glob").as_str(), "src/**");
     }
 }
+
+#[cfg(test)]
+#[path = "path_filter_fuzz_tests.rs"]
+mod fuzz_tests;
