@@ -491,7 +491,7 @@ fn typescript_modes() {
         },
     ];
     for case in &cases {
-        run(case, "impl.ts");
+        run(case, "f0.ts");
     }
 }
 
@@ -607,7 +607,7 @@ fn python_modes() {
         },
     ];
     for case in &cases {
-        run(case, "pkg/impl.py");
+        run(case, "f0.py");
     }
 }
 

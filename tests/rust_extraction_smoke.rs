@@ -381,6 +381,21 @@ fn an_epoch_refresh_re_chunks_a_file_whose_outline_changed() {
     assert!(has_inside(&refreshed), "the stale sidecar was reused");
 }
 
+/// A file entry records its chunk sidecar's state, and a warm scan trusts that record without
+/// opening the sidecar. A test that rewrites the sidecar by hand drops the record, so the next
+/// scan reads the sidecar it wrote.
+#[cfg(feature = "code-search")]
+fn forget_chunk_stamp(store: &mut basemind::store::Store, entry: &basemind::store::FileEntry) {
+    store.upsert(
+        "lib.rs",
+        basemind::store::FileEntry {
+            chunk_stamp: None,
+            ..entry.clone()
+        },
+    );
+    store.flush().unwrap();
+}
+
 /// A refresh scan run with code-search off rewrites the outline but leaves the chunk sidecar cut from
 /// the old one. Once code-search is on, that sidecar's own epoch marks it stale: it is re-chunked when
 /// the outline chunks differently, and re-stamped (not re-embedded) when it chunks the same.
@@ -451,6 +466,7 @@ fn a_chunk_sidecar_from_an_older_epoch_is_re_chunked_under_a_current_outline() {
         "premise: the stale sidecar lacks the macro-body fn"
     );
     store.write_chunks_hex(&entry.hash_hex, &stale).unwrap();
+    forget_chunk_stamp(&mut store, &entry);
 
     scan(
         root,
@@ -473,6 +489,7 @@ fn a_chunk_sidecar_from_an_older_epoch_is_re_chunked_under_a_current_outline() {
         ..rechunked.clone()
     };
     store.write_chunks_hex(&entry.hash_hex, &unstamped).unwrap();
+    forget_chunk_stamp(&mut store, &entry);
     scan(
         root,
         &mut store,
