@@ -3,7 +3,7 @@
 //! A sidecar stays alive for the component's lifetime and answers alef's framed stdio transport
 //! (ADR-0063). Alef generates no producer crate for an executable sidecar, so this module is the
 //! SDK on top of its documented frame helpers: read the protocol-1 `describe` frame, answer alef's
-//! descriptor from the signed `component.json` installed beside this executable, then dispatch
+//! descriptor from the verified `component.json` installed beside this executable, then dispatch
 //! `call` frames to a [`BasemindComponent`].
 //!
 //! The descriptor repeats the manifest rather than baking identity into the binary, so a version
@@ -11,9 +11,14 @@
 //! verified before spawning this process, which is why the file beside the executable is the
 //! authority and not a constant.
 //!
-//! Failure split: an error the host can retry (an unknown contract or method, a `call` payload that
-//! does not split) answers a nonzero status and leaves the connection usable; a broken frame, EOF
-//! or a first frame that is not `describe` ends the loop, and the host reaps the child.
+//! Failure split: an error the host can retry (an unknown contract or method, a `call` payload or
+//! call header that does not decode, an answer too large for one frame) answers a nonzero status
+//! and leaves the connection usable; a broken frame, EOF or a first frame that is not `describe`
+//! ends the loop, and the host reaps the child.
+//!
+//! Requests are parsed leniently on purpose. Alef's own request type denies unknown fields, while
+//! the transport spec asks a sidecar to ignore them; a field a later host adds must not end the
+//! handshake.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,9 +26,9 @@ use std::path::{Path, PathBuf};
 use alef_component_runtime::ComponentManifest;
 use alef_component_runtime::stdio::{
     BinaryFrameKind, MAX_FRAME_SIZE, STDIO_BINARY_PROTOCOL_VERSION, STDIO_PROTOCOL_VERSION, STDIO_PROTOCOLS_ENV,
-    StdioRequest, decode_call_header, encode_response_header, read_binary_frame, read_frame, write_binary_frame,
-    write_frame,
+    decode_call_header, encode_response_header, read_binary_frame, read_frame, write_binary_frame, write_frame,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::sidecar::{CONTRACT, METHOD_CALL, METHOD_DESCRIBE, unpack_call};
@@ -40,7 +45,19 @@ pub const STATUS_INTERNAL_ERROR: i32 = 3;
 /// The manifest file alef installs beside the executable.
 const MANIFEST_FILE: &str = "component.json";
 
+/// The ABI minor this sidecar reports. Alef's manifest carries only the major (`abi_version`), so
+/// the minor is a constant of the ABI the producer was built against.
+const ABI_MINOR: u32 = 0;
+
+/// A manifest is a few kilobytes; refuse anything that could not be one before reading it whole.
+const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+
 /// Overrides the manifest path, for a sidecar run from a build tree instead of an install.
+///
+/// Alef clears the child's environment to an allowlist that does not name this variable, so an
+/// installed component never sees it; only a sidecar started by hand, or one whose host passes it
+/// through, can use it. Never a security hole: alef validates whatever identity the child reports
+/// against the manifest alef itself verified.
 pub const MANIFEST_ENV: &str = "BASEMIND_COMPONENT_MANIFEST";
 
 /// Why a sidecar stopped serving.
@@ -55,7 +72,7 @@ pub enum ServeError {
     /// A JSON envelope did not decode, or an answer did not encode.
     #[error("sidecar envelope failed: {0}")]
     Json(#[from] serde_json::Error),
-    /// The signed manifest is missing or does not parse.
+    /// The verified manifest is missing or does not parse.
     #[error("component manifest {path} is unreadable: {source}")]
     Manifest {
         /// The path that was read.
@@ -74,40 +91,63 @@ pub enum ServeError {
         /// The frame kind the negotiated protocol carries.
         expected: &'static str,
     },
-    /// The executable has no parent directory to hold a manifest.
-    #[error("the sidecar executable has no directory, so no `{MANIFEST_FILE}` can sit beside it")]
-    NoExecutableDirectory,
 }
 
-/// Read the signed manifest alef installed beside this executable.
+/// Read the verified manifest alef installed beside this executable.
 ///
 /// `BASEMIND_COMPONENT_MANIFEST` names the file explicitly, which a test or a sidecar run from a
 /// build tree needs; an installed component never sets it.
 pub fn load_manifest() -> Result<ComponentManifest, ServeError> {
-    let path = match std::env::var_os(MANIFEST_ENV) {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let executable = std::env::current_exe()?;
-            let directory = executable.parent().ok_or(ServeError::NoExecutableDirectory)?;
-            directory.join(MANIFEST_FILE)
-        }
-    };
-    read_manifest(&path)
+    let override_path = std::env::var_os(MANIFEST_ENV).map(PathBuf::from);
+    // `current_exe` is `readlink("/proc/self/exe")` on Linux, which fails in a chroot without
+    // `/proc`; alef starts a sidecar there from the verified path, and sets the working directory
+    // to the object directory, so argv[0] and then the relative name still find the manifest.
+    let executable = std::env::current_exe()
+        .ok()
+        .or_else(|| std::env::args_os().next().map(PathBuf::from));
+    read_manifest(&manifest_path(override_path, executable.as_deref()))
+}
+
+/// Where the sidecar's manifest is: the override, else beside the executable, else the working
+/// directory, which alef sets to the installed object's directory.
+fn manifest_path(override_path: Option<PathBuf>, executable: Option<&Path>) -> PathBuf {
+    if let Some(path) = override_path {
+        return path;
+    }
+    match executable.and_then(Path::parent) {
+        Some(directory) => directory.join(MANIFEST_FILE),
+        None => PathBuf::from(MANIFEST_FILE),
+    }
 }
 
 /// Parse the manifest at `path`.
 pub fn read_manifest(path: &Path) -> Result<ComponentManifest, ServeError> {
-    let bytes = std::fs::read(path).map_err(|source| ServeError::Manifest {
+    let unreadable = |source: Box<dyn std::error::Error + Send + Sync>| ServeError::Manifest {
         path: path.to_path_buf(),
-        source: Box::new(source),
-    })?;
-    serde_json::from_slice(&bytes).map_err(|source| ServeError::Manifest {
-        path: path.to_path_buf(),
-        source: Box::new(source),
-    })
+        source,
+    };
+    let metadata = std::fs::metadata(path).map_err(|source| unreadable(Box::new(source)))?;
+    if !metadata.is_file() {
+        return Err(unreadable(format!("{} is not a file", path.display()).into()));
+    }
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(unreadable(
+            format!(
+                "it is {} bytes, over the {MAX_MANIFEST_BYTES}-byte manifest limit",
+                metadata.len()
+            )
+            .into(),
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|source| unreadable(Box::new(source)))?;
+    serde_json::from_slice(&bytes).map_err(|source| unreadable(Box::new(source)))
 }
 
 /// Serve `component` over this process's stdin and stdout until the host closes the connection.
+///
+/// Nothing here writes to stderr: a sidecar's diagnostics are its own, and alef asks it to print the
+/// failure and exit nonzero rather than keep a broken connection. A `main` is therefore
+/// `serve_stdio(..).unwrap_or_else(|error| { eprintln!("{error}"); exit(1) })`.
 ///
 /// # Errors
 ///
@@ -166,9 +206,9 @@ fn describe_once(
     writer: &mut impl Write,
 ) -> Result<(), ServeError> {
     let frame = read_frame(reader)?;
-    match serde_json::from_slice::<StdioRequest>(&frame)? {
-        StdioRequest::Describe => {}
-        StdioRequest::Call { .. } => {
+    match serde_json::from_slice::<Envelope>(&frame)? {
+        Envelope::Describe => {}
+        Envelope::Call { .. } => {
             write_json_response(
                 writer,
                 STATUS_INVALID_ARGUMENT,
@@ -182,12 +222,30 @@ fn describe_once(
     Ok(())
 }
 
-/// The alef descriptor, built from the signed manifest so it cannot drift from it.
+/// A request frame, parsed without `deny_unknown_fields`: the transport spec asks a sidecar to
+/// ignore fields it does not know, so a later host cannot end the handshake with a new field.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Envelope {
+    /// Start the connection.
+    Describe,
+    /// Invoke one method of one contract.
+    Call {
+        /// The contract the method belongs to.
+        contract: String,
+        /// The method to invoke.
+        method: String,
+        /// The method's payload, as the host encoded it.
+        payload: Vec<u8>,
+    },
+}
+
+/// The alef descriptor, built from the verified manifest so it cannot drift from it.
 fn descriptor(manifest: &ComponentManifest, version: u32) -> Result<Vec<u8>, ServeError> {
     let mut value = json!({
         "protocol_version": version,
-        "abi_major": 1,
-        "abi_minor": 0,
+        "abi_major": manifest.abi_version,
+        "abi_minor": ABI_MINOR,
         "component_id": manifest.identity.component,
         "component_version": manifest.identity.version,
         "feature_set_hash": manifest.identity.feature_hash,
@@ -209,10 +267,10 @@ fn serve_json(
 ) -> Result<(), ServeError> {
     loop {
         let frame = read_frame(reader)?;
-        let request: StdioRequest = serde_json::from_slice(&frame)?;
+        let request: Envelope = serde_json::from_slice(&frame)?;
         let (status, payload) = match request {
-            StdioRequest::Describe => (STATUS_INVALID_ARGUMENT, b"a connection describes itself once".to_vec()),
-            StdioRequest::Call {
+            Envelope::Describe => (STATUS_INVALID_ARGUMENT, b"a connection describes itself once".to_vec()),
+            Envelope::Call {
                 contract,
                 method,
                 payload,
@@ -236,8 +294,15 @@ fn serve_binary(
                 expected: "call",
             });
         }
-        let (contract, method) = decode_call_header(&frame.header)?;
-        let (status, payload) = within_frame(dispatch(component, contract, method, &frame.payload));
+        // A header that does not decode is still answerable: the frame carries the id, and the host
+        // reads a nonzero status as a failed call without reaping the child.
+        let (status, payload) = match decode_call_header(&frame.header) {
+            Ok((contract, method)) => within_frame(dispatch(component, contract, method, &frame.payload)),
+            Err(error) => {
+                let message = format!("the call header does not decode: {error}");
+                (STATUS_INVALID_ARGUMENT, message.into_bytes())
+            }
+        };
         write_binary_frame(
             writer,
             BinaryFrameKind::Response,
