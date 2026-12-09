@@ -79,6 +79,8 @@ pub enum Request {
     Configure(Configure),
     /// Resolve a batch of files.
     Resolve(ResolveBatch),
+    /// Resolve a batch of import specifiers to the files they name.
+    ResolveModule(ModuleBatch),
     /// Release resources and exit.
     Shutdown,
 }
@@ -92,6 +94,8 @@ pub enum Response {
     Configured,
     /// The batch's outcomes, one per input file in request order.
     Resolved(ResolveBatchResult),
+    /// The batch's targets, one per input item in request order.
+    Modules(ModuleBatchResult),
     /// The component is shutting down.
     ShuttingDown,
 }
@@ -142,6 +146,60 @@ pub struct ResolveBatchResult {
     /// Paths the component read outside the batch, so the host folds them into `resolver_io` and
     /// keeps the incremental re-stitch exact.
     pub reads: Vec<ProbeRecord>,
+}
+
+/// A batch of import lookups: the question the cross-file stitch asks a component, and the one a
+/// per-file resolver cannot answer. The core's built-in path arithmetic and ty both answer it, so a
+/// helper that answers this can stand in for either.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ModuleBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the targets from.
+    pub engine: String,
+    /// The lookups, in the order the stitch made them.
+    pub items: Vec<ModuleItem>,
+}
+
+/// One import lookup.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ModuleItem {
+    /// Repository-relative path of the file that holds the import.
+    pub importer: String,
+    /// The specifier exactly as the extractor recorded it: `a.b`, `..pkg`, `views`, `@scope/m`.
+    pub specifier: String,
+    /// The name a `from` import binds, when the extractor recorded one.
+    #[serde(default)]
+    pub imported: Option<String>,
+    /// Whether the import is type-only, for engines that resolve it differently.
+    #[serde(default)]
+    pub is_type: bool,
+    /// Resolve `imported` as a submodule of the module `specifier` names, rather than the specifier
+    /// itself: a Python `from . import views` imports `views.py`. Only Python has this shape.
+    #[serde(default)]
+    pub submodule: bool,
+    /// The file the module named by `specifier` resolved to, when the host already knows it: a
+    /// submodule lookup starts from the package file rather than from the specifier alone.
+    #[serde(default)]
+    pub package: Option<String>,
+}
+
+/// The lookups' answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ModuleBatchResult {
+    /// One target per input item, in request order: the repository-relative file the lookup names,
+    /// or `None` when it names nothing the host may use.
+    pub targets: Vec<Option<String>>,
+    /// Every repository-relative path the component consulted — files and directory listings, on a
+    /// hit or a miss. The host folds them into the stitch's probe set, so a later re-stitch re-reads
+    /// exactly the inputs this answer depended on. A resolver that answers without reporting its
+    /// inputs makes the incremental stitch inexact, so the host refuses an empty list.
+    pub reads: Vec<String>,
 }
 
 /// What became of one file in a batch.
