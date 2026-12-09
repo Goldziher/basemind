@@ -77,7 +77,25 @@ impl LocalDb {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use crate::git_history::GitHistoryIndex;
+
+    const FREE_DEADLINE: Duration = Duration::from_secs(10);
+
+    /// fjall frees a flushed memtable's bytes from the write-buffer count after the flush has
+    /// already dropped the sealed memtable that `rotate_memtable_and_wait` waits on, so the count
+    /// reaches zero a moment after the rotation returns.
+    fn wait_for_write_buffer_to_drain(db: &super::LocalDb) -> u64 {
+        let start = Instant::now();
+        loop {
+            let size = db.db.write_buffer_size();
+            if size == 0 || start.elapsed() > FREE_DEADLINE {
+                return size;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 
     /// Appends that each flush (the threshold at zero) add a table per keyspace they wrote; the
     /// small keyspaces are merged back, so the count stays at one however many appends run.
@@ -94,7 +112,11 @@ mod tests {
                 }
             }
             db.settle_append(0);
-            assert_eq!(db.db.write_buffer_size(), 0, "append {append}: every memtable flushed");
+            assert_eq!(
+                wait_for_write_buffer_to_drain(db),
+                0,
+                "append {append}: every memtable flushed"
+            );
             for keyspace in db.keyspaces() {
                 assert_eq!(
                     keyspace.table_count(),
