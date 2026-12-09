@@ -216,12 +216,8 @@ fn a_lookup_decodes_at_most_the_bound() {
 }
 
 fn git(root: &Path, args: &[&str]) {
-    let output = std::process::Command::new("git")
+    let output = crate::testing::git_command()
         .current_dir(root)
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.test")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.test")
         .args(args)
         .output()
         .expect("git");
@@ -229,7 +225,7 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::testing::git_command()
         .current_dir(root)
         .args(args)
         .output()
