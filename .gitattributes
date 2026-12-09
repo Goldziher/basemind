@@ -6,3 +6,5 @@ crates/basemind-engine/src/intel/tsg/*.tsg text eol=lf
 crates/basemind-engine/schema/*.json text eol=lf
 *.scm text eol=lf
 Cargo.lock text eol=lf
+*.pdf binary
+*.docx binary
