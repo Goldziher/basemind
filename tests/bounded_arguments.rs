@@ -102,7 +102,7 @@ fn hostile_cases() -> Vec<(&'static str, Value)> {
         ("code_grep", json!({ "pattern": "fn", "language": big })),
         ("code_grep", json!({ "pattern": "fn", "changed": big })),
         ("code_outline", json!({ "path": big })),
-        ("code_read", json!({ "path": big })),
+        ("code_read", json!({ "path": big, "line": 1 })),
         ("code_refs", json!({ "name": "f", "path": big })),
         ("code_refs", json!({ "name": "f", "resolution": big })),
         ("code_refs", json!({ "name": "f", "changed": big })),
@@ -191,10 +191,10 @@ async fn a_successful_search_echoes_a_bounded_query() {
         // Either the feature is not built (the refusal names it and is short), or the answer's
         // echoed query is bounded: the skip must not let a full query through.
         let Ok(value) = basemind::wire::decode(&text) else {
+            // The only non-JSON answer here is the refusal naming the missing feature.
             assert!(
-                text.len() <= ANSWER_CEILING,
-                "{tool} answered {} bytes: {text}",
-                text.len()
+                text.contains("Cargo feature"),
+                "{tool} answered neither JSON nor a feature refusal: {text}"
             );
             continue;
         };

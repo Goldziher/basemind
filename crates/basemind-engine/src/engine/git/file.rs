@@ -215,7 +215,12 @@ pub(super) fn run_diff_outline(ws: &Workspace, params: DiffOutlineParams) -> Res
 
     let rev_blob = repo
         .read_blob_at_rev(&rev_sha, &params.path)
-        .map_err(|e| EngineError::internal(format!("read blob {rev_sha}:{}: {e}", params.path)))?;
+        .map_err(|e| {
+            EngineError::internal(format!(
+                "read blob `{rev_sha}` at `{}`: {e}",
+                crate::engine::quote::excerpt(&params.path.to_string())
+            ))
+        })?;
 
     let there: Option<Vec<(String, &'static str)>> = match rev_blob {
         Some(bytes) => {
@@ -529,7 +534,10 @@ pub(super) fn run_blame_symbol(ws: &Workspace, params: BlameSymbolParams) -> Res
             if let Some(too_large) = blame_symbol_too_large_response(line_start, line_end, &e, started) {
                 return Ok(too_large);
             }
-            return Err(EngineError::internal(format!("blame: {e}")));
+            return Err(EngineError::internal(format!(
+                "blame: {}",
+                crate::engine::quote::excerpt(&e.to_string())
+            )));
         }
     };
     let page = paginate_blame_hunks(

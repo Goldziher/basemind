@@ -194,14 +194,15 @@ impl ContentSource {
         if store.lookup(path).is_some() || store.lookup_doc(path).is_some() {
             return Ok(());
         }
+        let shown = crate::engine::quote::excerpt(&path.to_string());
         let message = match self {
             Self::Rev(rev) => format!(
-                "`{tool}`: `{path}` is not indexed in revision {}. Locate the file as it is named there with \
+                "`{tool}`: `{shown}` is not indexed in revision {}. Locate the file as it is named there with \
                  `find_files {{\"query\":\"…\"}}` in this view.",
                 rev.short()
             ),
             Self::Tree { .. } => format!(
-                "`{tool}`: `{path}` is not indexed in this workspace's source tree. Locate the file as it is \
+                "`{tool}`: `{shown}` is not indexed in this workspace's source tree. Locate the file as it is \
                  named there with `find_files {{\"query\":\"…\"}}` in this view."
             ),
         };
