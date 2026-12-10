@@ -6,7 +6,7 @@
 //! `diff_outline`, `blame`, `blame_symbol`, `symbol_history`) in `file.rs`. The split
 //! is only about the 1000-line per-file cap.
 
-use super::by_path::{LIVE_WALK, MATCHED_EARLIER, by_path, directory_page};
+use super::by_path::{LIVE_WALK, MATCHED_EARLIER, by_path};
 use super::common::{
     LOG_LIMIT_DEFAULT, LOG_LIMIT_MAX, commit_to_view, git_history_if_fresh, head_sha, head_sha_opt, head_snapshot_id,
     live_walk_span, require_git_repo,
@@ -173,13 +173,7 @@ fn git_log(ws: &Workspace, mut p: GitLogParams) -> Result<GitLogResult, EngineEr
                 max_tokens,
                 include_files: p.files,
             };
-            // An index page with no match and no cursor has inspected the whole history and found
-            // nothing; the live walk is what pages a mistyped directory window by window, so the
-            // first page is an empty page with `unmatched` and the last one is the error. ~keep
-            let mut page = match directory_page(ws, "git_log", &path, &params)? {
-                Some(page) if page.matched || page.response.next_cursor.is_some() => page,
-                _ => by_path(ws, "git_log", params)?,
-            };
+            let mut page = by_path(ws, "git_log", params)?;
             // A directory is held to what a file is: no commit in the whole history and nothing on
             // disk means the path is wrong. The last page says so as an error; a page before it
             // has not seen the whole history, and says why it is empty.
