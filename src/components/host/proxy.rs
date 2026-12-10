@@ -19,8 +19,10 @@ use basemind_engine::intel::file_resolver::{
 use basemind_engine::intel::model::{
     DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, NamedReexport, ReexportEdge, ResolveEngine, ResolvedEdge,
 };
+use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver};
+use basemind_engine::path::RelPath;
 
-use super::supervisor::{BatchInput, Supervisor};
+use super::supervisor::{BatchInput, ModuleLookup, Supervisor};
 
 /// A component helper as a [`FileResolver`].
 pub struct HelperProxy {
@@ -227,4 +229,75 @@ fn seen(read: &ProbeRecord) -> Option<ExternalSeen> {
         ProbeSeen::Unstable => ExternalSeen::Unstable,
         ProbeSeen::Hashed => ExternalSeen::Hashed(read.hashed_digest()?),
     })
+}
+
+/// A module component as the engine's [`ModuleResolver`]: the cross-file stitch asks it before the
+/// engine compiled into the core, and a miss falls through to that engine (ADR-0063, #853).
+///
+/// One lookup is one call. The seam is synchronous and per lookup, so a stitch of many imports pays
+/// one round trip each; batching them is the pass's work, not this proxy's.
+pub struct ModuleHelperProxy {
+    supervisor: Arc<Supervisor>,
+    component: String,
+    engine: String,
+}
+
+impl ModuleHelperProxy {
+    /// Resolve through `component`'s helper, expecting `engine`'s targets.
+    #[must_use]
+    pub fn new(supervisor: Arc<Supervisor>, component: impl Into<String>, engine: impl Into<String>) -> Self {
+        Self {
+            supervisor,
+            component: component.into(),
+            engine: engine.into(),
+        }
+    }
+
+    /// The component id this proxy serves.
+    #[must_use]
+    pub fn component(&self) -> &str {
+        &self.component
+    }
+
+    /// One lookup through the supervisor; a component-wide failure is a miss, and the reason is
+    /// logged so a scan can say why it fell back.
+    fn ask(&self, lookup: ModuleLookup) -> ModuleAnswer {
+        let reply = self
+            .supervisor
+            .resolve_modules(&self.component, &self.engine, std::slice::from_ref(&lookup));
+        if reply.failed.is_some() {
+            tracing::debug!(component = %self.component, reason = ?reply.failed, "module helper fell back");
+        }
+        ModuleAnswer {
+            target: reply.targets.into_iter().next().flatten().map(RelPath::new),
+            reads: reply.reads,
+        }
+    }
+}
+
+impl ModuleResolver for ModuleHelperProxy {
+    fn resolve(&self, importer: &str, import: &basemind_engine::intel::model::ImportEdge) -> ModuleAnswer {
+        self.ask(ModuleLookup {
+            importer: importer.to_owned(),
+            specifier: import.specifier.clone(),
+            imported: import.imported.clone(),
+            submodule: false,
+            package: None,
+        })
+    }
+
+    fn resolve_submodule(
+        &self,
+        importer: &str,
+        package: Option<&RelPath>,
+        import: &basemind_engine::intel::model::ImportEdge,
+    ) -> ModuleAnswer {
+        self.ask(ModuleLookup {
+            importer: importer.to_owned(),
+            specifier: import.specifier.clone(),
+            imported: import.imported.clone(),
+            submodule: true,
+            package: package.and_then(RelPath::as_str).map(str::to_owned),
+        })
+    }
 }

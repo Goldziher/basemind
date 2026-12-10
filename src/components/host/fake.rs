@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use basemind_component_protocol::{
-    BatchFile, Describe, FileOutcome, PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response, WireEngine,
-    WireFileFacts, decode_request, encode_response,
+    BatchFile, Describe, FileOutcome, ModuleBatchResult, ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request,
+    ResolveBatchResult, Response, WireEngine, WireFileFacts, decode_request, encode_response,
 };
 
 use super::sidecar::{OpenRequest, Sidecar};
@@ -39,6 +39,12 @@ pub(super) struct FakeControl {
     pub(super) configures: AtomicUsize,
     pub(super) batches: Mutex<Vec<usize>>,
     pub(super) threads: Mutex<Vec<u16>>,
+    /// One entry per `Index` received: how many files it carried.
+    pub(super) indexes: Mutex<Vec<usize>>,
+    /// The lookups of the last `ResolveModule` batch.
+    pub(super) module_lookups: Mutex<Vec<ModuleItem>>,
+    /// The targets this fake answers a module batch with, in order.
+    pub(super) module_targets: Mutex<Vec<Option<String>>>,
 }
 
 impl FakeControl {
@@ -189,8 +195,34 @@ impl FakeSidecar {
 
     fn answer(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, HostError> {
         let request = decode_request(header)?;
-        let Request::Resolve(batch) = request else {
-            return Ok(encode_response(&Response::Configured)?);
+        let batch = match request {
+            Request::Resolve(batch) => batch,
+            Request::Index(index) => {
+                self.control
+                    .indexes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(index.files.len());
+                return Ok(encode_response(&Response::Indexed)?);
+            }
+            Request::ResolveModule(batch) => {
+                *self
+                    .control
+                    .module_lookups
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = batch.lookups;
+                let targets = self
+                    .control
+                    .module_targets
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                return Ok(encode_response(&Response::Modules(ModuleBatchResult {
+                    targets,
+                    reads: vec!["pkg".to_owned()],
+                }))?);
+            }
+            _ => return Ok(encode_response(&Response::Configured)?),
         };
         self.control
             .batches
