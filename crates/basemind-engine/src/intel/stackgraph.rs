@@ -64,13 +64,59 @@ const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 /// The Protocol Buffers name-binding rules. `import` statements are the file-import graph's.
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
+/// The languages this engine has a `.tsg` ruleset for.
+const TSG_LANGS: [&str; 9] = [
+    "python",
+    "java",
+    "bash",
+    "csharp",
+    "hcl",
+    "terraform",
+    "go",
+    "starlark",
+    "proto",
+];
+
 /// True for the languages this engine has a `.tsg` ruleset for. Callers dispatch to
 /// [`resolve_stackgraph`] only when this returns true.
 pub fn has_tsg_ruleset(lang: LangId) -> bool {
-    matches!(
-        lang,
-        "python" | "java" | "bash" | "csharp" | "hcl" | "terraform" | "go" | "starlark" | "proto"
-    )
+    TSG_LANGS.contains(&lang)
+}
+
+/// A non-zero stamp of the ruleset `lang` resolves with, or `0` for a language without one. It
+/// changes whenever the embedded `.tsg` source does, so a cached resolution computed under older
+/// rules reads as a miss with no manual `RESOLVE_EPOCH` bump.
+pub fn ruleset_stamp(lang: LangId) -> u32 {
+    static STAMPS: LazyLock<Vec<(&'static str, u32)>> = LazyLock::new(|| {
+        TSG_LANGS
+            .iter()
+            .filter_map(|&lang| tsg_source(lang).map(|src| (lang, stamp_of(src.as_bytes()))))
+            .collect()
+    });
+    STAMPS
+        .iter()
+        .find_map(|&(name, stamp)| (name == lang).then_some(stamp))
+        .unwrap_or(0)
+}
+
+/// One stamp over every ruleset: what the resolve pass records to learn that any rule changed.
+pub fn rulesets_stamp() -> u32 {
+    static STAMP: LazyLock<u32> = LazyLock::new(|| {
+        let joined: Vec<u8> = TSG_LANGS
+            .iter()
+            .flat_map(|&lang| ruleset_stamp(lang).to_be_bytes())
+            .collect();
+        stamp_of(&joined)
+    });
+    *STAMP
+}
+
+/// The first four bytes of the digest of `bytes`, never zero (zero means "no ruleset").
+fn stamp_of(bytes: &[u8]) -> u32 {
+    let digest = crate::intel::resolver_io::digest(bytes);
+    u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]).max(1)
+}
+)
 }
 
 /// The raw `.tsg` source for a supported language, with grammar-drift adaptations applied.

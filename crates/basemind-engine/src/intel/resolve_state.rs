@@ -52,6 +52,7 @@ use crate::config::list_only::ListedEntry;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;
+use crate::intel::resolve_cache;
 use crate::intel::resolve_pass::{PathDelta, resolve_pass, resolve_pass_incremental};
 use crate::intel::resolver_io::{self, Cursor, HASH_LEN, Hash, Recorded, Recording, Seen};
 use crate::path::RelPath;
@@ -62,10 +63,11 @@ use crate::store::Store;
 pub(crate) const INCREMENTAL_MAX_CHANGED_PERCENT: usize = 25;
 
 /// Layout revision of the encoded [`ResolveState`]; a record of another revision never matches.
-const STATE_VERSION: u8 = 2;
+const STATE_VERSION: u8 = 3;
 
-/// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, origin, inputs digest.
-const STATE_LEN: usize = 1 + 2 + 1 + 1 + HASH_LEN + HASH_LEN;
+/// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, rulesets stamp (4),
+/// origin, inputs digest.
+const STATE_LEN: usize = 1 + 2 + 1 + 1 + 4 + HASH_LEN + HASH_LEN;
 
 /// Layout revision of the encoded [`Inputs`].
 const INPUTS_VERSION: u8 = 1;
@@ -190,6 +192,8 @@ pub(crate) struct ResolveState {
     epoch: u16,
     build: u8,
     precise: bool,
+    /// The stamp over every stack-graph ruleset the pass ran with.
+    rulesets: u32,
     /// The view and root the pass ran for.
     origin: Hash,
     /// Digest of the encoded [`Inputs`] row that goes with this record.
@@ -212,6 +216,7 @@ impl ResolveState {
             epoch: RESOLVE_EPOCH,
             build,
             precise,
+            rulesets: resolve_cache::rulesets_stamp(),
             origin,
             inputs: [0; HASH_LEN],
         }
@@ -227,7 +232,8 @@ impl ResolveState {
 
     /// Whether both ran under the same resolver for the same view and root, whatever they read.
     fn same_run(&self, other: &Self) -> bool {
-        (self.epoch, self.build, self.precise, self.origin) == (other.epoch, other.build, other.precise, other.origin)
+        (self.epoch, self.build, self.precise, self.rulesets, self.origin)
+            == (other.epoch, other.build, other.precise, other.rulesets, other.origin)
     }
 
     pub(crate) fn encode(&self) -> Vec<u8> {
@@ -236,6 +242,7 @@ impl ResolveState {
         bytes.extend_from_slice(&self.epoch.to_be_bytes());
         bytes.push(self.build);
         bytes.push(u8::from(self.precise));
+        bytes.extend_from_slice(&self.rulesets.to_be_bytes());
         bytes.extend_from_slice(&self.origin);
         bytes.extend_from_slice(&self.inputs);
         bytes
@@ -246,12 +253,14 @@ impl ResolveState {
         if bytes.len() != STATE_LEN || bytes[0] != STATE_VERSION {
             return None;
         }
-        let origin_end = 5 + HASH_LEN;
+        let origin_start = 9;
+        let origin_end = origin_start + HASH_LEN;
         Some(Self {
             epoch: u16::from_be_bytes([bytes[1], bytes[2]]),
             build: bytes[3],
             precise: bytes[4] != 0,
-            origin: bytes[5..origin_end].try_into().ok()?,
+            rulesets: u32::from_be_bytes(bytes[5..origin_start].try_into().ok()?),
+            origin: bytes[origin_start..origin_end].try_into().ok()?,
             inputs: bytes[origin_end..].try_into().ok()?,
         })
     }

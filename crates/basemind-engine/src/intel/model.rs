@@ -215,6 +215,11 @@ pub struct FileResolvedRefs {
     /// The [`RESOLVE_EPOCH`] the facts were computed under.
     #[serde(default)]
     pub resolve_epoch: u16,
+    /// Stamp of the `.tsg` ruleset the facts were computed under, part of the cache key; `0` for a
+    /// language without one and for blobs written before the field existed, which a stack-graph
+    /// language reads as stale once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ruleset: u32,
     pub language: String,
     /// Whether the facts came from the precise engines (`[code_intel] precise_resolution`); facts
     /// computed without them are not what a precise run should serve. Part of the cache key, see
@@ -245,12 +250,17 @@ pub struct FileResolvedRefs {
     pub reexports: Vec<ReexportEdge>,
 }
 
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
 impl FileResolvedRefs {
     /// A resolution record carrying the current schema version and language, ready to fill.
     pub fn new(language: impl Into<String>) -> Self {
         Self {
             schema_ver: SCHEMA_VER,
             resolve_epoch: RESOLVE_EPOCH,
+            ruleset: 0,
             language: language.into(),
             precise: false,
             dialect: String::new(),

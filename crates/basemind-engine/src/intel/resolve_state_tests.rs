@@ -66,6 +66,10 @@ fn the_state_distinguishes_every_input() {
     assert_ne!(base.encode(), ResolveState::current(true, A).encode());
     assert_ne!(base.encode(), ResolveState::current(false, B).encode());
     assert_ne!(base.encode(), base.vouching_for(b"inputs").encode());
+    let mut other_rules = base.clone();
+    other_rules.rulesets = other_rules.rulesets.wrapping_add(1);
+    assert_ne!(base.encode(), other_rules.encode());
+    assert!(!base.same_run(&other_rules), "a rule edit is a different resolver");
 }
 
 #[test]
@@ -122,6 +126,8 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
     stale_epoch.epoch = stale_epoch.epoch.wrapping_add(1);
     let mut other_build = ResolveState::current(false, A);
     other_build.build = !other_build.build;
+    let mut other_rules = ResolveState::current(false, A);
+    other_rules.rulesets = other_rules.rulesets.wrapping_add(1);
     let cases = [
         case("one changed file goes scoped", Incremental),
         Case {
@@ -238,6 +244,10 @@ fn the_mode_follows_what_changed_and_what_the_last_pass_ran_under() {
         Case {
             stored: Some(other_build),
             ..case("another build is wholesale", Wholesale(Why::ResolverChanged))
+        },
+        Case {
+            stored: Some(other_rules),
+            ..case("an edited ruleset is wholesale", Wholesale(Why::ResolverChanged))
         },
     ];
     for case in cases {
