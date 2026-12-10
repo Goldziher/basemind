@@ -1,0 +1,48 @@
+# alef's view of basemind's downloadable components (ADR-0063).
+#
+# Every basemind component is an out-of-process helper (an `executable` producer): alef builds the
+# payload, packages it with its manifest and licences, and writes the signed lock the core embeds.
+# The contract is declared once here; each component names the contract it provides.
+#
+# `alef component lock` at release reads this file, so a change to a component's build, inputs or
+# contract is what changes its content address. The release workflow (`.github/workflows/
+# components.yaml`) runs `plan`, `build`, `package` and `lock` in the same order.
+
+[[crates]]
+name = "basemind-components"
+# No binding crate is generated for an executable producer; the sources are read only to find the
+# contract trait's signature.
+sources = ["crates/basemind-component-protocol/src/lib.rs"]
+# This crate generates no bindings: its one consumer is the executable producer below, so the
+# binding-surface checks (which never run here) are not allowed to block a release.
+suppress_validation_codes = ["lossy_sanitized_surface", "backend_stub_path"]
+
+[[crates.component_contracts]]
+name = "basemind"
+trait_path = "basemind_component_protocol::BasemindComponent"
+
+[[crates.components]]
+name = "resolver-python"
+producer_language = "executable"
+producer_dir = "crates/basemind-component-resolver-python"
+provides = [{ contract = "basemind", implementation = "PythonComponent" }]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+# The payload is the component binary. `{out}` is required; `{target}` and `{profile}` are the
+# release triple and profile. The fingerprint covers the package, the protocol crate it speaks and
+# the toolchain, so an unchanged component reuses its previous asset.
+executable = { build = "sh ../../scripts/build-component.sh resolver-python {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+  "crates/basemind-component-resolver-python",
+  "crates/basemind-component-protocol",
+] }
+
+[crates.component_distribution]
+# GitHub Releases is the only registry. The tag carries the core version, so the directory is the
+# release's `v<version>` and the asset name is the one `component package` writes.
+url_template = "https://github.com/Goldziher/basemind/releases/download/v{version}/{artifact}"
+artifact_name_template = "basemind-component-{component}-{version}-{target}.tar.gz"
+# `public_keys = { "<key id>" = "<PEM>" }` once the release signing key exists, with the next key
+# beside the current one for rotation (docs/components-release.md). Empty means the release workflow
+# can only produce an unsigned rehearsal lock (`component lock --unsigned`).
+
+[workspace]
+alef_version = "0.135.12"

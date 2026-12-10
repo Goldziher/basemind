@@ -1,0 +1,14 @@
+# Per-component size ceilings, in MiB (ADR-0063, #851).
+#
+# A budget is a ceiling, not a target: the release workflow fails a component whose archive or
+# payload is over it, so a helper that doubles costs a decision instead of a silent download. The
+# reference is the release archive on every triple: `archive_mb` bounds the .tar.gz / .zip, and
+# `payload_mb` bounds the executable inside it (uncompressed).
+#
+# The first measurement (resolver-python 0.35.0, aarch64-apple-darwin): 1.7 MiB archive, 4.7 MiB
+# payload. Raise a budget with a reason in the commit, and only after checking the core's own gate
+# (#844) is still met.
+
+[budgets.resolver-python]
+archive_mb = 10
+payload_mb = 32

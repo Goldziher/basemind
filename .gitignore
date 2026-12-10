@@ -101,3 +101,8 @@ GEMINI.md
 /opencode.json
 crates/engine-embed/target/
 crates/basemind-engine-tower/target/
+.alef/
+
+# alef's component build staging and the release packaging output.
+.alef/
+dist/
