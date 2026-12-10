@@ -7,6 +7,7 @@ measurements and the gate built from them (#844).
 
 ```bash
 scripts/measure-size.sh --features slim   # stripped bytes and .text of one feature set
+scripts/measure-size.sh --no-features     # the same for a build with no features at all
 scripts/check-core-size.sh --record       # record a triple's ceiling (measurement + 10%)
 scripts/check-core-size.sh                # the CI gate
 ```
@@ -26,24 +27,58 @@ answers without a model or a heavy engine. Release profile as shipped, stripped.
 | `aarch64-apple-darwin` | 50,853,464 (48.5 MiB) | 30,469,872 (29.1 MiB) | 55,938,810 |
 | `aarch64-unknown-linux-gnu` | 42,842,792 (40.9 MiB) | 30,499,080 (29.1 MiB) | 47,127,071 |
 
-The `full` release binary for comparison (`0.34` cut, from the CHANGELOG): 290.2 MB on
-`aarch64-apple-darwin`, `__text` 122.0 MB. The slim core is 17% of that file size and 24% of its
-text.
+The `full` release binary for comparison, measured on the same machine and day: 299,179,896 bytes
+(285.3 MiB) on `aarch64-apple-darwin`, `.text` 145,343,524 (138.6 MiB). The slim core is 17% of that
+file size and 21% of its text.
 
 Both text sections sit 29.1 MiB into the arm64 `ld64` 128 MB branch range: 23% of the limit the
 `[profile.release.package."*"]` comment in `Cargo.toml` exists to stay under.
 
 ## Per-feature
 
-Each row is `scripts/measure-size.sh --features <set>` on a clean release build. The `full` row is
-the shipped `0.34` measurement; the rest are recorded as they are taken. A feature set the release
-does not ship is measured to know what a component would remove, never to gate it.
+Each row is `scripts/measure-size.sh --features "<set>"` (the `none` row with `--no-features`) on a
+clean release build of `0.35` on `aarch64-apple-darwin`, measured 2026-12-10. The two ends come first: a build with no features at
+all, and `slim`. Every other row is the `slim` core plus exactly one tier, so its difference from
+the `slim` row is what that tier costs a build that carries no other. A tier's own dependencies are
+included in its delta — `documents` pulls `intelligence` and `tokenizer`, `code-search` and
+`memory` pull `intelligence` — which is the number a component has to beat to pay for itself.
 
-| Feature set | Triple | Stripped | `.text` |
-|---|---|---:|---:|
-| `slim` | `aarch64-apple-darwin` | 48.5 MiB | 29.1 MiB |
-| `slim` | `aarch64-unknown-linux-gnu` | 40.9 MiB | 29.1 MiB |
-| `full` | `aarch64-apple-darwin` | 290.2 MB | 122.0 MB |
+| Feature set | Stripped | `.text` | Over `slim` (file / text) |
+|---|---:|---:|---:|
+| `none` | 31.7 MiB | 18.4 MiB | −16.8 / −10.7 MiB |
+| `slim` | 48.5 MiB | 29.1 MiB | — |
+| `slim,intelligence` | 73.6 MiB | 47.0 MiB | +25.1 / +18.0 MiB |
+| `slim,documents` | 262.0 MiB | 127.7 MiB | +213.5 / +98.6 MiB |
+| `slim,documents-ocr` | 279.7 MiB | 136.0 MiB | +231.2 / +107.0 MiB |
+| `slim,documents-heic` | 281.3 MiB | 136.9 MiB | +232.8 / +107.8 MiB |
+| `slim,documents-ner` | 262.2 MiB | 127.8 MiB | +213.7 / +98.7 MiB |
+| `slim,code-search` | 222.1 MiB | 109.0 MiB | +173.6 / +80.0 MiB |
+| `slim,memory` | 221.4 MiB | 108.6 MiB | +172.8 / +79.6 MiB |
+| `slim,tokenizer` | 55.8 MiB | 32.0 MiB | +7.2 / +2.9 MiB |
+| `slim,code-intel-python` | 51.6 MiB | 30.0 MiB | +3.1 / +0.9 MiB |
+| `full` | 285.3 MiB | 138.6 MiB | +236.8 / +109.5 MiB |
+
+What the rows say:
+
+* **`documents` is the core's cost centre.** One document tier — xberg's format stack on top of the
+  vector store `intelligence` already pulls — is 4.4× the `slim` core by itself. Every other tier
+  is a rounding error beside it, and it is why a document component is the largest single win
+  available to the split.
+* **`code-search` and `memory` are almost the same build.** Both are LanceDB and Arrow plus one
+  index on top: +173.6 and +172.8 MiB over `slim`, and `full` carries both for only ~5 MiB more
+  than the `documents-ocr` row, because the shared half is paid once.
+* **`intelligence` is the vector-store floor** (+25.1 MiB) that `documents`, `code-search` and
+  `memory` each build on, so a component that moves one of them out must move the store too or
+  the core keeps paying it.
+* **`tokenizer` costs +7.2 MiB** for the real o200k tables.
+* **`code-intel-python` costs +3.1 MiB** (`.text` +0.9): ty, ruff and their salsa pin. That is the
+  floor the `resolver-python` component removes from a `slim` build, and it is small next to a
+  language grammar set or a model — the component split's size argument is about the document and
+  vector tiers, not this one.
+* **`documents-ner` adds 0.26 MiB** over `documents`: the ONNX runtime is already linked by the
+  document stack, so the entity model is nearly free in a build that has documents at all.
+* **A no-feature build is 31.7 MiB**, so `slim`'s `comms` + two code-intel lanes cost 16.8 MiB —
+  the price of the daemon, MCP and the JavaScript and C-family resolution lanes.
 
 ## Attribution (`slim`, `aarch64-apple-darwin`)
 
