@@ -822,6 +822,10 @@ pub(crate) fn scan_with_observer_capped_with_sink(
             crate::intel::resolve::configure_stack_budget(
                 crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
             );
+            // One pass, one failure record: the store outlives a single scan under the watcher. ~keep
+            if let Some(resolver) = store.module_resolver() {
+                resolver.begin_pass();
+            }
             run_optional_lane(LANE_RESOLVE, || {
                 let (complete, mode) = pool.install(crate::spans::carry(|| {
                     let _scope = crate::engine::pools::enter(&filters.pools);
@@ -850,6 +854,12 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         } else {
             None
         };
+        // The stitch asks a component first when one is installed: a lookup it could not answer is a
+        // fallback the answer states, with the install command the host recorded. ~keep
+        let resolution_degraded = crate::intel::degraded::merge_component(
+            resolution_degraded,
+            store.module_resolver().and_then(|resolver| resolver.failure()),
+        );
         report.resolution_degraded = resolution_degraded.clone();
         report.component_failure = store
             .module_resolver()

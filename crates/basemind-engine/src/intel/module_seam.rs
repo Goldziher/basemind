@@ -84,6 +84,11 @@ pub trait ModuleResolver: Send + Sync {
     /// implementation may replace its corpus without locking it.
     fn prime(&self, _files: &[String]) {}
 
+    /// Start one resolution pass. Stateful implementations reset their per-pass record here, so a
+    /// store reused by the watcher does not report a failure from an earlier pass. The default is a
+    /// no-op for the engines compiled into the core.
+    fn begin_pass(&self) {}
+
     /// Whether a miss is a failure the scan must report, not a fallback. The host sets this from
     /// `[components] on_missing = "fail"`.
     fn required(&self) -> bool {

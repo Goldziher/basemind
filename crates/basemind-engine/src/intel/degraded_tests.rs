@@ -18,7 +18,40 @@ fn summary(files: usize, reasons: &[(&str, usize)], examples: &[(&str, &str)]) -
                 reason: (*reason).to_string(),
             })
             .collect(),
+        component: None,
     }
+}
+
+#[test]
+fn a_component_fallback_is_the_whole_note_when_no_file_degraded() {
+    let degraded = DegradedResolution::component("component `resolver-python` is unavailable");
+    assert_eq!(degraded.note(), "component `resolver-python` is unavailable");
+}
+
+#[test]
+fn a_component_fallback_precedes_the_per_file_counts() {
+    let mut degraded = summary(1, &[("node_cap", 1)], &[("a.py", "node_cap")]);
+    degraded.component = Some("fell back from `resolver-python`".to_owned());
+    assert_eq!(
+        degraded.note(),
+        "fell back from `resolver-python`; resolution degraded for 1 file: node_cap 1 (first: a.py (node_cap))"
+    );
+}
+
+#[test]
+fn merging_a_component_keeps_the_file_counts_and_adds_the_reason() {
+    let summary = summary(1, &[("node_cap", 1)], &[("a.py", "node_cap")]);
+    let merged = merge_component(Some(summary.clone()), Some("fell back".to_owned())).expect("a summary");
+    assert_eq!(merged.files, 1);
+    assert_eq!(merged.component.as_deref(), Some("fell back"));
+}
+
+#[test]
+fn merging_a_component_into_none_yields_a_component_only_summary() {
+    let merged = merge_component(None, Some("fell back".to_owned())).expect("a summary");
+    assert_eq!(merged.files, 0);
+    assert_eq!(merged.note(), "fell back");
+    assert!(merge_component(None, None).is_none());
 }
 
 #[test]

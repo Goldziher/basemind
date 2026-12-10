@@ -110,6 +110,10 @@ impl ModuleResolver for UnavailableResolver {
         self.note()
     }
 
+    fn begin_pass(&self) {
+        self.called.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn required(&self) -> bool {
         true
     }

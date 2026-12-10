@@ -443,6 +443,10 @@ fn scan_paths_inner(
     // The changed, removed and probed paths: what the resolve lane rebuilds and the only files
     // whose degraded reason a scoped pass can have changed.
     let covered: Vec<String> = rels.iter().chain(&removed).chain(&other).cloned().collect();
+    // One pass, one failure record: the watcher reuses this store for the next batch. ~keep
+    if let Some(resolver) = store.module_resolver() {
+        resolver.begin_pass();
+    }
     run_optional_lane(LANE_RESOLVE, || {
         let complete = pool.install(crate::spans::carry(|| {
             // The resolve pass builds its admission gate on this pool worker. ~keep
@@ -475,7 +479,10 @@ fn scan_paths_inner(
     // Only a pass that ran its resolve lane can say what degraded: an unfinished or skipped pass
     // keeps the summary the last completed one recorded rather than clearing it.
     if resolved {
-        let resolution_degraded = crate::intel::degraded::sweep_paths(store, &covered);
+        let resolution_degraded = crate::intel::degraded::merge_component(
+            crate::intel::degraded::sweep_paths(store, &covered),
+            store.module_resolver().and_then(|resolver| resolver.failure()),
+        );
         report.resolution_degraded = resolution_degraded.clone();
         store.write_status_resolution(resolution_degraded.as_ref());
     }
