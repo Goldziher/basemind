@@ -808,6 +808,11 @@ jobs:
       - name: The suite against resolver-python
         run: cargo test -p basemind-component-resolver-python --test conformance
 
+      # ~keep Parity is its own check: the same ty resolver is compiled into the core under
+      # ~keep `code-intel-python`, and `tests/parity/answers.json` is the table both must answer.
+      - name: The engine answers the same resolver table
+        run: cargo test -p basemind-engine --features code-intel-python --lib -- resolver_python_parity
+
       # ~keep The runner is the gate a release pipeline calls on an arbitrary binary; run it the way
       # ~keep that call would, against both binaries the tests above built under `target/debug`.
       - name: The runner against both binaries
