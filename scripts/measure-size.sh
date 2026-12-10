@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Measure one release build's stripped size and text section (ADR-0063, #844).
 #
-# Usage: measure-size.sh [--features <set>] [--target <triple>] [--json]
+# Usage: measure-size.sh [--features <set> | --no-features] [--target <triple>] [--json]
 #
 # Builds `basemind` with exactly `--features` (default: the `slim` core), strips a copy the way the
 # release archives are stripped, and prints its bytes and text section. `--json` prints one object,
@@ -18,6 +18,7 @@ while [[ $# -gt 0 ]]; do
     features="${2:?missing feature set}"
     shift 2
     ;;
+  --no-features) no_features=true; shift ;;
   --target)
     target="${2:?missing target triple}"
     shift 2
@@ -63,7 +64,7 @@ triple="${target:-$(rustc -vV | sed -n 's/^host: //p')}"
 
 if $json; then
   label="$features"
-if $no_features; then label="none"; fi
+  if $no_features; then label="none"; fi
 printf '{"features":"%s","target":"%s","strip_bytes":%s,"text_bytes":%s}\n' \
     "$label" "$triple" "$strip_bytes" "${text_bytes:-0}"
 else
