@@ -58,6 +58,7 @@ impl Repo {
             .arg(self.root())
             .args(args)
             .env("BASEMIND_COMMS_DIR", self.comms.path())
+            .env("BASEMIND_NO_AUTOSPAWN", "1")
             .output()
             .expect("run basemind")
     }

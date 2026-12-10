@@ -5,7 +5,9 @@ use std::fmt::Write as _;
 
 use serde_json::json;
 
-use super::{call, call_err, call_until, commit_summaries, git, history_change, names, started, started_with};
+use super::{
+    call, call_err, call_raw, call_until, commit_summaries, git, history_change, names, started, started_with, text_of,
+};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn git_blame_validates_its_span_and_limit() {
@@ -240,25 +242,36 @@ async fn git_log_of_a_directory_pages_past_its_window() {
         "the last window is the end of the history: {older}"
     );
 
-    // A mistyped directory never pages silently: the empty page says why, the last one is the error.
-    let mistyped = call(&client, "git_log", json!({ "path": "scr/" })).await;
-    assert_eq!(mistyped["commits"], json!([]), "{mistyped}");
-    assert!(
-        mistyped["unmatched"]
-            .as_str()
-            .is_some_and(|why| why.contains("no such directory")),
-        "{mistyped}"
-    );
-    let refused = call_err(
-        &client,
-        "git_log",
-        json!({ "path": "scr/", "cursor": mistyped["next_cursor"] }),
-    )
-    .await;
-    assert!(
-        refused.contains("no commit reachable from HEAD touches `scr/`"),
-        "{refused}"
-    );
+    // A mistyped directory never pages silently. With the whole history indexed the first page
+    // already knows and refuses; walking the history in windows, the empty page says why and the
+    // last one is the error.
+    let mistyped = call_raw(&client, "git_log", json!({ "path": "scr/" })).await;
+    if mistyped.is_error == Some(true) {
+        assert!(
+            text_of(&mistyped).contains("no commit reachable from HEAD touches `scr/`"),
+            "{}",
+            text_of(&mistyped)
+        );
+    } else {
+        let mistyped = call(&client, "git_log", json!({ "path": "scr/" })).await;
+        assert_eq!(mistyped["commits"], json!([]), "{mistyped}");
+        assert!(
+            mistyped["unmatched"]
+                .as_str()
+                .is_some_and(|why| why.contains("no such directory")),
+            "{mistyped}"
+        );
+        let refused = call_err(
+            &client,
+            "git_log",
+            json!({ "path": "scr/", "cursor": mistyped["next_cursor"] }),
+        )
+        .await;
+        assert!(
+            refused.contains("no commit reachable from HEAD touches `scr/`"),
+            "{refused}"
+        );
+    }
 
     // Every commit touching the directory, once, across pages cut by `limit` and by the window.
     let mut summaries: Vec<String> = Vec::new();

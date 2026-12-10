@@ -58,6 +58,7 @@ fn fixture() -> Fixture {
     git(root, &["commit", "-qm", "second"]);
     let c2 = git(root, &["rev-parse", "HEAD"]);
     let status = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args(["--root", root.to_str().unwrap(), "scan", "--quiet"])
         .status()
         .expect("run basemind scan");
@@ -69,6 +70,7 @@ fn eval(root: &Path, lines: &[String], report: &Path) -> Vec<Value> {
     let tasks = root.join("tasks.jsonl");
     std::fs::write(&tasks, lines.join("\n")).unwrap();
     let out: Output = Command::new(bin())
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .args(["--root", root.to_str().unwrap(), "admin", "eval", "--tasks"])
         .arg(&tasks)
         .arg("--report")

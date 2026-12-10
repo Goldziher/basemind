@@ -84,6 +84,7 @@ fn crate_with_a_test() -> tempfile::TempDir {
 
 fn basemind(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_basemind"))
+        .env("BASEMIND_NO_AUTOSPAWN", "1")
         .arg("--root")
         .arg(root)
         .args(args)
