@@ -933,6 +933,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "basemind-component-conformance"
+version = "0.0.0"
+dependencies = [
+ "alef-component-runtime",
+ "basemind-component-protocol",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "basemind-component-protocol"
 version = "0.35.0"
 dependencies = [
@@ -951,6 +962,7 @@ name = "basemind-component-resolver-python"
 version = "0.0.0"
 dependencies = [
  "alef-component-runtime",
+ "basemind-component-conformance",
  "basemind-component-protocol",
  "ruff_db",
  "ruff_python_ast",
