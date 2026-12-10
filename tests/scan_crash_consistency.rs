@@ -6,9 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use basemind::config::ConfigV1;
-use basemind::scanner::{
-    EmbedMode, FileResult, ScanCancel, ScanObserver, ScanSource, scan, scan_with_observer,
-};
+use basemind::scanner::{EmbedMode, FileResult, ScanCancel, ScanObserver, ScanSource, scan, scan_with_observer};
 use basemind::store::{Store, StoreError, VIEW_WORKING};
 use tempfile::TempDir;
 
@@ -65,7 +63,11 @@ fn run_cancelled_scan(root: &Path, store: &mut Store, limit: usize) {
     if limit == 0 {
         cancel.cancel();
     }
-    let mut observer = CancelAfter { seen: 0, limit, cancel: &cancel };
+    let mut observer = CancelAfter {
+        seen: 0,
+        limit,
+        cancel: &cancel,
+    };
     scan_with_observer(
         root,
         store,
@@ -95,7 +97,13 @@ fn snapshot(store: &Store) -> Vec<(String, String, String, u64, Vec<String>)> {
                 .map(|s| s.name.clone())
                 .collect();
             symbols.sort();
-            (path, entry.hash_hex.clone(), entry.language.clone(), entry.size_bytes, symbols)
+            (
+                path,
+                entry.hash_hex.clone(),
+                entry.language.clone(),
+                entry.size_bytes,
+                symbols,
+            )
         })
         .collect();
     rows.sort();
@@ -137,7 +145,11 @@ fn a_scan_cancelled_at_any_point_converges_after_reopen_and_rescan() {
         drop(reopened);
 
         let mut again = Store::open(root, VIEW_WORKING).expect("reopen the converged store");
-        assert_eq!(snapshot(&again), expected, "the converged index persists across a reopen");
+        assert_eq!(
+            snapshot(&again),
+            expected,
+            "the converged index persists across a reopen"
+        );
         run_scan(root, &mut again);
         assert_eq!(snapshot(&again), expected, "a further rescan changes nothing");
     }
@@ -154,7 +166,11 @@ fn a_cancelled_scan_never_purges_files_it_did_not_reach() {
     let expected = snapshot(&store);
 
     run_cancelled_scan(root, &mut store, 0);
-    assert_eq!(snapshot(&store), expected, "a pre-cancelled rescan keeps every indexed file");
+    assert_eq!(
+        snapshot(&store),
+        expected,
+        "a pre-cancelled rescan keeps every indexed file"
+    );
 }
 
 #[test]
