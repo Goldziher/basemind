@@ -45,6 +45,8 @@ pub use crate::extract::SCHEMA_VER;
 ///   the parent scope, statement order, parameters, comprehensions), so cached facts are recomputed.
 /// - 10: Java `instanceof` pattern bindings resolve, and enum, record and interface bodies resolve
 ///   their own members and `this`.
+///   Also: C# qualified namespace names (`namespace A.B.C`) define each segment, and qualified type names and
+///   `using` directives of three and four segments resolve; the Go header fixtures pin shadowing initializers.
 pub const RESOLVE_EPOCH: u16 = 10;
 
 /// The engine that produced a file's resolution facts.

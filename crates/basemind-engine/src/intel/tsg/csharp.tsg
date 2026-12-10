@@ -27,8 +27,10 @@
 ;; declaration shadows the same name of an enclosing scope: a scope's edge to its own declarations
 ;; has a higher precedence than its edge to the scope around it. A `for`, `foreach` or `catch`
 ;; variable stays in its statement. Types are not inferred, so `x.M()` on a local variable stays
-;; unresolved; a member access binds only through a type name, a namespace name or `this`. Only an
-;; unqualified identifier names a namespace; `namespace A.B { }` declares no name.
+;; unresolved; a member access binds only through a type name, a namespace name or `this`. A
+;; qualified namespace name (`namespace A.B.C`, up to five segments) defines each segment inside the
+;; one before it, as nested namespaces do. A qualified type name or `using` directive resolves up to
+;; four segments.
 ;; ================================================================================================
 
 ;;;;;;;;;;;;;;;;;;;
@@ -161,6 +163,94 @@ inherit .members
   edge @name.dot -> @unit.members
 }
 
+; `namespace A.B.C`: each segment is a definition inside the one before it, as for nested namespaces.
+; `.nsm` is what a segment names so far; the last one leads on to the members of the declaration.
+; The first segment is defined in the members around the declaration.
+(_
+  [
+    (namespace_declaration name: (qualified_name qualifier: (identifier) @first name: (identifier) @second))
+    (namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))
+    (namespace_declaration
+      name: (qualified_name
+        qualifier: (qualified_name
+          qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
+    (namespace_declaration
+      name: (qualified_name
+        qualifier: (qualified_name
+          qualifier: (qualified_name
+            qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+    (file_scoped_namespace_declaration
+      name: (qualified_name qualifier: (identifier) @first name: (identifier) @second))
+    (file_scoped_namespace_declaration
+      name: (qualified_name qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))
+    (file_scoped_namespace_declaration
+      name: (qualified_name
+        qualifier: (qualified_name
+          qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second))))
+    (file_scoped_namespace_declaration
+      name: (qualified_name
+        qualifier: (qualified_name
+          qualifier: (qualified_name
+            qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)))))
+  ]) @parent {
+  node @first.def
+  node @first.dot
+  node @first.nsm
+  node @second.def
+  node @second.dot
+  node @second.nsm
+  attr (@first.def) node_definition = @first
+  attr (@first.dot) pop_symbol = "."
+  attr (@second.def) node_definition = @second
+  attr (@second.dot) pop_symbol = "."
+  edge @parent.members -> @first.def
+  edge @first.def -> @first.dot
+  edge @first.dot -> @first.nsm
+  edge @first.nsm -> @second.def
+  edge @second.def -> @second.dot
+  edge @second.dot -> @second.nsm
+}
+
+; The segments after the second: each is defined inside the segment before it.
+[
+  (namespace_declaration
+    name: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))
+  (namespace_declaration
+    name: (qualified_name
+      qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
+  (namespace_declaration
+    name: (qualified_name
+      qualifier: (qualified_name
+        qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+  (file_scoped_namespace_declaration
+    name: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))
+  (file_scoped_namespace_declaration
+    name: (qualified_name
+      qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name)))
+  (file_scoped_namespace_declaration
+    name: (qualified_name
+      qualifier: (qualified_name
+        qualifier: (qualified_name qualifier: (qualified_name name: (identifier) @previous) name: (identifier) @name))))
+] {
+  node @name.def
+  node @name.dot
+  node @name.nsm
+  attr (@name.def) node_definition = @name
+  attr (@name.dot) pop_symbol = "."
+  edge @previous.nsm -> @name.def
+  edge @name.def -> @name.dot
+  edge @name.dot -> @name.nsm
+}
+
+; The last segment of a qualified namespace name leads on to the members of the declaration.
+[
+  (namespace_declaration name: (qualified_name name: (identifier) @last)) @declaration
+  (file_scoped_namespace_declaration name: (qualified_name name: (identifier) @last)) @declaration
+] {
+  edge @last.nsm -> @declaration.members
+}
+
 ; `class D : B`: the members of D continue into the members of B.
 [
   (class_declaration (base_list (identifier) @base)) @declaration
@@ -196,6 +286,83 @@ inherit .members
   edge @using.scope -> @imported.dot
   edge @imported.dot -> @imported.name
   edge @imported.name -> @using.members
+}
+
+; `using A.B;`, `using A.B.C;`, `using A.B.C.D;`: the same, through the chain of namespace names.
+(using_directive !name (qualified_name qualifier: (identifier) @first name: (identifier) @second)) @using {
+  node @first.import_dot
+  node @first.import_name
+  node @second.import_dot
+  node @second.import_name
+  attr (@first.import_dot) push_symbol = "."
+  attr (@first.import_name) push_node = @first
+  attr (@second.import_dot) push_symbol = "."
+  attr (@second.import_name) push_node = @second
+  edge @using.scope -> @second.import_dot
+  edge @second.import_dot -> @second.import_name
+  edge @second.import_name -> @first.import_dot
+  edge @first.import_dot -> @first.import_name
+  edge @first.import_name -> @using.members
+}
+
+(using_directive
+  !name
+  (qualified_name
+    qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)
+    name: (identifier) @third)) @using {
+  node @first.import_dot
+  node @first.import_name
+  node @second.import_dot
+  node @second.import_name
+  node @third.import_dot
+  node @third.import_name
+  attr (@first.import_dot) push_symbol = "."
+  attr (@first.import_name) push_node = @first
+  attr (@second.import_dot) push_symbol = "."
+  attr (@second.import_name) push_node = @second
+  attr (@third.import_dot) push_symbol = "."
+  attr (@third.import_name) push_node = @third
+  edge @using.scope -> @third.import_dot
+  edge @third.import_dot -> @third.import_name
+  edge @third.import_name -> @second.import_dot
+  edge @second.import_dot -> @second.import_name
+  edge @second.import_name -> @first.import_dot
+  edge @first.import_dot -> @first.import_name
+  edge @first.import_name -> @using.members
+}
+
+(using_directive
+  !name
+  (qualified_name
+    qualifier: (qualified_name
+      qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)
+      name: (identifier) @third)
+    name: (identifier) @fourth)) @using {
+  node @first.import_dot
+  node @first.import_name
+  node @second.import_dot
+  node @second.import_name
+  node @third.import_dot
+  node @third.import_name
+  node @fourth.import_dot
+  node @fourth.import_name
+  attr (@first.import_dot) push_symbol = "."
+  attr (@first.import_name) push_node = @first
+  attr (@second.import_dot) push_symbol = "."
+  attr (@second.import_name) push_node = @second
+  attr (@third.import_dot) push_symbol = "."
+  attr (@third.import_name) push_node = @third
+  attr (@fourth.import_dot) push_symbol = "."
+  attr (@fourth.import_name) push_node = @fourth
+  edge @using.scope -> @fourth.import_dot
+  edge @fourth.import_dot -> @fourth.import_name
+  edge @fourth.import_name -> @third.import_dot
+  edge @third.import_dot -> @third.import_name
+  edge @third.import_name -> @second.import_dot
+  edge @second.import_dot -> @second.import_name
+  edge @second.import_name -> @first.import_dot
+  edge @first.import_dot -> @first.import_name
+  edge @first.import_name -> @using.members
 }
 
 ; `using Alias = Target;`
@@ -331,6 +498,95 @@ inherit .members
   edge @name.ref -> @name.dot
   edge @name.dot -> @name.object
   edge @name.object -> @name.scope
+}
+
+; A qualified type name or `using` directive of three or four segments (`A.B.C`, `A.B.C.D`): each
+; name is looked up through the chain of names to its left. `.push` is a name pushed for the lookup of
+; the one after it, `.up` the `.` step between them.
+(_
+  (qualified_name
+    qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)
+    name: (identifier) @third)) @context {
+  if (or (eq (node-type @context) "using_directive")
+         (eq (node-type @context) "base_list")
+         (eq (node-type @context) "variable_declaration")
+         (eq (node-type @context) "parameter")
+         (eq (node-type @context) "object_creation_expression")) {
+    node @first.ref
+    node @first.push
+    node @second.ref
+    node @second.dot
+    node @second.push
+    node @second.up
+    node @third.ref
+    node @third.dot
+    attr (@first.ref) node_reference = @first
+    attr (@first.push) push_node = @first
+    attr (@second.ref) node_reference = @second
+    attr (@second.dot) push_symbol = "."
+    attr (@second.push) push_node = @second
+    attr (@second.up) push_symbol = "."
+    attr (@third.ref) node_reference = @third
+    attr (@third.dot) push_symbol = "."
+    edge @first.ref -> @first.scope
+    edge @first.push -> @first.scope
+    edge @second.ref -> @second.dot
+    edge @second.dot -> @first.push
+    edge @second.push -> @second.up
+    edge @second.up -> @first.push
+    edge @third.ref -> @third.dot
+    edge @third.dot -> @second.push
+  }
+}
+
+(_
+  (qualified_name
+    qualifier: (qualified_name
+      qualifier: (qualified_name qualifier: (identifier) @first name: (identifier) @second)
+      name: (identifier) @third)
+    name: (identifier) @fourth)) @context {
+  if (or (eq (node-type @context) "using_directive")
+         (eq (node-type @context) "base_list")
+         (eq (node-type @context) "variable_declaration")
+         (eq (node-type @context) "parameter")
+         (eq (node-type @context) "object_creation_expression")) {
+    node @first.ref
+    node @first.push
+    node @second.ref
+    node @second.dot
+    node @second.push
+    node @second.up
+    node @third.ref
+    node @third.dot
+    node @third.push
+    node @third.up
+    node @fourth.ref
+    node @fourth.dot
+    attr (@first.ref) node_reference = @first
+    attr (@first.push) push_node = @first
+    attr (@second.ref) node_reference = @second
+    attr (@second.dot) push_symbol = "."
+    attr (@second.push) push_node = @second
+    attr (@second.up) push_symbol = "."
+    attr (@third.ref) node_reference = @third
+    attr (@third.dot) push_symbol = "."
+    attr (@third.push) push_node = @third
+    attr (@third.up) push_symbol = "."
+    attr (@fourth.ref) node_reference = @fourth
+    attr (@fourth.dot) push_symbol = "."
+    edge @first.ref -> @first.scope
+    edge @first.push -> @first.scope
+    edge @second.ref -> @second.dot
+    edge @second.dot -> @first.push
+    edge @second.push -> @second.up
+    edge @second.up -> @first.push
+    edge @third.ref -> @third.dot
+    edge @third.dot -> @second.push
+    edge @third.push -> @third.up
+    edge @third.up -> @second.push
+    edge @fourth.ref -> @fourth.dot
+    edge @fourth.dot -> @third.push
+  }
 }
 
 ; `A.B.C`: each name is looked up through the chain of names to its left.
