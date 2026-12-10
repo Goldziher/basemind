@@ -254,6 +254,7 @@ inherit .global
 inherit .global_dot
 inherit .grandparent_module
 inherit .local_scope
+inherit .module_scope
 inherit .parent_module
 
 ;;
@@ -354,6 +355,7 @@ inherit .parent_module
   let @mod.grandparent_module = grandparent_module_ref
   let @mod.bottom = @mod.after_scope
   let @mod.global = global
+  let @mod.module_scope = @mod.after_scope
   let @mod.global_dot = global_dot
 
   ;; add a dummy nodes for inherited variables
@@ -831,6 +833,68 @@ inherit .parent_module
 (global_statement) {}
 
 (nonlocal_statement) {}
+
+;; `global x` and `nonlocal x` rebind an outer variable instead of defining a local one. For each
+;; declared name a pass-through (pop `x`, push `x`) leads to the scope the name belongs to: the
+;; whole module for `global`, the scope the function was defined in for `nonlocal`.
+(global_statement (identifier) @name) {
+  node decl_pop
+  node decl_push
+  attr (decl_pop) pop_symbol = (source-text @name)
+  attr (decl_push) push_symbol = (source-text @name)
+  edge decl_pop -> decl_push
+  edge decl_push -> @name.module_scope
+  let @name.decl_pop = decl_pop
+}
+
+(function_definition
+  body: (block (nonlocal_statement (identifier) @name))) @func
+{
+  node decl_pop
+  node decl_push
+  attr (decl_pop) pop_symbol = (source-text @name)
+  attr (decl_push) push_symbol = (source-text @name)
+  edge decl_pop -> decl_push
+  edge decl_push -> @func.fn_visible
+  let @name.decl_pop = decl_pop
+}
+
+;; Every statement after the declaration, in its block and one block level down (the body of an
+;; `if`, `for`, `while`, `with` or `try`), reaches the pass-through ahead of the local definitions
+;; that precede it, so a use of the name resolves to the outer variable. Only that name takes the
+;; edge, and a name the outer scope does not define falls back to the local definition.
+[
+  (block
+    (global_statement (identifier) @name)
+    (_) @later)
+  (block
+    (global_statement (identifier) @name)
+    [
+      (if_statement (block (_) @later))
+      (for_statement (block (_) @later))
+      (while_statement (block (_) @later))
+      (with_statement (block (_) @later))
+      (try_statement (block (_) @later))
+    ])
+  (function_definition
+    body: (block
+      (nonlocal_statement (identifier) @name)
+      (_) @later))
+  (function_definition
+    body: (block
+      (nonlocal_statement (identifier) @name)
+      [
+        (if_statement (block (_) @later))
+        (for_statement (block (_) @later))
+        (while_statement (block (_) @later))
+        (with_statement (block (_) @later))
+        (try_statement (block (_) @later))
+      ]))
+]
+{
+  edge @later.before_scope -> @name.decl_pop
+  attr (@later.before_scope -> @name.decl_pop) precedence = 2
+}
 
 (exec_statement) {}
 
