@@ -86,6 +86,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("extract::doc_tessdata", Retrieval),
     ("extract::doc_tiers", Retrieval),
     ("extract::doc_worker", Retrieval),
+    ("extract::doc_xberg", Retrieval),
     ("git", Core),
     ("git_cache", Core),
     ("git_cache_disk", Core),

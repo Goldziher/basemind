@@ -225,22 +225,32 @@ async fn git_log_of_a_directory_pages_past_its_window() {
     );
 
     let windowed = call(&client, "git_log", json!({ "path": "lib/" })).await;
-    assert_eq!(windowed["commits"], json!([]), "{windowed}");
-    assert_eq!(windowed["truncated"], true, "{windowed}");
-    assert_eq!(windowed["truncated_reason"], "span_limit", "{windowed}");
-    assert_eq!(windowed["window_inspected"], 200, "{windowed}");
-    let older = call(
-        &client,
-        "git_log",
-        json!({ "path": "lib/", "cursor": windowed["next_cursor"] }),
-    )
-    .await;
-    assert_eq!(commit_summaries(&older["commits"])[0], "init", "{older}");
-    assert_eq!(older["window_inspected"], 1, "{older}");
-    assert!(
-        older.get("truncated").is_none() && older.get("next_cursor").is_none(),
-        "the last window is the end of the history: {older}"
-    );
+    if windowed.get("total_commits").is_some() {
+        // The history index is fresh: the answer comes from the path's own postings, with no
+        // window to page past, and holds the old commit at once.
+        assert_eq!(commit_summaries(&windowed["commits"]), ["init"], "{windowed}");
+        assert!(
+            windowed.get("truncated").is_none() && windowed.get("next_cursor").is_none(),
+            "{windowed}"
+        );
+    } else {
+        assert_eq!(windowed["commits"], json!([]), "{windowed}");
+        assert_eq!(windowed["truncated"], true, "{windowed}");
+        assert_eq!(windowed["truncated_reason"], "span_limit", "{windowed}");
+        assert_eq!(windowed["window_inspected"], 200, "{windowed}");
+        let older = call(
+            &client,
+            "git_log",
+            json!({ "path": "lib/", "cursor": windowed["next_cursor"] }),
+        )
+        .await;
+        assert_eq!(commit_summaries(&older["commits"])[0], "init", "{older}");
+        assert_eq!(older["window_inspected"], 1, "{older}");
+        assert!(
+            older.get("truncated").is_none() && older.get("next_cursor").is_none(),
+            "the last window is the end of the history: {older}"
+        );
+    }
 
     // A mistyped directory never pages silently. With the whole history indexed the first page
     // already knows and refuses; walking the history in windows, the empty page says why and the
