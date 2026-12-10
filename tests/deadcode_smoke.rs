@@ -122,7 +122,7 @@ fn deadcode_reports_each_kind_with_its_tier_and_gates_ci() {
     assert!(report["coverage"].as_array().is_some_and(|c| !c.is_empty()), "{report}");
 
     let text = basemind(&fixture, &["code", "deadcode"]);
-    assert!(text.status.success());
+    assert!(text.status.success(), "{}", String::from_utf8_lossy(&text.stderr));
     assert!(String::from_utf8_lossy(&text.stdout).contains("never_named"));
 
     let only = json(&fixture, &["code", "deadcode", "--kind", "files", "--tier", "high"]);
