@@ -402,7 +402,10 @@ fn day_unix(day: &str) -> Option<i64> {
     let shifted_month = (month + 9) % 12;
     let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era.checked_mul(146_097)?.checked_add(day_of_era)?.checked_sub(719_468)?;
+    let days = era
+        .checked_mul(146_097)?
+        .checked_add(day_of_era)?
+        .checked_sub(719_468)?;
     days.checked_mul(86_400)
 }
 

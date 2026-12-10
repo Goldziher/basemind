@@ -1,8 +1,8 @@
 //! The xberg extraction configuration a [`DocConfig`] describes.
 
 use xberg::LanguageDetectionConfig;
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig};
 use xberg::core::config::processing::{ChunkerType, ChunkingConfig};
+use xberg::core::config::{ConcurrencyConfig, ExtractionConfig};
 use xberg::extractors::security::SecurityLimits;
 
 use super::doc::DocConfig;

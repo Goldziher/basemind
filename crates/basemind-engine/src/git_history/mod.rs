@@ -60,12 +60,12 @@
 //! | `gh_term_dict` | `field:u8 ‖ term` | empty; the term dictionary a typo-tolerant query scans |
 
 pub mod builder;
+mod commit_value;
 pub mod encoding;
 pub mod fts;
 pub mod fuzzy;
 pub mod keys;
 mod maintenance;
-mod commit_value;
 mod open_wait;
 pub mod progress;
 pub mod proto;

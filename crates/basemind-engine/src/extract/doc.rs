@@ -23,8 +23,7 @@ use super::{ExtractError, SCHEMA_VER};
 use crate::backpressure::DocPhase;
 use crate::config::engine::DocIsolation;
 use crate::config::{
-    DocLanguageConfig, DocumentModelProfile, KeywordsConfig, NerConfig, OnnxProvider,
-    SummarizationConfig,
+    DocLanguageConfig, DocumentModelProfile, KeywordsConfig, NerConfig, OnnxProvider, SummarizationConfig,
 };
 
 /// Per-file document extraction result. Mirrors the shape of `FileMapL1` —

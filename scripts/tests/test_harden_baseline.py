@@ -390,16 +390,12 @@ class SweepTests(unittest.TestCase):
         return status, out.getvalue()
 
     def test_a_throughput_drop_past_the_threshold_is_flagged(self) -> None:
-        status, out = self.run_main(
-            {"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 3000, "seconds": 60}
-        )
+        status, out = self.run_main({"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 3000, "seconds": 60})
         self.assertIn("REGRESSION concurrency sweep: calls_per_s 50 vs baseline 100 (-50%", out)
         self.assertEqual(status, 1)
 
     def test_a_drop_within_the_threshold_passes(self) -> None:
-        status, out = self.run_main(
-            {"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 4800, "seconds": 60}
-        )
+        status, out = self.run_main({"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 4800, "seconds": 60})
         self.assertNotIn("REGRESSION", out)
         self.assertEqual(status, 0)
 

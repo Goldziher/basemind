@@ -25,9 +25,9 @@ pub mod doc_tiers;
 #[cfg(feature = "documents")]
 pub mod doc_worker;
 #[cfg(feature = "documents")]
-mod doc_xberg;
-#[cfg(feature = "documents")]
 pub(crate) mod doc_worker_limits;
+#[cfg(feature = "documents")]
+mod doc_xberg;
 pub(crate) mod http;
 #[cfg(test)]
 mod infra_relations_tests;
