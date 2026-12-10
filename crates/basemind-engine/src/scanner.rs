@@ -822,6 +822,10 @@ pub(crate) fn scan_with_observer_capped_with_sink(
             crate::intel::resolve::configure_stack_budget(
                 crate::memory_probe::scan_gate(config.resources.max_footprint_mb).limit_mb(),
             );
+            // One pass, one failure record: the store outlives a single scan under the watcher. ~keep
+            if let Some(resolver) = store.module_resolver() {
+                resolver.begin_pass();
+            }
             run_optional_lane(LANE_RESOLVE, || {
                 let (complete, mode) = pool.install(crate::spans::carry(|| {
                     let _scope = crate::engine::pools::enter(&filters.pools);
@@ -845,19 +849,17 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         }
         // The summary is computed once, here, from the facts the pass just committed; every reader
         // takes it from the status sidecar instead of reopening each file's resolution blob.
-        let mut resolution_degraded = if resolved {
+        let resolution_degraded = if resolved {
             crate::intel::degraded::sweep(store)
         } else {
             None
         };
         // The stitch asks a component first when one is installed: a lookup it could not answer is a
         // fallback the answer states, with the install command the host recorded. ~keep
-        if let Some(reason) = store.module_resolver().and_then(|resolver| resolver.failure()) {
-            match &mut resolution_degraded {
-                Some(summary) => summary.component = Some(reason),
-                None => resolution_degraded = Some(crate::intel::degraded::DegradedResolution::component(reason)),
-            }
-        }
+        let resolution_degraded = crate::intel::degraded::merge_component(
+            resolution_degraded,
+            store.module_resolver().and_then(|resolver| resolver.failure()),
+        );
         report.resolution_degraded = resolution_degraded.clone();
         report.component_failure = store
             .module_resolver()

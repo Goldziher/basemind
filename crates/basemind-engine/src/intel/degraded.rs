@@ -131,6 +131,23 @@ impl DegradedResolution {
     }
 }
 
+/// Fold a component fallback into a pass's summary. `None` in, `None` out when the component did
+/// not record a failure; a component-only pass yields a summary with no files degraded.
+#[must_use]
+pub(crate) fn merge_component(
+    summary: Option<DegradedResolution>,
+    reason: Option<String>,
+) -> Option<DegradedResolution> {
+    match (summary, reason) {
+        (None, Some(reason)) => Some(DegradedResolution::component(reason)),
+        (Some(mut summary), Some(reason)) => {
+            summary.component = Some(reason);
+            Some(summary)
+        }
+        (summary, None) => summary,
+    }
+}
+
 /// The degraded-resolution summary the last scan recorded, or `None` when it recorded none or this
 /// index predates the field.
 pub fn from_store(store: &Store) -> Option<DegradedResolution> {

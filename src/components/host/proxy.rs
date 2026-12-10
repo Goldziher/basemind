@@ -304,6 +304,12 @@ impl ModuleHelperProxy {
 }
 
 impl ModuleResolver for ModuleHelperProxy {
+    fn begin_pass(&self) {
+        if let Ok(mut failure) = self.failure.lock() {
+            *failure = None;
+        }
+    }
+
     fn wants_corpus(&self) -> bool {
         true
     }

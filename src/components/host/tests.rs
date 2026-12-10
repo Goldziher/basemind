@@ -245,6 +245,9 @@ fn should_record_a_fallback_without_failing_the_scan() {
     assert!(!basemind_engine::intel::module_seam::ModuleResolver::required(&proxy));
     let failure = basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).expect("a fallback");
     assert!(failure.contains("basemind component install"), "{failure}");
+    // The store outlives one scan under the watcher: a new pass starts from a clean record.
+    basemind_engine::intel::module_seam::ModuleResolver::begin_pass(&proxy);
+    assert!(basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).is_none());
 }
 
 /// A submodule lookup carries the package file the stitch already resolved.

@@ -39,6 +39,22 @@ fn a_component_fallback_precedes_the_per_file_counts() {
 }
 
 #[test]
+fn merging_a_component_keeps_the_file_counts_and_adds_the_reason() {
+    let summary = summary(1, &[("node_cap", 1)], &[("a.py", "node_cap")]);
+    let merged = merge_component(Some(summary.clone()), Some("fell back".to_owned())).expect("a summary");
+    assert_eq!(merged.files, 1);
+    assert_eq!(merged.component.as_deref(), Some("fell back"));
+}
+
+#[test]
+fn merging_a_component_into_none_yields_a_component_only_summary() {
+    let merged = merge_component(None, Some("fell back".to_owned())).expect("a summary");
+    assert_eq!(merged.files, 0);
+    assert_eq!(merged.note(), "fell back");
+    assert!(merge_component(None, None).is_none());
+}
+
+#[test]
 fn the_note_names_the_count_each_reason_and_the_first_paths() {
     let degraded = summary(3, &[("node_cap", 2), ("timeout", 1)], &[("a.py", "node_cap")]);
     assert_eq!(
