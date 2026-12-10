@@ -574,30 +574,43 @@ impl WorkspacePool {
         cancel: &ScanCancel,
     ) -> Result<(ScanStats, bool), WorkspacePoolError> {
         let target = target.into();
+        // The blob sweep must not reap what this pass writes, exactly as for any other scan. ~keep
+        let _scanning = self.blob_gc.scanning();
         let entry = self.get_or_open(&target)?;
         entry.touch();
-        let _busy = entry.begin_busy();
-        let config = entry.config();
-        let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-        let scanned = scanner::scan_paths_forcing_resolve_with_sink(
-            &self.events,
-            &entry.root,
-            &mut store,
-            &config,
-            paths,
-            EmbedMode::Deferred,
-            cancel,
-            &mut scanner::NullObserver,
-            crate::retrieval_wiring::backend(),
-        );
-        // Before the scan's error propagates, as in `scan_entry`: a poisoned handle fails every
-        // later commit for the life of the daemon. ~keep
-        self.recover_poisoned_index(&entry, &mut store);
-        let report = scanned?;
-        if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
-            self.notify_cleanup();
+        let busy_guard = entry.begin_busy();
+        let outcome = {
+            let config = entry.config();
+            let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+            let scanned = scanner::scan_paths_forcing_resolve_with_sink(
+                &self.events,
+                &entry.root,
+                &mut store,
+                &config,
+                paths,
+                EmbedMode::Deferred,
+                cancel,
+                &mut scanner::NullObserver,
+                crate::retrieval_wiring::backend(),
+            );
+            // Before the scan's error propagates, as in `scan_entry`: a poisoned handle fails every
+            // later commit for the life of the daemon. ~keep
+            self.recover_poisoned_index(&entry, &mut store);
+            let report = scanned?;
+            if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
+                self.notify_cleanup();
+            }
+            Ok((report.stats, report.cancelled))
+        };
+        if entry.evict_after_scan.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            // The pass is over and its store guard is gone: retire the entry the way every other
+            // eviction does, so a concurrent open of the root finds the index lock free. ~keep
+            let key = entry.key.to_owned();
+            drop(busy_guard);
+            drop(entry);
+            self.evict_and_report(&key);
         }
-        Ok((report.stats, report.cancelled))
+        outcome
     }
 
     /// Replace a poisoned code-index handle (a failed flush or commit; see
