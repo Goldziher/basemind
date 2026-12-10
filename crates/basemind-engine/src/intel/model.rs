@@ -47,6 +47,8 @@ pub use crate::extract::SCHEMA_VER;
 ///   their own members and `this`.
 ///   Also: C# qualified namespace names (`namespace A.B.C`) define each segment, and qualified type names and
 ///   `using` directives of three and four segments resolve; the Go header fixtures pin shadowing initializers.
+///   Also: Python `global` and `nonlocal` declarations bind their names to the module or enclosing
+///   function scope, so cached Python facts are recomputed.
 pub const RESOLVE_EPOCH: u16 = 10;
 
 /// The engine that produced a file's resolution facts.
