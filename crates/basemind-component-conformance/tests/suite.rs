@@ -5,7 +5,6 @@
 //! decode, the identity rule, a pipe that closes, a deadline, a resident set).
 
 use std::path::PathBuf;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use basemind_component_conformance::{CaseError, Identity, Launcher, Session, cases, run_with, validate_identity};
@@ -239,7 +238,7 @@ fn resident_kilobytes(pid: u32) -> Option<u64> {
 /// `ps` reports the current resident set, which holds the ballast because the component keeps it.
 #[cfg(target_os = "macos")]
 fn resident_kilobytes(pid: u32) -> Option<u64> {
-    let output = Command::new("ps")
+    let output = std::process::Command::new("ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .output()
         .ok()?;

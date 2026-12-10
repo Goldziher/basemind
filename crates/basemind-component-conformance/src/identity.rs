@@ -40,13 +40,9 @@ impl Identity {
 /// spawns the binary itself, so nothing reads them. Every other field is the real shape, which is
 /// what lets the producer answer the handshake as it does in an install.
 ///
-/// # Errors
-///
-/// The manifest is a plain struct of strings and numbers, so encoding fails only on a memory
-/// error; it is returned rather than panicked on so the harness reports it like any other failure.
-pub fn manifest(identity: &Identity) -> Result<Vec<u8>, serde_json::Error> {
+pub fn manifest(identity: &Identity) -> ComponentManifest {
     let digest = |byte: &str| byte.repeat(32);
-    let manifest = ComponentManifest {
+    ComponentManifest {
         schema_version: COMPONENT_MANIFEST_SCHEMA,
         abi_version: COMPONENT_ABI_VERSION,
         identity: ComponentIdentity {
@@ -70,8 +66,7 @@ pub fn manifest(identity: &Identity) -> Result<Vec<u8>, serde_json::Error> {
             sha256: digest("cc"),
             size: 1,
         },
-    };
-    alef_component_runtime::canonical_json(&manifest)
+    }
 }
 
 /// The rule the host applies to a `Describe` answer (`src/components/host/sidecar.rs`), so a

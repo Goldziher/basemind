@@ -23,16 +23,20 @@ fn main() -> ExitCode {
         eprintln!("usage: basemind-component-conformance <binary> [component-id] [version]");
         return ExitCode::from(2);
     };
-    let path = Path::new(binary);
-    if !path.is_file() {
-        eprintln!("basemind-component-conformance: {binary} is not a file");
-        return ExitCode::from(2);
-    }
+    // `Command::new` resolves a name with no separator through PATH, not the working directory, so
+    // the path the check validated is resolved once here and that same file is launched.
+    let path = match std::fs::canonicalize(binary) {
+        Ok(path) if path.is_file() => path,
+        _ => {
+            eprintln!("basemind-component-conformance: {binary} is not a file");
+            return ExitCode::from(2);
+        }
+    };
     let identity = Identity::new(
-        arguments.get(1).cloned().unwrap_or_else(|| guess_component(path)),
+        arguments.get(1).cloned().unwrap_or_else(|| guess_component(&path)),
         arguments.get(2).cloned().unwrap_or_else(|| "0.0.0".to_string()),
     );
-    let outcomes = run(path, &identity);
+    let outcomes = run(&path, &identity);
     let mut failures = 0;
     for outcome in &outcomes {
         if outcome.ok {

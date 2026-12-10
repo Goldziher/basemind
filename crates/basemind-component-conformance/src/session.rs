@@ -12,6 +12,7 @@ use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use alef_component_runtime::ComponentManifest;
 use alef_component_runtime::stdio::{
     BinaryFrame, BinaryFrameKind, STDIO_PROTOCOLS_ENV, StdioDescriptor, StdioRequest, StdioResponse,
     decode_response_header, encode_call_header, read_binary_frame, read_frame, write_binary_frame, write_frame,
@@ -90,7 +91,8 @@ impl Launcher {
     pub fn start(&self) -> Result<Session, CaseError> {
         let directory = TempDir::new()?;
         let manifest_path = directory.path().join("component.json");
-        std::fs::write(&manifest_path, manifest(&self.identity)?)?;
+        let manifest = manifest(&self.identity);
+        std::fs::write(&manifest_path, alef_component_runtime::canonical_json(&manifest)?)?;
         let mut command = Command::new(&self.binary);
         command
             .env(MANIFEST_ENV, &manifest_path)
@@ -109,6 +111,7 @@ impl Launcher {
             stdin,
             stdout: Some(stdout),
             _directory: directory,
+            manifest,
             descriptor: None,
             descriptor_bytes: Vec::new(),
         })
@@ -182,6 +185,8 @@ pub struct Session {
     stdout: Option<BufReader<ChildStdout>>,
     /// Kept for the child's lifetime: the sidecar reads the manifest while it starts.
     _directory: TempDir,
+    /// The manifest the child read, so a case can check the descriptor against it.
+    manifest: ComponentManifest,
     descriptor: Option<StdioDescriptor>,
     descriptor_bytes: Vec<u8>,
 }
@@ -216,6 +221,12 @@ impl Session {
     /// The descriptor the handshake answered, when it has run.
     pub fn descriptor(&self) -> Option<&StdioDescriptor> {
         self.descriptor.as_ref()
+    }
+
+    /// The manifest the child was started with: the identity and the provides entries its
+    /// descriptor must repeat.
+    pub fn manifest(&self) -> &ComponentManifest {
+        &self.manifest
     }
 
     /// The handshake's payload bytes, which [`Session::handshake`] keeps for a determinism
@@ -290,6 +301,22 @@ impl Session {
     /// [`CaseError::Timeout`] when it misses the deadline, and [`CaseError::Frame`] when the child
     /// sent something that is not a response frame or ended the stream (which is how a case
     /// observes a component that died).
+    /// Read the answer to request `id`, refusing one that carries a different id.
+    ///
+    /// # Errors
+    ///
+    /// [`CaseError::Failed`] when the answer's id is not `id`, plus [`Session::answer`].
+    pub fn answer_for(&mut self, id: u64) -> Result<Answer, CaseError> {
+        let answer = self.answer()?;
+        if answer.id != id {
+            return Err(CaseError::failed(format!(
+                "request {id} was answered as request {}: a host would pair the reply with the wrong call",
+                answer.id
+            )));
+        }
+        Ok(answer)
+    }
+
     pub fn answer(&mut self) -> Result<Answer, CaseError> {
         let frame = match self.read_within(Framing::Binary, "an answer frame")? {
             Frame::Binary(frame) => frame,
@@ -323,7 +350,7 @@ impl Session {
         let header = encode_request(request).map_err(|error| CaseError::decode("request", error))?;
         let payload = pack_call(&header, &[]).map_err(|error| CaseError::failed(error.to_string()))?;
         self.send_call(id, METHOD_CALL, &payload)?;
-        self.answer()
+        self.answer_for(id)
     }
 
     /// Send `request` and decode its answer.
@@ -347,7 +374,7 @@ impl Session {
     /// [`Session::send_call`] and [`Session::answer`].
     pub fn describe_raw(&mut self, id: u64) -> Result<Answer, CaseError> {
         self.send_call(id, METHOD_DESCRIBE, &[])?;
-        self.answer()
+        self.answer_for(id)
     }
 
     /// Send `describe` as a call and decode the component's own description.
@@ -458,7 +485,20 @@ fn parse_descriptor(payload: &[u8]) -> Result<StdioDescriptor, CaseError> {
     let mut value: serde_json::Value =
         serde_json::from_slice(payload).map_err(|error| CaseError::decode("alef descriptor", error))?;
     if let Some(object) = value.as_object_mut() {
-        object.remove("max_in_flight");
+        // Protocol 2 carries the in-flight bound alef's type does not model yet; an absent field
+        // means alef's default of 1, and anything that is not a positive integer is a descriptor
+        // alef would refuse, so the suite refuses it first rather than discarding the evidence.
+        if let Some(in_flight) = object.remove("max_in_flight") {
+            let count = in_flight
+                .as_u64()
+                .filter(|count| (1..=u64::from(u32::MAX)).contains(count))
+                .ok_or_else(|| {
+                    CaseError::failed(format!(
+                        "the descriptor's max_in_flight is {in_flight}, not an integer in 1..=4294967295"
+                    ))
+                })?;
+            let _ = count;
+        }
     }
     serde_json::from_value(value).map_err(|error| CaseError::decode("alef descriptor", error))
 }

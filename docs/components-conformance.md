@@ -18,7 +18,7 @@ the verdict of the next.
 
 | Case | Asserts |
 |---|---|
-| `handshake` | The descriptor repeats the manifest's component id, version and negotiated protocol and provides the `basemind` contract; the component's own `describe` passes the identity and protocol rule the host applies before a call. |
+| `handshake` | The descriptor repeats the manifest's component id, version, feature-set hash, ABI major and every `provides` entry (including the `basemind` contract); a `max_in_flight` it carries is a positive `u32`; and the component's own `describe` passes the identity and protocol rule the host applies before a call. |
 | `unknown_method` | A call for a method the contract does not serve answers a nonzero status, and the connection still serves afterwards. |
 | `short_payload` | A `call` payload too short to carry its header length answers a nonzero status; the connection stays usable. |
 | `undecodable_header` | A call whose request header, or whose alef contract/method header, does not decode answers a nonzero status rather than an answer; the connection stays usable. |

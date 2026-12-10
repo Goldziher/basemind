@@ -90,6 +90,28 @@ fn handshake(session: &mut Session, identity: &Identity) -> Result<(), CaseError
             descriptor.protocol_version
         )));
     }
+    // The producer derives the descriptor from the verified manifest instead of baking identity
+    // into the binary, so a descriptor that disagrees with the manifest is a component alef's
+    // install would refuse; the suite proves the derivation against a manifest it wrote itself.
+    let manifest = session.manifest();
+    if descriptor.feature_set_hash != manifest.identity.feature_hash {
+        return Err(CaseError::failed(format!(
+            "the descriptor's feature_set_hash is {:?}, the manifest declares {:?}",
+            descriptor.feature_set_hash, manifest.identity.feature_hash
+        )));
+    }
+    if descriptor.abi_major != manifest.abi_version {
+        return Err(CaseError::failed(format!(
+            "the descriptor's ABI major is {}, the manifest declares {}",
+            descriptor.abi_major, manifest.abi_version
+        )));
+    }
+    if descriptor.provides != manifest.provides {
+        return Err(CaseError::failed(format!(
+            "the descriptor provides {:?}, the manifest declares {:?}",
+            descriptor.provides, manifest.provides
+        )));
+    }
     if !descriptor.provides.iter().any(|provided| provided.contract == CONTRACT) {
         let named: Vec<&str> = descriptor
             .provides
@@ -109,7 +131,7 @@ fn handshake(session: &mut Session, identity: &Identity) -> Result<(), CaseError
 fn unknown_method(session: &mut Session, _identity: &Identity) -> Result<(), CaseError> {
     session.handshake()?;
     session.send_call(1, "nope", &[])?;
-    let answer = session.answer()?;
+    let answer = session.answer_for(1)?;
     if answer.status == 0 {
         return Err(CaseError::failed(
             "a call for the unknown method \"nope\" answered status 0, so the host cannot tell a refusal from an answer",
@@ -123,7 +145,7 @@ fn unknown_method(session: &mut Session, _identity: &Identity) -> Result<(), Cas
 fn short_payload(session: &mut Session, _identity: &Identity) -> Result<(), CaseError> {
     session.handshake()?;
     session.send_call(1, METHOD_CALL, &[0x00, 0x01])?;
-    let answer = session.answer()?;
+    let answer = session.answer_for(1)?;
     if answer.status == 0 {
         return Err(CaseError::failed(
             "a 2-byte call payload answered status 0, so the host cannot tell a refusal from an answer",
@@ -139,7 +161,7 @@ fn undecodable_header(session: &mut Session, _identity: &Identity) -> Result<(),
     session.handshake()?;
     let payload = pack_call(&[0xFF; 8], &[]).map_err(|error| CaseError::failed(error.to_string()))?;
     session.send_call(1, METHOD_CALL, &payload)?;
-    let answer = session.answer()?;
+    let answer = session.answer_for(1)?;
     if answer.status == 0 {
         return Err(CaseError::failed(
             "a call whose 8-byte request header is 0xFF answered status 0, so an undecodable request reads as a successful call",
@@ -147,7 +169,7 @@ fn undecodable_header(session: &mut Session, _identity: &Identity) -> Result<(),
     }
     // The contract length claims 5 bytes and 1 follows, so alef's own header does not decode.
     session.send_call_with_header(2, &[0x05, 0x00, b'a'], &[])?;
-    let answer = session.answer()?;
+    let answer = session.answer_for(2)?;
     if answer.status == 0 {
         return Err(CaseError::failed(
             "a call header whose contract length overruns it answered status 0",
