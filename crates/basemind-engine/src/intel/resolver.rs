@@ -688,6 +688,11 @@ pub(crate) mod python_ty;
 #[path = "resolver_python_ty_tests.rs"]
 mod python_ty_tests;
 
+/// The recorded table the component and the in-process resolver must both answer (ADR-0063).
+#[cfg(all(test, feature = "code-intel-python"))]
+#[path = "resolver_python_parity_tests.rs"]
+mod resolver_python_parity_tests;
+
 #[cfg(feature = "code-intel-stack")]
 pub(crate) mod java {
     //! Java fully-qualified-name resolution over conventional Maven/Gradle source roots.
