@@ -17,6 +17,17 @@
 ;; has a variable scope for the names it makes `local` (`local`, `declare`, `typeset`): inside it a
 ;; local name hides the file's.
 ;;
+;; Dynamic scoping is approximated for calls inside the file. A function sees the locals of every
+;; function in the file that calls it by name: its variable scope links to a file-wide registry
+;; through a `caller:<name>` push, and each command inside a function `g` registers a matching
+;; `caller:<command>` pop that leads to `g`'s variable scope. A callee reached from several callers
+;; resolves a name to each caller's local, and recursion adds only a cycle the stitcher discards.
+;; The link is a lower-priority fallback: the callee's own locals and the file's variables are
+;; reached first and the caller's locals add to them. A command at file level registers a pop
+;; that leads nowhere, so it adds nothing the file scope does not already give. Callers in other
+;; files, calls through `eval`, `$cmd` or `xargs`, and calls to a name defined twice are not
+;; followed beyond the same-name match.
+;;
 ;; `source` and `.` bind nothing here: the extractor records them as import rows and the file
 ;; import graph links the files, so this ruleset adds no import edge of its own.
 ;; ================================================================================================
@@ -44,6 +55,8 @@ inherit .fn_scope
 inherit .var_scope
 inherit .global_scope
 inherit .assign_scope
+inherit .caller_registry
+inherit .caller_scope
 
 ;;;;;;;;;;;
 ;; Program
@@ -53,12 +66,16 @@ inherit .assign_scope
   node @prog.var_scope
   let @prog.global_scope = @prog.var_scope
   let @prog.assign_scope = @prog.var_scope
+  node @prog.caller_registry
+  node @prog.no_caller
+  let @prog.caller_scope = @prog.no_caller
 }
 
 ; A function has a variable scope of its own, for the names `local`, `declare` and `typeset` make
 ; local to it; every other name it assigns belongs to the file.
 (function_definition) @function {
   node @function.var_scope
+  let @function.caller_scope = @function.var_scope
 }
 
 (_ (function_definition) @inner) @parent {
@@ -77,6 +94,10 @@ inherit .assign_scope
   node @name.def
   attr (@name.def) node_definition = @name
   edge @function.fn_scope -> @name.def
+  node @name.caller_link
+  attr (@name.caller_link) push_symbol = (format "caller:{}" (source-text @name))
+  edge @function.var_scope -> @name.caller_link
+  edge @name.caller_link -> @function.caller_registry
 }
 
 ; `x=1`, `a[0]=1`, `export x`, `declare -a x`, `for x in ...`
@@ -112,4 +133,14 @@ inherit .assign_scope
   node @name.ref
   attr (@name.ref) node_reference = @name
   edge @name.ref -> @name.fn_scope
+}
+
+; A command inside a function registers that function's variable scope as a caller of the command
+; name, so a callee of that name can see the caller's locals. `eval`, builtins and programs on
+; PATH register pops no function ever pushes.
+(command name: (command_name (word) @name)) {
+  node @name.caller_pop
+  attr (@name.caller_pop) pop_symbol = (format "caller:{}" (source-text @name))
+  edge @name.caller_registry -> @name.caller_pop
+  edge @name.caller_pop -> @name.caller_scope
 }
