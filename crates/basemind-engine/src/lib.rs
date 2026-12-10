@@ -254,6 +254,9 @@ internal_module!(
     pub mod scanner_embed_state;
 );
 internal_module!(
+    pub mod scanner_embed_settle;
+);
+internal_module!(
     pub mod scanner_events;
 );
 internal_module!(
