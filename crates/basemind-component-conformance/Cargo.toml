@@ -21,6 +21,7 @@ name = "basemind-component-fault"
 path = "src/bin/fault.rs"
 
 [dependencies]
+alef-component-abi = { workspace = true }
 alef-component-runtime = { workspace = true }
 basemind-component-protocol = { path = "../basemind-component-protocol" }
 serde_json = "1"

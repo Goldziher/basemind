@@ -7,11 +7,11 @@
 //! observed when reality differs.
 
 use alef_component_runtime::stdio::{MAX_FRAME_SIZE, STDIO_BINARY_PROTOCOL_VERSION};
-use basemind_component_protocol::sidecar::{CONTRACT, METHOD_CALL, pack_call};
+use basemind_component_protocol::sidecar::{METHOD_CALL, pack_call};
 use basemind_component_protocol::{ModuleIndex, Request, Response, decode_describe};
 
 use crate::error::CaseError;
-use crate::identity::{Identity, validate_identity};
+use crate::identity::{Identity, validate_descriptor, validate_identity};
 use crate::session::Session;
 
 /// One case of the suite.
@@ -92,36 +92,8 @@ fn handshake(session: &mut Session, identity: &Identity) -> Result<(), CaseError
     }
     // The producer derives the descriptor from the verified manifest instead of baking identity
     // into the binary, so a descriptor that disagrees with the manifest is a component alef's
-    // install would refuse; the suite proves the derivation against a manifest it wrote itself.
-    let manifest = session.manifest();
-    if descriptor.feature_set_hash != manifest.identity.feature_hash {
-        return Err(CaseError::failed(format!(
-            "the descriptor's feature_set_hash is {:?}, the manifest declares {:?}",
-            descriptor.feature_set_hash, manifest.identity.feature_hash
-        )));
-    }
-    if descriptor.abi_major != manifest.abi_version {
-        return Err(CaseError::failed(format!(
-            "the descriptor's ABI major is {}, the manifest declares {}",
-            descriptor.abi_major, manifest.abi_version
-        )));
-    }
-    if descriptor.provides != manifest.provides {
-        return Err(CaseError::failed(format!(
-            "the descriptor provides {:?}, the manifest declares {:?}",
-            descriptor.provides, manifest.provides
-        )));
-    }
-    if !descriptor.provides.iter().any(|provided| provided.contract == CONTRACT) {
-        let named: Vec<&str> = descriptor
-            .provides
-            .iter()
-            .map(|provided| provided.contract.as_str())
-            .collect();
-        return Err(CaseError::failed(format!(
-            "the descriptor provides {named:?}, the host expects the {CONTRACT:?} contract"
-        )));
-    }
+    // install would refuse; the case proves the derivation against a manifest it wrote itself.
+    validate_descriptor(session.manifest(), &descriptor)?;
     let describe = session.describe_call(1)?;
     validate_identity(identity, &describe)?;
     Ok(())
