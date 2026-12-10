@@ -46,6 +46,7 @@ mod tests;
 use std::time::Duration;
 
 pub use admission::{HelperMemoryProbe, probe_setting};
+pub(crate) use proxy::component_in_reason;
 pub use proxy::{HelperProxy, ModuleHelperProxy};
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
 pub use supervisor::{BatchInput, BatchReply, Supervisor, SupervisorOptions};

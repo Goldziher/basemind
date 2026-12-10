@@ -475,9 +475,10 @@ fn a_rescan_owes_an_install_only_when_the_sidecar_and_the_config_say_so() {
 
 #[test]
 fn a_component_without_an_install_command_in_its_reason_owes_none() {
-    assert_eq!(component_from_reason("resolver-python is unavailable"), None);
+    use crate::components::host::component_in_reason;
+    assert_eq!(component_in_reason("resolver-python is unavailable"), None);
     assert_eq!(
-        component_from_reason("run `basemind component install resolver-python` first").as_deref(),
+        component_in_reason("run `basemind component install resolver-python` first").as_deref(),
         Some("resolver-python")
     );
 }

@@ -687,20 +687,9 @@ fn install_owed(status: Option<&StatusSidecar>, config: &ConfigV1) -> Option<Str
     if config.components.install != ComponentInstall::Auto {
         return None;
     }
-    let component = component_from_reason(status?.resolution_degraded.as_ref()?.component.as_deref()?)?;
+    let component =
+        crate::components::host::component_in_reason(status?.resolution_degraded.as_ref()?.component.as_deref()?)?;
     config.components.allows(&component).then_some(component)
-}
-
-/// The component id a recorded fallback names. Every fallback reason carries the install command
-/// (`basemind component install <name>`), which is where it spells the id.
-fn component_from_reason(reason: &str) -> Option<String> {
-    const HINT: &str = "basemind component install ";
-    let start = reason.find(HINT)? + HINT.len();
-    let name: String = reason[start..]
-        .chars()
-        .take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
-        .collect();
-    (!name.is_empty()).then_some(name)
 }
 
 /// The absolute paths under `root` of the files whose language is in `languages`. A component with
