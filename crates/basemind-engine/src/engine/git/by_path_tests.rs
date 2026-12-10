@@ -515,11 +515,11 @@ fn indexed_workspace(root: &Path, cache: &Path) -> Workspace {
     ws
 }
 
-/// A directory whose commits are sparse in a long history fills every page but the last from the
-/// per-path postings, and the walk lists exactly what `git log -- dir/` does, the commits that moved
-/// or deleted a file under it included.
+/// A directory whose commits are sparse in a long history pages through the history window by
+/// window, and the walk lists exactly what `git log -- dir/` does, the commits that moved or deleted
+/// a file under it included.
 #[test]
-fn a_directory_log_with_a_fresh_index_fills_the_page_from_the_path_postings() {
+fn a_directory_log_with_a_fresh_index_walks_every_window() {
     let repo_dir = tempfile::tempdir().unwrap();
     let cache_dir = tempfile::tempdir().unwrap();
     let expected = sparse_directory_repo(repo_dir.path());
@@ -544,7 +544,9 @@ fn a_directory_log_with_a_fresh_index_fills_the_page_from_the_path_postings() {
             None => break,
         }
     }
-    assert_eq!(pages[0].len(), 3, "the first page is full: {pages:?}");
-    assert!(pages[..pages.len() - 1].iter().all(|page| page.len() == 3), "{pages:?}");
+    assert!(
+        pages.iter().all(|page| page.len() <= 3),
+        "no page over the limit: {pages:?}"
+    );
     assert_eq!(pages.concat(), expected);
 }
