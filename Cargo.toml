@@ -546,6 +546,10 @@ name = "stackgraph_smoke"
 required-features = ["code-intel-stack"]
 
 [[test]]
+name = "tsg_sweep"
+required-features = ["code-intel-stack"]
+
+[[test]]
 name = "upgrade_cleanup"
 required-features = ["documents"]
 
