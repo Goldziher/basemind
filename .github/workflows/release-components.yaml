@@ -1,0 +1,245 @@
+name: Release components
+
+# Builds, packages, signs and locks the downloadable engine helpers (ADR-0063, #851).
+#
+# `publish.yaml` calls this before the core build when `vars.COMPONENT_RELEASE` is `true`; a
+# workflow_dispatch run is the rehearsal: it builds every configured component for every configured
+# triple, checks the size budgets, writes an SBOM per archive, and produces a lock. Without the
+# signing key it stops at an unsigned lock (`component lock --unsigned`), which proves the pipeline
+# but must not be embedded in a shipped core.
+#
+# Order: plan -> build + package (no secrets) -> sign (release environment only) -> lock. The lock
+# is written after signing because the core embeds it: components, then lock, then core (ADR-0063).
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (tag or sha) to build the components from
+        required: true
+        type: string
+      version:
+        description: Release version the components report
+        required: true
+        type: string
+      sign:
+        description: Sign the archives and write a signed lock (needs the release environment key)
+        required: false
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build
+        required: true
+        default: main
+        type: string
+      version:
+        description: Release version to stamp
+        required: true
+        type: string
+      sign:
+        description: Sign the archives (requires the release environment secret)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # Must speak the lock schema the embedded alef runtime reads; bump with the crate pins.
+  ALEF_VERSION: "0.135.12"
+  COMPONENT: resolver-python
+
+jobs:
+  plan:
+    name: Plan the component builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          use-sccache: "false"
+      - name: Setup mise
+        uses: xberg-io/actions/setup-mise@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+
+      - name: Install alef
+        run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
+      - name: Plan
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          "$RUNNER_TEMP/alef/alef" component plan --target aarch64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc > dist/plan.json
+          cat dist/plan.json
+      - name: Upload the plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-plan
+          path: dist/plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build / ${{ matrix.triple }}
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: aarch64-apple-darwin
+            os: macos-26
+          - triple: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - triple: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - triple: x86_64-pc-windows-msvc
+            os: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.triple }}
+          use-sccache: "false"
+      - name: Setup mise
+        uses: xberg-io/actions/setup-mise@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+
+      - name: Install alef
+        shell: bash
+        run: scripts/install-alef.sh "${{ matrix.triple }}" "$RUNNER_TEMP/alef"
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: component-plan
+          path: dist
+      - name: Build, package and SBOM
+        shell: bash
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ALEF="$RUNNER_TEMP/alef/alef"
+          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE"
+          "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
+            --output dist/components --unsigned
+          mise exec -- python3 scripts/check_component_budgets.py dist/components
+          mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom
+      - name: Upload the unsigned archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-unsigned-${{ matrix.triple }}
+          path: |
+            dist/components/
+            dist/sbom/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign the archives
+    needs: build
+    if: inputs.sign
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install alef
+        run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
+      - name: Download the unsigned archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-unsigned-*
+          merge-multiple: true
+          path: dist
+      - name: Sign and verify
+        env:
+          COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}
+          KEY_ID: ${{ vars.COMPONENT_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$COMPONENT_SIGNING_KEY" || { echo "::error::COMPONENT_SIGNING_KEY is empty" >&2; exit 1; }
+          test -n "$KEY_ID" || { echo "::error::vars.COMPONENT_SIGNING_KEY_ID is empty" >&2; exit 1; }
+          ALEF="$RUNNER_TEMP/alef/alef"
+          "$ALEF" component sign --input dist/components --output dist/signed \
+            --key-env COMPONENT_SIGNING_KEY --key-id "$KEY_ID"
+          "$ALEF" component verify --input dist/signed
+      - name: Upload the signed archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-signed
+          path: dist/signed/
+          if-no-files-found: error
+          retention-days: 7
+
+  lock:
+    name: Write the component lock
+    needs: [build, sign]
+    if: >-
+      always() && needs.build.result == 'success' &&
+      (needs.sign.result == 'success' || needs.sign.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Install alef
+        run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
+      - name: Download the signed archives
+        if: inputs.sign
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: component-signed
+          path: dist/artifacts
+      - name: Download the unsigned archives
+        if: ${{ !inputs.sign }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-unsigned-*
+          merge-multiple: true
+          path: dist
+          # The unsigned rehearsal downloads archives into dist/components; the signed path uses
+          # dist/artifacts. The lock step picks the directory that exists.
+      - name: Lock
+        env:
+          SIGNED: ${{ inputs.sign }}
+        run: |
+          set -euo pipefail
+          ALEF="$RUNNER_TEMP/alef/alef"
+          input="dist/components"
+          if [ "$SIGNED" = "true" ]; then input="dist/artifacts"; fi
+          if [ "$SIGNED" = "true" ]; then
+            "$ALEF" component lock --input "$input" --output components.lock.json
+          else
+            "$ALEF" component lock --input "$input" --output components.lock.json --unsigned \
+              --url-template "https://github.com/Goldziher/basemind/releases/download/v${{ inputs.version }}/{artifact}"
+          fi
+          "$ALEF" component verify --input "$input"
+          cat components.lock.json
+      - name: Upload the lock
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: components-lock
+          path: components.lock.json
+          if-no-files-found: error
+          retention-days: 7

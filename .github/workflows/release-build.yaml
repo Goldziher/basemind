@@ -16,6 +16,11 @@ on:
         description: Version every archive's binary must report
         required: true
         type: string
+      component-lock:
+        description: Artifact holding components.lock.json to embed; empty keeps the committed bootstrap lock
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -100,6 +105,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+
+      - name: Use the release component lock
+        if: inputs.component-lock != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.component-lock }}
+          path: .
 
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
@@ -186,6 +198,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+
+      - name: Use the release component lock
+        if: inputs.component-lock != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.component-lock }}
+          path: .
 
       - name: Install Rust (in container)
         shell: bash

@@ -220,6 +220,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          COMPONENT_RELEASE: ${{ vars.COMPONENT_RELEASE }}
         run: |
           set -euo pipefail
           tag="$TAG"
@@ -239,6 +240,14 @@ jobs:
             "basemind-x86_64-pc-windows-msvc.zip"
             "basemind_${version}_checksums.txt"
           )
+          # A component release is complete only with its lock and every published archive. ~keep
+          if [ "$COMPONENT_RELEASE" = "true" ]; then
+            required+=("components.lock.json")
+            for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz")
+              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz.cdx.json")
+            done
+          fi
 
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release view "$tag" --json assets -q '.assets[].name' > /tmp/have_assets.txt || true
@@ -380,9 +389,22 @@ jobs:
 
   # Builds, packages and runs every archive on a clean runner (release-build.yaml). Read-only: the
   # upload below is the one job that writes to the release.
+  components:
+    name: Build, sign and lock components
+    needs: [meta]
+    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-components.yaml
+    with:
+      ref: ${{ needs.meta.outputs.tag }}
+      version: ${{ needs.meta.outputs.version }}
+      sign: ${{ vars.COMPONENT_SIGNING_KEY_ID != '' }}
+    secrets: inherit
+
   build:
     name: Build and smoke-test archives
-    needs: [meta, create_release]
+    needs: [meta, create_release, components]
     if: >-
       ${{ !inputs.plugins-only && (needs.meta.outputs.release_assets_exist != 'true') }}
     permissions:
@@ -391,6 +413,7 @@ jobs:
     with:
       ref: ${{ needs.meta.outputs.tag }}
       version: ${{ needs.meta.outputs.version }}
+      component-lock: ${{ vars.COMPONENT_RELEASE == 'true' && 'components-lock' || '' }}
 
   checksums:
     if: ${{ !inputs.plugins-only }}
@@ -476,11 +499,87 @@ jobs:
           bash .github/scripts/release-asset.sh upload "$release_id" \
             "dist/basemind_${VERSION}_checksums.txt" text/plain
 
+  component_assets:
+    name: Upload component archives, SBOMs and lock
+    needs: [meta, create_release, components]
+    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.tag }}
+          persist-credentials: false
+
+      - name: Download the signed component archives
+        if: ${{ vars.COMPONENT_SIGNING_KEY_ID != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: component-signed
+          path: dist/components
+
+      - name: Download the unsigned component archives
+        if: ${{ vars.COMPONENT_SIGNING_KEY_ID == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-unsigned-*
+          merge-multiple: true
+          path: dist/components
+
+      - name: Download the SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-unsigned-*
+          merge-multiple: true
+          path: dist/unsigned
+
+      - name: Download the lock
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: components-lock
+          path: dist
+
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist/upload
+          # A signed run has the archives under dist/components; an unsigned rehearsal has them
+          # under dist/components/components. Flatten either into one directory.
+          find dist/components -maxdepth 3 -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} dist/upload/ \;
+          cp dist/unsigned/sbom/*.cdx.json dist/upload/
+          cp components.lock.json dist/upload/
+          ls -l dist/upload
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/upload/*.tar.gz
+            dist/upload/*.zip
+            dist/upload/*.cdx.json
+            dist/upload/components.lock.json
+
+      - name: Upload to the draft release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          EXPECTED_ID: ${{ needs.create_release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          release_id="$(bash .github/scripts/release-asset.sh resolve "$TAG" true "$EXPECTED_ID")"
+          for asset in dist/upload/*; do
+            bash .github/scripts/release-asset.sh upload "$release_id" "$asset" application/octet-stream
+          done
+
   finalize_release:
     name: Publish GitHub release
-    needs: [meta, create_release, checksums]
+    needs: [meta, create_release, checksums, component_assets]
     if: >-
-      ${{ !inputs.plugins-only && (always() && needs.meta.result == 'success' && (needs.checksums.result == 'success' || needs.meta.outputs.release_assets_exist == 'true')) }}
+      ${{ !inputs.plugins-only && (always() && needs.meta.result == 'success' && (needs.checksums.result == 'success' || needs.meta.outputs.release_assets_exist == 'true') && (needs.component_assets.result == 'success' || needs.component_assets.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
