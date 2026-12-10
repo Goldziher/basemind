@@ -800,6 +800,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the slim core and compare it to its ceiling
         run: scripts/check-core-size.sh
+      - name: Prove slim links no component engine
+        run: scripts/check-slim-dependencies.sh
 
   release-version:
     name: read the tree version
