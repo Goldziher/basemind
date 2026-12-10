@@ -936,6 +936,7 @@ dependencies = [
 name = "basemind-component-conformance"
 version = "0.0.0"
 dependencies = [
+ "alef-component-abi",
  "alef-component-runtime",
  "basemind-component-protocol",
  "serde_json",
