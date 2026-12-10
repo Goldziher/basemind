@@ -4,6 +4,9 @@
 //! A scan holds its thread for the whole pass, and the daemon's blocking pool also runs every
 //! agent request and forwarded read. Waiting for a slot holds no thread, so the reads behind a
 //! burst of scans are answered while the scans queue.
+//!
+//! A background component install is bounded here too ([`install_slots`]), on its own count: a
+//! download is network-bound and must never hold the slot a scan queues for.
 
 use std::sync::{Arc, OnceLock};
 
@@ -11,6 +14,15 @@ use crate::mcp::async_gate::AsyncGate;
 use crate::pool_config::PoolConfig;
 
 static RESCAN_SLOTS: OnceLock<AsyncGate> = OnceLock::new();
+static INSTALL_SLOTS: OnceLock<AsyncGate> = OnceLock::new();
+
+/// How many component installs may hold a blocking thread at once.
+///
+/// A download is network-bound, not CPU-bound, and the component budget bounds it (1.7 MiB for
+/// `resolver-python`). Two at a time keeps a burst of workspace rescans each owing an install from
+/// opening one socket per workspace, without the count ever competing with the scans it exists to
+/// keep waiting.
+const INSTALL_PERMITS: usize = 2;
 
 /// Size the daemon's scan slots from `config` ([`PoolConfig::scan_slots`]).
 ///
@@ -30,6 +42,15 @@ fn init<'a>(cell: &'a OnceLock<AsyncGate>, config: &PoolConfig) -> &'a AsyncGate
 /// ([`crate::permit_gate`]): the configured [`PoolConfig::scan_slots`], else the default's.
 pub(crate) fn rescan_slots() -> &'static AsyncGate {
     init(&RESCAN_SLOTS, &PoolConfig::default())
+}
+
+/// The slots a background component install takes one of, [`INSTALL_PERMITS`] at a time.
+///
+/// Deliberately not [`rescan_slots`]: a download holds its thread for the whole transfer, and a scan
+/// queued behind it would be exactly the wait the background install exists to remove. The refresh a
+/// completed install owes takes a scan slot like any other pass.
+pub(crate) fn install_slots() -> &'static AsyncGate {
+    INSTALL_SLOTS.get_or_init(|| AsyncGate::new(INSTALL_PERMITS))
 }
 
 /// Run `f` on a blocking thread once one of `slots` is free. The permit moves into the closure, so

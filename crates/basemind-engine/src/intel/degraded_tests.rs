@@ -249,3 +249,74 @@ fn a_scoped_pass_reads_only_the_paths_it_touched() {
     assert_eq!(after.files, 1, "{after:?}");
     assert_eq!(after.examples[0].path, RelPath::from("also.py"));
 }
+
+/// A forced named pass re-resolves a file whose content never changed — the refresh a component
+/// install owes, where a plain named pass of an unchanged file ends before the resolve lane and the
+/// facts stay those the fallback engine cached.
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn a_forced_named_pass_re_resolves_an_unchanged_file() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("big.py"), over_cap_python()).expect("big.py");
+    let config = crate::config::Config::with_defaults();
+    let mut store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING).expect("store");
+    crate::scanner::scan(
+        dir.path(),
+        &mut store,
+        &config,
+        crate::scanner::ScanSource::WorkingTree,
+        crate::scanner::EmbedMode::Deferred,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("scan");
+    let big = RelPath::from("big.py");
+    let hash = store.index.files.get(&big).expect("big.py indexed").hash_hex.clone();
+    let named = [dir.path().join("big.py")];
+    // The witness: only a pass that truly ran the resolve lane can bring the facts back.
+    std::fs::remove_file(store.blob_path_rref_hex(&hash)).expect("drop the cached facts");
+
+    let plain = crate::scanner::scan_paths_with_observer(
+        dir.path(),
+        &mut store,
+        &config,
+        &named,
+        crate::scanner::EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a named pass of an unchanged file");
+    assert!(
+        plain.resolution_degraded.is_none(),
+        "the unchanged shortcut ends the pass"
+    );
+    assert!(
+        !store.blob_path_rref_hex(&hash).exists(),
+        "an unchanged named pass recomputed nothing"
+    );
+
+    let forced = crate::scanner::scan_paths_forcing_resolve_with_sink(
+        &crate::events::Sink::process_default(),
+        dir.path(),
+        &mut store,
+        &config,
+        &named,
+        crate::scanner::EmbedMode::Deferred,
+        &crate::scanner::ScanCancel::default(),
+        &mut crate::scanner::NullObserver,
+        crate::scan_retrieval::Retrieval::none(),
+    )
+    .expect("a forced named pass");
+    assert!(
+        store.blob_path_rref_hex(&hash).exists(),
+        "the forced pass recomputed the facts"
+    );
+    let degraded = forced.resolution_degraded.expect("the forced pass records the summary");
+    assert_eq!(degraded.by_reason.get("node_cap"), Some(&1), "{degraded:?}");
+    assert_eq!(
+        crate::store::read_status_sidecar(&store.basemind_dir).and_then(|sidecar| sidecar.resolution_degraded),
+        Some(degraded),
+        "the summary reached the status sidecar a status read serves"
+    );
+}

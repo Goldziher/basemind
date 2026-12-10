@@ -487,13 +487,41 @@ fn a_component_without_an_install_command_in_its_reason_owes_none() {
 fn the_re_resolve_scope_is_the_installed_components_languages() {
     let root = Path::new("/repo");
     let (python, rust) = (RelPath::new("pkg/mod.py"), RelPath::new("src/lib.rs"));
-    let files = [(python, "python"), (rust, "rust")];
-    let scope =
-        |languages: &[&str]| language_paths(root, files.iter().map(|(path, language)| (path, *language)), languages);
-    assert_eq!(scope(&["python"]), [PathBuf::from("/repo/pkg/mod.py")]);
+    let files = [(python, "python", "aa"), (rust, "rust", "bb")];
+    let scope = |languages: &[&str]| {
+        language_paths(
+            root,
+            files.iter().map(|(path, language, hash)| (path, *language, *hash)),
+            languages,
+        )
+    };
+    assert_eq!(
+        scope(&["python"]),
+        [(PathBuf::from("/repo/pkg/mod.py"), "aa")],
+        "the scope names each path with the content whose facts the refresh drops"
+    );
     assert!(
         scope(&[]).is_empty(),
         "a component with no language scope re-resolves nothing"
+    );
+}
+
+#[test]
+fn a_hosted_rescan_reaches_the_component_install_hook() {
+    store::init_isolated_cache();
+    let pool = std::sync::Arc::new(WorkspacePool::new(DEFAULT_HOT_CAP));
+    let workspace = workspace_with_sources();
+    assert_eq!(pool.install_checks(), 0);
+
+    let (stats, cancelled) = pool
+        .hosted_rescan(workspace.path(), None, true, false, false)
+        .expect("a hosted rescan");
+    assert!(!cancelled);
+    assert_eq!(stats.scanned, 2);
+    assert_eq!(
+        pool.install_checks(),
+        1,
+        "a hosted scan takes the same after-scan path as a socket rescan"
     );
 }
 

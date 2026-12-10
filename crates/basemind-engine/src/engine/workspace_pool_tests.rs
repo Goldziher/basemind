@@ -604,3 +604,50 @@ fn the_same_workspace_id_under_a_different_root_is_refused() {
         "group-one"
     );
 }
+
+/// The refresh after a component install re-resolves the named files it is given, with no
+/// re-extraction and no tree walk: the cached facts are dropped first, and the pass recomputes them.
+#[test]
+fn refresh_resolution_recomputes_a_named_files_facts() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let ws = workspace_with_sources();
+    // The pool stores the canonical root and the scanner strips exactly that prefix from its paths.
+    let root = canonical(&ws);
+    let target = WorkspaceTarget::at(&root);
+    pool.hosted_rescan(&target, None, false, false, false).expect("scan");
+    assert_eq!(pool.len(), 1);
+
+    let entry = pool.entry(target.key()).expect("the scanned workspace is hot");
+    let rref = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("alpha.rs"))
+            .expect("alpha.rs indexed");
+        store.blob_path_rref_hex(&file.hash_hex)
+    };
+    // The witness that the resolve lane ran: only a pass that recomputed the facts writes this back.
+    std::fs::remove_file(&rref).expect("drop the cached facts");
+
+    let names = [root.join("alpha.rs")];
+    let (stats, cancelled) = pool
+        .refresh_resolution(&target, &names, &ScanCancel::default())
+        .expect("refresh resolution");
+    assert!(!cancelled);
+    assert_eq!(stats.updated, 0, "the refresh re-extracts nothing");
+    assert!(rref.exists(), "the refresh recomputed the facts of the named file");
+
+    // Only the named file: the sibling's facts are untouched, so the scope is the paths given.
+    let beta = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("beta.rs"))
+            .expect("beta.rs indexed");
+        store.blob_path_rref_hex(&file.hash_hex)
+    };
+    assert!(beta.exists(), "an unnamed file keeps its facts");
+}

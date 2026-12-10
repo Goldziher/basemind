@@ -561,6 +561,45 @@ impl WorkspacePool {
         self.rescan_as(target, paths, full, embed, verify, &self.scan_cancel)
     }
 
+    /// Re-resolve `paths` without re-extracting the tree: the refresh a component install owes,
+    /// whose new engine the content-addressed resolve cache cannot see. The caller has already
+    /// dropped the cached facts of those paths ([`Store::forget_resolved`]); this runs the resolve
+    /// lane over exactly them and records the pass's resolution summary.
+    ///
+    /// Returns the stats and whether the pass was cancelled, as [`Self::rescan_as`] does.
+    pub fn refresh_resolution(
+        &self,
+        target: impl Into<WorkspaceTarget>,
+        paths: &[PathBuf],
+        cancel: &ScanCancel,
+    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        let target = target.into();
+        let entry = self.get_or_open(&target)?;
+        entry.touch();
+        let _busy = entry.begin_busy();
+        let config = entry.config();
+        let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let scanned = scanner::scan_paths_forcing_resolve_with_sink(
+            &self.events,
+            &entry.root,
+            &mut store,
+            &config,
+            paths,
+            EmbedMode::Deferred,
+            cancel,
+            &mut scanner::NullObserver,
+            crate::retrieval_wiring::backend(),
+        );
+        // Before the scan's error propagates, as in `scan_entry`: a poisoned handle fails every
+        // later commit for the life of the daemon. ~keep
+        self.recover_poisoned_index(&entry, &mut store);
+        let report = scanned?;
+        if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
+            self.notify_cleanup();
+        }
+        Ok((report.stats, report.cancelled))
+    }
+
     /// Replace a poisoned code-index handle (a failed flush or commit; see
     /// [`IndexDb::is_poisoned`](crate::index::IndexDb::is_poisoned)) by reopening the database,
     /// which replays the journal into a fresh handle. When the reopen fails the entry is flagged

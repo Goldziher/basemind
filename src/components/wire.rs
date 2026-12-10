@@ -97,7 +97,15 @@ fn supervisor_options(root: &Path, config: &ConfigV1) -> SupervisorOptions {
     options.install = match config.components.install {
         // The daemon's scans hand the download to the pool and record the fallback instead, so no
         // request waits on it.
-        ComponentInstall::Auto if background_installs() => InstallPolicy::Background,
+        ComponentInstall::Auto
+            if background_installs() && config.components.on_missing == ComponentOnMissing::Fallback =>
+        {
+            InstallPolicy::Background
+        }
+        // A `fail` workspace is never downgraded to the background: the daemon's forwarded rescan
+        // drops the component failure from its answer (`pool.rescan_as` returns stats), so a pass
+        // that fell back would report `Rescanned` where this config requires a nonzero failure. It
+        // keeps `Auto`, installs inline and fails naming the component, as a CLI scan does.
         ComponentInstall::Auto => InstallPolicy::Auto,
         ComponentInstall::Never => InstallPolicy::Never,
     };
@@ -261,5 +269,26 @@ mod tests {
         assert_eq!(component_languages(MODULE_COMPONENT), ["python"]);
         assert!(component_languages("documents").is_empty());
         assert!(component_languages("").is_empty());
+    }
+
+    #[test]
+    fn should_not_downgrade_a_fail_workspace_to_the_background() {
+        let _serial = serial();
+        let mut config = ConfigV1::with_defaults();
+        config.components.install = ComponentInstall::Auto;
+        config.components.on_missing = ComponentOnMissing::Fail;
+        set_background_installs(true);
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Auto,
+            "a `fail` workspace installs inline and fails, rather than reporting a fallback"
+        );
+        // The same workspace under `fallback` is the daemon's background case.
+        config.components.on_missing = ComponentOnMissing::Fallback;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Background
+        );
+        set_background_installs(false);
     }
 }

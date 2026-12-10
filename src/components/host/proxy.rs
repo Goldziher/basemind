@@ -32,6 +32,8 @@ use super::supervisor::{BatchInput, ModuleLookup, Supervisor};
 pub(crate) const INSTALL_HINT: &str = "basemind component install ";
 
 /// The component id a fallback reason names, or `None` when it carries no install command.
+// A build without the daemon has no reader for this; the parser lives beside the message it reads.
+#[cfg_attr(not(all(feature = "comms", any(unix, windows))), allow(dead_code))]
 pub(crate) fn component_in_reason(reason: &str) -> Option<String> {
     let start = reason.find(INSTALL_HINT)? + INSTALL_HINT.len();
     let name: String = reason[start..]

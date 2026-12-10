@@ -203,6 +203,15 @@ fn resolved_blob_round_trips_and_missing_reads_none() {
     let read = store.read_resolved_by_hex(&hash_hex).expect("read resolved blob");
     assert_eq!(read.as_ref(), Some(&refs), "resolution blob round-trips exactly");
 
+    // What the component refresh does: the next pass must miss, so it recomputes the facts.
+    store.forget_resolved(&hash_hex);
+    assert!(!store.blob_path_rref_hex(&hash_hex).exists(), "the blob is gone");
+    assert_eq!(
+        store.read_resolved_by_hex(&hash_hex).expect("read after forgetting"),
+        None,
+        "forgotten facts read back as absent"
+    );
+
     let missing = store.read_resolved_by_hex(&"e".repeat(64)).expect("read missing");
     assert_eq!(missing, None, "absent resolution blob reads back as None");
 }

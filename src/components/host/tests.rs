@@ -246,7 +246,7 @@ fn should_record_a_fallback_without_failing_the_scan() {
     let failure = basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).expect("a fallback");
     assert!(failure.contains("basemind component install"), "{failure}");
     // The daemon installs what this reason names, so the message and the parser must agree.
-    assert_eq!(super::component_in_reason(&failure).as_deref(), Some(COMPONENT));
+    assert_eq!(super::proxy::component_in_reason(&failure).as_deref(), Some(COMPONENT));
     assert!(
         supervisor.remembers_failure(COMPONENT),
         "the install failure is recorded"

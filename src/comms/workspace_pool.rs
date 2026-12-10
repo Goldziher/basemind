@@ -33,6 +33,7 @@ use basemind_engine::engine::workspace_pool::WorkspacePool as EnginePool;
 use basemind_engine::path::RelPath;
 #[cfg(test)]
 use basemind_engine::scanner::ScanCancel;
+use basemind_engine::scanner::ScanStats;
 #[cfg(test)]
 use basemind_engine::store;
 use basemind_engine::store::{StatusSidecar, read_status_sidecar};
@@ -194,6 +195,10 @@ pub(crate) struct WorkspacePool {
     /// The workspaces a background component install is running for, by pool key: one per
     /// workspace, so a rescan that lands mid-download joins it instead of repeating it.
     component_installs: Mutex<AHashSet<String>>,
+    /// How many scans consulted [`Self::spawn_component_install`]. The test seam for the daemon's
+    /// after-scan wiring: a build with no component lock has nothing else to observe.
+    #[cfg(test)]
+    install_checks: AtomicUsize,
 }
 
 impl Deref for WorkspacePool {
@@ -238,6 +243,8 @@ impl WorkspacePool {
             stacks,
             cleanup,
             component_installs: Mutex::new(AHashSet::new()),
+            #[cfg(test)]
+            install_checks: AtomicUsize::new(0),
         }
     }
 
@@ -554,12 +561,18 @@ impl WorkspacePool {
     ///
     /// The daemon turns background installs on ([`crate::components::wire::set_background_installs`]),
     /// so no scan it serves waits on a download: the scan records the fallback in its status sidecar,
-    /// and this installs the component and re-extracts the affected files afterwards. Nothing is
+    /// and this installs the component and re-resolves the affected files afterwards. Nothing is
     /// spawned unless [`install_owed`] finds a component the workspace's `[components]` lets `auto`
-    /// install, and unless no install for this workspace is running already. The workspace's key
-    /// leaves that set when the task ends, whatever it ends with, so a failed install is retried by
-    /// the next scan.
+    /// install, and unless no install for this workspace is running already; the workspace's claim
+    /// ends with the task, whatever it ends with, so a failed install is retried by the next scan.
+    ///
+    /// Two phases on two different gates. The download takes an
+    /// [`install_slots`](crate::comms::scan_slots::install_slots) permit — network-bound, never the
+    /// slot a scan queues for — and the refresh that follows takes a
+    /// [`rescan_slots`](crate::comms::scan_slots::rescan_slots) one, as any scan does.
     pub(crate) fn spawn_component_install(self: &Arc<Self>, target: &WorkspaceTarget) {
+        #[cfg(test)]
+        self.install_checks.fetch_add(1, Ordering::Relaxed);
         let status = read_status_sidecar(&target.cache_dir());
         let config = self.config_for(target);
         let Some(component) = install_owed(status.as_ref(), &config) else {
@@ -573,32 +586,50 @@ impl WorkspacePool {
             &target.identity.workspace,
             crate::store::VIEW_WORKING,
         );
-        let key = target.key().to_owned();
-        let task = {
-            let (pool, target, component) = (Arc::clone(self), target.clone(), component.clone());
-            move || pool.run_component_install(&target, &component)
+        let claim = InstallClaim {
+            pool: Arc::clone(self),
+            key: target.key().to_owned(),
         };
         let pool = Arc::clone(self);
+        let target = target.clone();
         tokio::spawn(
             async move {
-                let ran =
-                    crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), task).await;
-                pool.component_installs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&key);
-                if let Err(join) = ran {
-                    tracing::warn!(%join, "background component install task failed");
+                let _claim = claim;
+                let install = {
+                    let (pool, target, component) = (Arc::clone(&pool), target.clone(), component.clone());
+                    move || pool.install_component(&target, &component)
+                };
+                let paths = match crate::comms::scan_slots::on_blocking_slot(
+                    crate::comms::scan_slots::install_slots(),
+                    install,
+                )
+                .await
+                {
+                    Ok(Some(paths)) => paths,
+                    Ok(None) => return,
+                    Err(join) => {
+                        tracing::warn!(%join, "background component install task failed");
+                        return;
+                    }
+                };
+                let refresh = {
+                    let (pool, target, paths) = (Arc::clone(&pool), target, paths);
+                    move || pool.refresh_languages(&target, &component, &paths)
+                };
+                if let Err(join) =
+                    crate::comms::scan_slots::on_blocking_slot(crate::comms::scan_slots::rescan_slots(), refresh).await
+                {
+                    tracing::warn!(%join, "component re-resolve task failed");
                 }
             }
             .instrument(span),
         );
     }
 
-    /// The blocking half of [`Self::spawn_component_install`]: install `component`, then re-extract
-    /// and re-stitch the indexed files of the languages it resolves. A failure is logged, never
-    /// raised: this runs off the request path, with nobody to answer.
-    fn run_component_install(&self, target: &WorkspaceTarget, component: &str) {
+    /// The install half of [`Self::spawn_component_install`]: download and verify the component, then
+    /// name the indexed files of its languages and drop their cached resolution facts. `None` means
+    /// there is nothing to re-resolve. Blocking and network-bound: only ever on an install slot.
+    fn install_component(&self, target: &WorkspaceTarget, component: &str) -> Option<Vec<PathBuf>> {
         let registry = match crate::components::Registry::embedded(&crate::components::RegistryOptions::from_config()) {
             Ok(Some(registry)) => registry,
             Ok(None) => {
@@ -606,16 +637,16 @@ impl WorkspacePool {
                     component,
                     "no component lock names an installable component; not installing"
                 );
-                return;
+                return None;
             }
             Err(error) => {
                 tracing::warn!(%error, component, "the component lock could not be read; not installing");
-                return;
+                return None;
             }
         };
         if let Err(error) = registry.install(component) {
             tracing::warn!(component, %error, "background component install failed");
-            return;
+            return None;
         }
         let paths = self.language_paths(target, component);
         if paths.is_empty() {
@@ -623,14 +654,20 @@ impl WorkspacePool {
                 component,
                 "component installed; no indexed file of its languages to re-resolve"
             );
-            return;
+            return None;
         }
+        Some(paths)
+    }
+
+    /// The refresh half of [`Self::spawn_component_install`]: re-resolve `paths` on a scan slot once
+    /// their cached facts are gone. A failure is logged, never raised — this runs off the request
+    /// path, with nobody to answer.
+    fn refresh_languages(&self, target: &WorkspaceTarget, component: &str, paths: &[PathBuf]) {
         let cancel = self.scan_cancel();
-        let count = paths.len();
-        match self.rescan_as(target, Some(paths), false, false, false, &cancel) {
+        match self.refresh_resolution(target, paths, &cancel) {
             Ok((stats, cancelled)) => tracing::info!(
                 component,
-                paths = count,
+                paths = paths.len(),
                 scanned = stats.scanned,
                 cancelled,
                 "component installed in the background; re-resolved its languages"
@@ -639,8 +676,10 @@ impl WorkspacePool {
         }
     }
 
-    /// The absolute paths of `target`'s indexed files whose language `component` resolves: what the
-    /// re-resolve after its install re-extracts.
+    /// The absolute paths of `target`'s indexed files whose language `component` resolves, with the
+    /// cached facts of their contents dropped: the install changed which engine answers without
+    /// changing a byte or `RESOLVE_EPOCH`, so the resolve cache cannot tell the fallback's facts from
+    /// the component's and the refresh must recompute them.
     fn language_paths(&self, target: &WorkspaceTarget, component: &str) -> Vec<PathBuf> {
         let languages = crate::components::wire::component_languages(component);
         if languages.is_empty() {
@@ -651,15 +690,21 @@ impl WorkspacePool {
         };
         let _busy = entry.begin_busy();
         let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-        language_paths(
-            &target.root,
+        // The ENTRY's root, not the target's: the store opened the canonical path, and the scanner
+        // strips exactly that prefix from the paths it is handed.
+        let files = language_paths(
+            &entry.root,
             store
                 .index
                 .files
                 .iter()
-                .map(|(path, file)| (path, file.language.as_str())),
+                .map(|(path, file)| (path, file.language.as_str(), file.hash_hex.as_str())),
             languages,
-        )
+        );
+        for (_, hash) in &files {
+            store.forget_resolved(hash);
+        }
+        files.into_iter().map(|(path, _)| path).collect()
     }
 
     /// The workspace's resolved config: the hot entry's snapshot, else the file on disk. A hot entry
@@ -678,6 +723,35 @@ impl WorkspacePool {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key.to_owned())
     }
+
+    /// How many scans reached [`Self::spawn_component_install`].
+    #[cfg(test)]
+    pub(crate) fn install_checks(&self) -> usize {
+        self.install_checks.load(Ordering::Relaxed)
+    }
+
+    /// A hosted session's scan of `target`: the engine's [`EnginePool::hosted_rescan`], then the same
+    /// after-scan work a socket rescan does — a component the pass fell back from is installed and
+    /// re-resolved in the background. The MCP paths that scan a daemon-hosted workspace
+    /// (`mcp::background`, `mcp::daemon_forward`) hold an `Arc` of this type, so this inherent method
+    /// shadows the one `Deref` would find.
+    pub(crate) fn hosted_rescan(
+        self: &Arc<Self>,
+        target: impl Into<WorkspaceTarget>,
+        paths: Option<Vec<PathBuf>>,
+        full: bool,
+        embed: bool,
+        verify: bool,
+    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
+        let target = target.into();
+        let (stats, cancelled) = self.core.hosted_rescan(&target, paths, full, embed, verify)?;
+        // A cancelled pass may have committed part of the tree; the install keeps its claim off a
+        // scan that did not finish, so the next completed one decides. ~keep
+        if !cancelled {
+            self.spawn_component_install(&target);
+        }
+        Ok((stats, cancelled))
+    }
 }
 
 /// The component a rescan must install and re-resolve, when it owes one: the last scan recorded a
@@ -692,20 +766,38 @@ fn install_owed(status: Option<&StatusSidecar>, config: &ConfigV1) -> Option<Str
     config.components.allows(&component).then_some(component)
 }
 
-/// The absolute paths under `root` of the files whose language is in `languages`. A component with
-/// no language scope selects nothing: a re-resolve cannot be aimed at it.
+/// The absolute paths under `root` of the files whose language is in `languages`, with the content
+/// hash each was indexed under. A component with no language scope selects nothing: a re-resolve
+/// cannot be aimed at it.
 fn language_paths<'a>(
     root: &Path,
-    files: impl Iterator<Item = (&'a RelPath, &'a str)>,
+    files: impl Iterator<Item = (&'a RelPath, &'a str, &'a str)>,
     languages: &[&str],
-) -> Vec<PathBuf> {
+) -> Vec<(PathBuf, &'a str)> {
     if languages.is_empty() {
         return Vec::new();
     }
     files
-        .filter(|(_, language)| languages.contains(language))
-        .map(|(path, _)| root.join(path.to_path_buf()))
+        .filter(|(_, language, _)| languages.contains(language))
+        .map(|(path, _, hash)| (root.join(path.to_path_buf()), hash))
         .collect()
+}
+
+/// Releases a workspace's background-install claim when the task ends, however it ends — a failed
+/// install must be retried by the next scan, not remembered for the daemon's life.
+struct InstallClaim {
+    pool: Arc<WorkspacePool>,
+    key: String,
+}
+
+impl Drop for InstallClaim {
+    fn drop(&mut self) {
+        self.pool
+            .component_installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.key);
+    }
 }
 
 #[cfg(test)]
