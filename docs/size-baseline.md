@@ -23,14 +23,14 @@ answers without a model or a heavy engine. Release profile as shipped, stripped.
 
 | Triple | Stripped | `.text` | Ceiling (measured + 10%) |
 |---|---:|---:|---:|
-| `aarch64-apple-darwin` | 49,298,904 (47.0 MiB) | 29,626,144 (28.3 MiB) | 54,228,794 |
-| `aarch64-unknown-linux-gnu` | 41,662,952 (39.7 MiB) | 29,642,696 (28.3 MiB) | 45,829,247 |
+| `aarch64-apple-darwin` | 50,853,464 (48.5 MiB) | 30,469,872 (29.1 MiB) | 55,938,810 |
+| `aarch64-unknown-linux-gnu` | 42,842,792 (40.9 MiB) | 30,499,080 (29.1 MiB) | 47,127,071 |
 
 The `full` release binary for comparison (`0.34` cut, from the CHANGELOG): 290.2 MB on
 `aarch64-apple-darwin`, `__text` 122.0 MB. The slim core is 17% of that file size and 24% of its
 text.
 
-Both text sections sit 29.6 MB into the arm64 `ld64` 128 MB branch range: 23% of the limit the
+Both text sections sit 29.1 MiB into the arm64 `ld64` 128 MB branch range: 23% of the limit the
 `[profile.release.package."*"]` comment in `Cargo.toml` exists to stay under.
 
 ## Per-feature
@@ -41,34 +41,34 @@ does not ship is measured to know what a component would remove, never to gate i
 
 | Feature set | Triple | Stripped | `.text` |
 |---|---|---:|---:|
-| `slim` | `aarch64-apple-darwin` | 47.0 MiB | 28.3 MiB |
-| `slim` | `aarch64-unknown-linux-gnu` | 39.7 MiB | 28.3 MiB |
+| `slim` | `aarch64-apple-darwin` | 48.5 MiB | 29.1 MiB |
+| `slim` | `aarch64-unknown-linux-gnu` | 40.9 MiB | 29.1 MiB |
 | `full` | `aarch64-apple-darwin` | 290.2 MB | 122.0 MB |
 
 ## Attribution (`slim`, `aarch64-apple-darwin`)
 
 `cargo bloat --release --no-default-features --features slim --crates` over the same build (`full`
 runs out of memory at this size, which is why the issue names `nm` instead; for the core
-`cargo bloat` is enough). `.text` 28.3 MiB; the file is 54.7 MiB before stripping.
+`cargo bloat` is enough). `.text` 29.1 MiB; the file is 56.1 MiB before stripping.
 
 | Crate | `.text` | Share |
 |---|---:|---:|
-| `basemind` | 4.5 MiB | 16.0% |
-| `basemind-engine` | 4.2 MiB | 14.7% |
-| `std` | 3.7 MiB | 13.0% |
-| `serde_core` | 1.1 MiB | 3.8% |
-| `rmcp` | 1.0 MiB | 3.5% |
+| `basemind` | 4.7 MiB | 16.0% |
+| `basemind-engine` | 4.2 MiB | 14.4% |
+| `std` | 3.8 MiB | 12.9% |
+| `serde_core` | 1.2 MiB | 4.1% |
+| `rmcp` | 1.0 MiB | 3.4% |
 | `tokio` | 0.9 MiB | 3.2% |
-| `jsonschema` | 0.9 MiB | 3.1% |
-| `gix` | 0.8 MiB | 3.0% |
-| unknown | 0.8 MiB | 2.8% |
-| `aws_lc_sys` (rustls crypto) | 0.7 MiB | 2.4% |
-| `serde_json` | 0.6 MiB | 2.3% |
-| `agent_client_protocol_schema` | 0.5 MiB | 1.8% |
+| `jsonschema` | 0.9 MiB | 3.0% |
+| `gix` | 0.8 MiB | 2.9% |
+| unknown | 0.8 MiB | 2.7% |
+| `aws_lc_sys` (rustls crypto) | 0.7 MiB | 2.3% |
+| `serde_json` | 0.6 MiB | 2.2% |
+| `agent_client_protocol_schema` | 0.5 MiB | 1.7% |
 | `oxc_parser` | 0.4 MiB | 1.5% |
 | `basemind_agents` | 0.4 MiB | 1.4% |
 | `lsm_tree` | 0.4 MiB | 1.4% |
-| 244 more | 4.1 MiB | 14.5% |
+| 275 more | 9.1 MiB | 31.2% |
 
 C code (tree-sitter's parsers, mimalloc) lands in the crate that links it or in `[Unknown]`; it has
 no separate row here because `cargo bloat` already attributes it through the linking crate.
