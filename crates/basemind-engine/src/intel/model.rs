@@ -43,7 +43,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 8: Starlark, HCL, Terraform, Go and Protocol Buffers files resolve through stack-graph rules.
 /// - 9: the stack-graph rules shadow outer declarations correctly (scope-local definitions win over
 ///   the parent scope, statement order, parameters, comprehensions), so cached facts are recomputed.
-pub const RESOLVE_EPOCH: u16 = 9;
+/// - 10: Java `instanceof` pattern bindings resolve, and enum, record and interface bodies resolve
+///   their own members and `this`.
+pub const RESOLVE_EPOCH: u16 = 10;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
