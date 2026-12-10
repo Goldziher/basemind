@@ -168,6 +168,10 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   (generator_expression)
   (ellipsis)
   (list_splat)
+  ; `x = yield value`, and a `yield` or `(*a)` as a collection element, are values with an `.output`
+  ; like any expression; without these nodes the assignment and collection stanzas abort the build.
+  (yield)
+  (parenthesized_list_splat)
 
   ; expression list
   (expression_list)
@@ -687,8 +691,14 @@ inherit .parent_module
 
 ; A `for`'s iterable is evaluated where the loop stands: `for x in x` reads an outer `x`.
 (for_statement right: (expression) @iterable) @stmt {
-  node @iterable.local_scope
-  edge @iterable.local_scope -> @stmt.before_scope
+  ; A comprehension used as the iterable already has the scope of its own (see comprehensions below).
+  if (not (or (eq (node-type @iterable) "list_comprehension")
+              (eq (node-type @iterable) "set_comprehension")
+              (eq (node-type @iterable) "dictionary_comprehension")
+              (eq (node-type @iterable) "generator_expression"))) {
+    node @iterable.local_scope
+    edge @iterable.local_scope -> @stmt.before_scope
+  }
 }
 
 [
@@ -710,7 +720,7 @@ inherit .parent_module
   let @stmt.fn_visible = @stmt.before_scope
   ; A class at module level sees the module scope; a class nested in a class body sees the scope
   ; outside the outer class, never the outer class body.
-  if (eq (node-type @stmt) "class_definition") {
+  if (or (eq (node-type @stmt) "class_definition") (eq (node-type @stmt) "decorated_definition")) {
     let @stmt.outside_scope = @stmt.local_scope
   }
 }
@@ -719,13 +729,13 @@ inherit .parent_module
   if (eq (node-type @owner) "class_definition") {
     let @stmt.fn_visible = @stmt.class_parent_scope
     ; A class nested in a class body sees the scope outside the outer class, not its body.
-    if (eq (node-type @stmt) "class_definition") {
+    if (or (eq (node-type @stmt) "class_definition") (eq (node-type @stmt) "decorated_definition")) {
       let @stmt.outside_scope = @owner.outside_scope
     }
   }
   if (not (eq (node-type @owner) "class_definition")) {
     let @stmt.fn_visible = @stmt.before_scope
-    if (eq (node-type @stmt) "class_definition") {
+    if (or (eq (node-type @stmt) "class_definition") (eq (node-type @stmt) "decorated_definition")) {
       let @stmt.outside_scope = @stmt.local_scope
     }
   }
@@ -757,8 +767,14 @@ inherit .parent_module
   (generator_expression body: (_) . (for_in_clause right: (expression) @iterable))
 ] @comp
 {
-  node @iterable.local_scope
-  edge @iterable.local_scope -> @comp.outer_scope
+  ; A comprehension used as an iterable already has the scope of its own (above).
+  if (not (or (eq (node-type @iterable) "list_comprehension")
+              (eq (node-type @iterable) "set_comprehension")
+              (eq (node-type @iterable) "dictionary_comprehension")
+              (eq (node-type @iterable) "generator_expression"))) {
+    node @iterable.local_scope
+    edge @iterable.local_scope -> @comp.outer_scope
+  }
 }
 
 [
@@ -1117,6 +1133,14 @@ inherit .parent_module
 {
   edge @def.before_scope -> @stmt.before_scope
   edge @stmt.after_scope -> @def.after_scope
+}
+
+;; A decorated class is not itself a statement of a block, so it takes the scope outside the class
+;; from the decorated definition that is.
+(decorated_definition
+  definition: (class_definition) @class) @stmt
+{
+  let @class.outside_scope = @stmt.outside_scope
 }
 
 (match_statement) {}
