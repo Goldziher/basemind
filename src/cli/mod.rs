@@ -25,6 +25,7 @@ pub mod choices;
 pub mod code;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub mod comms_daemon;
+pub mod component;
 pub mod context;
 pub mod docs;
 pub mod embed_worker;

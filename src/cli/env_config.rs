@@ -366,6 +366,7 @@ pub unsafe fn export_model_hub_offline() {
 /// one is an error; another variable with a value it cannot use, or one of a removed setting, is
 /// warned about once per process.
 pub fn install_from_env() -> Result<Engine, EngineError> {
+    crate::components::wire::install();
     Engine::new(engine_config_from_env()?)
 }
 

@@ -240,6 +240,10 @@ pub struct ModuleHelperProxy {
     supervisor: Arc<Supervisor>,
     component: String,
     engine: String,
+    /// Whether a component-wide failure must fail the scan (`on_missing = "fail"`).
+    required: bool,
+    /// The first reason a lookup could not be answered, kept for that failure.
+    failure: std::sync::Mutex<Option<String>>,
 }
 
 impl ModuleHelperProxy {
@@ -250,7 +254,16 @@ impl ModuleHelperProxy {
             supervisor,
             component: component.into(),
             engine: engine.into(),
+            required: false,
+            failure: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Make a component-wide failure fail the scan instead of falling back.
+    #[must_use]
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
     }
 
     /// The component id this proxy serves.
@@ -265,8 +278,14 @@ impl ModuleHelperProxy {
         let reply = self
             .supervisor
             .resolve_modules(&self.component, &self.engine, std::slice::from_ref(&lookup));
-        if reply.failed.is_some() {
-            tracing::debug!(component = %self.component, reason = ?reply.failed, "module helper fell back");
+        if let Some(reason) = reply.failed {
+            tracing::debug!(component = %self.component, %reason, "module helper fell back");
+            if self.required
+                && let Ok(mut failure) = self.failure.lock()
+                && failure.is_none()
+            {
+                *failure = Some(reason);
+            }
         }
         ModuleAnswer {
             target: reply.targets.into_iter().next().flatten().map(RelPath::new),
@@ -276,6 +295,22 @@ impl ModuleHelperProxy {
 }
 
 impl ModuleResolver for ModuleHelperProxy {
+    fn wants_corpus(&self) -> bool {
+        true
+    }
+
+    fn prime(&self, files: &[String]) {
+        self.supervisor.set_module_index(files.to_vec());
+    }
+
+    fn required(&self) -> bool {
+        self.required
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.failure.lock().ok().and_then(|failure| failure.clone())
+    }
+
     fn resolve(&self, importer: &str, import: &basemind_engine::intel::model::ImportEdge) -> ModuleAnswer {
         self.ask(ModuleLookup {
             importer: importer.to_owned(),

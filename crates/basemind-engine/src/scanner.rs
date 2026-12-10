@@ -364,6 +364,10 @@ pub struct ScanReport {
     /// paths. Absent when none did or the pass ran no working-tree resolve. The scan summary prints
     /// it, and `index_status` reads the same summary from the status sidecar.
     pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
+    /// Why a required component could not answer a resolution lookup, when `[components]
+    /// on_missing = "fail"`. The scan committed what it could; the CLI turns this into a nonzero
+    /// exit naming the install command.
+    pub component_failure: Option<String>,
 }
 
 /// Cooperative cancellation token for a scan.
@@ -847,6 +851,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
             None
         };
         report.resolution_degraded = resolution_degraded.clone();
+        report.component_failure = store
+            .module_resolver()
+            .and_then(|resolver| resolver.required().then(|| resolver.failure()).flatten());
         finish_resolve(store, resolved, resolution_degraded.as_ref())?;
         // The resolve pass writes rows the per-file ledger never charged: re-measure, and record the
         // pass as capped when it took the index over (ADR-0061). Its sidecar write follows

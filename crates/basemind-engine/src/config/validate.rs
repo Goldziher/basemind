@@ -31,7 +31,8 @@ pub fn validate_v1(value: &Value) -> Result<(), ConfigError> {
     if !errors.is_empty() {
         return Err(ConfigError::SchemaValidation(errors.join("\n")));
     }
-    validate_code_search(value)
+    validate_code_search(value)?;
+    validate_components(value)
 }
 
 fn describe_error(error: &ValidationError<'_>) -> Vec<String> {
@@ -105,6 +106,14 @@ fn unknown_key_message(key: &str, table: &str, known: &[&str]) -> String {
 /// Enforce `[code_search]` cross-field invariants (`overlap < max_characters`). The JSON schema
 /// only bounds each field independently, so this catches the `overlap >= max_characters` case
 /// that degenerates the chunker step. An absent table is valid — the defaults satisfy it.
+fn validate_components(value: &Value) -> Result<(), ConfigError> {
+    let Some(table) = value.get("components") else {
+        return Ok(());
+    };
+    let config: super::ComponentsConfig = serde_json::from_value(table.clone()).map_err(ConfigError::Deserialize)?;
+    config.validate().map_err(ConfigError::SchemaValidation)
+}
+
 fn validate_code_search(value: &Value) -> Result<(), ConfigError> {
     let Some(table) = value.get("code_search") else {
         return Ok(());
@@ -125,7 +134,7 @@ mod tests {
         }
     }
 
-    const TOP_LEVEL_KEYS: &str = "`$schema`, `scan`, `code_intel`, `analysis`, `watch`, `cache`, `mcp`, `languages`, `documents`, `resources`, `code_search`, `memory`, `comms`, `crawl`, `shells`, `llm`";
+    const TOP_LEVEL_KEYS: &str = "`$schema`, `scan`, `code_intel`, `analysis`, `watch`, `cache`, `mcp`, `languages`, `documents`, `resources`, `code_search`, `memory`, `comms`, `components`, `crawl`, `shells`, `llm`";
     const SCAN_KEYS: &str = "`include`, `exclude`, `floor_allow`, `respect_gitignore`, `test_globs`, `roles`, `list_only`, `follow_symlinks`, `max_file_bytes`, `skip_submodules`, `eager_l2`, `extra_roots`, `max_candidates`, `incremental_resolve_max`, `seed_worktree_map`";
     const RERANKER_KEYS: &str = "`enabled`, `preset`, `top_k`";
 

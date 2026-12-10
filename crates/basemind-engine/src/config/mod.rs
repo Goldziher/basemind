@@ -1,6 +1,7 @@
 pub mod agents_policy;
 pub mod code;
 pub mod comms;
+pub mod components;
 pub mod daemon;
 pub mod documents;
 pub mod documents_validate;
@@ -24,6 +25,7 @@ use thiserror::Error;
 
 pub use code::CodeSearchConfig;
 pub use comms::CommsConfig;
+pub use components::{ComponentInstall, ComponentLimitsConfig, ComponentOnMissing, ComponentsConfig};
 pub use documents::{
     AGENT_CONFIG_GLOBS, DependenciesConfig, DocLanguageConfig, DocumentsConfig, KeywordAlgorithm, KeywordsConfig,
     LOCKFILE_GLOBS, LlmConfig, NerBackend, NerConfig, OcrBackend, OcrConfig, RerankerConfig, SummarizationConfig,

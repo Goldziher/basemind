@@ -198,6 +198,54 @@ fn should_index_once_and_answer_a_module_lookup() {
     );
 }
 
+/// A required proxy records the first component-wide failure; a fallback proxy stays silent.
+#[test]
+fn should_record_a_required_components_failure() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    // No installed components: every call fails before a child is spawned.
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::ModuleHelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty").required(true);
+    let import = basemind_engine::intel::model::ImportEdge {
+        local: "mod".to_owned(),
+        specifier: "pkg.mod".to_owned(),
+        imported: None,
+        is_type: false,
+        local_start: 0,
+        module_only: false,
+    };
+    let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve(&proxy, "app.py", &import);
+    assert!(answer.target.is_none());
+    assert!(basemind_engine::intel::module_seam::ModuleResolver::required(&proxy));
+    let failure = basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).expect("a failure");
+    assert!(failure.contains(COMPONENT), "{failure}");
+}
+
+/// The same miss on a fallback proxy leaves the scan healthy.
+#[test]
+fn should_not_record_a_failure_when_a_component_may_fall_back() {
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::ModuleHelperProxy::new(Arc::clone(&supervisor), COMPONENT, "ty");
+    let import = basemind_engine::intel::model::ImportEdge {
+        local: "mod".to_owned(),
+        specifier: "pkg.mod".to_owned(),
+        imported: None,
+        is_type: false,
+        local_start: 0,
+        module_only: false,
+    };
+    let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve(&proxy, "app.py", &import);
+    assert!(answer.target.is_none());
+    assert!(!basemind_engine::intel::module_seam::ModuleResolver::required(&proxy));
+    assert!(basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).is_none());
+}
+
 /// A submodule lookup carries the package file the stitch already resolved.
 #[test]
 fn should_carry_the_package_of_a_submodule_lookup() {

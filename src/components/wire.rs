@@ -1,0 +1,183 @@
+//! How a scan's store gets the module resolver an installed component backs (ADR-0063).
+//!
+//! The engine reads the resolver from a process-global host factory at store open, so every writer
+//! open (a CLI scan, a rescan, the daemon's workspace, the watcher) uses the component the
+//! repository's `[components]` allows without threading a supervisor through each caller. A miss
+//! falls through to the engine compiled into the core; with `on_missing = "fail"` the scan reports
+//! the failure instead.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
+use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host};
+
+use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
+use super::{InstallPolicy, Registry, RegistryOptions};
+
+/// The module component this build knows how to run.
+pub const MODULE_COMPONENT: &str = "resolver-python";
+
+/// The engine id the component answers targets for.
+pub const MODULE_ENGINE: &str = "ty";
+
+/// Install the host factory once per process. Called by the binary's engine setup, before any
+/// store opens; embedders that install none keep the engines compiled into the core.
+pub fn install() {
+    install_host(Arc::new(resolver_for));
+}
+
+/// The module resolver `root`'s installed component backs, when it may run for that repository.
+fn resolver_for(root: &Path) -> Option<Arc<dyn ModuleResolver>> {
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(MODULE_COMPONENT) {
+        return None;
+    }
+    let options = RegistryOptions::from_config();
+    let registry = match Registry::embedded(&options) {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return unavailable(&config),
+        Err(error) => {
+            tracing::warn!(%error, "the component lock could not be read; the built-in engines answer");
+            return unavailable(&config);
+        }
+    };
+    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    let proxy = ModuleHelperProxy::new(supervisor, MODULE_COMPONENT, MODULE_ENGINE)
+        .required(config.components.on_missing == ComponentOnMissing::Fail);
+    Some(Arc::new(proxy))
+}
+
+/// The resolver a `fail` policy needs when no usable lock exists: every lookup misses, and the first
+/// one makes the scan report the missing component. `fallback` answers `None`.
+fn unavailable(config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
+    match config.components.on_missing {
+        ComponentOnMissing::Fail => Some(Arc::new(UnavailableResolver {
+            component: MODULE_COMPONENT.to_owned(),
+            called: std::sync::atomic::AtomicBool::new(false),
+        })),
+        ComponentOnMissing::Fallback => None,
+    }
+}
+
+/// The supervisor limits `[components]` asks for.
+fn supervisor_options(root: &Path, config: &ConfigV1) -> SupervisorOptions {
+    let mut options = SupervisorOptions::new(root);
+    options.limits = limits(config);
+    options.install = match config.components.install {
+        ComponentInstall::Auto => InstallPolicy::Auto,
+        ComponentInstall::Never => InstallPolicy::Never,
+    };
+    options
+}
+
+fn limits(config: &ConfigV1) -> Limits {
+    let mut limits = Limits::default();
+    limits.idle_exit = Duration::from_secs(config.components.idle_exit_secs);
+    limits.memory_mb = config.components.limits.memory_mb;
+    if let Some(secs) = config.components.limits.deadline_secs {
+        limits.request_timeout = Duration::from_secs(secs);
+    }
+    limits
+}
+
+/// The resolver used when a component is required but this build has no install for it: every
+/// lookup misses and, once one asks, the scan fails naming the component.
+struct UnavailableResolver {
+    component: String,
+    called: std::sync::atomic::AtomicBool,
+}
+
+impl UnavailableResolver {
+    fn note(&self) -> ModuleAnswer {
+        self.called.store(true, std::sync::atomic::Ordering::Relaxed);
+        ModuleAnswer::none()
+    }
+}
+
+impl ModuleResolver for UnavailableResolver {
+    fn resolve(&self, _importer: &str, _import: &basemind_engine::intel::model::ImportEdge) -> ModuleAnswer {
+        self.note()
+    }
+
+    fn resolve_submodule(
+        &self,
+        _importer: &str,
+        _package: Option<&basemind_engine::path::RelPath>,
+        _import: &basemind_engine::intel::model::ImportEdge,
+    ) -> ModuleAnswer {
+        self.note()
+    }
+
+    fn required(&self) -> bool {
+        true
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.called.load(std::sync::atomic::Ordering::Relaxed).then(|| {
+            format!(
+                "component `{}` is not installed for this build; run `basemind component install {}`",
+                self.component, self.component
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use basemind_engine::intel::model::ImportEdge;
+
+    fn import() -> ImportEdge {
+        ImportEdge {
+            local: "mod".to_owned(),
+            specifier: "pkg.mod".to_owned(),
+            imported: None,
+            is_type: false,
+            local_start: 0,
+            module_only: false,
+        }
+    }
+
+    #[test]
+    fn should_name_the_install_command_before_any_lookup_asked() {
+        let resolver = UnavailableResolver {
+            component: MODULE_COMPONENT.to_owned(),
+            called: std::sync::atomic::AtomicBool::new(false),
+        };
+        assert!(resolver.failure().is_none());
+        let answer = resolver.resolve("app.py", &import());
+        assert!(answer.target.is_none());
+        let failure = resolver.failure().expect("a lookup was asked and unanswered");
+        assert!(failure.contains(MODULE_COMPONENT), "{failure}");
+        assert!(failure.contains("basemind component install"), "{failure}");
+    }
+
+    #[test]
+    fn should_take_the_idle_exit_and_limits_from_the_components_table() {
+        let mut config = ConfigV1::with_defaults();
+        config.components.idle_exit_secs = 60;
+        config.components.limits.memory_mb = Some(2048);
+        config.components.limits.deadline_secs = Some(30);
+        let limits = limits(&config);
+        assert_eq!(limits.idle_exit, Duration::from_secs(60));
+        assert_eq!(limits.memory_mb, Some(2048));
+        assert_eq!(limits.request_timeout, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn should_map_the_install_policy() {
+        let mut config = ConfigV1::with_defaults();
+        config.components.install = ComponentInstall::Never;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Never
+        );
+        config.components.install = ComponentInstall::Auto;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Auto
+        );
+    }
+}

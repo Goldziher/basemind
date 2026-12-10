@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
+use super::components::ComponentsConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
@@ -43,6 +44,10 @@ pub struct ConfigV1 {
     pub memory: MemoryConfig,
     #[serde(default)]
     pub comms: CommsConfig,
+    /// Which engine helpers may be downloaded and run, and what happens when one is missing
+    /// (ADR-0063).
+    #[serde(default)]
+    pub components: ComponentsConfig,
     /// Deprecated and ignored: web crawling was removed. Accepted so files that still carry a
     /// `[crawl]` table (`basemind init` used to write one) keep loading.
     #[serde(default, skip_serializing_if = "DeprecatedSection::is_empty")]
@@ -576,6 +581,7 @@ impl ConfigV1 {
             code_search: CodeSearchConfig::default(),
             memory: MemoryConfig::default(),
             comms: CommsConfig::default(),
+            components: ComponentsConfig::default(),
             crawl: DeprecatedSection::default(),
             shells: DeprecatedSection::default(),
             llm: LlmConfig::default(),

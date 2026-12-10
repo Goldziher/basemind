@@ -526,6 +526,21 @@
         "workspace_root": null
       }
     },
+    "components": {
+      "description": "Which engine helpers may be downloaded and run, and what happens when one is missing\n(ADR-0063).",
+      "$ref": "#/$defs/ComponentsConfig",
+      "default": {
+        "install": "auto",
+        "on_missing": "fallback",
+        "enable": [],
+        "disable": [],
+        "idle_exit_secs": 300,
+        "limits": {
+          "memory_mb": null,
+          "deadline_secs": null
+        }
+      }
+    },
     "crawl": {
       "description": "Deprecated and ignored: web crawling was removed. Accepted so files that still carry a\n`[crawl]` table (`basemind init` used to write one) keep loading.",
       "$ref": "#/$defs/DeprecatedSection"
@@ -2011,6 +2026,111 @@
             "string",
             "null"
           ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "ComponentsConfig": {
+      "description": "`[components]`: the component policy of this repository.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "Whether a scan may download a component it needs.",
+          "$ref": "#/$defs/ComponentInstall",
+          "default": "auto"
+        },
+        "on_missing": {
+          "description": "What a scan or query does when a component it needs is unavailable.",
+          "$ref": "#/$defs/ComponentOnMissing",
+          "default": "fallback"
+        },
+        "enable": {
+          "description": "Components to attempt even when nothing in this repository would ask for them. The default\nis empty: a component is attempted when the scan needs it, and never otherwise.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "disable": {
+          "description": "Components never to run for this repository, whatever it contains.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "idle_exit_secs": {
+          "description": "Seconds an idle helper stays alive before the supervisor stops it.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 300
+        },
+        "limits": {
+          "description": "Per-helper budgets.",
+          "$ref": "#/$defs/ComponentLimitsConfig",
+          "default": {
+            "memory_mb": null,
+            "deadline_secs": null
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ComponentInstall": {
+      "description": "Whether a scan may download a component it needs.",
+      "oneOf": [
+        {
+          "description": "Install a missing component when a scan needs it.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "Never download; a missing component falls back (or fails, per [`ComponentOnMissing`]).",
+          "type": "string",
+          "const": "never"
+        }
+      ]
+    },
+    "ComponentOnMissing": {
+      "description": "What a scan or query does when a component it needs is unavailable.",
+      "oneOf": [
+        {
+          "description": "Use the engine compiled into the core, and say so in the answer with the install hint.",
+          "type": "string",
+          "const": "fallback"
+        },
+        {
+          "description": "Fail the scan or query, naming the component and the install command.",
+          "type": "string",
+          "const": "fail"
+        }
+      ]
+    },
+    "ComponentLimitsConfig": {
+      "description": "`[components.limits]`: the per-helper budgets the supervisor enforces.",
+      "type": "object",
+      "properties": {
+        "memory_mb": {
+          "description": "Resident-set ceiling of one helper, in MiB. Unset leaves the helper unmeasured.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
+          "default": null
+        },
+        "deadline_secs": {
+          "description": "Deadline of one call to a helper, in seconds. Unset keeps the supervisor's default.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1,
           "default": null
         }
       },

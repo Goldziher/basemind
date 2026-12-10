@@ -70,6 +70,7 @@ impl BasemindServer {
         self.op_unpaged_custom("index_status", p, move |ws: &Workspace, p| {
             ws.index_status(p).map(|status| StatusResponse {
                 admission: Some(admission),
+                components: Some(crate::components::status::summary()),
                 ..status
             })
         })

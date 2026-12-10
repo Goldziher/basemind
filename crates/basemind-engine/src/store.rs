@@ -482,7 +482,7 @@ impl Store {
             key_order: KeyOrder::of(&index),
             index,
             index_db: Some(index_db),
-            module_resolver: None,
+            module_resolver: crate::intel::module_seam::host_resolver(root),
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]
