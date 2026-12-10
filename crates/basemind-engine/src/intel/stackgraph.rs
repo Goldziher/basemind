@@ -25,6 +25,10 @@
 //! byte-precise, and this avoids re-deriving fiddly root/jump-to-scope reachability from the graph.
 //! `intra` — the hard part — comes from the stack graph.
 //!
+//! A language whose scope spans several files (Terraform today) also records its declarations as
+//! exports and the references it left unbound as `unbound` facts, read from the same parse tree (see
+//! `stackgraph_unbound.rs`); a join over the files binds the one to the other.
+//!
 //! Never panics: a parse failure, `.tsg` build error, or stitch error yields `None`, so the
 //! dispatcher falls back to the tree-sitter `locals` engine.
 
@@ -43,8 +47,12 @@ use crate::once_map::OnceMap;
 
 #[path = "stackgraph_admission.rs"]
 mod admission;
+#[path = "stackgraph_hcl.rs"]
+mod hcl;
 #[path = "stackgraph_scratch.rs"]
 mod scratch;
+#[path = "stackgraph_unbound.rs"]
+mod unbound;
 pub use admission::{ResolveStats, snapshot_stats, take_stats};
 
 /// The vendored Python name-binding rules.
@@ -589,6 +597,7 @@ fn span_bytes(graph: &StackGraph, node: Handle<Node>) -> Option<(u32, u32)> {
 fn populate_from_tree(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
     extract_exports(lang, source, root, out);
     extract_imports(lang, source, root, out);
+    unbound::populate(lang, source, root, out);
 }
 
 /// Reference implementation of the imports/exports extraction that parses `source` itself, as the
@@ -770,3 +779,7 @@ mod export_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_fixture_tests.rs"]
 mod fixture_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_unbound_tests.rs"]
+mod unbound_tests;

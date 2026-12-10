@@ -61,7 +61,8 @@ pub(crate) mod module_starlark;
 /// Swift `import Foo` resolution to the files of the SwiftPM target `Foo`.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_swift;
-/// Terraform and HCL module `source` resolution (a relative directory → the module's files).
+/// Terraform and HCL module `source` resolution (a relative directory → the module's files), and the
+/// module-directory join that binds a file's unbound references to the declarations of its siblings.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
 pub mod resolve;
