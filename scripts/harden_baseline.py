@@ -2,7 +2,7 @@
 
 Usage:
     python3 scripts/harden_baseline.py <results.ndjson> [--baselines FILE] [--machine LABEL]
-        [--features SET] [--verbs verbs.ndjson] [--strict] [--gate-verbs]
+        [--features SET] [--verbs verbs.ndjson] [--sweep concurrency.json] [--strict] [--gate-verbs]
 
 `benchmarks/harden-baselines.json` keys its numbers by a machine label and the cargo features the
 numbers were measured with. A run is compared only when a baseline exists for its machine label and
@@ -161,6 +161,33 @@ def verb_failures(results: Path) -> list[str]:
     return lines
 
 
+DEFAULT_SWEEP_THRESHOLD_PCT = 30
+
+
+def sweep_measurements(result: Path) -> dict[str, float]:
+    """The throughput of a concurrency sweep's `concurrency.json`: calls answered per second, when it recorded both."""
+    record = json.loads(result.read_text())
+    stats = record.get("stats") or {}
+    seconds = stats.get("seconds")
+    if not seconds or not stats.get("calls"):
+        return {}
+    return {"calls_per_s": round(stats["calls"] / seconds, 2)}
+
+
+def sweep_regressions(measured: dict[str, float], baseline: dict[str, float], threshold_pct: float) -> list[str]:
+    """One line per sweep metric that fell below its baseline by more than the threshold; absent entries are skipped."""
+    lines = []
+    for key, base in sorted(baseline.items()):
+        if key not in measured or base <= 0:
+            continue
+        drop = (base - measured[key]) * 100 / base
+        if drop > threshold_pct:
+            lines.append(
+                f"concurrency sweep: {key} {measured[key]:g} vs baseline {base:g} (-{drop:.0f}%, limit {threshold_pct:g}%)"
+            )
+    return lines
+
+
 def label_of(key: str) -> str:
     """The words a regression line uses for a measurement key."""
     if key in LABELS:
@@ -209,6 +236,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--baselines", type=Path, default=DEFAULT_BASELINES)
     parser.add_argument("--machine")
     parser.add_argument("--verbs", type=Path, help="NDJSON written by the verb pass (tests/harden/verbs.rs)")
+    parser.add_argument("--sweep", type=Path, help="concurrency.json written by scripts/hardening/concurrency_sweep.py")
     parser.add_argument("--features", default=os.environ.get("BASEMIND_HARDEN_FEATURES", "full"))
     parser.add_argument(
         "--strict", action="store_true", default=bool(os.environ.get("BASEMIND_HARDEN_BASELINE_STRICT"))
@@ -232,6 +260,8 @@ def main(argv: list[str]) -> int:
         print(candidate(label, args.features, measured))
         if args.verbs:
             print(json.dumps({"verbs": verb_measurements(args.verbs)}, indent=2))
+        if args.sweep:
+            print(json.dumps({"sweeps": {"concurrency": sweep_measurements(args.sweep)}}, indent=2))
         return 0
 
     found = regressions(
@@ -263,6 +293,13 @@ def main(argv: list[str]) -> int:
             print(f"VERB FAILURE {line}")
         if args.gate_verbs:
             gated += failures
+    if args.sweep:
+        sweeps = baselines.get("sweeps", {})
+        found += sweep_regressions(
+            sweep_measurements(args.sweep),
+            entry.get("sweeps", {}).get("concurrency", {}),
+            sweeps.get("threshold_pct", DEFAULT_SWEEP_THRESHOLD_PCT),
+        )
     for line in found:
         print(f"REGRESSION {line}")
         print(f"::warning title=harden baseline::{line}")

@@ -83,7 +83,7 @@ def main() -> int:
 
     stop = time.monotonic() + args.seconds
     lock = threading.Lock()
-    stats = {"calls": 0, "ok": 0, "error": 0}
+    stats: dict[str, float] = {"calls": 0, "ok": 0, "error": 0, "seconds": args.seconds}
     errors: collections.Counter[str] = collections.Counter()
     findings: list[dict] = []
 

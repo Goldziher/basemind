@@ -2,9 +2,12 @@
   "threshold_pct": 20,
   "min_abs_ms": 500,
   "verbs": { "threshold_pct": 50, "min_abs_us": 2000, "gate_pct": 100 },
+  "sweeps": { "threshold_pct": 30 },
   "machines": {
     "apple-m4": {
       "features": "",
+      "verbs": {},
+      "sweeps": {},
       "source": "0.33-era runs on an Apple M4 (10 cores, 16 GB), default features",
       "repos": {
         "typescript": { "scan_ms": 18000, "git_build_ms": 3200 },
@@ -15,6 +18,8 @@
     },
     "github-ubuntu-latest": {
       "features": "full",
+      "verbs": {},
+      "sweeps": {},
       "source": "median of the nightly ci hardening jobs of 2026-11-19, 11-20 and 11-21 (runs 44525845410, 44737460110, 44903278856)",
       "repos": {
         "ripgrep": { "scan_ms": 2900, "git_build_ms": 269 },
