@@ -103,6 +103,13 @@ pub(super) fn directory_page(
     let (found, more) = view
         .commits_under(dir, before, limit, params.include_files)
         .map_err(|e| EngineError::internal(format!("git history: {e}")))?;
+    // Whether the directory has a history at all, not just in this span: a page after the last
+    // match is still a page of a directory that exists. ~keep
+    let matched = !view
+        .commits_under(dir, None, 1, false)
+        .map_err(|e| EngineError::internal(format!("git history: {e}")))?
+        .0
+        .is_empty();
     if !view.is_current() {
         return Ok(None);
     }
@@ -118,7 +125,7 @@ pub(super) fn directory_page(
         .flatten()
         .map(|ord| crate::engine::cursor::Cursor::encode_in_memory(u64::from(*ord), snapshot));
     Ok(Some(ByPathPage {
-        matched: before.is_some() || !hits.is_empty(),
+        matched,
         response: FindCommitsByPathResponse {
             window_inspected: u32::try_from(hits.len()).unwrap_or(u32::MAX),
             commits_reached: hits.len() as u64,
