@@ -251,6 +251,34 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 ;;  Member Declarations
 ;; =====================
 
+; Enums, interfaces and records bring their own members and an implicit `this` into their body the way a class does. A class does the same in its own rule, which also wires in `super`.
+[
+  (enum_declaration name: (_) @name body: (_) @body)
+  (interface_declaration name: (_) @name body: (_) @body)
+  (record_declaration name: (_) @name body: (_) @body)
+] @decl {
+  node ref
+  attr (ref) node_reference = @name
+  edge ref -> @decl.lexical_scope
+  edge @body.lexical_scope -> ref
+
+  edge @body.lexical_scope -> @body.defs
+  attr (@body.lexical_scope -> @body.defs) precedence = 1
+
+  node this__expr_def
+  node @decl.type
+
+  edge @body.lexical_scope -> this__expr_def
+  attr (@body.lexical_scope -> this__expr_def) precedence = 1
+
+  attr (this__expr_def) pop_symbol = "this", source_node = @name, empty_source_span
+  edge this__expr_def -> @decl.type
+
+  attr (@decl.type) pop_symbol = ":"
+  edge @decl.type -> ref
+  attr (@decl.type -> ref) precedence = 1
+}
+
 ; Member declarations can occur as members of classes, enums, etc. They propagate lexical scope and usually define one or more names, available in `defs`.
 
 [
@@ -313,10 +341,14 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @arg.lexical_scope -> @this.before_scope
 }
 
-(enum_declaration name: (_) @name) @this {
+(enum_declaration name: (_) @name body: (_) @body) @this {
   node def
   attr (def) node_definition = @name
   edge @this.defs -> def
+
+  edge @body.lexical_scope -> @this.lexical_scope
+  edge def -> @body.defs
+  edge def -> @body.static_defs
 
   node @this.constants
   attr (@this.constants) pop_symbol = "."
@@ -327,6 +359,37 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   attr (def__typeof) pop_symbol = ":"
   edge def -> def__typeof
   edge def__typeof -> @this.constants
+}
+
+(enum_body) @body {
+  node @body.lexical_scope
+  node @body.defs
+  node @body.static_defs
+}
+
+(enum_body_declarations) @body {
+  node @body.lexical_scope
+  node @body.defs
+  node @body.static_defs
+}
+
+(enum_body (enum_body_declarations) @members) @body {
+  edge @body.defs -> @members.defs
+  edge @body.static_defs -> @members.static_defs
+  edge @members.lexical_scope -> @body.lexical_scope
+}
+
+(enum_body_declarations (_) @member) @members {
+  edge @members.defs -> @member.defs
+  edge @members.static_defs -> @member.static_defs
+  edge @member.lexical_scope -> @members.lexical_scope
+}
+
+(enum_body_declarations (block) @block) {
+  node @block.defs
+  node @block.static_defs
+  node @block.lexical_scope
+  edge @block.lexical_scope -> @block.before_scope
 }
 
 (enum_declaration (enum_body (enum_constant name: (_) @name))) @this {
@@ -403,6 +466,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @this.defs -> def
 
   edge def -> @body.defs
+  edge def -> @body.static_defs
   edge @body.lexical_scope -> @this.lexical_scope
 }
 
@@ -422,11 +486,13 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 
 (interface_body) @this {
   node @this.defs
+  node @this.static_defs
   node @this.lexical_scope
 }
 
 (interface_body (_) @child) @this {
   edge @this.defs -> @child.defs
+  edge @this.static_defs -> @child.static_defs
   edge @child.lexical_scope -> @this.lexical_scope
 }
 
@@ -501,13 +567,21 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   attr (def) node_definition = @name
   edge @this.defs -> def
 
+  edge def -> @body.defs
+  edge def -> @body.static_defs
   edge @body.lexical_scope -> @this.lexical_scope
 }
 
-(record_declaration parameters: (formal_parameters (_) @param)) @this {
+(record_declaration parameters: (formal_parameters (_) @param) body: (_) @body) @this {
   edge @param.lexical_scope -> @this.lexical_scope
   edge @this.lexical_scope -> @param.def
   edge @this.defs -> @param.def
+
+  ; A component is also a field, reached as `this.x`.
+  node member
+  attr (member) pop_symbol = "."
+  edge member -> @param.def
+  edge @body.defs -> member
 }
 
 ;; ============
@@ -1270,6 +1344,93 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 (instanceof_expression left: (_) @expr right: (_) @type) @this {
   edge @expr.lexical_scope -> @this.lexical_scope
   edge @type.lexical_scope -> @this.lexical_scope
+}
+
+; A pattern binding (`o instanceof Foo f`, `o instanceof Point(int x, int y)`) is in scope where the
+; test is known to have matched. `binding_scope` of a test holds the names it binds when true; it is
+; linked from the `if` consequence, the right operand of `&&` and the true arm of `?:`. A negated
+; test whose `if` returns early (`if (!(o instanceof Foo f)) return;`) is not modelled.
+[
+  (instanceof_expression)
+  (binary_expression)
+] @test {
+  node @test.binding_scope
+}
+
+[
+  (type_pattern)
+  (record_pattern)
+  (record_pattern_body)
+  (record_pattern_component)
+] @pattern {
+  node @pattern.bindings
+  node @pattern.lexical_scope
+}
+
+(instanceof_expression [(type_pattern) (record_pattern)] @pattern) @this {
+  edge @pattern.lexical_scope -> @this.lexical_scope
+  edge @this.binding_scope -> @pattern.bindings
+}
+
+(type_pattern . (_) @type . (identifier) @name) @this {
+  node def
+  attr (def) node_definition = @name
+  edge @this.bindings -> def
+
+  node def__typeof
+  attr (def__typeof) pop_symbol = ":"
+  edge def -> def__typeof
+  edge def__typeof -> @type.type
+
+  edge @type.lexical_scope -> @this.lexical_scope
+}
+
+(record_pattern_component . (_) @type . (identifier) @name) @this {
+  node def
+  attr (def) node_definition = @name
+  edge @this.bindings -> def
+
+  node def__typeof
+  attr (def__typeof) pop_symbol = ":"
+  edge def -> def__typeof
+  edge def__typeof -> @type.type
+
+  edge @type.lexical_scope -> @this.lexical_scope
+}
+
+(record_pattern (record_pattern_body) @body) @this {
+  edge @this.bindings -> @body.bindings
+  edge @body.lexical_scope -> @this.lexical_scope
+}
+
+(record_pattern_body [(record_pattern_component) (record_pattern)] @child) @this {
+  edge @this.bindings -> @child.bindings
+  edge @child.lexical_scope -> @this.lexical_scope
+}
+
+(binary_expression operator: "&&" left: [(instanceof_expression) (binary_expression)] @left) @this {
+  edge @this.binding_scope -> @left.binding_scope
+}
+
+(binary_expression operator: "&&" right: [(instanceof_expression) (binary_expression)] @right) @this {
+  edge @this.binding_scope -> @right.binding_scope
+}
+
+(binary_expression operator: "&&" left: [(instanceof_expression) (binary_expression)] @left right: (_) @right) @this {
+  edge @right.lexical_scope -> @left.binding_scope
+  attr (@right.lexical_scope -> @left.binding_scope) precedence = 1
+}
+
+(ternary_expression condition: [(instanceof_expression) (binary_expression)] @test consequence: (_) @arm) @this {
+  edge @arm.lexical_scope -> @test.binding_scope
+  attr (@arm.lexical_scope -> @test.binding_scope) precedence = 1
+}
+
+(if_statement
+  condition: (parenthesized_expression [(instanceof_expression) (binary_expression)] @test)
+  consequence: (_) @consequence) @stmt {
+  edge @consequence.before_scope -> @test.binding_scope
+  attr (@consequence.before_scope -> @test.binding_scope) precedence = 1
 }
 
 (lambda_expression) @this {
