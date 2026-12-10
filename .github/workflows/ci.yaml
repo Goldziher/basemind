@@ -1,12 +1,10 @@
 name: ci
 
-# ~keep Every branch push gets a run, so a branch merged locally is tested before main sees it. A
-# ~keep push to a branch other than main runs the fast legs only (`fmt`, the default Linux test leg,
-# ~keep `deny`, `features` and the script checks); main, pull requests and the nightly run them all.
+# ~keep CI runs on main only (an explicit project decision, 2026-12-10): branch pushes and pull
+# ~keep requests no longer spend runners, so the full matrix exists to keep `main` green and the
+# ~keep nightly honest. Run a branch's checks locally or dispatch this workflow on that branch.
 on:
   push:
-    branches: ["**"]
-  pull_request:
     branches: [main]
   schedule:
     - cron: "0 4 * * *"

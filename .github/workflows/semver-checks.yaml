@@ -1,14 +1,14 @@
 name: semver-checks
 
 # ~keep cargo-semver-checks compares the public API of each published crate with the last release
-# ~keep on crates.io. It runs on pull requests that touch a crate's sources and on release branches.
+# ~keep on crates.io. It runs on main when a crate's sources change, and on release branches.
 # ~keep It is report-only while the engine's public surface is every module: scripts/semver_gate.py
 # ~keep prints each break and exits 1 on one that .github/semver/allowlist.txt lacks; the job's
 # ~keep `continue-on-error` keeps that red step from failing the run. Once the engine facade (#565)
 # ~keep is the public surface, drop `continue-on-error` and the job blocks.
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: [main, "release/**"]
     paths:
       - "crates/*/src/**"
       - "crates/*/Cargo.toml"
@@ -16,8 +16,6 @@ on:
       - "Cargo.toml"
       - ".github/semver/**"
       - ".github/workflows/semver-checks.yaml"
-  push:
-    branches: ["release/**"]
   workflow_dispatch: {}
 
 concurrency:
