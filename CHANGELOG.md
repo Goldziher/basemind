@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An edit to a stack-graph `.tsg` ruleset now invalidates the cached resolution of its languages by itself, with no `RESOLVE_EPOCH` bump: a stamp of each ruleset's source is part of the per-file cache key and of the recorded resolve state, so the first scan after such a change re-resolves only the languages it touches (#838)
 - On Windows a document worker that aborts is reported as `worker_crashed` instead of a resource-limit failure, and the PDF and Office evaluation fixtures are checked out byte for byte (`*.pdf` and `*.docx` are binary in `.gitattributes`), so line-ending conversion no longer corrupts them
 - A one-shot CLI command that never reads git history (`code` verbs other than `code analysis`, `memory`, `docs`) no longer opens the git-history index, skipping a second LSM recovery per process (#782)
 - Files of one Java package no longer form a false import cycle: their implicit same-package edges carry their own kind (`EdgeKinds::PACKAGE`, `INDEX_FORMAT` 42, so the index rebuilds), which importer and impact answers follow and `basemind code cycles` leaves out unless `--include-package-edges` is given (#898)

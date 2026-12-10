@@ -15,6 +15,7 @@
 //! | `precise` switch | `FileResolvedRefs::precise` |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
+//! | `.tsg` ruleset stamp | `FileResolvedRefs::ruleset` |
 //!
 //! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
 //! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
@@ -32,7 +33,8 @@
 //!
 //! One result is time-dependent: the stack-graph engine abandons a file that exceeds its wall-clock
 //! budget and the pass falls back to `locals` facts. That fallback is cached like any other result;
-//! bump [`RESOLVER_VERSION`](crate::intel::model::RESOLVE_EPOCH) to recompute such files.
+//! bump [`RESOLVER_VERSION`](crate::intel::model::RESOLVE_EPOCH) to recompute such files. An edit to a
+//! stack-graph ruleset needs no bump: the ruleset stamp of its language is part of the key.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -45,6 +47,30 @@ use crate::store_blob::ResolvedBlobHandle;
 /// the vendored `.tsg` rules, a `locals` query, the import/export queries) alters what an unchanged
 /// file resolves to. Every blob stamped with an older version then misses.
 pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
+
+/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
+#[cfg(feature = "code-intel-stack")]
+pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
+    crate::intel::stackgraph::ruleset_stamp(lang)
+}
+
+/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
+#[cfg(not(feature = "code-intel-stack"))]
+pub(crate) fn ruleset_stamp(_lang: LangId) -> u32 {
+    0
+}
+
+/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
+#[cfg(feature = "code-intel-stack")]
+pub(crate) fn rulesets_stamp() -> u32 {
+    crate::intel::stackgraph::rulesets_stamp()
+}
+
+/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
+#[cfg(not(feature = "code-intel-stack"))]
+pub(crate) fn rulesets_stamp() -> u32 {
+    0
+}
 
 /// What one lookup found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +90,8 @@ pub(crate) struct CacheKey<'a> {
     /// Lower-cased extension for JS/TS (which picks module/script and JSX parsing), empty otherwise.
     pub dialect: String,
     pub version: u16,
+    /// The stamp of the language's `.tsg` ruleset, `0` when it has none.
+    pub ruleset: u32,
 }
 
 impl<'a> CacheKey<'a> {
@@ -80,6 +108,7 @@ impl<'a> CacheKey<'a> {
             precise,
             dialect,
             version: RESOLVER_VERSION,
+            ruleset: ruleset_stamp(lang),
         }
     }
 
@@ -89,6 +118,7 @@ impl<'a> CacheKey<'a> {
             && refs.precise == self.precise
             && refs.dialect == self.dialect
             && refs.resolve_epoch == self.version
+            && refs.ruleset == self.ruleset
     }
 
     /// Record this key's stamps on freshly computed facts.
@@ -96,6 +126,7 @@ impl<'a> CacheKey<'a> {
         refs.precise = self.precise;
         refs.dialect.clone_from(&self.dialect);
         refs.resolve_epoch = self.version;
+        refs.ruleset = self.ruleset;
     }
 }
 

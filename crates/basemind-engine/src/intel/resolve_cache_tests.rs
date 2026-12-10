@@ -76,7 +76,7 @@ fn an_unchanged_file_is_served_from_the_cache_without_running_the_engine() {
 #[test]
 fn a_changed_key_part_misses_and_runs_the_engine_again() {
     type Change = fn(CacheKey<'_>) -> CacheKey<'_>;
-    let changes: [(&str, Change); 5] = [
+    let changes: [(&str, Change); 6] = [
         ("language", |k| CacheKey { lang: "java", ..k }),
         ("precise switch", |k| CacheKey { precise: false, ..k }),
         ("dialect", |k| CacheKey {
@@ -85,6 +85,10 @@ fn a_changed_key_part_misses_and_runs_the_engine_again() {
         }),
         ("resolver version", |k| CacheKey {
             version: RESOLVER_VERSION + 1,
+            ..k
+        }),
+        ("ruleset stamp", |k| CacheKey {
+            ruleset: k.ruleset.wrapping_add(1),
             ..k
         }),
         ("content hash", |k| CacheKey {
@@ -265,4 +269,45 @@ fn the_tally_counts_each_outcome() {
         tally.record(outcome);
     }
     assert_eq!(tally.counts(), (2, 1));
+}
+
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn a_stack_graph_language_has_a_ruleset_stamp_and_others_have_none() {
+    let cases = [
+        ("python", true),
+        ("go", true),
+        ("proto", true),
+        ("typescript", false),
+        ("rust", false),
+    ];
+    for (lang, has_ruleset) in cases {
+        assert_eq!(ruleset_stamp(lang) != 0, has_ruleset, "{lang}");
+        assert_eq!(CacheKey::new("h", lang, true, None).ruleset, ruleset_stamp(lang), "{lang}");
+    }
+    assert_ne!(ruleset_stamp("python"), ruleset_stamp("java"), "each ruleset has its own stamp");
+    assert_eq!(ruleset_stamp("hcl"), ruleset_stamp("terraform"), "the two share one ruleset");
+    assert_ne!(rulesets_stamp(), 0);
+}
+
+#[cfg(feature = "code-intel-stack")]
+#[test]
+fn facts_cached_under_other_rules_are_recomputed_and_other_languages_are_untouched() {
+    let (_tmp, store) = store();
+    let hash_hex = hash('a');
+    let calls = Cell::new(0);
+    run(&store, &key(&hash_hex), &calls, "python");
+
+    let edited = CacheKey {
+        ruleset: key(&hash_hex).ruleset.wrapping_add(1),
+        ..key(&hash_hex)
+    };
+    let (_, outcome) = run(&store, &edited, &calls, "python");
+    assert_eq!(outcome, Outcome::Miss, "a rule edit invalidates the file's facts");
+
+    let untouched = hash('b');
+    let ts_key = || CacheKey::new(&untouched, "typescript", true, Some("ts"));
+    run(&store, &ts_key(), &calls, "typescript");
+    let (_, outcome) = run(&store, &ts_key(), &calls, "typescript");
+    assert_eq!(outcome, Outcome::Hit, "a language without a ruleset keeps its cache");
 }
