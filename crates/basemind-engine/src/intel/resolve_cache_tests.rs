@@ -283,10 +283,22 @@ fn a_stack_graph_language_has_a_ruleset_stamp_and_others_have_none() {
     ];
     for (lang, has_ruleset) in cases {
         assert_eq!(ruleset_stamp(lang) != 0, has_ruleset, "{lang}");
-        assert_eq!(CacheKey::new("h", lang, true, None).ruleset, ruleset_stamp(lang), "{lang}");
+        assert_eq!(
+            CacheKey::new("h", lang, true, None).ruleset,
+            ruleset_stamp(lang),
+            "{lang}"
+        );
     }
-    assert_ne!(ruleset_stamp("python"), ruleset_stamp("java"), "each ruleset has its own stamp");
-    assert_eq!(ruleset_stamp("hcl"), ruleset_stamp("terraform"), "the two share one ruleset");
+    assert_ne!(
+        ruleset_stamp("python"),
+        ruleset_stamp("java"),
+        "each ruleset has its own stamp"
+    );
+    assert_eq!(
+        ruleset_stamp("hcl"),
+        ruleset_stamp("terraform"),
+        "the two share one ruleset"
+    );
     assert_ne!(rulesets_stamp(), 0);
 }
 

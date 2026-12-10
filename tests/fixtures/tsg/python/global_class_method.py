@@ -6,6 +6,6 @@ class Config:
         if self:
             counter = 1
             print(counter)
-#                 ^ defined: 1
+#                 ^ defined: 1, 7
         return counter
-#              ^ defined: 1
+#              ^ defined: 1, 7

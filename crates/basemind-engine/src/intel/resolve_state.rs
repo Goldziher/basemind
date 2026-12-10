@@ -486,7 +486,7 @@ pub(crate) fn decide(inputs: &ModeInputs<'_>) -> ResolveMode {
     if stored.precise != current.precise {
         return wholesale(Why::PreciseChanged);
     }
-    if stored.epoch != current.epoch || stored.build != current.build {
+    if stored.epoch != current.epoch || stored.build != current.build || stored.rulesets != current.rulesets {
         return wholesale(Why::ResolverChanged);
     }
     match (inputs.inputs)() {

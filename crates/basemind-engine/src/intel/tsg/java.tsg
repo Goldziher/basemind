@@ -1358,7 +1358,6 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 }
 
 [
-  (type_pattern)
   (record_pattern)
   (record_pattern_body)
   (record_pattern_component)
@@ -1367,12 +1366,17 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node @pattern.lexical_scope
 }
 
-(instanceof_expression [(type_pattern) (record_pattern)] @pattern) @this {
+(instanceof_expression) @this {
+  node @this.bindings
+  edge @this.binding_scope -> @this.bindings
+}
+
+(instanceof_expression pattern: (record_pattern) @pattern) @this {
   edge @pattern.lexical_scope -> @this.lexical_scope
   edge @this.binding_scope -> @pattern.bindings
 }
 
-(type_pattern . (_) @type . (identifier) @name) @this {
+(instanceof_expression right: (_) @type name: (identifier) @name) @this {
   node def
   attr (def) node_definition = @name
   edge @this.bindings -> def
@@ -1408,27 +1412,27 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @child.lexical_scope -> @this.lexical_scope
 }
 
-(binary_expression operator: "&&" left: [(instanceof_expression) (binary_expression)] @left) @this {
+(binary_expression left: [(instanceof_expression) (binary_expression)] @left "&&") @this {
   edge @this.binding_scope -> @left.binding_scope
 }
 
-(binary_expression operator: "&&" right: [(instanceof_expression) (binary_expression)] @right) @this {
+(binary_expression "&&" right: [(instanceof_expression) (binary_expression)] @right) @this {
   edge @this.binding_scope -> @right.binding_scope
 }
 
-(binary_expression operator: "&&" left: [(instanceof_expression) (binary_expression)] @left right: (_) @right) @this {
+(binary_expression left: [(instanceof_expression) (binary_expression)] @left "&&" right: (_) @right) {
   edge @right.lexical_scope -> @left.binding_scope
   attr (@right.lexical_scope -> @left.binding_scope) precedence = 1
 }
 
-(ternary_expression condition: [(instanceof_expression) (binary_expression)] @test consequence: (_) @arm) @this {
+(ternary_expression condition: [(instanceof_expression) (binary_expression)] @test consequence: (_) @arm) {
   edge @arm.lexical_scope -> @test.binding_scope
   attr (@arm.lexical_scope -> @test.binding_scope) precedence = 1
 }
 
 (if_statement
   condition: (parenthesized_expression [(instanceof_expression) (binary_expression)] @test)
-  consequence: (_) @consequence) @stmt {
+  consequence: (_) @consequence) {
   edge @consequence.before_scope -> @test.binding_scope
   attr (@consequence.before_scope -> @test.binding_scope) precedence = 1
 }

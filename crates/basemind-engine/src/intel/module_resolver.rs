@@ -267,7 +267,7 @@ pub(crate) fn stitch_module_edges(
     {
         let mut files: Vec<String> = index_db
             .indexed_paths()
-            .map(|paths| paths.into_iter().map(|path| path.as_str().to_owned()).collect())
+            .map(|paths| paths.into_iter().map(|path| path.to_string()).collect())
             .unwrap_or_default();
         files.sort_unstable();
         files.dedup();

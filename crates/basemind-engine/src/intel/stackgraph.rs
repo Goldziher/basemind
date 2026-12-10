@@ -116,8 +116,6 @@ fn stamp_of(bytes: &[u8]) -> u32 {
     let digest = crate::intel::resolver_io::digest(bytes);
     u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]).max(1)
 }
-)
-}
 
 /// The raw `.tsg` source for a supported language, with grammar-drift adaptations applied.
 ///
