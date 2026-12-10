@@ -396,13 +396,14 @@ fn day_unix(day: &str) -> Option<i64> {
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let year = if month <= 2 { year - 1 } else { year };
+    let year = if month <= 2 { year.checked_sub(1)? } else { year };
     let era = year.div_euclid(400);
     let year_of_era = year - era * 400;
     let shifted_month = (month + 9) % 12;
     let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    Some((era * 146_097 + day_of_era - 719_468) * 86_400)
+    let days = era.checked_mul(146_097)?.checked_add(day_of_era)?.checked_sub(719_468)?;
+    days.checked_mul(86_400)
 }
 
 /// Read `{"<sha>": {"<path>": "<change>"}}` back into each commit's file list.
@@ -984,3 +985,7 @@ pub(crate) use super::hotspots::{
 
 pub use super::cochange::CochangeParams;
 pub(crate) use super::cochange::{CochangeResponse, CochangeRow};
+
+#[cfg(test)]
+#[path = "git_tests.rs"]
+mod tests;
