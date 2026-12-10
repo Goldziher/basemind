@@ -18,7 +18,24 @@ fn summary(files: usize, reasons: &[(&str, usize)], examples: &[(&str, &str)]) -
                 reason: (*reason).to_string(),
             })
             .collect(),
+        component: None,
     }
+}
+
+#[test]
+fn a_component_fallback_is_the_whole_note_when_no_file_degraded() {
+    let degraded = DegradedResolution::component("component `resolver-python` is unavailable");
+    assert_eq!(degraded.note(), "component `resolver-python` is unavailable");
+}
+
+#[test]
+fn a_component_fallback_precedes_the_per_file_counts() {
+    let mut degraded = summary(1, &[("node_cap", 1)], &[("a.py", "node_cap")]);
+    degraded.component = Some("fell back from `resolver-python`".to_owned());
+    assert_eq!(
+        degraded.note(),
+        "fell back from `resolver-python`; resolution degraded for 1 file: node_cap 1 (first: a.py (node_cap))"
+    );
 }
 
 #[test]

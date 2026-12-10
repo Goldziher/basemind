@@ -44,12 +44,30 @@ pub struct DegradedResolution {
     /// The first [`EXAMPLE_FILES`] in path order, so a reader knows where to look.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<DegradedFile>,
+    /// A component the stitch asked first and fell back from, with the host's reason and the
+    /// install command. Absent when no component was involved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
 }
 
 impl DegradedResolution {
     /// One-line note for a `resolution_note` or a scan summary:
     /// `resolution degraded for 3 files: node_cap 2, timeout 1 (first: a.py (node_cap), ...)`.
     pub fn note(&self) -> String {
+        let files = self.files_note();
+        match (&self.component, files) {
+            (Some(component), Some(files)) => format!("{component}; {files}"),
+            (Some(component), None) => component.clone(),
+            (None, Some(files)) => files,
+            (None, None) => String::new(),
+        }
+    }
+
+    /// The per-file half of [`Self::note`], or `None` when no file degraded.
+    fn files_note(&self) -> Option<String> {
+        if self.files == 0 {
+            return None;
+        }
         let plural = if self.files == 1 { "" } else { "s" };
         let reasons = self
             .by_reason
@@ -58,7 +76,10 @@ impl DegradedResolution {
             .collect::<Vec<_>>()
             .join(", ");
         if self.examples.is_empty() {
-            return format!("resolution degraded for {} file{plural}: {reasons}", self.files);
+            return Some(format!(
+                "resolution degraded for {} file{plural}: {reasons}",
+                self.files
+            ));
         }
         let examples = self
             .examples
@@ -66,10 +87,20 @@ impl DegradedResolution {
             .map(|file| format!("{} ({})", file.path, file.reason))
             .collect::<Vec<_>>()
             .join(", ");
-        format!(
+        Some(format!(
             "resolution degraded for {} file{plural}: {reasons} (first: {examples})",
             self.files
-        )
+        ))
+    }
+
+    /// A summary carrying only a component fallback: the stitch asked a helper and used the engine
+    /// compiled into the core instead.
+    #[must_use]
+    pub fn component(reason: impl Into<String>) -> Self {
+        Self {
+            component: Some(reason.into()),
+            ..Self::default()
+        }
     }
 
     /// Summarise `files` (path and reason) into the bounded answer: the exact count, the count per
@@ -95,6 +126,7 @@ impl DegradedResolution {
             files: count,
             by_reason,
             examples,
+            component: None,
         })
     }
 }

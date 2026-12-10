@@ -845,11 +845,19 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         }
         // The summary is computed once, here, from the facts the pass just committed; every reader
         // takes it from the status sidecar instead of reopening each file's resolution blob.
-        let resolution_degraded = if resolved {
+        let mut resolution_degraded = if resolved {
             crate::intel::degraded::sweep(store)
         } else {
             None
         };
+        // The stitch asks a component first when one is installed: a lookup it could not answer is a
+        // fallback the answer states, with the install command the host recorded. ~keep
+        if let Some(reason) = store.module_resolver().and_then(|resolver| resolver.failure()) {
+            match &mut resolution_degraded {
+                Some(summary) => summary.component = Some(reason),
+                None => resolution_degraded = Some(crate::intel::degraded::DegradedResolution::component(reason)),
+            }
+        }
         report.resolution_degraded = resolution_degraded.clone();
         report.component_failure = store
             .module_resolver()

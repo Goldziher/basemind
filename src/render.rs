@@ -876,6 +876,7 @@ mod tests {
                 path: crate::path::RelPath::from("big.py"),
                 reason: "node_cap".to_string(),
             }],
+            component: None,
         };
         let mut out = Vec::new();
         render_resolution_degraded(&mut out, Some(&degraded), Verbosity::Default);

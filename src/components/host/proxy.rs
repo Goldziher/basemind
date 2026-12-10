@@ -280,8 +280,17 @@ impl ModuleHelperProxy {
             .resolve_modules(&self.component, &self.engine, std::slice::from_ref(&lookup));
         if let Some(reason) = reply.failed {
             tracing::debug!(component = %self.component, %reason, "module helper fell back");
-            if self.required
-                && let Ok(mut failure) = self.failure.lock()
+            // Recorded even when a fallback is allowed: the scan reports it either way, and only
+            // `required` decides whether it is fatal. ~keep
+            let reason = if reason.contains("component install") {
+                reason
+            } else {
+                format!(
+                    "{reason}; install it with `basemind component install {}`",
+                    self.component
+                )
+            };
+            if let Ok(mut failure) = self.failure.lock()
                 && failure.is_none()
             {
                 *failure = Some(reason);

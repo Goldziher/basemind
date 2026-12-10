@@ -223,9 +223,9 @@ fn should_record_a_required_components_failure() {
     assert!(failure.contains(COMPONENT), "{failure}");
 }
 
-/// The same miss on a fallback proxy leaves the scan healthy.
+/// The same miss on a fallback proxy is recorded but not fatal: the scan reports the fallback.
 #[test]
-fn should_not_record_a_failure_when_a_component_may_fall_back() {
+fn should_record_a_fallback_without_failing_the_scan() {
     let control = control();
     let opener = Arc::new(FakeOpener {
         control: Arc::clone(&control),
@@ -243,7 +243,8 @@ fn should_not_record_a_failure_when_a_component_may_fall_back() {
     let answer = basemind_engine::intel::module_seam::ModuleResolver::resolve(&proxy, "app.py", &import);
     assert!(answer.target.is_none());
     assert!(!basemind_engine::intel::module_seam::ModuleResolver::required(&proxy));
-    assert!(basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).is_none());
+    let failure = basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).expect("a fallback");
+    assert!(failure.contains("basemind component install"), "{failure}");
 }
 
 /// A submodule lookup carries the package file the stitch already resolved.
