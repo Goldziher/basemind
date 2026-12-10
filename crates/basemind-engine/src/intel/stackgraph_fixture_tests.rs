@@ -291,7 +291,7 @@ fn bash_fixtures_resolve_as_asserted() {
 
 #[test]
 fn csharp_fixtures_resolve_as_asserted() {
-    run_language("csharp", 11);
+    run_language("csharp", 16);
 }
 
 #[test]
@@ -306,7 +306,7 @@ fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
 
 #[test]
 fn go_fixtures_resolve_as_asserted() {
-    run_language("go", 6);
+    run_language("go", 8);
 }
 
 #[test]
