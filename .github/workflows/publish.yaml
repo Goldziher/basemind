@@ -221,6 +221,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           COMPONENT_RELEASE: ${{ vars.COMPONENT_RELEASE }}
+          COMPONENT_SIGNED: ${{ vars.COMPONENT_SIGNING_KEY_ID != '' }}
         run: |
           set -euo pipefail
           tag="$TAG"
@@ -241,7 +242,9 @@ jobs:
             "basemind_${version}_checksums.txt"
           )
           # A component release is complete only with its lock and every published archive. ~keep
-          if [ "$COMPONENT_RELEASE" = "true" ]; then
+          # An unsigned rehearsal lock must never be embedded in a shipped core, so only a signed
+          # component release counts as part of a complete one. ~keep
+          if [ "$COMPONENT_RELEASE" = "true" ] && [ "$COMPONENT_SIGNED" = "true" ]; then
             required+=("components.lock.json")
             for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
               required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz")
@@ -413,7 +416,7 @@ jobs:
     with:
       ref: ${{ needs.meta.outputs.tag }}
       version: ${{ needs.meta.outputs.version }}
-      component-lock: ${{ vars.COMPONENT_RELEASE == 'true' && 'components-lock' || '' }}
+      component-lock: ${{ vars.COMPONENT_RELEASE == 'true' && vars.COMPONENT_SIGNING_KEY_ID != '' && 'components-lock' || '' }}
 
   checksums:
     if: ${{ !inputs.plugins-only }}
@@ -502,7 +505,7 @@ jobs:
   component_assets:
     name: Upload component archives, SBOMs and lock
     needs: [meta, create_release, components]
-    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' }}
+    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && vars.COMPONENT_SIGNING_KEY_ID != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
