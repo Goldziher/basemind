@@ -37,21 +37,28 @@ fn resolver_for(root: &Path) -> Option<Arc<dyn ModuleResolver>> {
     let options = RegistryOptions::from_config();
     let registry = match Registry::embedded(&options) {
         Ok(Some(registry)) => registry,
-        _ => {
-            // No usable lock: with `fail` every lookup must still report the missing component.
-            return match config.components.on_missing {
-                ComponentOnMissing::Fail => Some(Arc::new(UnavailableResolver {
-                    component: MODULE_COMPONENT.to_owned(),
-                    called: std::sync::atomic::AtomicBool::new(false),
-                })),
-                ComponentOnMissing::Fallback => None,
-            };
+        Ok(None) => return unavailable(&config),
+        Err(error) => {
+            tracing::warn!(%error, "the component lock could not be read; the built-in engines answer");
+            return unavailable(&config);
         }
     };
     let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
     let proxy = ModuleHelperProxy::new(supervisor, MODULE_COMPONENT, MODULE_ENGINE)
         .required(config.components.on_missing == ComponentOnMissing::Fail);
     Some(Arc::new(proxy))
+}
+
+/// The resolver a `fail` policy needs when no usable lock exists: every lookup misses, and the first
+/// one makes the scan report the missing component. `fallback` answers `None`.
+fn unavailable(config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
+    match config.components.on_missing {
+        ComponentOnMissing::Fail => Some(Arc::new(UnavailableResolver {
+            component: MODULE_COMPONENT.to_owned(),
+            called: std::sync::atomic::AtomicBool::new(false),
+        })),
+        ComponentOnMissing::Fallback => None,
+    }
 }
 
 /// The supervisor limits `[components]` asks for.
