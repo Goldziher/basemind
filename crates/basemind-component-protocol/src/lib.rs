@@ -30,15 +30,15 @@ pub use codec::{
 };
 pub use wire::{
     BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ModuleBatch, ModuleBatchResult,
-    ModuleItem, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response, WireEngine,
-    WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
+    ModuleIndex, ModuleItem, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response,
+    WireEngine, WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
     content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
 ///
-/// 2 adds [`Request::ResolveModule`] and [`Response::Modules`], the lookups the cross-file stitch
-/// asks and a per-file resolver cannot answer.
+/// 2 adds [`Request::Index`], [`Request::ResolveModule`] and their answers: the corpus and the
+/// lookups the cross-file stitch asks, which a per-file resolver cannot answer.
 pub const PROTOCOL_VERSION: u16 = 2;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through

@@ -185,7 +185,8 @@ fn request() -> impl Strategy<Value = Request> {
             })
         });
     let resolve_module = module_batch().prop_map(Request::ResolveModule);
-    prop_oneof![configure, resolve, resolve_module, Just(Request::Shutdown)]
+    let index = proptest::collection::vec(text(), 0..5).prop_map(|files| Request::Index(ModuleIndex { files }));
+    prop_oneof![configure, resolve, index, resolve_module, Just(Request::Shutdown)]
 }
 
 fn outcome() -> impl Strategy<Value = FileOutcome> {
@@ -209,6 +210,7 @@ fn response() -> impl Strategy<Value = Response> {
         .prop_map(|(targets, reads)| Response::Modules(ModuleBatchResult { targets, reads }));
     prop_oneof![
         Just(Response::Configured),
+        Just(Response::Indexed),
         resolved,
         modules,
         Just(Response::ShuttingDown)
