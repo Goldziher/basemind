@@ -51,6 +51,10 @@ pub enum InstallPolicy {
     /// Never download; a missing component is reported and the caller falls back to the built-in
     /// engine (ADR-0063 point 9).
     Never,
+    /// Verify only, like [`InstallPolicy::Never`]: the host installs a missing component after the
+    /// pass rather than inside it (the daemon's background install), so this scan falls back for now
+    /// instead of waiting on a download.
+    Background,
 }
 
 /// What is wrong with the registry, a lock or a component.
@@ -720,12 +724,13 @@ impl Registry {
     }
 
     /// Make `name` available for a scan: install it under [`InstallPolicy::Auto`], or only verify
-    /// it under [`InstallPolicy::Never`].
+    /// it under [`InstallPolicy::Never`] and [`InstallPolicy::Background`].
     ///
     /// # Errors
     ///
-    /// As [`Self::install`]; under `Never`, a missing component is an error naming the install
-    /// command, never a download.
+    /// As [`Self::install`]; under `Never` and `Background`, a missing component is an error naming
+    /// the install command, never a download. `Never` says automatic installation is disabled;
+    /// `Background` leaves that out, because an install is in progress rather than refused.
     pub fn ensure(&self, name: &str, policy: InstallPolicy) -> Result<Installed, RegistryError> {
         match policy {
             InstallPolicy::Auto => self.install(name),
@@ -736,6 +741,7 @@ impl Registry {
                 },
                 other => other,
             }),
+            InstallPolicy::Background => self.verify(name),
         }
     }
 

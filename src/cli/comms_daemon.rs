@@ -96,6 +96,12 @@ fn socket_inode(path: &std::path::Path) -> Option<(u64, u64)> {
 pub fn run() -> Result<()> {
     let paths = singleton::resolve_paths().context("resolve comms paths")?;
 
+    // No scan this daemon serves waits on a component download: a miss falls back and is recorded,
+    // and the pool installs the component and re-resolves its languages once the scan has answered
+    // (`workspace_pool::WorkspacePool::spawn_component_install`). Set before any workspace opens, so
+    // every store the daemon serves is built with the background policy.
+    crate::components::wire::set_background_installs(true);
+
     // Bound the third-party thread pools the daemon inherits before any of them is first used. Each
     // defaults to one thread per core and they are created lazily, so an unset env means an 18-core
     // machine ends up with dozens of mostly idle threads per pool. An operator's own setting wins.

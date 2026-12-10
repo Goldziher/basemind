@@ -429,6 +429,73 @@ async fn a_drained_session_restarts_the_idle_clock() {
     assert_eq!(pool.len(), 1);
 }
 
+/// A status sidecar naming `reason` as the component fallback the last scan recorded.
+fn sidecar_with_component(reason: &str) -> StatusSidecar {
+    StatusSidecar {
+        schema_ver: basemind_engine::store::STATUS_SIDECAR_SCHEMA_VER,
+        file_count: 1,
+        blob_count: 1,
+        scanned_unix: 0,
+        resolve_complete: true,
+        partial: false,
+        partial_reason: None,
+        progress_done: None,
+        progress_total: None,
+        resolution_degraded: Some(crate::intel::degraded::DegradedResolution::component(reason)),
+    }
+}
+
+#[test]
+fn a_rescan_owes_an_install_only_when_the_sidecar_and_the_config_say_so() {
+    let reason = "component `resolver-python` is not installed for this scan; install it with \
+                  `basemind component install resolver-python`";
+    let status = sidecar_with_component(reason);
+    let mut config = ConfigV1::with_defaults();
+    assert_eq!(
+        install_owed(Some(&status), &config).as_deref(),
+        Some("resolver-python"),
+        "the fallback names the component and the workspace allows an auto install"
+    );
+    assert_eq!(install_owed(None, &config), None, "an unscanned workspace owes none");
+    let clean = StatusSidecar {
+        resolution_degraded: None,
+        ..status.clone()
+    };
+    assert_eq!(install_owed(Some(&clean), &config), None, "no component fell back");
+    config.components.install = ComponentInstall::Never;
+    assert_eq!(install_owed(Some(&status), &config), None, "never installs");
+    config.components.install = ComponentInstall::Auto;
+    config.components.disable = vec!["resolver-python".to_owned()];
+    assert_eq!(
+        install_owed(Some(&status), &config),
+        None,
+        "a disabled component is never run"
+    );
+}
+
+#[test]
+fn a_component_without_an_install_command_in_its_reason_owes_none() {
+    assert_eq!(component_from_reason("resolver-python is unavailable"), None);
+    assert_eq!(
+        component_from_reason("run `basemind component install resolver-python` first").as_deref(),
+        Some("resolver-python")
+    );
+}
+
+#[test]
+fn the_re_resolve_scope_is_the_installed_components_languages() {
+    let root = Path::new("/repo");
+    let (python, rust) = (RelPath::new("pkg/mod.py"), RelPath::new("src/lib.rs"));
+    let files = [(python, "python"), (rust, "rust")];
+    let scope =
+        |languages: &[&str]| language_paths(root, files.iter().map(|(path, language)| (path, *language)), languages);
+    assert_eq!(scope(&["python"]), [PathBuf::from("/repo/pkg/mod.py")]);
+    assert!(
+        scope(&[]).is_empty(),
+        "a component with no language scope re-resolves nothing"
+    );
+}
+
 #[cfg(feature = "comms")]
 #[path = "workspace_pool_agent_tests.rs"]
 mod agent_tests;

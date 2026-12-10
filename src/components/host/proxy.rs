@@ -308,6 +308,10 @@ impl ModuleResolver for ModuleHelperProxy {
         if let Ok(mut failure) = self.failure.lock() {
             *failure = None;
         }
+        // The store outlives one pass under the watcher and the daemon: the supervisor's
+        // per-scan install failures go with it, or a component installed since would be reported
+        // missing for as long as the store stays open.
+        self.supervisor.begin_pass();
     }
 
     fn wants_corpus(&self) -> bool {

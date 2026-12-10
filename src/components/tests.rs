@@ -455,6 +455,20 @@ fn never_policy_reports_instead_of_downloading() {
 }
 
 #[test]
+fn background_policy_reports_instead_of_downloading() {
+    let fixture = fixture();
+    let registry = Registry::new(&fixture.lock_json, &fixture.options()).unwrap();
+    let error = registry.ensure("demo", InstallPolicy::Background).unwrap_err();
+    let message = error.to_string();
+    assert!(!message.contains("automatic installation is disabled"), "{message}");
+    assert!(message.contains("basemind component install demo"), "{message}");
+    assert!(
+        !fixture.root.join("cache").join("sha256").join(&fixture.digest).is_dir(),
+        "a background install verifies only"
+    );
+}
+
+#[test]
 fn a_component_published_for_another_target_names_the_targets() {
     let fixture = fixture();
     let options = RegistryOptions {

@@ -66,6 +66,7 @@ impl Broker {
         };
         let pool = Arc::clone(&self.workspaces);
         let cancel = self.scan_cancel.clone();
+        let install_target = target.clone();
         let started = Instant::now();
         match on_blocking_slot(rescan_slots(), move || {
             pool.rescan_as(&target, paths, full, embed, verify, &cancel)
@@ -78,16 +79,22 @@ impl Broker {
                 code: "rescan_cancelled".to_string(),
                 message: "daemon draining; partial scan committed".to_string(),
             },
-            Ok(Ok((stats, false))) => CommsResponse::Rescanned {
-                scanned: stats.scanned,
-                updated: stats.updated,
-                docs_indexed: stats.docs_indexed,
-                docs_degraded: stats.docs_degraded,
-                docs_text_fallback: stats.docs_text_fallback,
-                doc_timeouts: stats.doc_timeouts,
-                removed: stats.removed,
-                elapsed_ms: started.elapsed().as_millis() as u64,
-            },
+            Ok(Ok((stats, false))) => {
+                // The scan answered from the built-in engine where a component was missing. The
+                // daemon's scans never wait on a download, so the install and the language-scoped
+                // re-resolve run behind this answer (`wire::set_background_installs`).
+                self.workspaces.spawn_component_install(&install_target);
+                CommsResponse::Rescanned {
+                    scanned: stats.scanned,
+                    updated: stats.updated,
+                    docs_indexed: stats.docs_indexed,
+                    docs_degraded: stats.docs_degraded,
+                    docs_text_fallback: stats.docs_text_fallback,
+                    doc_timeouts: stats.doc_timeouts,
+                    removed: stats.removed,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                }
+            }
             Ok(Err(
                 conflict @ (crate::comms::workspace_pool::WorkspacePoolError::IdentityConflict { .. }
                 | crate::comms::workspace_pool::WorkspacePoolError::RootConflict { .. }),

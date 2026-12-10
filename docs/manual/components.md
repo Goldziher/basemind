@@ -49,6 +49,12 @@ under `components`, with a `hint` naming the install command, and the scan summa
 precise engine fell back. `on_missing = "fail"` turns that into a nonzero exit instead, for CI that
 must not silently lose precision.
 
+A scan the daemon serves never waits on a download. Under `install = "auto"` the daemon answers
+that scan from the built-in engine, records the fallback, installs the component in the background
+and then re-resolves only the languages that component serves (`resolver-python`: the indexed
+Python files), so the next query sees the precise engine without a full rescan. The plain CLI keeps
+installing inline.
+
 ## Doctor
 
 `component doctor` is the diagnostic to run first when a helper misbehaves. It checks the archive

@@ -12,7 +12,7 @@ use basemind_engine::intel::model::{DegradedReason, ResolveEngine};
 use super::fake::{FakeControl, FakeOpener, Script, describe};
 use super::supervisor::{BatchInput, SupervisorOptions};
 use super::{ComponentLimits, HelperProxy, HostError, Limits, Supervisor};
-use crate::components::Installed;
+use crate::components::{InstallPolicy, Installed};
 
 const COMPONENT: &str = "resolver-python";
 const VERSION: &str = "0.36.0";
@@ -245,9 +245,47 @@ fn should_record_a_fallback_without_failing_the_scan() {
     assert!(!basemind_engine::intel::module_seam::ModuleResolver::required(&proxy));
     let failure = basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).expect("a fallback");
     assert!(failure.contains("basemind component install"), "{failure}");
-    // The store outlives one scan under the watcher: a new pass starts from a clean record.
+    assert!(
+        supervisor.remembers_failure(COMPONENT),
+        "the install failure is recorded"
+    );
+    // The store outlives one scan under the watcher: a new pass starts from a clean record, the
+    // supervisor's included, so a component installed since is verified again rather than reported
+    // missing for the rest of the process's life.
     basemind_engine::intel::module_seam::ModuleResolver::begin_pass(&proxy);
     assert!(basemind_engine::intel::module_seam::ModuleResolver::failure(&proxy).is_none());
+    assert!(
+        !supervisor.remembers_failure(COMPONENT),
+        "the proxy reached the supervisor"
+    );
+}
+
+/// A pass forgets a failed install under `Never` and `Background`; under `Auto` it keeps it, because
+/// this scan already paid for a network attempt and its passes must not each repeat it.
+#[test]
+fn should_forget_a_failed_install_between_passes() {
+    for (policy, forgotten) in [
+        (InstallPolicy::Never, true),
+        (InstallPolicy::Background, true),
+        (InstallPolicy::Auto, false),
+    ] {
+        let control = control();
+        let opener = Arc::new(FakeOpener {
+            control: Arc::clone(&control),
+        });
+        let mut options = options("/repo", Limits::default());
+        options.install = policy;
+        let supervisor = Supervisor::for_test(options, opener, Vec::new());
+        let reply = supervisor.resolve(COMPONENT, "ty", &[input("a.py", "python", b"a")]);
+        assert_eq!(failure(&reply.items[0]), Some("unavailable"));
+        assert!(supervisor.remembers_failure(COMPONENT));
+        supervisor.begin_pass();
+        assert_eq!(
+            !supervisor.remembers_failure(COMPONENT),
+            forgotten,
+            "{policy:?} after a pass"
+        );
+    }
 }
 
 /// A submodule lookup carries the package file the stitch already resolved.
