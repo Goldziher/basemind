@@ -791,6 +791,18 @@ jobs:
   # ~keep The publish build (`full` on windows-2022 and in the manylinux containers) is compiled by
   # ~keep no test leg. Running the release build nightly, archives smoke-tested on clean runners,
   # ~keep breaks here rather than on tag day.
+  core-size:
+    name: core size gate (slim)
+    # The baseline is measured on aarch64 Linux; the x86_64 number is recorded from its first run.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the slim core and compare it to its ceiling
+        run: scripts/check-core-size.sh
+
   release-version:
     name: read the tree version
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'

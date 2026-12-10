@@ -1,0 +1,16 @@
+{
+  "triples": {
+    "aarch64-apple-darwin": {
+      "features": "slim",
+      "strip_bytes": 49298904,
+      "text_bytes": 29626144,
+      "ceiling_bytes": 54228794
+    },
+    "aarch64-unknown-linux-gnu": {
+      "features": "slim",
+      "strip_bytes": 41662952,
+      "text_bytes": 29642696,
+      "ceiling_bytes": 45829247
+    }
+  }
+}
