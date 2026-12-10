@@ -95,6 +95,46 @@ fn chained_assignment_does_not_abort_resolution() {
     );
 }
 
+#[test]
+fn yield_value_assignment_does_not_abort_resolution() {
+    if grammar_unavailable("python") {
+        return;
+    }
+    assert_import_resolves(
+        "from m import f\n\n\ndef g():\n    received = yield 1\n    return f()\n",
+        "return f()",
+    );
+}
+
+#[test]
+fn decorated_class_does_not_abort_resolution() {
+    if grammar_unavailable("python") {
+        return;
+    }
+    for src in [
+        "from m import f\n\n\n@dec\nclass C:\n    pass\n\n\ndef g():\n    return f()\n",
+        "from m import f\n\n\nclass O:\n    @dec\n    class C:\n        pass\n\n\ndef g():\n    return f()\n",
+        "from m import f\n\n\ndef h():\n    @dec\n    class C:\n        pass\n\n\ndef g():\n    return f()\n",
+    ] {
+        assert_import_resolves(src, "return f()");
+    }
+}
+
+#[test]
+fn comprehension_as_iterable_does_not_abort_resolution() {
+    if grammar_unavailable("python") {
+        return;
+    }
+    for src in [
+        "from m import f\n\n\ndef g(z):\n    for x in [y for y in z]:\n        pass\n    return f()\n",
+        "from m import f\n\n\ndef g(z):\n    for x in (y for y in z):\n        pass\n    return f()\n",
+        "from m import f\n\n\ndef g(z):\n    v = [x for x in [y for y in z]]\n    return f()\n",
+        "from m import f\n\n\ndef g(z):\n    v = {x for x in {y for y in z}}\n    return f()\n",
+    ] {
+        assert_import_resolves(src, "return f()");
+    }
+}
+
 /// Find the intra edge whose use starts at `use_start`; panics if absent.
 fn edge_for_use(refs: &FileResolvedRefs, use_start: u32) -> &ResolvedEdge {
     refs.intra
