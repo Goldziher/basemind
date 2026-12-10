@@ -440,6 +440,37 @@ fails the run, as does any wrong or robustness answer. The `verbs.threshold_pct`
 warning; the gate is the looser tolerance a noisy shared runner does not cross by chance. A machine
 entry without a `verbs` object gates nothing.
 
+### Recording and comparing per-verb and sweep baselines
+
+Each machine entry of `benchmarks/harden-baselines.json` has `repos` (scan timings), `verbs` and
+`sweeps`. `verbs` and `sweeps` are empty until the owner records them on a quiet machine of that class;
+no number in the file is estimated, and an empty or absent object compares nothing. To record:
+
+1. Run the verb pass and the concurrency sweep on an otherwise idle machine, with the same cargo
+   features as the entry:
+
+   ```bash
+   BASEMIND_HARDEN_VERBS=1 BASEMIND_HARDEN_SKIP_SUITE= ./scripts/harden.sh
+   python3 scripts/hardening/concurrency_sweep.py --binary target/release/basemind --out /tmp/conc
+   ```
+
+2. Print the candidate entries. A machine label or feature set without an entry prints them and passes:
+
+   ```bash
+   python3 scripts/harden_baseline.py /tmp/basemind-harden/results.ndjson \
+     --machine my-box --features full --verbs /tmp/basemind-harden/verbs.ndjson --sweep /tmp/conc/concurrency.json
+   ```
+
+3. Paste the printed `verbs` object (`{repo: {case: {p50_us, p95_us}}}`) and `sweeps` object
+   (`{"concurrency": {"calls_per_s": N}}`) into the machine's entry. Repeat the run a few times and
+   record the median.
+
+To compare, run the same command against a machine that has an entry. A verb percentile past
+`verbs.threshold_pct` and `verbs.min_abs_us` prints `REGRESSION`; with `--gate-verbs` one past
+`verbs.gate_pct` fails. Sweep throughput (`calls_per_s`, calls answered divided by the sweep's
+`--seconds`) more than `sweeps.threshold_pct` (30) below its baseline prints `REGRESSION`, and fails
+only with `--strict`. Higher is better for the sweep, so a rise is never flagged.
+
 ### Robustness
 
 The same invocation runs a robustness pass (`tests/harden/robustness.rs`, `verbs::robustness::harden_robustness`)

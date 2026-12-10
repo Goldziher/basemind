@@ -352,5 +352,89 @@ class VerbTests(unittest.TestCase):
         self.assertGreater(committed["verbs"]["gate_pct"], committed["verbs"]["threshold_pct"])
 
 
+class SweepTests(unittest.TestCase):
+    """The concurrency sweep's throughput is judged only against an entry that records it."""
+
+    def setUp(self) -> None:
+        self.module = load_script()
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+
+    def run_main(self, machine_entry: dict, stats: dict, machine: str = "box") -> tuple[int, str]:
+        baselines = {
+            "threshold_pct": 20,
+            "min_abs_ms": 500,
+            "sweeps": {"threshold_pct": 30},
+            "machines": {"box": {"features": "full", "repos": {"big": {"scan_ms": 10000}}, **machine_entry}},
+        }
+        (self.root / "baselines.json").write_text(json.dumps(baselines))
+        (self.root / "results.ndjson").write_text(json.dumps({"repo_name": "big", "scan_elapsed_ms": 10000}) + "\n")
+        (self.root / "concurrency.json").write_text(json.dumps({"stats": stats}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status = self.module.main(
+                [
+                    str(self.root / "results.ndjson"),
+                    "--baselines",
+                    str(self.root / "baselines.json"),
+                    "--machine",
+                    machine,
+                    "--features",
+                    "full",
+                    "--sweep",
+                    str(self.root / "concurrency.json"),
+                    "--strict",
+                ]
+            )
+        return status, out.getvalue()
+
+    def test_a_throughput_drop_past_the_threshold_is_flagged(self) -> None:
+        status, out = self.run_main(
+            {"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 3000, "seconds": 60}
+        )
+        self.assertIn("REGRESSION concurrency sweep: calls_per_s 50 vs baseline 100 (-50%", out)
+        self.assertEqual(status, 1)
+
+    def test_a_drop_within_the_threshold_passes(self) -> None:
+        status, out = self.run_main(
+            {"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 4800, "seconds": 60}
+        )
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_an_entry_without_sweeps_compares_nothing(self) -> None:
+        status, out = self.run_main({}, {"calls": 1, "seconds": 60})
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_an_empty_sweeps_object_compares_nothing(self) -> None:
+        status, out = self.run_main({"sweeps": {}}, {"calls": 1, "seconds": 60})
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_a_record_without_seconds_measures_nothing(self) -> None:
+        status, out = self.run_main({"sweeps": {"concurrency": {"calls_per_s": 100}}}, {"calls": 10})
+        self.assertNotIn("REGRESSION", out)
+        self.assertEqual(status, 0)
+
+    def test_an_unknown_machine_prints_the_measured_sweep_as_a_candidate(self) -> None:
+        _, out = self.run_main({}, {"calls": 3000, "seconds": 60}, machine="elsewhere")
+        candidate = json.loads(out[out.rindex('{\n  "sweeps"') :])
+        self.assertEqual(candidate["sweeps"]["concurrency"], {"calls_per_s": 50.0})
+
+
+class CommittedBaselinesTests(unittest.TestCase):
+    """Every machine entry of the committed file carries the per-verb and sweep slots, empty until recorded."""
+
+    def test_every_machine_has_verbs_and_sweeps_objects(self) -> None:
+        committed = json.loads(load_script().DEFAULT_BASELINES.read_text())
+        self.assertIn("threshold_pct", committed["sweeps"])
+        for label, entry in committed["machines"].items():
+            with self.subTest(machine=label):
+                self.assertIsInstance(entry["verbs"], dict)
+                self.assertIsInstance(entry["sweeps"], dict)
+
+
 if __name__ == "__main__":
     unittest.main()
