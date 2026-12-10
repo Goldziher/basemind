@@ -15,7 +15,9 @@
 //! - [`crate::intel::module_go`]: import paths under the `go.mod` module to the package's files.
 //! - [`crate::intel::module_proto`]: `import` paths under a proto source root to the file.
 //! - [`crate::intel::module_starlark`]: `load` labels to the `.bzl` file.
-//! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files.
+//! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files,
+//!   and the references a file left unbound to the declarations of its module directory
+//!   ([`crate::intel::module_terraform::directory_join`]), written as cross-file edges.
 //! - [`crate::intel::module_shell`]: `source ./lib.sh` to the script.
 //! - [`crate::intel::module_java`]: `import` names, wildcards and the importer's package to `.java` files.
 //! - [`crate::intel::module_namespaces`]: C#, Kotlin and Scala imports to the files declaring the
@@ -47,6 +49,7 @@ use crate::intel::module_shell::ShellSources;
 use crate::intel::module_starlark::StarlarkLoads;
 use crate::intel::module_swift::SwiftPackages;
 use crate::intel::module_terraform::TerraformModules;
+use crate::intel::module_terraform::directory_join::{Join, JoinedEdge};
 use crate::intel::resolver::ProbeSet;
 use crate::intel::stage_budget::BudgetedWriter;
 use crate::intel::xfile::FileEdgesBuilder;
@@ -215,6 +218,21 @@ impl ModuleResolver {
     }
 }
 
+impl ModuleResolver {
+    /// Bind the references `importer` left unbound (read from its resolution blob `content_hash`)
+    /// across files, for the languages whose scope spans several files. The edges are cross-file definition edges, not file edges: a name
+    /// used from a sibling is no import, and sibling files that use each other would read as a cycle.
+    fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, content_hash: &str) -> Join {
+        let Self::Terraform(resolver) = self else {
+            return Join::default();
+        };
+        match store.read_resolved_by_hex(content_hash) {
+            Ok(Some(refs)) => resolver.join(store, probe, importer, &refs),
+            _ => Join::default(),
+        }
+    }
+}
+
 /// Append the files of one resolve-pass chunk that a module resolver covers. Only files whose facts
 /// were staged are taken, so each one's previous rows are already cleared when it is stitched.
 pub(crate) fn harvest_module_importers(facts: &[(String, FileResolvedRefs)], out: &mut Vec<String>) {
@@ -276,7 +294,7 @@ pub(crate) fn stitch_module_edges(
     let mut batch = BudgetedWriter::new(index_db, COMMIT_BATCH, "module stitch");
     let mut rows = 0usize;
     for chunk in keys.chunks(RESOLVE_CHUNK_IMPORTERS) {
-        let resolved: Vec<(&String, Vec<ModuleImport>, ProbeSet)> = chunk
+        let resolved: Vec<ResolvedImporter<'_>> = chunk
             .par_iter()
             .with_min_len(MIN_IMPORTERS_PER_SPLIT)
             .map_init(AHashMap::new, |resolvers, importer| {
@@ -285,9 +303,11 @@ pub(crate) fn stitch_module_edges(
             .flatten()
             .collect();
         rows += resolved.len();
-        for (importer, imports, probes) in resolved {
+        for (importer, imports, probes, joined) in resolved {
             let importer_rel = RelPath::from(importer.as_str());
+            stage_joined(&mut batch, &importer_rel, &joined);
             let mut hashes = probes.hashes();
+            let has_imports = !imports.is_empty();
             let mut edges = file_edges(importer, imports);
             if shares_binding_stitch(store, importer) {
                 extend_with_binding_rows(batch.writer(), &importer_rel, &mut hashes, &mut edges);
@@ -296,8 +316,10 @@ pub(crate) fn stitch_module_edges(
                 batch.writer().upsert_import_probes(&importer_rel, &[], &hashes);
                 batch.item_staged();
             }
-            batch.writer().upsert_file_edges(&importer_rel, &edges.finish());
-            batch.item_staged();
+            if has_imports {
+                batch.writer().upsert_file_edges(&importer_rel, &edges.finish());
+                batch.item_staged();
+            }
         }
     }
     let committed = batch.finish();
@@ -344,6 +366,28 @@ fn extend_with_binding_rows(
     edges.absorb_counts(rows.external, rows.unresolved, &rows.unresolved_specifiers);
 }
 
+/// One importer's resolved imports, probes and joined definition edges.
+type ResolvedImporter<'a> = (&'a String, Vec<ModuleImport>, ProbeSet, Vec<JoinedEdge>);
+
+/// Stage the definition edges the join bound for `importer`. Its previous edges were purged when
+/// the resolve pass staged its facts, as for the binding stitch.
+fn stage_joined(batch: &mut BudgetedWriter<'_>, importer: &RelPath, joined: &[JoinedEdge]) {
+    for edge in joined {
+        let staged = batch.writer().upsert_cross_file_edge(
+            &RelPath::from(edge.def.as_str()),
+            edge.def_start,
+            importer,
+            edge.use_start,
+        );
+        match staged {
+            Ok(()) => batch.item_staged(),
+            Err(error) => {
+                tracing::warn!(%importer, target = %edge.def, %error, "module stitch: failed to stage edge — skipping")
+            }
+        }
+    }
+}
+
 /// One importer's resolved imports and probes, or `None` when it has no resolver, no readable
 /// outline or no import. `resolvers` is the calling worker's per-language cache.
 #[allow(
@@ -357,7 +401,7 @@ fn resolve_importer<'a>(
     namespaces: &NamespaceIndex,
     ruby_load_paths: &[String],
     importer: &&'a String,
-) -> Option<(&'a String, Vec<ModuleImport>, ProbeSet)> {
+) -> Option<ResolvedImporter<'a>> {
     let importer: &'a String = importer;
     let entry = store.lookup(importer.as_str())?;
     let resolver = resolvers
@@ -385,7 +429,17 @@ fn resolve_importer<'a>(
         &entry.hash_hex,
         &l1,
     );
-    (!imports.is_empty()).then_some((importer, imports, probes))
+    let join = resolver.join(
+        store,
+        &mut Probe {
+            root,
+            indexed: &indexed,
+            probes: &mut probes,
+        },
+        importer,
+        &entry.hash_hex,
+    );
+    (!imports.is_empty() || join.probed).then_some((importer, imports, probes, join.edges))
 }
 
 /// Fold one importer's resolved imports into its file edges.
