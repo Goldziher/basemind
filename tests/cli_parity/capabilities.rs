@@ -128,6 +128,8 @@ const LIFECYCLE: &str = "process/index lifecycle, not a query an agent issues ov
 const MODEL_CACHE: &str =
     "model cache administration for an offline machine; downloads, so kept off the agent surface (ADR-0018)";
 const CACHE_ADMIN: &str = "machine-global cache administration; kept off the agent surface (ADR-0018) and run offline";
+const COMPONENT_ADMIN: &str =
+    "component cache administration: installs download and run code, kept off the agent surface (ADR-0018)";
 #[cfg(all(feature = "comms", any(unix, windows)))]
 const BROKER: &str = "comms-broker daemon lifecycle; the MCP surface reaches the broker through the agent tools";
 #[cfg(all(feature = "comms", any(unix, windows)))]
@@ -318,6 +320,12 @@ pub fn table() -> Vec<Row> {
         cli_only("index import", CACHE_ADMIN),
         cli_only("models list", MODEL_CACHE),
         cli_only("models prefetch", MODEL_CACHE),
+        cli_only("component list", COMPONENT_ADMIN),
+        cli_only("component install", COMPONENT_ADMIN),
+        cli_only("component update", COMPONENT_ADMIN),
+        cli_only("component remove", COMPONENT_ADMIN),
+        cli_only("component doctor", COMPONENT_ADMIN),
+        cli_only("component prune", COMPONENT_ADMIN),
         cli_only(
             "admin telemetry",
             "usage summary for a human dashboard; kept off the agent surface (ADR-0018)",

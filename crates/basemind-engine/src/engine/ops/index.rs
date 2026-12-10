@@ -188,6 +188,7 @@ impl Workspace {
                 queued_scan,
                 degraded: None,
                 resolution_degraded: None,
+                components: None,
                 indexing,
                 index_build_ms,
                 warming,
@@ -261,6 +262,7 @@ impl Workspace {
                 .as_ref()
                 .and_then(crate::store::StatusSidecar::degraded_summary),
             resolution_degraded: last_scan.as_ref().and_then(|status| status.resolution_degraded.clone()),
+            components: None,
             indexing,
             index_build_ms,
             warming,

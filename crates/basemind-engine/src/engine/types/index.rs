@@ -22,6 +22,39 @@ pub struct IndexRescanParams {
     pub paths: Option<Vec<String>>,
 }
 
+/// How the component helpers of ADR-0063 stand on this machine: how many are installed, how many
+/// the lock lists but the cache lacks, and how many are present but refuse verification.
+///
+/// `missing` is informative rather than an error: the built-in engine answered every query that
+/// would have used the component. `hint` names the install command for the first missing one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ComponentsStatus {
+    /// Components installed and verified (cache or read-only store).
+    pub installed: usize,
+    /// Components the lock lists for this target that the cache and stores lack.
+    pub missing: usize,
+    /// Components present but failing verification.
+    pub degraded: usize,
+    /// One row per component the lock names for this target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentStatus>,
+    /// The command that repairs the first `missing` or `degraded` component, when any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
+
+/// One component's state in [`ComponentsStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ComponentStatus {
+    /// The component's name (`resolver-python`, ...).
+    pub name: String,
+    /// `installed`, `missing` or `corrupt`.
+    pub state: String,
+    /// Why a `missing` or `corrupt` entry is not usable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// Response of `index_status`.
 #[derive(Debug, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct StatusResponse {
@@ -74,6 +107,11 @@ pub struct StatusResponse {
     /// none did (or the index predates the summary), so a healthy index answers as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution_degraded: Option<crate::intel::degraded::DegradedResolution>,
+    /// The engine components this build can run and their state on this machine (ADR-0063).
+    /// Absent when no lock is embedded and no component exists; a missing component is not an
+    /// error, because the built-in engine answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<ComponentsStatus>,
     /// `true` while this serve's boot-time initial scan (auto-scan of an empty index) is still
     /// running. A client seeing this should treat empty query results as "index not ready yet"
     /// and poll again, rather than "no matches". Absent (false) once the index is built.

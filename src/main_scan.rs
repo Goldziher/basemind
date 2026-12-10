@@ -293,6 +293,19 @@ pub(super) fn scan_streaming(
 /// Turn an interrupted scan into the exit-`130` error after printing what did land. The scan stops
 /// at a file boundary with its completed batches committed and the stale purge skipped, so the
 /// index is consistent but incomplete — the message says to rerun.
+/// Fail a scan whose `[components] on_missing = "fail"` signed up for a component that could not
+/// answer. The pass committed what it could; the message names the fix.
+pub(super) fn required_component(report: &basemind::scanner::ScanReport) -> Result<()> {
+    match &report.component_failure {
+        Some(reason) => Err(anyhow::anyhow!(
+            "a required component could not answer resolution: {reason}. Install it with \
+             `basemind component install <name>`, or set [components] on_missing = \"fallback\" to \
+             use the built-in engine"
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn interrupted(
     out: &mut impl std::io::Write,
     report: &basemind::scanner::ScanReport,
@@ -451,6 +464,7 @@ pub(super) fn cmd_scan(
     if report.cap_hit {
         return capped(&mut out, &report, verbosity);
     }
+    required_component(&report)?;
     // A from-scratch git-history build is minutes on a deep history: it goes to the background
     // worker with the vectors, and only an append runs before the scan returns.
     let history = HistorySync::open(root, !args.no_git_history, args.rebuild_git_history);

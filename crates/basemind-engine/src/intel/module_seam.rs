@@ -72,6 +72,47 @@ pub trait ModuleResolver: Send + Sync {
     /// `from . import views` imports `views.py`. `package` is the file the module itself resolved
     /// to, when the host already knows it.
     fn resolve_submodule(&self, importer: &str, package: Option<&RelPath>, import: &ImportEdge) -> ModuleAnswer;
+
+    /// Whether this engine answers over a corpus that must be sent before a resolution pass. The
+    /// default is `false`: an in-process engine reads the index directly.
+    fn wants_corpus(&self) -> bool {
+        false
+    }
+
+    /// Send the repository's indexed files, once before a pass. The stitch calls this only when
+    /// [`Self::wants_corpus`] is `true`, and before any concurrent [`Self::resolve`] call, so an
+    /// implementation may replace its corpus without locking it.
+    fn prime(&self, _files: &[String]) {}
+
+    /// Whether a miss is a failure the scan must report, not a fallback. The host sets this from
+    /// `[components] on_missing = "fail"`.
+    fn required(&self) -> bool {
+        false
+    }
+
+    /// Why the last lookup could not be answered by this engine, when it is [`Self::required`].
+    /// `None` when every lookup it received was answered (or it received none).
+    fn failure(&self) -> Option<String> {
+        None
+    }
+}
+
+/// A host's factory for the module resolver an installed component backs, keyed by the
+/// workspace root (the repository whose `[components]` decides it).
+pub type ResolverFactory = dyn Fn(&std::path::Path) -> Option<std::sync::Arc<dyn ModuleResolver>> + Send + Sync;
+
+static HOST: std::sync::OnceLock<std::sync::Arc<ResolverFactory>> = std::sync::OnceLock::new();
+
+/// Install the process-global component host. Called once by the binary; later calls are ignored,
+/// and a library embedder that installs none gets the engines compiled into the core.
+pub fn install_host(factory: std::sync::Arc<ResolverFactory>) {
+    let _ = HOST.set(factory);
+}
+
+/// The module resolver `root`'s installed component backs, when a host was installed and answers.
+#[must_use]
+pub fn host_resolver(root: &std::path::Path) -> Option<std::sync::Arc<dyn ModuleResolver>> {
+    HOST.get()?.as_ref()(root)
 }
 
 #[cfg(test)]

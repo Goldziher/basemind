@@ -192,6 +192,87 @@ Example:
 
 Next: `basemind models prefetch` to download them.";
 
+/// `basemind component list`.
+pub const COMPONENT_LIST: &str = "\
+When to use: you want to know which engine components this build can run, what state each is in on
+this machine, and where its archive lives.
+
+Returns: one row per component the lock names for this machine, with its kind, version, state
+(installed, available, missing, corrupt, incompatible), root (cache or read-only store), size and
+contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`.
+Never downloads.
+
+Example:
+  basemind component list --json
+
+Next: `basemind component install <name>` to download one.";
+
+/// `basemind component install`.
+pub const COMPONENT_INSTALL: &str = "\
+When to use: a component the repository needs is missing, or you want to prepare a cache before a
+scan (or before going offline).
+
+Returns: one row per component with its version, cache or store root and path. The archive is
+verified against the embedded lock\'s size and SHA-256 before it is unpacked, then its manifest and
+signature, so a component the lock does not list is refused without a download. `--all-for-repo`
+installs what this repository\'s `[components]` table enables.
+
+Example:
+  basemind component install resolver-python
+
+Next: `basemind component doctor` to check that it starts.";
+
+/// `basemind component update`.
+pub const COMPONENT_UPDATE: &str = "\
+When to use: you want the locked artifact re-downloaded, replacing a cached copy (a repair after a
+failed install, or a cache refresh).
+
+Returns: the same rows as `component install`. With no names, every installed component is
+refreshed. A copy in a read-only store is verified and left alone.
+
+Example:
+  basemind component update resolver-python
+
+Next: `basemind component list` to see the new state.";
+
+/// `basemind component remove`.
+pub const COMPONENT_REMOVE: &str = "\
+When to use: reclaiming disk, or dropping a component this machine should not run.
+
+Returns: the cache paths removed. Only the writable cache is touched; a component served from a
+read-only store is never deleted.
+
+Example:
+  basemind component remove resolver-python
+
+Next: `basemind component list` to confirm it is gone.";
+
+/// `basemind component doctor`.
+pub const COMPONENT_DOCTOR: &str = "\
+When to use: a component misbehaves, or before trusting one on a new machine.
+
+Returns: one row per component with its state, cache root and whether it started. Each is verified,
+spawned and handshaken (its identity and protocol must match the verified manifest). Never
+downloads; exits 1 when one fails, so it can gate CI.
+
+Example:
+  basemind component doctor resolver-python
+
+Next: `basemind component install <name>` when a component is missing or corrupt.";
+
+/// `basemind component prune`.
+pub const COMPONENT_PRUNE: &str = "\
+When to use: the component cache has grown with objects no lock references, or with components no
+recent scan loaded.
+
+Returns: the cache paths deleted. By default only objects the lock no longer references are
+deleted; `--older-than-days N` also drops objects unused for N days.
+
+Example:
+  basemind component prune --older-than-days 30
+
+Next: `basemind cache stats` for the machine-global cache totals.";
+
 /// `basemind models prefetch`.
 pub const MODELS_PREFETCH: &str = "\
 When to use: before going offline, or when baking a CI image, so the first scan or search does not

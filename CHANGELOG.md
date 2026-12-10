@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `[components]` in `basemind.toml` and `basemind component list|install|update|remove|doctor|prune`: the user surface of the download-on-demand helper model (ADR-0063). The table sets `install = "auto" | "never"`, `on_missing = "fallback" | "fail"`, the `enable` / `disable` sets, `idle_exit_secs` and the per-helper `memory_mb` / `deadline_secs`. A scan wires the installed module component into the cross-file stitch through the process-global host, reading `resolver-python` from the locked registry on store open, so the CLI, `rescan`, the watcher and the daemon's workspace all use it; `enable` feeds `component install --all-for-repo`. `index_status` gains `components` (installed / missing / degraded counts, one row each, and the install `hint`), and the scan fails naming the component when `on_missing = "fail"` and a lookup could not be answered. `component doctor` verifies, spawns and handshakes without downloading.
+
 ### Fixed
 
 - On Windows a document worker that aborts is reported as `worker_crashed` instead of a resource-limit failure, and the PDF and Office evaluation fixtures are checked out byte for byte (`*.pdf` and `*.docx` are binary in `.gitattributes`), so line-ending conversion no longer corrupts them

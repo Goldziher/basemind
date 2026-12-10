@@ -261,6 +261,18 @@ pub(crate) fn stitch_module_edges(
     } else {
         Arc::new(NamespaceIndex::default())
     };
+    // A component that answers over the corpus gets it once, before the first lookup. ~keep
+    if let Some(resolver) = store.module_resolver()
+        && resolver.wants_corpus()
+    {
+        let mut files: Vec<String> = index_db
+            .indexed_paths()
+            .map(|paths| paths.into_iter().map(|path| path.as_str().to_owned()).collect())
+            .unwrap_or_default();
+        files.sort_unstable();
+        files.dedup();
+        resolver.prime(&files);
+    }
     let mut batch = BudgetedWriter::new(index_db, COMMIT_BATCH, "module stitch");
     let mut rows = 0usize;
     for chunk in keys.chunks(RESOLVE_CHUNK_IMPORTERS) {

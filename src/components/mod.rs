@@ -20,7 +20,9 @@
 pub mod cache;
 pub mod host;
 pub mod network;
+pub mod status;
 pub mod store;
+pub mod wire;
 
 #[cfg(test)]
 mod tests;
@@ -278,6 +280,23 @@ pub struct Installed {
     pub from_store: bool,
 }
 
+/// One component the lock lists, with what a listing needs without downloading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    /// The component's name.
+    pub name: String,
+    /// The version the lock pins.
+    pub version: String,
+    /// The target triple this entry is built for.
+    pub target: String,
+    /// The archive's size in bytes.
+    pub size: u64,
+    /// Every contract the component provides, by contract name.
+    pub provides: Vec<String>,
+    /// Whether the lock delivers this artifact by download rather than by linking it in.
+    pub download: bool,
+}
+
 /// What the cache and stores currently hold for one component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
@@ -494,6 +513,30 @@ impl Registry {
         names.sort_unstable();
         names.dedup();
         names
+    }
+
+    /// Every artifact the lock lists, sorted by component then target.
+    #[must_use]
+    pub fn entries(&self) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = self
+            .lock
+            .artifacts
+            .iter()
+            .map(|entry| Entry {
+                name: entry.identity.component.clone(),
+                version: entry.identity.version.clone(),
+                target: entry.identity.target.clone(),
+                size: entry.size,
+                provides: entry
+                    .provides
+                    .iter()
+                    .map(|provided| provided.contract.clone())
+                    .collect(),
+                download: matches!(entry.mode, alef_component_runtime::ComponentDeliveryMode::Download),
+            })
+            .collect();
+        entries.sort_by(|left, right| left.name.cmp(&right.name).then_with(|| left.target.cmp(&right.target)));
+        entries
     }
 
     /// The lock entry `name` installs on this target.

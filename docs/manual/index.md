@@ -23,6 +23,7 @@ disagree.
 | `basemind manual paging` | `limit`, `cursor`, token budgets and how a cut result says so. |
 | `basemind manual tool-call-budgets` | Latency, result-size, paging and cancellation budgets of every tool call. |
 | `basemind manual cli` | Read-only lookups from a script: `--root`, JSON, exit status, partial and unresolved answers. |
+| `basemind manual components` | Downloadable engine helpers: `basemind component`, `[components]`, fallback and offline rules. |
 | `basemind manual setup` | Onboarding, the MCP server, grammars, hooks, cache and admin commands. |
 | `basemind manual data` | Where basemind keeps its data on each platform, and how to uninstall it. |
 | `basemind manual exit-codes` | What each CLI exit status means. |

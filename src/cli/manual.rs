@@ -33,6 +33,7 @@ macro_rules! pages {
 pages!(
     "code",
     "resolution",
+    "components",
     "git",
     "documents",
     "memory",

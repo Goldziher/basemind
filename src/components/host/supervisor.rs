@@ -15,7 +15,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -143,8 +143,8 @@ pub struct Supervisor {
     opener: Arc<dyn HelperOpener>,
     installer: Installer,
     options: SupervisorOptions,
-    /// The corpus a module component answers over, from the options.
-    module_index: Arc<Vec<String>>,
+    /// The corpus a module component answers over; replaced by [`Supervisor::set_module_index`].
+    module_index: RwLock<Arc<Vec<String>>>,
     sessions: Mutex<AHashMap<String, Arc<Session>>>,
     /// Components whose install failed, with the reason: the supervisor lives one scan, so a
     /// download that failed is not attempted again on every call.
@@ -186,7 +186,7 @@ impl Supervisor {
     }
 
     fn build(options: SupervisorOptions, opener: Arc<dyn HelperOpener>, installer: Installer) -> Arc<Self> {
-        let module_index = Arc::clone(&options.module_index);
+        let module_index = RwLock::new(Arc::clone(&options.module_index));
         Arc::new(Self {
             opener,
             installer,
@@ -196,6 +196,20 @@ impl Supervisor {
             failed_installs: Mutex::new(AHashMap::new()),
             monitor: AtomicBool::new(false),
         })
+    }
+
+    /// Bring `component`'s child up and complete the handshake and identity check, sending no
+    /// request. `doctor` uses it: a component that spawns, describes itself as its verified
+    /// manifest says and speaks the protocol is healthy.
+    ///
+    /// # Errors
+    ///
+    /// The same failures a real call would report: no verified install, a child that will not
+    /// start, a refused describe, or an identity that does not match the manifest.
+    pub fn probe(self: &Arc<Self>, component: &str) -> Result<(), HostError> {
+        let session = self.session(component)?;
+        let mut state = session.state.lock().unwrap_or_else(PoisonError::into_inner);
+        session.ensure_sidecar(&mut state)
     }
 
     /// The options this supervisor was built with.
@@ -249,7 +263,9 @@ impl Supervisor {
             env_passthrough: self.options.env_passthrough.clone(),
             opener: Arc::clone(&self.opener),
             state: Mutex::new(State::default()),
-            module_index: Arc::clone(&self.module_index),
+            module_index: Mutex::new(Arc::clone(
+                &self.module_index.read().unwrap_or_else(PoisonError::into_inner),
+            )),
             indexed: AtomicBool::new(false),
         });
         let mut sessions = self.sessions();
@@ -291,6 +307,18 @@ impl Supervisor {
         reply
     }
 
+    /// Replace the corpus a module component answers over. Every live child is told again on its
+    /// next module call, because a new index can name files the previous one did not.
+    pub fn set_module_index(&self, files: Vec<String>) {
+        let files = Arc::new(files);
+        *self.module_index.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&files);
+        let sessions: Vec<Arc<Session>> = self.sessions().values().cloned().collect();
+        for session in sessions {
+            *session.module_index.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&files);
+            session.indexed.store(false, Ordering::Relaxed);
+        }
+    }
+
     /// Answer `lookups` through `component`'s helper as module lookups.
     ///
     /// Never fails: a component-wide failure is reported once in the reply and every target is
@@ -303,7 +331,7 @@ impl Supervisor {
         let session = match self.session(component) {
             Ok(session) => session,
             Err(error) => {
-                reply.failed = Some(error.degrade().to_owned());
+                reply.failed = Some(error.to_string());
                 return reply;
             }
         };
@@ -323,7 +351,7 @@ impl Supervisor {
                         chunk.len()
                     ));
                 }
-                Err(error) => reply.failed = Some(error.degrade().to_owned()),
+                Err(error) => reply.failed = Some(error.to_string()),
             }
         }
         reply
@@ -446,7 +474,7 @@ pub(super) struct Session {
     opener: Arc<dyn HelperOpener>,
     state: Mutex<State>,
     /// The corpus sent once per child; empty until the host provides one.
-    module_index: Arc<Vec<String>>,
+    module_index: Mutex<Arc<Vec<String>>>,
     /// Whether this child has been sent the corpus. Reset whenever a new child is installed.
     indexed: AtomicBool,
 }
@@ -572,8 +600,9 @@ impl Session {
         if self.indexed.load(Ordering::Relaxed) {
             return Ok(());
         }
+        let files = Arc::clone(&self.module_index.lock().unwrap_or_else(PoisonError::into_inner));
         let request = Request::Index(ModuleIndex {
-            files: (*self.module_index).clone(),
+            files: (*files).clone(),
         });
         match decode_response(&self.call_request(&request, Vec::new())?)? {
             Response::Indexed => {

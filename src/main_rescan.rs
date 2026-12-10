@@ -1,4 +1,6 @@
-use super::main_scan::{capped, interrupted, reclaim_after_scan, scan_streaming, sync_git_history_after_scan};
+use super::main_scan::{
+    capped, interrupted, reclaim_after_scan, required_component, scan_streaming, sync_git_history_after_scan,
+};
 use super::*;
 
 pub(super) fn cmd_rescan(
@@ -82,6 +84,7 @@ pub(super) fn cmd_rescan(
     if report.cap_hit {
         return capped(&mut out, &report, verbosity);
     }
+    required_component(&report)?;
     // As in `cmd_scan`: the maintenance below runs even when the summary cannot be written.
     let summary = output.summary(&mut out, root, &report, started, None, None);
     render::render_deps_unavailable(&mut out, &report.deps_unavailable, verbosity);
