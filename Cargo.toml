@@ -156,6 +156,11 @@ code-intel-python = ["basemind-engine/code-intel-python", "code-intel-stack"]
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
+# The shipped core (ADR-0063): everything that answers without a model or a heavy engine, plus the
+# component host. `full` still links every engine for parity tests and distributors; `scripts/
+# check-core-size.sh` gates this set (#844).
+slim = ["comms", "code-intel-js", "code-intel-stack"]
+
 full = ["documents", "documents-ocr", "documents-heic", "documents-ner", "memory", "comms", "code-intel", "code-search"]
 
 test-support = ["basemind-engine/test-support"]
