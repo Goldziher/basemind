@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use super::DocLanguageConfidence;
+use super::{DocEntity, DocKeyword, DocLanguageConfidence, DocSummary};
 
 pub(super) fn map_language_confidences(input: Vec<xberg::types::LanguageConfidence>) -> Vec<DocLanguageConfidence> {
     input
@@ -15,6 +15,42 @@ pub(super) fn map_language_confidences(input: Vec<xberg::types::LanguageConfiden
             reliable: language.reliable,
         })
         .collect()
+}
+
+/// xberg's keywords as the blob stores them. Shared by both extraction paths, so a document's
+/// keyword rows depend on its text and not on which extractor produced it.
+pub(super) fn keyword_rows(input: Vec<xberg::keywords::Keyword>) -> Vec<DocKeyword> {
+    input
+        .into_iter()
+        .map(|keyword| DocKeyword {
+            text: keyword.text,
+            score: keyword.score,
+            algorithm: keyword_algorithm_str(&keyword.algorithm).to_string(),
+        })
+        .collect()
+}
+
+/// xberg's entities as the blob stores them; see [`keyword_rows`].
+pub(super) fn entity_rows(input: Vec<xberg::types::entity::Entity>) -> Vec<DocEntity> {
+    input
+        .into_iter()
+        .map(|entity| DocEntity {
+            category: entity_category_str(entity.category).into_owned(),
+            text: entity.text,
+            start: entity.start,
+            end: entity.end,
+            confidence: entity.confidence,
+        })
+        .collect()
+}
+
+/// xberg's summary as the blob stores it; see [`keyword_rows`].
+pub(super) fn summary_row(summary: xberg::DocumentSummary) -> DocSummary {
+    DocSummary {
+        text: summary.text,
+        strategy: summary.strategy.to_string(),
+        token_count: summary.token_count,
+    }
 }
 
 /// Stable lowercase tag for xberg's `KeywordAlgorithm`. We avoid `Display`

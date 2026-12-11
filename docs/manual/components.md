@@ -17,12 +17,20 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 | `documents` | Markdown (`.md`, `.markdown`), plain text (`.txt`, `.log`) and Jupyter notebooks (`.ipynb`) | xberg |
 
 `documents` answers the extracted text of a file, not chunks: the core cuts what it receives with its
-own chunker, which is why the helper and the built-in extractor agree on a plain-text document
-chunk for chunk. A format the helper does not cover is declined, and the built-in extractor answers
-it. A file the helper tried and failed to extract is logged with the reason and counted under
-`docs_degraded`, and the scan carries on with the built-in text rather than losing the document. This
-release still links xberg in the core; moving the scan pipeline onto the helper is the next slice
-(#855).
+own chunker, by the same rule the built-in extractor uses. A file that is its own UTF-8 text — a
+`.txt` or `.log` — is cut from the file by both paths, chunk for chunk. A text file that is not its
+own UTF-8 text (a BOM-prefixed UTF-16 `.txt`, say) is decoded by xberg and cut linearly by both, so
+its chunk boundaries match too. Markdown and notebooks are cut linearly from the helper's text, where
+the built-in path cuts them where xberg's splitter says, so their chunk boundaries can differ.
+
+A format the helper does not cover is declined, and the built-in extractor answers it. A file the
+helper tried and failed to extract — including an answer that arrived past
+`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted
+under `docs_degraded`, and the scan carries on with the built-in text. That fallback can fail too:
+when the built-in extraction then times out or rejects the file, the document is not indexed and is
+not counted under `docs_degraded`; the scan reports it as a timed-out or failed document instead. A
+spent `[documents] phase_budget_secs` defers the document before either extractor runs. This release
+still links xberg in the core; moving the scan pipeline onto the helper is the next slice (#855).
 
 ## `basemind component`
 

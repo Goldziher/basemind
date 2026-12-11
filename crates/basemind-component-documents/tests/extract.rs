@@ -3,8 +3,8 @@
 
 use basemind_component_documents::{COMPONENT, DocumentsComponent, Format, extract};
 use basemind_component_protocol::{
-    BasemindComponent, BatchFile, ExtractBatch, ExtractOutcome, Request, Response, decode_describe, decode_response,
-    encode_request, sidecar::pack_call,
+    BasemindComponent, BatchFile, Configure, ExtractBatch, ExtractOutcome, Request, Response, decode_describe,
+    decode_response, encode_request, sidecar::pack_call,
 };
 
 /// The fixture `name` under `tests/fixtures`.
@@ -103,7 +103,8 @@ fn a_batch_answers_one_outcome_per_file_in_order() {
         },
     ];
     let header = encode_request(&Request::Extract(ExtractBatch {
-        config_id: 1,
+        // No `Configure` arrived, so the session's generation is the host's unconfigured `0`.
+        config_id: 0,
         engine: "xberg".to_string(),
         files,
     }))
@@ -148,6 +149,71 @@ fn a_file_whose_body_does_not_match_its_digest_fails() {
     };
     assert!(
         matches!(&result.items[0], ExtractOutcome::Failed(reason) if reason.contains("digest")),
+        "{:?}",
+        result.items
+    );
+}
+
+/// One extraction batch of the Markdown fixture, built under `config_id`.
+fn markdown_batch(config_id: u64, bytes: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let header = encode_request(&Request::Extract(ExtractBatch {
+        config_id,
+        engine: "xberg".to_string(),
+        files: vec![BatchFile {
+            path: "docs/guide.md".to_string(),
+            language: "text/markdown".to_string(),
+            digest: blake3::hash(bytes).to_hex().to_string(),
+            start: 0,
+            len: u32::try_from(bytes.len()).expect("a fixture fits a u32"),
+        }],
+    }))
+    .expect("encode");
+    let payload = pack_call(&header, bytes).expect("pack");
+    let (header, body) = basemind_component_protocol::sidecar::unpack_call(&payload).expect("split");
+    (header.to_vec(), body.to_vec())
+}
+
+/// The batch names the configuration generation it was built under: a batch from another generation
+/// is not extracted, because the configuration it assumed is no longer the session's.
+#[test]
+fn a_batch_from_another_configuration_generation_fails_every_file() {
+    let bytes = fixture("guide.md");
+    let component = DocumentsComponent::new();
+    let configure = encode_request(&Request::Configure(Configure {
+        config_id: 4,
+        fingerprint: "f".to_string(),
+        toml: String::new(),
+    }))
+    .expect("encode");
+    let answer = component.call(&configure, &[]).expect("a configure");
+    assert_eq!(
+        decode_response(&answer).expect("decode"),
+        Response::Configured,
+        "the session records the generation"
+    );
+
+    let (header, body) = markdown_batch(4, &bytes);
+    let answer = component.call(&header, &body).expect("a call");
+    let Response::Extracted(result) = decode_response(&answer).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    assert!(
+        matches!(result.items[0], ExtractOutcome::Extracted { .. }),
+        "the configured generation extracts: {:?}",
+        result.items
+    );
+
+    let (header, body) = markdown_batch(5, &bytes);
+    let answer = component.call(&header, &body).expect("a call");
+    let Response::Extracted(result) = decode_response(&answer).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    assert!(
+        matches!(
+            &result.items[0],
+            ExtractOutcome::Failed(reason)
+                if reason.contains("generation 5") && reason.contains("generation 4")
+        ),
         "{:?}",
         result.items
     );

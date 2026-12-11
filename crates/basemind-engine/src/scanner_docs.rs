@@ -300,6 +300,9 @@ pub(crate) fn extract_and_persist_doc(
 /// for. A helper that fails is logged with the reason and the install hint, and the document is
 /// marked degraded so the scan summary counts it — the scan carries on with the built-in text rather
 /// than losing the file (ADR-0063, #855).
+///
+/// A spent document-phase budget defers the document before either extractor runs, so a pass that
+/// answers every document from the helper still honours `[documents] phase_budget_secs`.
 fn extract_document(
     store: &Store,
     rel: &str,
@@ -312,7 +315,7 @@ fn extract_document(
     let Some(extractor) = store.document_extractor() else {
         return builtin().map(|doc| (doc, false));
     };
-    match crate::extract::doc::extract_with_component(abs, rel, mime_type, doc_config, extractor.as_ref()) {
+    match crate::extract::doc::extract_with_component(abs, rel, mime_type, doc_config, extractor.as_ref())? {
         ComponentDoc::Extracted(doc) => Ok((*doc, false)),
         ComponentDoc::NotUsed => builtin().map(|doc| (doc, false)),
         ComponentDoc::Failed(reason) => {

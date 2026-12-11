@@ -60,6 +60,13 @@ impl DocumentExtractor for DocumentHelperProxy {
             .map(outcome)
             .collect()
     }
+
+    fn begin_pass(&self) {
+        // The store outlives one pass under the watcher and the daemon: the supervisor's per-pass
+        // install failures go with it, or a component installed since would be reported missing for
+        // as long as the store stays open.
+        self.supervisor.begin_pass();
+    }
 }
 
 /// One wire outcome as the engine's: the text, a decline, or the reason it failed.

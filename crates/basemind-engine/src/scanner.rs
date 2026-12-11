@@ -214,6 +214,18 @@ impl ScanStats {
     }
 }
 
+/// The single end-of-drive line that replaces a warning per deferred document; `None` when nothing was
+/// deferred. Per-file detail stays at debug level.
+#[cfg(feature = "documents")]
+pub(crate) fn deferral_summary(deferred: usize, phase_budget_secs: u64) -> Option<String> {
+    (deferred > 0).then(|| {
+        format!(
+            "{deferred} documents deferred to the next scan (document-phase budget {phase_budget_secs}s \
+             or abandoned-extraction cap reached; see [documents] phase_budget_secs, max_abandoned_extractions)"
+        )
+    })
+}
+
 /// Per-file result. Every file the scanner *considered* shows up here.
 /// SkippedNoLang is included so callers can render or hide it via verbosity.
 #[derive(Debug, Clone)]

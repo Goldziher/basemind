@@ -49,7 +49,7 @@ producer_language = "executable"
 producer_dir = "crates/basemind-component-documents"
 provides = [{ contract = "basemind", implementation = "DocumentsComponent" }]
 targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
-executable = { build = "sh ../../scripts/build-component.sh documents {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+executable = { build = "bash ../../scripts/build-component.sh documents {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
   "crates/basemind-component-documents",
   "crates/basemind-component-protocol",
 ] }

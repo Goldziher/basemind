@@ -59,6 +59,12 @@ pub enum DocumentOutcome {
 pub trait DocumentExtractor: Send + Sync {
     /// Extract `files`, one outcome each, in order.
     fn extract(&self, files: &[DocumentInput<'_>]) -> Vec<DocumentOutcome>;
+
+    /// One pass begins over this extractor: forget what the previous pass recorded about the
+    /// component it asks. A store outlives a pass under the watcher and the daemon, so a verify that
+    /// failed before the component was installed must be attempted again instead of reported for the
+    /// rest of the store's life.
+    fn begin_pass(&self) {}
 }
 
 /// A host's factory for the document extractor an installed component backs, keyed by the workspace
