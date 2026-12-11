@@ -177,7 +177,7 @@ impl ModuleResolver {
             "proto" => Some(Self::Proto(ProtoImports)),
             "starlark" => Some(Self::Starlark(StarlarkLoads)),
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
-            "bash" => Some(Self::Shell(ShellSources)),
+            "bash" => Some(Self::Shell(ShellSources::default())),
             "java" => Some(Self::Java(JavaPackages::default())),
             "csharp" => Some(Self::CSharp(CSharpNamespaces)),
             "kotlin" => Some(Self::Kotlin(KotlinNamespaces)),
@@ -222,18 +222,21 @@ impl ModuleResolver {
 
 impl ModuleResolver {
     /// Bind the references `importer` left unbound (read from its resolution blob `content_hash`)
-    /// across files, for the languages whose scope spans several files. The edges are cross-file definition edges, not file edges: a name
-    /// used from a sibling is no import, and sibling files that use each other would read as a cycle.
+    /// across files, for the languages whose scope spans several files (a Terraform module directory, a
+    /// shell `source` closure). The edges are cross-file definition edges, not file edges: a name used
+    /// from a sibling is no import, and sibling files that use each other would read as a cycle.
     fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, content_hash: &str) -> Join {
-        if !matches!(self, Self::Terraform(_) | Self::Go(_)) {
-            return Join::default();
-        }
-        let Ok(Some(refs)) = store.read_resolved_by_hex(content_hash) else {
-            return Join::default();
-        };
+        let refs = || store.read_resolved_by_hex(content_hash).ok().flatten();
         match self {
-            Self::Terraform(resolver) => resolver.join(store, probe, importer, &refs),
-            Self::Go(resolver) => resolver.join(store, probe, importer, &refs),
+            Self::Terraform(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, &refs)
+            }),
+            Self::Go(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, &refs)
+            }),
+            Self::Shell(resolver) => refs().map_or_else(Join::default, |refs| {
+                resolver.join(store, probe, importer, content_hash, &refs)
+            }),
             _ => Join::default(),
         }
     }

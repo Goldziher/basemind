@@ -29,7 +29,9 @@
 ;; followed beyond the same-name match.
 ;;
 ;; `source` and `.` bind nothing here: the extractor records them as import rows and the file
-;; import graph links the files, so this ruleset adds no import edge of its own.
+;; import graph links the files, so this ruleset adds no import edge of its own. A command no
+;; function of the file defines is left unbound, and the `source` join binds it to a function of a
+;; script the file sources.
 ;; ================================================================================================
 
 ;;;;;;;;;;;;;;;;;;;

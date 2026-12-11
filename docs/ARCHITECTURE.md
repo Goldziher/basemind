@@ -450,6 +450,24 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   every package directory the import resolver consulted are probes. The Bash and Starlark `source`
   joins reuse the same unbound and export facts with their own reader and their own sets of declaring
   files.
+
+  module. The Go package join reuses the same unbound and export facts with its own reader and its
+  own sets of declaring files.
+- **Bash `source` and Starlark `load`.** A shell script that sources another (`source`, `.`) can
+  call its functions, and the sourced script can source more. Shell files record their functions as
+  exports and, when they source anything, the commands no in-file edge uses as unbound references
+  (`intel/stackgraph_bash.rs`). The `source` join (`intel::module_shell::source_join`) reads the
+  importer's closure in levels (the scripts it sources, the scripts those source, to 4 levels and
+  64 scripts, a script reached twice kept at the nearer level) and binds each unbound command to the
+  functions of that name at the nearest level that has one; a function defined in the file binds in
+  the file first, so it shadows a sourced one. Every path the closure consulted is a probe of the
+  importer. A Starlark `load("//pkg:defs.bzl", "sym", alias = "other")` is an import per loaded
+  symbol (the bound name is the string or the keyword, the imported name the loaded symbol, the
+  specifier the label) and the file records its top-level `def` names and non-underscore top-level
+  assignments as exports (`intel/stackgraph_starlark.rs`). The binding stitch resolves the label
+  with the same rules as the module stitch (`StarlarkLabels`, `intel/module_starlark.rs`) and
+  redirects the uses of the loaded name to the export, as for Python and Java imports; a private
+  `_name` is no export, so it never binds.
 - **Probe index.** The stitch also records what each importer depended on. `import_targets` keeps
   the stitch result per import binding, and `importers_by_probe` maps every path the resolver
   consulted to the importers that consulted it: hit targets, every re-export hop file, failed

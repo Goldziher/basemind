@@ -5,10 +5,17 @@
 //! is a file at the root. A label into another repository (`@rules_python//...`, `@@repo//...`) is
 //! external; `@//pkg:f.bzl` names the main repository and reads as `//pkg:f.bzl`. A label whose
 //! file is not indexed is unresolved. The candidate is recorded as a probe.
+//!
+//! The same labels name the files the symbols of a `load()` bind in
+//! ([`StarlarkLabels`], the specifier resolver of the binding stitch).
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir};
+#[cfg(feature = "code-intel-stack")]
+use crate::intel::{model::ImportEdge, resolver::ProbeSet};
+#[cfg(feature = "code-intel-stack")]
+use crate::path::RelPath;
 
 /// Resolves the `load()` statements of Starlark files.
 #[derive(Default)]
@@ -31,25 +38,50 @@ impl StarlarkLoads {
     }
 }
 
+/// Resolves the label of a loaded symbol to the file the symbol is defined in.
+#[cfg(feature = "code-intel-stack")]
+#[derive(Default)]
+pub struct StarlarkLabels;
+
+#[cfg(feature = "code-intel-stack")]
+impl StarlarkLabels {
+    /// The file `import`'s label names, recorded as a probe whether or not it is indexed; `None`
+    /// for a label of another repository or one that names no file.
+    pub(crate) fn resolve(&self, importer: &str, import: &ImportEdge, probes: &mut ProbeSet) -> Option<RelPath> {
+        let rel = RelPath::from(main_repository_file(importer, &import.specifier)?.as_str());
+        probes.insert_rel(&rel);
+        Some(rel)
+    }
+}
+
 fn resolve_label(probe: &mut Probe<'_>, importer: &str, label: &str) -> ModuleTarget {
-    let main_repository;
-    let label = match label.strip_prefix("@//") {
-        Some(rest) => {
-            main_repository = format!("//{rest}");
-            main_repository.as_str()
-        }
-        None => label,
-    };
-    if label.starts_with('@') {
+    if is_external(label) {
         return ModuleTarget::External;
     }
-    let Some(file) = label_file(importer, label) else {
+    let Some(file) = main_repository_file(importer, label) else {
         return ModuleTarget::Unresolved;
     };
     if probe.indexed(&file) {
         ModuleTarget::Files(vec![file])
     } else {
         ModuleTarget::Unresolved
+    }
+}
+
+/// Whether `label` names another repository (`@rules_python//...`; `@//...` is the main one).
+fn is_external(label: &str) -> bool {
+    label.starts_with('@') && !label.starts_with("@//")
+}
+
+/// The repo-relative path the label `label` of `importer` names in the main repository, `None` for a
+/// label of another repository or one that names no file. The file may not be indexed.
+pub(crate) fn main_repository_file(importer: &str, label: &str) -> Option<String> {
+    if is_external(label) {
+        return None;
+    }
+    match label.strip_prefix("@//") {
+        Some(rest) => label_file(importer, &format!("//{rest}")),
+        None => label_file(importer, label),
     }
 }
 
@@ -64,6 +96,10 @@ fn label_file(importer: &str, label: &str) -> Option<String> {
     };
     (!name.is_empty() && !name.split('/').any(|part| part == "..")).then(|| join(package, name))
 }
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "module_starlark_load_tests.rs"]
+mod load_tests;
 
 #[cfg(test)]
 mod tests {

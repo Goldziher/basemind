@@ -21,8 +21,9 @@
 ;; default are looked up in the scope the function is written in, so they do not see its parameters.
 ;;
 ;; `load("//pkg:file.bzl", "symbol", alias = "other")` binds `symbol` and `alias` in the module at
-;; the string and the keyword. The import row and the file edge to the loaded file are the
-;; extractor's and the module resolver's, so these rules add no edge to another file.
+;; the string and the keyword. These rules add no edge to another file: the import row, the file
+;; edge to the loaded file and the redirect of a use to the loaded definition are the binding
+;; stitch's, over the import and export facts read from the same parse tree.
 ;;
 ;; A target is the string of the `name` argument of a call at the top of a file, or of an assigned
 ;; call. A string `":name"` in an argument of such a call, alone, in a list or in a sum of lists,

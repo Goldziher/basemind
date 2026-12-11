@@ -25,6 +25,11 @@
 //! names (a `_test.go` file is no target of an import). An assertion must list exactly the
 //! definitions found in the file and across files.
 //!
+//! The Starlark and Bash fixtures are joined too, by [`script_join`]: a `load()` symbol binds to the
+//! export of the file its label names, and an unbound shell command to a function of a script the
+//! file sources, directly or through other scripts. As for Terraform, an assertion then lists every
+//! definition found, the `load` statement of a loaded name included.
+//!
 //! The Java and Python fixtures are adapted from the stack-graphs test suites (MIT OR Apache-2.0)
 //! through tsg_indexer; see `ATTRIBUTIONS.md`.
 
@@ -39,6 +44,9 @@ use crate::intel::module_go::is_package_file;
 use crate::intel::module_go::package_join::{self, GoFile};
 use crate::intel::module_terraform::directory_join::{DeclaringFile, JoinedEdge, ModuleSource, bind, module_blocks};
 use crate::intel::module_terraform::{is_module_file, source_dir};
+
+#[path = "stackgraph_script_join_tests.rs"]
+mod script_join;
 
 /// Fixtures root, relative to this crate.
 const FIXTURES: &str = "../../tests/fixtures/tsg";
@@ -182,7 +190,7 @@ fn section_path(src: &str, line: usize) -> String {
 
 /// Whether the sections of a multi-file fixture of `lang` are joined across files.
 fn joins_across_files(lang: LangId) -> bool {
-    matches!(lang, "hcl" | "terraform" | "go")
+    matches!(lang, "hcl" | "terraform" | "go" | "starlark" | "bash")
 }
 
 /// The module path the imports of a Go fixture are written under.
@@ -197,6 +205,8 @@ fn directory_of(path: &str) -> &str {
 fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
     if lang == "go" {
         join_go_sections(resolved)
+    } else if matches!(lang, "starlark" | "bash") {
+        script_join::join_sections(lang, resolved)
     } else {
         join_module_sections(lang, resolved)
     }

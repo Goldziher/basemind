@@ -55,7 +55,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 12: Go files record their top-level declarations (methods as `Type.Method`), their imports, their
 ///   `package` clause and the references the file left unbound (bare names, and `pkg.Name` through an
 ///   import) for the package join.
-pub const RESOLVE_EPOCH: u16 = 12;
+/// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
+///   and shell files record their functions as exports and the commands they left unbound (when they
+///   `source` a script), which the `source` join binds across the scripts of the closure.
+pub const RESOLVE_EPOCH: u16 = 13;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
