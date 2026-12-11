@@ -12,7 +12,9 @@
 //!
 //! - [`crate::intel::module_rust`]: `mod` declarations and `crate::` / `self::` / `super::` paths
 //!   to module files.
-//! - [`crate::intel::module_go`]: import paths under the `go.mod` module to the package's files.
+//! - [`crate::intel::module_go`]: import paths under the `go.mod` module to the package's files, and
+//!   the names a file left unbound to the declarations of its package and of the packages it imports
+//!   ([`crate::intel::module_go::package_join`]), written as cross-file edges.
 //! - [`crate::intel::module_proto`]: `import` paths under a proto source root to the file.
 //! - [`crate::intel::module_starlark`]: `load` labels to the `.bzl` file.
 //! - [`crate::intel::module_terraform`]: a module's relative `source` to the module directory's files,
@@ -38,7 +40,7 @@ use crate::extract::FileMapL1;
 use crate::index::IndexDb;
 use crate::index::keys::EdgeKinds;
 use crate::intel::model::FileResolvedRefs;
-use crate::intel::module_go::{GoModules, is_package_file};
+use crate::intel::module_go::{GoModules, is_go_file};
 use crate::intel::module_java::JavaPackages;
 use crate::intel::module_namespaces::{CSharpNamespaces, KotlinNamespaces, NamespaceIndex, ScalaNamespaces};
 use crate::intel::module_php::PhpNamespaces;
@@ -165,7 +167,7 @@ impl ModuleResolver {
     /// ancestor walk of `IndexView::importers_probing` never reaches `""`, so the incremental pass
     /// probes it once for a batch touching such a path instead of once for every top-level path.
     pub(crate) fn lists_in_root(rel: &str) -> bool {
-        !rel.contains('/') && is_package_file(rel)
+        !rel.contains('/') && is_go_file(rel)
     }
 
     fn for_language(language: &str) -> Option<Self> {
@@ -223,11 +225,15 @@ impl ModuleResolver {
     /// across files, for the languages whose scope spans several files. The edges are cross-file definition edges, not file edges: a name
     /// used from a sibling is no import, and sibling files that use each other would read as a cycle.
     fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, content_hash: &str) -> Join {
-        let Self::Terraform(resolver) = self else {
+        if !matches!(self, Self::Terraform(_) | Self::Go(_)) {
+            return Join::default();
+        }
+        let Ok(Some(refs)) = store.read_resolved_by_hex(content_hash) else {
             return Join::default();
         };
-        match store.read_resolved_by_hex(content_hash) {
-            Ok(Some(refs)) => resolver.join(store, probe, importer, &refs),
+        match self {
+            Self::Terraform(resolver) => resolver.join(store, probe, importer, &refs),
+            Self::Go(resolver) => resolver.join(store, probe, importer, &refs),
             _ => Join::default(),
         }
     }
@@ -696,9 +702,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_top_level_go_package_file_changes_a_root_listing() {
+    fn only_a_top_level_go_file_changes_a_root_listing() {
         assert!(ModuleResolver::lists_in_root("app.go"));
-        assert!(!ModuleResolver::lists_in_root("app_test.go"));
+        assert!(ModuleResolver::lists_in_root("app_test.go"));
         assert!(!ModuleResolver::lists_in_root("cmd/main.go"));
         assert!(!ModuleResolver::lists_in_root("tsconfig.json"));
         assert!(!ModuleResolver::lists_in_root("main.rs"));

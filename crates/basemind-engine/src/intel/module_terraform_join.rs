@@ -74,11 +74,11 @@ pub(crate) fn bind(
             [root, module, output] if root == "module" => {
                 let wanted = format!("output.{output}");
                 for source in sources.iter().filter(|source| source.name == *module) {
-                    declared(&files_of(&source.dir), &wanted, None, reference.start, &mut edges);
+                    declared(files_of(&source.dir).iter(), &wanted, None, reference.start, &mut edges);
                 }
             }
             _ => declared(
-                siblings,
+                siblings.iter(),
                 &reference.qualified_name(),
                 Some(importer),
                 reference.start,
@@ -92,8 +92,14 @@ pub(crate) fn bind(
 }
 
 /// Add an edge for each export called `name` in `files`, leaving out the file `skip`.
-fn declared(files: &[DeclaringFile], name: &str, skip: Option<&str>, use_start: u32, out: &mut Vec<JoinedEdge>) {
-    for file in files.iter().filter(|file| Some(file.path.as_str()) != skip) {
+pub(crate) fn declared<'a>(
+    files: impl Iterator<Item = &'a DeclaringFile>,
+    name: &str,
+    skip: Option<&str>,
+    use_start: u32,
+    out: &mut Vec<JoinedEdge>,
+) {
+    for file in files.filter(|file| Some(file.path.as_str()) != skip) {
         out.extend(
             file.exports
                 .iter()

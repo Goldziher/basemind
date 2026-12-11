@@ -4,7 +4,7 @@
 //! The stack-graph pass binds a reference to a definition of the same file. A reference with no
 //! such definition is recorded as an [`UnboundRef`] (a qualified name path and the span of its last
 //! segment), and a declaration as an [`ExportEdge`] named by the same `.`-joined path, so a join over
-//! several files (the module directory of Terraform; Go packages and Bash `source` next) binds
+//! several files (the module directory of Terraform, the package of Go; Bash `source` next) binds
 //! the one to the other without reading either file again. Each language contributes a reader of its
 //! parse tree; a language with none records nothing.
 //!
@@ -14,7 +14,7 @@
 
 use ahash::AHashSet;
 
-use super::hcl;
+use super::{go, hcl};
 use crate::intel::model::{DegradedReason, FileResolvedRefs, UnboundRef};
 use crate::lang::LangId;
 
@@ -32,6 +32,10 @@ pub(super) fn populate(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>,
             end: reference.end,
         });
         record_unbound(candidates, out);
+    } else if lang == "go" {
+        go::facts(source, root, out);
+        let candidates = go::references(source, root, out);
+        record_unbound(candidates.into_iter(), out);
     }
 }
 
