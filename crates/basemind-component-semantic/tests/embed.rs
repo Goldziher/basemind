@@ -6,7 +6,9 @@ use basemind_component_protocol::{
     BasemindComponent, EmbedBatch, EmbedBatchResult, PROTOCOL_VERSION, Request, Response, decode_describe,
     decode_response, encode_request,
 };
-use basemind_component_semantic::{COMPONENT, ENGINE, SemanticComponent, embed, preset};
+use basemind_component_semantic::{
+    COMPONENT, ENGINE, SemanticComponent, VECTOR_ENGINE, VECTOR_ENGINE_VERSION, embed, preset,
+};
 
 /// The fixture `name` under `tests/fixtures`, as text.
 fn fixture(name: &str) -> String {
@@ -53,14 +55,18 @@ fn an_empty_text_is_refused_by_its_position() {
 }
 
 #[test]
-fn the_descriptor_names_the_component_the_engine_and_the_embed_capability() {
+fn the_descriptor_names_the_component_the_engine_and_its_capabilities() {
     let describe = decode_describe(&SemanticComponent::new().describe().expect("describe")).expect("decode");
     assert_eq!(describe.component, COMPONENT);
     assert_eq!(describe.protocol, PROTOCOL_VERSION);
-    assert_eq!(describe.capabilities.len(), 1);
+    assert_eq!(describe.capabilities.len(), 2);
     assert_eq!(describe.capabilities[0].capability, "embed");
     assert_eq!(describe.capabilities[0].engine, ENGINE);
     assert!(describe.capabilities[0].languages.is_empty());
+    // The vector operations own the datasets (ADR-0065); the row names the store engine, not xberg.
+    assert_eq!(describe.capabilities[1].capability, "vector");
+    assert_eq!(describe.capabilities[1].engine, VECTOR_ENGINE);
+    assert_eq!(describe.capabilities[1].engine_version, VECTOR_ENGINE_VERSION);
 }
 
 /// A batch travels through the component's `call`, and its empty form needs no model: the answer is

@@ -1,8 +1,6 @@
 //! Shared embedding engine for the memory + documents MCP tools.
 
 #[cfg(test)]
-mod component_parity_tests;
-#[cfg(test)]
 mod component_seam_tests;
 mod failure;
 mod load_failure;

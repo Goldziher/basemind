@@ -13,6 +13,14 @@ path = "src/main.rs"
 
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }
+# ~keep The helper owns the Lance datasets (ADR-0065, #854), so it opens them through the engine's
+# ~keep own store code instead of reimplementing the row mapping, the delete predicates and the
+# ~keep recorded version. `unstable-internals` exposes `lance` (the `basemind` crate enables it too);
+# ~keep `code-search` and `documents` are the two collections behind feature gates, and `memory` is
+# ~keep not needed because the memory collection's rows are not gated. This is the 173.6 MiB
+# ~keep LanceDB/DataFusion/Arrow tier, and it is the component's cost rather than the slim core's —
+# ~keep the size the split exists to move (docs/size-baseline.md).
+basemind-engine = { path = "../basemind-engine", features = ["unstable-internals", "code-search", "documents"] }
 # ~keep The embedding stack is the reason this helper exists (ADR-0063, #857). xberg is not a
 # ~keep workspace dependency; this repeats the engine's requirement exactly, plus the embedding
 # ~keep feature the core's `intelligence` tier turns on.
@@ -24,6 +32,7 @@ xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-fe
 
 [dev-dependencies]
 basemind-component-conformance = { path = "../basemind-component-conformance" }
+tempfile = "3"
 
 [lints]
 workspace = true

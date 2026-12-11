@@ -28,6 +28,7 @@ mod memory;
 pub mod runtime;
 pub mod schema;
 pub mod session;
+pub mod stats;
 
 pub use batch::{BATCH_MAX_DOCS, BATCH_MAX_ROWS, PendingBatch, SCAN_RETENTION};
 pub use memory::MemoryStamps;
@@ -146,6 +147,12 @@ fn lock_open(dir: &Path, wait: std::time::Duration) -> Result<Option<crate::stor
 /// 1000 so every store a minor-numbered binary wrote (`schema_ver` = the minor) reads as older.
 /// 1001: `docs` gained the nullable `package` and `package_version` columns (ADR-0049).
 pub const VECTOR_STORE_VER: u32 = 1001;
+
+/// The LanceDB release this build links, for a helper's capability row (ADR-0063): alef's lock pins
+/// the build, and this says which engine a `vector` capability answers with. Keep it in step with
+/// the `lancedb` pin in `crates/basemind-engine/Cargo.toml`; a bump that changes what is serialized
+/// moves [`VECTOR_STORE_VER`] in this same file, so the two are reviewed together.
+pub const LANCEDB_VERSION: &str = "0.42.1";
 
 /// The most files a view may hold for its code search to name their contents to the store as a
 /// prefilter: a longer `IN` list is parsed on every query, so a larger view leaves the restriction
@@ -537,18 +544,20 @@ impl LanceStore {
 
     /// Delete every `code_chunks` row of the contents `hashes`, batching them into `IN (...)`
     /// predicates so a purge of N contents is a handful of deletes rather than N table versions.
-    /// Idempotent: a content with no rows is a no-op.
+    /// Idempotent: a content with no rows is a no-op. Answers how many rows the table reported
+    /// deleted, which is what a component's `VectorDelete` returns; a caller that only wants the
+    /// purge drops the count.
     ///
     /// # Errors
     ///
     /// [`RetrievalError::Store`] when the table cannot be opened or written.
     #[cfg(feature = "code-search")]
-    pub fn delete_code_chunks_for_content(&self, hashes: &[String]) -> Result<(), RetrievalError> {
+    pub fn delete_code_chunks_for_content(&self, hashes: &[String]) -> Result<u64, RetrievalError> {
         // Each batch is one delete transaction (a new table version plus a scan of `content_hash`),
         // so a large purge is dominated by the batch COUNT; 2000 literals keep the predicate small.
         const BATCH: usize = 2_000;
         if hashes.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         self.inner
             .rt()
@@ -560,13 +569,15 @@ impl LanceStore {
                     .execute()
                     .await
                     .with_context(|| format!("open {} table", schema::CODE_CHUNKS_TABLE))?;
+                let mut deleted = 0;
                 for batch in hashes.chunks(BATCH) {
-                    table.delete(&content_in(batch)).await.with_context(|| {
+                    let result = table.delete(&content_in(batch)).await.with_context(|| {
                         format!("delete {} contents from {}", batch.len(), schema::CODE_CHUNKS_TABLE)
                     })?;
+                    deleted += result.num_deleted_rows;
                     self.after_commit(&table, schema::CODE_CHUNKS_TABLE).await;
                 }
-                anyhow::Ok(())
+                anyhow::Ok(deleted)
             })
             .map_err(|error| RetrievalError::store(&error))
     }
