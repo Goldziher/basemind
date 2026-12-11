@@ -30,10 +30,10 @@ pub use codec::{
 };
 pub use wire::{
     BatchFile, Capability, ComponentCallError, Configure, Describe, EmbedBatch, EmbedBatchResult, ExtractBatch,
-    ExtractBatchResult, ExtractOutcome, FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem,
-    ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response, WireEngine,
-    WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
-    content_digest, link_digest, listing_digest,
+    ExtractBatchResult, ExtractOutcome, ExtractedChunk, ExtractedDocument, ExtractedEntity, ExtractedKeyword,
+    ExtractedLanguage, FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem, ProbeClass, ProbeRecord,
+    ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response, WireEngine, WireExportEdge, WireFileFacts,
+    WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge, content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
@@ -43,8 +43,10 @@ pub use wire::{
 /// [`Request::Extract`] and [`Response::Extracted`]: the document tier's text extraction, which a
 /// helper carries when the core is built without the extraction stack. 4 adds [`Request::Embed`]
 /// and [`Response::Embedded`]: the retrieval tier's vector computation, which a helper carries when
-/// the core is built without the embedding stack.
-pub const PROTOCOL_VERSION: u16 = 4;
+/// the core is built without the embedding stack. 5 replaces the extracted text with the whole
+/// [`ExtractedDocument`]: the chunks and enrichment a helper computes so a core without the
+/// extraction stack stores what the helper answered instead of re-deriving it.
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).

@@ -241,40 +241,11 @@
       "description": "What became of one document in a batch.",
       "oneOf": [
         {
-          "description": "The document's text, exactly as the extracting engine rendered it, so the host can cut it\ninto chunks without a second parse.",
+          "description": "The document the helper extracted, chunked and enriched: everything the core would\notherwise compute with the extraction stack it may not link (protocol 5, ADR-0064).",
           "type": "object",
           "properties": {
             "extracted": {
-              "type": "object",
-              "properties": {
-                "ocr_pages": {
-                  "description": "Pages whose text came from OCR, 0 when none did.",
-                  "type": "integer",
-                  "format": "uint32",
-                  "default": 0,
-                  "minimum": 0
-                },
-                "pages": {
-                  "description": "Pages the document has, 0 for a format that has none.",
-                  "type": "integer",
-                  "format": "uint32",
-                  "default": 0,
-                  "minimum": 0
-                },
-                "text": {
-                  "description": "The extracted text. Empty only when the document held none.",
-                  "type": "string"
-                },
-                "warnings": {
-                  "description": "Why the document was extracted only in part, in plain words.",
-                  "type": "array",
-                  "default": [],
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": ["text"]
+              "$ref": "#/$defs/ExtractedDocument"
             }
           },
           "additionalProperties": false,
@@ -303,6 +274,188 @@
           "required": ["failed"]
         }
       ]
+    },
+    "ExtractedChunk": {
+      "description": "One chunk of an [`ExtractedDocument`].",
+      "type": "object",
+      "properties": {
+        "byte_end": {
+          "description": "UTF-8 byte offset where the chunk ends.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "byte_start": {
+          "description": "UTF-8 byte offset where the chunk starts in the text (or in the source file, for a\ndocument chunked from its own bytes).",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "line_end": {
+          "description": "Last source line the chunk covers, 1-based.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "line_start": {
+          "description": "First source line the chunk covers, 1-based; text sources only.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "description": "Heading trail the chunk sits under, outermost first.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "source": {
+          "description": "What the extracting engine classified the chunk as (`heading`, `table_like`,\n`code_block`, …); `None` when it does not classify chunks.",
+          "type": ["string", "null"]
+        },
+        "text": {
+          "description": "The chunk's text, as stored and searched.",
+          "type": "string"
+        }
+      },
+      "required": ["text", "byte_start", "byte_end"]
+    },
+    "ExtractedDocument": {
+      "description": "A document as the helper answers it: the text, the chunks it was cut into and the enrichment\nthe host stores beside them.\n\nThe shapes mirror the core's `FileMapDoc` field for field where they overlap, so a host copies\nthem into a blob instead of re-deriving them. `chunks` travel with the answer because the\nchunker is the helper's: the core would otherwise cut the text a second time with its own\ncopy of the rules (ADR-0064).",
+      "type": "object",
+      "properties": {
+        "chunks": {
+          "description": "The chunks the text was cut into, in order. Empty when the helper does not chunk.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExtractedChunk"
+          }
+        },
+        "detected_languages": {
+          "description": "ISO 639-3 language codes detected in the document, in the order the detector reported them.\nA detector may name a language without reporting a confidence row, so the codes travel\nbeside [`languages`](Self::languages) rather than being read off them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "entities": {
+          "description": "Named entities the helper's enrichment pass found.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExtractedEntity"
+          }
+        },
+        "keywords": {
+          "description": "Keywords the helper's enrichment pass found.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExtractedKeyword"
+          }
+        },
+        "languages": {
+          "description": "Language confidences the detector reported, when it reports them.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ExtractedLanguage"
+          }
+        },
+        "ocr_pages": {
+          "description": "Pages whose text came from OCR, 0 when none did.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "pages": {
+          "description": "Pages the document has, 0 for a format that has none.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "summary": {
+          "description": "The document's summary, when the helper produced one.",
+          "type": ["string", "null"]
+        },
+        "text": {
+          "description": "The document's text, exactly as the extracting engine rendered it.",
+          "type": "string",
+          "default": ""
+        },
+        "warnings": {
+          "description": "Why the document was extracted only in part, in plain words.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ExtractedEntity": {
+      "description": "One named entity an [`ExtractedDocument`] carries.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "description": "Lowercase category name (`person`, `organization`, `date`, …).",
+          "type": "string"
+        },
+        "count": {
+          "description": "How many times the mention occurs in the document.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "text": {
+          "description": "The mention exactly as it appeared in the text.",
+          "type": "string"
+        }
+      },
+      "required": ["text", "category"]
+    },
+    "ExtractedKeyword": {
+      "description": "One keyword an [`ExtractedDocument`] carries.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "description": "The algorithm that scored it (`yake` or `rake`), so the host's blob records the same tag\nits built-in path does.",
+          "type": "string",
+          "default": ""
+        },
+        "score": {
+          "description": "The backend's score (YAKE lower-is-better, RAKE higher-is-better).",
+          "type": "number",
+          "format": "float"
+        },
+        "term": {
+          "description": "The keyword span.",
+          "type": "string"
+        }
+      },
+      "required": ["term", "score"]
+    },
+    "ExtractedLanguage": {
+      "description": "One language detected in an [`ExtractedDocument`].",
+      "type": "object",
+      "properties": {
+        "confidence": {
+          "description": "Detector confidence in `[0.0, 1.0]`.",
+          "type": "number",
+          "format": "double"
+        },
+        "language": {
+          "description": "ISO 639-3 language code.",
+          "type": "string"
+        }
+      },
+      "required": ["language", "confidence"]
     },
     "FileOutcome": {
       "description": "What became of one file in a batch.",

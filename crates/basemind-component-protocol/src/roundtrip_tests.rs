@@ -172,21 +172,72 @@ fn extract_batch() -> impl Strategy<Value = ExtractBatch> {
     })
 }
 
-fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
-    let extracted = (
+fn extracted_chunk() -> impl Strategy<Value = ExtractedChunk> {
+    (
         text(),
+        proptest::option::of(text()),
+        any::<u32>(),
+        any::<u32>(),
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(any::<u32>()),
+        proptest::collection::vec(text(), 0..3),
+    )
+        .prop_map(
+            |(text, source, byte_start, byte_end, line_start, line_end, section)| ExtractedChunk {
+                text,
+                source,
+                byte_start,
+                byte_end,
+                line_start,
+                line_end,
+                section,
+            },
+        )
+}
+
+fn extracted_document() -> impl Strategy<Value = ExtractedDocument> {
+    (
+        text(),
+        proptest::collection::vec(extracted_chunk(), 0..4),
+        proptest::collection::vec((text(), finite_f32(), text()), 0..3),
+        proptest::collection::vec((text(), text(), any::<u32>()), 0..3),
+        proptest::option::of(text()),
+        proptest::collection::vec(text(), 0..3),
+        proptest::collection::vec((text(), finite_f64()), 0..3),
         any::<u32>(),
         any::<u32>(),
         proptest::collection::vec(text(), 0..3),
     )
-        .prop_map(|(text, pages, ocr_pages, warnings)| ExtractOutcome::Extracted {
-            text,
-            pages,
-            ocr_pages,
-            warnings,
-        });
+        .prop_map(
+            |(text, chunks, keywords, entities, summary, detected_languages, languages, pages, ocr_pages, warnings)| {
+                ExtractedDocument {
+                    text,
+                    chunks,
+                    keywords: keywords
+                        .into_iter()
+                        .map(|(term, score, algorithm)| ExtractedKeyword { term, score, algorithm })
+                        .collect(),
+                    entities: entities
+                        .into_iter()
+                        .map(|(text, category, count)| ExtractedEntity { text, category, count })
+                        .collect(),
+                    summary,
+                    detected_languages,
+                    languages: languages
+                        .into_iter()
+                        .map(|(language, confidence)| ExtractedLanguage { language, confidence })
+                        .collect(),
+                    pages,
+                    ocr_pages,
+                    warnings,
+                }
+            },
+        )
+}
+
+fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
     prop_oneof![
-        extracted,
+        extracted_document().prop_map(ExtractOutcome::Extracted),
         text().prop_map(ExtractOutcome::Declined),
         text().prop_map(ExtractOutcome::Failed),
     ]
@@ -197,6 +248,12 @@ fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
 fn finite_f32() -> impl Strategy<Value = f32> {
     any::<u32>()
         .prop_map(f32::from_bits)
+        .prop_filter("a finite float", |value| value.is_finite())
+}
+
+fn finite_f64() -> impl Strategy<Value = f64> {
+    any::<u64>()
+        .prop_map(f64::from_bits)
         .prop_filter("a finite float", |value| value.is_finite())
 }
 

@@ -952,6 +952,8 @@ dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
  "blake3",
+ "memchr",
+ "serde_json",
  "tokio",
  "xberg",
 ]

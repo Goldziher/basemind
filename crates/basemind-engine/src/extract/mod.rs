@@ -10,6 +10,7 @@ mod const_signature_tests;
 mod csharp_parity_tests;
 #[cfg(feature = "documents")]
 pub mod doc;
+pub(crate) mod doc_component;
 #[cfg(feature = "documents")]
 pub mod doc_cost;
 #[cfg(feature = "documents")]
@@ -18,7 +19,7 @@ pub mod doc_fallback;
 pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
-#[cfg(feature = "documents")]
+pub mod doc_record;
 pub mod doc_seam;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_tessdata;
@@ -229,7 +230,6 @@ pub enum ExtractError {
     DocTimeout(std::time::Duration),
     /// Document extraction was not started: the document-phase budget is spent or too many timed-out
     /// extraction threads are still running. Not a verdict on the file; it is retried on the next scan.
-    #[cfg(feature = "documents")]
     #[error("document extraction deferred: {0}")]
     DocDeferred(String),
     /// The document extraction worker process failed (`[documents] isolate = "process"`): `reason` is
