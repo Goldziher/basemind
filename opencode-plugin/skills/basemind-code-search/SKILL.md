@@ -9,8 +9,8 @@ metadata:
 
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:ca17a61a04dc9092f7aff7e62ca85d538dc67dc6c49b505337dd1ce15ed9dbb3
-Source-Hash: blake3:5447ba794f98e72580ac9dee4b96c5d76ee9b5384828179966a12b2feaeb2499
+Content-Hash: blake3:b228382fed51242f52ab9629ec40a3d902407049dabfd2f29529bd7d41558808
+Source-Hash: blake3:7403a34d5237f40d0870fae3001c5217771dbdd5e956e06ee8fa856750d0e0f3
 Schema-Version: v1
 -->
 
@@ -186,7 +186,10 @@ the rows per grade, before any filter.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
-  assignments. `source` and `.` stay import rows of the shell extractor; the rules add no import
+  assignments. Shell scoping is dynamic, so a function also sees the `local` names of every
+  function in the file that calls it by name: a callee reached from two callers binds a variable to
+  both callers' locals, and recursion terminates. Callers in other files and indirect calls
+  (`eval`, `$cmd`) are not followed. `source` and `.` stay import rows of the shell extractor; the rules add no import
   edge, and no resolution crosses a sourced file.
 - **C#.** Stack-graphs rules bind within one file: namespaces, `using` directives and aliases,
   classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals

@@ -317,6 +317,17 @@ fn open_worker_lock(cache_dir: &Path) -> anyhow::Result<File> {
 
 /// Whether a worker holds the lock of `cache_dir`. A lock that cannot be opened is no worker.
 fn worker_running(cache_dir: &Path) -> bool {
+    // Windows resolves a byte-range lock conflict within one process permissively, so the process
+    // that holds the lock cannot see it from a second handle. Only the holder writes the pid under
+    // the lock, so a file naming this process is this process's own lock.
+    #[cfg(windows)]
+    if std::fs::read_to_string(cache_dir.join(WORKER_LOCK_FILE))
+        .ok()
+        .and_then(|contents| parse_worker_pid(&contents))
+        == Some(std::process::id())
+    {
+        return true;
+    }
     let Ok(file) = open_worker_lock(cache_dir) else {
         return false;
     };

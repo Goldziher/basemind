@@ -435,7 +435,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tree="$(cargo tree -p basemind-engine --prefix none)"
+          # Normal and build edges only: the engine's dev-dependencies link the component crates for
+          # the shared-parity tests, and those carry xberg's HTTP stack. A dev-dependency never
+          # reaches a consumer of the published crate.
+          tree="$(cargo tree -p basemind-engine --edges normal,build --prefix none)"
           # Proof the filter sees what it is meant to: the CLI crate's own tree names clap.
           cargo tree -p basemind --prefix none | grep -Eq '^clap v'
           if grep -E '^(rmcp|clap|hyper) v' <<<"$tree"; then
@@ -468,7 +471,10 @@ jobs:
           set -euo pipefail
           # Proof the filter sees what it is meant to: the adapter crate's own tree names tower.
           (cd crates/basemind-engine-tower && cargo tree --prefix none | grep -Eq '^tower v')
-          if cargo tree -p basemind-engine --prefix none | grep -E '^tower v'; then
+          # Normal and build edges only: the engine's dev-dependencies link the component crates for
+          # the shared-parity tests, and those reach tower through xberg. Dev-dependencies never
+          # reach a consumer of the published crate.
+          if cargo tree -p basemind-engine --edges normal,build --prefix none | grep -E '^tower v'; then
             echo "::error::basemind-engine depends on tower"
             exit 1
           fi

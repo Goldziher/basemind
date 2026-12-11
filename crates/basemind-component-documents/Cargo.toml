@@ -12,7 +12,7 @@ name = "basemind-component-documents"
 path = "src/main.rs"
 
 [dependencies]
-basemind-component-protocol = { version = "0.35.0", path = "../basemind-component-protocol" }
+basemind-component-protocol = { path = "../basemind-component-protocol" }
 blake3 = "1"
 memchr = "2"
 serde = { version = "1", features = ["derive"] }
