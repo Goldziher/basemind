@@ -58,6 +58,13 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-starlark")]
+    if precise && lang == "starlark" && crate::intel::starlark_facts::engine_selected() {
+        match crate::intel::starlark_facts::resolve(source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded_stackgraph(lang, source, reason),
+        }
+    }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
@@ -66,6 +73,25 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
         }
     }
     resolve_via_locals(lang, source)
+}
+
+/// The stack-graph facts of a file the preferred engine could not parse, marked degraded with the
+/// reason; `locals` facts when the stack graph gives up too.
+#[cfg(feature = "code-intel-starlark")]
+fn degraded_stackgraph(lang: LangId, source: &[u8], reason: DegradedReason) -> FileResolvedRefs {
+    match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
+        Ok(refs) => degraded(refs, reason),
+        Err(_) => degraded(resolve_via_locals(lang, source), reason),
+    }
+}
+
+/// Select the engine that resolves Starlark files, from `[code_intel] starlark_resolver`. Call
+/// before the resolve pass fans out.
+pub fn configure_starlark_resolver(resolver: crate::config::StarlarkResolver) {
+    #[cfg(feature = "code-intel-starlark")]
+    crate::intel::starlark_facts::select_engine(resolver);
+    #[cfg(not(feature = "code-intel-starlark"))]
+    let _ = resolver;
 }
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.

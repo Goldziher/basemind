@@ -477,6 +477,7 @@ fn scan_paths_inner(
         return Ok(report);
     }
 
+    crate::intel::resolve::configure_starlark_resolver(config.code_intel.starlark_resolver);
     let precise = config.code_intel.precise_resolution;
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);

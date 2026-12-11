@@ -58,7 +58,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 21: Starlark files resolve through `starlark_syntax` scopes (a loaded name binds to its `load()`
+///   symbol, a function, comprehension or lambda local to its binding, and every top-level binding
+///   not starting with `_`, tuple targets and loop variables included, is an export), so cached
+///   Starlark facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 21;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,6 +72,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// `starlark_syntax` scopes (Starlark).
+    Starlark,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// No engine produced facts for the file.
@@ -116,6 +122,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Starlark => "starlark",
             Self::Locals => "locals",
             Self::None => "none",
         }

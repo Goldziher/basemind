@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "starlark_resolver": "starlark"
       }
     },
     "analysis": {
@@ -919,9 +920,29 @@
           "default": [
             "lib"
           ]
+        },
+        "starlark_resolver": {
+          "description": "The engine that resolves names in Starlark files (Bazel `BUILD` and `.bzl`, Buck, Tilt).\n`starlark` (default) parses with `starlark_syntax` and Starlark's scoping rules\n(`code-intel-starlark`); `stackgraph` keeps the `starlark.tsg` stack-graph rules. A file the\nparser rejects falls back to the stack-graph facts either way. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
+          "$ref": "#/$defs/StarlarkResolver",
+          "default": "starlark"
         }
       },
       "additionalProperties": false
+    },
+    "StarlarkResolver": {
+      "description": "The engine behind `[code_intel] starlark_resolver`.",
+      "oneOf": [
+        {
+          "description": "`starlark_syntax` scopes (needs the `code-intel-starlark` feature, else the stack graph).",
+          "type": "string",
+          "const": "starlark"
+        },
+        {
+          "description": "The `starlark.tsg` stack-graph rules.",
+          "type": "string",
+          "const": "stackgraph"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

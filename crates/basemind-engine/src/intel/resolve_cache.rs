@@ -51,7 +51,12 @@ pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
 #[cfg(feature = "code-intel-stack")]
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
-    crate::intel::stackgraph::ruleset_stamp(lang)
+    let stamp = crate::intel::stackgraph::ruleset_stamp(lang);
+    #[cfg(feature = "code-intel-starlark")]
+    if lang == "starlark" && crate::intel::starlark_facts::engine_selected() {
+        return crate::intel::starlark_facts::engine_stamp(stamp);
+    }
+    stamp
 }
 
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
