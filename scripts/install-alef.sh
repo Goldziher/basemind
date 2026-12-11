@@ -65,8 +65,10 @@ else
   tar -xzf "$staging/$asset" -C "$staging" --strip-components=1
   built="$staging/alef"
 fi
-# Installed as `alef` on every platform: the workflow names it that way, and Windows runs a PE
-# without the extension when the path is explicit.
-cp "$built" "$dest/alef"
-chmod +x "$dest/alef"
-"$dest/alef" --version
+# Installed under the name the platform runs: `alef.exe` from the zip, `alef` otherwise. The
+# workflow resolves the path it exists at into `ALEF_BIN` and every step uses that.
+installed="alef"
+if [[ "$asset" == *.zip ]]; then installed="alef.exe"; fi
+cp "$built" "$dest/$installed"
+chmod +x "$dest/$installed"
+"$dest/$installed" --version
