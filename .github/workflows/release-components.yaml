@@ -27,11 +27,6 @@ on:
         required: false
         type: boolean
         default: false
-      previous_lock_run:
-        description: Run id of a previous release whose lock this one reuses unchanged components from (empty builds everything)
-        required: false
-        default: ""
-        type: string
   workflow_dispatch:
     inputs:
       ref:
@@ -48,11 +43,6 @@ on:
         required: false
         type: boolean
         default: false
-      previous_lock_run:
-        description: Run id of a previous release whose lock this one reuses unchanged components from (empty builds everything)
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -116,24 +106,12 @@ jobs:
           bin="$RUNNER_TEMP/alef/alef"
           if [ -f "$bin.exe" ]; then bin="$bin.exe"; fi
           echo "ALEF_BIN=$bin" >> "$GITHUB_ENV"
-      - name: Download the previous lock
-        if: inputs.previous_lock_run != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: components-lock
-          path: dist/previous
-          run-id: ${{ inputs.previous_lock_run }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Plan
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          args=(--target "${{ matrix.targets }}")
-          if [ -f dist/previous/components.lock.json ]; then
-            args+=(--previous-lock dist/previous/components.lock.json)
-          fi
-          "$ALEF_BIN" component plan "${args[@]}" > dist/plan.json
+          "$ALEF_BIN" component plan --target "${{ matrix.targets }}" > dist/plan.json
           cat dist/plan.json
       - name: Upload the plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -316,36 +294,6 @@ jobs:
           path: dist
           # The unsigned rehearsal downloads archives into dist/components; the signed path uses
           # dist/artifacts. The lock step picks the directory that exists.
-      - name: Download the plans
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: component-plan-*
-          merge-multiple: false
-          path: dist/plan
-      - name: Merge the plans
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, pathlib
-          plans = sorted(pathlib.Path("dist/plan").glob("component-plan-*/plan.json"))
-          rows, debug, schema = [], False, None
-          for path in plans:
-              plan = json.loads(path.read_text())
-              schema = plan["schema_version"]
-              debug = debug or plan.get("debug", False)
-              rows.extend(plan["rows"])
-          merged = {"schema_version": schema, "debug": debug, "rows": rows}
-          pathlib.Path("dist/plan.json").write_text(json.dumps(merged, indent=2))
-          print(f"merged {len(plans)} plan(s), {len(rows)} row(s)")
-          PY
-      - name: Download the previous lock
-        if: inputs.previous_lock_run != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: components-lock
-          path: dist/previous
-          run-id: ${{ inputs.previous_lock_run }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Lock
         env:
           SIGNED: ${{ inputs.sign }}
@@ -358,16 +306,7 @@ jobs:
             # A signed run that reused everything downloads nothing; the reuse lock needs no input.
             mkdir -p "$input"
           fi
-          plan=()
-          if [ -f dist/plan.json ]; then plan=(--plan dist/plan.json); fi
-          reuse=()
-          if [ -f dist/previous/components.lock.json ]; then reuse=(--reuse dist/previous/components.lock.json); fi
-          if [ "${#reuse[@]}" -gt 0 ]; then
-            # A reused entry keeps its URL, signature and digest; --url-template cannot combine with it.
-            args=(--input "$input" --output components.lock.json "${reuse[@]}" "${plan[@]}")
-            if [ "$SIGNED" != "true" ]; then args+=(--unsigned); fi
-            "$ALEF" component lock "${args[@]}"
-          elif [ "$SIGNED" = "true" ]; then
+          if [ "$SIGNED" = "true" ]; then
             "$ALEF" component lock --input "$input" --output components.lock.json
           else
             "$ALEF" component lock --input "$input" --output components.lock.json --unsigned \

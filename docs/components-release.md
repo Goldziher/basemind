@@ -103,25 +103,16 @@ into the build fails the run instead of exposing the key.
 
 ## Reuse
 
-A component whose inputs did not change is not rebuilt. The pipeline runs through alef's plan
-throughout:
+Every build runs through alef's plan: **plan** is a three-host matrix — Linux, macOS and Windows —
+because alef refuses a plan made on one host for Apple or MSVC targets, and each **build** job reads
+its host's plan before it compiles and packages. The plan is what records each archive's input
+fingerprint as the lock's `input_hash`, so a later release can in principle match it.
 
-1. **plan** is a three-host matrix — Linux, macOS and Windows — because alef refuses a plan made on
-   one host for Apple or MSVC targets. Each job plans its own targets with
-   `--previous-lock <previous components.lock.json>` when a previous run is named, and uploads its
-   `component-plan-<host>` artifact. A row is `reuse` when its fingerprint and identity match an
-   entry in that lock, apart from the version.
-2. **build** downloads its host's plan and runs `component build --plan` and
-   `component package --plan`. A `reuse` row builds and packages nothing; the record that
-   `component package --plan` writes is what records the fingerprint as the lock's `input_hash`, so
-   the next release can match it. Budget and SBOM steps run only when a record exists.
-3. **sign** signs what was built; a run that reuses every component has nothing to sign and says so.
-4. **lock** merges the three plans and runs `component lock --reuse <previous> --plan <merged>`,
-   which carries each reused entry's URL, digest and signature forward verbatim.
-
-To rehearse reuse, pass the previous run's id to `previous_lock_run`; leaving it empty builds
-everything and records the fingerprints for the next run. A lock produced without `--plan` records
-no `input_hash`, so the first release that uses this flow is the baseline everything after it can
-reuse. A reused entry keeps its original URL and signature, so its signing key must still be among
-the trusted `public_keys` — that is exactly what the two-key rotation window in the section above
-buys.
+Carrying an unchanged component's asset forward (`component plan --previous-lock` →
+`component lock --reuse`) is **not wired yet**, because this alef release revalidates every row of
+the plan on the lock-assembly host: the lock job runs on one runner, and the Apple and MSVC rows
+cannot be re-hashed there (`inputs of resolver-python for x86_64-pc-windows-msvc changed since the
+plan was made`). Until alef accepts a plan whose rows were fingerprinted on their own hosts, the
+pipeline rebuilds every component on every release. The fingerprint is recorded either way, so the
+day that check learns about host families the reuse wiring is a `--previous-lock` on the plan and a
+`--reuse` on the lock.
