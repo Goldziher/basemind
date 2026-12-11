@@ -182,15 +182,21 @@ fn a_seeded_view_is_unchanged_on_its_next_scan() {
 }
 
 #[test]
-fn an_edited_file_is_read_and_its_neighbours_are_not() {
+fn a_tree_that_differs_from_the_donors_is_read_in_full_and_indexed_correctly() {
     let trees = worktrees();
     let [_, seeded, _] = &trees.linked;
     let (main_store, _) = indexed(&trees.main, &config(true, false));
     std::fs::write(seeded.join("src/a.rs"), "// scanner-seed\npub fn alpha() -> u32 { 9 }\n").expect("edit");
+    git(seeded, &["add", "src/a.rs"]);
+    git(seeded, &["commit", "-q", "-m", "edit a"]);
 
     let (store, _) = indexed(seeded, &config(true, true));
 
-    assert_eq!(opened_source_files(seeded), vec!["src/a.rs".to_string()]);
+    assert_eq!(
+        opened_source_files(seeded),
+        FILES.map(|(rel, _)| rel.to_string()),
+        "a different tree has no donor, so every file is read"
+    );
     assert_ne!(
         store.lookup("src/a.rs").expect("indexed").hash_hex,
         main_store.lookup("src/a.rs").expect("indexed").hash_hex
@@ -215,8 +221,8 @@ fn a_torn_donor_map_leaves_the_scan_as_it_is_without_a_seed() {
     let whole = std::fs::read(&map).expect("donor map");
     std::fs::write(&map, &whole[..whole.len() / 2]).expect("tear the map");
 
-    let (control_store, _) = indexed(control, &config(true, false));
     let (seeded_store, _) = indexed(seeded, &config(true, true));
+    let (control_store, _) = indexed(control, &config(true, false));
 
     assert_eq!(opened_source_files(seeded), FILES.map(|(rel, _)| rel.to_string()));
     assert_same_entries(&control_store, &seeded_store);
@@ -340,7 +346,7 @@ fn a_donor_entry_that_does_not_describe_the_file_is_not_taken() {
 
 #[test]
 fn a_file_the_checkout_index_does_not_vouch_for_is_not_taken() {
-    let mut edited = evidence();
+    let edited = evidence();
     std::fs::write(edited.root.join("src/a.rs"), "// scanner-seed\npub fn alpha() -> u32 { 7 }\n").expect("edit");
     assert!(!edited.vouched(), "an edited file");
 
