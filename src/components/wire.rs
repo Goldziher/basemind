@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+#[cfg(feature = "documents")]
 use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
 #[cfg(feature = "intelligence")]
