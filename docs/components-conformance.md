@@ -31,8 +31,22 @@ Every read is bounded by a deadline (15 seconds by default, per launch), so a co
 answering fails one case instead of hanging the run.
 
 The suite does not cover what a component *answers* — parity between a component and the engine
-built into the core is its own check — nor its memory or CPU budget, nor the release pipeline that
-signs its archive. See [`components-release.md`](components-release.md) for that half.
+built into the core is its own check, documented below — nor its memory or CPU budget, nor the
+release pipeline that signs its archive. See [`components-release.md`](components-release.md) for
+that half.
+
+## Parity with the engine
+
+`resolver-python` is ty's module resolver as a component, and the same resolver is compiled into the
+core under `code-intel-python`. `crates/basemind-component-resolver-python/tests/parity/` holds the
+proof that the two agree: `fixture/` is a small Python tree covering a flat module, a `src/` layout
+package, a regular package (relative imports, a relative climb and `from … import` read as a
+submodule), a stub-only module, a miss, and a name both the repository root and `src/` hold, for
+which `src/` wins. `answers.json` is the recorded table: one target per lookup, reviewed against
+the fixture rather than derived from either resolver. `tests/parity.rs` drives the component binary
+over the table and `crates/basemind-engine/src/intel/resolver_python_parity_tests.rs` drives the
+in-process resolver over it; both compare against the file, so a change in either engine has to
+justify one edit to the table.
 
 ## Running it against a binary
 
