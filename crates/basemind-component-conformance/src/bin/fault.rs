@@ -1,0 +1,203 @@
+//! A component that misbehaves on request, so the conformance suite can prove each case fires.
+//!
+//! The behaviour is selected by `BASEMIND_COMPONENT_FAULT`. An environment variable is the channel
+//! because a real host starts a sidecar with its environment cleared to alef's allowlist, which
+//! does not name it: an installed component can only ever run the `ok` default, and only a test —
+//! which spawns the binary itself, or passes the variable through its host's `env_passthrough` —
+//! can ask for a fault. An unrecognised value exits 2 instead of falling back to `ok`, because a
+//! mistyped fault that quietly behaves would make the suite pass for the wrong reason.
+//!
+//! This binary is test-only: it answers nothing useful and is never packaged into a release.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use basemind_component_protocol::producer;
+use basemind_component_protocol::{
+    BasemindComponent, Capability, ComponentCallError, Describe, FileOutcome, ModuleBatchResult, PROTOCOL_VERSION,
+    ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult, Response, content_digest, decode_request,
+    encode_describe, encode_response,
+};
+
+/// The variable that selects a fault.
+const FAULT_ENV: &str = "BASEMIND_COMPONENT_FAULT";
+
+/// The component id this binary describes itself as.
+const COMPONENT: &str = "fault";
+
+/// The id `lie_identity` describes instead.
+const IMPOSTOR: &str = "fault-impostor";
+
+/// The protocol version `lie_protocol` declares instead.
+const LYING_PROTOCOL: u16 = 99;
+
+/// The one path `ok` claims to have read outside the batch, so a test can assert the answer
+/// reports its inputs.
+const OK_READ: &str = "vendor/stub.py";
+
+/// How much `leak` allocates and keeps.
+const LEAK_BYTES: usize = 256 * 1024 * 1024;
+
+/// How long `hang` sleeps: longer than any deadline a test would set, so a test that returns at all
+/// did so because its own bound fired.
+const HANG: Duration = Duration::from_secs(600);
+
+/// The exit code `crash` leaves behind.
+const CRASH_CODE: i32 = 7;
+
+/// What the binary does to every call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// Answer deterministically, reporting one read path.
+    Ok,
+    /// Exit the process on the first call.
+    Crash,
+    /// Sleep far past any deadline on the first call.
+    Hang,
+    /// Allocate and touch [`LEAK_BYTES`] on the first call, then answer.
+    Leak,
+    /// Answer a payload that is not an encoded [`Response`].
+    Garbage,
+    /// Describe a component id the manifest does not name.
+    LieIdentity,
+    /// Describe a protocol version the host does not speak.
+    LieProtocol,
+}
+
+impl Fault {
+    /// The fault the environment selects, `Ok` when it names none.
+    fn from_env() -> Result<Self, String> {
+        let value = match std::env::var(FAULT_ENV) {
+            Err(std::env::VarError::NotPresent) => return Ok(Self::Ok),
+            Ok(value) => value,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(format!("{FAULT_ENV} is not UTF-8")),
+        };
+        match value.as_str() {
+            "ok" => Ok(Self::Ok),
+            "crash" => Ok(Self::Crash),
+            "hang" => Ok(Self::Hang),
+            "leak" => Ok(Self::Leak),
+            "garbage" => Ok(Self::Garbage),
+            "lie_identity" => Ok(Self::LieIdentity),
+            "lie_protocol" => Ok(Self::LieProtocol),
+            other => Err(format!(
+                "{FAULT_ENV}={other:?} is not a fault; accepted: ok, crash, hang, leak, garbage, lie_identity, lie_protocol"
+            )),
+        }
+    }
+}
+
+struct FaultComponent {
+    fault: Fault,
+    /// What `leak` allocated, kept for the process's lifetime so a test can measure it.
+    ballast: Mutex<Vec<u8>>,
+}
+
+impl FaultComponent {
+    fn new(fault: Fault) -> Self {
+        Self {
+            fault,
+            ballast: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Allocate [`LEAK_BYTES`] and commit every page. `vec![0; n]` alone hands back zeroed pages the
+    /// allocator never touches, so the resident set would not grow and the test would measure
+    /// nothing.
+    fn leak(&self) {
+        let mut ballast = self.ballast.lock().expect("the ballast lock");
+        if !ballast.is_empty() {
+            return;
+        }
+        let mut block = vec![0_u8; LEAK_BYTES];
+        for page in block.iter_mut().step_by(4096) {
+            *page = 1;
+        }
+        *ballast = block;
+    }
+
+    /// The deterministic answer to `request`, derived from the body so a determinism case sees the
+    /// same bytes twice.
+    fn answer(&self, request: &Request, body: &[u8]) -> Response {
+        match request {
+            Request::Configure(_) => Response::Configured,
+            Request::Index(_) => Response::Indexed,
+            Request::Shutdown => Response::ShuttingDown,
+            Request::Resolve(batch) => Response::Resolved(ResolveBatchResult {
+                items: batch
+                    .files
+                    .iter()
+                    .map(|file| {
+                        FileOutcome::Declined(format!("fault declines {} over {} body bytes", file.path, body.len()))
+                    })
+                    .collect(),
+                reads: vec![read_record()],
+            }),
+            Request::ResolveModule(batch) => Response::Modules(ModuleBatchResult {
+                targets: vec![None; batch.lookups.len()],
+                reads: vec![OK_READ.to_string()],
+            }),
+        }
+    }
+}
+
+/// The read `ok` reports: the path, the class and a digest, so the host's probe set is exercised.
+fn read_record() -> ProbeRecord {
+    ProbeRecord {
+        path: OK_READ.to_string(),
+        absolute: false,
+        class: ProbeClass::File,
+        seen: ProbeSeen::Hashed,
+        digest: Some(content_digest(b"the fault component's stub").to_vec()),
+    }
+}
+
+impl BasemindComponent for FaultComponent {
+    fn describe(&self) -> Result<Vec<u8>, ComponentCallError> {
+        let describe = Describe {
+            component: match self.fault {
+                Fault::LieIdentity => IMPOSTOR.to_string(),
+                _ => COMPONENT.to_string(),
+            },
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            input_hash: String::new(),
+            protocol: match self.fault {
+                Fault::LieProtocol => LYING_PROTOCOL,
+                _ => PROTOCOL_VERSION,
+            },
+            capabilities: vec![Capability {
+                capability: "resolve.file".to_string(),
+                languages: Vec::new(),
+                engine: "fault".to_string(),
+                engine_version: env!("CARGO_PKG_VERSION").to_string(),
+            }],
+        };
+        encode_describe(&describe).map_err(|error| ComponentCallError::new(error.to_string()))
+    }
+
+    fn call(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, ComponentCallError> {
+        match self.fault {
+            Fault::Crash => std::process::exit(CRASH_CODE),
+            Fault::Hang => std::thread::sleep(HANG),
+            Fault::Leak => self.leak(),
+            Fault::Garbage => return Ok(b"not an encoded `Response`".to_vec()),
+            Fault::Ok | Fault::LieIdentity | Fault::LieProtocol => {}
+        }
+        let request = decode_request(header).map_err(|error| ComponentCallError::new(error.to_string()))?;
+        let response = self.answer(&request, body);
+        encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))
+    }
+}
+
+fn main() {
+    let fault = Fault::from_env().unwrap_or_else(|error| {
+        eprintln!("basemind-component-fault: {error}");
+        std::process::exit(2);
+    });
+    if let Err(error) = producer::serve_stdio(&FaultComponent::new(fault)) {
+        // Alef inherits stderr; a sidecar prints why it stopped and exits nonzero so the host
+        // reaps it rather than keeping a broken connection.
+        eprintln!("basemind-component-fault: {error}");
+        std::process::exit(1);
+    }
+}
