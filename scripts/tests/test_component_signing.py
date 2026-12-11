@@ -29,7 +29,10 @@ jobs:
     steps:
       - env:
           COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}
-        run: alef component sign
+        run: |
+          set -euo pipefail
+          ALEF="$RUNNER_TEMP/alef/alef"
+          "$ALEF" component sign
 """
 
 
@@ -60,9 +63,38 @@ class SigningIsolationTests(unittest.TestCase):
         self.assertTrue(any("COMPONENT_SIGNING_KEY_ID" in message for message in found), found)
 
     def test_the_sign_job_may_not_run_a_compiler(self):
-        broken = COMPLIANT.replace("        run: alef component sign", "        run: cargo build && alef component sign")
+        broken = COMPLIANT.replace('          "$ALEF" component sign', "          cargo build")
         found = check.violations(broken)
-        self.assertTrue(any("`sign` job runs `cargo`" in message for message in found), found)
+        self.assertTrue(any("not a reviewed signing command" in message and "cargo" in message for message in found), found)
+
+    def test_the_sign_job_may_not_call_a_build_script(self):
+        broken = COMPLIANT.replace('          "$ALEF" component sign', "          scripts/build-component.sh resolver-python")
+        found = check.violations(broken)
+        self.assertTrue(any("not a reviewed signing command" in message and "build-component" in message for message in found), found)
+
+    def test_a_workflow_level_environment_naming_the_key_is_refused(self):
+        broken = COMPLIANT.replace(
+            "jobs:",
+            "env:\n  KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}\n\njobs:",
+        )
+        found = check.violations(broken)
+        self.assertTrue(any("workflow level" in message and "COMPONENT_SIGNING_KEY" in message for message in found), found)
+
+    def test_a_job_header_with_a_trailing_comment_keeps_its_lines(self):
+        broken = COMPLIANT.replace(
+            "  build:\n",
+            "  build:  # compiles the component\n    environment: release\n",
+        )
+        found = check.violations(broken)
+        self.assertTrue(any("`build`" in message and "environment:" in message for message in found), found)
+
+    def test_a_comment_before_a_command_does_not_hide_it(self):
+        broken = COMPLIANT.replace(
+            '          set -euo pipefail',
+            '          # build first\n          cargo build\n          set -euo pipefail',
+        )
+        found = check.violations(broken)
+        self.assertTrue(any("cargo build" in message for message in found), found)
 
     def test_a_workflow_without_the_sign_job_is_refused(self):
         broken = COMPLIANT.split("  sign:")[0]
