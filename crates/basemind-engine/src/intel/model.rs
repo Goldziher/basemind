@@ -52,7 +52,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 11: HCL and Terraform files record their declarations as exports (`var.x`, `local.x`,
 ///   `module.m`, `T.n`, `data.T.n`, `output.o`) and the references the file left unbound as
 ///   [`UnboundRef`]s, which the module-directory join binds across the files of a directory.
-pub const RESOLVE_EPOCH: u16 = 11;
+/// - 12: Starlark files record each `load()` symbol as an import and their public globals as exports,
+///   and shell files record their functions as exports and the commands they left unbound (when they
+///   `source` a script), which the `source` join binds across the scripts of the closure.
+pub const RESOLVE_EPOCH: u16 = 12;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

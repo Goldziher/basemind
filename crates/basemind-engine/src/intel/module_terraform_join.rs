@@ -92,7 +92,7 @@ pub(crate) fn bind(
 }
 
 /// Add an edge for each export called `name` in `files`, leaving out the file `skip`.
-fn declared(files: &[DeclaringFile], name: &str, skip: Option<&str>, use_start: u32, out: &mut Vec<JoinedEdge>) {
+pub(crate) fn declared(files: &[DeclaringFile], name: &str, skip: Option<&str>, use_start: u32, out: &mut Vec<JoinedEdge>) {
     for file in files.iter().filter(|file| Some(file.path.as_str()) != skip) {
         out.extend(
             file.exports

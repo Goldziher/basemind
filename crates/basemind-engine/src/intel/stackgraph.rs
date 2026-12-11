@@ -47,10 +47,14 @@ use crate::once_map::OnceMap;
 
 #[path = "stackgraph_admission.rs"]
 mod admission;
+#[path = "stackgraph_bash.rs"]
+mod bash;
 #[path = "stackgraph_hcl.rs"]
 mod hcl;
 #[path = "stackgraph_scratch.rs"]
 mod scratch;
+#[path = "stackgraph_starlark.rs"]
+mod starlark;
 #[path = "stackgraph_unbound.rs"]
 mod unbound;
 pub use admission::{ResolveStats, snapshot_stats, take_stats};
@@ -783,3 +787,7 @@ mod fixture_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_unbound_tests.rs"]
 mod unbound_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_script_facts_tests.rs"]
+mod script_facts_tests;

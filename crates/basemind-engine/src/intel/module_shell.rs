@@ -5,6 +5,9 @@
 //! tried beside the importer first, then from the repository root; the first indexed file is the
 //! target. A path under `/` or `~` is a file outside the repository and external; a path that
 //! names no indexed file is unresolved. Every candidate is recorded as a probe.
+//!
+//! The scripts a file sources are also where the commands it leaves unbound are looked up: see
+//! [`source_join`].
 
 use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
@@ -12,7 +15,13 @@ use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join_norm
 
 /// Resolves the `source` commands of shell scripts.
 #[derive(Default)]
-pub struct ShellSources;
+pub struct ShellSources {
+    /// What each script reached by a `source` closure sources and defines, for the join.
+    scripts: source_join::ScriptCache,
+}
+
+#[path = "module_shell_join.rs"]
+pub(crate) mod source_join;
 
 impl ShellSources {
     pub(crate) fn resolve(&mut self, probe: &mut Probe<'_>, importer: &str, imports: &[Import]) -> Vec<ModuleImport> {
@@ -67,7 +76,7 @@ mod tests {
             })
             .collect();
         let mut probes = ProbeSet::default();
-        let targets = ShellSources
+        let targets = ShellSources::default()
             .resolve(
                 &mut Probe {
                     root: Path::new("."),

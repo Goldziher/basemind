@@ -18,6 +18,11 @@
 //! references bind to the declarations of its siblings and to the modules its `module` blocks name,
 //! and an assertion must then list exactly the definitions found in the file and across files.
 //!
+//! The Starlark and Bash fixtures are joined too, by [`script_join`]: a `load()` symbol binds to the
+//! export of the file its label names, and an unbound shell command to a function of a script the
+//! file sources, directly or through other scripts. As for Terraform, an assertion then lists every
+//! definition found, the `load` statement of a loaded name included.
+//!
 //! The Java and Python fixtures are adapted from the stack-graphs test suites (MIT OR Apache-2.0)
 //! through tsg_indexer; see `ATTRIBUTIONS.md`.
 
@@ -30,6 +35,9 @@ use super::tests::grammar_unavailable;
 use super::*;
 use crate::intel::module_terraform::directory_join::{DeclaringFile, ModuleSource, bind, module_blocks};
 use crate::intel::module_terraform::{is_module_file, source_dir};
+
+#[path = "stackgraph_script_join_tests.rs"]
+mod script_join;
 
 /// Fixtures root, relative to this crate.
 const FIXTURES: &str = "../../tests/fixtures/tsg";
@@ -173,7 +181,7 @@ fn section_path(src: &str, line: usize) -> String {
 
 /// Whether the sections of a multi-file fixture of `lang` are joined across files.
 fn joins_across_files(lang: LangId) -> bool {
-    matches!(lang, "hcl" | "terraform")
+    matches!(lang, "hcl" | "terraform" | "starlark" | "bash")
 }
 
 /// The module directory of `path`.
@@ -183,6 +191,9 @@ fn directory_of(path: &str) -> &str {
 
 /// Bind the unbound references of every section through the module-directory join.
 fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
+    if matches!(lang, "starlark" | "bash") {
+        return script_join::join_sections(lang, resolved);
+    }
     let files: Vec<DeclaringFile> = resolved
         .iter()
         .filter(|section| is_module_file(&section.path))

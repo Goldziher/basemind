@@ -501,10 +501,11 @@ impl FileEdgesBuilder {
         }
     }
 
-    /// `import` resolved to no indexed file. A relative specifier (`./x`, `../x`, `.x`, `/x`) names a
-    /// file in the repository and is unresolved; any other is taken for an external module.
+    /// `import` resolved to no indexed file. A relative specifier (`./x`, `../x`, `.x`, `/x`) or a
+    /// Starlark label of this package (`:x`) names a file in the repository and is unresolved; any
+    /// other is taken for an external module.
     fn miss(&mut self, import: &ImportEdge) {
-        if import.specifier.starts_with(['.', '/']) {
+        if import.specifier.starts_with(['.', '/', ':']) {
             self.unresolved(&import.specifier);
         } else {
             self.external();

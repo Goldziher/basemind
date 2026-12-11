@@ -15,6 +15,8 @@
 //!   pure path-arithmetic resolvers over conventional package/source-root layouts. The stitch's
 //!   Python resolver first asks a component the host installed (`module_seam`), then ty's module
 //!   resolver when the core links it (`resolver_python_ty.rs`), then the path arithmetic.
+//! - [`SpecifierResolver::Starlark`] (feature `code-intel-stack`) — the Bazel label of a `load()`
+//!   names the file its symbols are defined in.
 //!
 //! All resolvers are conservative: an ambiguous or unrecognized specifier resolves to `None` rather
 //! than a wrong guess. A miss simply leaves that import unstitched (the same fallback JS had for
@@ -105,6 +107,9 @@ pub enum SpecifierResolver {
     /// Java fully-qualified-name resolution. Feature `code-intel-stack`.
     #[cfg(feature = "code-intel-stack")]
     Java(java::JavaResolver),
+    /// Starlark `load()` label resolution. Feature `code-intel-stack`.
+    #[cfg(feature = "code-intel-stack")]
+    Starlark(crate::intel::module_starlark::StarlarkLabels),
 }
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -131,6 +136,8 @@ impl SpecifierResolver {
             "python" => Some(Self::Python(python::PythonResolver::default().with_fs(Arc::clone(fs)))),
             #[cfg(feature = "code-intel-stack")]
             "java" => Some(Self::Java(java::JavaResolver::default().with_fs(Arc::clone(fs)))),
+            #[cfg(feature = "code-intel-stack")]
+            "starlark" => Some(Self::Starlark(Default::default())),
             _ => None,
         }
     }
@@ -166,7 +173,7 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-js")]
             "javascript" | "typescript" | "tsx" => true,
             #[cfg(feature = "code-intel-stack")]
-            "python" | "java" => true,
+            "python" | "java" | "starlark" => true,
             _ => false,
         }
     }
@@ -180,7 +187,7 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-js")]
             Self::Js(resolver) => resolver.begin_importer(),
             #[cfg(feature = "code-intel-stack")]
-            Self::Python(_) | Self::Java(_) => {}
+            Self::Python(_) | Self::Java(_) | Self::Starlark(_) => {}
         }
     }
 
@@ -205,6 +212,8 @@ impl SpecifierResolver {
             Self::Python(resolver) => resolver.resolve(root, importer_rel, import, probes),
             #[cfg(feature = "code-intel-stack")]
             Self::Java(resolver) => resolver.resolve(root, importer_rel, import, probes),
+            #[cfg(feature = "code-intel-stack")]
+            Self::Starlark(resolver) => resolver.resolve(importer_rel, import, probes),
         }
     }
 
@@ -230,7 +239,7 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-stack")]
             Self::Python(resolver) => resolver.resolve_submodule(root, importer_rel, package, import, probes),
             #[cfg(feature = "code-intel-stack")]
-            Self::Java(_) => None,
+            Self::Java(_) | Self::Starlark(_) => None,
         }
     }
 
@@ -245,7 +254,7 @@ impl SpecifierResolver {
             #[cfg(feature = "code-intel-js")]
             Self::Js(_) => Some("default"),
             #[cfg(feature = "code-intel-stack")]
-            Self::Python(_) | Self::Java(_) => None,
+            Self::Python(_) | Self::Java(_) | Self::Starlark(_) => None,
         }
     }
 }
@@ -286,39 +295,8 @@ fn normalize_separators(path: &str) -> String {
 }
 
 #[cfg(test)]
-mod relative_to_root_tests {
-    use super::relative_to_root;
-
-    #[test]
-    fn a_verbatim_root_matches_a_plain_target() {
-        assert_eq!(
-            relative_to_root(r"\\?\D:\a\repo", r"D:\a\repo\src\a.ts").as_deref(),
-            Some("src/a.ts")
-        );
-    }
-
-    #[test]
-    fn a_plain_root_matches_a_verbatim_target() {
-        assert_eq!(
-            relative_to_root(r"D:\a\repo", r"\\?\D:\a\repo\a.ts").as_deref(),
-            Some("a.ts")
-        );
-    }
-
-    #[test]
-    fn posix_paths_pass_through() {
-        assert_eq!(
-            relative_to_root("/r/repo/", "/r/repo/x/y.ts").as_deref(),
-            Some("x/y.ts")
-        );
-    }
-
-    #[test]
-    fn a_sibling_sharing_a_prefix_or_the_root_itself_is_outside() {
-        assert_eq!(relative_to_root("/r/repo", "/r/repo2/a.ts"), None);
-        assert_eq!(relative_to_root("/r/repo", "/r/repo"), None);
-    }
-}
+#[path = "resolver_relative_tests.rs"]
+mod relative_to_root_tests;
 
 /// Record `candidate` as consulted and return its repo-relative path when it is a regular file.
 /// Used by the path-arithmetic resolvers, whose every probe is an `is_file` on a computed candidate.
