@@ -912,6 +912,10 @@ impl IndexWriter {
     }
 }
 
+#[cfg(feature = "code-intel-scip")]
+#[path = "writer_scip.rs"]
+pub mod scip_edges;
+
 #[cfg(test)]
 #[path = "writer_tests.rs"]
 mod tests;

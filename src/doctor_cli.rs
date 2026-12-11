@@ -52,6 +52,7 @@ pub(crate) fn cmd_doctor(root: &Path, json_out: bool) -> Result<()> {
     checks.push(check_daemon());
     checks.push(check_watches(root));
     checks.push(check_cache_budget());
+    checks.extend(check_external_indexes(root));
 
     let failed = checks.iter().any(|c| c.level == Level::Fail);
     if json_out {
@@ -200,6 +201,69 @@ fn check_hook(root: &Path) -> Check {
         ),
         Err(_) => Check::new("hook", Level::Ok, "not a git repository"),
     }
+}
+
+/// How long ago `modified` was, as `3d`, `5h`, `12m` or `now`; `unknown` without an mtime.
+fn age_label(modified: Option<std::time::SystemTime>) -> String {
+    let Some(elapsed) = modified.and_then(|time| time.elapsed().ok()) else {
+        return "unknown age".to_string();
+    };
+    match elapsed.as_secs() {
+        secs if secs >= 86_400 => format!("{}d old", secs / 86_400),
+        secs if secs >= 3_600 => format!("{}h old", secs / 3_600),
+        secs if secs >= 60 => format!("{}m old", secs / 60),
+        _ => "just written".to_string(),
+    }
+}
+
+/// The external-index section (#809): the artefacts on disk, the configured indexes with their
+/// warnings, and per indexer family the binary, its version, the build inputs and the command that
+/// would produce an index. It reads the file system and runs each found indexer once with its
+/// version flag; it never runs a build and reads no index.
+fn check_external_indexes(root: &Path) -> Vec<Check> {
+    use basemind::intel::external_index::{discover, resolve_configured, toolchain};
+    let config = match basemind::config::overrides::load_with_overrides(root, None, None) {
+        Ok(loaded) => loaded.config,
+        Err(_) => basemind::config::default_for_root(root),
+    };
+    let table = &config.code_intel.external_indexes;
+    let artefacts = discover::discover(root);
+    let found = if artefacts.is_empty() {
+        "no artefacts found".to_string()
+    } else {
+        artefacts
+            .iter()
+            .map(|artefact| {
+                format!(
+                    "{} ({}, {})",
+                    artefact.rel,
+                    artefact.format.as_str(),
+                    age_label(artefact.modified)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let state = if table.enabled { "enabled" } else { "off" };
+    let mut checks = vec![Check::new("indexes", Level::Ok, format!("{state}; {found}"))];
+    for index in resolve_configured(root, table) {
+        if let Some(warning) = index.status.warning(&index.rel) {
+            checks.push(Check::new("indexes", Level::Warn, warning));
+        }
+    }
+    let path_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    let applicable: Vec<String> = toolchain::detect(root, &path_dirs, true)
+        .iter()
+        .filter(|report| report.applies())
+        .map(toolchain::FamilyReport::summary)
+        .collect();
+    if applicable.is_empty() {
+        checks.push(Check::new("indexers", Level::Ok, "no indexer build inputs found"));
+    }
+    checks.extend(applicable.into_iter().map(|line| Check::new("indexers", Level::Ok, line)));
+    checks
 }
 
 /// Surfaces a cache that is knowingly over budget because the budget pass refused to evict an

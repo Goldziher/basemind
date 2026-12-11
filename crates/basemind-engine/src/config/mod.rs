@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod documents;
 pub mod documents_validate;
 pub mod engine;
+pub mod external_indexes;
 pub mod layered;
 pub mod list_only;
 pub mod resources;
@@ -33,6 +34,7 @@ pub use documents::{
 };
 #[cfg(feature = "intelligence")]
 pub(crate) use documents_validate::MAX_ABANDONED_EXTRACTIONS;
+pub use external_indexes::{ExternalIndexEntry, ExternalIndexFormat, ExternalIndexesConfig};
 pub use layered::{ConfigLayers, LoadedConfig, NoOverrides, OverrideLayer, defaults_only, merge_layers};
 pub use resources::{
     DEFAULT_EMBED_BATCH_TOKENS, DocumentModelProfile, FootprintKeyword, MaxFootprint, OnnxProvider, ResourcesConfig,
@@ -305,6 +307,7 @@ fn parse_v1(raw: &str) -> Result<Config, ConfigError> {
     agents_policy::strip_repo_agents(&mut json_value);
     trust::strip_operator_document_keys(&mut json_value);
     trust::strip_repo_tessdata_dir(&mut json_value);
+    trust::strip_operator_external_index_keys(&mut json_value);
 
     let schema_tag = json_value
         .as_object()

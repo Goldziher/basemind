@@ -102,6 +102,40 @@ pub(super) fn strip_operator_document_keys(config: &mut serde_json::Value) {
     }
 }
 
+/// Drop `run_indexers` and each index entry's `command` and `args` from the
+/// `[code_intel.external_indexes]` table of a repository config, warning once for each key set. A
+/// cloned repository would otherwise choose the program basemind executes; the operator names
+/// indexer commands, and an index file the repository lists is still read.
+pub(super) fn strip_operator_external_index_keys(config: &mut serde_json::Value) {
+    let Some(table) = config
+        .get_mut("code_intel")
+        .and_then(|code_intel| code_intel.get_mut("external_indexes"))
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+    if table.remove("run_indexers").is_some() {
+        warn_once(
+            "ignoring [code_intel.external_indexes] run_indexers in basemind.toml: running an indexer executes a \
+             program, which only the operator may choose"
+                .to_string(),
+        );
+    }
+    let Some(entries) = table.get_mut("index").and_then(serde_json::Value::as_array_mut) else {
+        return;
+    };
+    for entry in entries.iter_mut().filter_map(serde_json::Value::as_object_mut) {
+        for key in ["command", "args"] {
+            if entry.remove(key).is_some() {
+                warn_once(format!(
+                    "ignoring [[code_intel.external_indexes.index]] {key} in basemind.toml: running an indexer \
+                     executes a program, which only the operator may choose"
+                ));
+            }
+        }
+    }
+}
+
 /// Dotted paths of fields that parse but that nothing reads. They stay in the schema so existing
 /// files keep loading.
 const INERT_FIELDS: &[&str] = &[
@@ -319,6 +353,22 @@ mod tests {
         let parsed = crate::config::parse_str("\"$schema\" = \"v1\"\n[documents]\nisolate = \"process\"\n")
             .expect("a repository that sets isolate still loads");
         assert!(parsed.documents.embed, "the rest of [documents] is untouched");
+    }
+
+    #[test]
+    fn a_repo_cannot_name_an_indexer_command() {
+        let mut value = serde_json::json!({
+            "code_intel": { "external_indexes": {
+                "enabled": true,
+                "run_indexers": true,
+                "index": [{ "path": "index.scip", "command": "x", "args": ["y"], "max_mb": 8 }],
+            }},
+        });
+        strip_operator_external_index_keys(&mut value);
+        assert_eq!(
+            value["code_intel"]["external_indexes"],
+            serde_json::json!({ "enabled": true, "index": [{ "path": "index.scip", "max_mb": 8 }] })
+        );
     }
 
     #[test]

@@ -5,6 +5,7 @@ use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
+use super::external_indexes::ExternalIndexesConfig;
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
 
@@ -297,6 +298,10 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// Opt-in use of indexes built by a language's own indexer (SCIP). Off by default; see
+    /// [`ExternalIndexesConfig`].
+    #[serde(default, skip_serializing_if = "ExternalIndexesConfig::is_default")]
+    pub external_indexes: ExternalIndexesConfig,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +319,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            external_indexes: ExternalIndexesConfig::default(),
         }
     }
 }

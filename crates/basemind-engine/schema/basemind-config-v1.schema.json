@@ -919,9 +919,144 @@
           "default": [
             "lib"
           ]
+        },
+        "external_indexes": {
+          "description": "Opt-in use of indexes built by a language's own indexer (SCIP). Off by default; see\n[`ExternalIndexesConfig`].",
+          "$ref": "#/$defs/ExternalIndexesConfig",
+          "default": {
+            "enabled": false,
+            "auto_detect": false,
+            "run_indexers": false,
+            "max_commits_behind": 50,
+            "stage_timeout_secs": 300,
+            "indexer_timeout_secs": 1800,
+            "index": []
+          }
         }
       },
       "additionalProperties": false
+    },
+    "ExternalIndexesConfig": {
+      "description": "`[code_intel.external_indexes]`.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Master switch. Off: no external index is read or searched for and no process is spawned.",
+          "type": "boolean",
+          "default": false
+        },
+        "auto_detect": {
+          "description": "With `enabled` and no `index` entries, use the artefacts basemind finds (`index.scip` and\n`*.scip` at the root and under `.scip/`, `build/`, `target/`) instead of only reporting them\nin `basemind doctor` and `index_status`.",
+          "type": "boolean",
+          "default": false
+        },
+        "run_indexers": {
+          "description": "Let `basemind scan --external-indexes` run each entry's `command`. Never honoured from the\nrepository's own `basemind.toml`, and never run by the daemon.",
+          "type": "boolean",
+          "default": false
+        },
+        "max_commits_behind": {
+          "description": "An index more than this many commits behind `HEAD` is reported stale; its fresh documents are\nstill used.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 50
+        },
+        "stage_timeout_secs": {
+          "description": "Wall-clock limit of the ingest stage, in seconds. On expiry the edges written so far stay and\nthe rest of the index degrades to the per-file engines, with the reason recorded.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 300
+        },
+        "indexer_timeout_secs": {
+          "description": "Wall-clock limit of one indexer run, in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 1800
+        },
+        "index": {
+          "description": "The indexes to use.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExternalIndexEntry"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExternalIndexEntry": {
+      "description": "One `[[code_intel.external_indexes.index]]` entry.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The index file, repo-relative or absolute. A path with glob characters (`*`, `?`, `[`)\nmatches every file it names; the newest match is used.",
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "description": "The index format. Default `scip`.",
+          "$ref": "#/$defs/ExternalIndexFormat",
+          "default": "scip"
+        },
+        "languages": {
+          "description": "Languages the index covers (the names `basemind lang` prints). Empty: every language its\ndocuments name.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "command": {
+          "description": "The program that produces the index. Used only when `run_indexers` is on and the operator,\nnot the repository, set it. Run directly, never through a shell.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "args": {
+          "description": "Arguments of `command`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "max_mb": {
+          "description": "Largest index file, in MiB. A larger one is skipped with a warning.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 2048
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ]
+    },
+    "ExternalIndexFormat": {
+      "description": "The on-disk format of an external index.",
+      "oneOf": [
+        {
+          "description": "A SCIP protobuf index (`index.scip`).",
+          "type": "string",
+          "const": "scip"
+        },
+        {
+          "description": "A GHC `hiedb` database. Detected and reported; not ingested yet.",
+          "type": "string",
+          "const": "hiedb"
+        },
+        {
+          "description": "An Xcode or SwiftPM index store. Detected and reported; not ingested yet.",
+          "type": "string",
+          "const": "indexstore"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

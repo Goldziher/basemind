@@ -134,6 +134,9 @@ code-intel-python = [
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
+# SCIP index ingestion (`src/intel/scip`): the wire format is decoded by hand, so no dependency is added.
+code-intel-scip = []
+
 test-support = []
 
 [dependencies]

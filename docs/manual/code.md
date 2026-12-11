@@ -165,6 +165,39 @@ each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TR
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of
 `b.users`; a `WITH` binding is not a use of a table of the same name.
 
+## External indexes
+
+A language's own indexer can supply compiler-grade definitions and references. The table is off by
+default and nothing runs until it is on:
+
+```toml
+[code_intel.external_indexes]
+enabled = true          # master switch; default false
+auto_detect = false     # with no [[index]] entries, use the artefacts basemind finds
+run_indexers = false    # operator-only: `scan --external-indexes` may run each `command`
+max_commits_behind = 50 # an older index is reported stale; its fresh documents are still used
+stage_timeout_secs = 300
+
+[[code_intel.external_indexes.index]]
+path = "index.scip"     # repo-relative or absolute; a glob uses the newest match
+format = "scip"         # scip | hiedb | indexstore (only scip is ingested)
+languages = ["go"]      # optional filter
+max_mb = 2048           # a larger file is skipped with a warning
+```
+
+`basemind doctor` lists the artefacts it finds (`index.scip` and `*.scip` at the root and under
+`.scip/`, `build/` and `target/`; `*.hiedb`; SwiftPM index stores) and, per indexer family, whether
+the indexer is on `PATH` (with its version), which build inputs exist (`go.mod`,
+`compile_commands.json`, `pom.xml`, ...) and the command that would produce an index. It runs no
+build. A configured index that is missing or over its `max_mb` is a warning, not a scan failure.
+`run_indexers` and each entry's `command` and `args` are read only from the operator's settings: a
+repository's own `basemind.toml` cannot set them.
+
+With the `code-intel-scip` feature the index's definitions and references replace the per-file
+engines' edges for the uses it covers; every other use keeps the engines' edges. A document whose file
+changed after the index was built is ignored (its recorded text, or its modification time and a
+sample of its definitions, must still match), so an edit never leaves an edge on a wrong span.
+
 ## Failures name their fix
 
 An argument a tool does not take is refused with a did-you-mean and the accepted list. A failure
