@@ -346,6 +346,25 @@ the `harden` legs, so the release gate (`.github/scripts/require-green-ci.sh`), 
 `hardening` run to succeed, needs the monorepo soak to pass too. It uploads `hardening-monorepo-<name>` with
 `monorepo.ndjson`, `monorepo.report.md` and `verdict.json`.
 
+## Stack-graph ruleset sweep (`tests/tsg_sweep.rs`)
+
+`tsg_sweep_<lang>` (`java`, `csharp`, `go`, `bash`, `starlark`, `hcl`, `terraform`, `proto`) walks a
+checkout of real code, calls `resolve_stackgraph_detailed` on every file of the language and prints
+a table of files per outcome (`ok`, `timeout`, `node_cap`, `non_utf8`, `error`, ...) with the first
+failing paths. The tests are `#[ignore]`d; `BASEMIND_TSG_CORPUS_<LANG>` names the checkout, and a
+test without it prints a skip message and passes.
+
+```bash
+BASEMIND_TSG_CORPUS_GO=/path/to/go cargo test --features code-intel-stack \
+  --test tsg_sweep tsg_sweep_go -- --ignored --nocapture
+```
+
+Each test asserts a ceiling on the percentage of degraded files, read from a `CEILING_<LANG>`
+constant at the top of the file. The ceilings start permissive (100) and are ratcheted down to the
+measured rate plus a small margin after each language's first sweep. Pin each corpus by commit so
+rates compare run to run. The ruleset robustness fixes (#862, #836) use this sweep to measure
+their effect.
+
 ## CI (`.github/workflows/hardening.yaml`)
 
 The workflow runs the whole pass on `ubuntu-latest`, `macos-26` and `windows-2022` (the image the

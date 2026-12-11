@@ -33,10 +33,13 @@
 ;; precedence than the edge to the scope around it); the collection a `for` iterates is looked up
 ;; outside the `for`.
 ;;
-;; The rules see one file. The files of a Terraform module share one scope in Terraform itself, but
+;; The rules see one file. The files of a Terraform module share one scope in Terraform itself, and
 ;; the repository's file imports link a `module` block to the files of its `source` directory and
 ;; link no two files of the same directory, so a reference to a declaration in a sibling file, and
-;; `module.m.output`, stay unresolved. `.tfvars` assignments declare nothing.
+;; `module.m.output`, stay unbound here. The module-directory join binds them: the file records each
+;; declaration as an export and each reference left unbound (`intel/stackgraph_hcl.rs`), and
+;; `intel/module_terraform_join.rs` joins the two across the files of a directory. `.tfvars`
+;; assignments declare nothing.
 ;; ================================================================================================
 
 ;;;;;;;;;;;;;;;;;;;

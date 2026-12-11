@@ -8,9 +8,15 @@
 //!
 //! A comment of the form `--- path: name ---` starts a section for another file of a multi-file
 //! fixture. The engine resolves one file at a time, so each section is resolved alone, with the
-//! other sections blanked so that line numbers stay those of the fixture, and its assertions hold
-//! when every definition found is one the assertion lists. A definition the assertion lists in
-//! another section cannot be found by a single-file stitch, so it is not required.
+//! other sections blanked so that line numbers stay those of the fixture. For most languages its
+//! assertions hold when every definition found is one the assertion lists, and a definition the
+//! assertion lists in another section is not required: a single-file stitch cannot reach it.
+//!
+//! The HCL and Terraform fixtures have a join over the files of a directory
+//! ([`crate::intel::module_terraform::directory_join`]), so their sections are joined the way the
+//! scan joins files: the section paths place the files in directories, each section's unbound
+//! references bind to the declarations of its siblings and to the modules its `module` blocks name,
+//! and an assertion must then list exactly the definitions found in the file and across files.
 //!
 //! The Java and Python fixtures are adapted from the stack-graphs test suites (MIT OR Apache-2.0)
 //! through tsg_indexer; see `ATTRIBUTIONS.md`.
@@ -18,8 +24,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use super::tests::grammar_unavailable;
 use super::*;
+use crate::intel::module_terraform::directory_join::{DeclaringFile, ModuleSource, bind, module_blocks};
+use crate::intel::module_terraform::{is_module_file, source_dir};
 
 /// Fixtures root, relative to this crate.
 const FIXTURES: &str = "../../tests/fixtures/tsg";
@@ -135,34 +145,167 @@ fn byte_at(src: &str, line: usize, column: usize) -> u32 {
     (start + column) as u32
 }
 
+/// One section of a fixture, resolved alone.
+struct Resolved {
+    range: (usize, usize),
+    /// The `path:` of the section's header, or empty for a fixture of one file.
+    path: String,
+    masked: String,
+    refs: FileResolvedRefs,
+}
+
+/// One reference a join bound across files: its span in its section and the line of the definition.
+struct Joined {
+    section: usize,
+    start: u32,
+    end: u32,
+    def_line: usize,
+}
+
+/// The `path:` named by the header on 1-based line `line`.
+fn section_path(src: &str, line: usize) -> String {
+    src.lines()
+        .nth(line - 1)
+        .and_then(|header| header.split_once("path:"))
+        .and_then(|(_, rest)| rest.split("---").next())
+        .map_or_else(String::new, |path| path.trim().to_string())
+}
+
+/// Whether the sections of a multi-file fixture of `lang` are joined across files.
+fn joins_across_files(lang: LangId) -> bool {
+    matches!(lang, "hcl" | "terraform")
+}
+
+/// The module directory of `path`.
+fn directory_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// Bind the unbound references of every section through the module-directory join.
+fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
+    let files: Vec<DeclaringFile> = resolved
+        .iter()
+        .filter(|section| is_module_file(&section.path))
+        .map(|section| DeclaringFile {
+            path: section.path.clone(),
+            exports: section.refs.exports.clone(),
+        })
+        .collect();
+    let in_directory = |dir: &str| -> Vec<DeclaringFile> {
+        files
+            .iter()
+            .filter(|file| directory_of(&file.path) == dir)
+            .cloned()
+            .collect()
+    };
+    let sources: Vec<(String, ModuleSource)> = resolved
+        .iter()
+        .filter_map(|section| {
+            let l1 = crate::extract::l1::extract_l1(lang, section.masked.as_bytes()).ok()?;
+            Some(
+                module_blocks(&l1)
+                    .into_iter()
+                    .filter_map(|(name, source)| {
+                        Some((
+                            directory_of(&section.path).to_string(),
+                            ModuleSource {
+                                name: name.to_string(),
+                                dir: source_dir(&section.path, source)?,
+                            },
+                        ))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten()
+        .collect();
+    let mut joined = Vec::new();
+    for (index, section) in resolved.iter().enumerate() {
+        if !is_module_file(&section.path) {
+            continue;
+        }
+        let dir = directory_of(&section.path);
+        let siblings = in_directory(dir);
+        let own_sources: Vec<ModuleSource> = sources
+            .iter()
+            .filter(|(source_dir, _)| source_dir == dir)
+            .map(|(_, source)| source.clone())
+            .collect();
+        for reference in &section.refs.unbound {
+            let edges = bind(
+                &section.path,
+                std::slice::from_ref(reference),
+                &siblings,
+                &own_sources,
+                &mut |listed: &str| Arc::new(in_directory(listed)),
+            );
+            for edge in edges {
+                let target = resolved
+                    .iter()
+                    .find(|other| other.path == edge.def)
+                    .unwrap_or_else(|| panic!("a join edge names the section {}", edge.def));
+                joined.push(Joined {
+                    section: index,
+                    start: reference.start,
+                    end: reference.end,
+                    def_line: line_of(&target.masked, edge.def_start),
+                });
+            }
+        }
+    }
+    joined
+}
+
 /// Check one fixture and return its failures, one message per broken assertion. A fixture with no
 /// assertions only has to resolve.
 fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
     let assertions = parse_assertions(src);
-    let sections = sections(src);
-    let multi_file = sections.len() > 1;
+    let ranges = sections(src);
+    let multi_file = ranges.len() > 1;
     let mut failures = Vec::new();
-    for range in sections {
+    let mut resolved = Vec::new();
+    for range in ranges {
         let masked = mask_outside(src, range);
-        let Some(refs) = resolve_stackgraph(lang, masked.as_bytes()) else {
-            failures.push(format!(
+        match resolve_stackgraph(lang, masked.as_bytes()) {
+            Some(refs) => resolved.push(Resolved {
+                range,
+                path: section_path(src, range.0),
+                masked,
+                refs,
+            }),
+            None => failures.push(format!(
                 "{name}: the engine returned no resolution for lines {}-{}",
                 range.0, range.1
-            ));
-            continue;
-        };
+            )),
+        }
+    }
+    let joins = multi_file && joins_across_files(lang);
+    let joined = if joins {
+        join_sections(lang, &resolved)
+    } else {
+        Vec::new()
+    };
+    for (index, section) in resolved.iter().enumerate() {
+        let range = section.range;
         for assertion in assertions
             .iter()
             .filter(|a| (range.0..=range.1).contains(&a.target_line))
         {
-            let at = byte_at(&masked, assertion.target_line, assertion.column);
-            let actual: BTreeSet<usize> = refs
+            let at = byte_at(&section.masked, assertion.target_line, assertion.column);
+            let mut actual: BTreeSet<usize> = section
+                .refs
                 .intra
                 .iter()
                 .filter(|edge| edge.use_start <= at && at < edge.use_end)
-                .map(|edge| line_of(&masked, edge.def_start))
+                .map(|edge| line_of(&section.masked, edge.def_start))
                 .collect();
-            let holds = if multi_file {
+            actual.extend(
+                joined
+                    .iter()
+                    .filter(|edge| edge.section == index && edge.start <= at && at < edge.end)
+                    .map(|edge| edge.def_line),
+            );
+            let holds = if multi_file && !joins {
                 // A single-file stitch cannot reach another section's definitions, so they are
                 // optional; every definition the assertion lists inside this section is required.
                 let reachable: BTreeSet<usize> = assertion

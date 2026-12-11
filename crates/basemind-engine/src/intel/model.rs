@@ -49,7 +49,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   `using` directives of three and four segments resolve; the Go header fixtures pin shadowing initializers.
 ///   Also: Python `global` and `nonlocal` declarations bind their names to the module or enclosing
 ///   function scope, so cached Python facts are recomputed.
-pub const RESOLVE_EPOCH: u16 = 10;
+/// - 11: HCL and Terraform files record their declarations as exports (`var.x`, `local.x`,
+///   `module.m`, `T.n`, `data.T.n`, `output.o`) and the references the file left unbound as
+///   [`UnboundRef`]s, which the module-directory join binds across the files of a directory.
+pub const RESOLVE_EPOCH: u16 = 11;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -208,6 +211,29 @@ impl ReexportEdge {
     }
 }
 
+/// A reference the per-file pass left unbound: a qualified name path and the span of its last
+/// segment. A join over several files binds it to an export of another file (the `.tf` files of one
+/// Terraform module directory today; Go packages and Bash `source` next), so the per-file pass
+/// stays a function of one file's bytes while the join supplies what the file cannot see.
+///
+/// `path` is the language's own spelling of the name: `["var", "x"]`, `["module", "m", "o"]`, or a
+/// bare `["Foo"]`. An [`ExportEdge`] of the same language names its declaration by the segments of
+/// `path` joined with `.`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UnboundRef {
+    pub path: Vec<String>,
+    /// Byte span of the last segment of `path`: the use site an edge to the binding is keyed on.
+    pub start: u32,
+    pub end: u32,
+}
+
+impl UnboundRef {
+    /// The `.`-joined name an [`ExportEdge`] of the declaration carries.
+    pub fn qualified_name(&self) -> String {
+        self.path.join(".")
+    }
+}
+
 /// Per-file resolution facts — a pure function of the file's bytes, hence content-addressable.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileResolvedRefs {
@@ -248,6 +274,11 @@ pub struct FileResolvedRefs {
     /// Names this file re-exports from other modules (cross-file join hops).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reexports: Vec<ReexportEdge>,
+    /// References the engine could not bind inside this file, for the joins that read several files
+    /// (cross-file join source side). Bounded per file; a file that hit the bound records
+    /// [`DegradedReason::NodeCap`] and holds the references seen before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unbound: Vec<UnboundRef>,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -270,13 +301,18 @@ impl FileResolvedRefs {
             imports: Vec::new(),
             exports: Vec::new(),
             reexports: Vec::new(),
+            unbound: Vec::new(),
         }
     }
 
     /// True when this file yielded no resolution facts at all — the second pass writes no index
     /// entries for it.
     pub fn is_empty(&self) -> bool {
-        self.intra.is_empty() && self.imports.is_empty() && self.exports.is_empty() && self.reexports.is_empty()
+        self.intra.is_empty()
+            && self.imports.is_empty()
+            && self.exports.is_empty()
+            && self.reexports.is_empty()
+            && self.unbound.is_empty()
     }
 }
 

@@ -420,6 +420,26 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   `export * from`) up to 8 files, cycle-guarded. The result is written straight to
   `refs_by_def` / `refs_by_path`; nothing cross-file is cached in the per-file blob, so an
   unchanged file whose *dependency* moved still gets re-stitched correctly.
+- **Unbound references and joins over several files.** Besides the edges, the per-file blob holds
+  `FileResolvedRefs.unbound`: the references the file's engine could not bind inside the file, each
+  as a qualified name path (`["var", "x"]`, `["module", "m", "o"]`, or a bare `["Foo"]`) with the
+  span of its last segment (`intel::model::UnboundRef`). It is the shared source side of every join
+  whose scope is wider than a file; the target side is the file's `exports`, named by the same
+  segments joined with `.`. The list is bounded per file (`MAX_UNBOUND_PER_FILE`); a file past the
+  bound keeps the first references in source order and records `degraded_reason: node_cap`, so an
+  answer reads as incomplete. Stack graphs produce it from the parse tree beside the exports
+  (`intel/stackgraph_unbound.rs`, one reader per language). The Terraform module-directory join
+  (`intel::module_terraform::directory_join`) is the first consumer: the `.tf` and `.tofu` files of
+  one directory share a scope, so an unbound `var.x`, `local.x`, `T.n`, `data.T.n` or `module.m`
+  binds to every sibling exporting that name (a name declared twice binds to both, another
+  directory is never consulted), and `module.m.o` binds through the `source` directory of
+  `module "m"`, wherever in the directory that block is written, to its `output "o"`. The edges
+  are cross-file definition edges (`refs_by_def` / `refs_by_path`), written by the module stitch
+  (`intel::module_resolver`) with no file edge, so sibling files that use each other form no cycle.
+  Every directory the join lists is recorded as a probe of the importer, so a file added to,
+  changed in or removed from it re-stitches the importer; Terragrunt `.hcl` files are no part of a
+  module. The Go package and the Bash and Starlark `source` joins reuse the same unbound and
+  export facts with their own reader and their own sets of declaring files.
 - **Probe index.** The stitch also records what each importer depended on. `import_targets` keeps
   the stitch result per import binding, and `importers_by_probe` maps every path the resolver
   consulted to the importers that consulted it: hit targets, every re-export hop file, failed

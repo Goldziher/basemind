@@ -1,0 +1,48 @@
+//! The per-file facts a cross-file join needs beyond the stack graph: the declarations a file
+//! exports under a qualified name and the references it left unbound.
+//!
+//! The stack-graph pass binds a reference to a definition of the same file. A reference with no
+//! such definition is recorded as an [`UnboundRef`] (a qualified name path and the span of its last
+//! segment), and a declaration as an [`ExportEdge`] named by the same `.`-joined path, so a join over
+//! several files (the module directory of Terraform; Go packages and Bash `source` next) binds
+//! the one to the other without reading either file again. Each language contributes a reader of its
+//! parse tree; a language with none records nothing.
+//!
+//! A file records at most [`MAX_UNBOUND_PER_FILE`] unbound references. A file past the bound keeps
+//! the first ones in source order and is marked [`DegradedReason::NodeCap`], so an answer says the
+//! file's unbound references are incomplete instead of presenting a prefix as the whole.
+
+use ahash::AHashSet;
+
+use super::hcl;
+use crate::intel::model::{DegradedReason, FileResolvedRefs, UnboundRef};
+use crate::lang::LangId;
+
+/// Most unbound references one file records.
+pub(crate) const MAX_UNBOUND_PER_FILE: usize = 2_048;
+
+/// Fill `out.exports` and `out.unbound` for `lang` from the parse tree the stack graph was built
+/// from. `out.intra` must already hold the file's in-file edges, which decide what is unbound.
+pub(super) fn populate(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
+    if matches!(lang, "hcl" | "terraform") {
+        out.exports.extend(hcl::exports(source, root));
+        let candidates = hcl::references(source, root).into_iter().map(|reference| UnboundRef {
+            path: reference.path,
+            start: reference.start,
+            end: reference.end,
+        });
+        record_unbound(candidates, out);
+    }
+}
+
+/// Keep the `candidates` no in-file edge uses, up to the per-file bound.
+fn record_unbound(candidates: impl Iterator<Item = UnboundRef>, out: &mut FileResolvedRefs) {
+    let bound: AHashSet<u32> = out.intra.iter().map(|edge| edge.use_start).collect();
+    for candidate in candidates.filter(|candidate| !bound.contains(&candidate.start)) {
+        if out.unbound.len() >= MAX_UNBOUND_PER_FILE {
+            out.degraded_reason = Some(DegradedReason::NodeCap);
+            return;
+        }
+        out.unbound.push(candidate);
+    }
+}
