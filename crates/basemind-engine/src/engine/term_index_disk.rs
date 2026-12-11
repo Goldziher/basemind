@@ -155,8 +155,10 @@ impl<'a> Cursor<'a> {
         let (_, names) = self.counted(1)?;
         let (_, ends) = self.counted(size_of::<u32>())?;
         let name_ends: Box<[u32]> = ends
-            .chunks_exact(size_of::<u32>())
-            .map(|end| u32::from_le_bytes([end[0], end[1], end[2], end[3]]))
+            .as_chunks::<{ size_of::<u32>() }>()
+            .0
+            .iter()
+            .map(|end| u32::from_le_bytes(*end))
             .collect();
         let kinds = self
             .take(name_ends.len())?
