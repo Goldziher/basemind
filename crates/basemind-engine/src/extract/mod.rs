@@ -44,6 +44,8 @@ pub mod l3;
 pub mod locals;
 mod metrics;
 #[cfg(test)]
+mod lua_override_tests;
+#[cfg(test)]
 mod override_parity_tests;
 mod query_walk;
 mod rationale;
