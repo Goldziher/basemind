@@ -16,6 +16,8 @@ engines='^(salsa|ruff_|ty_|ty-)'
 # The document stack: xberg and the format/parser/native crates its extraction features pull in.
 # `xberg-tesseract` vendors Tesseract and leptonica; `heifer` is the HEIC decoder.
 documents='^(xberg|xberg-.*|tesseract.*|lept.*|leptonica.*|libheif.*|libde265.*|heifer|pdfium-render|lopdf|calamine|quick-xml|cfb|biblatex|typst-syntax|html-to-markdown-rs|mail-parser|outlook-pst)$'
+# The retrieval stack: LanceDB, DataFusion, Arrow and the ONNX Runtime the embeddings and NER use.
+retrieval='^(lancedb|lancedb-.*|datafusion|datafusion-.*|arrow|arrow-.*|ort|ort-sys)$'
 
 check() {
   local label="$1" pattern="$2" offenders
@@ -32,6 +34,7 @@ check() {
 status=0
 check "component" "$engines" || status=1
 check "document" "$documents" || status=1
+check "retrieval" "$retrieval" || status=1
 [[ "$status" -eq 0 ]] || exit 1
 
-printf 'slim links no component or document engine (%s packages)\n' "$(printf '%s\n' "$packages" | wc -l | tr -d ' ')"
+printf 'slim links no component, document or retrieval engine (%s packages)\n' "$(printf '%s\n' "$packages" | wc -l | tr -d ' ')"
