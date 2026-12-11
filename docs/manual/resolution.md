@@ -71,8 +71,14 @@ the rows per grade, before any filter.
   classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
   and base types. A member access binds through a type name, a namespace name or `this`
   (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
-  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
-  and an inner declaration does not shadow an outer one of the same name.
+  type. A name leads on to the type written at its declaration, so `x.M()` binds to the member `M`
+  of that type (or one it inherits) for a local, `for` or `using` variable, a field, a property, a
+  parameter (method, constructor, local function, lambda, primary constructor), a `foreach` variable
+  with an explicit type, a `catch` variable and an `is T x` pattern variable, with a plain, generic
+  or nullable type; `var x = new T()` leads to `T`, and `this.f.M()` goes through the type of `f`.
+  Types are not otherwise inferred: `var x = F()`, a qualified type name, an array type, `out var`,
+  `x?.M()` and `F().M()` stay unresolved, nothing crosses a file, and an inner declaration does not
+  shadow an outer one of the same name.
 - **HCL and Terraform.** Stack-graphs rules bind a reference to its declaration within one file:
   `var.x` to `variable "x"`, `local.x` to an entry of `locals`, `module.m` to `module "m"`, `T.n` to
   `resource "T" "n"`, `data.T.n` to `data "T" "n"`, and in Terragrunt `dependency.d` and `include.i`.
