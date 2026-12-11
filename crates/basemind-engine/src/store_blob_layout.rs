@@ -122,6 +122,8 @@ pub(crate) fn locate_blob(blobs_dir: &Path, hash_hex: &str, suffix: &str) -> Pat
 }
 
 fn locate_in(layout: Layout, blobs_dir: &Path, hash_hex: &str, suffix: &str) -> PathBuf {
+    #[cfg(test)]
+    counters::note_locate();
     let placed = layout.path(blobs_dir, hash_hex, suffix);
     if placed.exists() {
         return placed;
@@ -241,6 +243,31 @@ pub fn blob_files(blobs_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
         }
     }
     Ok(files)
+}
+
+/// Per-thread counts of the filesystem work a blob read or write does beyond its own `open`, so a
+/// test can prove a path costs no `locate_blob` probe and no rename.
+#[cfg(test)]
+pub(crate) mod counters {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LOCATES: Cell<usize> = const { Cell::new(0) };
+        static RENAMES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn note_locate() {
+        LOCATES.with(|n| n.set(n.get() + 1));
+    }
+
+    pub(crate) fn note_rename() {
+        RENAMES.with(|n| n.set(n.get() + 1));
+    }
+
+    /// `(locate_blob probes, renames)` this thread made since the last call; resets both.
+    pub(crate) fn take() -> (usize, usize) {
+        (LOCATES.with(|n| n.replace(0)), RENAMES.with(|n| n.replace(0)))
+    }
 }
 
 #[cfg(test)]

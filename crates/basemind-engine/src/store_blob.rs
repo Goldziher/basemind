@@ -456,6 +456,8 @@ pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), Stor
             source,
         })?;
     }
+    #[cfg(test)]
+    crate::store_blob_layout::counters::note_rename();
     if let Err(source) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(StoreError::Io { path, source });
@@ -929,7 +931,8 @@ impl Store {
             return Ok(None);
         };
         // Only a label for a decode error: the bytes come from the store, so an injected one works.
-        let path = self.blob_path_chunk_hex(hash_hex);
+        // The pure in-place path, not `blob_path_chunk_hex`, which would probe the filesystem.
+        let path = crate::store_blob_layout::blob_path(self.blobs_dir(), hash_hex, CHUNK_SUFFIX);
         let Some((bytes, total_len, enveloped)) = self.chunk_header_prefix(&hash, &path)? else {
             return Ok(None);
         };
