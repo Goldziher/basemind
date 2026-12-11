@@ -408,3 +408,77 @@ fn a_utf8_text_document_records_the_prose_chunker() {
         "a UTF-8 text file is chunked by the source chunker, not linearly"
     );
 }
+
+/// ADR-0064's parity gate for the stores: the blob the ungated lane writes in a `slim` core is
+/// byte-identical to the one the gated lane writes, for every fixture the component answers. Both
+/// lanes run here (this build compiles both) over the same configuration, so a difference is a
+/// difference the reader would see after switching builds.
+#[test]
+fn the_ungated_lane_and_the_document_lane_write_the_same_blob() {
+    use crate::config::ConfigV1;
+
+    for (name, mime_type) in covered() {
+        crate::store::init_isolated_cache();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy the fixture");
+        let mut config = ConfigV1::with_defaults();
+        config.documents = crate::config::DocumentsConfig {
+            embed: false,
+            ..crate::config::DocumentsConfig::default()
+        };
+        let filters =
+            crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scanner_vectors::test_retrieval())
+                .expect("filters");
+        let store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING)
+            .expect("open")
+            .with_document_extractor(Arc::new(Component));
+        let abs = dir.path().join(name);
+
+        // The ungated lane, as a `slim` core runs it.
+        let result = crate::scanner_docs_component::process_doc(
+            dir.path(),
+            name,
+            &filters,
+            &store,
+            &config,
+            crate::scanner::EmbedMode::Deferred,
+        );
+        assert!(
+            matches!(result.status, crate::scanner::FileStatus::DocIndexed { .. }),
+            "{name}: the ungated lane indexed the fixture, got {:?}",
+            result.status
+        );
+        // The drive applies the result's buffered entry; the lane hands it over rather than writing
+        // it, so this test reads it from the result.
+        let entry = result.doc_upsert.clone().expect("the ungated lane's DocEntry");
+        let ungated = std::fs::read(store.blob_path_doc_hex(&entry.hash_hex)).expect("the ungated blob");
+
+        // Read it again as the gated lane: the same content, through `extract_and_persist_doc`, with
+        // the cached blob removed so this is a fresh extraction rather than the reuse branch.
+        std::fs::remove_file(store.blob_path_doc_hex(&entry.hash_hex)).expect("remove the blob");
+        let (bytes, size, mtime) =
+            crate::scanner_file::read_working_tree(dir.path(), name, 1 << 20, false).expect("read the fixture");
+        let hash = crate::hashing::hash_bytes(&bytes);
+        let hex = crate::hashing::hex(&hash);
+        crate::scanner_docs::extract_and_persist_doc(
+            &store,
+            name,
+            &abs,
+            &hash,
+            (size, mtime),
+            mime_type,
+            &config.documents,
+            &config.resources,
+            &filters,
+            crate::scanner::EmbedMode::Deferred,
+        )
+        .expect("the document lane extracts")
+        .expect("a document batch");
+        let gated = std::fs::read(store.blob_path_doc_hex(&hex)).expect("the gated blob");
+
+        assert_eq!(
+            ungated, gated,
+            "{name}: the two lanes wrote different .doc.msgpack blobs"
+        );
+    }
+}

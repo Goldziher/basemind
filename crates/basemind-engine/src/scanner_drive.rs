@@ -353,8 +353,7 @@ pub struct DriveOutcome {
     /// Paths this pass indexed or confirmed unchanged; anything in the file map and not here is
     /// stale.
     pub(crate) seen: ahash::AHashSet<String>,
-    /// The document-tier counterpart of `seen`.
-    #[cfg(feature = "documents")]
+    /// The document-tier counterpart of `seen`; empty in a build with no document lane.
     pub(crate) doc_seen: ahash::AHashSet<String>,
 }
 
@@ -367,11 +366,8 @@ const MAX_QUEUED_OP_BYTES: usize = 8 << 20;
 /// are still processing against it. Applied in order, when the drive quiesces or stops.
 enum StoreOp {
     Upsert(String, crate::store::FileEntry),
-    #[cfg(feature = "documents")]
     RemoveDocTombstone(String),
-    #[cfg(feature = "documents")]
     UpsertDocTombstone(String, crate::store_doc_tombstone::DocTombstone),
-    #[cfg(feature = "documents")]
     UpsertDoc(String, crate::store::DocEntry),
     #[cfg(feature = "documents")]
     OweDoc(String),
@@ -388,14 +384,13 @@ impl StoreOp {
     fn weight(&self) -> usize {
         let owned = match self {
             Self::Upsert(path, entry) => path.len() + entry.hash_hex.len() + entry.language.len(),
-            #[cfg(feature = "documents")]
             Self::UpsertDoc(path, entry) => {
                 path.len() + entry.hash_hex.len() + entry.embedding_preset.len() + entry.config_digest.len()
             }
-            #[cfg(feature = "documents")]
             Self::UpsertDocTombstone(path, _) => path.len(),
+            Self::RemoveDocTombstone(path) => path.len(),
             #[cfg(feature = "documents")]
-            Self::RemoveDocTombstone(path) | Self::OweDoc(path) | Self::SettleDoc(path) => path.len(),
+            Self::OweDoc(path) | Self::SettleDoc(path) => path.len(),
             #[cfg(feature = "code-search")]
             Self::OweCode(path) | Self::SettleCode(path) => path.len(),
         };
@@ -427,13 +422,10 @@ fn apply_store_ops(store: &mut Store, ops: Vec<StoreOp>) {
     for op in ops {
         match op {
             StoreOp::Upsert(path, entry) => store.upsert(path, entry),
-            #[cfg(feature = "documents")]
             StoreOp::RemoveDocTombstone(path) => {
                 store.remove_doc_tombstone(&path);
             }
-            #[cfg(feature = "documents")]
             StoreOp::UpsertDocTombstone(path, tombstone) => store.upsert_doc_tombstone(path, tombstone),
-            #[cfg(feature = "documents")]
             StoreOp::UpsertDoc(path, entry) => store.upsert_doc(path, entry),
             #[cfg(feature = "documents")]
             StoreOp::OweDoc(path) => store.pending_vectors.owe_doc(&path),
@@ -528,14 +520,12 @@ where
     S: Fn() -> Option<u64>,
 {
     let pool_threads = pool.current_num_threads();
-    #[cfg(feature = "documents")]
     drive
         .filters
         .doc_phase
         .begin(std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs));
     // One pass, one failure record: a helper whose verify failed before its component was installed is
     // attempted again, where the alternative is reporting the miss for the store's life. ~keep
-    #[cfg(feature = "documents")]
     if let Some(extractor) = store.document_extractor() {
         extractor.begin_pass();
     }
@@ -543,7 +533,6 @@ where
     // later commit would fail too. Held as a handle clone because `ctx` borrows the store.
     let index_db = store.index_db.clone();
     // `stats` may already carry counts from earlier work; the summary reports only this drive's. ~keep
-    #[cfg(feature = "documents")]
     let deferred_before = stats.docs_deferred;
     // Set by the plan closure, read after the drive: `ctx` is mutably borrowed while it runs. ~keep
     let ceiling_hit = Cell::new(false);
@@ -640,10 +629,10 @@ where
                 "timed-out document extraction threads are still running"
             );
         }
-        let deferred = stats.docs_deferred.saturating_sub(deferred_before);
-        if let Some(summary) = crate::scanner::deferral_summary(deferred, drive.filters.doc_phase_budget_secs) {
-            tracing::warn!("{summary}");
-        }
+    }
+    let deferred = stats.docs_deferred.saturating_sub(deferred_before);
+    if let Some(summary) = crate::scanner::deferral_summary(deferred, drive.filters.doc_phase_budget_secs) {
+        tracing::warn!("{summary}");
     }
     Ok(out)
 }
@@ -661,7 +650,6 @@ pub(crate) fn keeps_prior_entry(status: &FileStatus) -> bool {
             !matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput)
         }
         FileStatus::ExtractFailed { .. } | FileStatus::ParseTimedOut => true,
-        #[cfg(feature = "documents")]
         FileStatus::DocTimedOut | FileStatus::DocTombstoned => true,
         _ => false,
     }
@@ -695,7 +683,6 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 }
             }
             FileStatus::Unchanged => ctx.stats.skipped_unchanged += 1,
-            #[cfg(feature = "documents")]
             FileStatus::DocUnchanged => ctx.stats.skipped_unchanged += 1,
             FileStatus::SkippedTooLarge { .. } => ctx.stats.skipped_too_large += 1,
             FileStatus::SkippedNoLang => ctx.stats.skipped_no_lang += 1,
@@ -707,7 +694,6 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 ctx.stats.extract_failed += 1;
                 ctx.stats.parse_timeouts += 1;
             }
-            #[cfg(feature = "documents")]
             FileStatus::DocIndexed {
                 reused,
                 degraded,
@@ -731,14 +717,11 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 }
                 ctx.queue(StoreOp::RemoveDocTombstone(o.path.clone()));
             }
-            #[cfg(feature = "documents")]
             FileStatus::DocTimedOut => {
                 ctx.stats.extract_failed += 1;
                 ctx.stats.doc_timeouts += 1;
             }
-            #[cfg(feature = "documents")]
             FileStatus::DocTombstoned => ctx.stats.docs_tombstoned += 1,
-            #[cfg(feature = "documents")]
             FileStatus::DocDeferred => ctx.stats.docs_deferred += 1,
         }
         if matches!(o.status, FileStatus::Updated { .. } | FileStatus::Unchanged) {
@@ -751,7 +734,6 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
             if ctx.store.lookup(&o.path).is_some() {
                 ctx.out.seen.insert(o.path.clone());
             }
-            #[cfg(feature = "documents")]
             if ctx.store.lookup_doc(&o.path).is_some() {
                 ctx.out.doc_seen.insert(o.path.clone());
             }
@@ -759,7 +741,6 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
         // A `DocIndexed` status is set by exactly the `scanner_docs_lane::process_doc` arm that ~keep
         // attaches a doc batch, so the status is a faithful stand-in for a `doc_batch` this loop ~keep
         // is about to take. ~keep
-        #[cfg(feature = "documents")]
         // A deferred document keeps whatever entry it already has: running out of budget is not a ~keep
         // verdict on the file, so the stale purge must not drop its rows until the next scan retries. ~keep
         if matches!(
@@ -777,11 +758,9 @@ fn apply_outcomes(ctx: &mut DriveCtx<'_>, outcomes: Vec<FileResult>) {
                 ctx.observer.on_restamp(&o.path);
             }
         }
-        #[cfg(feature = "documents")]
         if let Some(tombstone) = o.doc_tombstone.take() {
             ctx.queue(StoreOp::UpsertDocTombstone(o.path.clone(), tombstone));
         }
-        #[cfg(feature = "documents")]
         if let Some(entry) = o.doc_upsert.take() {
             ctx.queue(StoreOp::UpsertDoc(o.path.clone(), entry));
         }
@@ -866,7 +845,6 @@ mod tests {
     const MB: u64 = 1024 * 1024;
 
     /// The summary line reports one count for the drive, or nothing when no document was deferred.
-    #[cfg(feature = "documents")]
     #[test]
     fn deferral_summary_reports_one_count_or_nothing() {
         let deferral_summary = crate::scanner::deferral_summary;

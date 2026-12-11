@@ -13,9 +13,11 @@ pub const OCR_FEATURE: &str = "documents-ocr";
 /// Cargo feature that compiles the ONNX named-entity backend in.
 pub const NER_FEATURE: &str = "documents-ner";
 
-/// Whether this binary can OCR images and scanned PDFs.
+/// Whether this binary can OCR images and scanned PDFs. The admission gate shares the answer
+/// ([`crate::scanner_docs_admission::ocr_compiled`]), so a build cannot both admit an image and say
+/// it cannot read one.
 pub const fn ocr_compiled() -> bool {
-    cfg!(feature = "documents-ocr")
+    crate::scanner_docs_admission::ocr_compiled()
 }
 
 /// Whether this binary can run named-entity recognition.
@@ -26,7 +28,7 @@ pub const fn ner_compiled() -> bool {
 /// True for a MIME type whose only text comes from OCR: every raster image. SVG is XML and is read
 /// as text.
 pub fn is_ocr_only_mime(mime_type: &str) -> bool {
-    mime_type.starts_with("image/") && mime_type != "image/svg+xml"
+    crate::scanner_docs_admission::is_ocr_only_mime(mime_type)
 }
 
 /// One message per `[documents]` setting that is switched on but cannot take effect in this build.
