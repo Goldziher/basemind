@@ -45,6 +45,8 @@ mod supervisor;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod tests;
 
 use std::time::Duration;

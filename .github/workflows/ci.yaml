@@ -812,10 +812,19 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
 
-      # ~keep `--test conformance` selects that target only, so the suite's own fault tests need a
-      # ~keep command of their own; they are what shows a fault is caught.
+      # ~keep The suite against the fault component, and each fault's host-visible outcome
       - name: The suite against the fault component, and each fault's host-visible outcome
         run: cargo test -p basemind-component-conformance
+
+      # ~keep The host's own failure handling, over the same real fault binary: the crash, hang,
+      # ~keep leak and sibling arms are `#[ignore]`d so a plain `cargo test` stays offline. The
+      # ~keep variable is the path the step above built; without it the module fails rather than
+      # ~keep passing without spawning anything.
+      - name: The supervisor against the fault component
+        run: |
+          set -euo pipefail
+          BASEMIND_COMPONENT_FAULT_BIN="$PWD/target/debug/basemind-component-fault" \
+            cargo test -p basemind --lib components::host -- --ignored
 
       - name: The suite against resolver-python
         run: cargo test -p basemind-component-resolver-python --test conformance

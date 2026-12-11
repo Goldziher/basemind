@@ -7,6 +7,10 @@
 //! can ask for a fault. An unrecognised value exits 2 instead of falling back to `ok`, because a
 //! mistyped fault that quietly behaves would make the suite pass for the wrong reason.
 //!
+//! `BASEMIND_COMPONENT_FAULT_ID` overrides the component id the binary describes itself as, so a
+//! host test can run two of these in one supervisor under two installed identities. It never
+//! reaches an installed component for the same reason the fault variable never does.
+//!
 //! This binary is test-only: it answers nothing useful and is never packaged into a release.
 
 use std::sync::Mutex;
@@ -21,6 +25,12 @@ use basemind_component_protocol::{
 
 /// The variable that selects a fault.
 const FAULT_ENV: &str = "BASEMIND_COMPONENT_FAULT";
+
+/// The variable that overrides the component id this binary describes itself as. A host test runs
+/// two of these side by side, one faulting and one healthy, and the host keys its sessions by
+/// component id and checks each child's `Describe` against the identity it installed, so the two
+/// processes need two ids.
+const ID_ENV: &str = "BASEMIND_COMPONENT_FAULT_ID";
 
 /// The component id this binary describes itself as.
 const COMPONENT: &str = "fault";
@@ -201,7 +211,7 @@ impl BasemindComponent for FaultComponent {
         let describe = Describe {
             component: match self.fault {
                 Fault::LieIdentity => IMPOSTOR.to_string(),
-                _ => COMPONENT.to_string(),
+                _ => std::env::var(ID_ENV).unwrap_or_else(|_| COMPONENT.to_string()),
             },
             version: env!("CARGO_PKG_VERSION").to_string(),
             input_hash: String::new(),
