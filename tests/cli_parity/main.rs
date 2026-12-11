@@ -159,6 +159,7 @@ fn the_operation_table_the_mcp_tools_and_the_cli_verbs_name_the_same_work() {
         "comms stop",
         "completions",
         "component doctor",
+        "component bundle",
         "component install",
         "component list",
         "component prune",

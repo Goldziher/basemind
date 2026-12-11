@@ -916,6 +916,7 @@ dependencies = [
  "tracing",
  "tracing-chrome",
  "tracing-subscriber",
+ "ureq",
  "xberg",
  "zstd 0.14.5",
 ]

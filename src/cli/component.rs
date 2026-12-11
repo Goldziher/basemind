@@ -69,6 +69,37 @@ pub enum ComponentCmd {
         #[arg(long, value_name = "DAYS")]
         older_than_days: Option<u64>,
     },
+    /// Write one file that carries the component archives, models, trained data and grammars a
+    /// machine with no network needs.
+    #[command(after_long_help = crate::cli::help::COMPONENT_BUNDLE)]
+    Bundle {
+        /// The bundle to write (a plain tar).
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+        /// Target triple to carry; repeat for several. Defaults to this platform.
+        #[arg(long = "triple", value_name = "TRIPLE")]
+        triples: Vec<String>,
+        /// Component to carry; repeat for several. Defaults to what this repository's
+        /// `[components]` enables.
+        #[arg(long = "components", value_name = "NAME")]
+        components: Vec<String>,
+        /// Carry every component the lock lists for the triples.
+        #[arg(long)]
+        all: bool,
+        /// Carry the tree-sitter grammar libraries the core would otherwise download.
+        #[arg(long)]
+        with_grammars: bool,
+        /// Embedding or reranker preset to carry; repeat for several.
+        #[arg(long = "with-models", value_name = "PRESET")]
+        with_models: Vec<String>,
+        /// Tesseract language whose trained data to carry; repeat for several.
+        #[arg(long = "with-tessdata", value_name = "LANG")]
+        with_tessdata: Vec<String>,
+        /// Read the lock from this file instead of the embedded one (a mirror's
+        /// `components.lock.json`).
+        #[arg(long, value_name = "LOCK")]
+        from: Option<PathBuf>,
+    },
 }
 
 /// Run a `basemind component` subcommand, writing its result to `out`.
@@ -84,6 +115,14 @@ pub fn run(cmd: ComponentCmd, json: bool, root: &Path, out: &mut impl Write) -> 
             all_for_repo,
             from,
         } => {
+            if let Some(path) = from.as_deref().filter(|path| looks_like_bundle(path)) {
+                return install_bundle(path, &names, json, out);
+            }
+            if from.as_deref().is_some_and(compressed_bundle) {
+                return Err(CliExit::usage(
+                    "a bundle is a plain tar; unpack the gzip archive first (`gunzip <file>.tar.gz`)",
+                ));
+            }
             let names = if all_for_repo {
                 enabled_for_repo(root, names)?
             } else if names.is_empty() {
@@ -159,7 +198,194 @@ pub fn run(cmd: ComponentCmd, json: bool, root: &Path, out: &mut impl Write) -> 
                 .collect::<Vec<_>>();
             render_removed(&removed, json, out)
         }
+        ComponentCmd::Bundle {
+            out: destination,
+            triples,
+            components,
+            all,
+            with_grammars,
+            with_models,
+            with_tessdata,
+            from,
+        } => {
+            let Some(registry) = registry_with(from.as_deref(), false)? else {
+                return Err(empty_lock());
+            };
+            if registry.components().is_empty() {
+                return Err(empty_lock());
+            }
+            let triples = if triples.is_empty() {
+                vec![crate::components::host_target().ok_or_else(|| {
+                    CliExit::usage("this platform has no published component target; pass --triple explicitly")
+                })?]
+            } else {
+                triples
+            };
+            let components = if all {
+                registry.components().into_iter().map(str::to_owned).collect()
+            } else if components.is_empty() {
+                enabled_for_repo(root, components)?
+            } else {
+                components
+            };
+            let request = crate::components::bundle::Request {
+                out: destination.clone(),
+                triples,
+                components,
+                grammars: if with_grammars { Some(grammar_source()?) } else { None },
+                models: models_for(&with_models)?,
+                model_root: crate::models::model_cache_root(),
+                tessdata: tessdata_for(&with_tessdata)?,
+                tessdata_dir: crate::models::tessdata_dir(),
+            };
+            let built = crate::components::bundle::build(&registry, &request).map_err(bundle_refusal)?;
+            render_built(&built, json, out)
+        }
     }
+}
+
+/// Whether `path` names a bundle rather than a lock: a `.tar`, the one container `bundle` writes.
+fn looks_like_bundle(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("tar"))
+}
+
+/// A gzip name where a plain tar is expected, so the refusal can say what to do.
+fn compressed_bundle(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    name.ends_with(".tar.gz") || name.ends_with(".tgz")
+}
+
+/// Install a bundle: everything is verified before the first write.
+fn install_bundle(path: &Path, names: &[String], json: bool, out: &mut impl Write) -> Result<()> {
+    let mut options = RegistryOptions::from_config();
+    // A bundle is the offline path: even a `file://` mirror is not consulted, every byte comes from
+    // the file the caller verified.
+    options.offline = true;
+    let trusted = crate::components::embedded_keys().map_err(refusal)?;
+    if !trusted.is_empty() {
+        options.trusted_keys = Some(trusted);
+    }
+    let target = crate::components::bundle::Target {
+        registry: options,
+        model_root: crate::models::model_cache_root(),
+        tessdata_dir: crate::models::tessdata_dir(),
+        grammar_dir: crate::lang::grammar_cache_dir(),
+        pack_version: crate::grammar_pins::pack_version().map(str::to_owned),
+    };
+    let installed = crate::components::bundle::install(path, &target, names).map_err(bundle_refusal)?;
+    if json {
+        return render_json(
+            &serde_json::to_value(&installed).context("serialize the bundle install")?,
+            out,
+        );
+    }
+    for component in &installed.components {
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}",
+            component.name, component.version, component.target, component.path
+        )
+        .context("write the installed components")?;
+    }
+    for file in &installed.files {
+        writeln!(out, "{}\t{}\t{}", file.kind, file.name, file.path).context("write the data files")?;
+    }
+    for skipped in &installed.skipped {
+        writeln!(out, "skipped (another platform)\t{skipped}").context("write the skipped components")?;
+    }
+    Ok(())
+}
+
+/// The grammar cache a `--with-grammars` bundle is built from.
+fn grammar_source() -> Result<crate::components::bundle::GrammarSource> {
+    let dir = crate::lang::grammar_cache_dir().ok_or_else(|| {
+        CliExit::usage("this build resolves no grammar cache, so there are no grammar libraries to carry")
+    })?;
+    let pack_version = crate::grammar_pins::pack_version().ok_or_else(|| {
+        CliExit::usage("the embedded grammar pin table does not parse, so the grammar version is unknown")
+    })?;
+    Ok(crate::components::bundle::GrammarSource {
+        dir,
+        pack_version: pack_version.to_owned(),
+    })
+}
+
+/// The models `--with-models` names, as this build lists them.
+fn models_for(names: &[String]) -> Result<Vec<crate::models::ModelEntry>> {
+    let listed = crate::models::list();
+    let mut models = Vec::new();
+    for name in names {
+        let entry = listed
+            .iter()
+            .find(|entry| &entry.name == name)
+            .cloned()
+            .ok_or_else(|| {
+                CliExit::usage(format!(
+                    "unknown model preset `{name}`; `basemind models list` shows the ones this build can fetch"
+                ))
+            })?;
+        if !models
+            .iter()
+            .any(|model: &crate::models::ModelEntry| model.name == entry.name)
+        {
+            models.push(entry);
+        }
+    }
+    Ok(models)
+}
+
+/// The trained data `--with-tessdata` names, as this build pins it.
+fn tessdata_for(names: &[String]) -> Result<Vec<crate::models::TessdataPin>> {
+    let pinned = crate::models::tessdata_pins();
+    let mut pins = Vec::new();
+    for name in names {
+        let pin = pinned
+            .iter()
+            .find(|pin| &pin.language == name)
+            .cloned()
+            .ok_or_else(|| {
+                let known: Vec<&str> = pinned.iter().map(|pin| pin.language.as_str()).collect();
+                CliExit::usage(format!(
+                    "no pinned trained data for `{name}`; this build pins {known:?} (a build without the \
+                 `documents-ocr` tier pins none)"
+                ))
+            })?;
+        if !pins
+            .iter()
+            .any(|kept: &crate::models::TessdataPin| kept.language == pin.language)
+        {
+            pins.push(pin);
+        }
+    }
+    Ok(pins)
+}
+
+fn render_built(built: &crate::components::bundle::Built, json: bool, out: &mut impl Write) -> Result<()> {
+    if json {
+        return render_json(&serde_json::to_value(built).context("serialize the bundle")?, out);
+    }
+    writeln!(
+        out,
+        "{}\t{}\t{}",
+        built.out.display(),
+        built.bytes,
+        built.manifest.entries.len()
+    )
+    .context("write the bundle summary")?;
+    for entry in &built.manifest.entries {
+        writeln!(
+            out,
+            "{}\t{}\t{}\t{}",
+            entry.kind.label(),
+            entry.name,
+            entry.size,
+            entry.path
+        )
+        .context("write the bundle entries")?;
+    }
+    Ok(())
 }
 
 /// The registry this build embeds, or a refusal that names why it cannot be read. `None` is the
@@ -181,6 +407,15 @@ fn registry_with(from: Option<&Path>, offline: bool) -> Result<Option<Arc<Regist
         None => Registry::embedded(&options)
             .map_err(refusal)
             .map(|registry| registry.map(Arc::new)),
+    }
+}
+
+/// A bundle refusal that came from the registry keeps its usage/runtime class; anything else is a
+/// runtime failure naming the entry.
+fn bundle_refusal(error: crate::components::bundle::BundleError) -> anyhow::Error {
+    match error {
+        crate::components::bundle::BundleError::Registry(error) => refusal(error),
+        other => anyhow::Error::new(other),
     }
 }
 

@@ -17,6 +17,7 @@
 //! the `BASEMIND_RELEASE_BASE_URL` mirror. Read-only stores (`BASEMIND_COMPONENT_STORE`) are
 //! searched before the writable cache and only ever verified, never written.
 
+pub mod bundle;
 pub mod cache;
 pub mod host;
 pub mod network;
@@ -37,11 +38,29 @@ use alef_component_runtime::{
 };
 use thiserror::Error;
 
+pub use self::bundle::Archive;
 pub use crate::components::store::{Route, StoreRoot, Stores};
 pub use alef_component_runtime::{Retain, SignaturePolicy};
 
 /// The committed component lock, embedded as the trust root.
 pub const LOCK_JSON: &str = include_str!("../../components.lock.json");
+
+/// The target triple of this process, when alef publishes components for it.
+#[must_use]
+pub fn host_target() -> Option<String> {
+    alef_component_runtime::target::host_target().map(str::to_owned)
+}
+
+/// The public keys the embedded lock trusts, empty in a build that publishes no signed components
+/// yet. A bundle's own lock is verified against these when they are set (ADR-0063 point 5).
+///
+/// # Errors
+///
+/// When the embedded lock does not parse.
+pub fn embedded_keys() -> Result<std::collections::BTreeMap<String, String>, RegistryError> {
+    let lock: ComponentLock = serde_json::from_str(LOCK_JSON)?;
+    Ok(lock.public_keys)
+}
 
 /// A component `Registry::ensure` may or may not install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
