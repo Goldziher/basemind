@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use basemind_component_protocol::{
-    BatchFile, Describe, FileOutcome, ModuleBatchResult, ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request,
-    ResolveBatchResult, Response, WireEngine, WireFileFacts, decode_request, encode_response,
+    BatchFile, Describe, ExtractBatchResult, ExtractOutcome, FileOutcome, ModuleBatchResult, ModuleItem,
+    PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response, WireEngine, WireFileFacts, decode_request,
+    encode_response,
 };
 
 use super::sidecar::{OpenRequest, Sidecar};
@@ -220,6 +221,27 @@ impl FakeSidecar {
                 return Ok(encode_response(&Response::Modules(ModuleBatchResult {
                     targets,
                     reads: vec!["pkg".to_owned()],
+                }))?);
+            }
+            Request::Extract(batch) => {
+                self.control
+                    .batches
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(batch.files.len());
+                let items = batch
+                    .files
+                    .iter()
+                    .map(|file| ExtractOutcome::Extracted {
+                        text: format!("text of {}", file.path),
+                        pages: 0,
+                        ocr_pages: 0,
+                        warnings: Vec::new(),
+                    })
+                    .collect();
+                return Ok(encode_response(&Response::Extracted(ExtractBatchResult {
+                    items,
+                    reads: Vec::new(),
                 }))?);
             }
             _ => return Ok(encode_response(&Response::Configured)?),

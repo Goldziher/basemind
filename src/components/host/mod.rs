@@ -33,6 +33,8 @@
 //!   make a per-root child meaningful.
 
 mod admission;
+#[cfg(feature = "documents")]
+mod documents;
 mod proxy;
 mod rss;
 mod sidecar;
@@ -46,12 +48,14 @@ mod tests;
 use std::time::Duration;
 
 pub use admission::{HelperMemoryProbe, probe_setting};
+#[cfg(feature = "documents")]
+pub use documents::DocumentHelperProxy;
 /// Only the daemon reads a fallback reason back, and only a comms build has one.
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub(crate) use proxy::component_in_reason;
 pub use proxy::{HelperProxy, ModuleHelperProxy};
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
-pub use supervisor::{BatchInput, BatchReply, Supervisor, SupervisorOptions};
+pub use supervisor::{BatchInput, BatchReply, DocumentInput, ExtractReply, Supervisor, SupervisorOptions};
 
 /// Most files one helper call carries.
 pub const MAX_BATCH_FILES: usize = 256;

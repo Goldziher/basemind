@@ -1,0 +1,154 @@
+//! The component's own answers: which files it covers, what text it extracts, and how one batch's
+//! outcomes line up with its files.
+
+use basemind_component_documents::{COMPONENT, DocumentsComponent, Format, extract};
+use basemind_component_protocol::{
+    BasemindComponent, BatchFile, ExtractBatch, ExtractOutcome, Request, Response, decode_describe, decode_response,
+    encode_request, sidecar::pack_call,
+};
+
+/// The fixture `name` under `tests/fixtures`.
+fn fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    std::fs::read(path).expect("a fixture")
+}
+
+#[test]
+fn should_cover_markdown_text_and_notebooks() {
+    assert_eq!(Format::of("docs/guide.md"), Some(Format::Markdown));
+    assert_eq!(Format::of("GUIDE.MD"), Some(Format::Markdown));
+    assert_eq!(Format::of("notes.txt"), Some(Format::Text));
+    assert_eq!(Format::of("analysis.ipynb"), Some(Format::Notebook));
+    assert_eq!(Format::of("photo.png"), None);
+    assert_eq!(Format::of("no-extension"), None);
+}
+
+#[test]
+fn a_plain_text_file_is_its_own_extraction() {
+    let bytes = fixture("notes.txt");
+    let extracted = extract("notes.txt", "text/plain", &bytes).expect("text extracts");
+    assert_eq!(extracted.text.as_bytes(), bytes.as_slice());
+    assert_eq!(extracted.pages, 0);
+    assert_eq!(extracted.ocr_pages, 0);
+    assert!(extracted.warnings.is_empty());
+}
+
+#[test]
+fn markdown_is_rendered_to_markdown() {
+    let bytes = fixture("guide.md");
+    let extracted = extract("guide.md", "text/markdown", &bytes).expect("markdown extracts");
+    assert!(extracted.text.contains("# Documents helper"), "{}", extracted.text);
+    assert!(extracted.text.contains("basemind component install documents"));
+    assert!(extracted.text.contains("Research & development"), "{}", extracted.text);
+    // The fenced block keeps its entity: inside code it is literal content.
+    assert!(
+        extracted.text.contains("R&amp;D is literal here."),
+        "{}",
+        extracted.text
+    );
+    assert!(extracted.text.contains("```"), "{}", extracted.text);
+    // At most eight warnings are kept, the same cap the core applies.
+    assert!(extracted.warnings.len() <= 8);
+}
+
+#[test]
+fn a_notebook_is_rendered_from_its_cells() {
+    let bytes = fixture("analysis.ipynb");
+    let extracted = extract("analysis.ipynb", "application/x-ipynb+json", &bytes).expect("a notebook extracts");
+    assert!(extracted.text.contains("# Notebook fixture"), "{}", extracted.text);
+    assert!(extracted.text.contains("def total(values)"), "{}", extracted.text);
+}
+
+#[test]
+fn a_notebook_that_does_not_parse_fails_with_its_reason() {
+    let reason = extract("broken.ipynb", "application/x-ipynb+json", b"{ not json").expect_err("invalid JSON");
+    assert!(reason.contains("broken.ipynb"), "{reason}");
+}
+
+#[test]
+fn describe_names_the_component_and_the_extract_capability() {
+    let describe = decode_describe(&DocumentsComponent::new().describe().expect("describe")).expect("decodes");
+    assert_eq!(describe.component, COMPONENT);
+    assert_eq!(describe.protocol, basemind_component_protocol::PROTOCOL_VERSION);
+    assert_eq!(describe.capabilities.len(), 1);
+    assert_eq!(describe.capabilities[0].capability, "extract");
+    assert!(
+        describe.capabilities[0].languages.is_empty(),
+        "a format is not a language"
+    );
+}
+
+/// One batch: the covered file extracts, the uncovered one is declined, and each outcome stays
+/// paired with its file.
+#[test]
+fn a_batch_answers_one_outcome_per_file_in_order() {
+    let markdown = fixture("guide.md");
+    let start = u32::try_from(markdown.len()).expect("a fixture fits a u32");
+    let files = vec![
+        BatchFile {
+            path: "docs/guide.md".to_string(),
+            language: "text/markdown".to_string(),
+            digest: blake3::hash(&markdown).to_hex().to_string(),
+            start: 0,
+            len: start,
+        },
+        BatchFile {
+            path: "docs/photo.png".to_string(),
+            language: "image/png".to_string(),
+            digest: String::new(),
+            start,
+            len: 0,
+        },
+    ];
+    let header = encode_request(&Request::Extract(ExtractBatch {
+        config_id: 1,
+        engine: "xberg".to_string(),
+        files,
+    }))
+    .expect("encode");
+    let payload = pack_call(&header, &markdown).expect("pack");
+    let (header, body) = basemind_component_protocol::sidecar::unpack_call(&payload).expect("split");
+    let answer = DocumentsComponent::new().call(header, body).expect("a call");
+    let Response::Extracted(result) = decode_response(&answer).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    assert_eq!(result.items.len(), 2);
+    assert!(matches!(result.items[0], ExtractOutcome::Extracted { .. }));
+    assert!(matches!(result.items[1], ExtractOutcome::Declined(_)));
+    assert!(
+        result.reads.is_empty(),
+        "a documents helper reads nothing outside its batch"
+    );
+}
+
+/// A body that does not match the digest the host declared is refused for that file: extracting the
+/// wrong bytes would index text the file does not hold.
+#[test]
+fn a_file_whose_body_does_not_match_its_digest_fails() {
+    let bytes = fixture("guide.md");
+    let header = encode_request(&Request::Extract(ExtractBatch {
+        config_id: 0,
+        engine: "xberg".to_string(),
+        files: vec![BatchFile {
+            path: "docs/guide.md".to_string(),
+            language: "text/markdown".to_string(),
+            digest: blake3::hash(b"other").to_hex().to_string(),
+            start: 0,
+            len: u32::try_from(bytes.len()).expect("a fixture fits a u32"),
+        }],
+    }))
+    .expect("encode");
+    let payload = pack_call(&header, &bytes).expect("pack");
+    let (header, body) = basemind_component_protocol::sidecar::unpack_call(&payload).expect("split");
+    let answer = DocumentsComponent::new().call(header, body).expect("a call");
+    let Response::Extracted(result) = decode_response(&answer).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    assert!(
+        matches!(&result.items[0], ExtractOutcome::Failed(reason) if reason.contains("digest")),
+        "{:?}",
+        result.items
+    );
+}

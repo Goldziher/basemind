@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use basemind_component_protocol::producer;
 use basemind_component_protocol::{
-    BasemindComponent, Capability, ComponentCallError, Describe, FileOutcome, ModuleBatchResult, PROTOCOL_VERSION,
-    ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult, Response, content_digest, decode_request,
-    encode_describe, encode_response,
+    BasemindComponent, Capability, ComponentCallError, Describe, ExtractBatchResult, ExtractOutcome, FileOutcome,
+    ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult, Response,
+    content_digest, decode_request, encode_describe, encode_response,
 };
 
 /// The variable that selects a fault.
@@ -136,6 +136,16 @@ impl FaultComponent {
             Request::ResolveModule(batch) => Response::Modules(ModuleBatchResult {
                 targets: vec![None; batch.lookups.len()],
                 reads: vec![OK_READ.to_string()],
+            }),
+            Request::Extract(batch) => Response::Extracted(ExtractBatchResult {
+                items: batch
+                    .files
+                    .iter()
+                    .map(|file| {
+                        ExtractOutcome::Declined(format!("fault declines {} over {} body bytes", file.path, body.len()))
+                    })
+                    .collect(),
+                reads: vec![read_record()],
             }),
         }
     }

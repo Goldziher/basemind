@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use basemind_component_protocol::{FileOutcome, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen};
+use basemind_component_protocol::{ExtractOutcome, FileOutcome, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen};
 use basemind_engine::intel::file_resolver::{FileResolver, ResolveRequest};
 use basemind_engine::intel::model::{DegradedReason, ResolveEngine};
 
 use super::fake::{FakeControl, FakeOpener, Script, describe};
-use super::supervisor::{BatchInput, SupervisorOptions};
+use super::supervisor::{BatchInput, DocumentInput, SupervisorOptions};
 use super::{ComponentLimits, HelperProxy, HostError, Limits, Supervisor};
 use crate::components::{InstallPolicy, Installed};
 
@@ -62,6 +62,37 @@ fn failure(item: &FileOutcome) -> Option<&str> {
         FileOutcome::Failed(reason) => Some(reason.as_str()),
         _ => None,
     }
+}
+
+#[test]
+fn an_extraction_batch_answers_one_outcome_per_document() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let documents = [
+        DocumentInput {
+            path: "docs/a.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"a",
+        },
+        DocumentInput {
+            path: "docs/b.md".to_owned(),
+            mime_type: "text/markdown",
+            source: b"b",
+        },
+    ];
+    let reply = supervisor.extract(COMPONENT, "xberg", &documents);
+    assert_eq!(reply.items.len(), 2);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Extracted { text, .. } if text == "text of docs/a.txt"),
+        "{:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[1], ExtractOutcome::Extracted { text, .. } if text == "text of docs/b.md"),
+        "{:?}",
+        reply.items
+    );
+    assert_eq!(control.batch_sizes(), vec![2]);
 }
 
 #[test]

@@ -29,17 +29,19 @@ pub use codec::{
     ProtocolError, decode_describe, decode_request, decode_response, encode_describe, encode_request, encode_response,
 };
 pub use wire::{
-    BatchFile, Capability, ComponentCallError, Configure, Describe, FileOutcome, ModuleBatch, ModuleBatchResult,
-    ModuleIndex, ModuleItem, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatch, ResolveBatchResult, Response,
-    WireEngine, WireExportEdge, WireFileFacts, WireImportEdge, WireNamedReexport, WireReexportEdge, WireResolvedEdge,
-    content_digest, link_digest, listing_digest,
+    BatchFile, Capability, ComponentCallError, Configure, Describe, ExtractBatch, ExtractBatchResult, ExtractOutcome,
+    FileOutcome, ModuleBatch, ModuleBatchResult, ModuleIndex, ModuleItem, ProbeClass, ProbeRecord, ProbeSeen, Request,
+    ResolveBatch, ResolveBatchResult, Response, WireEngine, WireExportEdge, WireFileFacts, WireImportEdge,
+    WireNamedReexport, WireReexportEdge, WireResolvedEdge, content_digest, link_digest, listing_digest,
 };
 
 /// Version of this protocol; bumped on any incompatible change to the messages.
 ///
 /// 2 adds [`Request::Index`], [`Request::ResolveModule`] and their answers: the corpus and the
-/// lookups the cross-file stitch asks, which a per-file resolver cannot answer.
-pub const PROTOCOL_VERSION: u16 = 2;
+/// lookups the cross-file stitch asks, which a per-file resolver cannot answer. 3 adds
+/// [`Request::Extract`] and [`Response::Extracted`]: the document tier's text extraction, which a
+/// helper carries when the core is built without the extraction stack.
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).

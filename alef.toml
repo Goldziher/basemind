@@ -41,6 +41,19 @@ executable = { build = "bash ../../scripts/build-component.sh resolver-python {t
   "scripts/build-component.sh",
 ] }
 
+# ~keep The document tier's extraction as a helper (#855). It links xberg, which the release ships
+# ~keep to the core today too; the next slice removes that dependency from the core.
+[[crates.components]]
+name = "documents"
+producer_language = "executable"
+producer_dir = "crates/basemind-component-documents"
+provides = [{ contract = "basemind", implementation = "DocumentsComponent" }]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+executable = { build = "sh ../../scripts/build-component.sh documents {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+  "crates/basemind-component-documents",
+  "crates/basemind-component-protocol",
+] }
+
 [crates.component_distribution]
 # GitHub Releases is the only registry. The tag carries the core version, so the directory is the
 # release's `v<version>` and the asset name is the one `component package` writes.

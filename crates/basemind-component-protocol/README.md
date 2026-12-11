@@ -31,11 +31,12 @@ answers the handshake from the verified `component.json` alef installs beside th
 dispatches calls to that trait. It speaks alef's protocol 2 (binary frames) to a host that offers
 it and protocol 1 (JSON envelopes) otherwise.
 
-The wire carries three kinds of work: per-file `Resolve` facts, one `Index` that names the corpus a
-module resolver answers over (the repository's Python files), and the module lookups the cross-file
+The wire carries four kinds of work: per-file `Resolve` facts, one `Index` that names the corpus a
+module resolver answers over (the repository's Python files), the module lookups the cross-file
 stitch asks (`ResolveModule`: which file does this specifier, or this `from … import x` submodule,
 name) with the repository-relative paths the component consulted, so the incremental stitch stays
-exact.
+exact, and `Extract` (protocol 3): the document tier's text, page counts and warnings for a batch of
+documents, one outcome per file — extracted, declined, or failed with its reason.
 
 `schemas/component-protocol.json` is generated from the message types (`--features schemars`) and
 is kept in step by `tests/schema.rs`.

@@ -1,0 +1,32 @@
+[package]
+name = "basemind-component-documents"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Document text extraction (Markdown, plain text, notebooks) as a basemind component"
+license = "MIT"
+rust-version.workspace = true
+
+[[bin]]
+name = "basemind-component-documents"
+path = "src/main.rs"
+
+[dependencies]
+basemind-component-protocol = { version = "0.35.0", path = "../basemind-component-protocol" }
+blake3 = "1"
+# ~keep The extraction stack is the reason this helper exists (ADR-0063, #855). xberg is not a
+# ~keep workspace dependency; this repeats the engine's requirement exactly, plus the notebook and
+# ~keep Markdown features the three covered formats need.
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
+  "markdown-footnotes",
+  "notebook",
+  "simd-utf8",
+  "tokio-runtime",
+] }
+
+[dev-dependencies]
+basemind-component-conformance = { path = "../basemind-component-conformance" }
+
+[lints]
+workspace = true

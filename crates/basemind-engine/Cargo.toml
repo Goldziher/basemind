@@ -243,6 +243,7 @@ mach2 = "0.8"
 file-id = "0.2.3"
 
 [dev-dependencies]
+basemind-component-documents = { path = "../basemind-component-documents" }
 proptest = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 

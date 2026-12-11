@@ -12,8 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
+#[cfg(feature = "documents")]
+use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host};
 
+#[cfg(feature = "documents")]
+use super::host::DocumentHelperProxy;
 use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
 use super::{InstallPolicy, Registry, RegistryOptions};
 
@@ -22,6 +26,14 @@ pub const MODULE_COMPONENT: &str = "resolver-python";
 
 /// The engine id the component answers targets for.
 pub const MODULE_ENGINE: &str = "ty";
+
+/// The documents component this build knows how to run.
+#[cfg(feature = "documents")]
+pub const DOCUMENTS_COMPONENT: &str = "documents";
+
+/// The engine id the documents component extracts with.
+#[cfg(feature = "documents")]
+pub const DOCUMENTS_ENGINE: &str = "xberg";
 
 /// Whether a scan's component miss is repaired in the background instead of inline, process-wide.
 /// Off by default, so a CLI scan installs under `auto` as it always did; the daemon turns it on.
@@ -55,6 +67,10 @@ pub fn component_languages(component: &str) -> &'static [&'static str] {
 /// store opens; embedders that install none keep the engines compiled into the core.
 pub fn install() {
     install_host(Arc::new(resolver_for));
+    // The document extractor seam exists only in a build with the documents tier: a build without
+    // it has no document pass to consult one (ADR-0063, #855).
+    #[cfg(feature = "documents")]
+    install_document_host(Arc::new(documents_for));
 }
 
 /// The module resolver `root`'s installed component backs, when it may run for that repository.
@@ -88,6 +104,34 @@ fn unavailable(config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
         })),
         ComponentOnMissing::Fallback => None,
     }
+}
+
+/// The documents extractor `root`'s installed component backs, when it may run for that repository.
+///
+/// No `UnavailableResolver` counterpart: a missing documents component is never a scan failure. The
+/// built-in extractor answers, and a helper that fails on one document degrades that document
+/// (`docs_degraded`) rather than stopping the pass, so a `fail` policy has nothing to fail here.
+#[cfg(feature = "documents")]
+fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(DOCUMENTS_COMPONENT) {
+        return None;
+    }
+    let options = RegistryOptions::from_config();
+    let registry = match Registry::embedded(&options) {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(%error, "the component lock could not be read; the built-in extractors answer");
+            return None;
+        }
+    };
+    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    Some(Arc::new(DocumentHelperProxy::new(
+        supervisor,
+        DOCUMENTS_COMPONENT,
+        DOCUMENTS_ENGINE,
+    )))
 }
 
 /// The supervisor limits `[components]` asks for.

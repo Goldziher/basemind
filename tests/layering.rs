@@ -83,6 +83,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("extract::doc_fallback", Retrieval),
     ("extract::doc_guard", Retrieval),
     ("extract::doc_pool", Retrieval),
+    ("extract::doc_seam", Core),
     ("extract::doc_tessdata", Retrieval),
     ("extract::doc_tiers", Retrieval),
     ("extract::doc_worker", Retrieval),
