@@ -793,5 +793,7 @@ mod unbound_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_go_tests.rs"]
 mod go_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_script_facts_tests.rs"]
 mod script_facts_tests;

@@ -43,7 +43,7 @@ pub(crate) fn bind(unbound: &[UnboundRef], levels: &[Vec<DeclaringFile>]) -> Vec
         let name = reference.qualified_name();
         for files in levels {
             let before = edges.len();
-            declared(files, &name, None, reference.start, &mut edges);
+            declared(files.iter(), &name, None, reference.start, &mut edges);
             if edges.len() > before {
                 break;
             }

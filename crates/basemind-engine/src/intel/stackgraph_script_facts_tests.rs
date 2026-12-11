@@ -37,7 +37,13 @@ fn every_loaded_symbol_is_an_import_of_its_label() {
     sorted.sort_by_key(|import| import.local_start);
     let imports: Vec<(&str, &str, Option<&str>)> = sorted
         .into_iter()
-        .map(|import| (import.local.as_str(), import.specifier.as_str(), import.imported.as_deref()))
+        .map(|import| {
+            (
+                import.local.as_str(),
+                import.specifier.as_str(),
+                import.imported.as_deref(),
+            )
+        })
         .collect();
     assert_eq!(
         imports,

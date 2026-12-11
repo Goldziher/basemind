@@ -408,6 +408,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   the largest file it resolves (a bigger one is left to the pass) and the source resolving at once.
   The drive that feeds it queues its file-map changes and applies them each time the queue reaches
   `MAX_QUEUED_OP_BYTES`, after the chunks in flight have finished (`chunk_drive::drive_epoch`).
+
 - **Cross-file resolution** links an importer's local binding to the definition it actually
   refers to in another file. `intel::xfile::stitch_cross_file_edges` runs once per scan: for
   each importer, it resolves the module specifier via a per-language
@@ -420,6 +421,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   `export * from`) up to 8 files, cycle-guarded. The result is written straight to
   `refs_by_def` / `refs_by_path`; nothing cross-file is cached in the per-file blob, so an
   unchanged file whose *dependency* moved still gets re-stitched correctly.
+
 - **Unbound references and joins over several files.** Besides the edges, the per-file blob holds
   `FileResolvedRefs.unbound`: the references the file's engine could not bind inside the file, each
   as a qualified name path (`["var", "x"]`, `["module", "m", "o"]`, or a bare `["Foo"]`) with the
@@ -453,6 +455,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
 
   module. The Go package join reuses the same unbound and export facts with its own reader and its
   own sets of declaring files.
+
 - **Bash `source` and Starlark `load`.** A shell script that sources another (`source`, `.`) can
   call its functions, and the sourced script can source more. Shell files record their functions as
   exports and, when they source anything, the commands no in-file edge uses as unbound references
@@ -468,6 +471,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   with the same rules as the module stitch (`StarlarkLabels`, `intel/module_starlark.rs`) and
   redirects the uses of the loaded name to the export, as for Python and Java imports; a private
   `_name` is no export, so it never binds.
+
 - **Probe index.** The stitch also records what each importer depended on. `import_targets` keeps
   the stitch result per import binding, and `importers_by_probe` maps every path the resolver
   consulted to the importers that consulted it: hit targets, every re-export hop file, failed
@@ -475,6 +479,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   `tsconfig.json` / `package.json` files it read. JS/TS probes are captured by wrapping oxc's
   `FileSystem` (the resolver's cache is cleared per importer so every probe reaches the recorder);
   Python and Java record each candidate path their path arithmetic tests.
+
 - **ty for Python imports** (`intel::resolver::python_ty`, feature `code-intel-python`). ty's
   resolver runs over an in-memory file system holding the indexed `.py` and `.pyi` files under a
   virtual `/`, with empty contents and an empty custom typeshed: a target is always an indexed
@@ -487,6 +492,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   by component the module files and `__init__` files down to the first missing directory, which
   is recorded as a directory; plus every ancestor's `__init__` files when the ancestor search
   ran. A specifier ty misses falls back to the path arithmetic, whose probes are recorded too.
+
 - `intel::resolve_pass` has two entry points sharing this compute/stage machinery: `resolve_pass`
   (wholesale, after a full `scan`) and `resolve_pass_incremental` (the watcher path). The
   incremental pass restages the changed files' intra facts, then re-stitches the *changed paths
@@ -496,6 +502,7 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   no blob outside it is read. An index without the `import_probe_ver` stamp in `meta` (created
   before the probe keyspaces, or a wholesale pass that did not finish) runs the wholesale pass
   once instead.
+
 - A working-tree `scan` picks between them in `intel::resolve_state`. Each completed pass records,
   in `meta` (`resolve_state`, `resolve_inputs`; per view in a group index), the resolver epoch and
   build, the `precise_resolution` setting, the view and root it ran for, and the **inputs** it read

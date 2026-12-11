@@ -42,8 +42,19 @@ fn every_top_level_declaration_is_an_export_and_a_method_is_named_by_its_type() 
     assert_eq!(
         export_names(&refs),
         [
-            "Alias", "Box.Close", "Box.Open", "Kind", "Max", "Run", "Store", "Store.Get", "Store.Put", "first",
-            "limit", "local", "second"
+            "Alias",
+            "Box.Close",
+            "Box.Open",
+            "Kind",
+            "Max",
+            "Run",
+            "Store",
+            "Store.Get",
+            "Store.Put",
+            "first",
+            "limit",
+            "local",
+            "second"
         ]
     );
 }

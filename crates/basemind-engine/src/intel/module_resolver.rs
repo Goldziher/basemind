@@ -228,12 +228,12 @@ impl ModuleResolver {
     fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, content_hash: &str) -> Join {
         let refs = || store.read_resolved_by_hex(content_hash).ok().flatten();
         match self {
-            Self::Terraform(resolver) => refs().map_or_else(Join::default, |refs| {
-                resolver.join(store, probe, importer, &refs)
-            }),
-            Self::Go(resolver) => refs().map_or_else(Join::default, |refs| {
-                resolver.join(store, probe, importer, &refs)
-            }),
+            Self::Terraform(resolver) => {
+                refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
+            }
+            Self::Go(resolver) => {
+                refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
+            }
             Self::Shell(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, content_hash, &refs)
             }),

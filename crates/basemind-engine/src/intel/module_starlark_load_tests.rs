@@ -94,11 +94,7 @@ mod scan {
     fn loaded_names_bind_to_their_definitions_in_every_loading_file_and_follow_a_rescan() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
-        for (rel, text) in [
-            ("tools/defs.bzl", DEFS),
-            ("a/BUILD", BUILD_A),
-            ("b/BUILD", BUILD_B),
-        ] {
+        for (rel, text) in [("tools/defs.bzl", DEFS), ("a/BUILD", BUILD_A), ("b/BUILD", BUILD_B)] {
             write(root, rel, text);
         }
         let mut store = Store::open(root, VIEW_WORKING).expect("open store");
@@ -121,10 +117,7 @@ mod scan {
 
         std::fs::remove_file(root.join("tools/defs.bzl")).expect("remove the loaded file");
         scan_repo(root, &mut store);
-        assert_ne!(
-            definition(&store, "b/BUILD", offset(BUILD_B, "my_macro", 1)),
-            macro_def
-        );
+        assert_ne!(definition(&store, "b/BUILD", offset(BUILD_B, "my_macro", 1)), macro_def);
 
         write(root, "tools/defs.bzl", DEFS);
         scan_repo(root, &mut store);

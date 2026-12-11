@@ -226,7 +226,9 @@ fn imports(source: &[u8], root: Node<'_>) -> Vec<ImportEdge> {
         .filter_map(|spec| {
             let path = spec.child_by_field_name("path")?;
             let specifier = text(path, source)?.trim_matches(['"', '`']).to_string();
-            let alias = spec.child_by_field_name("name").and_then(|name| Some((name, text(name, source)?)));
+            let alias = spec
+                .child_by_field_name("name")
+                .and_then(|name| Some((name, text(name, source)?)));
             let (local, local_start) = match alias {
                 Some((_, "." | "_")) => (String::new(), path.start_byte()),
                 Some((name, alias)) => (alias.to_string(), name.start_byte()),

@@ -58,7 +58,9 @@ pub(crate) fn bind(
     let mut edges = Vec::new();
     for reference in unbound {
         if let [local, member] = reference.path.as_slice()
-            && let Some(import) = imports.iter().find(|import| !import.module_only && import.local == *local)
+            && let Some(import) = imports
+                .iter()
+                .find(|import| !import.module_only && import.local == *local)
         {
             if is_exported(member) {
                 let files = files_of(&import.specifier);

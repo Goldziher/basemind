@@ -220,7 +220,13 @@ fn the_spawned_worker_without_ids_carries_no_id_flags() {
 
 #[test]
 fn a_worker_lock_file_names_a_pid_only_when_it_holds_a_positive_integer() {
-    for (contents, expected) in [("4242", Some(4242)), (" 7\n", Some(7)), ("0", None), ("", None), ("x1", None)] {
+    for (contents, expected) in [
+        ("4242", Some(4242)),
+        (" 7\n", Some(7)),
+        ("0", None),
+        ("", None),
+        ("x1", None),
+    ] {
         assert_eq!(parse_worker_pid(contents), expected, "{contents:?}");
     }
 }

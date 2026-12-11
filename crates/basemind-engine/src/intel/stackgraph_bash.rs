@@ -59,7 +59,7 @@ pub(super) fn populate(source: &[u8], root: Node<'_>, out: &mut FileResolvedRefs
     }
     let candidates = commands
         .into_iter()
-        .filter(|(name, _, _)| !SOURCE_COMMANDS.contains(name) && !name.contains('/'))
+        .filter(|(name, _, _)| !SOURCE_COMMANDS.contains(name) && *name != ":" && !name.contains('/'))
         .map(|(name, start, end)| UnboundRef {
             path: vec![name.to_string()],
             start,

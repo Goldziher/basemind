@@ -7,12 +7,12 @@
 use std::path::Path;
 
 use super::{Joined, Resolved, line_of};
-use crate::lang::LangId;
 use crate::intel::module_resolver::{ModuleTarget, Probe};
 use crate::intel::module_shell::ShellSources;
 use crate::intel::module_shell::source_join::{Script, bind, closure};
 use crate::intel::module_starlark::main_repository_file;
 use crate::intel::resolver::ProbeSet;
+use crate::lang::LangId;
 
 /// Bind the references of every section the way its language's join binds them.
 pub(super) fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
@@ -30,8 +30,8 @@ fn join_loads(resolved: &[Resolved]) -> Vec<Joined> {
     let mut joined = Vec::new();
     for (index, section) in resolved.iter().enumerate() {
         for import in &section.refs.imports {
-            let Some(target) = main_repository_file(&section.path, &import.specifier)
-                .and_then(|path| section_of(resolved, &path))
+            let Some(target) =
+                main_repository_file(&section.path, &import.specifier).and_then(|path| section_of(resolved, &path))
             else {
                 continue;
             };

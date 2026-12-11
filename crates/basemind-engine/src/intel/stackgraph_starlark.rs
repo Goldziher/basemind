@@ -53,7 +53,8 @@ pub(super) fn populate(source: &[u8], root: Node<'_>, out: &mut FileResolvedRefs
 
 fn read_imports(query: &Query, source: &[u8], root: Node<'_>, out: &mut FileResolvedRefs) {
     let capture = |name: &str| query.capture_index_for_name(name);
-    let (Some(module_at), Some(local_at), Some(imported_at)) = (capture("module"), capture("local"), capture("imported"))
+    let (Some(module_at), Some(local_at), Some(imported_at)) =
+        (capture("module"), capture("local"), capture("imported"))
     else {
         return;
     };
