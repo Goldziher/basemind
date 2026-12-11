@@ -66,11 +66,17 @@ fn fixture(name: &str, contents: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
+/// The configuration that enables every enrichment the fake answer carries: the pass-through test
+/// compares what the helper answered with what was stored, so the two must agree on the switches.
 fn config() -> DocConfig {
-    DocConfig {
+    let mut config = DocConfig {
         embed: false,
         ..DocConfig::default()
-    }
+    };
+    config.keywords.enabled = true;
+    config.summarization.enabled = true;
+    config.ner.enabled = true;
+    config
 }
 
 /// The answer's chunks and enrichment are stored as they arrived: the core copies, it does not
@@ -211,4 +217,23 @@ fn a_missing_file_is_a_failed_document() {
         ComponentDoc::Failed(reason) => assert!(reason.contains("does-not-exist.txt"), "{reason}"),
         _ => panic!("a missing file is a failed document"),
     }
+}
+
+/// The effective configuration is the authority: enrichment the repository switched off is dropped
+/// even when a helper (configured before the change, or unconfigured) answered with it.
+#[test]
+fn enrichment_the_configuration_disables_is_not_stored() {
+    let (_dir, path) = fixture("notes.txt", "Notes\n");
+    let mut config = DocConfig {
+        embed: false,
+        ..DocConfig::default()
+    };
+    config.keywords.enabled = false;
+    config.summarization.enabled = false;
+    config.ner.enabled = false;
+    let doc = from_extracted(&path, "text/plain", &config, answer("Notes\n"));
+    assert!(doc.keywords.is_empty(), "{:?}", doc.keywords);
+    assert!(doc.entities.is_empty(), "{:?}", doc.entities);
+    assert_eq!(doc.summary, None);
+    assert_eq!(doc.chunks.len(), 1, "the text is still stored and chunked");
 }

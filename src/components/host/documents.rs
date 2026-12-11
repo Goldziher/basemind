@@ -144,10 +144,12 @@ mod tests {
                         byte_end: 2,
                         line_start: Some(1),
                         line_end: Some(1),
+                        section: Vec::new(),
                     }],
                     keywords: Vec::new(),
                     entities: Vec::new(),
                     summary: None,
+                    detected_languages: Vec::new(),
                     languages: Vec::new(),
                     pages: 3,
                     ocr_pages: 1,
@@ -156,6 +158,7 @@ mod tests {
             )),
             DocumentOutcome::Extracted(ExtractedDocument {
                 text: "hi".to_owned(),
+                detected_languages: Vec::new(),
                 chunks: vec![DocumentChunk {
                     text: "hi".to_owned(),
                     source: Some("heading".to_owned()),

@@ -88,6 +88,11 @@ impl Format {
 /// Why the document could not be extracted: it is not UTF-8 text, the extractor refused the bytes,
 /// or it returned no document. The message is what the host records as the document's degradation.
 pub fn extract(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedDocument, String> {
+    extract_with(path, mime_type, bytes, &Policy::default())
+}
+
+/// [`extract`] under the settings the host configured.
+fn extract_with(path: &str, mime_type: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocument, String> {
     let format = Format::of(path).ok_or_else(|| format!("{path}: this component does not cover the format"))?;
     // A text file is its own extraction: the core reads the file rather than trusting a renderer,
     // and taking the bytes here is the same answer without a parser in the way. The enrichment
@@ -96,24 +101,37 @@ pub fn extract(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedDoc
         && let Ok(text) = std::str::from_utf8(bytes)
         && !text.trim().is_empty()
     {
-        let mut document = enriched(path, text.as_bytes())?;
+        let mut document = enriched(path, text.as_bytes(), policy)?;
         document.text = text.to_owned();
         document.chunks = chunk::text_chunks(text);
         return Ok(document);
     }
-    extract_with_xberg(path, format, format.mime(mime_type), bytes)
+    let mut answer = extract_with_xberg(path, format, format.mime(mime_type), bytes, policy)?;
+    if policy.max_chunks > 0 && answer.chunks.len() > policy.max_chunks {
+        answer.chunks.truncate(policy.max_chunks);
+    }
+    if answer.keywords.len() > policy.max_keywords {
+        answer.keywords.truncate(policy.max_keywords);
+    }
+    Ok(answer)
 }
 
 /// Run xberg over the bytes and keep the one document it answers with, plus the chunks and the
 /// enrichment the host stores.
-fn extract_with_xberg(path: &str, format: Format, mime_type: &str, bytes: &[u8]) -> Result<ExtractedDocument, String> {
+fn extract_with_xberg(
+    path: &str,
+    format: Format,
+    mime_type: &str,
+    bytes: &[u8],
+    policy: &Policy,
+) -> Result<ExtractedDocument, String> {
     let runtime = runtime()?;
     // Structured data always takes the linear chunker, as the core decides before it asks xberg;
     // asking xberg's splitter would only be told to cut again.
     let linear = format == Format::Text || chunk::prefers_linear_chunking(mime_type, bytes.len() as u64);
     let input = ExtractInput::from_bytes(bytes.to_vec(), mime_type, Some(path.to_owned()));
     let result = runtime
-        .block_on(xberg::extract(input, &config(!linear)))
+        .block_on(xberg::extract(input, &config(!linear, policy)))
         .map_err(|error| format!("{path}: {error}"))?;
     let mut results = result.results;
     let mut document = results.pop().ok_or_else(|| match result.errors.into_iter().next() {
@@ -169,11 +187,11 @@ fn extract_with_xberg(path: &str, format: Format, mime_type: &str, bytes: &[u8])
 
 /// The enrichment a text document carries, computed by xberg over its own bytes as `text/plain`.
 /// The text is not chunked again: the host's chunker already runs over it.
-fn enriched(path: &str, bytes: &[u8]) -> Result<ExtractedDocument, String> {
+fn enriched(path: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocument, String> {
     let runtime = runtime()?;
     let input = ExtractInput::from_bytes(bytes.to_vec(), "text/plain", Some(path.to_owned()));
     let result = runtime
-        .block_on(xberg::extract(input, &config(false)))
+        .block_on(xberg::extract(input, &config(false, policy)))
         .map_err(|error| format!("{path}: {error}"))?;
     let mut results = result.results;
     let Some(mut document) = results.pop() else {
@@ -266,6 +284,113 @@ fn warning_lines(warnings: &[xberg::types::ProcessingWarning]) -> Vec<String> {
 /// How many of one document's processing warnings the host keeps.
 const MAX_KEPT_WARNINGS: usize = 8;
 
+/// The document settings the host's `Configure` carries, as far as this helper honours them.
+///
+/// The host is the authority: it sends what the repository configured, and the core drops any
+/// enrichment the config disabled even if an unconfigured helper produced it. Honouring the
+/// switches here keeps the helper from computing what nobody will store.
+#[derive(Debug, Clone)]
+pub(crate) struct Policy {
+    /// `[documents] keywords.enabled`.
+    pub keywords: bool,
+    /// `[documents] keywords.max_keywords`.
+    pub max_keywords: usize,
+    /// `[documents] summarization.enabled`.
+    pub summary: bool,
+    /// `[documents] max_chunks_per_document`; `0` keeps every chunk.
+    pub max_chunks: usize,
+}
+
+impl Default for Policy {
+    /// What an unconfigured session does: enrich, and keep every chunk.
+    fn default() -> Self {
+        Self {
+            keywords: true,
+            max_keywords: 10,
+            summary: true,
+            max_chunks: 0,
+        }
+    }
+}
+
+/// The subset of `basemind.toml` a documents helper reads from `Configure.toml`.
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredDocuments {
+    #[serde(default)]
+    documents: ConfiguredDocumentSettings,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct ConfiguredDocumentSettings {
+    #[serde(default)]
+    keywords: ConfiguredKeywords,
+    #[serde(default)]
+    summarization: ConfiguredSummary,
+    #[serde(default)]
+    max_chunks_per_document: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredKeywords {
+    #[serde(default = "enabled_default")]
+    enabled: bool,
+    #[serde(default = "max_keywords_default")]
+    max_keywords: usize,
+}
+
+impl Default for ConfiguredKeywords {
+    fn default() -> Self {
+        Self {
+            enabled: enabled_default(),
+            max_keywords: max_keywords_default(),
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredSummary {
+    #[serde(default = "enabled_default")]
+    enabled: bool,
+}
+
+impl Default for ConfiguredSummary {
+    fn default() -> Self {
+        Self {
+            enabled: enabled_default(),
+        }
+    }
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+fn max_keywords_default() -> usize {
+    10
+}
+
+impl Policy {
+    /// The policy a host's `Configure.toml` names, or the default when it cannot be read.
+    ///
+    /// A TOML document this build cannot parse leaves the defaults in place and is logged: the host
+    /// validates its own configuration, so an unreadable one is a version skew, and refusing every
+    /// document would be worse than enriching more than the host will store.
+    fn from_toml(toml: &str) -> Self {
+        match toml::from_str::<ConfiguredDocuments>(toml) {
+            Ok(configured) => Self {
+                keywords: configured.documents.keywords.enabled,
+                max_keywords: configured.documents.keywords.max_keywords.max(1),
+                summary: configured.documents.summarization.enabled,
+                max_chunks: configured.documents.max_chunks_per_document.unwrap_or(0),
+            },
+            Err(error) => {
+                eprintln!("basemind-component-documents: Configure.toml did not parse ({error}); using defaults");
+                Self::default()
+            }
+        }
+    }
+}
+
 /// The extraction settings the component asks xberg for.
 ///
 /// The fields that matter are the ones that change the answer: the Markdown output format, no cache
@@ -274,7 +399,7 @@ const MAX_KEPT_WARNINGS: usize = 8;
 /// detection) is on: it is the half the host would otherwise compute after the helper answered.
 /// NER stays off because this build links no NER backend, and the host's built-in path would run
 /// none either.
-fn config(chunking: bool) -> ExtractionConfig {
+fn config(chunking: bool, policy: &Policy) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
@@ -293,11 +418,12 @@ fn config(chunking: bool) -> ExtractionConfig {
             min_confidence: 0.8,
             detect_multiple: false,
         }),
-        keywords: Some(xberg::KeywordConfig {
+        keywords: policy.keywords.then(|| xberg::KeywordConfig {
             language: None,
+            max_keywords: policy.max_keywords,
             ..Default::default()
         }),
-        summarization: Some(xberg::SummarizationConfig {
+        summarization: policy.summary.then(|| xberg::SummarizationConfig {
             strategy: xberg::SummaryStrategy::Extractive,
             max_tokens: None,
             llm: None,
@@ -327,6 +453,8 @@ pub struct DocumentsComponent {
     /// The configuration generation the host last configured this session under; `None` until a
     /// `Configure` arrives, when the host's unconfigured generation (`0`) is what a batch carries.
     configured: Mutex<Option<u64>>,
+    /// What the host's `Configure` asked for, as far as this helper honours it.
+    policy: Mutex<Policy>,
 }
 
 impl DocumentsComponent {
@@ -346,7 +474,12 @@ impl DocumentsComponent {
                 reads: Vec::new(),
             };
         }
-        let items = batch.files.iter().map(|file| outcome(file, body)).collect();
+        let policy = self
+            .policy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let items = batch.files.iter().map(|file| outcome(file, body, &policy)).collect();
         ExtractBatchResult {
             items,
             // Every file travels in the body; the helper reads nothing outside its batch.
@@ -376,7 +509,7 @@ impl DocumentsComponent {
 }
 
 /// One file's outcome: its text, a decline for a format it does not cover, or the reason it failed.
-fn outcome(file: &BatchFile, body: &[u8]) -> ExtractOutcome {
+fn outcome(file: &BatchFile, body: &[u8], policy: &Policy) -> ExtractOutcome {
     let Some(range) = file.body_range(body.len()) else {
         return ExtractOutcome::Failed(format!(
             "{}: the file's range {}..{} does not lie inside the {} byte body",
@@ -400,7 +533,7 @@ fn outcome(file: &BatchFile, body: &[u8]) -> ExtractOutcome {
         return ExtractOutcome::Declined(format!("{}: this component does not cover it", file.path));
     }
     // `language` carries the MIME type on a document batch (see `ExtractBatch`).
-    match extract(&file.path, &file.language, bytes) {
+    match extract_with(&file.path, &file.language, bytes, policy) {
         Ok(extracted) => ExtractOutcome::Extracted(extracted),
         Err(reason) => ExtractOutcome::Failed(reason),
     }
@@ -438,6 +571,8 @@ impl BasemindComponent for DocumentsComponent {
                     .configured
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(configure.config_id);
+                *self.policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Policy::from_toml(&configure.toml);
                 Response::Configured
             }
             // The shared conformance suite sends `Index`, and an empty corpus is what this component
@@ -468,4 +603,80 @@ impl BasemindComponent for DocumentsComponent {
 /// the host closes the stream. `main` prints it and exits nonzero.
 pub fn serve() -> Result<(), basemind_component_protocol::producer::ServeError> {
     basemind_component_protocol::producer::serve_stdio(&DocumentsComponent::new())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use basemind_component_protocol::{BatchFile, ExtractBatch, Request, Response, decode_response, encode_request};
+
+    fn configure(component: &DocumentsComponent, toml: &str) -> u64 {
+        let request = Request::Configure(basemind_component_protocol::Configure {
+            config_id: 7,
+            fingerprint: "test".to_owned(),
+            toml: toml.to_owned(),
+        });
+        let header = encode_request(&request).expect("encode");
+        let answer = BasemindComponent::call(component, &header, &[]).expect("configure");
+        assert_eq!(decode_response(&answer).expect("decode"), Response::Configured);
+        7
+    }
+
+    fn extract_guide(component: &DocumentsComponent, config_id: u64) -> ExtractedDocument {
+        let bytes =
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/guide.md")).expect("read the fixture");
+        let request = Request::Extract(ExtractBatch {
+            config_id,
+            engine: "xberg".to_owned(),
+            files: vec![BatchFile {
+                path: "guide.md".to_owned(),
+                language: "text/markdown".to_owned(),
+                digest: blake3::hash(&bytes).to_hex().to_string(),
+                start: 0,
+                len: u32::try_from(bytes.len()).expect("fixture length"),
+            }],
+        });
+        let header = encode_request(&request).expect("encode");
+        let answer = BasemindComponent::call(component, &header, &bytes).expect("extract");
+        match decode_response(&answer).expect("decode") {
+            Response::Extracted(result) => match result.items.into_iter().next().expect("one outcome") {
+                ExtractOutcome::Extracted(document) => document,
+                other => panic!("expected an extracted document, got {other:?}"),
+            },
+            other => panic!("expected an extraction answer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_policy_reads_the_settings_the_host_sends() {
+        let policy = Policy::from_toml(
+            "[documents]\nmax_chunks_per_document = 2\n\n[documents.keywords]\nenabled = false\nmax_keywords = 3\n\n\
+             [documents.summarization]\nenabled = false\n",
+        );
+        assert!(!policy.keywords);
+        assert_eq!(policy.max_keywords, 3);
+        assert!(!policy.summary);
+        assert_eq!(policy.max_chunks, 2);
+    }
+
+    #[test]
+    fn a_configuration_with_enrichment_off_answers_without_it() {
+        let component = DocumentsComponent::new();
+        let config_id = configure(
+            &component,
+            "[documents]\n\n[documents.keywords]\nenabled = false\n\n[documents.summarization]\nenabled = false\n",
+        );
+        let document = extract_guide(&component, config_id);
+        assert!(document.keywords.is_empty(), "{:?}", document.keywords);
+        assert_eq!(document.summary, None);
+        assert!(!document.chunks.is_empty(), "the text is still chunked");
+    }
+
+    #[test]
+    fn a_chunk_cap_truncates_the_answer() {
+        let component = DocumentsComponent::new();
+        let config_id = configure(&component, "[documents]\nmax_chunks_per_document = 1\n");
+        let document = extract_guide(&component, config_id);
+        assert_eq!(document.chunks.len(), 1);
+    }
 }

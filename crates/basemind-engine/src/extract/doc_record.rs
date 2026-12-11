@@ -404,18 +404,27 @@ pub(crate) fn from_extracted(
     extracted: ExtractedDocument,
 ) -> FileMapDoc {
     let linear_chunked = chunked_from_decoded_text(path, mime_type, config.chunk_cutovers);
-    let mut entities: Vec<DocEntity> = extracted
-        .entities
-        .iter()
-        .map(|entity| DocEntity {
+    // ~keep The helper answers its own enrichment policy; the effective configuration is the
+    // ~keep authority. Storing what the config switched off would make a scan's blobs depend on
+    // ~keep which side extracted them, so each enrichment the config disables is dropped here.
+    let mut entities: Vec<DocEntity> = if config.ner.enabled {
+        extracted
+            .entities
+            .iter()
+            .map(|entity| DocEntity {
             category: entity.category.clone(),
             text: entity.text.clone(),
             start: 0,
             end: 0,
             confidence: None,
-        })
-        .collect();
-    place_entities(&extracted.text, &mut entities);
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if config.ner.enabled {
+        place_entities(&extracted.text, &mut entities);
+    }
     let confidences: Vec<DocLanguageConfidence> = extracted
         .languages
         .iter()
@@ -451,21 +460,30 @@ pub(crate) fn from_extracted(
             .collect(),
         embedding_model: String::new(),
         embedding_dim: 0,
-        keywords: extracted
-            .keywords
-            .into_iter()
-            .map(|keyword| DocKeyword {
-                text: keyword.term,
-                score: keyword.score,
-                algorithm: keyword.algorithm,
-            })
-            .collect(),
+        keywords: if config.keywords.enabled {
+            extracted
+                .keywords
+                .into_iter()
+                .take(config.keywords.max_keywords)
+                .map(|keyword| DocKeyword {
+                    text: keyword.term,
+                    score: keyword.score,
+                    algorithm: keyword.algorithm,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         entities,
-        summary: extracted.summary.map(|text| DocSummary {
-            text,
-            strategy: "extractive".to_string(),
-            token_count: None,
-        }),
+        summary: if config.summarization.enabled {
+            extracted.summary.map(|text| DocSummary {
+                text,
+                strategy: "extractive".to_string(),
+                token_count: None,
+            })
+        } else {
+            None
+        },
         language_confidences: confidences,
         config_digest: String::new(),
         linear_chunked,

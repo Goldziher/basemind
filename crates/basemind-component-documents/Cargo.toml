@@ -15,7 +15,10 @@ path = "src/main.rs"
 basemind-component-protocol = { version = "0.35.0", path = "../basemind-component-protocol" }
 blake3 = "1"
 memchr = "2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The host sends the document settings it wants honoured as `basemind.toml` syntax.
+toml = "1.2"
 # ~keep The extraction stack is the reason this helper exists (ADR-0063, #855). xberg is not a
 # ~keep workspace dependency; this repeats the engine's requirement exactly, plus the notebook and
 # ~keep Markdown features the three covered formats need.

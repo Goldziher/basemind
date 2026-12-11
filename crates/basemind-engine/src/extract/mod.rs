@@ -208,7 +208,9 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
 /// - 30: a Java `implements` or interface `extends` list records a generic, a qualified and a generic
 ///   qualified interface as an inheritance edge, not only a bare name.
-pub const EXTRACT_EPOCH: u16 = 30;
+/// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
+///   previous pipeline is re-extracted instead of reused.
+pub const EXTRACT_EPOCH: u16 = 31;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
