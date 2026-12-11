@@ -64,7 +64,7 @@ SIGN_ACTIONS = (
     "actions/upload-artifact@",
 )
 
-JOB_HEADER = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$")
+JOB_HEADER = re.compile(r'^  "?([A-Za-z0-9_-]+)"?:\s*(?:#.*)?$')
 USES = re.compile(r"^\s*(?:- )?uses:\s*(\S+)")
 RUN_INLINE = re.compile(r"^\s*(?:- )?run:\s*(\S.*)$")
 RUN_BLOCK = re.compile(r"^\s*(?:- )?run:\s*[|>][+-]?\s*$")
@@ -176,6 +176,12 @@ def violations(text: str) -> list[str]:
         found.append(f"the `{SIGN_JOB}` job never reads `secrets.COMPONENT_SIGNING_KEY`")
 
     for number, line in sign:
+        # A flow-mapping step (`- {uses: …}`) hides its fields from this parser; refuse the form
+        # rather than pass a job whose steps were never read.
+        if re.match(r"^\s*- \{", line):
+            found.append(
+                f"line {number}: the `{SIGN_JOB}` job uses a flow-mapping step, which this gate does not read"
+            )
         action = USES.match(line)
         if action and not action.group(1).startswith(SIGN_ACTIONS):
             found.append(f"line {number}: the `{SIGN_JOB}` job uses `{action.group(1)}`, which is not a reviewed signing action")

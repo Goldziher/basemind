@@ -80,6 +80,14 @@ class SigningIsolationTests(unittest.TestCase):
         found = check.violations(broken)
         self.assertTrue(any("workflow level" in message and "COMPONENT_SIGNING_KEY" in message for message in found), found)
 
+    def test_a_flow_mapping_step_in_the_sign_job_is_refused(self):
+        broken = COMPLIANT.replace(
+            '      - env:\n          COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}\n        run: |',
+            '      - {env: {COMPONENT_SIGNING_KEY: "${{ secrets.COMPONENT_SIGNING_KEY }}"}}\n      - run: |',
+        )
+        found = check.violations(broken)
+        self.assertTrue(any("flow-mapping" in message for message in found), found)
+
     def test_a_job_header_with_a_trailing_comment_keeps_its_lines(self):
         broken = COMPLIANT.replace(
             "  build:\n",

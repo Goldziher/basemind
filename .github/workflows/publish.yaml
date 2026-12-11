@@ -398,6 +398,8 @@ jobs:
     if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && always() && needs.meta.result == 'success' }}
     permissions:
       contents: read
+      # The called workflow downloads a previous run's lock artifact for reuse.
+      actions: read
     uses: ./.github/workflows/release-components.yaml
     with:
       ref: ${{ needs.meta.outputs.tag }}
