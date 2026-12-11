@@ -327,6 +327,10 @@ pub fn table() -> Vec<Row> {
         cli_only("component doctor", COMPONENT_ADMIN),
         cli_only("component prune", COMPONENT_ADMIN),
         cli_only(
+            "component bundle",
+            "writes the offline archive another machine installs; a filesystem export, not a query (ADR-0018)",
+        ),
+        cli_only(
             "admin telemetry",
             "usage summary for a human dashboard; kept off the agent surface (ADR-0018)",
         ),

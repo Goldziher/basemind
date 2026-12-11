@@ -222,6 +222,12 @@ rmp-serde = "1"
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+# ~keep The offline bundle (`component bundle`) hashes its entries and writes one tar; `ureq` is the
+# ~keep client alef already downloads components with, reached directly because alef exposes no raw
+# ~keep archive fetch. All three are already in the graph, so no new build cost.
+sha2 = "0.11"
+tar = "0.4"
+ureq = "3"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = [

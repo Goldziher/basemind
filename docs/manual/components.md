@@ -14,13 +14,35 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 | Command | Job |
 |---|---|
 | `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`. |
-| `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy; `--from <lock>` reads a lock from a file (a bundle or mirror); `--all-for-repo` installs what this repository enables. |
+| `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy or a bundle; `--from <path>` reads a lock from a file, or a bundle from the `.tar` that `bundle` writes; `--all-for-repo` installs what this repository enables. |
 | `component update [<name>…]` | Re-download the locked artifact, replacing the cached copy. With no names, every installed component. |
 | `component remove <name>…` | Delete a copy from the writable cache. A read-only store is never touched. |
 | `component doctor [<name>…]` | Verify, spawn and handshake each component, including the identity check. Never downloads; exits 1 when one fails. |
 | `component prune` | Delete cached objects the lock no longer references. `--older-than-days N` also drops objects unused for N days. |
+| `component bundle --out <file>` | Write one deterministic tar carrying the component archives, the lock, and — with `--with-models`, `--with-tessdata`, `--with-grammars` — the model files, trained data and grammar libraries an offline machine needs. `--triple` picks the platforms (host by default), `--components` the components (the repository's set by default), `--all` every component the lock lists. A missing entry is an error naming it. |
+| `component install --offline --from <bundle>` | Install a bundle on a machine with no network. The manifest schema, every entry's path, size and SHA-256 and each archive's pairing with the lock are verified before the first write, then each archive through alef's signed install path. A modified byte fails naming the entry and writes nothing. |
 
-Every command takes `--json`. `list` and `doctor` emit a `schema_version` envelope.
+Every command takes `--json`. `list` and `doctor` emit a `schema_version` envelope; `bundle` and a
+bundle install emit the manifest or the installed files.
+
+## Offline bundles
+
+A bundle is one plain tar: `bundle.json` (schema version, tool version, triples, and each entry's
+archive path, size and SHA-256), `components.lock.json`, the component archives, and the data files
+the flags ask for. It is deterministic, so two builds over the same inputs produce the same bytes.
+
+```sh
+basemind component bundle --out basemind-bundle.tar --all --with-models balanced --with-grammars
+basemind component install --offline --from basemind-bundle.tar
+```
+
+The archive names in the lock are plain file names, and a bundle entry may only name a path inside
+the directory it belongs to: an absolute path, a `..` component or a backslash separator is refused
+before anything is written. Component archives go into the component cache, models into the model
+cache (`BASEMIND_MODEL_CACHE_DIR`, else `HF_HUB_CACHE`), trained data into `BASEMIND_TESSDATA_DIR`
+(else the OCR cache) and grammar libraries into the grammar cache. A grammar bundle is valid only for
+the `tree-sitter-language-pack` version it was built with, and the install refuses another. On macOS
+the written files have `com.apple.quarantine` cleared after the verified unpack.
 
 ## `[components]`
 

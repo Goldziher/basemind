@@ -153,6 +153,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("source_text", Core),
     ("source_tree", Core),
     ("spans", Core),
+    ("models::files", Retrieval),
     ("store", Core),
     ("store_blob_complete", Core),
     ("store_status_resolution", Core),
