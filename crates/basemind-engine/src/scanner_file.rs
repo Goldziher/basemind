@@ -231,7 +231,7 @@ where
 /// counts as referenced for the sweep, and a rebuild or an embedding pass reuses every file's blob,
 /// so touching those would cost three metadata writes per file. A sweep that read the blob's mtime
 /// just before the touch can still remove it; that window is a few microseconds and accepted.
-fn touch_reused_blobs(store: &Store, hash_hex: &str) {
+pub(crate) fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     if store.hash_is_held(hash_hex)
         || store
             .index
@@ -251,7 +251,7 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
 /// True when the extraction blobs required to classify a file as `Unchanged` are present on disk for
 /// `hash_hex`: the combined-filemap blob always, plus the code-chunk sidecar when code-search
 /// chunking is enabled (so toggling the feature on re-chunks rather than being skipped as unchanged).
-fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters, hash_hex: &str) -> bool {
+pub(crate) fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters, hash_hex: &str) -> bool {
     // After an unclean shutdown a blob the fsynced file map names may be torn or empty, and a file
     // skipped over it as unchanged would stay unreadable for good. ~keep
     let filemap_exists = if filters.verify_blobs {
@@ -268,22 +268,6 @@ fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters
         let _ = config;
         filemap_exists
     }
-}
-
-/// The stamp of the chunk sidecar this pass just wrote or reused for `hash_hex`, read back from its
-/// header; `None` when chunking is off or no sidecar exists.
-#[cfg(feature = "code-search")]
-fn written_stamp(store: &Store, config: &Config, hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
-    if !crate::scanner_code::should_chunk(config) {
-        return None;
-    }
-    let peek = store.peek_chunk_state(hash_hex).ok().flatten()?;
-    Some(crate::chunk_stamp::ChunkStamp::from_peek(&peek))
-}
-
-#[cfg(not(feature = "code-search"))]
-fn written_stamp(_store: &Store, _config: &Config, _hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
-    None
 }
 
 /// Process a single relative path. Returns a `FileResult`; if the file is being
@@ -345,6 +329,7 @@ fn process_file(
 
     if matches!(source, ScanSource::WorkingTree)
         && let Some(result) = unchanged_file(root, rel, filters, store, config, lang, embed, index_batch)
+            .or_else(|| crate::scanner_seed::seeded_file(root, rel, filters, store, config, lang, embed, index_batch))
     {
         return result;
     }
@@ -542,7 +527,7 @@ fn process_file(
         content_key: Some(content),
         lines: crate::scanner_lines::count_lines(&bytes),
         git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
-        chunk_stamp: written_stamp(store, config, hash_hex_str),
+        chunk_stamp: crate::scanner_seed::written_stamp(store, config, hash_hex_str),
     };
     FileResult {
         path: rel.to_string(),
