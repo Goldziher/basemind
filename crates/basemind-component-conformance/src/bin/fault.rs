@@ -15,8 +15,8 @@ use std::time::Duration;
 use basemind_component_protocol::producer;
 use basemind_component_protocol::{
     BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome,
-    FileOutcome, ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult,
-    Response, content_digest, decode_request, encode_describe, encode_response,
+    ExtractedChunk, ExtractedDocument, FileOutcome, ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord,
+    ProbeSeen, Request, ResolveBatchResult, Response, content_digest, decode_request, encode_describe, encode_response,
 };
 
 /// The variable that selects a fault.
@@ -146,7 +146,29 @@ impl FaultComponent {
                     .files
                     .iter()
                     .map(|file| {
-                        ExtractOutcome::Declined(format!("fault declines {} over {} body bytes", file.path, body.len()))
+                        // A well-formed answer, so a host that stores it is exercising the same path a
+                        // real helper's answer takes.
+                        let text = format!("fault stub for {} over {} body bytes", file.path, body.len());
+                        ExtractOutcome::Extracted(ExtractedDocument {
+                            chunks: vec![ExtractedChunk {
+                                byte_start: 0,
+                                byte_end: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                                text: text.clone(),
+                                source: None,
+                                line_start: Some(1),
+                                line_end: Some(1),
+                                section: Vec::new(),
+                            }],
+                            text,
+                            keywords: Vec::new(),
+                            entities: Vec::new(),
+                            summary: None,
+                            detected_languages: Vec::new(),
+                            languages: Vec::new(),
+                            pages: 0,
+                            ocr_pages: 0,
+                            warnings: Vec::new(),
+                        })
                     })
                     .collect(),
                 reads: vec![read_record()],

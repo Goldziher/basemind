@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
 #[cfg(feature = "intelligence")]
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
@@ -142,12 +143,42 @@ fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
             return None;
         }
     };
-    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    let mut options = supervisor_options(root, &config);
+    // ~keep The helper computes the chunks and the enrichment, so the effective document settings
+    // ~keep travel with the session: an unconfigured helper would enrich what the repository turned
+    // ~keep off and cut with defaults the repository changed.
+    options.configure = Some(document_configure(&config));
+    let supervisor = Supervisor::new(Arc::new(registry), options);
     Some(Arc::new(DocumentHelperProxy::new(
         supervisor,
         DOCUMENTS_COMPONENT,
         DOCUMENTS_ENGINE,
     )))
+}
+
+/// The session configuration a documents helper runs under: the `[documents]` settings it honours,
+/// as `basemind.toml` syntax, with a generation derived from those settings.
+#[cfg(feature = "documents")]
+fn document_configure(config: &ConfigV1) -> Configure {
+    use std::hash::{Hash, Hasher};
+
+    let documents = &config.documents;
+    let toml = format!(
+        "[documents]\nmax_chunks_per_document = {}\n\n[documents.keywords]\nenabled = {}\nmax_keywords = {}\n\n\
+         [documents.summarization]\nenabled = {}\n",
+        documents.max_chunks_per_document,
+        documents.keywords.enabled,
+        documents.keywords.max_keywords,
+        documents.summarization.enabled,
+    );
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    toml.hash(&mut hasher);
+    let generation = hasher.finish();
+    Configure {
+        config_id: generation,
+        fingerprint: format!("documents:{generation}"),
+        toml,
+    }
 }
 
 /// The embedder `root`'s installed component backs, when it may run for that repository.

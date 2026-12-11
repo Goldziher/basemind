@@ -1,24 +1,29 @@
-//! `documents`: the document tier's text extraction as a basemind component (ADR-0063, #855).
+//! `documents`: the document tier's extraction, chunking and enrichment as a basemind component
+//! (ADR-0063, ADR-0064, #855).
 //!
-//! The component answers one question — what text does this file hold — for the formats it covers
-//! today: Markdown (`.md`), plain text (`.txt`) and Jupyter notebooks (`.ipynb`). It links the same
-//! xberg crate the core links and asks it with the same output format, so the text it answers is
-//! byte-identical to the text the core's own `extract::doc` produces for those types.
+//! The component answers what the core would otherwise compute with the extraction stack it is not
+//! built with: the text, the chunks it is cut into, and the keywords, summary and languages of the
+//! document (protocol 5). It links the same xberg crate the core links, asks it with the same
+//! configuration, and cuts the text with the core's own rules (`chunk.rs`), so the blob the host
+//! stores is the one its built-in path would have written.
 //!
-//! The heavy extraction stack is the point of the helper: the core keeps its own build for now, and
-//! the next slice moves the scan pipeline off it. A file the helper does not cover is `Declined`, so
-//! the host runs its built-in extractor; a file that does not parse is `Failed` with the reason, so
-//! the host records one degraded document instead of losing the scan.
+//! A file the helper does not cover is `Declined`, so the host runs its built-in extractor; a file
+//! that does not parse is `Failed` with the reason, so the host records one degraded document
+//! instead of losing the scan.
 
 use std::sync::{Mutex, OnceLock};
 
 use basemind_component_protocol::{
     BasemindComponent, BatchFile, Capability, ComponentCallError, Describe, ExtractBatch, ExtractBatchResult,
-    ExtractOutcome, PROTOCOL_VERSION, Request, Response, decode_request, encode_describe, encode_response,
+    ExtractOutcome, ExtractedDocument, ExtractedEntity, ExtractedKeyword, ExtractedLanguage, PROTOCOL_VERSION, Request,
+    Response, decode_request, encode_describe, encode_response,
 };
 use xberg::ExtractInput;
 use xberg::core::config::ExtractionConfig;
-use xberg::core::config::OutputFormat;
+use xberg::core::config::processing::{ChunkerType, ChunkingConfig, TableChunkingMode};
+use xberg::core::config::{LanguageDetectionConfig, OutputFormat};
+
+pub mod chunk;
 
 /// The component id alef's manifest and the host's index both name.
 pub const COMPONENT: &str = "documents";
@@ -29,19 +34,6 @@ pub const ENGINE: &str = "xberg";
 /// The xberg release the component links, for the capability row. Informational: the host routes by
 /// the component id, and alef's lock is what pins the build.
 pub const ENGINE_VERSION: &str = "1.6.0";
-
-/// The extracted text of one document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtractedText {
-    /// The document's text, as the extractor rendered it.
-    pub text: String,
-    /// Pages the document has, 0 for a format with none.
-    pub pages: u32,
-    /// Pages whose text came from OCR, 0 when none did.
-    pub ocr_pages: u32,
-    /// Why the document was extracted only in part.
-    pub warnings: Vec<String>,
-}
 
 /// The document the component extracts, by extension: the three formats it covers today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +78,7 @@ impl Format {
     }
 }
 
-/// Extract the text of `bytes`, which the host read from `path`.
+/// Extract, chunk and enrich the document `bytes`, which the host read from `path`.
 ///
 /// `mime_type` is the host's type hint, used only for plain text: Markdown and notebooks are told
 /// their own type so a mis-detected hint cannot change the rendering.
@@ -95,42 +87,187 @@ impl Format {
 ///
 /// Why the document could not be extracted: it is not UTF-8 text, the extractor refused the bytes,
 /// or it returned no document. The message is what the host records as the document's degradation.
-pub fn extract(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedText, String> {
-    let format = Format::of(path).ok_or_else(|| format!("{path}: this component does not cover the format"))?;
-    // A text file is its own extraction: the core reads the file rather than trusting a renderer,
-    // and taking the bytes here is the same answer without a parser in the way.
-    if format == Format::Text
-        && let Ok(text) = std::str::from_utf8(bytes)
-    {
-        return Ok(ExtractedText {
-            text: text.to_owned(),
-            pages: 0,
-            ocr_pages: 0,
-            warnings: Vec::new(),
-        });
-    }
-    extract_with_xberg(path, format.mime(mime_type), bytes)
+pub fn extract(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedDocument, String> {
+    extract_with(path, mime_type, bytes, &Policy::default())
 }
 
-/// Run xberg over the bytes and keep the one document it answers with.
-fn extract_with_xberg(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedText, String> {
+/// [`extract`] under the settings the host configured.
+fn extract_with(path: &str, mime_type: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocument, String> {
+    let format = Format::of(path).ok_or_else(|| format!("{path}: this component does not cover the format"))?;
+    // A text file is its own extraction: the core reads the file rather than trusting a renderer,
+    // and taking the bytes here is the same answer without a parser in the way. The enrichment
+    // still runs over that text, as the core's post-processors do.
+    if format == Format::Text
+        && let Ok(text) = std::str::from_utf8(bytes)
+        && !text.trim().is_empty()
+    {
+        let mut document = enriched(path, text.as_bytes(), policy)?;
+        document.text = text.to_owned();
+        document.chunks = chunk::text_chunks(text);
+        return Ok(document);
+    }
+    let mut answer = extract_with_xberg(path, format, format.mime(mime_type), bytes, policy)?;
+    if policy.max_chunks > 0 && answer.chunks.len() > policy.max_chunks {
+        answer.chunks.truncate(policy.max_chunks);
+    }
+    if answer.keywords.len() > policy.max_keywords {
+        answer.keywords.truncate(policy.max_keywords);
+    }
+    Ok(answer)
+}
+
+/// Run xberg over the bytes and keep the one document it answers with, plus the chunks and the
+/// enrichment the host stores.
+fn extract_with_xberg(
+    path: &str,
+    format: Format,
+    mime_type: &str,
+    bytes: &[u8],
+    policy: &Policy,
+) -> Result<ExtractedDocument, String> {
     let runtime = runtime()?;
+    // Structured data always takes the linear chunker, as the core decides before it asks xberg;
+    // asking xberg's splitter would only be told to cut again.
+    let linear = format == Format::Text || chunk::prefers_linear_chunking(mime_type, bytes.len() as u64);
     let input = ExtractInput::from_bytes(bytes.to_vec(), mime_type, Some(path.to_owned()));
     let result = runtime
-        .block_on(xberg::extract(input, &config()))
+        .block_on(xberg::extract(input, &config(!linear, policy)))
         .map_err(|error| format!("{path}: {error}"))?;
     let mut results = result.results;
-    let document = results.pop().ok_or_else(|| match result.errors.into_iter().next() {
+    let mut document = results.pop().ok_or_else(|| match result.errors.into_iter().next() {
         Some(error) => format!("{path}: {}", error.message),
         None => format!("{path}: the extractor returned no document"),
     })?;
-    Ok(ExtractedText {
+    // The file's own text, when it is UTF-8: the core looks a chunk's lines up in the source even
+    // when the renderer rewrote the text it stores.
+    let source = (format != Format::Text)
+        .then(|| String::from_utf8(bytes.to_vec()).ok())
+        .flatten();
+    let extracted = document.extracted_keywords.take().unwrap_or_default();
+    let entities = document.entities.take().unwrap_or_default();
+    let summary = document.summary.take();
+    let languages = document.detected_language_confidences.take().unwrap_or_default();
+    let content_chunks = document.chunks.take().unwrap_or_default();
+    let mut answer = ExtractedDocument {
         text: document.content,
+        chunks: Vec::new(),
+        keywords: extracted.into_iter().map(keyword).collect(),
+        entities: entities
+            .into_iter()
+            .map(|entity| ExtractedEntity {
+                text: entity.text,
+                category: entity_category(entity.category),
+                count: 1,
+            })
+            .collect(),
+        summary: summary.map(|summary| summary.text),
+        detected_languages: document.detected_languages.take().unwrap_or_default(),
+        languages: languages
+            .into_iter()
+            .map(|language| ExtractedLanguage {
+                language: language.language,
+                confidence: language.confidence,
+            })
+            .collect(),
         pages: u32::try_from(document.counts.pages).unwrap_or(u32::MAX),
         // This build links no OCR tier, so no page of any covered format can come from OCR.
         ocr_pages: 0,
         warnings: warning_lines(&document.processing_warnings),
+    };
+    answer.chunks = if linear || content_chunks.is_empty() {
+        chunk::linear_chunks(&answer.text, source.as_deref())
+    } else {
+        chunk::xberg_chunks(&answer.text, mime_type, source.as_deref(), &content_chunks)
+    };
+    if answer.chunks.is_empty() && !answer.text.trim().is_empty() {
+        answer.chunks = chunk::linear_chunks(&answer.text, source.as_deref());
+    }
+    Ok(answer)
+}
+
+/// The enrichment a text document carries, computed by xberg over its own bytes as `text/plain`.
+/// The text is not chunked again: the host's chunker already runs over it.
+fn enriched(path: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocument, String> {
+    let runtime = runtime()?;
+    let input = ExtractInput::from_bytes(bytes.to_vec(), "text/plain", Some(path.to_owned()));
+    let result = runtime
+        .block_on(xberg::extract(input, &config(false, policy)))
+        .map_err(|error| format!("{path}: {error}"))?;
+    let mut results = result.results;
+    let Some(mut document) = results.pop() else {
+        return Err(format!("{path}: the extractor returned no document"));
+    };
+    Ok(ExtractedDocument {
+        text: document.content,
+        chunks: Vec::new(),
+        keywords: document
+            .extracted_keywords
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(keyword)
+            .collect(),
+        entities: document
+            .entities
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|entity| ExtractedEntity {
+                text: entity.text,
+                category: entity_category(entity.category),
+                count: 1,
+            })
+            .collect(),
+        summary: document.summary.take().map(|summary| summary.text),
+        detected_languages: document.detected_languages.take().unwrap_or_default(),
+        languages: document
+            .detected_language_confidences
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|language| ExtractedLanguage {
+                language: language.language,
+                confidence: language.confidence,
+            })
+            .collect(),
+        pages: 0,
+        ocr_pages: 0,
+        warnings: warning_lines(&document.processing_warnings),
     })
+}
+
+/// One xberg keyword as the wire carries it.
+fn keyword(keyword: xberg::keywords::Keyword) -> ExtractedKeyword {
+    ExtractedKeyword {
+        term: keyword.text,
+        score: keyword.score,
+        algorithm: match keyword.algorithm {
+            xberg::KeywordAlgorithm::Yake => "yake".to_string(),
+            #[allow(unreachable_patterns)]
+            _ => "rake".to_string(),
+        },
+    }
+}
+
+/// An xberg entity category as the core's lowercase string.
+fn entity_category(category: xberg::types::entity::EntityCategory) -> String {
+    use std::borrow::Cow;
+
+    use xberg::types::entity::EntityCategory::*;
+    let category: Cow<'static, str> = match category {
+        Person => Cow::Borrowed("person"),
+        Organization => Cow::Borrowed("organization"),
+        Location => Cow::Borrowed("location"),
+        Date => Cow::Borrowed("date"),
+        Time => Cow::Borrowed("time"),
+        Money => Cow::Borrowed("money"),
+        Percent => Cow::Borrowed("percent"),
+        Email => Cow::Borrowed("email"),
+        Phone => Cow::Borrowed("phone"),
+        Url => Cow::Borrowed("url"),
+        Custom(name) => Cow::Owned(name),
+    };
+    category.into_owned()
 }
 
 /// The extractor's warnings as `source: message` lines, capped the way the core caps them (at most
@@ -147,18 +284,150 @@ fn warning_lines(warnings: &[xberg::types::ProcessingWarning]) -> Vec<String> {
 /// How many of one document's processing warnings the host keeps.
 const MAX_KEPT_WARNINGS: usize = 8;
 
+/// The document settings the host's `Configure` carries, as far as this helper honours them.
+///
+/// The host is the authority: it sends what the repository configured, and the core drops any
+/// enrichment the config disabled even if an unconfigured helper produced it. Honouring the
+/// switches here keeps the helper from computing what nobody will store.
+#[derive(Debug, Clone)]
+pub(crate) struct Policy {
+    /// `[documents] keywords.enabled`.
+    pub keywords: bool,
+    /// `[documents] keywords.max_keywords`.
+    pub max_keywords: usize,
+    /// `[documents] summarization.enabled`.
+    pub summary: bool,
+    /// `[documents] max_chunks_per_document`; `0` keeps every chunk.
+    pub max_chunks: usize,
+}
+
+impl Default for Policy {
+    /// What an unconfigured session does: enrich, and keep every chunk.
+    fn default() -> Self {
+        Self {
+            keywords: true,
+            max_keywords: 10,
+            summary: true,
+            max_chunks: 0,
+        }
+    }
+}
+
+/// The subset of `basemind.toml` a documents helper reads from `Configure.toml`.
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredDocuments {
+    #[serde(default)]
+    documents: ConfiguredDocumentSettings,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct ConfiguredDocumentSettings {
+    #[serde(default)]
+    keywords: ConfiguredKeywords,
+    #[serde(default)]
+    summarization: ConfiguredSummary,
+    #[serde(default)]
+    max_chunks_per_document: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredKeywords {
+    #[serde(default = "enabled_default")]
+    enabled: bool,
+    #[serde(default = "max_keywords_default")]
+    max_keywords: usize,
+}
+
+impl Default for ConfiguredKeywords {
+    fn default() -> Self {
+        Self {
+            enabled: enabled_default(),
+            max_keywords: max_keywords_default(),
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ConfiguredSummary {
+    #[serde(default = "enabled_default")]
+    enabled: bool,
+}
+
+impl Default for ConfiguredSummary {
+    fn default() -> Self {
+        Self {
+            enabled: enabled_default(),
+        }
+    }
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+fn max_keywords_default() -> usize {
+    10
+}
+
+impl Policy {
+    /// The policy a host's `Configure.toml` names, or the default when it cannot be read.
+    ///
+    /// A TOML document this build cannot parse leaves the defaults in place and is logged: the host
+    /// validates its own configuration, so an unreadable one is a version skew, and refusing every
+    /// document would be worse than enriching more than the host will store.
+    fn from_toml(toml: &str) -> Self {
+        match toml::from_str::<ConfiguredDocuments>(toml) {
+            Ok(configured) => Self {
+                keywords: configured.documents.keywords.enabled,
+                max_keywords: configured.documents.keywords.max_keywords.max(1),
+                summary: configured.documents.summarization.enabled,
+                max_chunks: configured.documents.max_chunks_per_document.unwrap_or(0),
+            },
+            Err(error) => {
+                eprintln!("basemind-component-documents: Configure.toml did not parse ({error}); using defaults");
+                Self::default()
+            }
+        }
+    }
+}
+
 /// The extraction settings the component asks xberg for.
 ///
-/// The fields that matter are the ones that change the text: the Markdown output format, no cache
-/// (the host's content-addressed blob store is the only cache), and OCR off because the tier is not
-/// linked. Chunking, keywords, NER and summarisation are off: this component answers text, and every
-/// enrichment would only cost time.
-fn config() -> ExtractionConfig {
+/// The fields that matter are the ones that change the answer: the Markdown output format, no cache
+/// (the host's content-addressed blob store is the only cache), OCR off because the tier is not
+/// linked, and the host's default chunk size and overlap. Enrichment (keywords, summary, language
+/// detection) is on: it is the half the host would otherwise compute after the helper answered.
+/// NER stays off because this build links no NER backend, and the host's built-in path would run
+/// none either.
+fn config(chunking: bool, policy: &Policy) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
         disable_ocr: true,
-        chunking: None,
+        chunking: chunking.then(|| ChunkingConfig {
+            max_characters: chunk::MAX_CHARACTERS,
+            overlap: chunk::OVERLAP,
+            embedding: None,
+            preset: None,
+            chunker_type: ChunkerType::Markdown,
+            table_chunking: TableChunkingMode::RepeatHeader,
+            ..Default::default()
+        }),
+        language_detection: Some(LanguageDetectionConfig {
+            enabled: true,
+            min_confidence: 0.8,
+            detect_multiple: false,
+        }),
+        keywords: policy.keywords.then(|| xberg::KeywordConfig {
+            language: None,
+            max_keywords: policy.max_keywords,
+            ..Default::default()
+        }),
+        summarization: policy.summary.then(|| xberg::SummarizationConfig {
+            strategy: xberg::SummaryStrategy::Extractive,
+            max_tokens: None,
+            llm: None,
+        }),
         ..Default::default()
     }
 }
@@ -184,6 +453,8 @@ pub struct DocumentsComponent {
     /// The configuration generation the host last configured this session under; `None` until a
     /// `Configure` arrives, when the host's unconfigured generation (`0`) is what a batch carries.
     configured: Mutex<Option<u64>>,
+    /// What the host's `Configure` asked for, as far as this helper honours it.
+    policy: Mutex<Policy>,
 }
 
 impl DocumentsComponent {
@@ -203,7 +474,12 @@ impl DocumentsComponent {
                 reads: Vec::new(),
             };
         }
-        let items = batch.files.iter().map(|file| outcome(file, body)).collect();
+        let policy = self
+            .policy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let items = batch.files.iter().map(|file| outcome(file, body, &policy)).collect();
         ExtractBatchResult {
             items,
             // Every file travels in the body; the helper reads nothing outside its batch.
@@ -233,7 +509,7 @@ impl DocumentsComponent {
 }
 
 /// One file's outcome: its text, a decline for a format it does not cover, or the reason it failed.
-fn outcome(file: &BatchFile, body: &[u8]) -> ExtractOutcome {
+fn outcome(file: &BatchFile, body: &[u8], policy: &Policy) -> ExtractOutcome {
     let Some(range) = file.body_range(body.len()) else {
         return ExtractOutcome::Failed(format!(
             "{}: the file's range {}..{} does not lie inside the {} byte body",
@@ -257,13 +533,8 @@ fn outcome(file: &BatchFile, body: &[u8]) -> ExtractOutcome {
         return ExtractOutcome::Declined(format!("{}: this component does not cover it", file.path));
     }
     // `language` carries the MIME type on a document batch (see `ExtractBatch`).
-    match extract(&file.path, &file.language, bytes) {
-        Ok(extracted) => ExtractOutcome::Extracted {
-            text: extracted.text,
-            pages: extracted.pages,
-            ocr_pages: extracted.ocr_pages,
-            warnings: extracted.warnings,
-        },
+    match extract_with(&file.path, &file.language, bytes, policy) {
+        Ok(extracted) => ExtractOutcome::Extracted(extracted),
         Err(reason) => ExtractOutcome::Failed(reason),
     }
 }
@@ -300,6 +571,8 @@ impl BasemindComponent for DocumentsComponent {
                     .configured
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(configure.config_id);
+                *self.policy.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Policy::from_toml(&configure.toml);
                 Response::Configured
             }
             // The shared conformance suite sends `Index`, and an empty corpus is what this component
@@ -330,4 +603,80 @@ impl BasemindComponent for DocumentsComponent {
 /// the host closes the stream. `main` prints it and exits nonzero.
 pub fn serve() -> Result<(), basemind_component_protocol::producer::ServeError> {
     basemind_component_protocol::producer::serve_stdio(&DocumentsComponent::new())
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use basemind_component_protocol::{BatchFile, ExtractBatch, Request, Response, decode_response, encode_request};
+
+    fn configure(component: &DocumentsComponent, toml: &str) -> u64 {
+        let request = Request::Configure(basemind_component_protocol::Configure {
+            config_id: 7,
+            fingerprint: "test".to_owned(),
+            toml: toml.to_owned(),
+        });
+        let header = encode_request(&request).expect("encode");
+        let answer = BasemindComponent::call(component, &header, &[]).expect("configure");
+        assert_eq!(decode_response(&answer).expect("decode"), Response::Configured);
+        7
+    }
+
+    fn extract_guide(component: &DocumentsComponent, config_id: u64) -> ExtractedDocument {
+        let bytes =
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/guide.md")).expect("read the fixture");
+        let request = Request::Extract(ExtractBatch {
+            config_id,
+            engine: "xberg".to_owned(),
+            files: vec![BatchFile {
+                path: "guide.md".to_owned(),
+                language: "text/markdown".to_owned(),
+                digest: blake3::hash(&bytes).to_hex().to_string(),
+                start: 0,
+                len: u32::try_from(bytes.len()).expect("fixture length"),
+            }],
+        });
+        let header = encode_request(&request).expect("encode");
+        let answer = BasemindComponent::call(component, &header, &bytes).expect("extract");
+        match decode_response(&answer).expect("decode") {
+            Response::Extracted(result) => match result.items.into_iter().next().expect("one outcome") {
+                ExtractOutcome::Extracted(document) => document,
+                other => panic!("expected an extracted document, got {other:?}"),
+            },
+            other => panic!("expected an extraction answer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_policy_reads_the_settings_the_host_sends() {
+        let policy = Policy::from_toml(
+            "[documents]\nmax_chunks_per_document = 2\n\n[documents.keywords]\nenabled = false\nmax_keywords = 3\n\n\
+             [documents.summarization]\nenabled = false\n",
+        );
+        assert!(!policy.keywords);
+        assert_eq!(policy.max_keywords, 3);
+        assert!(!policy.summary);
+        assert_eq!(policy.max_chunks, 2);
+    }
+
+    #[test]
+    fn a_configuration_with_enrichment_off_answers_without_it() {
+        let component = DocumentsComponent::new();
+        let config_id = configure(
+            &component,
+            "[documents]\n\n[documents.keywords]\nenabled = false\n\n[documents.summarization]\nenabled = false\n",
+        );
+        let document = extract_guide(&component, config_id);
+        assert!(document.keywords.is_empty(), "{:?}", document.keywords);
+        assert_eq!(document.summary, None);
+        assert!(!document.chunks.is_empty(), "the text is still chunked");
+    }
+
+    #[test]
+    fn a_chunk_cap_truncates_the_answer() {
+        let component = DocumentsComponent::new();
+        let config_id = configure(&component, "[documents]\nmax_chunks_per_document = 1\n");
+        let document = extract_guide(&component, config_id);
+        assert_eq!(document.chunks.len(), 1);
+    }
 }

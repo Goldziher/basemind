@@ -48,6 +48,17 @@ fn markdown_is_rendered_to_markdown() {
         "{}",
         extracted.text
     );
+    assert_eq!(extracted.chunks.len(), 1, "the fixture fits one chunk");
+    assert_eq!(
+        extracted.chunks[0].source.as_deref(),
+        Some("heading"),
+        "the answer carries xberg's chunk classification"
+    );
+    assert_eq!(
+        extracted.chunks[0].section,
+        vec!["Documents helper".to_string()],
+        "the answer carries the heading trail"
+    );
     assert!(extracted.text.contains("```"), "{}", extracted.text);
     // At most eight warnings are kept, the same cap the core applies.
     assert!(extracted.warnings.len() <= 8);
@@ -116,7 +127,7 @@ fn a_batch_answers_one_outcome_per_file_in_order() {
         panic!("an extraction answer");
     };
     assert_eq!(result.items.len(), 2);
-    assert!(matches!(result.items[0], ExtractOutcome::Extracted { .. }));
+    assert!(matches!(result.items[0], ExtractOutcome::Extracted(_)));
     assert!(matches!(result.items[1], ExtractOutcome::Declined(_)));
     assert!(
         result.reads.is_empty(),
@@ -198,7 +209,7 @@ fn a_batch_from_another_configuration_generation_fails_every_file() {
         panic!("an extraction answer");
     };
     assert!(
-        matches!(result.items[0], ExtractOutcome::Extracted { .. }),
+        matches!(result.items[0], ExtractOutcome::Extracted(_)),
         "the configured generation extracts: {:?}",
         result.items
     );
@@ -217,4 +228,42 @@ fn a_batch_from_another_configuration_generation_fails_every_file() {
         "{:?}",
         result.items
     );
+}
+
+/// The component answers the enrichment the host would otherwise compute: the text fixture is
+/// English, so the detector reports it beside the chunks the host stores.
+#[test]
+fn a_text_document_carries_its_chunks_and_enrichment() {
+    let bytes = fixture("notes.txt");
+    let extracted = extract("notes.txt", "text/plain", &bytes).expect("text extracts");
+    assert_eq!(extracted.detected_languages.first().map(String::as_str), Some("eng"));
+    assert!(!extracted.chunks.is_empty(), "the answer carries chunks");
+    assert!(extracted.chunks.len() > 1, "the fixture is longer than one chunk");
+    assert_eq!(
+        extracted.chunks[0].line_start,
+        Some(1),
+        "a text chunk cites its source lines"
+    );
+}
+
+/// A malformed request is still answered with a well-formed document, never a panic across the
+/// process boundary: the fault component's conformance run drives its own stub, and this pins the
+/// shape the documents binary answers.
+#[test]
+fn the_batch_answer_is_a_well_formed_document() {
+    let bytes = fixture("guide.md");
+    let (header, body) = markdown_batch(0, &bytes);
+    let answer = DocumentsComponent::new().call(&header, &body).expect("a call");
+    let Response::Extracted(result) = decode_response(&answer).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    let ExtractOutcome::Extracted(document) = &result.items[0] else {
+        panic!("the covered file extracts: {:?}", result.items);
+    };
+    assert!(document.text.contains("# Documents helper"), "{}", document.text);
+    assert!(
+        document.chunks[0].text.starts_with("# Documents helper"),
+        "the first chunk indexes the document's start"
+    );
+    assert_eq!(document.pages, 0);
 }

@@ -64,9 +64,10 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_four() {
-    // 4 adds `Embed`/`Embedded`; the host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 4);
+fn the_protocol_version_is_five() {
+    // 5 answers the whole extracted document (chunks and enrichment) from `Extract`; the host
+    // refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 5);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -163,12 +164,26 @@ fn a_document_batch_and_its_answer_round_trip() {
 
     let answer = ExtractBatchResult {
         items: vec![
-            ExtractOutcome::Extracted {
+            ExtractOutcome::Extracted(ExtractedDocument {
                 text: "# Guide\n\nInstall it.\n".to_string(),
+                chunks: vec![ExtractedChunk {
+                    text: "# Guide".to_string(),
+                    source: Some("heading".to_string()),
+                    byte_start: 0,
+                    byte_end: 7,
+                    line_start: Some(1),
+                    line_end: Some(1),
+                    section: Vec::new(),
+                }],
+                keywords: Vec::new(),
+                entities: Vec::new(),
+                summary: None,
+                detected_languages: vec!["eng".to_string()],
+                languages: Vec::new(),
                 pages: 0,
                 ocr_pages: 0,
                 warnings: vec!["html: nested past the depth limit".to_string()],
-            },
+            }),
             ExtractOutcome::Declined("images are not covered".to_string()),
             ExtractOutcome::Failed("the notebook does not parse".to_string()),
         ],
@@ -194,12 +209,18 @@ fn an_extracted_outcome_with_only_its_text_decodes() {
     };
     assert_eq!(
         answer.items,
-        vec![ExtractOutcome::Extracted {
+        vec![ExtractOutcome::Extracted(ExtractedDocument {
             text: "hi".to_string(),
+            chunks: Vec::new(),
+            keywords: Vec::new(),
+            entities: Vec::new(),
+            summary: None,
+            detected_languages: Vec::new(),
+            languages: Vec::new(),
             pages: 0,
             ocr_pages: 0,
             warnings: Vec::new(),
-        }]
+        })]
     );
 }
 
