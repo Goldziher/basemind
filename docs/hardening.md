@@ -507,3 +507,21 @@ allows (`invalid_argument`, `unavailable`, `index_unavailable`, `busy` or `cance
 `structuredContent.error` or the JSON-RPC code). It fails on an `internal` error (a panic), an error with no
 kind, a timeout, a transport failure, an answer where a refusal is required, and the content of the file
 outside the root. A record per case, `<tool>:robust_<state>_<case>`, goes to `verbs.ndjson` without timings.
+
+## Engine disagreement dump (Python resolution)
+
+`basemind_engine::intel::edge_diff` grades the resolved edges two engines write for the same files:
+`both`, `only_a`, `only_b`, `same_use_different_def` (the use binds to definitions starting at
+different bytes) and `range_only` (same definition start, different end). It renders one TSV per
+class (`class`, `path`, `use_start`, `use_end`, `a_def_*`, `b_def_*`), a summary of each engine's
+wall time, peak RSS, file count, failed-file count and edge count plus the class counts, and a
+seeded sample of rows for manual review (`Disagreements::sample`, same seed, same rows).
+
+Measurement protocol:
+
+1. Run each engine over the same corpus in its own process, so one RSS high-water mark is not shared.
+2. Write each process's edges per file, then grade them with `classify` or `Disagreements::add_file`.
+3. Draw 60 rows of `only_a` and 60 of `only_b` with a fixed seed and judge each by reading the source;
+   record the number wrong per side.
+4. Describe the corpus generically (language, file count, size class), record the summary under
+   `benchmarks/`, and commit no private path or source text.

@@ -59,6 +59,15 @@ the rows per grade, before any filter.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below.
+- **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
+  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
+  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
+  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
+  import fallback resolves across files. `from m import *` at module level re-exports every name of
+  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
+  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
+  statements directly under the module and no star import). `__all__` is not read: an import binds
+  its name whether or not `__all__` lists it.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both

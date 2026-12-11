@@ -58,7 +58,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 17: Python files read their exports, imports and star re-exports from ruff's parser: names bound
+///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
+///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
+///   cross-file join follows through barrel `__init__.py` files.
+pub const RESOLVE_EPOCH: u16 = 17;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

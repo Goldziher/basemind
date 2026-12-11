@@ -13,6 +13,8 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
+/// Grades the resolved edges of two engines against each other for the precision gate's dump.
+pub mod edge_diff;
 pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
@@ -77,6 +79,9 @@ pub mod resolve_state;
 pub(crate) mod resolve_stream;
 /// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.
 pub(crate) mod resolve_stream_budget;
+/// Python imports, exports and star re-exports from ruff's parser (feature `code-intel-python`).
+#[cfg(feature = "code-intel-python")]
+pub(crate) mod python_facts;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.

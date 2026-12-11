@@ -126,6 +126,7 @@ code-intel-python = [
   "code-intel-stack",
   "dep:ruff_db",
   "dep:ruff_python_ast",
+  "dep:ruff_python_parser",
   "dep:salsa",
   "dep:salsa-macro-rules",
   "dep:salsa-macros",
@@ -185,6 +186,7 @@ rmp-serde = "1"
 # ~keep `=0.0.23` and leaves the family free to move together (ADR-0063, #857).
 ruff_db = { version = "0.0.23", default-features = false, optional = true }
 ruff_python_ast = { version = "0.0.23", default-features = false, optional = true }
+ruff_python_parser = { version = "0.0.23", default-features = false, optional = true }
 # ~keep salsa, salsa-macros and salsa-macro-rules are pinned exactly: ty_python_core 0.0.23 declares `salsa ^0.28.5` but its
 # ~keep macro-expanded code compiles only against 0.28.5, and ruff_db, ty_module_resolver, ty_python_semantic and ty_python_core must
 # ~keep share one salsa. Lift the pin once a ty release builds against a newer salsa (rust-analyzer needs `^0.28.6`, #842).

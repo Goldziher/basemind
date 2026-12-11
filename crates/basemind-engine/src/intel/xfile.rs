@@ -331,6 +331,10 @@ impl ExportSearch<'_, '_> {
         let star = self.follow_reexports(&current_key, &facts, wanted, hops, false);
         match star {
             Some(Ok(found)) => Ok(found),
+            // A star re-export that reaches no definition says nothing about a name this file does not
+            // import: the name may still be a submodule of this package.
+            Some(Err(Unbound::Module)) if import.is_none() => Err(Unbound::Module),
+            Some(Err(_)) if import.is_none() => Err(Unbound::Package(current_rel, wanted.to_string())),
             Some(Err(reason)) => Err(first_reason(failure, reason)),
             None if import.is_none() => Err(Unbound::Package(current_rel, wanted.to_string())),
             None => Err(failure),

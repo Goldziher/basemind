@@ -601,9 +601,23 @@ fn span_bytes(graph: &StackGraph, node: Handle<Node>) -> Option<(u32, u32)> {
 ///
 /// The tree is the one the stack-graph build already parsed, so a file is parsed once.
 fn populate_from_tree(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out: &mut FileResolvedRefs) {
-    extract_exports(lang, source, root, out);
-    extract_imports(lang, source, root, out);
+    if !populate_python_facts(lang, source, out) {
+        extract_exports(lang, source, root, out);
+        extract_imports(lang, source, root, out);
+    }
     unbound::populate(lang, source, root, out);
+}
+
+/// Fill a Python file's imports, exports and star re-exports from ruff's parser when the build has
+/// it and the file parses; `false` leaves the tree-sitter extraction to run.
+#[cfg(feature = "code-intel-python")]
+fn populate_python_facts(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) -> bool {
+    lang == "python" && crate::intel::python_facts::populate(source, out)
+}
+
+#[cfg(not(feature = "code-intel-python"))]
+fn populate_python_facts(_lang: LangId, _source: &[u8], _out: &mut FileResolvedRefs) -> bool {
+    false
 }
 
 /// Reference implementation of the imports/exports extraction that parses `source` itself, as the
