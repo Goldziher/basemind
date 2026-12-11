@@ -224,6 +224,10 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   node @spread_param.def
 }
 
+(spread_parameter (variable_declarator name: (_) @name)) @spread_param {
+  attr (@spread_param.def) node_definition = @name
+}
+
 (class_declaration interfaces: (super_interfaces (type_list (_) @type))) @this {
   edge @type.lexical_scope -> @this.lexical_scope
 }
@@ -291,6 +295,8 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   (annotation_type_declaration)
   (constant_declaration)
   (record_declaration)
+  (static_initializer)
+  (compact_constructor_declaration)
 ] @decl
 {
   ; FIXME: can we get away with defining one and only one thing for each of these, and therefore having a `.def` node instead of `.defs`?
@@ -310,6 +316,30 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
 
 (constructor_declaration body: (constructor_body) @body) @this {
   edge @body.lexical_scope -> @this.lexical_scope
+}
+
+(constructor_declaration (formal_parameters [(formal_parameter) (spread_parameter)] @param)) @this {
+  edge @param.lexical_scope -> @this.lexical_scope
+  edge @this.lexical_scope -> @param.def
+  attr (@this.lexical_scope -> @param.def) precedence = 1
+}
+
+(constructor_declaration (modifiers) @modifiers) @this {
+  edge @modifiers.lexical_scope -> @this.lexical_scope
+}
+
+; An initializer block and a compact record constructor have a block body that sees the members of
+; the type around them; a compact constructor also sees the record components through that scope.
+(static_initializer (block) @body) @this {
+  edge @body.before_scope -> @this.lexical_scope
+}
+
+(class_body (block) @body) @this {
+  edge @body.before_scope -> @this.lexical_scope
+}
+
+(compact_constructor_declaration body: (block) @body) @this {
+  edge @body.before_scope -> @this.lexical_scope
 }
 
 (constructor_body) @this {
@@ -524,7 +554,7 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge call_marker -> def
 }
 
-(method_declaration (formal_parameters (_) @param)) @method
+(method_declaration (formal_parameters [(formal_parameter) (spread_parameter)] @param)) @method
 {
   edge @param.lexical_scope -> @method.lexical_scope
   edge @method.lexical_scope -> @param.def
@@ -704,12 +734,20 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   edge @stmt.after_scope -> @stmt.before_scope
 }
 
+; The header of a `for` has its own scope: a declared loop variable is visible to the condition, the
+; update and the body, and any part of the header may be omitted.
 (for_statement) @this {
+  node @this.header_scope
   edge @this.after_scope -> @this.before_scope
 }
 
-(for_statement !init !condition !update body: (_) @body) @this {
-  edge @body.before_scope -> @this.before_scope
+(for_statement !init) @this {
+  edge @this.header_scope -> @this.before_scope
+}
+
+(for_statement init: (local_variable_declaration) @init) @stmt {
+  edge @init.before_scope -> @stmt.before_scope
+  edge @stmt.header_scope -> @init.after_scope
 }
 
 (for_statement init: [
@@ -746,18 +784,21 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   (super)
   (identifier)
   (template_expression)
-] @init condition: (_) @condition update: (_) @update body: (_) @body) @stmt {
+] @init) @stmt {
   edge @init.lexical_scope -> @stmt.before_scope
-  edge @condition.lexical_scope -> @stmt.before_scope
-  edge @update.lexical_scope -> @stmt.before_scope
-  edge @body.before_scope -> @stmt.before_scope
+  edge @stmt.header_scope -> @stmt.before_scope
 }
 
-(for_statement init: (local_variable_declaration) @init condition: (_) @condition update: (_) @update body: (_) @body) @stmt {
-  edge @init.before_scope -> @stmt.before_scope
-  edge @condition.lexical_scope -> @init.after_scope
-  edge @update.lexical_scope -> @init.after_scope
-  edge @body.before_scope -> @init.after_scope
+(for_statement condition: (_) @condition) @stmt {
+  edge @condition.lexical_scope -> @stmt.header_scope
+}
+
+(for_statement update: (_) @update) @stmt {
+  edge @update.lexical_scope -> @stmt.header_scope
+}
+
+(for_statement body: (_) @body) @stmt {
+  edge @body.before_scope -> @stmt.header_scope
 }
 
 (if_statement condition: (_) @condition consequence: (_) @consequence) @stmt {
@@ -1485,7 +1526,12 @@ attribute node_symbol = node            => symbol = (source-text node), source_n
   attr (@body.before_scope -> @this.params) precedence = 1
 }
 
-(lambda_expression parameters: (_) @param) @this {
+[
+  (lambda_expression parameters: (identifier) @param)
+  (lambda_expression parameters: (inferred_parameters (identifier) @param))
+  (lambda_expression parameters: (formal_parameters (formal_parameter name: (_) @param)))
+  (lambda_expression parameters: (formal_parameters (spread_parameter (variable_declarator name: (_) @param))))
+] @this {
   node param
   attr (param) node_definition = @param
 
