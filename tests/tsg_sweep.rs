@@ -57,7 +57,13 @@ impl SweepReport {
     }
 
     fn print(&self, lang: &str) {
-        println!("tsg sweep {lang}: {} files, {} ok, {} degraded ({:.2}%)", self.total(), self.ok, self.degraded_count(), self.degraded_percent());
+        println!(
+            "tsg sweep {lang}: {} files, {} ok, {} degraded ({:.2}%)",
+            self.total(),
+            self.ok,
+            self.degraded_count(),
+            self.degraded_percent()
+        );
         println!("{:<14}{:>8}", "bucket", "files");
         println!("{:<14}{:>8}", "ok", self.ok);
         for (reason, paths) in &self.degraded {
@@ -89,8 +95,14 @@ fn collect_files(root: &Path, extensions: &[&str], names: &[&str]) -> Vec<PathBu
                     pending.push(path);
                 }
             } else if kind.is_file() {
-                let by_name = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| names.contains(&n));
-                let by_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e));
+                let by_name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| names.contains(&n));
+                let by_ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| extensions.contains(&e));
                 if by_name || by_ext {
                     found.push(path);
                 }
@@ -165,7 +177,13 @@ fn tsg_sweep_bash() {
 #[test]
 #[ignore = "needs BASEMIND_TSG_CORPUS_STARLARK"]
 fn tsg_sweep_starlark() {
-    run_sweep("starlark", "STARLARK", &["bzl", "star", "bazel"], &["BUILD", "WORKSPACE"], CEILING_STARLARK);
+    run_sweep(
+        "starlark",
+        "STARLARK",
+        &["bzl", "star", "bazel"],
+        &["BUILD", "WORKSPACE"],
+        CEILING_STARLARK,
+    );
 }
 
 #[test]
