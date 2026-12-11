@@ -151,7 +151,7 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby and Swift have file-import resolvers too. C#,
+and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby, Swift and Solidity have file-import resolvers too. C#,
 Kotlin and Scala resolve an import to the files declaring the namespace or package (and, when the
 imported type is known, only the file declaring it), indexed from each file's L1 `namespace` /
 `package` row. PHP first maps a `use` through the PSR-4 roots of the nearest `composer.json`, then
@@ -159,7 +159,14 @@ through the same namespace index. Ruby resolves `require_relative` beside the im
 under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
 gem, not an unresolved file. Swift maps `import Foo` to the directory of the `Foo` target in the
 nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
-declares it. SQL carries relations too: a query, view or function body is a call site on
+declares it. Solidity resolves each `import` to its file: a `./` or `../` path beside the importer (one
+no indexed file matches is unresolved), otherwise the longest matching remapping of the nearest
+`remappings.txt` or `foundry.toml` (`[context:]prefix=target`, and `remappings` of the `default`
+profile), then the path under the project directory, the project's library directories (`libs`, `lib`
+and `node_modules` by default, also through Foundry's `<library>/src/` layout) and the `node_modules`
+of the importer's directory and each ancestor; a path none of them holds, and any URL, is external.
+Changing a remapping re-stitches the importers it governs. References inside a Solidity file are
+still tree-sitter name matches. SQL carries relations too: a query, view or function body is a call site on
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
 `ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of

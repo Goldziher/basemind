@@ -18,7 +18,7 @@ use crate::path::RelPath;
 
 /// Languages a full build resolves imports for. One of them indexed without its resolver compiled
 /// in is named in the coverage note; any other language has no imports the graph could hold.
-const RESOLVABLE: [&str; 18] = [
+const RESOLVABLE: [&str; 19] = [
     "bash",
     "csharp",
     "go",
@@ -32,6 +32,7 @@ const RESOLVABLE: [&str; 18] = [
     "ruby",
     "rust",
     "scala",
+    "solidity",
     "starlark",
     "swift",
     "terraform",

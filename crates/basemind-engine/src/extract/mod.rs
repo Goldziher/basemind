@@ -57,6 +57,8 @@ pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
 #[cfg(test)]
+mod solidity_tests;
+#[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
 mod symbol_kinds_script_tests;
