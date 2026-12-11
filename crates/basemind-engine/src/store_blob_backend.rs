@@ -329,15 +329,12 @@ impl BlobStore for FsBlobStore {
 
     fn read_prefix(&self, tier: BlobTier, hash: &Hash, max: usize) -> Result<Option<(Vec<u8>, usize)>, StoreError> {
         let hash_hex = hex(hash);
-        for path in [
-            blob_path(&self.dir, &hash_hex, tier.suffix()),
-            locate_blob(&self.dir, &hash_hex, tier.suffix()),
-        ] {
-            if let Some(found) = read_prefix_bytes(&path, max)? {
-                return Ok(Some(found));
-            }
+        // The other layout is looked up (and a blob moved into place) only when the open in place
+        // finds nothing; building both paths up front cost a `stat` for every blob in place.
+        if let Some(found) = read_prefix_bytes(&blob_path(&self.dir, &hash_hex, tier.suffix()), max)? {
+            return Ok(Some(found));
         }
-        Ok(None)
+        read_prefix_bytes(&locate_blob(&self.dir, &hash_hex, tier.suffix()), max)
     }
 
     fn put(&self, tier: BlobTier, hash: &Hash, bytes: &[u8]) -> Result<(), StoreError> {
