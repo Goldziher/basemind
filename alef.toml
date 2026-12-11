@@ -30,9 +30,15 @@ targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-
 # The payload is the component binary. `{out}` is required; `{target}` and `{profile}` are the
 # release triple and profile. The fingerprint covers the package, the protocol crate it speaks and
 # the toolchain, so an unchanged component reuses its previous asset.
-executable = { build = "sh ../../scripts/build-component.sh resolver-python {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+executable = { build = "bash ../../scripts/build-component.sh resolver-python {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
   "crates/basemind-component-resolver-python",
   "crates/basemind-component-protocol",
+  # ~keep Everything else the payload is built from: a dependency change, a workspace setting or
+  # ~keep a change to the build script itself must invalidate a reuse, or a release would carry an
+  # ~keep archive that no longer matches the tree.
+  "Cargo.toml",
+  "Cargo.lock",
+  "scripts/build-component.sh",
 ] }
 
 [crates.component_distribution]
@@ -40,9 +46,17 @@ executable = { build = "sh ../../scripts/build-component.sh resolver-python {tar
 # release's `v<version>` and the asset name is the one `component package` writes.
 url_template = "https://github.com/Goldziher/basemind/releases/download/v{version}/{artifact}"
 artifact_name_template = "basemind-component-{component}-{version}-{target}.tar.gz"
-# `public_keys = { "<key id>" = "<PEM>" }` once the release signing key exists, with the next key
-# beside the current one for rotation (docs/components-release.md). Empty means the release workflow
-# can only produce an unsigned rehearsal lock (`component lock --unsigned`).
+# The trusted component signing keys, by key id. Two are trusted at once so a rotation never
+# strands a core that predates the new key (docs/components-release.md). An empty map means the
+# release workflow can only produce an unsigned rehearsal lock (`component lock --unsigned`).
+[crates.component_distribution.public_keys]
+# The key `vars.COMPONENT_SIGNING_KEY_ID` names in the `release` environment, generated 2026-12-11
+# (Ed25519, PKCS#8). A retired key stays here until no supported core release predates its removal.
+"bm-2026-a" = '''
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEARKADhbiyo3ZAoiFlD1GPtOIDycQt2X/dZEZOLpp4srM=
+-----END PUBLIC KEY-----
+'''
 
 [workspace]
 alef_version = "0.135.12"

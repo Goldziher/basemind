@@ -630,6 +630,18 @@ jobs:
           install-args: python node
       - run: mise run plugin:verify
 
+  # ~keep The component signing key is a `release` environment secret; this reads the release
+  # ~keep workflow and refuses an edit that binds the environment to a build job or names the key
+  # ~keep outside the sign job (ADR-0063, #851).
+  component-signing:
+    name: component signing isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/check_component_signing.py
+      - run: python3 -m unittest discover -s scripts/tests -p test_component_signing.py -v
+
   # ~keep The retrieval-eval gate and task generators are Python no cargo test reaches. The
   # ~keep baseline test skips itself without `rg`, so its absence must fail the step.
   eval-scripts:

@@ -67,15 +67,27 @@ The first measurement (`resolver-python` 0.35.0, `aarch64-apple-darwin`): 1.7 Mi
 
 ## Signing keys
 
-`alef.toml` carries the trusted public keys in `[crates.component_distribution] public_keys`; two
-keys are trusted at once for rotation. Fill both slots before enabling `COMPONENT_RELEASE`:
+`alef.toml` carries the trusted public keys under `[crates.component_distribution.public_keys]`,
+keyed by key id; two keys are trusted at once so a rotation never strands a core that predates the
+new key. The current key is `bm-2026-a`, generated 2026-12-11 (Ed25519); its private half is the
+`COMPONENT_SIGNING_KEY` environment secret and `COMPONENT_SIGNING_KEY_ID` names it. Add the next
+key beside it before it is used, and remove a retired key only in a core release that follows the
+last one trusting it:
 
 ```toml
-[crates.component_distribution]
-url_template = "https://github.com/Goldziher/basemind/releases/download/v{version}/{artifact}"
-artifact_name_template = "basemind-component-{component}-{version}-{target}.tar.gz"
-public_keys = { "bm-2026-a" = "<PEM>", "bm-2027-b" = "<PEM>" }
+[crates.component_distribution.public_keys]
+"bm-2026-a" = """
+-----BEGIN PUBLIC KEY-----
+<pem>
+-----END PUBLIC KEY-----
+"""
+"bm-2027-b" = """..."""   # the next key, added before it signs anything
 ```
+
+The private half exists only as the environment secret: it is imported into the `release`
+environment's signing job, which runs no build, and no workflow step passes it to `cargo`, `rustc`
+or a container. The `build` job asserts it is unset, so a future edit that leaked the environment
+into the build fails the run instead of exposing the key.
 
 ### Rotation
 
@@ -91,8 +103,16 @@ public_keys = { "bm-2026-a" = "<PEM>", "bm-2027-b" = "<PEM>" }
 
 ## Reuse
 
-`alef component plan` reports `reuse` for a component whose input hash matches a previous lock, and
-`alef component lock --reuse <previous components.lock.json>` carries that URL, digest and
-signature forward verbatim. The current pipeline builds every component on every release; wiring
-the previous release's lock into the plan and the build matrix (so a reused row downloads the older
-asset instead of compiling) is the next step, and needs the lock's signing key to still be trusted.
+Every build runs through alef's plan: **plan** is a three-host matrix — Linux, macOS and Windows —
+because alef refuses a plan made on one host for Apple or MSVC targets, and each **build** job reads
+its host's plan before it compiles and packages. The plan is what records each archive's input
+fingerprint as the lock's `input_hash`, so a later release can in principle match it.
+
+Carrying an unchanged component's asset forward (`component plan --previous-lock` →
+`component lock --reuse`) is **not wired yet**, because this alef release revalidates every row of
+the plan on the lock-assembly host: the lock job runs on one runner, and the Apple and MSVC rows
+cannot be re-hashed there (`inputs of resolver-python for x86_64-pc-windows-msvc changed since the
+plan was made`). Until alef accepts a plan whose rows were fingerprinted on their own hosts, the
+pipeline rebuilds every component on every release. The fingerprint is recorded either way, so the
+day that check learns about host families the reuse wiring is a `--previous-lock` on the plan and a
+`--reuse` on the lock.
