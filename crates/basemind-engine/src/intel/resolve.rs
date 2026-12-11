@@ -279,10 +279,7 @@ mod support_tests {
         assert!(supports("python"), "python has a vendored locals query");
         assert!(supports("go"), "go has a vendored locals query");
         assert!(supports("ruby"), "ruby ships an upstream locals query");
-        assert!(
-            !supports("rust"),
-            "rust has neither a precise engine nor a locals query"
-        );
+        assert!(supports("rust"), "rust has a stack-graph ruleset");
         assert!(!supports("not-a-language"));
     }
 }
