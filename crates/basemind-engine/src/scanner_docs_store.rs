@@ -423,7 +423,7 @@ fn sweep_dropped_rows(
         return false;
     }
     match doc_store.delete_keys(&dropped) {
-        Ok(()) => true,
+        Ok(_) => true,
         Err(error) => {
             tracing::warn!(
                 ?error,

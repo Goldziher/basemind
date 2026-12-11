@@ -14,6 +14,12 @@
 //! a namespace of another group or model is refused rather than served another store's rows. A
 //! query never creates a store: an absent directory answers "no rows", so a host without the
 //! engine's scan leaves no LanceDB files behind.
+//!
+//! [`LanceBackend::at`] builds the same backend over directories a caller was *told*, which is the
+//! shape the component protocol names (ADR-0065): a helper is handed one dataset directory per
+//! operation and holds no repository group to derive another from. The store's rules — the row
+//! mapping, the delete predicates, the recorded version an open checks — are one implementation
+//! either way, so a helper and the core cannot drift.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -37,19 +43,58 @@ use crate::vector_backend::{
 use crate::workspace_id::GroupId;
 
 /// The three store directories of one namespace.
+///
+/// What the paths mean is the constructor's: [`LanceBackend::for_group`] names the group's parent
+/// directories and derives `<model>-<dim>-<hash>` under them, and [`LanceBackend::at`] names the
+/// store directories themselves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LancePaths {
-    /// The group's `code-lance/` directory.
+    /// The group's `code-lance/` directory, or the code store's own directory.
     pub code: PathBuf,
-    /// The group's `lance/` directory.
+    /// The group's `lance/` directory, or the document store's own directory.
     pub docs: PathBuf,
-    /// The group's `memory.lance/` directory.
+    /// The group's `memory.lance/` directory, or the memory store's own directory.
     pub memory: PathBuf,
 }
 
-/// The LanceDB backend over a repository group's stores.
+impl LancePaths {
+    /// The paths of a caller that addresses one dataset at a time: an operation names one store, so
+    /// every collection resolves to that directory and the collection asked for decides which is
+    /// read. The other two are never opened, and naming a directory cannot make a store appear
+    /// where none was written.
+    #[must_use]
+    pub fn one(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        Self {
+            code: dir.clone(),
+            docs: dir.clone(),
+            memory: dir,
+        }
+    }
+}
+
+/// What a backend was told about the directories it serves.
+enum Scope {
+    /// A repository group: the stores are derived from [`LancePaths`] and the namespace's model and
+    /// dimension, and a namespace of another group is refused.
+    Group(GroupId),
+    /// The store directories themselves, for a vector length: a namespace's `model` and `dim` must
+    /// match them, and its `partition` is not checked because nothing in the paths names a group.
+    Directories(u16),
+}
+
+impl std::fmt::Debug for Scope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Group(group) => write!(f, "group {:?}", group.as_str()),
+            Self::Directories(dim) => write!(f, "{dim} dimensions"),
+        }
+    }
+}
+
+/// The LanceDB backend over a repository group's stores, or over directories it was told.
 pub struct LanceBackend {
-    group: GroupId,
+    scope: Scope,
     /// The model name the store directories are keyed by (`[documents] embedding_preset`).
     model: String,
     paths: LancePaths,
@@ -62,7 +107,7 @@ pub struct LanceBackend {
 impl std::fmt::Debug for LanceBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LanceBackend")
-            .field("group", &self.group)
+            .field("scope", &self.scope)
             .field("model", &self.model)
             .finish_non_exhaustive()
     }
@@ -80,8 +125,34 @@ impl LanceBackend {
                 docs: index.join(crate::store_layout::GROUP_LANCE_DIR),
                 memory: root.memory_vectors_dir_of(&group),
             },
-            group,
+            scope: Scope::Group(group),
             model: model.into(),
+            code: Mutex::default(),
+            memory: Mutex::default(),
+        }
+    }
+
+    /// The backend over exactly the store directories `paths`, for `model` at `dim`.
+    ///
+    /// [`Self::for_group`] derives the three directories from a repository group and from the
+    /// namespace it is asked about; this one is told them, because the caller was told them. That
+    /// is the shape the component protocol names — one dataset directory per operation
+    /// (`VectorStoreRef::dir`, ADR-0065) — and it is the directory, not a re-derivation, that keeps
+    /// an index written by an earlier release openable in place: a host computes
+    /// `lance::code_store_dir_of` / `lance::docs::group_store_dir_of` today, and a helper must open
+    /// that one rather than append `<model>-<dim>-<hash>` to it a second time.
+    ///
+    /// `paths` therefore names the store directories themselves, so nothing is derived from the
+    /// namespace's dimension. A namespace is checked against the `model` and `dim` this backend was
+    /// built for instead of against a group: a helper is handed a directory over the wire and
+    /// derives no repository identity from it, so checking a `partition` it was never told would
+    /// refuse every call. The directory is the identity.
+    #[must_use]
+    pub fn at(paths: LancePaths, model: impl Into<String>, dim: u16) -> Self {
+        Self {
+            scope: Scope::Directories(dim),
+            model: model.into(),
+            paths,
             code: Mutex::default(),
             memory: Mutex::default(),
         }
@@ -97,28 +168,39 @@ impl LanceBackend {
         Ok(self.paths.clone())
     }
 
+    /// The store directory under `parent` for `ns`: derived for a group backend, and the caller's
+    /// own directory for a backend built over explicit ones (see [`Self::at`]).
+    fn store_dir_of(&self, parent: &Path, ns: &VectorNamespace) -> PathBuf {
+        match self.scope {
+            Scope::Group(_) => crate::lance::store_dir(parent, &self.model, ns.dim),
+            Scope::Directories(_) => parent.to_path_buf(),
+        }
+    }
+
     /// The code-chunk store directory of `ns`.
     fn code_dir(&self, ns: &VectorNamespace) -> PathBuf {
-        crate::lance::store_dir(&self.paths.code, &self.model, ns.dim)
+        self.store_dir_of(&self.paths.code, ns)
     }
 
     /// The document store directory of `ns`.
     #[cfg(feature = "documents")]
     fn docs_dir(&self, ns: &VectorNamespace) -> PathBuf {
-        crate::lance::store_dir(&self.paths.docs, &self.model, ns.dim)
+        self.store_dir_of(&self.paths.docs, ns)
     }
 
     /// The memory store directory of `ns`.
     fn memory_dir(&self, ns: &VectorNamespace) -> PathBuf {
-        crate::lance::store_dir(&self.paths.memory, &self.model, ns.dim)
+        self.store_dir_of(&self.paths.memory, ns)
     }
 
     fn check(&self, ns: &VectorNamespace) -> Result<(), RetrievalError> {
-        if ns.partition != self.group.as_str() {
+        if let Scope::Group(group) = &self.scope
+            && ns.partition != group.as_str()
+        {
             return Err(RetrievalError::Store(
                 format!(
                     "this backend serves the group {:?}, not the partition {:?}",
-                    self.group.as_str(),
+                    group.as_str(),
                     ns.partition
                 )
                 .into(),
@@ -127,6 +209,20 @@ impl LanceBackend {
         if ns.model != ModelId(self.model.clone()) {
             return Err(RetrievalError::Store(
                 format!("this backend serves the model {:?}, not {:?}", self.model, ns.model.0).into(),
+            ));
+        }
+        // Only a backend over explicit directories checks the dimension: a group backend derives
+        // its directory from it, so the namespace's dimension is what names the store.
+        if let Scope::Directories(dim) = self.scope
+            && ns.dim != dim
+        {
+            return Err(RetrievalError::Store(
+                format!(
+                    "this backend was opened for {dim}-dimension vectors, not {}; open it for the \
+                     dimension the dataset records",
+                    ns.dim
+                )
+                .into(),
             ));
         }
         Ok(())
@@ -262,6 +358,11 @@ fn sorted_rows(mut rows: Vec<VectorRow>) -> Vec<VectorRow> {
 fn collection_missing(collection: Collection, feature: &str) -> RetrievalError {
     RetrievalError::Store(format!("{collection:?} vectors need the `{feature}` feature").into())
 }
+
+#[path = "backend_ops.rs"]
+mod ops;
+
+pub use ops::RankedHit;
 
 impl VectorBackend for LanceBackend {
     fn capabilities(&self, ns: &VectorNamespace) -> Result<VectorCapabilities, RetrievalError> {
@@ -416,66 +517,7 @@ impl VectorBackend for LanceBackend {
         keys: &[RowKey],
         filter: &Filter,
     ) -> Result<(), RetrievalError> {
-        self.check(ns)?;
-        if keys.is_empty() {
-            return Ok(());
-        }
-        match collection {
-            Collection::Code => {
-                #[cfg(feature = "code-search")]
-                {
-                    let contents: Vec<String> = keys.iter().map(|key| key.0.clone()).collect();
-                    match self.code_store(ns, false)? {
-                        Some(store) => store.delete_code_chunks_for_content(&contents),
-                        None => Ok(()),
-                    }
-                }
-                #[cfg(not(feature = "code-search"))]
-                Err(collection_missing(collection, "code-search"))
-            }
-            Collection::Documents => {
-                #[cfg(feature = "documents")]
-                {
-                    let keys: Vec<String> = keys.iter().map(|key| key.0.clone()).collect();
-                    match self.docs_store(ns, false)? {
-                        Some(store) => store.delete_keys(&keys),
-                        None => Ok(()),
-                    }
-                }
-                #[cfg(not(feature = "documents"))]
-                Err(collection_missing(collection, "documents"))
-            }
-            Collection::Memory => {
-                let Some(store) = self.memory_store(ns, false)? else {
-                    return Ok(());
-                };
-                // A memory row lives in the (scope, visibility, owner) its identity names; a delete
-                // without a filter (a sweep) must still address that namespace, so the key decides
-                // it and the filter is the fallback for a bare key.
-                let mut by_namespace: ahash::AHashMap<(String, String, String), Vec<String>> = ahash::AHashMap::new();
-                for key in keys {
-                    let (scope, visibility, owner) = match crate::vector_backend::memory_identity(&key.0) {
-                        Some((scope, visibility, owner, _)) => {
-                            (scope.to_string(), visibility.to_string(), owner.to_string())
-                        }
-                        None => (
-                            filter.scope.clone().unwrap_or_else(|| ns.partition.clone()),
-                            filter.visibility.clone().unwrap_or_else(|| "group".to_string()),
-                            filter.owner.clone().unwrap_or_default(),
-                        ),
-                    };
-                    by_namespace
-                        .entry((scope, visibility, owner))
-                        .or_default()
-                        .push(crate::vector_backend::memory_note_key(key).to_string());
-                }
-                for ((scope, visibility, owner), notes) in by_namespace {
-                    let note_keys: Vec<&str> = notes.iter().map(String::as_str).collect();
-                    store.delete_memory_keys(&scope, &visibility, &owner, &note_keys, None)?;
-                }
-                Ok(())
-            }
-        }
+        self.delete_counted(ns, collection, keys, filter).map(|_| ())
     }
 
     fn present(&self, ns: &VectorNamespace, collection: Collection, keys: &[RowKey]) -> Result<KeySet, RetrievalError> {
@@ -633,88 +675,23 @@ impl VectorBackend for LanceBackend {
         filter: &Filter,
         k: usize,
     ) -> Result<Vec<VectorHit>, RetrievalError> {
-        self.check(ns)?;
-        if query.len() != usize::from(ns.dim) {
-            return Err(RetrievalError::Store(
-                format!(
-                    "the query has {} dimensions, the namespace holds {}",
-                    query.len(),
-                    ns.dim
-                )
-                .into(),
-            ));
-        }
-        if k == 0 {
-            return Ok(Vec::new());
-        }
-        match collection {
-            Collection::Code => {
-                #[cfg(feature = "code-search")]
-                {
-                    let Some(store) = self.code_store(ns, false)? else {
-                        return Ok(Vec::new());
-                    };
-                    let contents = Self::code_contents(filter);
-                    if contents.as_ref().is_some_and(Vec::is_empty) {
-                        return Ok(Vec::new());
-                    }
-                    let hits = store.search_code_chunks(query.to_vec(), k, contents.as_deref())?;
-                    Ok(hits
-                        .into_iter()
-                        .map(|hit| VectorHit {
-                            key: RowKey(hit.chunk_id),
-                            // The store ranks by L2 distance (lower is closer); the trait's score is
-                            // higher-is-better.
-                            score: -hit.distance,
-                            updated_at: None,
-                        })
-                        .collect())
-                }
-                #[cfg(not(feature = "code-search"))]
-                Err(collection_missing(collection, "code-search"))
-            }
-            Collection::Documents => {
-                #[cfg(feature = "documents")]
-                {
-                    let Some(store) = self.docs_store(ns, false)? else {
-                        return Ok(Vec::new());
-                    };
-                    let predicate = Self::doc_predicate(filter);
-                    let hits = store.nearest(query, &predicate, k)?;
-                    Ok(hits
-                        .iter()
-                        .enumerate()
-                        .map(|(rank, hit)| VectorHit {
-                            key: Self::doc_hit_key(hit),
-                            score: 1.0 / (rank as f32 + 1.0),
-                            updated_at: None,
-                        })
-                        .collect())
-                }
-                #[cfg(not(feature = "documents"))]
-                Err(collection_missing(collection, "documents"))
-            }
-            Collection::Memory => {
-                let Some(store) = self.memory_store(ns, false)? else {
-                    return Ok(Vec::new());
-                };
-                let scope = filter.scope.as_deref().unwrap_or(ns.partition.as_str());
-                let visibility = filter.visibility.as_deref().unwrap_or("group");
-                let owner = filter.owner.as_deref().unwrap_or("");
-                let hits = store.search_memory(scope, visibility, owner, query.to_vec(), k, &filter.tags)?;
-                Ok(hits
-                    .into_iter()
-                    .map(|hit| VectorHit {
-                        // The table stores the note key; a hit is named by the row's whole identity,
-                        // as every other method here and in the in-memory backend does.
-                        key: crate::vector_backend::memory_row_key(scope, visibility, owner, &hit.key),
-                        // `distance` is 1 - cosine similarity: higher is a better match.
-                        score: 1.0 - hit.distance,
-                        updated_at: Some(hit.updated_at),
-                    })
-                    .collect())
-            }
-        }
+        Ok(self
+            .rank(ns, collection, query, filter, k)?
+            .into_iter()
+            .enumerate()
+            .map(|(position, hit)| VectorHit {
+                key: hit.key,
+                // Higher is better, so each collection's score is its distance turned round: the
+                // code store's L2 distance is negated, the memory store's `1 - cosine` becomes the
+                // similarity, and a document's rank becomes its reciprocal (it records no distance).
+                score: match collection {
+                    Collection::Code => -hit.distance.unwrap_or_default(),
+                    Collection::Documents => 1.0 / (position as f32 + 1.0),
+                    Collection::Memory => 1.0 - hit.distance.unwrap_or_default(),
+                },
+                updated_at: hit.updated_at,
+            })
+            .collect())
     }
 
     fn lexical(

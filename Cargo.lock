@@ -996,6 +996,8 @@ version = "0.0.0"
 dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
+ "basemind-engine",
+ "tempfile",
  "xberg",
 ]
 

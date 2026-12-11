@@ -62,6 +62,14 @@ cargo test -p basemind-engine --features documents --lib -- --ignored component_
 The conformance suite itself needs no weights: it drives the handshake, the framing and the shared
 protocol contract, not a model.
 
+`semantic`'s vector operations are the engine's own store code behind a wire (ADR-0065), so their
+parity is asserted where both paths are reachable:
+`crates/basemind-component-semantic/tests/vector.rs` writes one fixture twice — through the engine's
+`LanceBackend` and through the component's `VectorUpsert` — and asks both directories the same
+questions. For the code, memory and document stores it compares the recorded state, the hit keys,
+their order, the distances on the wire and the delete counts, so a second implementation of the row
+mapping, the predicates or the version rules fails a test rather than shipping.
+
 ## Running it against a binary
 
 ```bash

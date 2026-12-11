@@ -494,16 +494,17 @@ impl DocStore {
     }
 
     /// Delete every row of `keys`, document rows first, so a key is never present without its
-    /// chunk rows.
+    /// chunk rows. Answers how many rows the two tables reported deleted.
     ///
     /// # Errors
     ///
     /// [`RetrievalError::Store`] when the rows cannot be deleted.
-    pub fn delete_keys(&self, keys: &[String]) -> Result<(), RetrievalError> {
+    pub fn delete_keys(&self, keys: &[String]) -> Result<u64, RetrievalError> {
         if keys.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         self.block_on(async {
+            let mut deleted = 0;
             for name in [DOCS_TABLE, DOC_CHUNKS_TABLE] {
                 let table = self.table(name).await?;
                 if table.count_rows(None).await.with_context(|| format!("count {name}"))? == 0 {
@@ -514,16 +515,26 @@ impl DocStore {
                         .iter()
                         .map(|key| format!("'{}'", escape_sql_literal(key)))
                         .collect();
-                    table
+                    let result = table
                         .delete(&format!("doc_key IN ({})", list.join(", ")))
                         .await
                         .with_context(|| format!("delete {} keys from {name}", part.len()))?;
+                    deleted += result.num_deleted_rows;
                     self.lance.after_commit(&table, name).await;
                 }
             }
-            Ok(())
+            Ok(deleted)
         })
         .map_err(|error| RetrievalError::store(&error))
+    }
+
+    /// How many rows the store holds across its two tables: its chunk rows, then its document rows.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when a table cannot be counted.
+    pub fn rows(&self) -> Result<u64, RetrievalError> {
+        Ok(self.lance.table_rows(DOC_CHUNKS_TABLE)? + self.lance.table_rows(DOCS_TABLE)?)
     }
 
     /// Hold off every write to this store until the guard drops. A sweep holds it from the read of

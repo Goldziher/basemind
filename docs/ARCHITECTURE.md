@@ -18,7 +18,7 @@ code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resol
 `basemind-component-protocol` is a component's vocabulary (ADR-0063); the components shipped today
 are `basemind-component-resolver-python` (ty's module resolver), `basemind-component-documents`
 (the document tier's text extraction, #855) and `basemind-component-semantic` (the retrieval tier's
-vector computation, #857), and `basemind-component-conformance` drives any
+vector computation and vector store, #857, #854), and `basemind-component-conformance` drives any
 component binary through the producer contract ([components-conformance.md](components-conformance.md)).
 
 > This document describes the system as-built. For *why* a given decision was made and which

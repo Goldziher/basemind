@@ -96,6 +96,49 @@ fn a_namespace_of_another_group_or_model_is_refused() {
     assert!(backend.paths(&model).is_err());
 }
 
+/// A backend built over explicit directories — the shape a component is handed, one dataset path
+/// per operation (ADR-0065) — opens exactly the directory it was told, appending no
+/// `<model>-<dim>-<hash>`, and checks a namespace's model and dimension instead of a group it was
+/// never told.
+#[test]
+fn an_explicit_directory_backend_opens_what_it_was_told() {
+    crate::store::init_isolated_cache();
+    let root = tempfile::tempdir().expect("tempdir");
+    let group = group(root.path());
+    let ns = namespace(&group, "fixed", 4);
+    // The directory the core computes today for the group's code store, which is the one the wire
+    // names: the backend must open it, not a directory derived from it again.
+    let dir = code_store_dir_of(&group, "fixed", 4);
+    LanceBackend::for_group(group.clone(), "fixed")
+        .upsert(
+            &ns,
+            Collection::Code,
+            RowBatch(vec![row("chunk-a", "content-a", [1.0, 0.0, 0.0, 0.0])]),
+        )
+        .expect("the engine's write");
+
+    let explicit = LanceBackend::at(LancePaths::one(&dir), "fixed", 4);
+    assert_eq!(explicit.paths_of(), LancePaths::one(&dir), "nothing is appended");
+    let hits = explicit
+        .nearest(&ns, Collection::Code, &[1.0, 0.0, 0.0, 0.0], &Filter::default(), 5)
+        .expect("the directory the engine wrote");
+    assert_eq!(keys(&hits), ["chunk-a"]);
+
+    // The partition names a group this backend was never told, and the directory is the identity:
+    // a host hands a component one path and no repository identity beside it.
+    let mut elsewhere = namespace(&group, "fixed", 4);
+    elsewhere.partition = "somewhere-else".to_string();
+    assert!(explicit.paths(&elsewhere).is_ok());
+
+    let mut model = elsewhere.clone();
+    model.model = ModelId("another-model".to_string());
+    assert!(explicit.paths(&model).is_err(), "the model is checked");
+
+    let mut dim = elsewhere.clone();
+    dim.dim = 8;
+    assert!(explicit.paths(&dim).is_err(), "the dimension is checked");
+}
+
 #[test]
 fn the_default_namespace_reads_rows_an_engine_write_left_there() {
     crate::store::init_isolated_cache();
