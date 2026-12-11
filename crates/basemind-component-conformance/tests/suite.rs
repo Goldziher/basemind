@@ -123,6 +123,22 @@ fn a_lying_protocol_version_is_refused() {
     assert!(error.to_string().contains("99"), "{error}");
 }
 
+/// A component built for the protocol this one just left is refused: the rule is equality, not
+/// "at least", so a helper that would answer with the older message set never receives a call that
+/// names a variant it does not have.
+#[test]
+fn a_v5_only_component_is_refused() {
+    let mut session = session("protocol_v5");
+    let describe = session.describe_call(1).expect("the component describes itself");
+    assert_eq!(describe.protocol, 5);
+    let error = validate_identity(&identity(), &describe).expect_err("the host refuses the previous protocol");
+    let text = error.to_string();
+    assert!(
+        text.contains('5') && text.contains(&PROTOCOL_VERSION.to_string()),
+        "the refusal must name both versions: {text}"
+    );
+}
+
 #[test]
 fn a_crashing_component_ends_the_connection() {
     let mut session = session("crash");
