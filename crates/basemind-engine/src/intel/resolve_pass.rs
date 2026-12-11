@@ -62,7 +62,7 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use crate::chunk_drive::{ChunkCut, drive_chunks_staged};
-use crate::config::MaxFootprint;
+use crate::config::{CodeIntelConfig, MaxFootprint};
 use crate::index::IndexDb;
 use crate::index::view::IndexView;
 use crate::intel::model::FileResolvedRefs;
@@ -137,7 +137,7 @@ pub(crate) fn resolve_pass(
     store: &Store,
     precise: bool,
     footprint: MaxFootprint,
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
     events: &crate::events::Sink,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -177,7 +177,7 @@ pub(crate) fn resolve_pass(
         drop(files);
         crate::allocator::release_unused_memory();
         stage_memory::record("chunks_released", None);
-        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules, ruby_load_paths);
+        let stitched = stitch_in_span(root, store, index_db, cross_file, &modules, intel);
         #[cfg(feature = "code-intel-stack")]
         crate::intel::stackgraph::release_worker_scratch();
         crate::allocator::release_unused_memory();
@@ -227,7 +227,7 @@ pub(crate) fn resolve_pass_incremental(
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
     events: &crate::events::Sink,
 ) -> bool {
     let Some(index_db) = store.index_db.as_ref() else {
@@ -236,7 +236,7 @@ pub(crate) fn resolve_pass_incremental(
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
     if !index_db.view().import_probes_complete() {
         tracing::info!("resolve pass: import-probe index not built yet — running the wholesale pass once");
-        return resolve_pass(root, store, precise, footprint, ruby_load_paths, events);
+        return resolve_pass(root, store, precise, footprint, intel, events);
     }
 
     #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
@@ -246,7 +246,7 @@ pub(crate) fn resolve_pass_incremental(
         delta,
         precise,
         footprint,
-        ruby_load_paths,
+        intel,
         events,
         &index_db.view(),
     )
@@ -275,7 +275,7 @@ pub(crate) fn resolve_with_probe_view(
     delta: &PathDelta<'_>,
     precise: bool,
     footprint: MaxFootprint,
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
     events: &crate::events::Sink,
     probe_view: &dyn crate::index::view::IndexView,
 ) -> (bool, Vec<String>) {
@@ -306,7 +306,7 @@ pub(crate) fn resolve_with_probe_view(
     );
     let complete = changed_complete
         && affected_complete
-        && stitch_in_span(root, store, index_db, importers, &modules, ruby_load_paths);
+        && stitch_in_span(root, store, index_db, importers, &modules, intel);
     (complete, affected)
 }
 
@@ -319,7 +319,7 @@ fn stitch_in_span(
     index_db: &IndexDb,
     importers: ahash::AHashMap<String, crate::intel::xfile::FileFacts>,
     modules: &[String],
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
 ) -> bool {
     let _catalogue = spans::scan_lane(LANE_RESOLVE_CATALOGUE).entered();
     let resident = crate::intel::xfile::resident_heap_bytes(&importers);
@@ -332,7 +332,7 @@ fn stitch_in_span(
     // before the module stitch builds its own caches on top of them.
     crate::allocator::release_unused_memory();
     stage_memory::record("xfile_released", None);
-    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules, ruby_load_paths);
+    let module_edges = module_resolver::stitch_module_edges(root, store, index_db, modules, intel);
     stage_memory::record("module_stitch_done", None);
     cross_file & module_edges
 }

@@ -58,7 +58,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 22: GraphQL files bind the type, directive, field, argument and fragment names they use to
+///   their definitions across the files of a schema root (`apollo-compiler`), and a GraphQL file the
+///   parser rejects is recorded as degraded.
+pub const RESOLVE_EPOCH: u16 = 22;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,6 +73,8 @@ pub enum ResolveEngine {
     Stackgraph,
     /// tree-sitter `locals` scope binding.
     Locals,
+    /// `apollo-compiler`'s parser (GraphQL), whose definitions the schema-root join binds across files.
+    Apollo,
     /// No engine produced facts for the file.
     None,
 }
@@ -117,6 +122,7 @@ impl ResolveEngine {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
             Self::Locals => "locals",
+            Self::Apollo => "apollo",
             Self::None => "none",
         }
     }

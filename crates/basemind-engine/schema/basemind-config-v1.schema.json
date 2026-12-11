@@ -203,7 +203,11 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "graphql_resolver": true,
+        "graphql": {
+          "schema_roots": []
+        }
       }
     },
     "analysis": {
@@ -919,6 +923,33 @@
           "default": [
             "lib"
           ]
+        },
+        "graphql_resolver": {
+          "description": "Whether GraphQL schema and document references are resolved with `apollo-compiler`'s parser\n(feature `code-intel-graphql`): type uses link to their definitions and an operation's field\nselections to the schema fields they select. When `false`, GraphQL files keep their\ntree-sitter extraction only.",
+          "type": "boolean",
+          "default": true
+        },
+        "graphql": {
+          "description": "GraphQL resolution settings.",
+          "$ref": "#/$defs/GraphqlConfig",
+          "default": {
+            "schema_roots": []
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "GraphqlConfig": {
+      "description": "`[code_intel.graphql]`: where the GraphQL schema roots are.",
+      "type": "object",
+      "properties": {
+        "schema_roots": {
+          "description": "Repo-relative directories that each hold one GraphQL schema together with the documents\nwritten against it. A `.graphql`, `.graphqls` or `.gql` file belongs to the deepest listed\nroot that contains it. Without an entry for a file, the root is inferred: the nearest\nancestor directory holding a `graphql.config.*`, `.graphqlrc*` or `codegen.y*ml`, else one\nholding a `schema.graphql` or `schema.graphqls`, else the file's own directory.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false

@@ -159,7 +159,18 @@ through the same namespace index. Ruby resolves `require_relative` beside the im
 under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
 gem, not an unresolved file. Swift maps `import Foo` to the directory of the `Foo` target in the
 nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
-declares it. SQL carries relations too: a query, view or function body is a call site on
+declares it. GraphQL (`.graphql`, `.graphqls`, `.gql`; feature `code-intel-graphql`, in `code-intel` and
+`full`) binds across the files of a schema root, parsed with `apollo-compiler`: a named type used in
+a field, argument, variable, interface, union, fragment type condition or `extend type`, and every
+applied directive, resolves to its definition; in an operation or fragment, each field selection
+resolves to the field of the type it is selected on (starting at `Query`, `Mutation` or
+`Subscription`), each argument name to the argument definition and each `...Fragment` to its
+fragment. A file's root is the deepest `[code_intel.graphql] schema_roots` directory containing it,
+else the nearest ancestor holding a `graphql.config.*`, `.graphqlrc*` or `codegen.yml`, else one
+holding a `schema.graphql` or `schema.graphqls`, else its own directory. `[code_intel]
+graphql_resolver = false` turns it off. A root over 2000 files or 32 MiB is left to tree-sitter, and
+a file the parser rejects is reported as degraded; definitions before its syntax error still bind.
+SQL carries relations too: a query, view or function body is a call site on
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and
 `ALTER` and `DROP` use the object they name. The callee is the object reference as written, schema
 included, so `code_refs a.users` lists the views and statements that touch `a.users` and none of

@@ -132,12 +132,18 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# GraphQL schema and document references resolved over `apollo-compiler`'s parser
+# (`src/intel/module_graphql.rs`), joined across the files of a schema root. Rides the module stitch
+# of `code-intel-stack`; `code-intel` and `full` include it.
+code-intel-graphql = ["code-intel-stack", "dep:apollo-compiler"]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-graphql"]
 
 test-support = []
 
 [dependencies]
 ahash = "0.8"
+apollo-compiler = { version = "=1.33.2", optional = true }
 anyhow = { version = "1", optional = true }
 arc-swap = "1.9.5"
 blake3 = "1"

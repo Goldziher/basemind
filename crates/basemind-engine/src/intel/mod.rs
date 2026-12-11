@@ -23,6 +23,13 @@ pub(crate) mod module_decl;
 /// Go file-level module resolution (import path → the package's files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_go;
+/// GraphQL schema and document references bound across the files of a schema root (feature
+/// `code-intel-graphql`).
+#[cfg(feature = "code-intel-graphql")]
+pub(crate) mod module_graphql;
+/// The pure core of the GraphQL join: one schema root's definitions and a file's references to them.
+#[cfg(feature = "code-intel-graphql")]
+pub(crate) mod module_graphql_analysis;
 /// Java file-level module resolution (`import` names, wildcards and the importer's package → `.java` files).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_java;

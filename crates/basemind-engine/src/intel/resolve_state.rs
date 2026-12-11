@@ -47,7 +47,7 @@ use std::path::Path;
 
 use ahash::{AHashMap, AHashSet};
 
-use crate::config::MaxFootprint;
+use crate::config::{CodeIntelConfig, MaxFootprint};
 use crate::config::list_only::ListedEntry;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::index::view::IndexView;
@@ -544,7 +544,7 @@ pub(crate) fn resolve_for_scan(
     store: &Store,
     precise: bool,
     footprint: MaxFootprint,
-    ruby_load_paths: &[String],
+    intel: &CodeIntelConfig,
     before: &IndexedSnapshot,
     named: NamedConfigs,
     max_moved: usize,
@@ -600,10 +600,10 @@ pub(crate) fn resolve_for_scan(
             },
             precise,
             footprint,
-            ruby_load_paths,
+            intel,
             events,
         ),
-        _ => resolve_pass(root, store, precise, footprint, ruby_load_paths, events),
+        _ => resolve_pass(root, store, precise, footprint, intel, events),
     };
     let observed = recording.finish();
     if complete {

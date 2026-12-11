@@ -65,7 +65,26 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
             Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
         }
     }
-    resolve_via_locals(lang, source)
+    let facts = resolve_via_locals(lang, source);
+    #[cfg(feature = "code-intel-graphql")]
+    let facts = tag_graphql(facts, source, precise);
+    facts
+}
+
+/// Mark a GraphQL file `apollo-compiler` parsed as resolved by it, and one it rejected as degraded:
+/// its cross-file edges come from the schema-root join, so the file keeps its tree-sitter facts.
+#[cfg(feature = "code-intel-graphql")]
+fn tag_graphql(mut facts: FileResolvedRefs, source: &[u8], precise: bool) -> FileResolvedRefs {
+    if !precise || facts.language != "graphql" {
+        return facts;
+    }
+    match crate::intel::module_graphql_analysis::parse_outcome(source) {
+        Ok(()) => {
+            facts.engine = Some(ResolveEngine::Apollo);
+            facts
+        }
+        Err(reason) => degraded(facts, reason),
+    }
 }
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
