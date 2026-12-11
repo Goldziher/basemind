@@ -201,9 +201,9 @@ jobs:
           ALEF="$ALEF_BIN"
           # The plan decides per row: an unchanged component is reused from the previous lock and
           # builds nothing here, so the archive, budget and SBOM steps only run when a record exists.
-          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan/plan.json
+          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
           "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
-            --output dist/components --unsigned --plan dist/plan/plan.json
+            --output dist/components --unsigned --plan dist/plan.json
           if compgen -G "dist/components/*.record.json" > /dev/null; then
             mise exec -- python3 scripts/check_component_budgets.py dist/components
             mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom
