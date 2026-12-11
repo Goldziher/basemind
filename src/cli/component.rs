@@ -234,7 +234,7 @@ pub fn run(cmd: ComponentCmd, json: bool, root: &Path, out: &mut impl Write) -> 
                 components,
                 grammars: if with_grammars { Some(grammar_source()?) } else { None },
                 models: models_for(&with_models)?,
-                model_root: crate::models::model_cache_root(),
+                model_root: crate::components::bundle::model_cache_root(),
                 tessdata: tessdata_for(&with_tessdata)?,
                 tessdata_dir: crate::models::tessdata_dir(),
             };
@@ -269,7 +269,7 @@ fn install_bundle(path: &Path, names: &[String], json: bool, out: &mut impl Writ
     }
     let target = crate::components::bundle::Target {
         registry: options,
-        model_root: crate::models::model_cache_root(),
+        model_root: crate::components::bundle::model_cache_root(),
         tessdata_dir: crate::models::tessdata_dir(),
         grammar_dir: crate::lang::grammar_cache_dir(),
         pack_version: crate::grammar_pins::pack_version().map(str::to_owned),

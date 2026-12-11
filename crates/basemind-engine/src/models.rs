@@ -152,7 +152,7 @@ pub fn list() -> Vec<ModelEntry> {
 #[path = "models_files.rs"]
 mod files;
 
-pub use self::files::{CachedFile, TessdataPin, cached_files, model_cache_root, tessdata_dir, tessdata_pins};
+pub use self::files::{CachedFile, TessdataPin, cached_files, tessdata_dir, tessdata_pins};
 
 /// Download `selection` into the Hugging Face cache, calling `progress` with each model before its
 /// fetch starts, and stop at the first failure. A model already cached is verified, not downloaded

@@ -37,6 +37,23 @@ use sha2::{Digest, Sha256};
 use super::{Installed as Placed, Registry, RegistryError, RegistryOptions, Route, install_error, installed, network};
 use crate::models::{ModelEntry, TessdataPin};
 
+/// Where this process's Hugging Face cache lives: `BASEMIND_MODEL_CACHE_DIR` from the config when
+/// set, else `HF_HUB_CACHE`, else `$HF_HOME/hub`. The read belongs to the root layer — a bundle
+/// copies the cache the client reads — so it is not in the engine, whose modules may not read the
+/// environment (tests/layering.rs).
+#[must_use]
+pub fn model_cache_root() -> Option<PathBuf> {
+    if let Some(dir) = basemind_engine::config::engine::model_cache_dir() {
+        return Some(dir);
+    }
+    if let Some(dir) = std::env::var_os("HF_HUB_CACHE").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("HF_HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| PathBuf::from(home).join("hub"))
+}
+
 /// The manifest schema this build reads and writes.
 pub const SCHEMA: u32 = 1;
 /// The manifest's path inside the bundle.

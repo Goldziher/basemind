@@ -26,21 +26,6 @@ pub struct CachedFile {
     pub size: u64,
 }
 
-/// Where the Hugging Face cache this process would use lives: `BASEMIND_MODEL_CACHE_DIR` when set,
-/// else `HF_HUB_CACHE`, else `$HF_HOME/hub`. `None` when none of them names one.
-#[must_use]
-pub fn model_cache_root() -> Option<std::path::PathBuf> {
-    if let Some(dir) = crate::config::engine::model_cache_dir() {
-        return Some(dir);
-    }
-    if let Some(dir) = std::env::var_os("HF_HUB_CACHE").filter(|value| !value.is_empty()) {
-        return Some(std::path::PathBuf::from(dir));
-    }
-    std::env::var_os("HF_HOME")
-        .filter(|value| !value.is_empty())
-        .map(|home| std::path::PathBuf::from(home).join("hub"))
-}
-
 /// Every file of `entries` that is already cached under `root`, refusing a model with no cached
 /// copy: a bundle that silently left a model out would fail on the machine that took it offline.
 ///
