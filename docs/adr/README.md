@@ -152,3 +152,4 @@ them.
 | [0061](0061-workspace-byte-cap-cuts-the-scan.md) | A workspace byte cap bounds the scan, and the code map is what it cuts | Proposed |
 | [0062](0062-workspace-pool-core-in-the-engine.md) | The hot-workspace pool core lives in the engine | Accepted (amends ADR-0039) |
 | [0063](0063-components-are-alef-helpers.md) | Components are alef helpers, built and verified out of process | Accepted |
+| [0064](0064-document-and-semantic-stacks-move-in-slices.md) | The document and semantic stacks move out of the core in slices | Proposed |
