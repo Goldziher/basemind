@@ -89,3 +89,17 @@ fn java_static_imports_name_the_member_or_the_class() {
         assert_eq!(&imports, expected, "imports of {src:?}");
     }
 }
+
+#[test]
+fn c_quoted_includes_are_module_only_imports_and_system_includes_are_not_imports() {
+    let src = "#include \"a.h\"\n#include <stdio.h>\n#include \"dir/b.h\"\n";
+    let Some(imports) = imports_of("c", src) else {
+        return;
+    };
+    let module_only = |specifier: &str, local_start: u32| ImportEdge {
+        module_only: true,
+        ..edge("", specifier, None, local_start)
+    };
+    assert_eq!(imports, vec![module_only("a.h", 10), module_only("dir/b.h", 44)]);
+}
+

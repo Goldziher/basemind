@@ -53,7 +53,7 @@ Terraform, Go, Starlark and Protocol Buffers.
     stanza requires a `parameters` field and so skipped it).
   - an assignment now carries an `.output` flowing from its right side, so a chained assignment
     (`a = b = c`, which nests) no longer references an undefined `.output` on the inner assignment.
-- `src/intel/tsg/bash.tsg`, `csharp.tsg`, `hcl.tsg`, `go.tsg`, `starlark.tsg` and `proto.tsg` are
+- `src/intel/tsg/bash.tsg`, `csharp.tsg`, `hcl.tsg`, `go.tsg`, `c.tsg`, `starlark.tsg` and `proto.tsg` are
   written for basemind against the pinned grammars. They reuse the global declarations and attribute shorthand block that the
   stack-graphs rule files and tsg_indexer share, and are credited as such in their headers.
 
@@ -277,6 +277,42 @@ answer whether a name is local to a TypeScript or TSX file.
 
 MIT is permissive and compatible with basemind's MIT license. The query is a few lines of
 pattern-matching boilerplate; no upstream text is reproduced beyond those patterns.
+
+---
+
+## nvim-treesitter `locals.scm` (Rust, C, C++, Kotlin, Dart and Elixir locals queries)
+
+Intra-file scope-resolution queries (`@local.scope` / `@local.definition` / `@local.reference`) for
+the languages `tree-sitter-language-pack` ships no locals query for, and whose grammar repositories
+ship none either.
+
+- **Source**: <https://github.com/nvim-treesitter/nvim-treesitter>
+- **Upstream paths**: `queries/rust/locals.scm`, `queries/c/locals.scm`, `queries/cpp/locals.scm`,
+  `queries/kotlin/locals.scm`, `queries/dart/locals.scm`, `queries/elixir/locals.scm`
+- **Upstream revision**: `cf12346a3414fa1b06af75c79faebe7f76df080a`
+- **License**: Apache-2.0
+- **Licence text**: `licenses/nvim-treesitter.txt` (the repository's `LICENSE` at that revision)
+- **Location**: `src/queries/rust-locals.scm`, `c-locals.scm`, `cpp-locals.scm`, `kotlin-locals.scm`,
+  `dart-locals.scm`, `elixir-locals.scm`
+- **Purpose**: Consumed by `crate::extract::locals` to bind each reference to the nearest enclosing
+  same-named definition, for the files the stack-graph rules do not resolve (every file of Rust, C++,
+  Kotlin, Dart and Elixir, and the files of C the C rules give up on).
+
+### Modifications
+
+- Rewritten against the grammar revisions pinned in `grammar_pins.json`, each node type and field
+  checked against that grammar's `node-types.json`; only the capture convention and the layout of
+  the definitions (functions, parameters, variables, types, imports) follow the upstream files. The
+  upstream `#set!` and `inherits` directives are not used: the C++ file is the C file followed by
+  its additions, joined when the query is compiled.
+- Added the captures `@local.definition.*.outer` (a name that lies inside its own scope range binds in
+  the scope around it), `@local.scope.start` / `@local.scope.end` (one scope over sibling nodes) and
+  `@local.ignore` (an identifier that is no lexical reference), which `crate::extract::locals` reads.
+
+### License Compatibility
+
+Apache-2.0 is compatible with basemind's MIT license. The licence text ships with the other third-party
+notices; the queries carry a header naming the upstream file they were adapted from.
 
 ---
 

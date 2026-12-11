@@ -64,3 +64,31 @@ fn java_top_level_types_are_exports_and_members_are_not() {
     };
     assert_eq!(names, ["C", "I"]);
 }
+
+#[test]
+fn c_file_scope_names_without_static_are_exports() {
+    let src = "static int hidden(void) { return 1; }\nstatic inline int inlined(void) { return 1; }\n\
+int shown(void) { return 2; }\nint *pointer(void) { return 0; }\nint prototype(int);\n\
+static int local_state = 1;\nint global_state = 3;\nint table[3];\nint *cursor;\nstatic int *own;\n\
+typedef int count_t;\n#define LIMIT 1\n#define TWICE(x) ((x) + (x))\n\
+int nested(void) { int inside = 1; return inside; }\n";
+    let Some(names) = export_names("c", src) else {
+        return;
+    };
+    assert_eq!(
+        names,
+        [
+            "LIMIT",
+            "TWICE",
+            "count_t",
+            "cursor",
+            "global_state",
+            "nested",
+            "pointer",
+            "prototype",
+            "shown",
+            "table"
+        ]
+    );
+}
+

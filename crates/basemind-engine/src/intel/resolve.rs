@@ -148,7 +148,7 @@ fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Result<FileResolvedRe
 /// Emits real identifier spans via `LocalBindings::edges_spanned` — the end bytes come straight
 /// from the tree-sitter capture nodes, so `goto_definition` name extraction and span-containment
 /// work on non-JS languages instead of degrading against zero-width spans.
-fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
+pub(crate) fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let mut out = FileResolvedRefs::new(lang);

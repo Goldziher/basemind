@@ -7,6 +7,10 @@
 //! override or straight from TSLP) and resolves each reference to the nearest enclosing
 //! definition of the same name.
 //!
+//! Beyond the standard captures a query may use `@local.definition.*.outer` (bind in the scope
+//! around the node's own: a function's name), `@local.scope.start` with `@local.scope.end` (one
+//! scope from the first node to the second) and `@local.ignore` (not a lexical reference).
+//!
 //! The output ([`LocalBindings`]) answers "does the identifier at this byte offset bind to a
 //! definition in *this* file, and where?" — which lets `find_references` / `find_callers`
 //! stop conflating a locally-bound `bar` with same-named symbols in other files.
@@ -20,18 +24,19 @@
 
 use std::sync::{Arc, LazyLock};
 
-use ahash::AHashMap;
+use ahash::{AHashMap, AHashSet};
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Node, Query, QueryCursor, Tree};
 
 use crate::lang::{self, LangError, LangId};
 use crate::once_map::OnceMap;
 
-/// Vendored `locals.scm` for override languages TSLP ships no usable upstream locals for
-/// (python, typescript, tsx, go — empirically confirmed `None` from `get_locals_query` in the
-/// 1.12.3 bundle; only `javascript` ships one). Each follows the standard tree-sitter locals
-/// capture convention so [`build_bindings`] treats them identically to upstream queries. Returns
-/// a `&'static str` via `include_str!` — no runtime allocation. Any language not listed here
+/// Vendored `locals.scm` for the languages TSLP ships no usable upstream locals for: python,
+/// typescript, tsx and go (empirically `None` from `get_locals_query` in the 1.12.3 bundle; only
+/// `javascript` shipped one) and rust, c, cpp, kotlin, dart and elixir (none in 1.29.0). C++ is the
+/// C query followed by its own additions, as its grammar extends C's. Each follows the standard
+/// tree-sitter locals capture convention so [`build_bindings`] treats them identically to upstream
+/// queries. Returns a `&'static str` built at compile time: no runtime allocation. Any language not listed here
 /// falls through to the raw TSLP `get_locals_query`.
 fn vendored_locals(lang: LangId) -> Option<&'static str> {
     match lang {
@@ -39,6 +44,16 @@ fn vendored_locals(lang: LangId) -> Option<&'static str> {
         "typescript" => Some(include_str!("../queries/typescript-locals.scm")),
         "tsx" => Some(include_str!("../queries/tsx-locals.scm")),
         "go" => Some(include_str!("../queries/go-locals.scm")),
+        "rust" => Some(include_str!("../queries/rust-locals.scm")),
+        "c" => Some(include_str!("../queries/c-locals.scm")),
+        "cpp" => Some(concat!(
+            include_str!("../queries/c-locals.scm"),
+            "\n",
+            include_str!("../queries/cpp-locals.scm")
+        )),
+        "kotlin" => Some(include_str!("../queries/kotlin-locals.scm")),
+        "dart" => Some(include_str!("../queries/dart-locals.scm")),
+        "elixir" => Some(include_str!("../queries/elixir-locals.scm")),
         _ => None,
     }
 }
@@ -137,6 +152,45 @@ pub fn resolve_locals(lang: LangId, tree: &Tree, source: &[u8]) -> Result<LocalB
     Ok(build_bindings(&query, tree.root_node(), source))
 }
 
+/// What a capture of a `locals` query contributes, by its name.
+enum Capture {
+    /// `@local.scope`: the captured node is a lexical scope.
+    Scope,
+    /// `@local.scope.start` / `@local.scope.end`: one scope that runs from the start of the first
+    /// to the end of the second, for grammars whose function signature and body are siblings.
+    ScopeStart,
+    ScopeEnd,
+    /// `@local.definition[.*]`, bound this many scopes out from the innermost scope holding the
+    /// node: one per trailing `.outer` in the capture name (`@local.definition.function.outer`).
+    Definition { hoist: usize },
+    /// `@local.reference[.*]`.
+    Reference,
+    /// `@local.ignore`: an identifier that is no lexical reference (a member after a `.`), dropped
+    /// from the references even where another pattern captures it.
+    Ignore,
+    Other,
+}
+
+fn classify(name: &str) -> Capture {
+    match name {
+        "local.scope" => Capture::Scope,
+        "local.scope.start" => Capture::ScopeStart,
+        "local.scope.end" => Capture::ScopeEnd,
+        "local.ignore" => Capture::Ignore,
+        _ if name.starts_with("local.definition") => Capture::Definition {
+            hoist: name.rsplit('.').take_while(|part| *part == HOIST_SEGMENT).count(),
+        },
+        _ if name.starts_with("local.reference") => Capture::Reference,
+        _ => Capture::Other,
+    }
+}
+
+/// The last segment of a definition capture that binds one scope further out. A function's name
+/// lies inside the function's own scope range, so without it the name would be visible only to the
+/// function itself: `@local.definition.function.outer` binds it in the scope the function is
+/// declared in, and `.outer.outer` skips one more (a function wrapped in a template).
+const HOIST_SEGMENT: &str = "outer";
+
 /// Walk the compiled locals query over `root`, collect scopes/definitions/references, and hand
 /// them to the pure [`resolve_bindings`] core. Kept thin so the resolution logic stays
 /// grammar-independent and unit-testable.
@@ -147,30 +201,46 @@ fn build_bindings(query: &Query, root: Node, source: &[u8]) -> LocalBindings {
 
     let mut scopes: Vec<(u32, u32)> = vec![(0, src_len)];
     let mut defs: Vec<(&[u8], u32, u32)> = Vec::new();
+    let mut hoisted: AHashMap<usize, usize> = AHashMap::new();
     let mut refs: Vec<(&[u8], u32, u32)> = Vec::new();
+    let mut ignored: AHashSet<u32> = AHashSet::new();
 
     let mut cursor = QueryCursor::new();
     let mut iter = cursor.matches(query, root, source);
     while let Some(m) = iter.next() {
+        let mut span: (Option<u32>, Option<u32>) = (None, None);
         for cap in m.captures() {
-            let cname = names[cap.index as usize];
             let node = cap.node;
             let start = node.start_byte() as u32;
             let end = node.end_byte() as u32;
-            if cname == "local.scope" {
-                scopes.push((start, end));
-            } else if cname.starts_with("local.definition") {
-                let name = &source[node.start_byte()..node.end_byte()];
-                defs.push((name, start, end));
-            } else if cname.starts_with("local.reference") {
-                let name = &source[node.start_byte()..node.end_byte()];
-                refs.push((name, start, end));
+            let name = &source[node.start_byte()..node.end_byte()];
+            match classify(names[cap.index as usize]) {
+                Capture::Scope => scopes.push((start, end)),
+                Capture::ScopeStart => span.0 = Some(start),
+                Capture::ScopeEnd => span.1 = Some(end),
+                Capture::Definition { hoist } => {
+                    if hoist > 0 {
+                        hoisted.insert(defs.len(), hoist);
+                    }
+                    defs.push((name, start, end));
+                }
+                Capture::Reference => refs.push((name, start, end)),
+                Capture::Ignore => {
+                    ignored.insert(start);
+                }
+                Capture::Other => {}
             }
         }
+        if let (Some(start), Some(end)) = span
+            && start < end
+        {
+            scopes.push((start, end));
+        }
     }
+    refs.retain(|&(_, start, _)| !ignored.contains(&start));
 
     LocalBindings {
-        ref_to_def: resolve_bindings(&scopes, &defs, &refs),
+        ref_to_def: resolve_bindings_hoisting(&scopes, &defs, &hoisted, &refs),
     }
 }
 
@@ -196,9 +266,24 @@ fn resolve_bindings(
     defs: &[(&[u8], u32, u32)],
     refs: &[(&[u8], u32, u32)],
 ) -> AHashMap<u32, ResolvedSpan> {
+    resolve_bindings_hoisting(scopes, defs, &AHashMap::new(), refs)
+}
+
+/// [`resolve_bindings`] where the definition at index `i` of `defs` is owned by the scope `n`
+/// scopes out from its innermost one when `hoisted` maps `i` to `n` (see [`HOIST_SEGMENT`]); the
+/// root scope owns a hoisted definition that runs out of enclosing scopes.
+fn resolve_bindings_hoisting(
+    scopes: &[(u32, u32)],
+    defs: &[(&[u8], u32, u32)],
+    hoisted: &AHashMap<usize, usize>,
+    refs: &[(&[u8], u32, u32)],
+) -> AHashMap<u32, ResolvedSpan> {
     let mut defs_by_scope: AHashMap<usize, Vec<usize>> = AHashMap::new();
     for (di, &(_, ds, de)) in defs.iter().enumerate() {
-        let owner = innermost_scope(scopes, ds, de);
+        let mut owner = innermost_scope(scopes, ds, de);
+        for _ in 0..hoisted.get(&di).copied().unwrap_or(0) {
+            owner = enclosing_scope(scopes, owner);
+        }
         defs_by_scope.entry(owner).or_default().push(di);
     }
 
@@ -228,6 +313,18 @@ fn resolve_bindings(
         }
     }
     ref_to_def
+}
+
+/// Index of the innermost scope that strictly contains scope `inner` (larger area, covering its
+/// range), or the root scope (index 0) when there is none.
+fn enclosing_scope(scopes: &[(u32, u32)], inner: usize) -> usize {
+    let (start, end) = scopes[inner];
+    scopes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &(s, e))| i != inner && s <= start && end <= e && e - s > end - start)
+        .min_by_key(|&(_, &(s, e))| e - s)
+        .map_or(0, |(i, _)| i)
 }
 
 /// Index of the innermost scope (smallest area) that contains the byte range `[start, end]`.
@@ -334,6 +431,48 @@ mod tests {
             Some(5),
             "root-level helper must still bind"
         );
+    }
+
+    #[test]
+    fn a_hoisted_definition_binds_in_the_scope_around_its_own() {
+        // function scope 10..100 inside the root; its name sits at 12..16, inside it.
+        let scopes = vec![(0u32, 200u32), (10, 100)];
+        let defs: Vec<(&[u8], u32, u32)> = vec![(b"name".as_slice(), 12, 16)];
+        let refs: Vec<(&[u8], u32, u32)> = vec![(b"name".as_slice(), 150, 154), (b"name".as_slice(), 50, 54)];
+        let own = resolve_bindings(&scopes, &defs, &refs);
+        assert!(!own.contains_key(&150), "unhoisted, the name is visible inside its function only");
+        let hoisted = AHashMap::from([(0usize, 1usize)]);
+        let map = resolve_bindings_hoisting(&scopes, &defs, &hoisted, &refs);
+        assert_eq!(map.get(&150).map(|s| s.def_start), Some(12), "a use outside binds");
+        assert_eq!(map.get(&50).map(|s| s.def_start), Some(12), "a use inside still binds");
+    }
+
+    #[test]
+    fn hoisting_twice_skips_a_second_scope_and_stops_at_the_root() {
+        // root 0..300, template 10..200, function 20..100 with its name at 22..26.
+        let scopes = vec![(0u32, 300u32), (10, 200), (20, 100)];
+        let defs: Vec<(&[u8], u32, u32)> = vec![(b"f".as_slice(), 22, 23)];
+        let refs: Vec<(&[u8], u32, u32)> = vec![(b"f".as_slice(), 250, 251), (b"f".as_slice(), 150, 151)];
+        let once = resolve_bindings_hoisting(&scopes, &defs, &AHashMap::from([(0usize, 1usize)]), &refs);
+        assert!(!once.contains_key(&250), "one hop lands in the template scope");
+        assert!(once.contains_key(&150));
+        let twice = resolve_bindings_hoisting(&scopes, &defs, &AHashMap::from([(0usize, 2usize)]), &refs);
+        assert!(twice.contains_key(&250), "two hops reach the file");
+        let far = resolve_bindings_hoisting(&scopes, &defs, &AHashMap::from([(0usize, 9usize)]), &refs);
+        assert!(far.contains_key(&250), "hoisting past the root stays at the root");
+    }
+
+    #[test]
+    fn capture_names_classify_by_their_trailing_outer_segments() {
+        assert!(matches!(classify("local.definition.function"), Capture::Definition { hoist: 0 }));
+        assert!(matches!(classify("local.definition.function.outer"), Capture::Definition { hoist: 1 }));
+        assert!(matches!(classify("local.definition.type.outer.outer"), Capture::Definition { hoist: 2 }));
+        assert!(matches!(classify("local.scope"), Capture::Scope));
+        assert!(matches!(classify("local.scope.start"), Capture::ScopeStart));
+        assert!(matches!(classify("local.scope.end"), Capture::ScopeEnd));
+        assert!(matches!(classify("local.reference.kind"), Capture::Reference));
+        assert!(matches!(classify("local.ignore"), Capture::Ignore));
+        assert!(matches!(classify("_helper"), Capture::Other));
     }
 
     /// Parse `bytes` with `lang`'s grammar. `None` only when the grammar or its locals query is
