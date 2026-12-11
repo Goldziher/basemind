@@ -30,7 +30,7 @@ targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-
 # The payload is the component binary. `{out}` is required; `{target}` and `{profile}` are the
 # release triple and profile. The fingerprint covers the package, the protocol crate it speaks and
 # the toolchain, so an unchanged component reuses its previous asset.
-executable = { build = "sh ../../scripts/build-component.sh resolver-python {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+executable = { build = "bash ../../scripts/build-component.sh resolver-python {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
   "crates/basemind-component-resolver-python",
   "crates/basemind-component-protocol",
 ] }
