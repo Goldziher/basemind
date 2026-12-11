@@ -165,7 +165,17 @@ sql-ast = ["basemind-engine/sql-ast"]
 # check-core-size.sh` gates this set (#844).
 slim = ["comms", "code-intel-js", "code-intel-stack"]
 
-full = ["documents", "documents-ocr", "documents-heic", "documents-ner", "memory", "comms", "code-intel", "code-search", "sql-ast"]
+full = [
+  "documents",
+  "documents-ocr",
+  "documents-heic",
+  "documents-ner",
+  "memory",
+  "comms",
+  "code-intel",
+  "code-search",
+  "sql-ast",
+]
 
 test-support = ["basemind-engine/test-support"]
 

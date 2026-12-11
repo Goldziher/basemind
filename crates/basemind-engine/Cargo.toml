@@ -228,7 +228,10 @@ tree-sitter = "0.27"
 tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0", path = "../tree-sitter-graph", optional = true }
 tree-sitter-language-pack = "1.29.0"
 tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
-sqlparser = { version = "0.62", default-features = false, features = ["visitor", "recursive-protection"], optional = true }
+sqlparser = { version = "0.62", default-features = false, features = [
+  "visitor",
+  "recursive-protection",
+], optional = true }
 ty_module_resolver = { version = "=0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.

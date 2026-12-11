@@ -221,10 +221,7 @@ fn sniff_dialect(text: &str) -> &'static str {
 }
 
 /// The statements of `slice` under the first dialect that parses it, with that dialect's name.
-fn parse_slice<'a>(
-    slice: &str,
-    dialects: &'a [(&'static str, Box<dyn Dialect>)],
-) -> Option<(Vec<Statement>, &'static str)> {
+fn parse_slice(slice: &str, dialects: &[(&'static str, Box<dyn Dialect>)]) -> Option<(Vec<Statement>, &'static str)> {
     dialects.iter().find_map(|(name, dialect)| {
         let statements = Parser::new(dialect.as_ref())
             .with_recursion_limit(RECURSION_LIMIT)
@@ -370,10 +367,12 @@ fn defined_name(statement: &Statement) -> Option<&ObjectName> {
 /// The tables a statement's foreign keys reference, which the visitor does not reach: column-level
 /// `REFERENCES`, table-level `FOREIGN KEY` constraints and `ALTER TABLE ... ADD CONSTRAINT`.
 fn foreign_tables(statement: &Statement) -> Vec<&ObjectName> {
-    let constraint_table = |constraint: &TableConstraint| match constraint {
-        TableConstraint::ForeignKey(fk) => Some(&fk.foreign_table),
-        _ => None,
-    };
+    fn constraint_table(constraint: &TableConstraint) -> Option<&ObjectName> {
+        match constraint {
+            TableConstraint::ForeignKey(fk) => Some(&fk.foreign_table),
+            _ => None,
+        }
+    }
     match statement {
         Statement::CreateTable(create) => {
             let columns = create
@@ -384,7 +383,9 @@ fn foreign_tables(statement: &Statement) -> Vec<&ObjectName> {
                     ColumnOption::ForeignKey(fk) => Some(&fk.foreign_table),
                     _ => None,
                 });
-            columns.chain(create.constraints.iter().filter_map(constraint_table)).collect()
+            columns
+                .chain(create.constraints.iter().filter_map(constraint_table))
+                .collect()
         }
         Statement::AlterTable(alter) => alter
             .operations
@@ -420,7 +421,9 @@ fn apply(text: &str, analysis: &Analysis, calls: &mut Vec<Call>) {
 }
 
 fn call_for(relation: &Relation, lines: &[usize]) -> Call {
-    let row = lines.partition_point(|&start| start <= relation.start_byte).saturating_sub(1);
+    let row = lines
+        .partition_point(|&start| start <= relation.start_byte)
+        .saturating_sub(1);
     Call {
         callee: relation.name.clone(),
         start_byte: relation.start_byte as u32,
