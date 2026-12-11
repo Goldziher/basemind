@@ -121,7 +121,13 @@ impl Workspace {
             }
         };
         if let Some(cache) = new_cache {
-            self.cache.store(Arc::new(cache));
+            let cache = Arc::new(cache);
+            self.cache.store(Arc::clone(&cache));
+            if !was_scoped {
+                // A whole-tree pass is rare enough to carry the term index to disk; a watcher batch
+                // is not, and the next process rebuilds the one it patched.
+                cache.persist_terms();
+            }
         }
         self.note_index_changed();
 
