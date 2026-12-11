@@ -1,4 +1,9 @@
-//! Settling the embedding-progress record at the end of a working-tree scan pass.
+//! The embed-progress record a working-tree pass settles.
+//!
+//! A whole working-tree scan names the documents that still owe their vectors so a restarted
+//! process resumes them, and removes the record once none are owed. The scan body needs only the
+//! reporter and the two settle calls, so they live here rather than in `scanner.rs`, which sits at
+//! its module-size cap.
 
 use crate::config::Config;
 use crate::scanner::{EmbedMode, ScanSource};
@@ -35,7 +40,7 @@ pub(crate) fn begin_embed_reporter<'a>(
 }
 
 /// Documents the store tracks that still owe their vectors; none without the document tier.
-pub(crate) fn docs_owed(store: &Store, config: &Config, filters: &Filters) -> usize {
+fn docs_owed(store: &Store, config: &Config, filters: &Filters) -> usize {
     #[cfg(feature = "documents")]
     return crate::embed_progress::docs_owed(store, config, filters);
     #[cfg(not(feature = "documents"))]

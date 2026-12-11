@@ -251,10 +251,10 @@ internal_module!(
     pub mod scanner_drive;
 );
 internal_module!(
-    pub mod scanner_embed_settle;
+    pub mod scanner_embed_state;
 );
 internal_module!(
-    pub mod scanner_embed_state;
+    pub mod scanner_embed_settle;
 );
 internal_module!(
     pub mod scanner_events;
