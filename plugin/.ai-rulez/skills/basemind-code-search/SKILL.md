@@ -189,7 +189,10 @@ the rows per grade, before any filter.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
-  assignments. `source` and `.` stay import rows of the shell extractor; the rules add no import
+  assignments. Shell scoping is dynamic, so a function also sees the `local` names of every
+  function in the file that calls it by name: a callee reached from two callers binds a variable to
+  both callers' locals, and recursion terminates. Callers in other files and indirect calls
+  (`eval`, `$cmd`) are not followed. `source` and `.` stay import rows of the shell extractor; the rules add no import
   edge, and no resolution crosses a sourced file.
 - **C#.** Stack-graphs rules bind within one file: namespaces, `using` directives and aliases,
   classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals

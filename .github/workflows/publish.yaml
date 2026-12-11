@@ -395,7 +395,7 @@ jobs:
   components:
     name: Build, sign and lock components
     needs: [meta]
-    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' }}
+    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && always() && needs.meta.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/release-components.yaml
@@ -505,7 +505,7 @@ jobs:
   component_assets:
     name: Upload component archives, SBOMs and lock
     needs: [meta, create_release, components]
-    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && vars.COMPONENT_SIGNING_KEY_ID != '' }}
+    if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && vars.COMPONENT_SIGNING_KEY_ID != '' && always() && needs.meta.result == 'success' && (needs.create_release.result == 'success' || needs.create_release.result == 'skipped') && needs.components.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

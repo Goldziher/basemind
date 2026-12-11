@@ -7,7 +7,7 @@ description: Show the basemind dashboard — resource footprint (disk + RAM) and
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
 Content-Hash: blake3:dca225e5bc0ece3bb29794c1b7f60345e37c24d6e29886583468d95182f3377a
-Source-Hash: blake3:5447ba794f98e72580ac9dee4b96c5d76ee9b5384828179966a12b2feaeb2499
+Source-Hash: blake3:7403a34d5237f40d0870fae3001c5217771dbdd5e956e06ee8fa856750d0e0f3
 Schema-Version: v1
 -->
 
