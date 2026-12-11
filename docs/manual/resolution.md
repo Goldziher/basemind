@@ -59,6 +59,18 @@ the rows per grade, before any filter.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below.
+- **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
+  hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
+  component tags bind to the right declaration, and the cross-file join follows the file's imports
+  and re-exports through `oxc_resolver` (`tsconfig` `paths`, workspace packages without
+  `node_modules`, barrels with `export *` and `export { a as b } from`). Known gaps, each pinned by
+  a golden fixture rather than hidden: `oxc_semantic` is single-file, so a member access
+  (`obj.method`, `this.field`, `ns.member`, `<Panel.Header />`) has no edge beyond its object; a
+  type-only import is no runtime edge; only a literal call of the global `require` is a CommonJS
+  file edge; a dynamic `import()` is no edge. The golden suite (`tests/fixtures/intel/js` and
+  `.../ts`, run as `js_golden`) asserts every edge it lists exactly, and an oxc bump must pass it
+  unchanged. The `oxc_*` crates are required at one version and checked in CI by
+  `scripts/check_oxc_lockstep.py`; see CONTRIBUTING.md.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
