@@ -88,7 +88,13 @@ fn dump(index: &TermIndex) -> Dump {
         .iter()
         .map(|(path, file)| {
             let (names, ends, kinds, imports) = file.parts();
-            (path.clone(), names.to_vec(), ends.to_vec(), kinds.to_vec(), imports.to_vec())
+            (
+                path.clone(),
+                names.to_vec(),
+                ends.to_vec(),
+                kinds.to_vec(),
+                imports.to_vec(),
+            )
         })
         .collect()
 }
@@ -191,8 +197,15 @@ fn a_stale_sidecar_is_rebuilt_from_the_outlines_and_replaced() {
     changed[7].1.symbols.clear();
     let next = cache_at(changed.clone(), &sidecar);
     let expected = dump(MapCache::from_synthetic(changed).terms());
-    assert_eq!(dump(next.terms()), expected, "the index answers from the current outlines");
-    assert!(term_index_disk::is_current(&sidecar, &next.files), "and the sidecar now names them");
+    assert_eq!(
+        dump(next.terms()),
+        expected,
+        "the index answers from the current outlines"
+    );
+    assert!(
+        term_index_disk::is_current(&sidecar, &next.files),
+        "and the sidecar now names them"
+    );
     assert_eq!(dump(&load(&next).expect("rewritten")), expected);
 }
 
@@ -291,8 +304,13 @@ fn file_terms_refuse_parts_a_projection_cannot_have() {
         );
     }
     assert!(
-        FileTerms::from_parts(b"a\0b\0".to_vec().into(), vec![3, 1].into(), vec![SymbolKind::Function; 2].into(), Vec::new().into())
-            .is_none(),
+        FileTerms::from_parts(
+            b"a\0b\0".to_vec().into(),
+            vec![3, 1].into(),
+            vec![SymbolKind::Function; 2].into(),
+            Vec::new().into()
+        )
+        .is_none(),
         "name ends must increase"
     );
 }
@@ -316,7 +334,10 @@ fn persisting_after_a_patch_replaces_a_sidecar_that_names_the_old_files() {
     assert!(term_index_disk::is_current(&sidecar, &next.files));
     assert!(!term_index_disk::is_current(&sidecar, &cache.files));
     cache.persist_terms();
-    assert!(term_index_disk::is_current(&sidecar, &cache.files), "persist_terms rewrote it");
+    assert!(
+        term_index_disk::is_current(&sidecar, &cache.files),
+        "persist_terms rewrote it"
+    );
 }
 
 #[test]

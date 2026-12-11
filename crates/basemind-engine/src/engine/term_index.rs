@@ -174,13 +174,7 @@ impl<'a> Interning<'a> {
 
     /// The projection of `terms` the pool already holds for the file at `path` (named by the
     /// language and epoch the index recorded for it), else `terms` themselves.
-    pub(crate) fn adopt(
-        &self,
-        path: &RelPath,
-        language: &str,
-        extract_epoch: u16,
-        terms: FileTerms,
-    ) -> Arc<FileTerms> {
+    pub(crate) fn adopt(&self, path: &RelPath, language: &str, extract_epoch: u16, terms: FileTerms) -> Arc<FileTerms> {
         match (self.hash_of)(path) {
             Some(hash) => self.pool.intern((hash, language.into(), extract_epoch), || terms),
             None => Arc::new(terms),
