@@ -194,10 +194,11 @@ pub struct ScanConfig {
     /// larger delta, for example a fresh checkout of a distant revision.
     #[serde(default = "ScanConfig::default_incremental_resolve_max")]
     pub incremental_resolve_max: usize,
-    /// Off by default. When on, the first scan of a view that holds no entry yet looks for another
-    /// worktree of the repository group whose indexed git tree equals this one's and logs whether it
-    /// found one (`worktree seed plan`). It changes nothing the scan indexes: it measures how often
-    /// a seed would apply before one is built (see `docs/manual/worktree-seed.md`).
+    /// Off by default. When on, the first scan of a view that holds no entry yet, in a clean work
+    /// tree, looks for another worktree of the repository group whose indexed git tree equals this
+    /// one's and logs whether it found one (`worktree seed plan`). A file whose checkout-index blob
+    /// id equals the one that worktree recorded is then indexed from the stored blobs without being
+    /// read; every other file is scanned as usual (see `docs/manual/worktree-seed.md`).
     #[serde(default)]
     pub seed_worktree_map: bool,
 }

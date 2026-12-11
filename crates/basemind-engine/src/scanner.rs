@@ -546,9 +546,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         .as_deref()
         .map(|root| crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone()));
     let unlisted = preflight(store)?;
-    if matches!(source, ScanSource::WorkingTree) {
-        crate::store_seed::report_plan(store, root, config);
-    }
+    let seed = matches!(source, ScanSource::WorkingTree)
+        .then(|| crate::store_seed::donor_files(store, root, config))
+        .flatten();
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
@@ -563,6 +563,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     filters.checkout = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_checkout::CheckoutIndex::load(root))
         .flatten();
+    filters.seed = seed.filter(|_| filters.checkout.is_some());
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
     let crate::scanner_candidates::Candidates {

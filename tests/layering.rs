@@ -136,6 +136,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_embed_state", Core),
     ("scanner_events", Core),
     ("scanner_file", Core),
+    ("scanner_seed", Core),
     ("scanner_filter", Core),
     ("scanner_flush", Core),
     ("scanner_incremental", Core),

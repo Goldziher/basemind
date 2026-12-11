@@ -843,7 +843,7 @@
           "default": 0
         },
         "seed_worktree_map": {
-          "description": "Off by default. When on, the first scan of a view that holds no entry yet looks for another\nworktree of the repository group whose indexed git tree equals this one's and logs whether it\nfound one (`worktree seed plan`). It changes nothing the scan indexes: it measures how often\na seed would apply before one is built (see `docs/manual/worktree-seed.md`).",
+          "description": "Off by default. When on, the first scan of a view that holds no entry yet, in a clean work\ntree, looks for another worktree of the repository group whose indexed git tree equals this\none's and logs whether it found one (`worktree seed plan`). A file whose checkout-index blob\nid equals the one that worktree recorded is then indexed from the stored blobs without being\nread; every other file is scanned as usual (see `docs/manual/worktree-seed.md`).",
           "type": "boolean",
           "default": false
         }

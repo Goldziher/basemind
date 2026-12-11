@@ -2,7 +2,7 @@
 //!
 //! A linked worktree whose commit tree equals a tree another worktree of the group has indexed holds
 //! the same files, so the walk, hash and file-map work of its first scan repeats the donor's. This
-//! module decides, without changing any scan result, whether such a donor exists:
+//! module decides whether such a donor exists:
 //!
 //! - The **key** is the git tree id of `HEAD` ([`crate::index_provenance::Revision::tree`]) of a
 //!   work tree with no staged, modified or untracked file. A commit id would miss two commits that
@@ -14,16 +14,21 @@
 //! Every other outcome falls back to the scan a worktree without a seed runs: a missing key, an
 //! unreadable or mismatching map and a group without a donor are all [`SeedVerdict`]s, never errors.
 //!
-//! Adopting a donor's entries is deliberately not done here. The rows that describe a path (BM25
+//! A donor's file map is never copied into the new view. The rows that describe a path (BM25
 //! forward rows, import targets, resolved references) live under the view's own id in the group
-//! index, so a file map copied without them would call files unchanged that the view holds no rows
-//! for. See `docs/manual/worktree-seed.md` for what must be measured and built before that step.
+//! index, so a copied map would call files unchanged that the view holds no rows for. Instead the
+//! donor's entries are an evidence table for the scan (`crate::scanner_seed`): a file whose
+//! checkout-index blob id equals the one a donor entry recorded has the donor entry's content hash,
+//! and is indexed from the stored blobs without being read. See `docs/manual/worktree-seed.md`.
 
 use std::path::Path;
 
+use ahash::AHashMap;
+
 use crate::config::Config;
 use crate::index_provenance::{Builder, Revision};
-use crate::store::{INDEX_FILE, Index, Store, VIEW_WORKING, VIEWS_DIR};
+use crate::path::RelPath;
+use crate::store::{FileEntry, INDEX_FILE, Index, Store, VIEW_WORKING, VIEWS_DIR};
 
 /// How many sibling workspaces one lookup decodes the file map of. A map is read whole, so the bound
 /// keeps a group of hundreds of worktrees from turning a seed lookup into a scan of its own.
@@ -90,9 +95,20 @@ pub(crate) fn survey(
     key: &str,
     builder: &Builder,
 ) -> SeedVerdict {
+    locate(workspaces_dir, own_workspace, group, key, builder).0
+}
+
+/// [`survey`], also returning the donor's decoded map when one was found.
+pub(crate) fn locate(
+    workspaces_dir: &Path,
+    own_workspace: &str,
+    group: &str,
+    key: &str,
+    builder: &Builder,
+) -> (SeedVerdict, Option<Index>) {
     let mut considered = 0;
     let Ok(entries) = std::fs::read_dir(workspaces_dir) else {
-        return SeedVerdict::NoDonor { considered };
+        return (SeedVerdict::NoDonor { considered }, None);
     };
     let mut names: Vec<String> = entries
         .flatten()
@@ -115,27 +131,29 @@ pub(crate) fn survey(
         considered += 1;
         match crate::store::read_index(&view_dir) {
             Ok(Some(index)) if donor_matches(&index, key, builder) => {
-                return SeedVerdict::Donor {
+                let verdict = SeedVerdict::Donor {
                     workspace: name,
                     files: index.files.len(),
                 };
+                return (verdict, Some(index));
             }
             Ok(_) => {}
             Err(error) => tracing::debug!(%error, workspace = %name, "worktree seed: donor map unreadable"),
         }
     }
-    SeedVerdict::NoDonor { considered }
+    (SeedVerdict::NoDonor { considered }, None)
 }
 
-/// The verdict for the work tree of `store` at `root`, under `config`.
-pub(crate) fn plan(store: &Store, root: &Path, config: &Config) -> SeedVerdict {
+/// The verdict for the work tree of `store` at `root`, under `config`, and the donor's map when
+/// there is one.
+pub(crate) fn plan(store: &Store, root: &Path, config: &Config) -> (SeedVerdict, Option<Index>) {
     let revision = crate::index_provenance::revision_at(root);
     let key = match key_of(revision.as_ref()) {
         Ok(key) => key,
-        Err(miss) => return SeedVerdict::NoKey(miss),
+        Err(miss) => return (SeedVerdict::NoKey(miss), None),
     };
     let workspaces_dir = crate::data_root::DataRoot::current().workspaces_dir();
-    survey(
+    locate(
         &workspaces_dir,
         store.identity.workspace.as_str(),
         store.identity.group.as_str(),
@@ -144,19 +162,21 @@ pub(crate) fn plan(store: &Store, root: &Path, config: &Config) -> SeedVerdict {
     )
 }
 
-/// Log what seeding would do for the first scan of a view that holds no entry yet, when
-/// `[scan] seed_worktree_map` is on. Changes nothing the scan does.
-pub(crate) fn report_plan(store: &Store, root: &Path, config: &Config) {
+/// The donor entries a first scan of a view that holds no entry yet may use as evidence, when
+/// `[scan] seed_worktree_map` is on, and a log line of what the lookup found. `None` for every other
+/// scan and for every verdict but a donor.
+pub(crate) fn donor_files(store: &Store, root: &Path, config: &Config) -> Option<AHashMap<RelPath, FileEntry>> {
     if !config.scan.seed_worktree_map || !store.index.files.is_empty() || store.view != VIEW_WORKING {
-        return;
+        return None;
     }
     let started = std::time::Instant::now();
-    let verdict = plan(store, root, config);
+    let (verdict, donor) = plan(store, root, config);
     tracing::info!(
         ?verdict,
         lookup_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         "worktree seed plan"
     );
+    donor.map(|index| index.files)
 }
 
 #[cfg(test)]

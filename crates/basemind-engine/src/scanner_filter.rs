@@ -373,6 +373,9 @@ pub struct Filters {
     dep_docs: std::sync::OnceLock<crate::deps_docs::DepDocs>,
     /// The checkout's staging index, read by a working-tree pass: what vouches for a file without a read.
     pub(crate) checkout: Option<crate::scanner_checkout::CheckoutIndex>,
+    /// A sibling worktree's file map, when `[scan] seed_worktree_map` found one for this tree: the
+    /// evidence [`crate::scanner_seed`] indexes a file from without reading it.
+    pub(crate) seed: Option<ahash::AHashMap<crate::path::RelPath, crate::store::FileEntry>>,
     /// ADR-0061: this pass's workspace byte cap; `None` off (the default), so no file pays for it.
     pub(crate) cap: Option<Arc<crate::scanner_cap::ScanCap>>,
 }
@@ -467,6 +470,7 @@ impl Filters {
             docs_embedded: std::sync::atomic::AtomicUsize::new(0),
             dep_docs: std::sync::OnceLock::new(),
             checkout: None,
+            seed: None,
             cap: None,
         })
     }

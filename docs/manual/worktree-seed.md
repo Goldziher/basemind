@@ -2,18 +2,19 @@
 
 The first scan of a new linked worktree walks, stats and hashes every file, even when its git tree
 equals one of another worktree of the same repository that is already indexed. This page records
-what exists, what is measured, and what must hold before a seed changes what a scan does. It is for
+what exists, what is measured, and what the seed does and what must still be measured. It is for
 people working on or operating basemind.
 
 ## What exists
 
 `[scan] seed_worktree_map` (off by default) makes the first scan of a view that holds no entry yet
-look for a donor and log the outcome. It changes nothing the scan indexes.
+look for a donor and, when one exists, index the files its checkout vouches for from the stored
+blobs instead of reading them. Everything else about the scan is unchanged.
 
 - **The key** is the git tree id of `HEAD`, from the provenance a scan records in the file map
   (`index_status` shows it as `provenance.revision.tree`). A commit id is the wrong key: two commits
   can share a tree. A work tree with a staged, modified or untracked file has no key, because its
-  tree does not describe the files on disk.
+  tree does not describe the files on disk, and is never seeded.
 - **A donor** is the working-view file map of another workspace of the same repository group whose
   recorded tree equals the key, whose build has the same blob format, extract epoch, code digest and
   document digest, and which is complete (no rebuild pending, at least one file). At most 16 sibling
@@ -21,16 +22,42 @@ look for a donor and log the outcome. It changes nothing the scan indexes.
 - **The outcome** is one `worktree seed plan` line at `info` level (`RUST_LOG=basemind=info`):
   `NoKey(Dirty | NoTree | NoRevision)`, `NoDonor { considered }` or `Donor { workspace, files }`,
   with `lookup_ms`. Every miss means the scan runs as it does without the setting.
+- **The proof, per file.** The donor's file map is evidence, never state: it is not copied into the
+  view. A donor entry records the git blob id the donor's checkout vouched for when it read the
+  file, paired with the content hash it computed. This worktree's staging index vouches that its
+  file is the blob with the same id (a regular file, the stat git recorded, an entry that is not
+  racily clean), so the file has that content hash with no read. No mtime of the donor is compared
+  with anything. The entry must also have the file's language, a current extract epoch, content
+  rows and a line count; the file must be a regular file (not a link) of the recorded size within
+  the size cap; and the extraction blobs of the hash must be present (intact when the pass verifies
+  blobs), with the outline of the current epoch and language. When code search is on, the chunk
+  sidecar must be current for the chunk settings and, when the pass embeds, reusable for the
+  embedder, so that the keyword postings and the vector row descriptor come from it without the
+  bytes. A miss at any step sends that one file down the ordinary read path.
+- **The writes are the reused-extraction branch's.** For a seeded file the scan stages the same
+  symbol and call rows, keyword postings and grep bloom a read of the file would, reports it as
+  `Updated` with `reused`, and records an entry with this worktree's own size and stamp, so the
+  next scan finds the file unchanged. The resolve pass and every cross-file row are produced by the
+  scan as before. The candidate walk is still done.
 
-## Why a file-map copy is not enough
+What the proof trusts: that the donor's map pairs each recorded blob id with the hash of the content
+it was read from (the same pairing the checkout-index gate of a single view already trusts), that a
+blob stored under a hash holds that content, and that both worktrees write the same bytes for one
+blob (the blob id is of the committed content, so a worktree whose line-ending or filter
+configuration differs from the donor's, for example a per-worktree `core.autocrlf`, would pair a
+shared id with different bytes; leave the setting off in such a repository). A donor file map torn by a crash fails to decode
+and is passed over; a donor entry whose blobs are gone is not taken.
 
-In a group index (ADR-0028) the rows that describe a path (BM25 forward rows, import targets,
-resolved references, the view's BM25 statistics) are stored under the view's own id. A map copied
-from the donor would call every file unchanged while the new view holds none of those rows, so
-code search and cross-file answers would be empty for it, and the scan would not repair that. A seed
-that is correct has to clone the donor's per-view rows with the map, under the new view id, or let
-the drive write them from content it does not re-read. Cross-file rows depend on the whole tree, so
-they are cloned only when the key matches exactly, never for a near match.
+## What is not built
+
+- **Cloning the donor's per-view rows or copying its map.** The rows that describe a path live
+  under the view's own id in the group index (ADR-0028), and writing them from the stored blobs is
+  what the seed does; a copied map without them would call files unchanged that the view holds no
+  rows for.
+- **Keying maps by tree id for A, B, A.** A branch switch back to an earlier tree finds no retained
+  map, because a view keeps only its latest. Seeding applies to a view with no entries, not to a
+  switch.
+- **Skipping the walk.** The candidate walk and the git index read still cost a stat per file.
 
 ## What to measure first
 
@@ -65,11 +92,8 @@ resolve pass, which a seed does not remove, and the work belongs there.
 
 ## Remaining work, in order
 
-1. Gather the numbers above and record them in `benchmarks/harden-baselines.json`.
-2. Clone the per-view rows of the donor under the new view id (the path-keyed keyspaces and the
-   view's BM25 statistics), in one group-locked step that fails closed to the unseeded scan.
-3. Adopt the donor's `files` after the clone, so the checkout index's recorded blob ids vouch for
-   each file (`FileEntry::git_oid`); entries it does not vouch for are read and hashed as today.
-4. Key the maps by tree id so a branch switch A, B, A reuses the first map; the lookup of this page
-   already finds a donor by tree.
-5. Prove a seeded view equals a full scan: the same files, rows, BM25 statistics and answers.
+1. Gather the numbers above and record them in `benchmarks/harden-baselines.json`. None has been
+   taken for the mechanism above; the setting stays off until they decide it.
+2. Compare a seeded view with a scan from scratch beyond the file map: the resolution rows, the
+   BM25 statistics and the answers of `refs`, `callers`, `impact` and `code_search`.
+3. Retain a map per tree id so a branch switch A, B, A reuses the first map.
