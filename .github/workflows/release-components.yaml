@@ -27,6 +27,11 @@ on:
         required: false
         type: boolean
         default: false
+      previous_lock_run:
+        description: Run id of a previous release whose lock this one reuses unchanged components from (empty builds everything)
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
     inputs:
       ref:
@@ -43,9 +48,16 @@ on:
         required: false
         type: boolean
         default: false
+      previous_lock_run:
+        description: Run id of a previous release whose lock this one reuses unchanged components from (empty builds everything)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
+  # Downloading the previous run's lock artifact.
+  actions: read
 
 env:
   # Must speak the lock schema the embedded alef runtime reads; bump with the crate pins.
@@ -80,11 +92,23 @@ jobs:
 
       - name: Install alef
         run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
+      - name: Download the previous lock
+        if: inputs.previous_lock_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: components-lock
+          path: dist/previous
+          run-id: ${{ inputs.previous_lock_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Plan
         run: |
           set -euo pipefail
           mkdir -p dist
-          "$RUNNER_TEMP/alef/alef" component plan --target aarch64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc > dist/plan.json
+          args=(--target "aarch64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc")
+          if [ -f dist/previous/components.lock.json ]; then
+            args+=(--previous-lock dist/previous/components.lock.json)
+          fi
+          "$RUNNER_TEMP/alef/alef" component plan "${args[@]}" > dist/plan.json
           cat dist/plan.json
       - name: Upload the plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -141,11 +165,17 @@ jobs:
         run: |
           set -euo pipefail
           ALEF="$RUNNER_TEMP/alef/alef"
-          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE"
+          # The plan decides per row: an unchanged component is reused from the previous lock and
+          # builds nothing here, so the archive, budget and SBOM steps only run when a record exists.
+          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
           "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
-            --output dist/components --unsigned
-          mise exec -- python3 scripts/check_component_budgets.py dist/components
-          mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom
+            --output dist/components --unsigned --plan dist/plan.json
+          if compgen -G "dist/components/*.record.json" > /dev/null; then
+            mise exec -- python3 scripts/check_component_budgets.py dist/components
+            mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom
+          else
+            echo "::notice::every component for $TRIPLE is reused; nothing to package"
+          fi
       - name: Upload the unsigned archives
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -153,7 +183,7 @@ jobs:
           path: |
             dist/components/
             dist/sbom/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
 
   sign:
@@ -185,6 +215,11 @@ jobs:
           set -euo pipefail
           test -n "$COMPONENT_SIGNING_KEY" || { echo "::error::COMPONENT_SIGNING_KEY is empty" >&2; exit 1; }
           test -n "$KEY_ID" || { echo "::error::vars.COMPONENT_SIGNING_KEY_ID is empty" >&2; exit 1; }
+          # A rehearsal that reuses every component builds no archives, so there is nothing to sign.
+          if ! compgen -G "dist/components/*.record.json" > /dev/null; then
+            echo "::notice::every component is reused from the previous lock; nothing to sign"
+            exit 0
+          fi
           ALEF="$RUNNER_TEMP/alef/alef"
           "$ALEF" component sign --input dist/components --output dist/signed \
             --key-env COMPONENT_SIGNING_KEY --key-id "$KEY_ID"
@@ -194,7 +229,7 @@ jobs:
         with:
           name: component-signed
           path: dist/signed/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 7
 
   lock:
@@ -228,6 +263,19 @@ jobs:
           path: dist
           # The unsigned rehearsal downloads archives into dist/components; the signed path uses
           # dist/artifacts. The lock step picks the directory that exists.
+      - name: Download the plan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: component-plan
+          path: dist/plan
+      - name: Download the previous lock
+        if: inputs.previous_lock_run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: components-lock
+          path: dist/previous
+          run-id: ${{ inputs.previous_lock_run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Lock
         env:
           SIGNED: ${{ inputs.sign }}
@@ -236,13 +284,24 @@ jobs:
           ALEF="$RUNNER_TEMP/alef/alef"
           input="dist/components"
           if [ "$SIGNED" = "true" ]; then input="dist/artifacts"; fi
-          if [ "$SIGNED" = "true" ]; then
+          plan=()
+          if [ -f dist/plan/plan.json ]; then plan=(--plan dist/plan/plan.json); fi
+          reuse=()
+          if [ -f dist/previous/components.lock.json ]; then reuse=(--reuse dist/previous/components.lock.json); fi
+          if [ "${#reuse[@]}" -gt 0 ]; then
+            # A reused entry keeps its URL, signature and digest; --url-template cannot combine with it.
+            args=(--input "$input" --output components.lock.json "${reuse[@]}" "${plan[@]}")
+            if [ "$SIGNED" != "true" ]; then args+=(--unsigned); fi
+            "$ALEF" component lock "${args[@]}"
+          elif [ "$SIGNED" = "true" ]; then
             "$ALEF" component lock --input "$input" --output components.lock.json
           else
             "$ALEF" component lock --input "$input" --output components.lock.json --unsigned \
               --url-template "https://github.com/Goldziher/basemind/releases/download/v${{ inputs.version }}/{artifact}"
           fi
-          "$ALEF" component verify --input "$input"
+          if compgen -G "$input/*.record.json" > /dev/null; then
+            "$ALEF" component verify --input "$input"
+          fi
           cat components.lock.json
       - name: Upload the lock
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

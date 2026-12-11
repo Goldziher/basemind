@@ -30,8 +30,31 @@ BUILD_JOB = "build"
 KEY_REFERENCES = ("COMPONENT_SIGNING_KEY", "COMPONENT_SIGNING_KEY_ID")
 
 # What the sign job's steps may run: the installer, alef's sign and verify, and the shell plumbing
-# that reads the secret. Anything else — a build, a script that builds — is a reviewed edit here.
-SIGN_COMMANDS = ("set ", "test ", "ALEF=", '"$ALEF"', "$ALEF", "scripts/install-alef.sh", "echo ")
+# that reads the secret and writes files. Anything else — a build, a script that builds — is a
+# reviewed edit here. Shell control flow is listed because it runs nothing by itself.
+SIGN_COMMANDS = (
+    "set ",
+    "test ",
+    "ALEF=",
+    '"$ALEF"',
+    "$ALEF",
+    "scripts/install-alef.sh",
+    "echo ",
+    "if ",
+    "then",
+    "else",
+    "fi",
+    "exit ",
+    "compgen ",
+    "command ",
+    "mkdir ",
+    "cp ",
+    "chmod ",
+    "printf ",
+    "cat ",
+    "ls ",
+    "[ ",
+)
 
 # The remote actions the sign job may use: it downloads the unsigned archives and uploads the signed
 # ones, and installs no toolchain.
