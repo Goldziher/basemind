@@ -460,6 +460,7 @@ class Rig:
                 sess.close(timeout=15)
                 self.sessions.remove((wt_index, sess))
             git(self.repo, "worktree", "remove", "--force", str(self.worktrees[i + 1]))
+        time.sleep(self.args.gc_settle)
         before = workspace_dirs(self.iso.data_home)
         started = time.monotonic()
         try:
@@ -506,6 +507,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--duration", type=float, default=900, help="seconds of load, scenarios included (default 900)")
     ap.add_argument("--saves", type=int, default=10, help="saves of the shared file (default 10)")
     ap.add_argument("--save-gap", type=float, default=2.0, help="seconds between saves (default 2)")
+    ap.add_argument(
+        "--gc-settle",
+        type=float,
+        default=70,
+        help="seconds to wait after removing worktrees so the daemon releases their workspaces (default 70)",
+    )
     ap.add_argument("--retire", type=int, default=5, help="worktrees removed before `cache gc` (default 5)")
     ap.add_argument("--scan-timeout", type=float, default=7200, help="seconds the main checkout's scan may take")
     ap.add_argument("--first-answer-timeout", type=float, default=1800, help="seconds a worktree may take to answer")

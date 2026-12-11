@@ -372,11 +372,17 @@ fn evict_vanished_roots_drops_only_entries_whose_root_is_gone() {
 
     let removed_path = removed.path().to_path_buf();
     drop(removed);
-    assert!(!removed_path.exists(), "the root must be gone for this test to prove anything");
+    assert!(
+        !removed_path.exists(),
+        "the root must be gone for this test to prove anything"
+    );
 
     assert_eq!(pool.evict_vanished_roots(), 1, "only the removed root's entry goes");
     assert_eq!(pool.len(), 1);
-    assert!(pool.entries()[0].root.exists(), "the surviving entry is the one with a root");
+    assert!(
+        pool.entries()[0].root.exists(),
+        "the surviving entry is the one with a root"
+    );
 }
 
 /// Full rescans that pile up behind an identical in-flight full scan coalesce: both requests
