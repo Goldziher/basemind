@@ -407,8 +407,8 @@ mod tests {
         let mut answers = Cursor::new(output);
         let ready: Response = decode(&read_frame(&mut answers).expect("read").expect("a ready frame")).expect("decode");
         assert!(
-            matches!(ready, Response::Ready { applied, sandbox }
-                if applied == WorkerLimits::default() && sandbox == Enforcement::default()),
+            matches!(&ready, Response::Ready { applied, sandbox }
+                if *applied == WorkerLimits::default() && *sandbox == Enforcement::default()),
             "{ready:?}"
         );
         for _ in 0..2 {

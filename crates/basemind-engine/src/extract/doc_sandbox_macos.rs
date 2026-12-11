@@ -86,7 +86,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sandboxed_process_cannot_open_a_socket_or_write_outside_its_scratch_directory() {
+    fn a_sandboxed_process_cannot_use_the_network_or_write_outside_its_scratch_directory() {
         let scratch = tempfile::tempdir().expect("scratch");
         let other = tempfile::tempdir().expect("other directory");
         let outside = CString::new(other.path().join("out.txt").to_str().expect("utf-8")).expect("path");
@@ -103,8 +103,23 @@ mod tests {
             // SAFETY: plain system calls on live, NUL-terminated paths.
             unsafe {
                 let mut held = 0;
-                if libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) < 0 {
+                // Seatbelt leaves `socket` itself alone and refuses the network operations on it, so
+                // the restriction shows as `EPERM` from `connect` (an open port would answer, a closed
+                // one would say `ECONNREFUSED`).
+                let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+                if socket < 0 {
                     held |= 1;
+                } else {
+                    let mut address: libc::sockaddr_in = std::mem::zeroed();
+                    address.sin_family = libc::AF_INET as libc::sa_family_t;
+                    address.sin_port = 9u16.to_be();
+                    address.sin_addr.s_addr = u32::from_ne_bytes([127, 0, 0, 1]);
+                    let size = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+                    let connected = libc::connect(socket, (&raw const address).cast(), size);
+                    if connected < 0 && *libc::__error() == libc::EPERM {
+                        held |= 1;
+                    }
+                    libc::close(socket);
                 }
                 if libc::open(outside.as_ptr(), libc::O_WRONLY | libc::O_CREAT, 0o600) < 0 {
                     held |= 2;
