@@ -48,8 +48,40 @@ use crate::intel::module_terraform::{is_module_file, source_dir};
 #[path = "stackgraph_script_join_tests.rs"]
 mod script_join;
 
-/// Fixtures root, relative to this crate.
-const FIXTURES: &str = "../../tests/fixtures/tsg";
+/// The engine a fixture runs through, and where its fixtures live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    /// The stack-graph rulesets, under `tests/fixtures/tsg/<language>/`.
+    Stackgraph,
+    /// The tree-sitter `locals` queries, under `tests/fixtures/locals/<language>/`.
+    Locals,
+}
+
+impl Engine {
+    /// The fixtures root, relative to this crate.
+    fn fixtures(self) -> &'static str {
+        match self {
+            Self::Stackgraph => "../../tests/fixtures/tsg",
+            Self::Locals => "../../tests/fixtures/locals",
+        }
+    }
+}
+
+/// Resolve `source` as `lang` with `engine`. The `locals` engine binds a definition's own
+/// identifier to itself; those self edges say nothing an assertion could check, so they are dropped.
+fn resolve_with(engine: Engine, lang: LangId, source: &[u8]) -> Option<FileResolvedRefs> {
+    match engine {
+        Engine::Stackgraph => resolve_stackgraph(lang, source),
+        Engine::Locals => {
+            let mut refs = crate::intel::resolve::resolve_via_locals(lang, source);
+            if refs.engine != Some(ResolveEngine::Locals) {
+                return None;
+            }
+            refs.intra.retain(|edge| edge.use_start != edge.def_start);
+            Some(refs)
+        }
+    }
+}
 
 /// One `^ defined:` assertion.
 #[derive(Debug)]
@@ -350,9 +382,14 @@ fn join_module_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
     joined
 }
 
+/// Check one stack-graph fixture; see [`check_fixture_with`].
+fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
+    check_fixture_with(Engine::Stackgraph, lang, name, src)
+}
+
 /// Check one fixture and return its failures, one message per broken assertion. A fixture with no
 /// assertions only has to resolve.
-fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
+fn check_fixture_with(engine: Engine, lang: LangId, name: &str, src: &str) -> Vec<String> {
     let assertions = parse_assertions(src);
     let ranges = sections(src);
     let multi_file = ranges.len() > 1;
@@ -360,7 +397,7 @@ fn check_fixture(lang: LangId, name: &str, src: &str) -> Vec<String> {
     let mut resolved = Vec::new();
     for range in ranges {
         let masked = mask_outside(src, range);
-        match resolve_stackgraph(lang, masked.as_bytes()) {
+        match resolve_with(engine, lang, masked.as_bytes()) {
             Some(refs) => resolved.push(Resolved {
                 range,
                 path: section_path(src, range.0),
@@ -448,10 +485,27 @@ fn run_language(lang: LangId, min_fixtures: usize) {
 
 /// Run the fixtures under `dir` with the grammar of `lang`, for languages that share one fixture set.
 fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
+    run_fixtures_with(Engine::Stackgraph, lang, dir, min_fixtures);
+}
+
+/// Run the fixtures of `lang` through the `locals` engine, which must resolve it from its own query.
+fn run_locals_fixtures(lang: LangId, min_fixtures: usize) {
     if grammar_unavailable(lang) {
         return;
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
+    assert!(
+        matches!(crate::extract::locals::locals_query(lang), Ok(Some(_))),
+        "the {lang} locals query is missing or does not compile against the pinned grammar"
+    );
+    run_fixtures_with(Engine::Locals, lang, lang, min_fixtures);
+}
+
+/// Run the fixtures under `dir` of `engine` with the grammar of `lang`.
+fn run_fixtures_with(engine: Engine, lang: LangId, dir: &str, min_fixtures: usize) {
+    if grammar_unavailable(lang) {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(engine.fixtures());
     let mut failures = Vec::new();
     let mut ran = 0;
     for path in fixture_files(&root.join(dir)) {
@@ -461,7 +515,7 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
             .to_string_lossy()
             .replace('\\', "/");
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {relative}: {e}"));
-        failures.extend(check_fixture(lang, &relative, &src));
+        failures.extend(check_fixture_with(engine, lang, &relative, &src));
         ran += 1;
     }
     assert!(
@@ -470,7 +524,7 @@ fn run_fixtures(lang: LangId, dir: &str, min_fixtures: usize) {
     );
     assert!(
         failures.is_empty(),
-        "{dir} fixtures failed with {lang}:\n{}",
+        "{dir} fixtures failed with {lang} through {engine:?}:\n{}",
         failures.join("\n")
     );
 }
@@ -547,6 +601,11 @@ fn go_fixtures_resolve_as_asserted() {
 }
 
 #[test]
+fn c_fixtures_resolve_as_asserted() {
+    run_language("c", 7);
+}
+
+#[test]
 fn starlark_fixtures_resolve_as_asserted() {
     run_language("starlark", 12);
 }
@@ -554,4 +613,52 @@ fn starlark_fixtures_resolve_as_asserted() {
 #[test]
 fn proto_fixtures_resolve_as_asserted() {
     run_language("proto", 9);
+}
+
+#[test]
+fn rust_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("rust", 3);
+}
+
+#[test]
+fn c_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("c", 4);
+}
+
+#[test]
+fn cpp_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("cpp", 2);
+}
+
+#[test]
+fn kotlin_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("kotlin", 2);
+}
+
+#[test]
+fn dart_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("dart", 2);
+}
+
+#[test]
+fn elixir_locals_fixtures_resolve_as_asserted() {
+    run_locals_fixtures("elixir", 1);
+}
+
+#[test]
+fn a_use_before_a_later_declaration_binds_to_it_under_locals() {
+    if grammar_unavailable("rust") {
+        return;
+    }
+    let src = "fn f() {\n    let first = second;\n    let second = 2;\n}\n";
+    let refs = resolve_with(Engine::Locals, "rust", src.as_bytes()).expect("rust resolves through locals");
+    let use_at = src.find("second;").expect("use") as u32;
+    let def_at = src.rfind("second").expect("def") as u32;
+    assert!(
+        refs.intra
+            .iter()
+            .any(|e| e.use_start == use_at && e.def_start == def_at),
+        "{:?}",
+        refs.intra
+    );
 }

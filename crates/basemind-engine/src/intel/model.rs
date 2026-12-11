@@ -58,7 +58,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 14: C files resolve through stack-graph rules and record their quoted `#include`s as
+///   [`ImportEdge::module_only`] imports and their non-`static` file-scope names as exports; Rust,
+///   C++, Kotlin, Dart and Elixir files resolve through vendored `locals` queries instead of
+///   having no engine.
+pub const RESOLVE_EPOCH: u16 = 14;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

@@ -1,0 +1,456 @@
+;; ================================================================================================
+;; Name-binding rules for C, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-c rev b0031a28bac8cc3aa270727cf9588ee29ed17327); every node type and field
+;; name below was checked against that grammar's node-types.json.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new.
+;;
+;; Model. Four scoped variables carry the structure:
+;;
+;;   .scope    the lexical scope a reference starts from. The file, each function, compound
+;;             statement and `for` has one, and so does the parameter list of a declaration that is
+;;             no definition. A statement of a compound statement has one too, which sees what the
+;;             statement itself and the statements before it declare.
+;;   .out      what a statement declares and hands on to the statements after it. A name enters the
+;;             `.out` of the statement that declares it; a statement's `.out` continues into its own
+;;             `.seq`, where the previous statement's `.out` ends. At file scope `.out` is part of
+;;             the file scope, so a file-level name is visible in the whole file.
+;;   .members  the members of the `struct` or `union` whose body a field is written in.
+;;   .labels   the labels of a function, a namespace of its own.
+;;
+;; A declaration is visible from its declarator on: the statement's own `.scope` reaches its `.out`
+;; (an initializer sees the name it initializes), the statements after it reach it through `.seq`,
+;; and the ones before do not. A declaration shadows the same name of an enclosing scope (an edge to
+;; a scope's own declarations has a higher precedence than the edge to the scope around it).
+;;
+;; Namespaces. The ordinary namespace (variables, functions, typedef names, enumerators and macros)
+;; uses the name as written. `struct`, `union` and `enum` tags are a namespace of their own: their
+;; symbols are `tag:<name>`, so `struct s` never binds to a variable `s`. Labels are `label:<name>`.
+;;
+;; Members. A variable, parameter or field whose declared type is a typedef name or a tag of this
+;; file leads on to that type after its own name, so `v.field` and `p->field` resolve through `v`.
+;; A tag and a typedef lead to the members of the `struct` or `union` they name. Types are not
+;; computed from expressions, so a cast, a call or `*p` as the left side of `.` stays unresolved,
+;; while an index and a dereference of a variable are looked through.
+;;
+;; Not modelled: macro expansion (a macro body is opaque), K&R parameter declarations, declarations
+;; of a function without a body (a prototype binds nothing), and `#if` conditions: the branches of
+;; `#if` and `#ifdef` are all bound.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .out
+inherit .members
+inherit .labels
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and chains
+
+(translation_unit) @file {
+  node @file.scope
+  node @file.out
+  node @file.members
+  node @file.labels
+  edge @file.scope -> @file.out
+}
+
+[
+  (function_definition)
+  (compound_statement)
+  (for_statement)
+] @holder {
+  node @holder.scope
+}
+
+(function_definition) @fn {
+  node @fn.labels
+}
+
+; Each inner scope sees the scope it is written in. A scope that is a statement of a compound
+; statement reaches the statements before it through its `.out` instead.
+(_
+  [
+    (function_definition)
+    (compound_statement)
+    (for_statement)
+  ] @inner) @parent {
+  if (not (eq (node-type @parent) "compound_statement")) {
+    edge @inner.scope -> @parent.scope
+  }
+}
+
+; The statements of a compound statement run in order: each has `.seq`, where the names before it
+; end, and `.out`, which holds what it declares and continues to `.seq`. Its own `.scope` sees both.
+(compound_statement (_) @stmt) {
+  node @stmt.seq
+  node @stmt.out
+  edge @stmt.out -> @stmt.seq
+  if (not (or (eq (node-type @stmt) "function_definition")
+              (eq (node-type @stmt) "compound_statement")
+              (eq (node-type @stmt) "for_statement"))) {
+    node @stmt.scope
+  }
+  edge @stmt.scope -> @stmt.out
+}
+
+(compound_statement . (_) @first) @owner {
+  edge @first.seq -> @owner.scope
+}
+
+(compound_statement (_) @previous . (_) @next) {
+  edge @next.seq -> @previous.out
+}
+
+; The names a `for` initializer declares belong to the `for` alone, which its condition, update and
+; body see, and the initializer itself too.
+(for_statement initializer: (declaration) @init) @for {
+  node @init.out
+  edge @for.scope -> @init.out
+  attr (@for.scope -> @init.out) precedence = 1
+}
+
+; The parameters of a declaration that defines no function are the declaration's alone.
+[
+  (declaration declarator: (function_declarator parameters: (parameter_list) @list))
+  (declaration
+    declarator: (pointer_declarator declarator: (function_declarator parameters: (parameter_list) @list)))
+  (type_definition declarator: (function_declarator parameters: (parameter_list) @list))
+  (field_declaration declarator: (function_declarator parameters: (parameter_list) @list))
+  (parameter_declaration declarator: (function_declarator parameters: (parameter_list) @list))
+] @owner {
+  node @list.scope
+  edge @list.scope -> @owner.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;
+;; Types and members
+
+; A declaration, parameter, field or typedef leads on to its type after its name: pop the `.` a
+; member access pushed, push it again for the type's own lookup.
+[
+  (declaration)
+  (parameter_declaration)
+  (field_declaration)
+  (type_definition)
+] @owner {
+  node @owner.lead_pop
+  node @owner.lead_push
+  attr (@owner.lead_pop) pop_symbol = "."
+  attr (@owner.lead_push) push_symbol = "."
+  edge @owner.lead_pop -> @owner.lead_push
+}
+
+[
+  (declaration type: (type_identifier) @type)
+  (parameter_declaration type: (type_identifier) @type)
+  (field_declaration type: (type_identifier) @type)
+  (type_definition type: (type_identifier) @type)
+] @owner {
+  edge @owner.lead_push -> @type.ref
+}
+
+[
+  (declaration
+    type: [(struct_specifier name: (type_identifier) @tag !body) (union_specifier name: (type_identifier) @tag !body)])
+  (parameter_declaration
+    type: [(struct_specifier name: (type_identifier) @tag !body) (union_specifier name: (type_identifier) @tag !body)])
+  (field_declaration
+    type: [(struct_specifier name: (type_identifier) @tag !body) (union_specifier name: (type_identifier) @tag !body)])
+  (type_definition
+    type: [(struct_specifier name: (type_identifier) @tag !body) (union_specifier name: (type_identifier) @tag !body)])
+] @owner {
+  edge @owner.lead_push -> @tag.tagref
+}
+
+; A type written with its body leads straight to the members of that body.
+[
+  (declaration type: [(struct_specifier body: (_)) (union_specifier body: (_))] @spec)
+  (parameter_declaration type: [(struct_specifier body: (_)) (union_specifier body: (_))] @spec)
+  (field_declaration type: [(struct_specifier body: (_)) (union_specifier body: (_))] @spec)
+  (type_definition type: [(struct_specifier body: (_)) (union_specifier body: (_))] @spec)
+] @owner {
+  edge @owner.lead_pop -> @spec.members
+}
+
+; The members of a `struct` or `union` are its fields.
+[
+  (struct_specifier body: (_))
+  (union_specifier body: (_))
+] @spec {
+  node @spec.members
+}
+
+[
+  (field_declaration
+    declarator: [
+      (field_identifier) @name
+      (pointer_declarator declarator: (field_identifier) @name)
+      (pointer_declarator declarator: (pointer_declarator declarator: (field_identifier) @name))
+      (array_declarator declarator: (field_identifier) @name)
+      (pointer_declarator declarator: (array_declarator declarator: (field_identifier) @name))
+      (function_declarator
+        declarator: (parenthesized_declarator (pointer_declarator declarator: (field_identifier) @name)))
+    ]) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.members -> @name.def
+  edge @name.def -> @owner.lead_pop
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Tags
+
+; `struct s { ... }` defines the tag `s`, and behind it a `.` step leads to the members.
+[
+  (struct_specifier name: (type_identifier) @name body: (_))
+  (union_specifier name: (type_identifier) @name body: (_))
+  (enum_specifier name: (type_identifier) @name body: (_))
+] {
+  node @name.tagdef
+  attr (@name.tagdef) type = "pop_symbol", symbol = (format "tag:{}" (source-text @name)), is_definition, source_node = @name
+  edge @name.out -> @name.tagdef
+  attr (@name.out -> @name.tagdef) precedence = 1
+}
+
+[
+  (struct_specifier name: (type_identifier) @name body: (_)) @spec
+  (union_specifier name: (type_identifier) @name body: (_)) @spec
+] {
+  node @name.tagdot
+  attr (@name.tagdot) pop_symbol = "."
+  edge @name.tagdef -> @name.tagdot
+  edge @name.tagdot -> @spec.members
+}
+
+; `struct s` without a body names the tag `s`.
+[
+  (struct_specifier name: (type_identifier) @name !body)
+  (union_specifier name: (type_identifier) @name !body)
+  (enum_specifier name: (type_identifier) @name !body)
+] {
+  node @name.tagref
+  attr (@name.tagref) type = "push_symbol", symbol = (format "tag:{}" (source-text @name)), is_reference, source_node = @name
+  edge @name.tagref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Definitions
+
+; A function enters the scope it is written in; its parameters enter its own scope.
+(function_definition
+  declarator: [
+    (function_declarator declarator: (identifier) @name)
+    (pointer_declarator declarator: (function_declarator declarator: (identifier) @name))
+    (pointer_declarator
+      declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @name)))
+  ]) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+}
+
+; Variables and the declarators of a declaration, including a `for` initializer's.
+[
+  (declaration
+    declarator: [
+      (identifier) @name
+      (pointer_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+      (array_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+      (function_declarator
+        declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+    ]) @owner
+  (declaration
+    declarator: (init_declarator
+      declarator: [
+        (identifier) @name
+        (pointer_declarator declarator: (identifier) @name)
+        (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+        (array_declarator declarator: (identifier) @name)
+        (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+        (function_declarator
+          declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+      ])) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.def -> @owner.lead_pop
+}
+
+; Parameters enter the scope of their function, or of their own list.
+(parameter_declaration
+  declarator: [
+    (identifier) @name
+    (pointer_declarator declarator: (identifier) @name)
+    (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+    (array_declarator declarator: (identifier) @name)
+    (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+    (function_declarator
+      declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+  ]) @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+  edge @name.def -> @owner.lead_pop
+}
+
+; Typedef names.
+(type_definition
+  declarator: [
+    (type_identifier) @name
+    (pointer_declarator declarator: (type_identifier) @name)
+    (pointer_declarator declarator: (pointer_declarator declarator: (type_identifier) @name))
+    (array_declarator declarator: (type_identifier) @name)
+    (function_declarator
+      declarator: (parenthesized_declarator (pointer_declarator declarator: (type_identifier) @name)))
+  ]) @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.def -> @owner.lead_pop
+}
+
+; Enumerators and macros.
+[
+  (enumerator name: (identifier) @name)
+  (preproc_def name: (identifier) @name)
+  (preproc_function_def name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+}
+
+; A label belongs to the function it is written in; `goto` looks it up there.
+(labeled_statement label: (statement_identifier) @name) {
+  node @name.def
+  attr (@name.def) type = "pop_symbol", symbol = (format "label:{}" (source-text @name)), is_definition, source_node = @name
+  edge @name.labels -> @name.def
+}
+
+(goto_statement label: (statement_identifier) @name) {
+  node @name.ref
+  attr (@name.ref) type = "push_symbol", symbol = (format "label:{}" (source-text @name)), is_reference, source_node = @name
+  edge @name.ref -> @name.labels
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; A name looked up from where it stands: every identifier outside the places that declare it. An
+; initializer's value and an enumerator's value are listed on their own, as their parents also
+; declare.
+(_ (identifier) @name) @parent {
+  if (not (or (eq (node-type @parent) "pointer_declarator")
+              (eq (node-type @parent) "array_declarator")
+              (eq (node-type @parent) "function_declarator")
+              (eq (node-type @parent) "parenthesized_declarator")
+              (eq (node-type @parent) "declaration")
+              (eq (node-type @parent) "parameter_declaration")
+              (eq (node-type @parent) "parameter_list")
+              (eq (node-type @parent) "init_declarator")
+              (eq (node-type @parent) "enumerator")
+              (eq (node-type @parent) "preproc_def")
+              (eq (node-type @parent) "preproc_function_def")
+              (eq (node-type @parent) "preproc_params"))) {
+    node @name.ref
+    attr (@name.ref) node_reference = @name
+    edge @name.ref -> @name.scope
+  }
+}
+
+[
+  (init_declarator value: (identifier) @name)
+  (enumerator value: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A type name used as a type: every `type_identifier` outside the places that declare it.
+(_ (type_identifier) @name) @parent {
+  if (not (or (eq (node-type @parent) "type_definition")
+              (eq (node-type @parent) "pointer_declarator")
+              (eq (node-type @parent) "array_declarator")
+              (eq (node-type @parent) "function_declarator")
+              (eq (node-type @parent) "parenthesized_declarator")
+              (eq (node-type @parent) "struct_specifier")
+              (eq (node-type @parent) "union_specifier")
+              (eq (node-type @parent) "enum_specifier"))) {
+    node @name.ref
+    attr (@name.ref) node_reference = @name
+    edge @name.ref -> @name.scope
+  }
+}
+
+(type_definition type: (type_identifier) @name) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member access references
+
+; `x.member` and `x->member`: member is looked up in the members of what x leads to. `x` is a
+; variable, or itself a member access, an index or a dereference of one.
+(field_expression field: (field_identifier) @member) @selector {
+  node @selector.ref
+  node @selector.dot
+  attr (@selector.ref) node_reference = @member
+  attr (@selector.dot) push_symbol = "."
+  edge @selector.ref -> @selector.dot
+}
+
+[
+  (subscript_expression argument: [(identifier) (field_expression)] @inner) @forward
+  (pointer_expression argument: [(identifier) (field_expression)] @inner) @forward
+  (parenthesized_expression
+    (pointer_expression argument: [(identifier) (field_expression)]) @inner) @forward
+] {
+  node @forward.ref
+  edge @forward.ref -> @inner.ref
+}
+
+(field_expression
+  argument: [
+    (identifier)
+    (field_expression)
+    (subscript_expression argument: [(identifier) (field_expression)])
+    (pointer_expression argument: [(identifier) (field_expression)])
+    (parenthesized_expression (pointer_expression argument: [(identifier) (field_expression)]))
+  ] @operand) @selector {
+  edge @selector.dot -> @operand.ref
+}

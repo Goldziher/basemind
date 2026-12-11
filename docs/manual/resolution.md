@@ -58,7 +58,12 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
-  the within-file stack-graphs rules below.
+  the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
+  name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
+  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
+  its scope, so a use before a later declaration of the same name binds to it, and a member reached
+  through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. PHP, D and SCSS have no query and
+  resolve nothing.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -97,6 +102,18 @@ the rows per grade, before any filter.
   files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
   the imported package directory) links those files, but a name declared in another file or package
   stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
+- **C.** Stack-graphs rules bind within one file: functions, global and local variables, parameters,
+  typedef names, enumerators and `#define` macros (object-like and function-like), with function,
+  block and `for` scoping. A declaration is visible from its declarator on (an initializer sees the
+  name it initializes), and an inner declaration shadows an outer one; file-scope names are visible
+  in the whole file. `struct`, `union` and `enum` tags are a namespace of their own, so `struct s` never
+  binds to a variable `s`, and a `goto` binds to the label of its function, never to a variable of
+  the same name. `v.field`, `p->field`, `a[i].field` and `(*p).field` resolve through a variable,
+  parameter or field whose declared type is a typedef name or a `struct` or `union` tag of the
+  file, nested access included; a cast or a call as the left side stays unresolved. Both branches of
+  `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
+  a header is not found: a quoted `#include` is a file edge of the import graph (a system include
+  is not), and the file's non-`static` file-scope names are its exports.
 - **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
   variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
