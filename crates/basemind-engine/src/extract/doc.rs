@@ -222,7 +222,7 @@ pub(crate) mod source;
 
 #[path = "doc_map.rs"]
 mod map;
-use map::{entity_category_str, keyword_algorithm_str, map_language_confidences, metadata_pairs, warning_lines};
+use map::{entity_rows, keyword_rows, map_language_confidences, metadata_pairs, summary_row, warning_lines};
 
 /// Caller-supplied knobs for document extraction.
 ///
@@ -524,38 +524,14 @@ pub(crate) fn extract_unembedded(
     let metadata = metadata_pairs(&result.metadata);
     let processing_warnings = warning_lines(&result.processing_warnings);
 
-    let keywords: Vec<DocKeyword> = result
-        .extracted_keywords
-        .unwrap_or_default()
-        .into_iter()
-        .map(|k| DocKeyword {
-            text: k.text,
-            score: k.score,
-            algorithm: keyword_algorithm_str(&k.algorithm).to_string(),
-        })
-        .collect();
+    let keywords = keyword_rows(result.extracted_keywords.unwrap_or_default());
 
-    let mut entities: Vec<DocEntity> = result
-        .entities
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| DocEntity {
-            category: entity_category_str(e.category).into_owned(),
-            text: e.text,
-            start: e.start,
-            end: e.end,
-            confidence: e.confidence,
-        })
-        .collect();
+    let mut entities = entity_rows(result.entities.unwrap_or_default());
     if chunked.from_source {
         source::place_entities(&chunked.content, &mut entities);
     }
 
-    let summary = result.summary.map(|s| DocSummary {
-        text: s.text,
-        strategy: s.strategy.to_string(),
-        token_count: s.token_count,
-    });
+    let summary = result.summary.map(summary_row);
 
     let language_confidences = map_language_confidences(result.detected_language_confidences.unwrap_or_default());
 
@@ -595,107 +571,9 @@ pub(crate) enum ComponentDoc {
     Failed(String),
 }
 
-/// Extract `path` through an installed document helper, and chunk its text with the core's chunker.
-/// The helper answers text, never chunks: the plain-text arm is exactly the built-in source chunker
-/// (a `.txt` document comes out byte-identical either way), while Markdown and notebooks are cut
-/// linearly because the built-in path cuts them where xberg's splitter says.
-pub(crate) fn extract_with_component(
-    path: &Path,
-    rel: &str,
-    mime_type: &str,
-    config: &DocConfig,
-    extractor: &dyn crate::extract::doc_seam::DocumentExtractor,
-) -> ComponentDoc {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return ComponentDoc::Failed(format!("{rel}: {error}")),
-    };
-    let outcomes = extractor.extract(&[crate::extract::doc_seam::DocumentInput {
-        path: rel,
-        mime_type,
-        bytes: &bytes,
-    }]);
-    let [outcome] = outcomes.as_slice() else {
-        return ComponentDoc::Failed(format!(
-            "{rel}: the documents helper answered {} outcomes for one file",
-            outcomes.len()
-        ));
-    };
-    match outcome {
-        crate::extract::doc_seam::DocumentOutcome::Declined(_) => ComponentDoc::NotUsed,
-        crate::extract::doc_seam::DocumentOutcome::Failed(reason) => ComponentDoc::Failed(reason.clone()),
-        crate::extract::doc_seam::DocumentOutcome::Extracted(extracted) => {
-            match doc_from_text(path, mime_type, &extracted.text, &extracted.warnings, config) {
-                Ok(doc) => ComponentDoc::Extracted(Box::new(doc)),
-                Err(error) => ComponentDoc::Failed(format!("{rel}: {error}")),
-            }
-        }
-    }
-}
-
-/// Turn a helper's text into the document the blob store holds: the content, the chunks the core's
-/// chunker cuts, and the vectors [`embed_extracted`] adds.
-fn doc_from_text(
-    path: &Path,
-    mime_type: &str,
-    text: &str,
-    warnings: &[String],
-    config: &DocConfig,
-) -> Result<FileMapDoc, ExtractError> {
-    let budget = text::ChunkBudget::new(std::time::Duration::from_secs(config.extraction_timeout_secs));
-    let embed = embedding_requested(config);
-    let (chunks, dense) = match source::shape(mime_type) {
-        Some(shape) => {
-            let limits = source::ChunkLimits {
-                max_characters: config.max_characters,
-                overlap: config.overlap,
-                max_chunks: config.max_chunks_per_document,
-                budget: &budget,
-            };
-            source::chunks(text, shape, &limits, embed)?
-        }
-        None => linear_chunks(path, mime_type, text, config, embed, &budget)?,
-    };
-    let doc = FileMapDoc {
-        schema_ver: SCHEMA_VER,
-        mime_type: mime_type.to_string(),
-        content: text.to_string(),
-        metadata: Vec::new(),
-        detected_languages: Vec::new(),
-        chunks,
-        embedding_model: String::new(),
-        embedding_dim: 0,
-        keywords: Vec::new(),
-        entities: Vec::new(),
-        summary: None,
-        language_confidences: Vec::new(),
-        config_digest: String::new(),
-        linear_chunked: false,
-        text_fallback: false,
-        embed_failed: false,
-        processing_warnings: warnings.to_vec(),
-    };
-    Ok(embed_extracted(path, Extracted { doc, dense }, config))
-}
-
-/// The linear chunker over the helper's text, with source lines looked up in the file.
-fn linear_chunks(
-    path: &Path,
-    mime_type: &str,
-    content: &str,
-    config: &DocConfig,
-    embed: bool,
-    budget: &text::ChunkBudget,
-) -> Result<(Vec<DocChunk>, Vec<String>), ExtractError> {
-    let inputs: Vec<text::ChunkInput<'_>> =
-        crate::extract::doc_guard::linear_chunk_spans(content, config.max_characters, config.overlap)
-            .into_iter()
-            .map(|(start, end)| text::ChunkInput::of_span(content, start, end))
-            .collect();
-    let embed = embed && inputs.len() <= config.max_chunks_per_document;
-    let source = text::read_text_source(path, mime_type);
-    text::build_chunks(content, mime_type, source.as_deref(), inputs, embed, budget)
-}
+#[path = "doc_component.rs"]
+mod component;
+pub(crate) use component::extract_with_component;
 
 /// Give an [`Extracted`] document its vectors, in this process. An embedder that cannot load or run
 /// leaves the document indexed without vectors: it is still found by the lexical lane, and the vector

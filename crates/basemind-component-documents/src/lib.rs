@@ -10,7 +10,7 @@
 //! the host runs its built-in extractor; a file that does not parse is `Failed` with the reason, so
 //! the host records one degraded document instead of losing the scan.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use basemind_component_protocol::{
     BasemindComponent, BatchFile, Capability, ComponentCallError, Describe, ExtractBatch, ExtractBatchResult,
@@ -180,23 +180,55 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime, String> {
 
 /// The `documents` component.
 #[derive(Default)]
-pub struct DocumentsComponent;
+pub struct DocumentsComponent {
+    /// The configuration generation the host last configured this session under; `None` until a
+    /// `Configure` arrives, when the host's unconfigured generation (`0`) is what a batch carries.
+    configured: Mutex<Option<u64>>,
+}
 
 impl DocumentsComponent {
     /// A component with nothing to configure: the corpus arrives with each batch.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// One extraction batch: an outcome per file, in request order.
     fn extract_batch(&self, batch: &ExtractBatch, body: &[u8]) -> ExtractBatchResult {
+        if let Some(reason) = self.stale_batch(batch) {
+            return ExtractBatchResult {
+                items: (0..batch.files.len())
+                    .map(|_| ExtractOutcome::Failed(reason.clone()))
+                    .collect(),
+                reads: Vec::new(),
+            };
+        }
         let items = batch.files.iter().map(|file| outcome(file, body)).collect();
         ExtractBatchResult {
             items,
             // Every file travels in the body; the helper reads nothing outside its batch.
             reads: Vec::new(),
         }
+    }
+
+    /// Why this batch was built under another configuration generation, or `None` when it agrees.
+    ///
+    /// A batch names the generation its host built it under so a re-`Configure` between pipelined
+    /// calls cannot be missed (`ExtractBatch::config_id`): extracting under a configuration the host
+    /// has already replaced would answer text every caller has stopped expecting.
+    fn stale_batch(&self, batch: &ExtractBatch) -> Option<String> {
+        let expected = self
+            .configured
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or(0);
+        (batch.config_id != expected).then(|| {
+            format!(
+                "the batch was built under configuration generation {} but this session is configured for \
+                 generation {expected}",
+                batch.config_id
+            )
+        })
     }
 }
 
@@ -260,9 +292,18 @@ impl BasemindComponent for DocumentsComponent {
     fn call(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, ComponentCallError> {
         let request = decode_request(header).map_err(|error| ComponentCallError::new(error.to_string()))?;
         let response = match request {
-            // A documents helper has no session state and no corpus to replace; the shared
-            // conformance suite sends `Index`, and an empty corpus is what it already has.
-            Request::Configure(_) => Response::Configured,
+            // A documents helper has no corpus to replace, but it does record the configuration
+            // generation: an `Extract` batch built under another generation is refused (see
+            // [`DocumentsComponent::stale_batch`]).
+            Request::Configure(configure) => {
+                *self
+                    .configured
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(configure.config_id);
+                Response::Configured
+            }
+            // The shared conformance suite sends `Index`, and an empty corpus is what this component
+            // already has.
             Request::Index(_) => Response::Indexed,
             Request::Extract(batch) => Response::Extracted(self.extract_batch(&batch, body)),
             Request::Resolve(_) | Request::ResolveModule(_) => {

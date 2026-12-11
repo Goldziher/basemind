@@ -321,6 +321,38 @@ fn should_forget_a_failed_install_between_passes() {
     }
 }
 
+/// The documents proxy starts a pass the same way. The store outlives one pass under the watcher and
+/// the daemon, so a verify that failed before the component was installed is attempted again by the
+/// next drive instead of being remembered for the store's life.
+#[cfg(feature = "documents")]
+#[test]
+fn should_forget_a_failed_documents_install_between_passes() {
+    const DOCUMENTS: &str = "documents";
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::DocumentHelperProxy::new(Arc::clone(&supervisor), DOCUMENTS, "xberg");
+    let documents = [DocumentInput {
+        path: "docs/a.txt".to_owned(),
+        mime_type: "text/plain",
+        source: b"a",
+    }];
+    let reply = supervisor.extract(DOCUMENTS, "xberg", &documents);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Failed(reason) if reason == "unavailable"),
+        "{:?}",
+        reply.items
+    );
+    assert!(supervisor.remembers_failure(DOCUMENTS));
+    basemind_engine::extract::doc_seam::DocumentExtractor::begin_pass(&proxy);
+    assert!(
+        !supervisor.remembers_failure(DOCUMENTS),
+        "the proxy reached the supervisor"
+    );
+}
+
 /// A submodule lookup carries the package file the stitch already resolved.
 #[test]
 fn should_carry_the_package_of_a_submodule_lookup() {

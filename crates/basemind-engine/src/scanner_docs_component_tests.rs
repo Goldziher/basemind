@@ -80,6 +80,9 @@ fn extract(dir: &Path, store: &Store, rel: &str, documents: &DocumentsConfig, fi
 fn an_installed_extractor_answers_first_and_a_failure_degrades_only_its_document() {
     crate::store::init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
+    // ~keep Every fixture in this file has distinct bytes. The blob store is content-addressed under a
+    // ~keep process-global isolated cache, and cargo runs these tests in parallel: two files with the
+    // ~keep same bytes are one blob, written and read by two tests at once.
     std::fs::write(dir.path().join("good.txt"), b"built in\n").expect("write good");
     std::fs::write(dir.path().join("bad.txt"), b"the built-in text\n").expect("write bad");
     std::fs::write(dir.path().join("declined.txt"), b"declined by the helper\n").expect("write declined");
@@ -118,7 +121,7 @@ fn an_installed_extractor_answers_first_and_a_failure_degrades_only_its_document
 fn without_an_extractor_the_built_in_path_answers() {
     crate::store::init_isolated_cache();
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("notes.txt"), b"the built-in text\n").expect("write");
+    std::fs::write(dir.path().join("notes.txt"), b"the built-in text, unhelped\n").expect("write");
     let store = Store::open(dir.path(), crate::store::VIEW_WORKING).expect("open");
     assert!(store.document_extractor().is_none(), "no host installed in a unit test");
     let documents = DocumentsConfig {
@@ -127,8 +130,66 @@ fn without_an_extractor_the_built_in_path_answers() {
     };
     let filters = filters_for(documents.clone());
     let (content, degraded) = extract(dir.path(), &store, "notes.txt", &documents, &filters);
-    assert_eq!(content, "the built-in text\n");
+    assert_eq!(content, "the built-in text, unhelped\n");
     assert!(!degraded);
+}
+
+/// A drive begins the helper's pass once, so a verify that failed before the component was installed
+/// is attempted again by the next pass rather than reported missing for the store's life.
+#[test]
+fn a_drive_begins_the_helpers_pass() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Passes(std::sync::Arc<AtomicUsize>);
+
+    impl DocumentExtractor for Passes {
+        fn extract(&self, files: &[DocumentInput<'_>]) -> Vec<DocumentOutcome> {
+            files
+                .iter()
+                .map(|_| DocumentOutcome::Declined("not this fake's question".to_owned()))
+                .collect()
+        }
+
+        fn begin_pass(&self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let mut config = crate::config::ConfigV1::with_defaults();
+    config.documents = DocumentsConfig {
+        embed: false,
+        ..DocumentsConfig::default()
+    };
+    let filters = Filters::build(&config, Vec::new(), crate::scanner_vectors::test_retrieval()).expect("filters");
+    let passes = std::sync::Arc::new(AtomicUsize::new(0));
+    let mut store = Store::open(root, crate::store::VIEW_WORKING)
+        .expect("open")
+        .with_document_extractor(std::sync::Arc::new(Passes(std::sync::Arc::clone(&passes))));
+    let source = crate::scanner::ScanSource::WorkingTree;
+    let scope = crate::scanner_flush::derive_scope(root, &source);
+    let cancel = crate::scanner::ScanCancel::new();
+    let drive = crate::scanner_drive::ScanDrive {
+        root,
+        filters: &filters,
+        source: &source,
+        config: &config,
+        scope: &scope,
+        embed: EmbedMode::Deferred,
+        cancel: &cancel,
+        warmer: None,
+    };
+    let mut stats = crate::scanner::ScanStats::default();
+    let mut observer = crate::scanner_drive::CollectObserver::new();
+    crate::scanner_drive::drive_scan(&drive, &[], &mut store, &mut stats, &mut observer).expect("a drive");
+
+    assert_eq!(
+        passes.load(Ordering::Relaxed),
+        1,
+        "the drive starts the helper's pass, so a failed verify is not remembered for the store's life"
+    );
 }
 
 /// The fake saw each path exactly once, so the assertions above prove the seam was consulted rather

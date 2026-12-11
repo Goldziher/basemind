@@ -533,6 +533,12 @@ where
         .filters
         .doc_phase
         .begin(std::time::Duration::from_secs(drive.filters.doc_phase_budget_secs));
+    // One pass, one failure record: a helper whose verify failed before its component was installed is
+    // attempted again, where the alternative is reporting the miss for the store's life. ~keep
+    #[cfg(feature = "documents")]
+    if let Some(extractor) = store.document_extractor() {
+        extractor.begin_pass();
+    }
     // A fatal index commit failure (disk full, poisoned handle) stops the drive like a cancel: every
     // later commit would fail too. Held as a handle clone because `ctx` borrows the store.
     let index_db = store.index_db.clone();
@@ -635,23 +641,11 @@ where
             );
         }
         let deferred = stats.docs_deferred.saturating_sub(deferred_before);
-        if let Some(summary) = deferral_summary(deferred, drive.filters.doc_phase_budget_secs) {
+        if let Some(summary) = crate::scanner::deferral_summary(deferred, drive.filters.doc_phase_budget_secs) {
             tracing::warn!("{summary}");
         }
     }
     Ok(out)
-}
-
-/// The single end-of-phase line that replaces a warning per deferred document; `None` when nothing
-/// was deferred. Per-file detail stays at debug level.
-#[cfg(feature = "documents")]
-fn deferral_summary(deferred: usize, phase_budget_secs: u64) -> Option<String> {
-    (deferred > 0).then(|| {
-        format!(
-            "{deferred} documents deferred to the next scan (document-phase budget {phase_budget_secs}s \
-             or abandoned-extraction cap reached; see [documents] phase_budget_secs, max_abandoned_extractions)"
-        )
-    })
 }
 
 /// True when `status` is a failure of this attempt rather than a verdict on the file: the stale
@@ -871,9 +865,11 @@ mod tests {
 
     const MB: u64 = 1024 * 1024;
 
+    /// The summary line reports one count for the drive, or nothing when no document was deferred.
     #[cfg(feature = "documents")]
     #[test]
     fn deferral_summary_reports_one_count_or_nothing() {
+        let deferral_summary = crate::scanner::deferral_summary;
         assert_eq!(deferral_summary(0, 1800), None);
         // A drive that began with a non-zero counter reports only its own deferrals.
         assert_eq!(deferral_summary(5usize.saturating_sub(5), 1800), None);
