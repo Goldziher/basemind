@@ -17,6 +17,9 @@ pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
+/// PHP names resolved by mago's names tier.
+#[cfg(feature = "code-intel-php")]
+pub(crate) mod php_mago;
 /// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;

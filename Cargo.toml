@@ -157,7 +157,10 @@ code-intel-stack = ["basemind-engine/code-intel-stack"]
 # omit it; `code-intel` and `full` include it. It adds salsa and ruff's parser and AST crates to the binary.
 code-intel-python = ["basemind-engine/code-intel-python", "code-intel-stack"]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# PHP names resolved by mago's names tier, joined across files through composer's PSR-4 roots.
+code-intel-php = ["basemind-engine/code-intel-php", "code-intel-stack"]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
 
 # The shipped core (ADR-0063): everything that answers without a model or a heavy engine, plus the
 # component host. `full` still links every engine for parity tests and distributors; `scripts/

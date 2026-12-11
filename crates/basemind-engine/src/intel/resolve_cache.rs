@@ -51,6 +51,10 @@ pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
 #[cfg(feature = "code-intel-stack")]
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
+    #[cfg(feature = "code-intel-php")]
+    if lang == "php" {
+        return crate::intel::php_mago::stamp();
+    }
     crate::intel::stackgraph::ruleset_stamp(lang)
 }
 
@@ -63,7 +67,10 @@ pub(crate) fn ruleset_stamp(_lang: LangId) -> u32 {
 /// One stamp over every stack-graph ruleset; `0` when none is compiled in.
 #[cfg(feature = "code-intel-stack")]
 pub(crate) fn rulesets_stamp() -> u32 {
-    crate::intel::stackgraph::rulesets_stamp()
+    let stamp = crate::intel::stackgraph::rulesets_stamp();
+    #[cfg(feature = "code-intel-php")]
+    let stamp = stamp ^ crate::intel::php_mago::stamp();
+    stamp
 }
 
 /// One stamp over every stack-graph ruleset; `0` when none is compiled in.

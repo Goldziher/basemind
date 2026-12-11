@@ -58,7 +58,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
+///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
+pub const RESOLVE_EPOCH: u16 = 18;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,6 +70,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// mago's names tier (PHP).
+    Mago,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// No engine produced facts for the file.
@@ -116,6 +120,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Mago => "mago",
             Self::Locals => "locals",
             Self::None => "none",
         }

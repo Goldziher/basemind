@@ -20,7 +20,7 @@ use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, joi
 use crate::intel::resolver_io;
 
 /// The manifest PHP's autoloader reads.
-const MANIFEST: &str = "composer.json";
+pub(crate) const MANIFEST: &str = "composer.json";
 
 /// Resolves PHP `use` declarations through PSR-4 and the namespace index.
 #[derive(Debug, Default)]
@@ -31,7 +31,7 @@ pub struct PhpNamespaces {
 
 /// A composer manifest's PSR-4 roots: namespace prefix (with its trailing `\`) -> directories.
 #[derive(Debug, Clone, Default)]
-struct Composer {
+pub(crate) struct Composer {
     roots: Vec<(String, Vec<String>)>,
 }
 
@@ -127,23 +127,29 @@ fn psr4_target(
     composer: &Composer,
     specifier: &str,
 ) -> Option<ModuleTarget> {
+    psr4_candidates(manifest_dir, composer, specifier)
+        .into_iter()
+        .find(|candidate| probe.indexed(candidate))
+        .map(|candidate| ModuleTarget::Files(vec![candidate]))
+}
+
+/// The repo-relative files `composer`'s PSR-4 roots map `specifier` to, in the order composer tries
+/// them: the longest matching namespace prefix first, each of its directories in turn.
+pub(crate) fn psr4_candidates(manifest_dir: &str, composer: &Composer, specifier: &str) -> Vec<String> {
     let specifier = specifier.trim_start_matches('\\');
+    let mut candidates = Vec::new();
     for (prefix, dirs) in &composer.roots {
         let Some(remainder) = specifier.strip_prefix(prefix.as_str()) else {
             continue;
         };
         let rel = remainder.replace('\\', "/");
-        for dir in dirs {
-            let Some(base) = root_dir(manifest_dir, dir) else {
-                continue;
-            };
-            let candidate = format!("{}.php", join(&base, &rel));
-            if probe.indexed(&candidate) {
-                return Some(ModuleTarget::Files(vec![candidate]));
-            }
-        }
+        candidates.extend(
+            dirs.iter()
+                .filter_map(|dir| root_dir(manifest_dir, dir))
+                .map(|base| format!("{}.php", join(&base, &rel))),
+        );
     }
-    None
+    candidates
 }
 
 /// A PSR-4 root as a repo-relative directory: composer's `dir` joined to the manifest's own
@@ -158,7 +164,7 @@ fn root_dir(manifest_dir: &str, dir: &str) -> Option<String> {
 
 impl Composer {
     /// The PSR-4 roots of a `composer.json`, longest namespace prefix first.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut roots = Vec::new();
         let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
             return Self::default();

@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "php_resolver": "mago"
       }
     },
     "analysis": {
@@ -919,9 +920,29 @@
           "default": [
             "lib"
           ]
+        },
+        "php_resolver": {
+          "description": "The engine that resolves PHP names. `mago` (default) binds every identifier to its\nfully-qualified name through mago's names tier and joins those names to their declaring\nfiles through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature\nand `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it\nrecomputes the PHP files on the next scan.",
+          "$ref": "#/$defs/PhpResolver",
+          "default": "mago"
         }
       },
       "additionalProperties": false
+    },
+    "PhpResolver": {
+      "description": "The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].",
+      "oneOf": [
+        {
+          "description": "mago's names tier: fully-qualified names joined across files through PSR-4.",
+          "type": "string",
+          "const": "mago"
+        },
+        {
+          "description": "tree-sitter extraction with name-based references.",
+          "type": "string",
+          "const": "tree-sitter"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

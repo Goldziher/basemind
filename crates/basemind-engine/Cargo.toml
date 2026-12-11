@@ -132,7 +132,19 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# PHP names resolved by mago's names tier (`src/intel/php_mago.rs`): every identifier gets its fully-qualified
+# name, joined across files through composer's PSR-4 roots. Tree-sitter extraction stays the fallback. Default
+# and `code-intel-stack`-only builds omit it; `code-intel` and `full` include it.
+code-intel-php = [
+  "code-intel-stack",
+  "dep:mago-allocator",
+  "dep:mago-database",
+  "dep:mago-names",
+  "dep:mago-span",
+  "dep:mago-syntax",
+]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
 
 test-support = []
 
@@ -162,6 +174,12 @@ libc = "0.2"
 # ~keep retag the heap off `VM_MEMORY_IOACCELERATOR`, and `mi_is_in_heap_region`, which proves the binary's allocator.
 libmimalloc-sys = { version = "0.1", features = ["extended"] }
 lru = "0.19.2"
+# ~keep The mago crates release together and share types: one version, pinned exactly (feature `code-intel-php`).
+mago-allocator = { version = "=1.65.1", optional = true }
+mago-database = { version = "=1.65.1", default-features = false, optional = true }
+mago-names = { version = "=1.65.1", optional = true }
+mago-span = { version = "=1.65.1", optional = true }
+mago-syntax = { version = "=1.65.1", optional = true }
 memchr = "2"
 notify = "9"
 nucleo-matcher = "0.3.1"

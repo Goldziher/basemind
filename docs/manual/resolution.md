@@ -59,6 +59,22 @@ the rows per grade, before any filter.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below.
+- **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
+  names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
+  (including group and `function`/`const` imports) and a leading `\` are folded in. A class,
+  interface, trait, enum, function or constant declared in the file is an export keyed by its
+  name, and a use of a name declared in the same file is a `same_file` edge. A use of any other
+  name is joined to its declaring file through the PSR-4 roots of the nearest `composer.json`
+  above the file, then through the namespace index (a name exactly one indexed file declares), and
+  is `imported`; every manifest and candidate file consulted is a probe, so adding the file
+  re-stitches the importer. An unqualified function or constant written in a namespace also tries
+  the global name, as PHP does at run time, the namespaced name winning. Methods, properties
+  and class constants need types, which this tier does not infer, so `$obj->method()` stays
+  name-matched, and so do facades and other `__callStatic` magic and names no root places (vendor
+  packages not indexed). A file mago rejects, one over the size cap and a minified file keep the
+  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
+  or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
+  files on the next scan.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -132,7 +148,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `mago`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over

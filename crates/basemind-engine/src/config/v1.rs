@@ -297,6 +297,24 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The engine that resolves PHP names. `mago` (default) binds every identifier to its
+    /// fully-qualified name through mago's names tier and joins those names to their declaring
+    /// files through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature
+    /// and `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it
+    /// recomputes the PHP files on the next scan.
+    #[serde(default)]
+    pub php_resolver: PhpResolver,
+}
+
+/// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhpResolver {
+    /// mago's names tier: fully-qualified names joined across files through PSR-4.
+    #[default]
+    Mago,
+    /// tree-sitter extraction with name-based references.
+    TreeSitter,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +332,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            php_resolver: PhpResolver::default(),
         }
     }
 }
