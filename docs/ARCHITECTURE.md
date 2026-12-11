@@ -162,6 +162,10 @@ src/
 │   │                         (feature code-intel-python)
 │   ├── xfile.rs            — cross-file stitch (importer binding → export site)
 │   ├── js.rs               — JS/TS via oxc (feature code-intel-js)
+│   ├── external_index/     — opt-in external indexes: artefact discovery, toolchain detection,
+│   │                         the opt-in indexer runner, index-level staleness
+│   ├── scip/               — SCIP index reader, freshness checks and edge ingest
+│   │                         (feature code-intel-scip)
 │   ├── stackgraph.rs       — Python/Java/Bash/C# via .tsg stack-graphs (one parse per file)
 │   ├── stackgraph_scratch.rs — per-thread reusable graph/partial-path/database state
 │   │                         (feature code-intel-stack)
@@ -548,6 +552,45 @@ completeness should trust `total`, not `resolved_total`; a caller wanting precis
 `path:line:column` position (1-based) to its definition, following one cross-file hop when the in-file
 binding is an import, and returns no `definition` (not an error) when the position holds no
 resolved binding.
+
+### External indexes (SCIP)
+
+A language's own indexer (`scip-go`, `scip-typescript`, ...) knows more than any per-file engine: it
+has the compiler's view of the whole project. `[code_intel.external_indexes]` lets a repository use
+such an index, and every part of it is opt-in. With the defaults no index is read, no artefact is
+searched for and no process is spawned; `enabled = true` reads the listed `[[...index]]` entries (or,
+with `auto_detect`, the artefacts discovery finds); `run_indexers` lets `scan --external-indexes` run an
+entry's `command`, which a repository's own `basemind.toml` can never set (the keys are dropped from
+the file layer, like the document-isolation keys).
+
+With feature `code-intel-scip` the stage (`intel/scip/stage.rs`) runs after the module stitch, once the
+per-file engines' edges are in the index:
+
+1. **Read.** `intel/scip/reader.rs` walks the protobuf `Index` straight off the file with a hand-written
+   decoder: the metadata, then one `Document` at a time into a reused buffer, `external_symbols`
+   skipped. Peak memory is the largest document, the symbol table and the definitions table. Lengths
+   are checked before allocating; an index over `max_mb`, a document over 64 MiB, an index with no tool
+   name or whose `project_root` is outside the repository is refused, and a document that does not
+   decode is skipped.
+2. **Verify.** A document is fresh when its recorded `text` equals the file, or, without text, when
+   the file is not newer than the index and a sample of its definitions each sit on the name their
+   symbol ends in. A stale document contributes nothing: its edges are dropped, nothing binds into
+   its definitions, and the per-file engines keep the file. Positions convert to bytes against the
+   file's current bytes in the document's encoding (UTF-8, UTF-16, UTF-32).
+3. **Bind.** Pass one fills the definitions table (interned symbol to every site); pass two turns
+   each fresh document's non-definition occurrences into edges to those sites. A `local N` symbol
+   binds inside its document; a symbol with no site is external and yields no edge.
+4. **Merge.** `IndexWriter::replace_with_scip_edges` makes the index's edges the edges of the uses it
+   covers: the engines' rows at those uses are replaced, the engines' rows at every other use stay,
+   and no use keeps both. SCIP rows carry a one-byte value (`PROVENANCE_SCIP`) in `refs_by_def` and
+   `refs_by_path`; engine rows have an empty one, and readers that only follow edges ignore it.
+
+A use whose SCIP edge is later withdrawn has lost the engine's edge it replaced, so the stage returns
+those files for the caller to resolve again. The ingest is bounded by `stage_timeout_secs` (a timeout
+in the definitions pass emits nothing, one in the reference pass keeps the documents already written)
+and `max_mb`; the stage-memory event `scip_ingest_done` reports the estimated heap of the tables.
+`IndexFingerprint` (path, size, mtime, blake3 of the first and last MiB, `RESOLVE_EPOCH`) is the cheap
+identity of an index file.
 
 ### Known limitation
 

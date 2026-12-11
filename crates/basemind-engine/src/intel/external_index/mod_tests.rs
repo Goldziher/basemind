@@ -1,0 +1,98 @@
+use super::*;
+use crate::config::{ExternalIndexEntry, ExternalIndexesConfig};
+
+fn entry(path: &str, max_mb: u64) -> ExternalIndexEntry {
+    ExternalIndexEntry {
+        path: path.to_string(),
+        format: ExternalIndexFormat::Scip,
+        languages: vec!["go".to_string()],
+        command: None,
+        args: Vec::new(),
+        max_mb,
+    }
+}
+
+#[test]
+fn defaults_read_nothing_even_when_artefacts_exist() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let resolved = resolve_configured(dir.path(), &ExternalIndexesConfig::default());
+    assert!(resolved.is_empty());
+}
+
+#[test]
+fn enabled_without_entries_or_auto_detect_still_reads_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let config = ExternalIndexesConfig {
+        enabled: true,
+        ..ExternalIndexesConfig::default()
+    };
+    assert!(resolve_configured(dir.path(), &config).is_empty());
+}
+
+#[test]
+fn auto_detect_resolves_the_artefacts_it_finds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("index.scip"), b"x").expect("write");
+    let config = ExternalIndexesConfig {
+        enabled: true,
+        auto_detect: true,
+        ..ExternalIndexesConfig::default()
+    };
+    let resolved = resolve_configured(dir.path(), &config);
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(resolved[0].rel, "index.scip");
+    assert!(resolved[0].detected);
+    assert_eq!(resolved[0].status, IndexStatus::Usable);
+}
+
+#[test]
+fn a_missing_entry_is_a_warning_not_a_failure() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = ExternalIndexesConfig {
+        enabled: true,
+        index: vec![entry("gone.scip", 8)],
+        ..ExternalIndexesConfig::default()
+    };
+    let resolved = resolve_configured(dir.path(), &config);
+    assert_eq!(resolved[0].status, IndexStatus::Missing);
+    assert!(
+        resolved[0]
+            .status
+            .warning("gone.scip")
+            .expect("warning")
+            .contains("does not exist")
+    );
+}
+
+#[test]
+fn an_oversized_entry_is_skipped_with_a_warning() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("big.scip"), vec![0u8; 2 * 1024 * 1024]).expect("write");
+    let config = ExternalIndexesConfig {
+        enabled: true,
+        index: vec![entry("big.scip", 1)],
+        ..ExternalIndexesConfig::default()
+    };
+    let resolved = resolve_configured(dir.path(), &config);
+    assert_eq!(
+        resolved[0].status,
+        IndexStatus::TooLarge {
+            size_bytes: 2 * 1024 * 1024,
+            max_bytes: 1024 * 1024
+        }
+    );
+    assert!(
+        resolved[0]
+            .status
+            .warning("big.scip")
+            .expect("warning")
+            .contains("over its max_mb of 1 MiB")
+    );
+}
+
+#[test]
+fn a_usable_entry_has_no_warning() {
+    assert_eq!(IndexStatus::Usable.warning("a.scip"), None);
+}

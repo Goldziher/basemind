@@ -32,6 +32,7 @@ pub fn validate_v1(value: &Value) -> Result<(), ConfigError> {
         return Err(ConfigError::SchemaValidation(errors.join("\n")));
     }
     validate_code_search(value)?;
+    validate_external_indexes(value)?;
     validate_components(value)
 }
 
@@ -111,6 +112,17 @@ fn validate_components(value: &Value) -> Result<(), ConfigError> {
         return Ok(());
     };
     let config: super::ComponentsConfig = serde_json::from_value(table.clone()).map_err(ConfigError::Deserialize)?;
+    config.validate().map_err(ConfigError::SchemaValidation)
+}
+
+/// Enforce the `[code_intel.external_indexes]` invariants the schema cannot express (a non-blank
+/// path, a command for every `args`). An absent table is valid.
+fn validate_external_indexes(value: &Value) -> Result<(), ConfigError> {
+    let Some(table) = value.get("code_intel").and_then(|code_intel| code_intel.get("external_indexes")) else {
+        return Ok(());
+    };
+    let config: super::ExternalIndexesConfig =
+        serde_json::from_value(table.clone()).map_err(ConfigError::Deserialize)?;
     config.validate().map_err(ConfigError::SchemaValidation)
 }
 
