@@ -58,7 +58,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 15: C# names lead on to their declared type, so `x.M()` on a local, field, property, parameter,
+///   `foreach`, `catch` or pattern variable resolves through the members of the type (14 is taken by
+///   the C ruleset).
+pub const RESOLVE_EPOCH: u16 = 15;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

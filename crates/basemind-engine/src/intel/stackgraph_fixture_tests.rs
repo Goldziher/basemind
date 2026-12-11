@@ -528,7 +528,7 @@ fn bash_fixtures_resolve_as_asserted() {
 
 #[test]
 fn csharp_fixtures_resolve_as_asserted() {
-    run_language("csharp", 16);
+    run_language("csharp", 22);
 }
 
 #[test]
