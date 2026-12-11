@@ -153,3 +153,4 @@ them.
 | [0062](0062-workspace-pool-core-in-the-engine.md) | The hot-workspace pool core lives in the engine | Accepted (amends ADR-0039) |
 | [0063](0063-components-are-alef-helpers.md) | Components are alef helpers, built and verified out of process | Accepted |
 | [0064](0064-document-and-semantic-stacks-move-in-slices.md) | The document and semantic stacks move out of the core in slices | Proposed |
+| [0065](0065-the-semantic-helper-owns-the-vector-store.md) | The semantic helper owns the vector store | Proposed |
