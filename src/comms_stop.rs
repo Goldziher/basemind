@@ -96,10 +96,15 @@ pub(crate) fn cmd_comms_stop(json: bool) -> Result<()> {
         left => anyhow::bail!("stop: {}", why_left_running(&paths, &left)),
     };
     let accepted = asked == Asked::Accepted;
+    let workers = stop_embed_workers();
     if json {
         println!(
             "{}",
-            serde_json::json!({ "stopped": accepted, "force_terminated": u8::from(forced) })
+            serde_json::json!({
+                "stopped": accepted,
+                "force_terminated": u8::from(forced),
+                "embed_workers_terminated": workers,
+            })
         );
     } else if forced {
         println!("comms daemon did not answer; terminated it by pid");
@@ -109,6 +114,22 @@ pub(crate) fn cmd_comms_stop(json: bool) -> Result<()> {
         println!("no live comms daemon for {}", paths.comms_dir.display());
     }
     Ok(())
+}
+
+/// Terminate the embedding workers of this data home, which a daemon's stop leaves running: each is
+/// detached, so nothing else ends it. Only a pid recorded by the holder of a live worker lock is
+/// signalled, and the forced kill is sent only while that lock is still held under the same pid.
+/// Returns how many are gone.
+fn stop_embed_workers() -> usize {
+    let workspaces = basemind::data_root::DataRoot::current().workspaces_dir();
+    basemind::cli::embed_worker::running_worker_pids(&workspaces)
+        .into_iter()
+        .filter(|pid| {
+            singleton::force_terminate(*pid, TERM_GRACE, &|| {
+                basemind::cli::embed_worker::running_worker_pids(&workspaces).contains(pid)
+            })
+        })
+        .count()
 }
 
 /// Send the first `Stop`, through a full client so that a healthy daemon sees an ordinary request.

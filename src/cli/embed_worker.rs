@@ -26,6 +26,7 @@
 //! that is killed is resumed by the next one, and `index_status` reports the progress meanwhile.
 
 use std::fs::File;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -257,9 +258,43 @@ struct WorkerLock(File);
 impl WorkerLock {
     /// Take the lock, or `None` when another worker holds it.
     fn take(cache_dir: &Path) -> anyhow::Result<Option<Self>> {
-        let file = open_worker_lock(cache_dir)?;
-        Ok(file.try_lock_exclusive().is_ok().then_some(Self(file)))
+        let mut file = open_worker_lock(cache_dir)?;
+        if file.try_lock_exclusive().is_err() {
+            return Ok(None);
+        }
+        // Recorded under the lock, so a pid read while the lock is held names its holder.
+        file.set_len(0).context("truncate the worker lock")?;
+        write!(file, "{}", std::process::id()).context("record the worker pid")?;
+        Ok(Some(Self(file)))
     }
+}
+
+/// The pid a worker lock file records, `None` for anything but a positive integer.
+fn parse_worker_pid(contents: &str) -> Option<u32> {
+    contents.trim().parse::<u32>().ok().filter(|pid| *pid > 0)
+}
+
+/// The pid of the worker holding the lock of `cache_dir`. A pid a dead worker left behind is
+/// never returned: the lock must be held now, and only its holder writes the file.
+fn held_worker_pid(cache_dir: &Path) -> Option<u32> {
+    if !worker_running(cache_dir) {
+        return None;
+    }
+    parse_worker_pid(&std::fs::read_to_string(cache_dir.join(WORKER_LOCK_FILE)).ok()?)
+}
+
+/// The pids of the embedding workers running under `workspaces_dir` (the `workspaces` directory of
+/// a data home), one per workspace cache dir whose worker lock is held.
+pub fn running_worker_pids(workspaces_dir: &Path) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(workspaces_dir) else {
+        return Vec::new();
+    };
+    let mut pids: Vec<u32> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| held_worker_pid(&entry.path()))
+        .collect();
+    pids.sort_unstable();
+    pids
 }
 
 impl Drop for WorkerLock {

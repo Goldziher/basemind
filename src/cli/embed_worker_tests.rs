@@ -217,3 +217,22 @@ fn the_spawned_worker_without_ids_carries_no_id_flags() {
         .collect();
     assert_eq!(args, ["--root", "/repo", "embed-worker"]);
 }
+
+#[test]
+fn a_worker_lock_file_names_a_pid_only_when_it_holds_a_positive_integer() {
+    for (contents, expected) in [("4242", Some(4242)), (" 7\n", Some(7)), ("0", None), ("", None), ("x1", None)] {
+        assert_eq!(parse_worker_pid(contents), expected, "{contents:?}");
+    }
+}
+
+#[test]
+fn only_a_held_worker_lock_yields_its_recorded_pid() {
+    let workspaces = tempfile::tempdir().expect("workspaces");
+    let live = workspaces.path().join("live");
+    let stale = workspaces.path().join("stale");
+    std::fs::create_dir_all(&stale).expect("stale dir");
+    std::fs::write(stale.join(WORKER_LOCK_FILE), "999999").expect("stale pid");
+    let _held = WorkerLock::take(&live).expect("take").expect("free lock");
+    assert_eq!(running_worker_pids(workspaces.path()), vec![std::process::id()]);
+    assert_eq!(held_worker_pid(&stale), None, "a dead worker's pid is never signalled");
+}

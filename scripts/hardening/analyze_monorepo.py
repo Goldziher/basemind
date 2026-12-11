@@ -232,7 +232,14 @@ def survivor_rule(v: Verdict, records: list[dict[str, Any]], _args: argparse.Nam
     if last is None:
         v.add("M10 no survivors", False, "no survivor sweep recorded")
         return
-    v.add("M10 no survivors", not last["pids"], f"{len(last['pids'])} process(es) of the run outlived `comms stop`")
+    pids = last["pids"]
+    argv = last.get("argv", {})
+    named = ", ".join(f"{p} {' '.join(argv.get(str(p), [])) or '(argv unknown)'}"[:120] for p in pids)
+    v.add(
+        "M10 no survivors",
+        not pids,
+        f"{len(pids)} process(es) of the run outlived `comms stop`" + (f": {named}" if pids else ""),
+    )
 
 
 RULES = (

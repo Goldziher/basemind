@@ -106,6 +106,14 @@ def m9_cell(change: Callable[[list[dict[str, Any]]], None]) -> str:
     return next(rule_verdict(r) for r in verdict.rules if r.name.startswith("M9"))
 
 
+def survivor_detail(survivors: dict[str, Any]) -> str:
+    """The detail M10 gives the healthy run after its survivor record becomes `survivors`."""
+    records = copy.deepcopy(healthy())
+    set_all(records, "survivors", **survivors)
+    verdict = analyze(records, build_parser().parse_args(["unused.ndjson"]))
+    return next(r.detail for r in verdict.rules if r.name.startswith("M10"))
+
+
 def each(records: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     return [r for r in records if r["kind"] == kind]
 
@@ -437,6 +445,16 @@ CASES: list[tuple[str, Callable[[], object], object]] = [
         ["M9"],
     ),
     ("a survivor", lambda: mutated(lambda r: set_all(r, "survivors", pids=[4242])), ["M10"]),
+    (
+        "a survivor is named by its argv",
+        lambda: survivor_detail({"pids": [4242], "argv": {"4242": ["basemind", "embed-worker"]}}),
+        "1 process(es) of the run outlived `comms stop`: 4242 basemind embed-worker",
+    ),
+    (
+        "a survivor without argv is still named",
+        lambda: survivor_detail({"pids": [4242]}),
+        "1 process(es) of the run outlived `comms stop`: 4242 (argv unknown)",
+    ),
 ]
 
 
