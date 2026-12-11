@@ -71,10 +71,11 @@ What the rows say:
   `memory` each build on, so a component that moves one of them out must move the store too or
   the core keeps paying it.
 * **`tokenizer` costs +7.2 MiB** for the real o200k tables.
-* **`code-intel-python` costs +3.1 MiB** (`.text` +0.9): ty, ruff and their salsa pin. That is the
-  floor the `resolver-python` component removes from a `slim` build, and it is small next to a
-  language grammar set or a model — the component split's size argument is about the document and
-  vector tiers, not this one.
+* **`code-intel-python` costs +3.1 MiB** (`.text` +0.9): ty, ruff and their salsa pin. `slim` does
+  not carry it, so that is what a build that wants ty's Python resolution pays, and what the
+  `resolver-python` component keeps out of the core rather than a saving a `slim` build already
+  had. It is small next to a language grammar set or a model — the component split's size argument
+  is about the document and vector tiers, not this one.
 * **`documents-ner` adds 0.26 MiB** over `documents`: the ONNX runtime is already linked by the
   document stack, so the entity model is nearly free in a build that has documents at all.
 * **A no-feature build is 31.7 MiB**, so `slim`'s `comms` + two code-intel lanes cost 16.8 MiB —

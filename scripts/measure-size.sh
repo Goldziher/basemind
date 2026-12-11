@@ -65,11 +65,12 @@ fi
 strip_bytes="$(wc -c <"$staged/basemind" | tr -d ' ')"
 triple="${target:-$(rustc -vV | sed -n 's/^host: //p')}"
 
+label="$features"
+if $no_features; then label="none"; fi
+
 if $json; then
-  label="$features"
-  if $no_features; then label="none"; fi
   printf '{"features":"%s","target":"%s","strip_bytes":%s,"text_bytes":%s}\n' \
     "$label" "$triple" "$strip_bytes" "${text_bytes:-0}"
 else
-  printf '%s\t%s\t%s bytes stripped\t%s bytes text\n' "$features" "$triple" "$strip_bytes" "${text_bytes:-0}"
+  printf '%s\t%s\t%s bytes stripped\t%s bytes text\n' "$label" "$triple" "$strip_bytes" "${text_bytes:-0}"
 fi
