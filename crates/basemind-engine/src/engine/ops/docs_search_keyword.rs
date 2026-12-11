@@ -231,6 +231,15 @@ pub(crate) fn search(
     }
     let store = workspace.store_read();
     let generation = workspace.index_generation.load(std::sync::atomic::Ordering::Relaxed);
+    // A filter whose extractor is off can only come back empty; the gated lane refuses it, and this
+    // one must answer the same, or an empty page would read as "no such documents" (ADR-0064).
+    let refusal = crate::docs_filter::extractor_filter_refusal(
+        &workspace.config.documents,
+        p.entity.as_deref(),
+        p.keywords
+            .as_deref()
+            .is_some_and(|keywords| !keywords.trim().is_empty()),
+    );
     let offset = ranked_offset("docs_search", p.cursor.as_ref(), generation)?;
     let limit = p.limit.unwrap_or(RANKED_LIMIT_DEFAULT);
     let per_doc = p.per_doc.unwrap_or(PER_DOC_DEFAULT);
@@ -347,6 +356,9 @@ pub(crate) fn search(
         false,
         &crate::engine::tokens::BytesPerFour,
     );
+    if let Some(reason) = refusal.filter(|_| ranked.hits.is_empty()) {
+        return Err(EngineError::invalid_argument(format!("`docs_search`: {reason}")));
+    }
     let next_cursor = ranked.next_cursor;
     let mut page = DocsPage {
         // The echoed query is bounded, as the gated lane's ranking bounds it: a pasted megabyte

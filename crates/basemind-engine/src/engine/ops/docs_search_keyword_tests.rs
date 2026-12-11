@@ -192,3 +192,41 @@ fn without_an_extractor_docs_search_answers_a_notice_and_no_documents() {
         answer.page.notice
     );
 }
+
+/// A filter whose extractor is off can never match, so it is refused with the setting to change —
+/// exactly as the gated lane refuses it. An empty page would read as "no such documents".
+#[test]
+fn a_filter_that_can_never_match_is_refused() {
+    crate::store::init_isolated_cache();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Store::open(dir.path(), VIEW_WORKING).expect("open");
+    let ws = workspace(store, dir.path());
+
+    let keywords = ws
+        .docs_search(
+            DocsSearchParams {
+                keywords: Some("zephyr".to_string()),
+                ..params("anything")
+            },
+            &|| false,
+        )
+        .expect_err("a keywords filter with extraction off is refused");
+    assert!(
+        keywords.to_string().contains("[documents.keywords] enabled = true"),
+        "the refusal names the setting: {keywords}"
+    );
+
+    let entity = ws
+        .docs_search(
+            DocsSearchParams {
+                entity: Some("PERSON".to_string()),
+                ..params("anything")
+            },
+            &|| false,
+        )
+        .expect_err("an entity filter with extraction off is refused");
+    assert!(
+        entity.to_string().contains("[documents.ner] enabled = true"),
+        "the refusal names the setting: {entity}"
+    );
+}

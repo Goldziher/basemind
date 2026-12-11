@@ -102,6 +102,11 @@ internal_module!(
 #[cfg(feature = "documents")]
 pub(crate) mod doc_budget;
 internal_module!(
+    /// The `keywords` and `entity` filter rules of `docs_search`, ungated so both document search
+    /// lanes refuse a filter that can never match instead of answering an empty page (ADR-0064).
+    pub mod docs_filter;
+);
+internal_module!(
     /// The `format` family of a MIME type: one mapping both document search lanes filter on, so a
     /// `slim` core's keyword lane accepts the same formats the LanceDB engine does (ADR-0064).
     pub mod docs_mime;

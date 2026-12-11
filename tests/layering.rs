@@ -70,6 +70,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dispatch", Root),
     ("disk_space", Core),
     ("doc_budget", Retrieval),
+    ("docs_filter", Core),
     ("docs_mime", Core),
     ("docs_types", Core),
     ("drift", Core),
