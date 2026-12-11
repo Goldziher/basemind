@@ -174,7 +174,7 @@ impl ModuleResolver {
         match language {
             "rust" => Some(Self::Rust(RustModules::default())),
             "go" => Some(Self::Go(GoModules::default())),
-            "proto" => Some(Self::Proto(ProtoImports)),
+            "proto" => Some(Self::Proto(ProtoImports::default())),
             "starlark" => Some(Self::Starlark(StarlarkLoads)),
             "hcl" | "terraform" => Some(Self::Terraform(TerraformModules::default())),
             "bash" => Some(Self::Shell(ShellSources::default())),
@@ -237,6 +237,10 @@ impl ModuleResolver {
             Self::Shell(resolver) => refs().map_or_else(Join::default, |refs| {
                 resolver.join(store, probe, importer, content_hash, &refs)
             }),
+            #[cfg(feature = "code-intel-proto")]
+            Self::Proto(resolver) => {
+                refs().map_or_else(Join::default, |refs| resolver.join(store, probe, importer, &refs))
+            }
             _ => Join::default(),
         }
     }

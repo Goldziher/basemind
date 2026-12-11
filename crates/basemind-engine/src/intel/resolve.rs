@@ -58,6 +58,13 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-proto")]
+    if precise && lang == "proto" {
+        return match crate::intel::proto_facts::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_proto_fallback(source), reason),
+        };
+    }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
@@ -66,6 +73,12 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
         }
     }
     resolve_via_locals(lang, source)
+}
+
+/// The stack-graph facts of a `.proto` file `protox-parse` gave up on, else the `locals` facts.
+#[cfg(feature = "code-intel-proto")]
+fn resolve_proto_fallback(source: &[u8]) -> FileResolvedRefs {
+    crate::intel::stackgraph::resolve_stackgraph("proto", source).unwrap_or_else(|| resolve_via_locals("proto", source))
 }
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.

@@ -132,7 +132,12 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# Protocol Buffers type references resolved across files by `protox-parse` and protoc's scoping rules
+# (`src/intel/proto_facts.rs`, `proto_join.rs`). The stack-graph rules stay the fallback for a file
+# `protox-parse` cannot parse, so the feature includes `code-intel-stack`.
+code-intel-proto = ["code-intel-stack", "dep:protox-parse", "dep:prost-types"]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-proto"]
 
 test-support = []
 
@@ -172,6 +177,8 @@ oxc_resolver = { version = "11.25.0", optional = true }
 oxc_semantic = { version = "0.161.0", optional = true }
 oxc_span = { version = "0.161.0", optional = true }
 oxc_syntax = { version = "0.161.0", optional = true }
+prost-types = { version = "0.14.0", optional = true }
+protox-parse = { version = "0.10.0", optional = true }
 # ~keep The engine store lock: sync, task-fair, unpoisoned like the async lock it replaced, with
 # ~keep owned `Send` read guards for adapter calls that hold a read across an `.await` (ADR-0039).
 parking_lot = { version = "0.13", features = ["arc_lock", "send_guard"] }
