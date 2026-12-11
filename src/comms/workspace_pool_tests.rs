@@ -487,22 +487,59 @@ fn a_component_without_an_install_command_in_its_reason_owes_none() {
 fn the_re_resolve_scope_is_the_installed_components_languages() {
     let root = Path::new("/repo");
     let (python, rust) = (RelPath::new("pkg/mod.py"), RelPath::new("src/lib.rs"));
-    let files = [(python, "python", "aa"), (rust, "rust", "bb")];
-    let scope = |languages: &[&str]| {
-        language_paths(
-            root,
-            files.iter().map(|(path, language, hash)| (path, *language, *hash)),
-            languages,
-        )
-    };
-    assert_eq!(
-        scope(&["python"]),
-        [(PathBuf::from("/repo/pkg/mod.py"), "aa")],
-        "the scope names each path with the content whose facts the refresh drops"
-    );
+    let files = [(python, "python"), (rust, "rust")];
+    let scope =
+        |languages: &[&str]| language_paths(root, files.iter().map(|(path, language)| (path, *language)), languages);
+    assert_eq!(scope(&["python"]), [PathBuf::from("/repo/pkg/mod.py")]);
     assert!(
         scope(&[]).is_empty(),
         "a component with no language scope re-resolves nothing"
+    );
+}
+
+/// A component the daemon owes outlives the sidecar a later scoped pass overwrites, and only a
+/// successful install or a config that stops allowing it clears the obligation.
+#[test]
+fn a_component_obligation_outlives_the_sidecar_until_an_install_settles_it() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let workspace = workspace_with_sources();
+    let target = WorkspaceTarget::at(workspace.path());
+    let config = ConfigV1::with_defaults();
+    let reason = "component `resolver-python` is not installed; install it with \
+                  `basemind component install resolver-python`";
+    let status = sidecar_with_component(reason);
+
+    // The pass that fell back records it.
+    assert_eq!(
+        pool.owed_component(&target, Some(&status), &config).as_deref(),
+        Some("resolver-python")
+    );
+    // A later scoped pass of another language overwrites the sidecar without resolving Python: the
+    // daemon must still owe the install.
+    assert_eq!(
+        pool.owed_component(&target, None, &config).as_deref(),
+        Some("resolver-python"),
+        "the obligation survives a sidecar that no longer names it"
+    );
+    // A failed install settles nothing, so the next scan retries it.
+    assert_eq!(
+        pool.owed_component(&target, None, &config).as_deref(),
+        Some("resolver-python")
+    );
+    // A successful install clears it; nothing is owed until a pass falls back again.
+    pool.settle_owed(target.key());
+    assert_eq!(pool.owed_component(&target, None, &config), None);
+
+    // A config edit that stops allowing the install drops the obligation too.
+    let _ = pool.owed_component(&target, Some(&status), &config);
+    let mut refused = ConfigV1::with_defaults();
+    refused.components.install = ComponentInstall::Never;
+    assert_eq!(pool.owed_component(&target, None, &refused), None);
+    assert_eq!(
+        pool.owed_component(&target, None, &config),
+        None,
+        "a dropped obligation is not resurrected by the previous config"
     );
 }
 
@@ -522,6 +559,42 @@ fn a_hosted_rescan_reaches_the_component_install_hook() {
         pool.install_checks(),
         1,
         "a hosted scan takes the same after-scan path as a socket rescan"
+    );
+}
+
+/// A refresh writes the import graph under a hosted session's feet: it advances the generation the
+/// stack's cached caches and cursors are keyed by, so the session rebuilds them instead of serving
+/// the edges of the engine that fell back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refresh_advances_the_hosted_stacks_generation() {
+    store::init_isolated_cache();
+    let pool = std::sync::Arc::new(WorkspacePool::new(DEFAULT_HOT_CAP));
+    let workspace = workspace_with_sources();
+    pool.rescan(workspace.path(), None, false, false, &ScanCancel::default())
+        .expect("scan workspace");
+    let shared = hosted_stack(&pool, workspace.path()).await;
+    let generation = |shared: &crate::mcp::ServedWorkspace| {
+        shared
+            .workspace
+            .index_generation
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let before = generation(&shared);
+
+    let root = canonical(&workspace);
+    let (stats, cancelled) = pool
+        .refresh_resolution(
+            crate::workspace_target::WorkspaceTarget::at(&root),
+            &[root.join("alpha.rs")],
+            &ScanCancel::default(),
+        )
+        .expect("refresh resolution");
+    assert!(!cancelled);
+    assert_eq!(stats.updated, 0, "the refresh re-extracts nothing");
+    assert_eq!(
+        generation(&shared),
+        before + 1,
+        "the warm stack's caches are keyed by this generation"
     );
 }
 

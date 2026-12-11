@@ -204,13 +204,25 @@ fn resolved_blob_round_trips_and_missing_reads_none() {
     assert_eq!(read.as_ref(), Some(&refs), "resolution blob round-trips exactly");
 
     // What the component refresh does: the next pass must miss, so it recomputes the facts.
-    store.forget_resolved(&hash_hex);
+    store.forget_resolved(&hash_hex).expect("drop the cached facts");
     assert!(!store.blob_path_rref_hex(&hash_hex).exists(), "the blob is gone");
     assert_eq!(
         store.read_resolved_by_hex(&hash_hex).expect("read after forgetting"),
         None,
         "forgotten facts read back as absent"
     );
+    store
+        .forget_resolved(&hash_hex)
+        .expect("a blob that is already gone is not an error");
+
+    // A blob that is present but cannot be removed is an error, never a silent miss: the pass it
+    // serves would read the facts it was meant to replace and change nothing. ~keep
+    std::fs::create_dir(store.blob_path_rref_hex(&hash_hex)).expect("block the blob path");
+    assert!(
+        store.forget_resolved(&hash_hex).is_err(),
+        "a blob that cannot be dropped is an error"
+    );
+    std::fs::remove_dir(store.blob_path_rref_hex(&hash_hex)).expect("unblock the blob path");
 
     let missing = store.read_resolved_by_hex(&"e".repeat(64)).expect("read missing");
     assert_eq!(missing, None, "absent resolution blob reads back as None");

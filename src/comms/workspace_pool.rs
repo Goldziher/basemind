@@ -75,6 +75,20 @@ impl StackSlot {
     pub(crate) fn warm(&self) -> bool {
         self.slot.try_lock().is_ok_and(|slot| slot.is_some())
     }
+
+    /// Advance the served workspace's generation after a pass wrote resolution rows without a full
+    /// scan, so its cached import graph, symbol ids and cursors are rebuilt.
+    ///
+    /// Non-blocking by construction, like [`Self::warm`] and [`Self::shed`]: a held lock is a stack
+    /// being built or handed out, and that stack is built over the current index anyway.
+    pub(crate) fn index_changed(&self) {
+        let Ok(held) = self.slot.try_lock() else {
+            return;
+        };
+        if let Some(hosted) = held.as_ref() {
+            hosted.shared().workspace.note_index_changed();
+        }
+    }
 }
 
 /// The hosted read stacks of every hot workspace, keyed by workspace id. A workspace can leave the
@@ -157,6 +171,12 @@ impl HostedStacks for ReadStacks {
             *held = None;
         }
     }
+
+    fn index_changed(&self, key: &str) {
+        if let Some(slot) = self.get(key) {
+            slot.index_changed();
+        }
+    }
 }
 
 /// The daemon's cleanup signal: the engine core raises it after a pass that displaced artifacts and
@@ -195,6 +215,11 @@ pub(crate) struct WorkspacePool {
     /// The workspaces a background component install is running for, by pool key: one per
     /// workspace, so a rescan that lands mid-download joins it instead of repeating it.
     component_installs: Mutex<AHashSet<String>>,
+    /// The component each workspace's scan reported falling back from, by pool key. The status
+    /// sidecar says the same for the pass that wrote it, but a later scoped pass of another language
+    /// overwrites `resolution_degraded` without resolving the component's files, so the obligation
+    /// lives here until an install succeeds or the config stops allowing it.
+    component_owed: Mutex<AHashMap<String, String>>,
     /// How many scans consulted [`Self::spawn_component_install`]. The test seam for the daemon's
     /// after-scan wiring: a build with no component lock has nothing else to observe.
     #[cfg(test)]
@@ -243,6 +268,7 @@ impl WorkspacePool {
             stacks,
             cleanup,
             component_installs: Mutex::new(AHashSet::new()),
+            component_owed: Mutex::new(AHashMap::new()),
             #[cfg(test)]
             install_checks: AtomicUsize::new(0),
         }
@@ -561,8 +587,8 @@ impl WorkspacePool {
     ///
     /// The daemon turns background installs on ([`crate::components::wire::set_background_installs`]),
     /// so no scan it serves waits on a download: the scan records the fallback in its status sidecar,
-    /// and this installs the component and re-resolves the affected files afterwards. Nothing is
-    /// spawned unless [`install_owed`] finds a component the workspace's `[components]` lets `auto`
+    /// and this installs the component and re-resolves the affected files afterward. Nothing is
+    /// spawned unless [`Self::owed_component`] names one the workspace's `[components]` lets `auto`
     /// install, and unless no install for this workspace is running already; the workspace's claim
     /// ends with the task, whatever it ends with, so a failed install is retried by the next scan.
     ///
@@ -575,7 +601,7 @@ impl WorkspacePool {
         self.install_checks.fetch_add(1, Ordering::Relaxed);
         let status = read_status_sidecar(&target.cache_dir());
         let config = self.config_for(target);
-        let Some(component) = install_owed(status.as_ref(), &config) else {
+        let Some(component) = self.owed_component(target, status.as_ref(), &config) else {
             return;
         };
         if !self.begin_component_install(target.key()) {
@@ -627,8 +653,8 @@ impl WorkspacePool {
     }
 
     /// The install half of [`Self::spawn_component_install`]: download and verify the component, then
-    /// name the indexed files of its languages and drop their cached resolution facts. `None` means
-    /// there is nothing to re-resolve. Blocking and network-bound: only ever on an install slot.
+    /// name the indexed files of its languages. `None` means there is nothing to re-resolve. Blocking
+    /// and network-bound: only ever on an install slot.
     fn install_component(&self, target: &WorkspaceTarget, component: &str) -> Option<Vec<PathBuf>> {
         let registry = match crate::components::Registry::embedded(&crate::components::RegistryOptions::from_config()) {
             Ok(Some(registry)) => registry,
@@ -645,9 +671,12 @@ impl WorkspacePool {
             }
         };
         if let Err(error) = registry.install(component) {
+            // The obligation stays: the next scan retries it. ~keep
             tracing::warn!(component, %error, "background component install failed");
             return None;
         }
+        // Installed: the workspace owes nothing until a later pass falls back again. ~keep
+        self.settle_owed(target.key());
         let paths = self.language_paths(target, component);
         if paths.is_empty() {
             tracing::info!(
@@ -659,9 +688,8 @@ impl WorkspacePool {
         Some(paths)
     }
 
-    /// The refresh half of [`Self::spawn_component_install`]: re-resolve `paths` on a scan slot once
-    /// their cached facts are gone. A failure is logged, never raised — this runs off the request
-    /// path, with nobody to answer.
+    /// The refresh half of [`Self::spawn_component_install`]: re-resolve `paths` on a scan slot. A
+    /// failure is logged, never raised — this runs off the request path, with nobody to answer.
     fn refresh_languages(&self, target: &WorkspaceTarget, component: &str, paths: &[PathBuf]) {
         let cancel = self.scan_cancel();
         match self.refresh_resolution(target, paths, &cancel) {
@@ -676,10 +704,9 @@ impl WorkspacePool {
         }
     }
 
-    /// The absolute paths of `target`'s indexed files whose language `component` resolves, with the
-    /// cached facts of their contents dropped: the install changed which engine answers without
-    /// changing a byte or `RESOLVE_EPOCH`, so the resolve cache cannot tell the fallback's facts from
-    /// the component's and the refresh must recompute them.
+    /// The absolute paths of `target`'s indexed files whose language `component` resolves: what the
+    /// refresh after its install re-resolves. Joined against the ENTRY's root, not the target's: the
+    /// store opened the canonical path, and the scanner strips exactly that prefix from its paths.
     fn language_paths(&self, target: &WorkspaceTarget, component: &str) -> Vec<PathBuf> {
         let languages = crate::components::wire::component_languages(component);
         if languages.is_empty() {
@@ -690,21 +717,47 @@ impl WorkspacePool {
         };
         let _busy = entry.begin_busy();
         let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-        // The ENTRY's root, not the target's: the store opened the canonical path, and the scanner
-        // strips exactly that prefix from the paths it is handed.
-        let files = language_paths(
+        language_paths(
             &entry.root,
             store
                 .index
                 .files
                 .iter()
-                .map(|(path, file)| (path, file.language.as_str(), file.hash_hex.as_str())),
+                .map(|(path, file)| (path, file.language.as_str())),
             languages,
-        );
-        for (_, hash) in &files {
-            store.forget_resolved(hash);
+        )
+    }
+
+    /// The component this workspace owes an install for, recording the one the pass just named.
+    ///
+    /// The status sidecar says what the last pass fell back from, and a later scoped pass of another
+    /// language overwrites it without resolving the component's files, so the obligation is kept
+    /// beside the workspace until an install succeeds. A config edit that stops allowing `auto` (or
+    /// disables the component) drops it; the next pass that reports a fallback records it again.
+    fn owed_component(
+        &self,
+        target: &WorkspaceTarget,
+        status: Option<&StatusSidecar>,
+        config: &ConfigV1,
+    ) -> Option<String> {
+        let mut owed = self.component_owed.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(named) = install_owed(status, config) {
+            owed.insert(target.key().to_owned(), named);
         }
-        files.into_iter().map(|(path, _)| path).collect()
+        let component = owed.get(target.key()).cloned()?;
+        if config.components.install != ComponentInstall::Auto || !config.components.allows(&component) {
+            owed.remove(target.key());
+            return None;
+        }
+        Some(component)
+    }
+
+    /// The install succeeded: the workspace owes nothing until a later pass falls back again.
+    fn settle_owed(&self, key: &str) {
+        self.component_owed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
     }
 
     /// The workspace's resolved config: the hot entry's snapshot, else the file on disk. A hot entry
@@ -766,20 +819,19 @@ fn install_owed(status: Option<&StatusSidecar>, config: &ConfigV1) -> Option<Str
     config.components.allows(&component).then_some(component)
 }
 
-/// The absolute paths under `root` of the files whose language is in `languages`, with the content
-/// hash each was indexed under. A component with no language scope selects nothing: a re-resolve
-/// cannot be aimed at it.
+/// The absolute paths under `root` of the files whose language is in `languages`. A component with
+/// no language scope selects nothing: a re-resolve cannot be aimed at it.
 fn language_paths<'a>(
     root: &Path,
-    files: impl Iterator<Item = (&'a RelPath, &'a str, &'a str)>,
+    files: impl Iterator<Item = (&'a RelPath, &'a str)>,
     languages: &[&str],
-) -> Vec<(PathBuf, &'a str)> {
+) -> Vec<PathBuf> {
     if languages.is_empty() {
         return Vec::new();
     }
     files
-        .filter(|(_, language, _)| languages.contains(language))
-        .map(|(path, _, hash)| (root.join(path.to_path_buf()), hash))
+        .filter(|(_, language)| languages.contains(language))
+        .map(|(path, _)| root.join(path.to_path_buf()))
         .collect()
 }
 

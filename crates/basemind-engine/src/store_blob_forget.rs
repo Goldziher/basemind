@@ -6,7 +6,7 @@
 //! so an installed component's facts and a fallback's are indistinguishable to it.
 
 use crate::hashing;
-use crate::store::Store;
+use crate::store::{Store, StoreError};
 use crate::store_blob_backend::BlobTier;
 
 impl Store {
@@ -17,15 +17,21 @@ impl Store {
     /// [`crate::intel::resolve_cache`] cannot tell the fallback's facts from the component's. The
     /// refresh that follows an install forgets them instead
     /// ([`crate::scanner_incremental::scan_paths_forcing_resolve_with_sink`]). The blob is
-    /// content-addressed, so every path holding the same bytes is recomputed once. A blob that is
-    /// already gone (or unremovable) is not an error: the next pass misses either way.
-    pub fn forget_resolved(&self, hash_hex: &str) {
+    /// content-addressed, so every path holding the same bytes is recomputed once.
+    ///
+    /// # Errors
+    ///
+    /// A blob that is present but cannot be removed. Reporting success there would be a lie: the
+    /// pass it serves would read the facts it was meant to replace, and the refresh would change
+    /// nothing. A blob that is already gone (or a hash no blob could be named by) is `Ok`: there is
+    /// nothing left to miss.
+    pub fn forget_resolved(&self, hash_hex: &str) -> Result<(), StoreError> {
         let Some(hash) = hashing::from_hex(hash_hex) else {
-            return;
+            return Ok(());
         };
-        match (*self.blobs).delete(BlobTier::Rref, &hash) {
-            Ok(()) => self.blob_presence.invalidate(),
-            Err(error) => tracing::debug!(%error, hash = hash_hex, "forget_resolved: could not drop the cached facts"),
-        }
+        // `delete` treats an absent blob as done, in both layouts. ~keep
+        (*self.blobs).delete(BlobTier::Rref, &hash)?;
+        self.blob_presence.invalidate();
+        Ok(())
     }
 }

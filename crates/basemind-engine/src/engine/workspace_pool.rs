@@ -96,6 +96,10 @@ pub trait HostedStacks: Send + Sync {
     /// The config `key`'s stack was built from no longer applies: drop it once its last connection
     /// has left.
     fn config_changed(&self, key: &str);
+    /// `key`'s index changed under its hosted read stack without a full scan (a component refresh
+    /// wrote resolution rows): advance the generation the session's cached import graph, symbol ids
+    /// and cursors are keyed by, or a live session keeps serving the previous engine's edges.
+    fn index_changed(&self, key: &str);
 }
 
 /// The host's signal raised after a pass displaced artifacts, so the host can reclaim the orphaned
@@ -561,58 +565,6 @@ impl WorkspacePool {
         self.rescan_as(target, paths, full, embed, verify, &self.scan_cancel)
     }
 
-    /// Re-resolve `paths` without re-extracting the tree: the refresh a component install owes,
-    /// whose new engine the content-addressed resolve cache cannot see. The caller has already
-    /// dropped the cached facts of those paths ([`Store::forget_resolved`]); this runs the resolve
-    /// lane over exactly them and records the pass's resolution summary.
-    ///
-    /// Returns the stats and whether the pass was cancelled, as [`Self::rescan_as`] does.
-    pub fn refresh_resolution(
-        &self,
-        target: impl Into<WorkspaceTarget>,
-        paths: &[PathBuf],
-        cancel: &ScanCancel,
-    ) -> Result<(ScanStats, bool), WorkspacePoolError> {
-        let target = target.into();
-        // The blob sweep must not reap what this pass writes, exactly as for any other scan. ~keep
-        let _scanning = self.blob_gc.scanning();
-        let entry = self.get_or_open(&target)?;
-        entry.touch();
-        let busy_guard = entry.begin_busy();
-        let outcome = {
-            let config = entry.config();
-            let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
-            let scanned = scanner::scan_paths_forcing_resolve_with_sink(
-                &self.events,
-                &entry.root,
-                &mut store,
-                &config,
-                paths,
-                EmbedMode::Deferred,
-                cancel,
-                &mut scanner::NullObserver,
-                crate::retrieval_wiring::backend(),
-            );
-            // Before the scan's error propagates, as in `scan_entry`: a poisoned handle fails every
-            // later commit for the life of the daemon. ~keep
-            self.recover_poisoned_index(&entry, &mut store);
-            let report = scanned?;
-            if report.stats.displaced_artifacts() || std::mem::take(&mut store.reset_stale_schema) {
-                self.notify_cleanup();
-            }
-            Ok((report.stats, report.cancelled))
-        };
-        if entry.evict_after_scan.swap(false, std::sync::atomic::Ordering::AcqRel) {
-            // The pass is over and its store guard is gone: retire the entry the way every other
-            // eviction does, so a concurrent open of the root finds the index lock free. ~keep
-            let key = entry.key.to_owned();
-            drop(busy_guard);
-            drop(entry);
-            self.evict_and_report(&key);
-        }
-        outcome
-    }
-
     /// Replace a poisoned code-index handle (a failed flush or commit; see
     /// [`IndexDb::is_poisoned`](crate::index::IndexDb::is_poisoned)) by reopening the database,
     /// which replays the journal into a fresh handle. When the reopen fails the entry is flagged
@@ -928,6 +880,11 @@ impl WorkspacePool {
         self.len() == 0
     }
 }
+
+/// The component refresh ([`WorkspacePool::refresh_resolution`]) lives beside the pool, as a child
+/// module so it keeps the pool's private seams.
+#[path = "refresh_resolution.rs"]
+mod refresh;
 
 #[cfg(test)]
 #[path = "workspace_pool_tests.rs"]
