@@ -9,6 +9,21 @@ A helper is an out-of-process child. The core spawns it only when a scan needs i
 archive against `components.lock.json` before it runs, and kills it on its deadline or memory
 ceiling. A crash fails that one batch; the scan carries on with the built-in engine.
 
+## Components today
+
+| Component | Covers | Engine |
+|---|---|---|
+| `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
+| `documents` | Markdown (`.md`, `.markdown`), plain text (`.txt`, `.log`) and Jupyter notebooks (`.ipynb`) | xberg |
+
+`documents` answers the extracted text of a file, not chunks: the core cuts what it receives with its
+own chunker, which is why the helper and the built-in extractor agree on a plain-text document
+chunk for chunk. A format the helper does not cover is declined, and the built-in extractor answers
+it. A file the helper tried and failed to extract is logged with the reason and counted under
+`docs_degraded`, and the scan carries on with the built-in text rather than losing the document. This
+release still links xberg in the core; moving the scan pipeline onto the helper is the next slice
+(#855).
+
 ## `basemind component`
 
 | Command | Job |

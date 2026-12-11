@@ -64,9 +64,78 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_two() {
-    // 2 adds `ResolveModule`/`Modules`; the host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 2);
+fn the_protocol_version_is_three() {
+    // 3 adds `Extract`/`Extracted`; the host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 3);
+}
+
+/// A document batch round trips with each outcome its answer can carry: extracted text with its
+/// counts, a declined file and a failed one.
+#[test]
+fn a_document_batch_and_its_answer_round_trip() {
+    let batch = ExtractBatch {
+        config_id: 3,
+        engine: "xberg".to_string(),
+        files: vec![
+            BatchFile {
+                path: "docs/guide.md".to_string(),
+                language: "text/markdown".to_string(),
+                digest: "0123456789abcdef".to_string(),
+                start: 0,
+                len: 24,
+            },
+            BatchFile {
+                path: "docs/photo.png".to_string(),
+                language: "image/png".to_string(),
+                digest: "fedcba9876543210".to_string(),
+                start: 24,
+                len: 8,
+            },
+        ],
+    };
+    let encoded = encode_request(&Request::Extract(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Extract(batch));
+
+    let answer = ExtractBatchResult {
+        items: vec![
+            ExtractOutcome::Extracted {
+                text: "# Guide\n\nInstall it.\n".to_string(),
+                pages: 0,
+                ocr_pages: 0,
+                warnings: vec!["html: nested past the depth limit".to_string()],
+            },
+            ExtractOutcome::Declined("images are not covered".to_string()),
+            ExtractOutcome::Failed("the notebook does not parse".to_string()),
+        ],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Extracted(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Extracted(answer));
+}
+
+/// The counts and warnings are optional on the wire, so a component that has neither still answers
+/// a well-formed outcome.
+#[test]
+fn an_extracted_outcome_with_only_its_text_decodes() {
+    let value = serde_json::json!({
+        "extracted": {
+            "items": [{ "extracted": { "text": "hi" } }],
+            "reads": []
+        }
+    });
+    let bytes = rmp_serde::to_vec_named(&value).expect("encode");
+    let Response::Extracted(answer) = decode_response(&bytes).expect("decode") else {
+        panic!("an extraction answer");
+    };
+    assert_eq!(
+        answer.items,
+        vec![ExtractOutcome::Extracted {
+            text: "hi".to_string(),
+            pages: 0,
+            ocr_pages: 0,
+            warnings: Vec::new(),
+        }]
+    );
 }
 
 /// A module batch round trips, defaults included, and one unanswered lookup stays `None`.

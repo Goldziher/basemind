@@ -15,10 +15,10 @@ the upstream stack-graphs project, maintained in-tree because upstream targets a
 tree-sitter. The fork root-caused and fixed two upstream panics and drops the C-FFI, serde,
 sqlite, and visualization modules basemind doesn't use. It backs the Python/Java half of the
 code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resolution) below).
-`basemind-component-protocol` is a component's vocabulary (ADR-0063);
-`basemind-component-resolver-python` is the one engine shipped as a component today, and
-`basemind-component-conformance` drives any component binary through the producer contract
-([components-conformance.md](components-conformance.md)).
+`basemind-component-protocol` is a component's vocabulary (ADR-0063); the components shipped today
+are `basemind-component-resolver-python` (ty's module resolver) and `basemind-component-documents`
+(the document tier's text extraction, #855), and `basemind-component-conformance` drives any
+component binary through the producer contract ([components-conformance.md](components-conformance.md)).
 
 > This document describes the system as-built. For *why* a given decision was made and which
 > alternatives were rejected, see the Architecture Decision Records in [`adr/`](adr/README.md).
@@ -284,8 +284,8 @@ src/
 ├── render.rs, hashing.rs, watcher.rs                   — supporting modules
 
 crates/                    — workspace members: basemind-agents (agent launch), basemind-engine,
-                             basemind-component-protocol, -resolver-python and -conformance
-                             (ADR-0063) and the vendored tree-sitter-0.26 stack-graphs fork
+                             basemind-component-protocol, -resolver-python, -documents and
+                             -conformance (ADR-0063) and the vendored tree-sitter-0.26 stack-graphs fork
                              (stack-graphs, tree-sitter-graph, tree-sitter-stack-graphs,
                              lsp-positions)
 ```

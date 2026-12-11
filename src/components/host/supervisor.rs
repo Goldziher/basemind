@@ -5,13 +5,10 @@
 //! `max_in_flight` calls at a time. Every call carries a deadline; a child that misses it is
 //! killed, which is the protocol's only cancellation (ADR-0063 point 4). A batch that fails
 //! because the child died is not fatal to its siblings: the in-flight batch degrades and each of
-//! its files is retried alone once, mirroring #848's "a member that crashed the helper is retried
-//! alone once".
-//!
-//! The restart budget is the supervisor's, not alef's: a crash drops the session's child, counts
-//! one restart, and the next call spawns a fresh one through a fresh alef manager. Past
-//! `restart_budget` the component is unavailable for the rest of the supervisor's life (one scan),
-//! with no further spawns.
+//! its files is retried alone once (#848). The restart budget is the supervisor's, not alef's: a
+//! crash drops the session's child, counts one restart, and the next call spawns a fresh one
+//! through a fresh alef manager. Past `restart_budget` the component is unavailable for the rest of
+//! the supervisor's life (one scan), with no further spawns.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -28,6 +25,11 @@ use basemind_component_protocol::{
 use super::sidecar::{AlefOpener, validate_identity};
 use super::{ComponentLimits, HelperOpener, HostError, Limits, OpenRequest, Sidecar};
 use crate::components::{InstallPolicy, Installed, Registry};
+
+#[path = "supervisor_documents.rs"]
+mod documents_impl;
+
+pub use documents_impl::{DocumentInput, ExtractReply};
 
 /// One module lookup a module component answers: the importer, the specifier as extracted, and
 /// the `from … import x` submodule shape.
@@ -856,23 +858,28 @@ fn call_timed(
 /// Split `inputs` into chunks of at most the file and byte caps, returning the indices of files
 /// larger than the byte cap on their own (they are declined, never sent).
 fn plan(inputs: &[BatchInput<'_>], limits: &Limits) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let sizes: Vec<usize> = inputs.iter().map(|input| input.source.len()).collect();
+    plan_sizes(&sizes, limits)
+}
+
+/// [`plan`] over bare sizes, for a batch whose files are documents rather than sources.
+fn plan_sizes(sizes: &[usize], limits: &Limits) -> (Vec<Vec<usize>>, Vec<usize>) {
     let mut chunks = Vec::new();
     let mut oversized = Vec::new();
     let mut current = Vec::new();
     let mut bytes = 0usize;
     let max_files = limits.max_batch_files.max(1);
-    for (index, input) in inputs.iter().enumerate() {
-        if input.source.len() > limits.max_batch_bytes {
+    for (index, size) in sizes.iter().copied().enumerate() {
+        if size > limits.max_batch_bytes {
             oversized.push(index);
             continue;
         }
-        let would_exceed =
-            current.len() >= max_files || (!current.is_empty() && bytes + input.source.len() > limits.max_batch_bytes);
+        let would_exceed = current.len() >= max_files || (!current.is_empty() && bytes + size > limits.max_batch_bytes);
         if would_exceed {
             chunks.push(std::mem::take(&mut current));
             bytes = 0;
         }
-        bytes += input.source.len();
+        bytes += size;
         current.push(index);
     }
     if !current.is_empty() {

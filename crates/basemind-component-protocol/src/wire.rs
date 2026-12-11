@@ -83,6 +83,8 @@ pub enum Request {
     Index(ModuleIndex),
     /// Resolve a batch of import specifiers to the files they name.
     ResolveModule(ModuleBatch),
+    /// Extract the text of a batch of documents.
+    Extract(ExtractBatch),
     /// Release resources and exit.
     Shutdown,
 }
@@ -100,6 +102,8 @@ pub enum Response {
     Indexed,
     /// The batch's targets, one per input item in request order.
     Modules(ModuleBatchResult),
+    /// The batch's extraction outcomes, one per input file in request order.
+    Extracted(ExtractBatchResult),
     /// The component is shutting down.
     ShuttingDown,
 }
@@ -160,6 +164,63 @@ pub struct ResolveBatchResult {
     /// Paths the component read outside the batch, so the host folds them into `resolver_io` and
     /// keeps the incremental re-stitch exact.
     pub reads: Vec<ProbeRecord>,
+}
+
+/// A batch of documents to extract, the document tier's question to a helper.
+///
+/// Members are independent: a file that does not parse fails alone. The batch reuses [`BatchFile`]
+/// for its files, so `language` carries the file's MIME type here — the document tier names a
+/// content type where the resolve tier names a language, and the range, path and digest mean the
+/// same in both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the text from.
+    pub engine: String,
+    /// The documents, each naming a range of the request body.
+    pub files: Vec<BatchFile>,
+}
+
+/// The outcomes of one [`ExtractBatch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractBatchResult {
+    /// One outcome per input file, in request order.
+    pub items: Vec<ExtractOutcome>,
+    /// Paths the component read outside the batch. A documents helper reads none: its files arrive
+    /// in the body, and an empty list is a truthful answer rather than a missing one.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// What became of one document in a batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractOutcome {
+    /// The document's text, exactly as the extracting engine rendered it, so the host can cut it
+    /// into chunks without a second parse.
+    Extracted {
+        /// The extracted text. Empty only when the document held none.
+        text: String,
+        /// Pages the document has, 0 for a format that has none.
+        #[serde(default)]
+        pages: u32,
+        /// Pages whose text came from OCR, 0 when none did.
+        #[serde(default)]
+        ocr_pages: u32,
+        /// Why the document was extracted only in part, in plain words.
+        #[serde(default)]
+        warnings: Vec<String>,
+    },
+    /// The component does not cover this document; the host falls back to its built-in extractor.
+    Declined(String),
+    /// The component tried and failed; the host records the reason and falls back for this file.
+    Failed(String),
 }
 
 /// The corpus a module resolver answers over: the repository's indexed Python sources.

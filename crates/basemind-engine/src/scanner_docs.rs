@@ -277,8 +277,7 @@ pub(crate) fn extract_and_persist_doc(
 
     let mut doc_config = doc_config_from(cfg, resources, embed);
     doc_config.phase = Some(Arc::clone(&filters.doc_phase));
-    let mut doc: FileMapDoc =
-        extract_doc(abs, Some(mime_type), &doc_config).with_context(|| format!("extract document {rel}"))?;
+    let (mut doc, degraded_by_component) = extract_document(store, rel, abs, mime_type, &doc_config)?;
     // xberg read the file by path after `hash` was taken from an earlier read; a blob stored under
     // that hash must describe those bytes, or a later revert to them would reuse the wrong text.
     if file_stamp(abs) != Some(read_stamp) {
@@ -289,7 +288,43 @@ pub(crate) fn extract_and_persist_doc(
         .write_doc(hash, &doc)
         .map_err(|error| ExtractError::DocDeferred(format!("write doc blob for {rel}: {error:#}")))?;
 
-    Ok(Some(pending_from_doc(&doc, rel, cfg, embed, false)))
+    let mut batch = pending_from_doc(&doc, rel, cfg, embed, false);
+    batch.degraded |= degraded_by_component;
+    Ok(Some(batch))
+}
+
+/// The document at `abs`, from the installed helper when there is one and the built-in extractor
+/// otherwise, plus whether the helper failed on this document.
+///
+/// A helper that declines a document is not a failure: the built-in extractor is the answer it asked
+/// for. A helper that fails is logged with the reason and the install hint, and the document is
+/// marked degraded so the scan summary counts it — the scan carries on with the built-in text rather
+/// than losing the file (ADR-0063, #855).
+fn extract_document(
+    store: &Store,
+    rel: &str,
+    abs: &Path,
+    mime_type: &str,
+    doc_config: &DocConfig,
+) -> Result<(FileMapDoc, bool), anyhow::Error> {
+    use crate::extract::doc::ComponentDoc;
+    let builtin = || extract_doc(abs, Some(mime_type), doc_config).with_context(|| format!("extract document {rel}"));
+    let Some(extractor) = store.document_extractor() else {
+        return builtin().map(|doc| (doc, false));
+    };
+    match crate::extract::doc::extract_with_component(abs, rel, mime_type, doc_config, extractor.as_ref()) {
+        ComponentDoc::Extracted(doc) => Ok((*doc, false)),
+        ComponentDoc::NotUsed => builtin().map(|doc| (doc, false)),
+        ComponentDoc::Failed(reason) => {
+            tracing::warn!(
+                rel,
+                reason = %reason,
+                "the documents helper failed; the built-in extractor answers this document \
+                 (install it with `basemind component install documents`)"
+            );
+            builtin().map(|doc| (doc, true))
+        }
+    }
 }
 
 /// `(size, mtime)` of the file at `abs` now, as `read_working_tree` reports them for a read.
@@ -459,6 +494,10 @@ pub(crate) fn flush_document_batches(
     let scanned: ahash::AHashSet<String> = batches.into_iter().map(|batch| batch.rel_path).collect();
     doc_rows::sync_document_rows(store, config, filters, &scanned, budget)
 }
+
+#[cfg(test)]
+#[path = "scanner_docs_component_tests.rs"]
+mod component_tests;
 
 #[cfg(test)]
 #[path = "scanner_docs_security_tests.rs"]

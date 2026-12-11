@@ -59,7 +59,6 @@ permissions:
 env:
   # Must speak the lock schema the embedded alef runtime reads; bump with the crate pins.
   ALEF_VERSION: "0.135.12"
-  COMPONENT: resolver-python
 
 jobs:
   # ~keep alef refuses a plan made on another host for Apple and MSVC targets, so each host family
@@ -188,11 +187,13 @@ jobs:
         run: |
           set -euo pipefail
           ALEF="$ALEF_BIN"
-          # The plan decides per row: an unchanged component is reused from the previous lock and
-          # builds nothing here, so the archive, budget and SBOM steps only run when a record exists.
-          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
-          "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
-            --output dist/components --unsigned --plan dist/plan.json
+          # The plan decides per row: an unchanged component is reused and builds nothing here, so
+          # the archive, budget and SBOM steps only run when at least one record exists.
+          for COMPONENT in resolver-python documents; do
+            "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
+            "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
+              --output dist/components --unsigned --plan dist/plan.json
+          done
           if compgen -G "dist/components/*.record.json" > /dev/null; then
             mise exec -- python3 scripts/check_component_budgets.py dist/components
             mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom

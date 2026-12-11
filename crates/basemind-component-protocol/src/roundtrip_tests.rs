@@ -162,6 +162,36 @@ fn module_batch() -> impl Strategy<Value = ModuleBatch> {
     })
 }
 
+fn extract_batch() -> impl Strategy<Value = ExtractBatch> {
+    (any::<u64>(), text(), proptest::collection::vec(batch_file(), 0..4)).prop_map(|(config_id, engine, files)| {
+        ExtractBatch {
+            config_id,
+            engine,
+            files,
+        }
+    })
+}
+
+fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
+    let extracted = (
+        text(),
+        any::<u32>(),
+        any::<u32>(),
+        proptest::collection::vec(text(), 0..3),
+    )
+        .prop_map(|(text, pages, ocr_pages, warnings)| ExtractOutcome::Extracted {
+            text,
+            pages,
+            ocr_pages,
+            warnings,
+        });
+    prop_oneof![
+        extracted,
+        text().prop_map(ExtractOutcome::Declined),
+        text().prop_map(ExtractOutcome::Failed),
+    ]
+}
+
 fn request() -> impl Strategy<Value = Request> {
     let configure = (any::<u64>(), text(), text()).prop_map(|(config_id, fingerprint, toml)| {
         Request::Configure(Configure {
@@ -186,7 +216,15 @@ fn request() -> impl Strategy<Value = Request> {
         });
     let resolve_module = module_batch().prop_map(Request::ResolveModule);
     let index = proptest::collection::vec(text(), 0..5).prop_map(|files| Request::Index(ModuleIndex { files }));
-    prop_oneof![configure, resolve, index, resolve_module, Just(Request::Shutdown)]
+    let extract = extract_batch().prop_map(Request::Extract);
+    prop_oneof![
+        configure,
+        resolve,
+        index,
+        resolve_module,
+        extract,
+        Just(Request::Shutdown)
+    ]
 }
 
 fn outcome() -> impl Strategy<Value = FileOutcome> {
@@ -208,11 +246,17 @@ fn response() -> impl Strategy<Value = Response> {
         proptest::collection::vec(text(), 0..4),
     )
         .prop_map(|(targets, reads)| Response::Modules(ModuleBatchResult { targets, reads }));
+    let extracted = (
+        proptest::collection::vec(extract_outcome(), 0..3),
+        proptest::collection::vec(probe(), 0..3),
+    )
+        .prop_map(|(items, reads)| Response::Extracted(ExtractBatchResult { items, reads }));
     prop_oneof![
         Just(Response::Configured),
         Just(Response::Indexed),
         resolved,
         modules,
+        extracted,
         Just(Response::ShuttingDown)
     ]
 }

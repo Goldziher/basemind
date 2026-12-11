@@ -350,6 +350,31 @@ impl Store {
         &self.root
     }
 
+    /// The document extractor an installed component backs, if the host set one.
+    ///
+    /// The document pass asks it before the extractor compiled into the core: a `Declined` answer or
+    /// no extractor at all runs the built-in extractor, and a failure falls back to it for that one
+    /// document (ADR-0063, #855).
+    #[cfg(feature = "documents")]
+    #[must_use]
+    pub fn document_extractor(&self) -> Option<&std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>> {
+        self.document_extractor.as_ref()
+    }
+
+    /// Install `extractor` as the document pass's first extractor, replacing any earlier one.
+    ///
+    /// Set once per store, when the host opens the workspace and knows which components are
+    /// installed; the production wiring is [`Store::open`]'s host lookup.
+    #[cfg(feature = "documents")]
+    #[must_use]
+    pub fn with_document_extractor(
+        mut self,
+        extractor: std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>,
+    ) -> Self {
+        self.document_extractor = Some(extractor);
+        self
+    }
+
     /// The workspace cache directory holding this view's file map, lock and status.
     pub fn basemind_dir(&self) -> &Path {
         &self.basemind_dir
@@ -483,6 +508,8 @@ impl Store {
             index,
             index_db: Some(index_db),
             module_resolver: crate::intel::module_seam::host_resolver(root),
+            #[cfg(feature = "documents")]
+            document_extractor: crate::extract::doc_seam::host_extractor(root),
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]
@@ -664,6 +691,8 @@ impl Store {
             index,
             index_db,
             module_resolver: None,
+            #[cfg(feature = "documents")]
+            document_extractor: None,
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]

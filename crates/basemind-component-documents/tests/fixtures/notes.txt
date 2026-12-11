@@ -1,0 +1,30 @@
+Field notes on the document extraction tier.
+
+A plain text file is its own extraction. The core reads the bytes, cuts them at paragraph
+boundaries, and records the line range every chunk came from. Nothing is rewritten on the way, so a
+reader can seek to the chunk's first line in the file and find the same text there.
+
+The chunker prefers a break at a blank line. When the window holds no blank line, it breaks at the
+end of a line; when the overlap holds no line start, it breaks at a word boundary. A line longer
+than the window is cut at whitespace, so a minified log still produces bounded chunks.
+
+This paragraph exists to push the fixture past a thousand characters, so the text is cut into more
+than one chunk and the line ranges in the recorded answer have something to describe. Climate
+models, crop yields and rainfall patterns are not the subject here; the subject is the chunker, and
+the way a paragraph of ordinary prose becomes two chunks with a small overlap between them.
+
+The overlap is measured in characters and snapped to a line start. A chunk never begins inside a
+word it did not open, and the next chunk's first line is the line the overlap landed on. A reader
+looking at the two chunks sees the repeated tail lines, which is what makes a passage that spans
+the break still searchable from either side.
+
+Records are different. A line is a record in a CSV or NDJSON file, so the break is always at a line
+end and the overlap is zero: repeating half a record would make a chunk that parses as neither one
+record nor the next, and a CSV field in double quotes may hold a line break, so the break waits for
+the closing quote before it counts as a record end.
+
+Trees are different again. JSON, YAML and TOML group by indentation, so the break goes before the
+least indented line in the back half of the window, as long as that line does not close a block. A
+chunk then tends to hold whole top-level entries, and a `}` or `]` stays with the entry it closes.
+
+The end.

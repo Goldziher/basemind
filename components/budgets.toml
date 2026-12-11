@@ -8,7 +8,16 @@
 # The first measurement (resolver-python 0.35.0, aarch64-apple-darwin): 1.7 MiB archive, 4.7 MiB
 # payload. Raise a budget with a reason in the commit, and only after checking the core's own gate
 # (#844) is still met.
+#
+# documents 0.35.0, aarch64-apple-darwin: the release binary is 18 722 272 bytes (17.9 MiB), and a
+# `tar -czf` of the binary alone is 5 643 626 bytes (5.4 MiB) — the archive a package writes adds a
+# manifest and licences to the same payload. The budgets round that up with ~15 % headroom (7.0 and
+# 21.0 MiB).
 
 [budgets.resolver-python]
 archive_mb = 10
 payload_mb = 32
+
+[budgets.documents]
+archive_mb = 7
+payload_mb = 21

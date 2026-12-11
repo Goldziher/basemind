@@ -127,6 +127,119 @@
       },
       "required": ["component", "version", "input_hash", "protocol", "capabilities"]
     },
+    "ExtractBatch": {
+      "description": "A batch of documents to extract, the document tier's question to a helper.\n\nMembers are independent: a file that does not parse fails alone. The batch reuses [`BatchFile`]\nfor its files, so `language` carries the file's MIME type here — the document tier names a\ncontent type where the resolve tier names a language, and the range, path and digest mean the\nsame in both.",
+      "type": "object",
+      "properties": {
+        "config_id": {
+          "description": "The configuration generation this batch was built under; a component refuses a batch whose\nid does not match the session's `Configure`, so a re-Configure between pipelined calls\ncannot be missed.",
+          "type": "integer",
+          "format": "uint64",
+          "default": 0,
+          "minimum": 0
+        },
+        "engine": {
+          "description": "The engine id the host expects the text from.",
+          "type": "string"
+        },
+        "files": {
+          "description": "The documents, each naming a range of the request body.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BatchFile"
+          }
+        }
+      },
+      "required": ["engine", "files"]
+    },
+    "ExtractBatchResult": {
+      "description": "The outcomes of one [`ExtractBatch`].",
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "One outcome per input file, in request order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExtractOutcome"
+          }
+        },
+        "reads": {
+          "description": "Paths the component read outside the batch. A documents helper reads none: its files arrive\nin the body, and an empty list is a truthful answer rather than a missing one.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProbeRecord"
+          }
+        }
+      },
+      "required": ["items", "reads"]
+    },
+    "ExtractOutcome": {
+      "description": "What became of one document in a batch.",
+      "oneOf": [
+        {
+          "description": "The document's text, exactly as the extracting engine rendered it, so the host can cut it\ninto chunks without a second parse.",
+          "type": "object",
+          "properties": {
+            "extracted": {
+              "type": "object",
+              "properties": {
+                "ocr_pages": {
+                  "description": "Pages whose text came from OCR, 0 when none did.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "default": 0,
+                  "minimum": 0
+                },
+                "pages": {
+                  "description": "Pages the document has, 0 for a format that has none.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "default": 0,
+                  "minimum": 0
+                },
+                "text": {
+                  "description": "The extracted text. Empty only when the document held none.",
+                  "type": "string"
+                },
+                "warnings": {
+                  "description": "Why the document was extracted only in part, in plain words.",
+                  "type": "array",
+                  "default": [],
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["text"]
+            }
+          },
+          "additionalProperties": false,
+          "required": ["extracted"]
+        },
+        {
+          "description": "The component does not cover this document; the host falls back to its built-in extractor.",
+          "type": "object",
+          "properties": {
+            "declined": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["declined"]
+        },
+        {
+          "description": "The component tried and failed; the host records the reason and falls back for this file.",
+          "type": "object",
+          "properties": {
+            "failed": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["failed"]
+        }
+      ]
+    },
     "FileOutcome": {
       "description": "What became of one file in a batch.",
       "oneOf": [
@@ -388,6 +501,17 @@
           "required": ["resolve_module"]
         },
         {
+          "description": "Extract the text of a batch of documents.",
+          "type": "object",
+          "properties": {
+            "extract": {
+              "$ref": "#/$defs/ExtractBatch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["extract"]
+        },
+        {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
@@ -482,6 +606,17 @@
           },
           "additionalProperties": false,
           "required": ["modules"]
+        },
+        {
+          "description": "The batch's extraction outcomes, one per input file in request order.",
+          "type": "object",
+          "properties": {
+            "extracted": {
+              "$ref": "#/$defs/ExtractBatchResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["extracted"]
         },
         {
           "description": "The component is shutting down.",

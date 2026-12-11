@@ -63,7 +63,8 @@ and refuses a component with no entry. A budget is a ceiling: raise it in the sa
 explains the cost, after checking the core's own gate (#844) is still met.
 
 The first measurement (`resolver-python` 0.35.0, `aarch64-apple-darwin`): 1.7 MiB archive,
-4.7 MiB payload.
+4.7 MiB payload. `documents` 0.35.0 on the same triple: 5.4 MiB archive, 17.9 MiB payload — its
+budget rounds that with ~15 % headroom.
 
 ## Signing keys
 

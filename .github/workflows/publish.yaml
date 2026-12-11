@@ -247,8 +247,10 @@ jobs:
           if [ "$COMPONENT_RELEASE" = "true" ] && [ "$COMPONENT_SIGNED" = "true" ]; then
             required+=("components.lock.json")
             for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz")
-              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz.cdx.json")
+              for component in resolver-python documents; do
+                required+=("basemind-component-${component}-${version}-${triple}.tar.gz")
+                required+=("basemind-component-${component}-${version}-${triple}.tar.gz.cdx.json")
+              done
             done
           fi
 
