@@ -67,15 +67,27 @@ The first measurement (`resolver-python` 0.35.0, `aarch64-apple-darwin`): 1.7 Mi
 
 ## Signing keys
 
-`alef.toml` carries the trusted public keys in `[crates.component_distribution] public_keys`; two
-keys are trusted at once for rotation. Fill both slots before enabling `COMPONENT_RELEASE`:
+`alef.toml` carries the trusted public keys under `[crates.component_distribution.public_keys]`,
+keyed by key id; two keys are trusted at once so a rotation never strands a core that predates the
+new key. The current key is `bm-2026-a`, generated 2026-12-11 (Ed25519); its private half is the
+`COMPONENT_SIGNING_KEY` environment secret and `COMPONENT_SIGNING_KEY_ID` names it. Add the next
+key beside it before it is used, and remove a retired key only in a core release that follows the
+last one trusting it:
 
 ```toml
-[crates.component_distribution]
-url_template = "https://github.com/Goldziher/basemind/releases/download/v{version}/{artifact}"
-artifact_name_template = "basemind-component-{component}-{version}-{target}.tar.gz"
-public_keys = { "bm-2026-a" = "<PEM>", "bm-2027-b" = "<PEM>" }
+[crates.component_distribution.public_keys]
+"bm-2026-a" = """
+-----BEGIN PUBLIC KEY-----
+<pem>
+-----END PUBLIC KEY-----
+"""
+"bm-2027-b" = """..."""   # the next key, added before it signs anything
 ```
+
+The private half exists only as the environment secret: it is imported into the `release`
+environment's signing job, which runs no build, and no workflow step passes it to `cargo`, `rustc`
+or a container. The `build` job asserts it is unset, so a future edit that leaked the environment
+into the build fails the run instead of exposing the key.
 
 ### Rotation
 

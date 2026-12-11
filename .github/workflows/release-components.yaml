@@ -70,6 +70,18 @@ jobs:
       - name: Setup mise
         uses: xberg-io/actions/setup-mise@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
 
+      # ~keep The signing key exists in this workflow only as the `release` environment's secret;
+      # ~keep this job builds with cargo, rustc and a container, so the key must not be reachable
+      # ~keep from it. The check fails a future edit that adds the environment here (ADR-0063).
+      - name: Assert the signing key is not in the build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${COMPONENT_SIGNING_KEY:-}" ] || [ -n "${COMPONENT_SIGNING_KEY_ID:-}" ]; then
+            echo "::error::the component signing key reached the build job; it belongs to the release environment's sign job only"
+            exit 1
+          fi
+
       - name: Install alef
         run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
       - name: Plan
