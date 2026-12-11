@@ -65,6 +65,7 @@ pub mod stale;
 pub(crate) mod symbol_id_cache;
 pub mod telemetry;
 pub mod term_index;
+mod term_index_disk;
 pub mod timing;
 pub mod tokens;
 pub mod tool_args;
