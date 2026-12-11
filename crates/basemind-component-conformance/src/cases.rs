@@ -8,7 +8,7 @@
 
 use alef_component_runtime::stdio::{MAX_FRAME_SIZE, STDIO_BINARY_PROTOCOL_VERSION};
 use basemind_component_protocol::sidecar::{METHOD_CALL, pack_call};
-use basemind_component_protocol::{ModuleIndex, Request, Response, decode_describe};
+use basemind_component_protocol::{ModuleIndex, Request, decode_describe};
 
 use crate::error::CaseError;
 use crate::identity::{Identity, validate_descriptor, validate_identity};
@@ -100,7 +100,7 @@ fn handshake(session: &mut Session, identity: &Identity) -> Result<(), CaseError
 }
 
 /// A method the contract does not serve answers a nonzero status, and the connection stays usable.
-fn unknown_method(session: &mut Session, _identity: &Identity) -> Result<(), CaseError> {
+fn unknown_method(session: &mut Session, identity: &Identity) -> Result<(), CaseError> {
     session.handshake()?;
     session.send_call(1, "nope", &[])?;
     let answer = session.answer_for(1)?;
@@ -109,12 +109,12 @@ fn unknown_method(session: &mut Session, _identity: &Identity) -> Result<(), Cas
             "a call for the unknown method \"nope\" answered status 0, so the host cannot tell a refusal from an answer",
         ));
     }
-    expect_usable(session, 2)
+    expect_usable(session, 2, identity)
 }
 
 /// A `call` payload too short to carry its header length answers a status, and the connection
 /// stays usable.
-fn short_payload(session: &mut Session, _identity: &Identity) -> Result<(), CaseError> {
+fn short_payload(session: &mut Session, identity: &Identity) -> Result<(), CaseError> {
     session.handshake()?;
     session.send_call(1, METHOD_CALL, &[0x00, 0x01])?;
     let answer = session.answer_for(1)?;
@@ -123,13 +123,13 @@ fn short_payload(session: &mut Session, _identity: &Identity) -> Result<(), Case
             "a 2-byte call payload answered status 0, so the host cannot tell a refusal from an answer",
         ));
     }
-    expect_usable(session, 2)
+    expect_usable(session, 2, identity)
 }
 
 /// A call whose header does not decode answers a nonzero status rather than an answer, and the
 /// connection stays usable. Both headers are checked: the request header inside the payload (which
 /// only the component can reject) and alef's contract/method header (which the producer rejects).
-fn undecodable_header(session: &mut Session, _identity: &Identity) -> Result<(), CaseError> {
+fn undecodable_header(session: &mut Session, identity: &Identity) -> Result<(), CaseError> {
     session.handshake()?;
     let payload = pack_call(&[0xFF; 8], &[]).map_err(|error| CaseError::failed(error.to_string()))?;
     session.send_call(1, METHOD_CALL, &payload)?;
@@ -147,7 +147,7 @@ fn undecodable_header(session: &mut Session, _identity: &Identity) -> Result<(),
             "a call header whose contract length overruns it answered status 0",
         ));
     }
-    expect_usable(session, 3)
+    expect_usable(session, 3, identity)
 }
 
 /// `describe` sent again on the same connection answers the component's own description, twice
@@ -172,7 +172,7 @@ fn second_describe(session: &mut Session, identity: &Identity) -> Result<(), Cas
     }
     let describe = decode_describe(&first).map_err(|error| CaseError::decode("describe answer", error))?;
     validate_identity(identity, &describe)?;
-    expect_usable(session, 3)
+    expect_usable(session, 3, identity)
 }
 
 /// A frame body that is not an envelope ends the loop, and the child is reaped within the
@@ -248,13 +248,14 @@ fn record(session: &mut Session) -> Result<Vec<(&'static str, Vec<u8>)>, CaseErr
     Ok(vec![("the describe handshake", descriptor), ("Index", answer.record())])
 }
 
-/// The connection still serves after a refusal: an empty `Index` must answer `Indexed`.
-fn expect_usable(session: &mut Session, id: u64) -> Result<(), CaseError> {
-    let answer = session.call(id, &Request::Index(ModuleIndex { files: Vec::new() }))?;
-    if answer != Response::Indexed {
-        return Err(CaseError::failed(format!(
-            "the connection no longer serves after a refusal: Index answered {answer:?}"
-        )));
-    }
-    Ok(())
+/// The connection still serves after a refusal: `describe` must answer, and answer as himself.
+///
+/// The probe is `describe`, not a request: the shared cases must not assume a capability, and a
+/// component that provides `resolve.file` alone still owes the contract's own method.
+fn expect_usable(session: &mut Session, id: u64, identity: &Identity) -> Result<(), CaseError> {
+    let describe = session
+        .describe_call(id)
+        .map_err(|error| CaseError::failed(format!("the connection no longer serves after a refusal: {error}")))?;
+    validate_identity(identity, &describe)
+        .map_err(|error| CaseError::failed(format!("the connection answered after a refusal, but wrongly: {error}")))
 }

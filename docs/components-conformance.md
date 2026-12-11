@@ -25,7 +25,7 @@ the verdict of the next.
 | `second_describe` | `describe` sent again on one connection answers the component's own description, byte-identically, and the connection stays usable. |
 | `garbage_frame` | A frame body that is not an envelope ends the child, nonzero, within the deadline. |
 | `oversize_frame` | A frame declaring a length above `MAX_FRAME_SIZE` ends the child, nonzero, within the deadline. |
-| `deterministic` | Two fresh processes answer the describe handshake and the same `Index` request with the same bytes, so a component cannot make two identical scans produce different blobs. |
+| `deterministic` | Two fresh processes answer the describe handshake and the same `Index` request with the same bytes, so a component cannot fold an address, a timestamp or a hash map's iteration order into an answer it repeats. |
 
 Every read is bounded by a deadline (15 seconds by default, per launch), so a component that stops
 answering fails one case instead of hanging the run.
