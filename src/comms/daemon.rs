@@ -664,6 +664,12 @@ impl Broker {
         evicted
     }
 
+    /// Release the hot workspaces whose root is gone from disk, returning the count dropped, so the
+    /// writer lock each held no longer keeps `cache gc` from reaping its cache.
+    pub fn evict_vanished_workspaces(&self) -> usize {
+        self.workspaces.evict_vanished_roots()
+    }
+
     /// Shed hosted READ STACKS idle past `ttl` while keeping their hot store entries, returning the
     /// count dropped. Swept on its own, much shorter clock than
     /// [`evict_idle_workspaces`](Self::evict_idle_workspaces): the stack is the O(corpus) half of a

@@ -845,6 +845,25 @@ impl WorkspacePool {
         count
     }
 
+    /// Evict every evictable entry whose root is definitely gone from disk (`try_exists` says
+    /// `Ok(false)`; an unreadable root or an unmounted volume is kept), returning the count dropped.
+    /// A hot entry holds its workspace's writer lock, and `cache gc` never reaps a locked
+    /// workspace, so a removed worktree's cache stayed unreapable until the idle clock ran out.
+    pub fn evict_vanished_roots(&self) -> usize {
+        let mut map = self.lock_map();
+        let gone: Vec<String> = map
+            .values()
+            .filter(|e| matches!(e.root.try_exists(), Ok(false)) && Self::evictable(e, self.hosted().as_deref()))
+            .map(|e| e.key.clone())
+            .collect();
+        let removed: Vec<_> = gone.iter().filter_map(|key| map.remove(key)).collect();
+        drop(map);
+        removed.iter().for_each(|entry| self.evict(entry));
+        let count = removed.len();
+        drop(removed);
+        count
+    }
+
     /// Drop the hosted read stack of every workspace idle for at least `idle`, KEEPING its hot
     /// store entry, and return the count dropped. The transport shell supplies the stacks; the core
     /// owns the idle clock and the live-connection pin, so one policy governs both kinds of

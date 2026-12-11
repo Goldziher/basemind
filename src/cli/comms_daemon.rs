@@ -290,6 +290,11 @@ pub fn run() -> Result<()> {
             tick.tick().await;
             loop {
                 tick.tick().await;
+                let vanished = broker_for_stacks.evict_vanished_workspaces();
+                if vanished > 0 {
+                    tracing::info!(vanished, "daemon: released workspaces whose root is gone");
+                    crate::allocator::release_unused_memory();
+                }
                 let dropped = broker_for_stacks.evict_read_stacks_past_idle_ttl();
                 if dropped > 0 {
                     tracing::info!(dropped, "daemon: shed idle hosted read stacks from RAM");
