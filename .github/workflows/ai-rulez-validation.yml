@@ -61,6 +61,10 @@ on:
       - "package.json"
       - ".gitignore"
       - ".github/workflows/ai-rulez-validation.yml"
+concurrency:
+  group: ai-rulez-validation-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:

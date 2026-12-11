@@ -44,6 +44,13 @@ on:
         type: boolean
         default: false
 
+# ~keep A rehearsal dispatch and a release call for the same ref must not build the same components twice.
+# ~keep The group differs from the caller's (publish.yaml keys on the release tag), so it cannot deadlock
+# ~keep with it.
+concurrency:
+  group: release-components-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 

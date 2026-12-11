@@ -10,13 +10,13 @@ on:
     - cron: "0 4 * * *"
   workflow_dispatch: {}
 
-# ~keep The nightly gets a group of its own: sharing main's group let every push cancel it.
+# ~keep One group per kind of run, so a given workflow never has two runs of the same kind queued: the
+# ~keep nightly has its own (sharing main's group let every push cancel it), main's pushes share one
+# ~keep that is never cancelled mid-run but keeps only the newest pending run, and any other ref or
+# ~keep event is part of the group so a push to a release branch cannot cancel the dispatched run that
+# ~keep gates its release.
 concurrency:
-  # ~keep A push to main gets a group of its own (its sha): runs on main are never cancelled, and one
-  # ~keep that is still on its two-hour `full` legs must not hold every later push in the queue.
-  # ~keep Elsewhere the event is part of the group: a push to a release branch must not cancel the
-  # ~keep dispatched run that gates its release.
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && github.sha || format('{0}-{1}', github.event_name, github.ref)) }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && 'main' || format('{0}-{1}', github.event_name, github.ref)) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' }}
 
 permissions:
