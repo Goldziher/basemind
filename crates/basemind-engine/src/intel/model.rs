@@ -52,7 +52,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 11: HCL and Terraform files record their declarations as exports (`var.x`, `local.x`,
 ///   `module.m`, `T.n`, `data.T.n`, `output.o`) and the references the file left unbound as
 ///   [`UnboundRef`]s, which the module-directory join binds across the files of a directory.
-pub const RESOLVE_EPOCH: u16 = 11;
+/// - 12: Go files record their top-level declarations (methods as `Type.Method`), their imports, their
+///   `package` clause and the references the file left unbound (bare names, and `pkg.Name` through an
+///   import) for the package join.
+pub const RESOLVE_EPOCH: u16 = 12;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -279,6 +282,10 @@ pub struct FileResolvedRefs {
     /// [`DegradedReason::NodeCap`] and holds the references seen before it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unbound: Vec<UnboundRef>,
+    /// The name in a Go file's `package` clause; empty for every other language. Files of one
+    /// directory with the same name are one package, which the package join reads.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package: String,
 }
 
 fn is_zero(value: &u32) -> bool {
@@ -302,6 +309,7 @@ impl FileResolvedRefs {
             exports: Vec::new(),
             reexports: Vec::new(),
             unbound: Vec::new(),
+            package: String::new(),
         }
     }
 

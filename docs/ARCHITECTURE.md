@@ -438,8 +438,18 @@ oxc/stack-graphs engines are skipped and every language falls back to `locals`.
   (`intel::module_resolver`) with no file edge, so sibling files that use each other form no cycle.
   Every directory the join lists is recorded as a probe of the importer, so a file added to,
   changed in or removed from it re-stitches the importer; Terragrunt `.hcl` files are no part of a
-  module. The Go package and the Bash and Starlark `source` joins reuse the same unbound and
-  export facts with their own reader and their own sets of declaring files.
+  module. The Go package join (`intel::module_go::package_join`) reuses the same matching: a Go
+  file records its top-level `func`, `type`, `var` and `const` names (methods as `Type.Method`), its
+  imports (the alias, or the package name `go.tsg` derives from the path; a dot or blank import is
+  module-only) and its `package` clause (`FileResolvedRefs.package`), and leaves unbound the bare names
+  the rules do not bind, `pkg.Name` through an import as `["pkg", "Name"]`, and `T.Method` on a type of
+  another file. A bare name binds to every export of that name in the other `.go` files of the
+  directory with the same `package` clause, `_test.go` files and build-tagged files included (a
+  `package x_test` file is a package of its own and reaches `x` through its import); `pkg.Name` binds to
+  the exported `Name` of the files `module_go.rs` resolved the import to. The importer's directory and
+  every package directory the import resolver consulted are probes. The Bash and Starlark `source`
+  joins reuse the same unbound and export facts with their own reader and their own sets of declaring
+  files.
 - **Probe index.** The stitch also records what each importer depended on. `import_targets` keeps
   the stitch result per import binding, and `importers_by_probe` maps every path the resolver
   consulted to the importers that consulted it: hit targets, every re-export hop file, failed

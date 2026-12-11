@@ -18,6 +18,13 @@
 //! references bind to the declarations of its siblings and to the modules its `module` blocks name,
 //! and an assertion must then list exactly the definitions found in the file and across files.
 //!
+//! The Go fixtures have a join too ([`crate::intel::module_go::package_join`]): the section paths
+//! place the files in packages, the module path of an import is `example.com/m`, and the join binds
+//! each section's unbound references to the declarations of the files of its directory with its
+//! package clause and, through its imports, to the exports of the files of the directory an import
+//! names (a `_test.go` file is no target of an import). An assertion must list exactly the
+//! definitions found in the file and across files.
+//!
 //! The Java and Python fixtures are adapted from the stack-graphs test suites (MIT OR Apache-2.0)
 //! through tsg_indexer; see `ATTRIBUTIONS.md`.
 
@@ -28,7 +35,9 @@ use std::sync::Arc;
 
 use super::tests::grammar_unavailable;
 use super::*;
-use crate::intel::module_terraform::directory_join::{DeclaringFile, ModuleSource, bind, module_blocks};
+use crate::intel::module_go::is_package_file;
+use crate::intel::module_go::package_join::{self, GoFile};
+use crate::intel::module_terraform::directory_join::{DeclaringFile, JoinedEdge, ModuleSource, bind, module_blocks};
 use crate::intel::module_terraform::{is_module_file, source_dir};
 
 /// Fixtures root, relative to this crate.
@@ -173,16 +182,98 @@ fn section_path(src: &str, line: usize) -> String {
 
 /// Whether the sections of a multi-file fixture of `lang` are joined across files.
 fn joins_across_files(lang: LangId) -> bool {
-    matches!(lang, "hcl" | "terraform")
+    matches!(lang, "hcl" | "terraform" | "go")
 }
+
+/// The module path the imports of a Go fixture are written under.
+const GO_MODULE: &str = "example.com/m";
 
 /// The module directory of `path`.
 fn directory_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-/// Bind the unbound references of every section through the module-directory join.
+/// Bind the unbound references of every section through the join of its language.
 fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
+    if lang == "go" {
+        join_go_sections(resolved)
+    } else {
+        join_module_sections(lang, resolved)
+    }
+}
+
+/// The section a join edge points into, as the `Joined` of the reference at `start..end` in `section`.
+fn joined_edge(resolved: &[Resolved], section: usize, (start, end): (u32, u32), edge: &JoinedEdge) -> Joined {
+    let target = resolved
+        .iter()
+        .find(|other| other.path == edge.def)
+        .unwrap_or_else(|| panic!("a join edge names the section {}", edge.def));
+    Joined {
+        section,
+        start,
+        end,
+        def_line: line_of(&target.masked, edge.def_start),
+    }
+}
+
+/// Bind the unbound references of every Go section through the package join.
+fn join_go_sections(resolved: &[Resolved]) -> Vec<Joined> {
+    let files: Vec<Arc<GoFile>> = resolved
+        .iter()
+        .filter(|section| section.path.ends_with(".go"))
+        .map(|section| {
+            Arc::new(GoFile {
+                declaring: DeclaringFile {
+                    path: section.path.clone(),
+                    exports: section.refs.exports.clone(),
+                },
+                package: section.refs.package.clone(),
+            })
+        })
+        .collect();
+    let mut joined = Vec::new();
+    for (index, section) in resolved.iter().enumerate() {
+        let dir = directory_of(&section.path);
+        let siblings: Vec<Arc<GoFile>> = files
+            .iter()
+            .filter(|file| directory_of(&file.declaring.path) == dir)
+            .cloned()
+            .collect();
+        let mut imported = |specifier: &str| -> Vec<Arc<GoFile>> {
+            let Some(package_dir) = specifier
+                .strip_prefix(GO_MODULE)
+                .and_then(|rest| rest.strip_prefix('/'))
+            else {
+                return Vec::new();
+            };
+            files
+                .iter()
+                .filter(|file| directory_of(&file.declaring.path) == package_dir)
+                .filter(|file| is_package_file(file.declaring.path.rsplit('/').next().unwrap_or_default()))
+                .cloned()
+                .collect()
+        };
+        for reference in &section.refs.unbound {
+            let edges = package_join::bind(
+                &section.path,
+                &section.refs.package,
+                std::slice::from_ref(reference),
+                &section.refs.imports,
+                &siblings,
+                &mut imported,
+            );
+            joined.extend(
+                edges
+                    .iter()
+                    .map(|edge| joined_edge(resolved, index, (reference.start, reference.end), edge)),
+            );
+        }
+    }
+    joined
+}
+
+/// Bind the unbound references of every section through the module-directory join.
+fn join_module_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
     let files: Vec<DeclaringFile> = resolved
         .iter()
         .filter(|section| is_module_file(&section.path))
@@ -239,18 +330,11 @@ fn join_sections(lang: LangId, resolved: &[Resolved]) -> Vec<Joined> {
                 &own_sources,
                 &mut |listed: &str| Arc::new(in_directory(listed)),
             );
-            for edge in edges {
-                let target = resolved
+            joined.extend(
+                edges
                     .iter()
-                    .find(|other| other.path == edge.def)
-                    .unwrap_or_else(|| panic!("a join edge names the section {}", edge.def));
-                joined.push(Joined {
-                    section: index,
-                    start: reference.start,
-                    end: reference.end,
-                    def_line: line_of(&target.masked, edge.def_start),
-                });
-            }
+                    .map(|edge| joined_edge(resolved, index, (reference.start, reference.end), edge)),
+            );
         }
     }
     joined
@@ -449,7 +533,7 @@ fn hcl_fixtures_resolve_as_asserted_with_the_terraform_dialect() {
 
 #[test]
 fn go_fixtures_resolve_as_asserted() {
-    run_language("go", 8);
+    run_language("go", 10);
 }
 
 #[test]

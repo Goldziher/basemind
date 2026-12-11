@@ -9,10 +9,14 @@
 //! `go.mod` whose target is a local path (`./` or `../`). The longest module path that prefixes an
 //! import wins. `vendor/` is not read.
 //!
+//! The same directory listings back the package join ([`package_join`]), which binds the names a file
+//! left unbound to the declarations of its package and of the packages it imports.
+//!
 //! The package directory is recorded as a probe, so a file added to or removed from it re-stitches
 //! the importer through `IndexView::importers_probing`'s ancestor lookup. A package at the
 //! repository root is the probe `""`, which no path has as an ancestor; the resolve pass probes it
-//! only for a top-level [`is_package_file`] (`ModuleResolver::lists_in_root`).
+//! only for a top-level [`is_go_file`] (`ModuleResolver::lists_in_root`): the package join lists test
+//! files too.
 
 use ahash::AHashMap;
 
@@ -20,6 +24,9 @@ use crate::extract::Import;
 use crate::index::keys::EdgeKinds;
 use crate::intel::module_resolver::{ModuleImport, ModuleTarget, Probe, join, parent_dir, strip_dir};
 use crate::intel::resolver_io::{self, Coverage};
+
+#[path = "module_go_join.rs"]
+pub(crate) mod package_join;
 
 /// Go module resolver. Caches `go.mod` module paths and package directory listings.
 #[derive(Default)]
@@ -30,6 +37,10 @@ pub struct GoModules {
     packages: AHashMap<String, Vec<String>>,
     /// Module directory -> the other modules of the repository it can import: `(directory, module path)`.
     siblings: AHashMap<String, Vec<(String, String)>>,
+    /// Package directory -> its indexed `.go` files, tests included, for the join.
+    directories: AHashMap<String, Vec<String>>,
+    /// `.go` file -> what it declares, for the join.
+    declarations: AHashMap<String, std::sync::Arc<package_join::GoFile>>,
 }
 
 impl GoModules {
@@ -244,12 +255,17 @@ fn module_subpath<'a>(path: &'a str, module_path: &str) -> Option<&'a str> {
     strip_dir(path, module_path).or((path == module_path).then_some(""))
 }
 
-/// The sorted non-test `.go` file names of a directory.
-/// Whether a file named `name` belongs to its directory's package: a non-test `.go` file.
+/// Whether a file named `name` is a target of an import of its directory's package: a non-test `.go` file.
 pub(crate) fn is_package_file(name: &str) -> bool {
     name.ends_with(".go") && !name.ends_with("_test.go")
 }
 
+/// Whether a file named `name` is a Go source file, test or not.
+pub(crate) fn is_go_file(name: &str) -> bool {
+    name.ends_with(".go")
+}
+
+/// The sorted non-test `.go` file names of a directory.
 fn package_files(dir: &std::path::Path) -> Vec<String> {
     let Ok(entries) = resolver_io::read_dir(dir) else {
         return Vec::new();
