@@ -740,6 +740,50 @@
           "required": ["embed"]
         },
         {
+          "description": "Write vector rows into a dataset the helper owns.",
+          "type": "object",
+          "properties": {
+            "vector_upsert": {
+              "$ref": "#/$defs/VectorUpsert"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_upsert"]
+        },
+        {
+          "description": "Rank a dataset's rows by their distance from one query vector.",
+          "type": "object",
+          "properties": {
+            "vector_search": {
+              "$ref": "#/$defs/VectorSearch"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_search"]
+        },
+        {
+          "description": "Remove rows from a dataset by the keys its store deletes by.",
+          "type": "object",
+          "properties": {
+            "vector_delete": {
+              "$ref": "#/$defs/VectorDelete"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_delete"]
+        },
+        {
+          "description": "Report a dataset's recorded state.",
+          "type": "object",
+          "properties": {
+            "vector_stats": {
+              "$ref": "#/$defs/VectorStats"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_stats"]
+        },
+        {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
@@ -858,11 +902,502 @@
           "required": ["embedded"]
         },
         {
+          "description": "The rows the dataset holds from the batch.",
+          "type": "object",
+          "properties": {
+            "vector_upserted": {
+              "$ref": "#/$defs/VectorUpsertResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_upserted"]
+        },
+        {
+          "description": "The nearest rows, closest first.",
+          "type": "object",
+          "properties": {
+            "vector_searched": {
+              "$ref": "#/$defs/VectorSearchResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_searched"]
+        },
+        {
+          "description": "How many rows the delete removed.",
+          "type": "object",
+          "properties": {
+            "vector_deleted": {
+              "$ref": "#/$defs/VectorDeleteResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_deleted"]
+        },
+        {
+          "description": "The dataset's recorded state.",
+          "type": "object",
+          "properties": {
+            "vector_stated": {
+              "$ref": "#/$defs/VectorStatsResult"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_stated"]
+        },
+        {
           "description": "The component is shutting down.",
           "type": "string",
           "const": "shutting_down"
         }
       ]
+    },
+    "VectorDelete": {
+      "description": "Remove rows by the keys their store deletes by.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "The attributes a store needs beyond the key to locate a row: a memory note's scope,\nvisibility and owner. The other stores ignore it.",
+          "$ref": "#/$defs/VectorFilter",
+          "default": {}
+        },
+        "keys": {
+          "description": "The keys, whose meaning the store decides: a code chunk's content hash (every chunk row of\nthat content), a document's `doc_key`, or a memory row's key (`scope`, visibility, owner and\nnote key joined with U+0001). A key with no row is not an error.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "store": {
+          "description": "The dataset to remove from.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store", "keys"]
+    },
+    "VectorDeleteResult": {
+      "description": "What one [`VectorDelete`] removed.",
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "description": "How many rows the delete removed.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": ["deleted"]
+    },
+    "VectorFilter": {
+      "description": "A typed predicate over the rows a [`VectorSearch`] may rank or a [`VectorDelete`] may address.\n\nThe fields mirror the engine's `vector_backend::Filter`: every one that is set must hold, and\nthe ones a store does not test are left `None`. `parents` is the core's current-view filter.",
+      "type": "object",
+      "properties": {
+        "entity_category": {
+          "description": "A category a document chunk's entities include.",
+          "type": ["string", "null"]
+        },
+        "mime_group": {
+          "description": "A document's coarse MIME group.",
+          "type": ["string", "null"]
+        },
+        "mime_type": {
+          "description": "A document's MIME type.",
+          "type": ["string", "null"]
+        },
+        "owner": {
+          "description": "A memory note's owner.",
+          "type": ["string", "null"]
+        },
+        "parents": {
+          "description": "Only the rows whose parent is in this set: the content hashes a code view holds or the\ndocument keys it can see. `None` leaves parents unrestricted, and `Some([])` names nothing,\nwhich ranks nothing rather than falling back to every row.",
+          "type": ["array", "null"],
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "description": "A memory note's scope, which is also the row's parent.",
+          "type": ["string", "null"]
+        },
+        "tags": {
+          "description": "Tags of which a memory row holds at least one; empty leaves the rows unrestricted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "visibility": {
+          "description": "A memory note's visibility.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "VectorHit": {
+      "description": "One row a [`VectorSearch`] found: a pointer, not a body, except where the store records text.",
+      "type": "object",
+      "properties": {
+        "distance": {
+          "description": "The metric's distance from the query (L2, lower is closer), matching the engine's\n`CodeChunkHit::distance` and `MemoryHit::distance`. `None` for a store that answers a\nranking without one.",
+          "type": ["number", "null"],
+          "format": "float"
+        },
+        "id": {
+          "description": "The row's key: the same identity [`VectorRow::id`] names.",
+          "type": "string"
+        },
+        "metadata": {
+          "description": "The row's remaining columns.",
+          "$ref": "#/$defs/VectorMetadata",
+          "default": {}
+        },
+        "parent": {
+          "description": "The row's parent: a code chunk's content hash, a document chunk's `doc_key`, or a memory\nrow's scope.",
+          "type": ["string", "null"]
+        },
+        "path": {
+          "description": "The path the row came from, when the store records one.",
+          "type": ["string", "null"]
+        },
+        "span": {
+          "description": "The span the row covers.",
+          "$ref": "#/$defs/VectorSpan",
+          "default": {
+            "byte_end": 0,
+            "byte_start": 0
+          }
+        },
+        "text": {
+          "description": "The chunk's text when the store records it (documents do, code chunks do not: a hit is a\npointer, and the core hydrates it from the code map), `None` otherwise.",
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["id"]
+    },
+    "VectorMetadata": {
+      "description": "The store-specific columns of a row or hit.\n\nOne struct rather than one per store: the three datasets share most of their columns, the\noperation's [`VectorStore`] says which apply, and a non-Rust implementer reads one shape.",
+      "type": "object",
+      "properties": {
+        "chunk_kind": {
+          "description": "A document chunk's kind (`heading`, `table_like`, `code_block`, …).",
+          "type": ["string", "null"]
+        },
+        "created_at": {
+          "description": "When a memory note was created, microseconds since the unix epoch.",
+          "type": ["integer", "null"],
+          "format": "int64"
+        },
+        "entity_categories": {
+          "description": "The entity categories a document chunk names.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keywords": {
+          "description": "A document's keywords, lower-cased whole words, written with its first chunk.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "description": "A code chunk's symbol kind, as the index recorded it.",
+          "type": ["string", "null"]
+        },
+        "lang": {
+          "description": "A code chunk's language id.",
+          "type": ["string", "null"]
+        },
+        "mime_group": {
+          "description": "A document's coarse MIME group (`pdf`, `markdown`, `office`, …).",
+          "type": ["string", "null"]
+        },
+        "mime_type": {
+          "description": "A document's MIME type.",
+          "type": ["string", "null"]
+        },
+        "ordinal": {
+          "description": "A document chunk's ordinal inside its document.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "owner": {
+          "description": "A memory note's owner (agent id), empty for the group tier.",
+          "type": ["string", "null"]
+        },
+        "package": {
+          "description": "The dependency a document documents, written with its first chunk (ADR-0049).",
+          "type": ["string", "null"]
+        },
+        "package_version": {
+          "description": "That dependency's version.",
+          "type": ["string", "null"]
+        },
+        "page_end": {
+          "description": "Last page a document chunk covers.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "page_start": {
+          "description": "First page a document chunk covers.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "description": "A document chunk's heading trail, outermost first.",
+          "type": ["string", "null"]
+        },
+        "symbol": {
+          "description": "A code chunk's symbol name.",
+          "type": ["string", "null"]
+        },
+        "tags": {
+          "description": "A memory note's tags.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "title": {
+          "description": "A document's title, written to the store's metadata row with the document's first chunk.",
+          "type": ["string", "null"]
+        },
+        "updated_at": {
+          "description": "The write of the note this row was embedded from, microseconds since the unix epoch. A row\nwhose stamp differs from the note's own was left behind by a newer write.",
+          "type": ["integer", "null"],
+          "format": "int64"
+        },
+        "visibility": {
+          "description": "A memory note's visibility: `group` or `individual`.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "VectorRow": {
+      "description": "One row of a [`VectorUpsert`].\n\nThe fields mirror the engine's row types (`lance::CodeRow`, `lance::DocChunkRow` and\n`lance::MemoryRow`) so a helper writes what the core would have written: every field is\npresent, and the ones a store does not use are `None` or empty.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The row's key as the engine names it: a code chunk id, a document row key\n(`doc_key` and ordinal joined with U+0001), or a memory row key (`scope`, visibility,\nowner and note key joined with U+0001).",
+          "type": "string"
+        },
+        "metadata": {
+          "description": "The row's remaining columns, which differ per store.",
+          "$ref": "#/$defs/VectorMetadata",
+          "default": {}
+        },
+        "parent": {
+          "description": "The thing the row belongs to: a code chunk's content hash, a document chunk's `doc_key`\n(which is also part of [`id`](Self::id)), or a memory row's scope. `None` for a row that is\nits own parent; stores that sweep by parent default it to `id`.",
+          "type": ["string", "null"]
+        },
+        "path": {
+          "description": "The repository-relative path the row's content came from, when the caller has one: a code\nchunk names its file. None for a memory row, and for a document chunk, whose store keys rows\nby content rather than path.",
+          "type": ["string", "null"]
+        },
+        "span": {
+          "description": "The row's span in its source file.",
+          "$ref": "#/$defs/VectorSpan",
+          "default": {
+            "byte_end": 0,
+            "byte_start": 0
+          }
+        },
+        "text": {
+          "description": "The text the lexical lane searches: the chunk's text, empty for a memory row (whose note\ntext stays in the note itself).",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "required": ["id"]
+    },
+    "VectorSearch": {
+      "description": "Rank the rows of a dataset by their distance from one query vector.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Which rows may be ranked; the core's current-view filter is [`VectorFilter::parents`].",
+          "$ref": "#/$defs/VectorFilter",
+          "default": {}
+        },
+        "limit": {
+          "description": "The most hits to answer. `0` is a well-formed search with no hits.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "store": {
+          "description": "The dataset to rank.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store", "limit"]
+    },
+    "VectorSearchResult": {
+      "description": "The hits of one [`VectorSearch`], best-first.",
+      "type": "object",
+      "properties": {
+        "hits": {
+          "description": "The nearest rows, closest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VectorHit"
+          }
+        }
+      },
+      "required": ["hits"]
+    },
+    "VectorSpan": {
+      "description": "The span a row or hit covers in its source file.",
+      "type": "object",
+      "properties": {
+        "byte_end": {
+          "description": "End byte (exclusive), 0 when it has none.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "byte_start": {
+          "description": "First byte the row covers, 0 when it has none.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 0,
+          "minimum": 0
+        },
+        "line_end": {
+          "description": "Last source line, 1-based.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "line_start": {
+          "description": "First source line, 1-based; `None` for a store that records no lines.",
+          "type": ["integer", "null"],
+          "format": "uint32",
+          "minimum": 0
+        }
+      }
+    },
+    "VectorStats": {
+      "description": "Report a dataset's recorded state without ranking or writing.",
+      "type": "object",
+      "properties": {
+        "store": {
+          "description": "The dataset to describe.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store"]
+    },
+    "VectorStatsResult": {
+      "description": "The state one [`VectorStats`] found.",
+      "type": "object",
+      "properties": {
+        "dim": {
+          "description": "The vector length the dataset records.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "model": {
+          "description": "The embedding model the dataset records.",
+          "type": "string"
+        },
+        "rows": {
+          "description": "How many rows the dataset holds across its tables.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "store_version": {
+          "description": "The dataset's recorded store version: its `meta.json` `schema_ver`, which the engine calls\n`VECTOR_STORE_VER`. A helper that reads an older format answers it and says so; one asked for\na newer format refuses, naming the version.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["dim", "model", "rows", "store_version"]
+    },
+    "VectorStore": {
+      "description": "Which dataset an operation addresses.",
+      "oneOf": [
+        {
+          "description": "The code-chunk dataset (`code_chunks`): rows keyed by content hash, chunks by id.",
+          "type": "string",
+          "const": "code"
+        },
+        {
+          "description": "The memory-note dataset (`memory`): rows keyed by note identity.",
+          "type": "string",
+          "const": "memory"
+        },
+        {
+          "description": "The document-chunk dataset (`doc_chunks`, with its `docs` metadata rows).",
+          "type": "string",
+          "const": "documents"
+        }
+      ]
+    },
+    "VectorStoreRef": {
+      "description": "The dataset one operation addresses, opened in place by the helper.\n\nThe directory is the one the core already uses, so a dataset written by an earlier release opens\nwithout a migration: `lance::code_store_dir_of` for [`VectorStore::Code`] /\n[`VectorStore::Memory`] and `lance::docs::group_store_dir_of` for [`VectorStore::Documents`].",
+      "type": "object",
+      "properties": {
+        "dim": {
+          "description": "The length of every vector in the dataset. A row or query vector of another length is\nrefused, never truncated or padded.",
+          "type": "integer",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0
+        },
+        "dir": {
+          "description": "The dataset's absolute directory on this machine. The helper runs on the same host as the\ndaemon, so the path needs no translation, and a relative path is refused.",
+          "type": "string"
+        },
+        "model": {
+          "description": "The embedding model every vector in the dataset belongs to, as `model_key` names it. A\nhelper that opens a dataset recorded for another model refuses instead of mixing spaces.",
+          "type": "string"
+        },
+        "store": {
+          "description": "The dataset the operation addresses.",
+          "$ref": "#/$defs/VectorStore"
+        }
+      },
+      "required": ["store", "dir", "model", "dim"]
+    },
+    "VectorUpsert": {
+      "description": "Write a batch of vector rows, replacing the rows of the same keys.",
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "The rows, in body order: row `i`'s vector follows the `dim` vectors before it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VectorRow"
+          }
+        },
+        "store": {
+          "description": "The dataset the rows belong to.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store", "rows"]
+    },
+    "VectorUpsertResult": {
+      "description": "The rows one [`VectorUpsert`] wrote.",
+      "type": "object",
+      "properties": {
+        "rows": {
+          "description": "How many rows the store holds from this batch, after replacing the rows of the same keys.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": ["rows"]
     },
     "WireEngine": {
       "description": "A resolution tier the core knows, the wire form of its `ResolveEngine`: a component's facts\nreplace the tier named by [`WireFileFacts::supersedes`].",

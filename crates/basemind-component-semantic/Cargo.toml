@@ -12,7 +12,7 @@ name = "basemind-component-semantic"
 path = "src/main.rs"
 
 [dependencies]
-basemind-component-protocol = { version = "0.35.0", path = "../basemind-component-protocol" }
+basemind-component-protocol = { path = "../basemind-component-protocol" }
 # ~keep The embedding stack is the reason this helper exists (ADR-0063, #857). xberg is not a
 # ~keep workspace dependency; this repeats the engine's requirement exactly, plus the embedding
 # ~keep feature the core's `intelligence` tier turns on.

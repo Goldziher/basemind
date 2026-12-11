@@ -3,6 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::vector::{
+    VectorDelete, VectorDeleteResult, VectorSearch, VectorSearchResult, VectorStats, VectorStatsResult, VectorUpsert,
+    VectorUpsertResult,
+};
+
 /// A call the component could not complete. The message is what the host records as the batch
 /// member's failure; it never aborts the connection.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -87,6 +92,14 @@ pub enum Request {
     Extract(ExtractBatch),
     /// Embed a batch of texts.
     Embed(EmbedBatch),
+    /// Write vector rows into a dataset the helper owns.
+    VectorUpsert(VectorUpsert),
+    /// Rank a dataset's rows by their distance from one query vector.
+    VectorSearch(VectorSearch),
+    /// Remove rows from a dataset by the keys its store deletes by.
+    VectorDelete(VectorDelete),
+    /// Report a dataset's recorded state.
+    VectorStats(VectorStats),
     /// Release resources and exit.
     Shutdown,
 }
@@ -110,6 +123,14 @@ pub enum Response {
     Extracted(ExtractBatchResult),
     /// The batch's vectors, one per input text in request order.
     Embedded(EmbedBatchResult),
+    /// The rows the dataset holds from the batch.
+    VectorUpserted(VectorUpsertResult),
+    /// The nearest rows, closest first.
+    VectorSearched(VectorSearchResult),
+    /// How many rows the delete removed.
+    VectorDeleted(VectorDeleteResult),
+    /// The dataset's recorded state.
+    VectorStated(VectorStatsResult),
     /// The component is shutting down.
     ShuttingDown,
 }

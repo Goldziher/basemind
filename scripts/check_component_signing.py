@@ -179,12 +179,12 @@ def violations(text: str) -> list[str]:
         # A flow-mapping step (`- {uses: …}`) hides its fields from this parser; refuse the form
         # rather than pass a job whose steps were never read.
         if re.match(r"^\s*- \{", line):
-            found.append(
-                f"line {number}: the `{SIGN_JOB}` job uses a flow-mapping step, which this gate does not read"
-            )
+            found.append(f"line {number}: the `{SIGN_JOB}` job uses a flow-mapping step, which this gate does not read")
         action = USES.match(line)
         if action and not action.group(1).startswith(SIGN_ACTIONS):
-            found.append(f"line {number}: the `{SIGN_JOB}` job uses `{action.group(1)}`, which is not a reviewed signing action")
+            found.append(
+                f"line {number}: the `{SIGN_JOB}` job uses `{action.group(1)}`, which is not a reviewed signing action"
+            )
     for command in commands(sign):
         if not command.startswith(SIGN_COMMANDS):
             found.append(f"the `{SIGN_JOB}` job runs `{command}`, which is not a reviewed signing command")

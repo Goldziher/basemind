@@ -866,6 +866,7 @@ dependencies = [
  "base64 0.23.1",
  "basemind",
  "basemind-agents",
+ "basemind-component-conformance",
  "basemind-component-protocol",
  "basemind-engine",
  "blake3",

@@ -45,7 +45,9 @@ class SigningIsolationTests(unittest.TestCase):
         self.assertEqual(check.violations(text), [])
 
     def test_a_build_job_with_the_environment_is_refused(self):
-        broken = COMPLIANT.replace("  build:\n    runs-on: ubuntu-latest", "  build:\n    runs-on: ubuntu-latest\n    environment: release")
+        broken = COMPLIANT.replace(
+            "  build:\n    runs-on: ubuntu-latest", "  build:\n    runs-on: ubuntu-latest\n    environment: release"
+        )
         found = check.violations(broken)
         self.assertTrue(any("environment:" in message and "`build`" in message for message in found), found)
 
@@ -58,19 +60,28 @@ class SigningIsolationTests(unittest.TestCase):
         self.assertTrue(any("COMPONENT_SIGNING_KEY" in message and "`build`" in message for message in found), found)
 
     def test_a_build_job_naming_the_key_id_is_refused(self):
-        broken = COMPLIANT.replace("      - run: cargo build --release", "      - run: echo ${{ vars.COMPONENT_SIGNING_KEY_ID }}")
+        broken = COMPLIANT.replace(
+            "      - run: cargo build --release", "      - run: echo ${{ vars.COMPONENT_SIGNING_KEY_ID }}"
+        )
         found = check.violations(broken)
         self.assertTrue(any("COMPONENT_SIGNING_KEY_ID" in message for message in found), found)
 
     def test_the_sign_job_may_not_run_a_compiler(self):
         broken = COMPLIANT.replace('          "$ALEF" component sign', "          cargo build")
         found = check.violations(broken)
-        self.assertTrue(any("not a reviewed signing command" in message and "cargo" in message for message in found), found)
+        self.assertTrue(
+            any("not a reviewed signing command" in message and "cargo" in message for message in found), found
+        )
 
     def test_the_sign_job_may_not_call_a_build_script(self):
-        broken = COMPLIANT.replace('          "$ALEF" component sign', "          scripts/build-component.sh resolver-python")
+        broken = COMPLIANT.replace(
+            '          "$ALEF" component sign', "          scripts/build-component.sh resolver-python"
+        )
         found = check.violations(broken)
-        self.assertTrue(any("not a reviewed signing command" in message and "build-component" in message for message in found), found)
+        self.assertTrue(
+            any("not a reviewed signing command" in message and "build-component" in message for message in found),
+            found,
+        )
 
     def test_a_workflow_level_environment_naming_the_key_is_refused(self):
         broken = COMPLIANT.replace(
@@ -78,11 +89,13 @@ class SigningIsolationTests(unittest.TestCase):
             "env:\n  KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}\n\njobs:",
         )
         found = check.violations(broken)
-        self.assertTrue(any("workflow level" in message and "COMPONENT_SIGNING_KEY" in message for message in found), found)
+        self.assertTrue(
+            any("workflow level" in message and "COMPONENT_SIGNING_KEY" in message for message in found), found
+        )
 
     def test_a_flow_mapping_step_in_the_sign_job_is_refused(self):
         broken = COMPLIANT.replace(
-            '      - env:\n          COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}\n        run: |',
+            "      - env:\n          COMPONENT_SIGNING_KEY: ${{ secrets.COMPONENT_SIGNING_KEY }}\n        run: |",
             '      - {env: {COMPONENT_SIGNING_KEY: "${{ secrets.COMPONENT_SIGNING_KEY }}"}}\n      - run: |',
         )
         found = check.violations(broken)
@@ -98,8 +111,8 @@ class SigningIsolationTests(unittest.TestCase):
 
     def test_a_comment_before_a_command_does_not_hide_it(self):
         broken = COMPLIANT.replace(
-            '          set -euo pipefail',
-            '          # build first\n          cargo build\n          set -euo pipefail',
+            "          set -euo pipefail",
+            "          # build first\n          cargo build\n          set -euo pipefail",
         )
         found = check.violations(broken)
         self.assertTrue(any("cargo build" in message for message in found), found)

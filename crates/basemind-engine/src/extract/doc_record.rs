@@ -412,11 +412,11 @@ pub(crate) fn from_extracted(
             .entities
             .iter()
             .map(|entity| DocEntity {
-            category: entity.category.clone(),
-            text: entity.text.clone(),
-            start: 0,
-            end: 0,
-            confidence: None,
+                category: entity.category.clone(),
+                text: entity.text.clone(),
+                start: 0,
+                end: 0,
+                confidence: None,
             })
             .collect()
     } else {

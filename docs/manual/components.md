@@ -26,10 +26,10 @@ the built-in path cuts them where xberg's splitter says, so their chunk boundari
 
 A format the helper does not cover is declined, and the built-in extractor answers it. A file the
 helper tried and failed to extract — including an answer that arrived past
-`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted
-under `docs_degraded`, and the scan carries on with the built-in text. That fallback can fail too:
+`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted as
+a degraded document, and the scan carries on with the built-in text. That fallback can fail too:
 when the built-in extraction then times out or rejects the file, the document is not indexed and is
-not counted under `docs_degraded`; the scan reports it as a timed-out or failed document instead. A
+not counted as degraded; the scan reports it as a timed-out or failed document instead. A
 spent `[documents] phase_budget_secs` defers the document before either extractor runs. This release
 still links xberg in the core; moving the scan pipeline onto the helper is the next slice (#855).
 
