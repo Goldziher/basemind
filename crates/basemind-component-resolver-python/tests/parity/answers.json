@@ -1,0 +1,114 @@
+[
+  {
+    "importer": "app.py",
+    "specifier": "helpers",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "helpers.py"
+  },
+  {
+    "importer": "app.py",
+    "specifier": "libpkg.core",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "src/libpkg/core.py"
+  },
+  {
+    "importer": "app.py",
+    "specifier": "both",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "src/both.py"
+  },
+  {
+    "importer": "app.py",
+    "specifier": "gone.module",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": null
+  },
+  {
+    "importer": "app.py",
+    "specifier": "myapp",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "myapp/__init__.py"
+  },
+  {
+    "importer": "app.py",
+    "specifier": "myapp.pkg",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "myapp/pkg/__init__.py"
+  },
+  {
+    "importer": "app.py",
+    "specifier": "myapp.pkg.mod",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "myapp/pkg/mod.py"
+  },
+  {
+    "importer": "myapp/pkg/views.py",
+    "specifier": ".mod",
+    "imported": "thing",
+    "submodule": false,
+    "package": null,
+    "target": "myapp/pkg/mod.py"
+  },
+  {
+    "importer": "myapp/pkg/views.py",
+    "specifier": "..pkg",
+    "imported": "mod",
+    "submodule": false,
+    "package": null,
+    "target": "myapp/pkg/__init__.py"
+  },
+  {
+    "importer": "myapp/pkg/views.py",
+    "specifier": "..pkg",
+    "imported": "mod",
+    "submodule": true,
+    "package": "myapp/pkg/__init__.py",
+    "target": "myapp/pkg/mod.py"
+  },
+  {
+    "importer": "myapp/pkg/__init__.py",
+    "specifier": ".",
+    "imported": "views",
+    "submodule": false,
+    "package": null,
+    "target": "myapp/pkg/__init__.py"
+  },
+  {
+    "importer": "myapp/pkg/__init__.py",
+    "specifier": ".",
+    "imported": "views",
+    "submodule": true,
+    "package": "myapp/pkg/__init__.py",
+    "target": "myapp/pkg/views.py"
+  },
+  {
+    "importer": "src/libpkg/__init__.py",
+    "specifier": ".",
+    "imported": "core",
+    "submodule": true,
+    "package": "src/libpkg/__init__.py",
+    "target": "src/libpkg/core.py"
+  },
+  {
+    "importer": "consumer.py",
+    "specifier": "stubs.typed",
+    "imported": null,
+    "submodule": false,
+    "package": null,
+    "target": "stubs/typed.pyi"
+  }
+]

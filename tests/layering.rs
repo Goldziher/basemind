@@ -158,6 +158,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("store_status_resolution", Core),
     ("store_blob", Core),
     ("store_blob_backend", Core),
+    ("store_blob_forget", Core),
     ("store_blob_codec", Core),
     ("store_blob_layout", Core),
     ("store_blob_presence", Core),

@@ -8,13 +8,17 @@ workspace, and `basemind serve` is a thin stdio relay that ensures the daemon an
 (HTTP-native clients dial the daemon directly). `serve` needs the `comms` feature; the one-shot CLI
 (`basemind code …`, `git …`) opens the store itself and does not.
 
-The Cargo workspace has five more members under `crates/`. `basemind-agents` is the agent-launch
-provider layer (see [Agent launch](#agent-launch)). The other four — `stack-graphs`,
-`tree-sitter-graph`, `tree-sitter-stack-graphs`, `lsp-positions` — are a tree-sitter-0.26 fork of
+The Cargo workspace has more members under `crates/` than the binary's own crates. `basemind-agents`
+is the agent-launch provider layer (see [Agent launch](#agent-launch)). `stack-graphs`,
+`tree-sitter-graph`, `tree-sitter-stack-graphs` and `lsp-positions` are a tree-sitter-0.26 fork of
 the upstream stack-graphs project, maintained in-tree because upstream targets an older
 tree-sitter. The fork root-caused and fixed two upstream panics and drops the C-FFI, serde,
 sqlite, and visualization modules basemind doesn't use. It backs the Python/Java half of the
 code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resolution) below).
+`basemind-component-protocol` is a component's vocabulary (ADR-0063);
+`basemind-component-resolver-python` is the one engine shipped as a component today, and
+`basemind-component-conformance` drives any component binary through the producer contract
+([components-conformance.md](components-conformance.md)).
 
 > This document describes the system as-built. For *why* a given decision was made and which
 > alternatives were rejected, see the Architecture Decision Records in [`adr/`](adr/README.md).
@@ -279,9 +283,11 @@ src/
 ├── queries/<pack-name>.scm — hand-written extraction queries (override TSLP tags.scm)
 ├── render.rs, hashing.rs, watcher.rs                   — supporting modules
 
-crates/                    — workspace members: basemind-agents (agent launch) and the vendored
-                             tree-sitter-0.26 stack-graphs fork (stack-graphs, tree-sitter-graph,
-                             tree-sitter-stack-graphs, lsp-positions)
+crates/                    — workspace members: basemind-agents (agent launch), basemind-engine,
+                             basemind-component-protocol, -resolver-python and -conformance
+                             (ADR-0063) and the vendored tree-sitter-0.26 stack-graphs fork
+                             (stack-graphs, tree-sitter-graph, tree-sitter-stack-graphs,
+                             lsp-positions)
 ```
 
 ## Scan pipeline

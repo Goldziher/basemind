@@ -96,6 +96,10 @@ pub trait HostedStacks: Send + Sync {
     /// The config `key`'s stack was built from no longer applies: drop it once its last connection
     /// has left.
     fn config_changed(&self, key: &str);
+    /// `key`'s index changed under its hosted read stack without a full scan (a component refresh
+    /// wrote resolution rows): advance the generation the session's cached import graph, symbol ids
+    /// and cursors are keyed by, or a live session keeps serving the previous engine's edges.
+    fn index_changed(&self, key: &str);
 }
 
 /// The host's signal raised after a pass displaced artifacts, so the host can reclaim the orphaned
@@ -876,6 +880,11 @@ impl WorkspacePool {
         self.len() == 0
     }
 }
+
+/// The component refresh ([`WorkspacePool::refresh_resolution`]) lives beside the pool, as a child
+/// module so it keeps the pool's private seams.
+#[path = "refresh_resolution.rs"]
+mod refresh;
 
 #[cfg(test)]
 #[path = "workspace_pool_tests.rs"]

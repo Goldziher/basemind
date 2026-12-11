@@ -24,6 +24,25 @@ use basemind_engine::path::RelPath;
 
 use super::supervisor::{BatchInput, ModuleLookup, Supervisor};
 
+/// The install command a fallback reason ends with, up to the component id.
+///
+/// It is the one place a reason spells the component, so the daemon reads the id back through
+/// [`component_in_reason`] to know what to install (#850); the message and the parser share the
+/// constant, so rewording one cannot silently stop the other.
+pub(crate) const INSTALL_HINT: &str = "basemind component install ";
+
+/// The component id a fallback reason names, or `None` when it carries no install command.
+// A build without the daemon has no reader for this; the parser lives beside the message it reads.
+#[cfg_attr(not(all(feature = "comms", any(unix, windows))), allow(dead_code))]
+pub(crate) fn component_in_reason(reason: &str) -> Option<String> {
+    let start = reason.find(INSTALL_HINT)? + INSTALL_HINT.len();
+    let name: String = reason[start..]
+        .chars()
+        .take_while(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
 /// A component helper as a [`FileResolver`].
 pub struct HelperProxy {
     supervisor: Arc<Supervisor>,
@@ -285,10 +304,7 @@ impl ModuleHelperProxy {
             let reason = if reason.contains("component install") {
                 reason
             } else {
-                format!(
-                    "{reason}; install it with `basemind component install {}`",
-                    self.component
-                )
+                format!("{reason}; install it with `{INSTALL_HINT}{}`", self.component)
             };
             if let Ok(mut failure) = self.failure.lock()
                 && failure.is_none()
@@ -308,6 +324,10 @@ impl ModuleResolver for ModuleHelperProxy {
         if let Ok(mut failure) = self.failure.lock() {
             *failure = None;
         }
+        // The store outlives one pass under the watcher and the daemon: the supervisor's
+        // per-scan install failures go with it, or a component installed since would be reported
+        // missing for as long as the store stays open.
+        self.supervisor.begin_pass();
     }
 
     fn wants_corpus(&self) -> bool {

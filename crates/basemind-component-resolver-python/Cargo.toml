@@ -23,6 +23,7 @@ ty_module_resolver = { version = "=0.0.23" }
 
 [dev-dependencies]
 alef-component-runtime = { workspace = true }
+basemind-component-conformance = { path = "../basemind-component-conformance" }
 serde_json = "1"
 tempfile = "3"
 

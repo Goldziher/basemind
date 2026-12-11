@@ -96,7 +96,7 @@ pub fn scan_paths_with_observer_with_sink(
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
     scan_paths_inner(
-        root, store, config, paths, embed, cancel, observer, false, retrieval, events,
+        root, store, config, paths, embed, cancel, observer, false, false, retrieval, events,
     )
 }
 
@@ -125,6 +125,7 @@ pub fn scan_named_paths_with_observer(
         cancel,
         observer,
         true,
+        false,
         retrieval,
         &crate::events::Sink::process_default(),
     )
@@ -145,7 +146,32 @@ pub fn scan_named_paths_with_observer_with_sink(
     retrieval: Retrieval,
 ) -> Result<ScanReport, ScanError> {
     scan_paths_inner(
-        root, store, config, paths, embed, cancel, observer, true, retrieval, events,
+        root, store, config, paths, embed, cancel, observer, true, false, retrieval, events,
+    )
+}
+
+/// [`scan_paths_with_observer_with_sink`] that runs the resolve lane over every named path even when
+/// its content is unchanged: the refresh a component install owes (`resolver-python` installed after
+/// a scan fell back from it), which the content-addressed resolve cache cannot see — the bytes and
+/// [`crate::intel::model::RESOLVE_EPOCH`] are the same, only which engine answers changed. The
+/// caller drops the cached facts of those contents first; this pass is what recomputes them.
+///
+/// Only the named files are visited, as in any incremental pass, so a tree of unchanged bytes costs
+/// one stat each and no walk; the rest of the workspace is untouched.
+#[allow(clippy::too_many_arguments)]
+pub fn scan_paths_forcing_resolve_with_sink(
+    events: &crate::events::Sink,
+    root: &Path,
+    store: &mut Store,
+    config: &Config,
+    paths: &[PathBuf],
+    embed: EmbedMode,
+    cancel: &ScanCancel,
+    observer: &mut dyn ScanObserver,
+    retrieval: Retrieval,
+) -> Result<ScanReport, ScanError> {
+    scan_paths_inner(
+        root, store, config, paths, embed, cancel, observer, false, true, retrieval, events,
     )
 }
 
@@ -171,6 +197,20 @@ fn changed_nothing(
         let _ = doc_removed;
         true
     }
+}
+
+/// Whether this pass ends before the resolve lane: it touched nothing and it was not asked to
+/// re-resolve anyway. A forced pass ([`scan_paths_forcing_resolve_with_sink`]) goes on even when no
+/// byte changed, because a component install is exactly the case where the content is the same and
+/// the facts are not.
+fn ends_unchanged(
+    force_resolve: bool,
+    stats: &crate::scanner::ScanStats,
+    removed: &[String],
+    doc_removed: &[String],
+    other: &[String],
+) -> bool {
+    !force_resolve && changed_nothing(stats, removed, doc_removed, other)
 }
 
 /// End a pass that touched nothing before the resolve, degraded, vector, BM25 and lance lanes: those
@@ -214,6 +254,7 @@ fn scan_paths_inner(
     cancel: &ScanCancel,
     observer: &mut dyn ScanObserver,
     verify_named: bool,
+    force_resolve: bool,
     retrieval: Retrieval,
     events: &crate::events::Sink,
 ) -> Result<ScanReport, ScanError> {
@@ -374,7 +415,7 @@ fn scan_paths_inner(
         doc_removed.dedup();
     }
 
-    if changed_nothing(&report.stats, &removed, &doc_removed, &other) {
+    if ends_unchanged(force_resolve, &report.stats, &removed, &doc_removed, &other) {
         return finish_unchanged_pass(
             store,
             config,

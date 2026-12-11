@@ -1,0 +1,32 @@
+[package]
+name = "basemind-component-conformance"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Conformance suite for basemind components: the producer contract over alef's framed stdio transport"
+license = "MIT"
+rust-version.workspace = true
+repository = "https://github.com/Goldziher/basemind"
+
+[lib]
+name = "basemind_component_conformance"
+path = "src/lib.rs"
+
+[[bin]]
+name = "basemind-component-conformance"
+path = "src/bin/conformance.rs"
+
+[[bin]]
+name = "basemind-component-fault"
+path = "src/bin/fault.rs"
+
+[dependencies]
+alef-component-abi = { workspace = true }
+alef-component-runtime = { workspace = true }
+basemind-component-protocol = { path = "../basemind-component-protocol" }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+
+[lints]
+workspace = true

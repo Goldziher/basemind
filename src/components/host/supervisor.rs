@@ -218,6 +218,34 @@ impl Supervisor {
         &self.options
     }
 
+    /// Start a new pass over this supervisor: forget the install failures recorded so far, so a
+    /// store the watcher or the daemon reuses verifies the component again instead of reporting the
+    /// miss for the rest of the process's life.
+    ///
+    /// Under [`InstallPolicy::Auto`] the record is kept: this scan already paid for a network
+    /// attempt, and the passes of one store must not each repeat it. Under `Never` and `Background`
+    /// the attempt was a local verify, so asking again per pass costs a stat and catches a component
+    /// installed while the store stayed open.
+    pub fn begin_pass(&self) {
+        if self.options.install == InstallPolicy::Auto {
+            return;
+        }
+        self.failed_installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Whether a failed install of `component` is still remembered; the test seam for
+    /// [`Supervisor::begin_pass`].
+    #[cfg(test)]
+    pub(super) fn remembers_failure(&self, component: &str) -> bool {
+        self.failed_installs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(component)
+    }
+
     /// A [`FileResolver`](basemind_engine::intel::file_resolver::FileResolver) over `component`'s
     /// helper, for a scan that holds one.
     #[must_use]

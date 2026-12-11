@@ -786,6 +786,43 @@ jobs:
             /tmp/basemind-harden-worktrees/worktrees.md
             /tmp/basemind-harden-worktrees/worktrees.ndjson
 
+  # ~keep A component is an executable sidecar (ADR-0063): the host reaches it over alef's framed
+  # ~keep stdio transport and trusts what `producer.rs` documents. Nothing else in CI runs one, so a
+  # ~keep change to the producer, the protocol or a component's framing would surface only in a
+  # ~keep release. The suite drives the real `resolver-python` binary as a release would, and the
+  # ~keep fault component proves each case fires rather than passing because it examined nothing.
+  conformance:
+    name: component conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+
+      # ~keep `--test conformance` selects that target only, so the suite's own fault tests need a
+      # ~keep command of their own; they are what shows a fault is caught.
+      - name: The suite against the fault component, and each fault's host-visible outcome
+        run: cargo test -p basemind-component-conformance
+
+      - name: The suite against resolver-python
+        run: cargo test -p basemind-component-resolver-python --test conformance
+
+      # ~keep Parity is its own check: the same ty resolver is compiled into the core under
+      # ~keep `code-intel-python`, and `tests/parity/answers.json` is the table both must answer.
+      - name: The engine answers the same resolver table
+        run: cargo test -p basemind-engine --features code-intel-python --lib -- resolver_python_parity
+
+      # ~keep The runner is the gate a release pipeline calls on an arbitrary binary; run it the way
+      # ~keep that call would, against both binaries the tests above built under `target/debug`.
+      - name: The runner against both binaries
+        run: |
+          set -euo pipefail
+          cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
+            target/debug/basemind-component-resolver-python resolver-python 0.0.0
+          cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
+            target/debug/basemind-component-fault fault 0.0.0
+
   # ~keep The publish build (`full` on windows-2022 and in the manylinux containers) is compiled by
   # ~keep no test leg. Running the release build nightly, archives smoke-tested on clean runners,
   # ~keep breaks here rather than on tag day.

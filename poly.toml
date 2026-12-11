@@ -198,6 +198,10 @@ extend_exclude = ["tests/fixtures/**"]
 # hermes plugin package which mirrors ai-rulez-generated content.
 "pip-package/tests/**" = ["ANN", "ARG"]
 "pip-package/basemind/downloader.py" = ["T201", "PERF203", "C901", "PLR0912", "PLR0915"]
+# The resolver parity fixture's imports are the data under test: each file exists to hold one
+# import statement, so an import ruff calls unused, or would re-sort, is exactly the input the
+# recorded answer table pins.
+"crates/basemind-component-resolver-python/tests/parity/fixture/**" = ["F401", "I001"]
 "pip-package-hermes/**" = ["ANN", "ARG", "BLE001", "S110", "SIM105", "PERF203", "PTH109", "TRY300", "T201"]
 "tests/fixtures/**" = ["ANN", "C416", "RET504", "PERF203"]
 # CHANGELOG.md accumulates release notes without bound; length is intentional.
