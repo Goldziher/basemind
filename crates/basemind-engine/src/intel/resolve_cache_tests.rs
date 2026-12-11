@@ -278,8 +278,8 @@ fn a_stack_graph_language_has_a_ruleset_stamp_and_others_have_none() {
         ("python", true),
         ("go", true),
         ("proto", true),
+        ("rust", true),
         ("typescript", false),
-        ("rust", false),
     ];
     for (lang, has_ruleset) in cases {
         assert_eq!(ruleset_stamp(lang) != 0, has_ruleset, "{lang}");

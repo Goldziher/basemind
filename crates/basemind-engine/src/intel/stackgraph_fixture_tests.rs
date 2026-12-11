@@ -547,6 +547,11 @@ fn go_fixtures_resolve_as_asserted() {
 }
 
 #[test]
+fn rust_fixtures_resolve_as_asserted() {
+    run_language("rust", 10);
+}
+
+#[test]
 fn starlark_fixtures_resolve_as_asserted() {
     run_language("starlark", 12);
 }

@@ -1,6 +1,6 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, Rust, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
@@ -53,6 +53,8 @@ mod bash;
 mod go;
 #[path = "stackgraph_hcl.rs"]
 mod hcl;
+#[path = "stackgraph_rust.rs"]
+mod rust;
 #[path = "stackgraph_scratch.rs"]
 mod scratch;
 #[path = "stackgraph_starlark.rs"]
@@ -73,13 +75,16 @@ const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
 /// The Go name-binding rules.
 const GO_TSG: &str = include_str!("tsg/go.tsg");
+/// The Rust name-binding rules. The `use` imports and the exports for the cross-file side are read
+/// from the parse tree (`stackgraph_rust.rs`); `mod` and `use` paths map onto files in `module_rust.rs`.
+const RUST_TSG: &str = include_str!("tsg/rust.tsg");
 /// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
 const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 /// The Protocol Buffers name-binding rules. `import` statements are the file-import graph's.
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 9] = [
+const TSG_LANGS: [&str; 10] = [
     "python",
     "java",
     "bash",
@@ -87,6 +92,7 @@ const TSG_LANGS: [&str; 9] = [
     "hcl",
     "terraform",
     "go",
+    "rust",
     "starlark",
     "proto",
 ];
@@ -145,6 +151,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
         "go" => Some(normalize_newlines(GO_TSG)),
+        "rust" => Some(normalize_newlines(RUST_TSG)),
         "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         "proto" => Some(normalize_newlines(PROTO_TSG)),
         _ => None,
@@ -793,6 +800,10 @@ mod unbound_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_go_tests.rs"]
 mod go_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_rust_tests.rs"]
+mod rust_tests;
 
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_script_facts_tests.rs"]

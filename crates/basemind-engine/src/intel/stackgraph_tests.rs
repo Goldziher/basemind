@@ -409,6 +409,7 @@ const RULESET_PROBES: &[(&str, &str)] = &[
     ("hcl", "variable \"a\" {}\noutput \"o\" {\n  value = var.a\n}\n"),
     ("terraform", "variable \"a\" {}\noutput \"o\" {\n  value = var.a\n}\n"),
     ("go", "package p\n\nfunc f() {}\n\nfunc g() { f() }\n"),
+    ("rust", "fn f() {}\n\nfn g() {\n    f();\n}\n"),
     ("starlark", "def f():\n    pass\n\nf()\n"),
     ("proto", "message A {}\nmessage B {\n  A a = 1;\n}\n"),
 ];
