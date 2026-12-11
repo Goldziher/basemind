@@ -1,5 +1,9 @@
 //! Shared embedding engine for the memory + documents MCP tools.
 
+#[cfg(test)]
+mod component_parity_tests;
+#[cfg(test)]
+mod component_seam_tests;
 mod failure;
 mod load_failure;
 mod model_key;
@@ -204,44 +208,10 @@ pub(crate) fn preset_dimension(preset: &str) -> Result<u16> {
         .with_context(|| format!("preset '{preset}' dimension {} exceeds u16", meta.dimensions))
 }
 
-/// The scan's [`Embedder`](crate::scan_retrieval::Embedder). `dim` reads the preset table;
-/// `embed_batch` loads a [`SharedEmbedder`] and embeds through it.
 #[cfg(feature = "code-search")]
-pub struct ScanEmbedder;
-
+mod scan_embedder;
 #[cfg(feature = "code-search")]
-impl crate::scan_retrieval::Embedder for ScanEmbedder {
-    fn dim(
-        &self,
-        spec: &crate::scan_retrieval::EmbedderSpec<'_>,
-    ) -> Result<u16, crate::scan_retrieval::RetrievalError> {
-        known_preset_dimension(spec.preset)
-    }
-
-    fn model_id(&self, spec: &crate::scan_retrieval::EmbedderSpec<'_>) -> String {
-        model_key(spec.preset).into_owned()
-    }
-
-    fn embed_batch(
-        &self,
-        spec: &crate::scan_retrieval::EmbedderSpec<'_>,
-        texts: &[&str],
-    ) -> Result<Vec<Vec<f32>>, crate::scan_retrieval::RetrievalError> {
-        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
-            .with_batch_tokens(spec.batch_tokens)
-            .embed_batch(texts)
-    }
-
-    fn embed_query(
-        &self,
-        spec: &crate::scan_retrieval::EmbedderSpec<'_>,
-        query: &str,
-    ) -> Result<Vec<f32>, crate::scan_retrieval::RetrievalError> {
-        SharedEmbedder::load_with_provider(spec.preset, spec.max_threads, spec.batch_size, spec.provider)?
-            .with_batch_tokens(spec.batch_tokens)
-            .embed_query(query)
-    }
-}
+pub use scan_embedder::ScanEmbedder;
 
 /// Loaded, ready-to-query embedding engine. `Clone` is cheap (config is stack-only).
 #[derive(Clone)]
@@ -258,6 +228,11 @@ pub struct SharedEmbedder {
     batch_tokens: usize,
     /// The in-process backend of a static-tier preset; `None` for an ONNX preset.
     static_backend: Option<std::sync::Arc<dyn static_tier::StaticVectorBackend>>,
+    /// The `semantic` component's embedder, when a host installed one
+    /// ([`SharedEmbedder::with_component`]): a batch is asked of it first, and only a dynamically
+    /// quantized preset's vectors are promised to match the in-process ones bit for bit (ADR-0063,
+    /// #857).
+    component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     /// A stand-in for the model: tests exercise the callers of an embedder without loading one.
     #[cfg(any(test, feature = "test-support"))]
     fake: Option<FakeEmbed>,
@@ -323,6 +298,7 @@ impl SharedEmbedder {
             #[cfg(any(test, feature = "test-support"))]
             fake: None,
             pools: None,
+            component: None,
         };
         // A load inside a scan or query runs on the engine in scope: its embedding width is the
         // engine's. Outside one (a bare test, a probe) the process default applies.
@@ -343,6 +319,17 @@ impl SharedEmbedder {
     /// embed_batch_tokens`; `0` counts as `1`) in place of [`DEFAULT_BATCH_TOKENS`].
     pub fn with_batch_tokens(mut self, batch_tokens: usize) -> Self {
         self.batch_tokens = batch_tokens.max(1);
+        self
+    }
+
+    /// Send this embedder's batches through `component` first; `None` keeps every batch in process.
+    ///
+    /// A component that fails, or answers a batch of the wrong shape, degrades that one batch: it is
+    /// logged with the preset and the install hint, and the in-process model embeds it, so a broken
+    /// helper never fails a scan (ADR-0063, #857).
+    #[must_use]
+    pub fn with_component(mut self, component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>) -> Self {
+        self.component = component;
         self
     }
 
@@ -376,6 +363,14 @@ impl SharedEmbedder {
         }
         if let Some(backend) = &self.static_backend {
             return Ok(backend.embed(text));
+        }
+        // A single text is a batch of one: the helper answers it when one is installed, so a core
+        // without the embedding stack can still embed a query.
+        if let Some(vectors) = self.through_component(&[text]) {
+            return vectors
+                .into_iter()
+                .next()
+                .ok_or_else(|| embed_failure(&anyhow!("the semantic component returned no vector")));
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
         let (config, model, text) = (self.config.clone(), self.model_name.clone(), text.to_string());
@@ -447,6 +442,9 @@ impl SharedEmbedder {
         if let Some(backend) = &self.static_backend {
             return static_tier::embed_batch(backend.as_ref(), texts);
         }
+        if let Some(vectors) = self.through_component(texts) {
+            return Ok(vectors);
+        }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
@@ -462,6 +460,46 @@ impl SharedEmbedder {
             load_failure::remember(&self.model_name, outcome)
         })
         .map_err(|error| embed_failure(&error))
+    }
+
+    /// `texts` from an installed `semantic` helper, when one answers with the shape this embedder
+    /// promised: one vector per text, each as wide as the model.
+    ///
+    /// A failure or a malformed answer is this batch's degradation, not the embedder's: it is
+    /// logged with the preset and the install hint, and `None` sends the batch down the in-process
+    /// path. A static-tier preset never reaches here — [`Self::embed_batch`] answers it first.
+    fn through_component(&self, texts: &[&str]) -> Option<Vec<Vec<f32>>> {
+        let component = self.component.as_ref()?;
+        let started = std::time::Instant::now();
+        let answer = component.embed_batch(&self.model_name, texts);
+        crate::embed_observer::observe_batch(started.elapsed());
+        match answer {
+            Ok(vectors)
+                if vectors.len() == texts.len()
+                    && vectors.iter().all(|vector| vector.len() == usize::from(self.dim)) =>
+            {
+                Some(vectors)
+            }
+            Ok(vectors) => {
+                tracing::warn!(
+                    preset = %self.model_name,
+                    vectors = vectors.len(),
+                    texts = texts.len(),
+                    "the semantic component answered a batch of the wrong shape; embedding it in process \
+                     (`basemind component install semantic` refreshes a stale install)"
+                );
+                None
+            }
+            Err(reason) => {
+                tracing::warn!(
+                    preset = %self.model_name,
+                    %reason,
+                    "the semantic component could not embed this batch; embedding it in process \
+                     (`basemind component install semantic`)"
+                );
+                None
+            }
+        }
     }
 
     /// [`Self::run_on_embed_pool`] for a model call serving `kind`, recorded for the release
@@ -571,26 +609,9 @@ fn rerank_tracked<T>(preset: &str, work: impl FnOnce() -> Result<T>) -> Result<T
 }
 
 /// A stand-in for the document embedder, settable by integration tests (the `test-support`
-/// feature): `Some(f)` makes every document embedding call answer with `f(texts, dim)`, so a test
-/// can make the embedder fail, then work, without a model.
+/// feature); see `embeddings/test_document_embedder.rs`.
 #[cfg(all(feature = "test-support", feature = "documents"))]
-pub mod test_document_embedder {
-    use std::sync::RwLock;
-
-    /// Embeds `texts` at `dim`, or fails with a reason.
-    pub type Embed = fn(&[&str], u16) -> Result<Vec<Vec<f32>>, String>;
-
-    static OVERRIDE: RwLock<Option<Embed>> = RwLock::new(None);
-
-    /// Install (or with `None` remove) the stand-in.
-    pub fn set(embed: Option<Embed>) {
-        *OVERRIDE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = embed;
-    }
-
-    pub(crate) fn get() -> Option<Embed> {
-        *OVERRIDE.read().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
+pub mod test_document_embedder;
 
 /// The error a model that could not be loaded raises, for tests of the code that classifies it.
 #[cfg(test)]

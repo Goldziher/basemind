@@ -986,6 +986,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "basemind-component-semantic"
+version = "0.0.0"
+dependencies = [
+ "basemind-component-conformance",
+ "basemind-component-protocol",
+ "xberg",
+]
+
+[[package]]
 name = "basemind-engine"
 version = "0.35.0"
 dependencies = [
@@ -993,6 +1002,7 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "basemind-component-documents",
+ "basemind-component-semantic",
  "basemind-stack-graphs",
  "basemind-tree-sitter-graph",
  "basemind-tree-sitter-stack-graphs",

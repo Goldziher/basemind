@@ -105,6 +105,13 @@ internal_module!(
     pub mod drift;
 );
 internal_module!(
+    /// The embedding seam: one interface the core's in-process embedder and a `semantic` component
+    /// both implement, so a batch can be vectorised out of process without the caller knowing which
+    /// side ran it (ADR-0063, #857).
+    #[cfg(feature = "intelligence")]
+    pub mod embed_seam;
+);
+internal_module!(
     pub mod embed_observer;
 );
 internal_module!(

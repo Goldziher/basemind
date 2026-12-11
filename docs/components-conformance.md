@@ -48,6 +48,20 @@ over the table and `crates/basemind-engine/src/intel/resolver_python_parity_test
 in-process resolver over it; both compare against the file, so a change in either engine has to
 justify one edit to the table.
 
+`semantic`'s parity is asserted on the vectors themselves, which is why it lives beside the
+embedder it compares against: `crates/basemind-engine/src/embeddings/component_parity_tests.rs` calls
+the component's own library with the shared fixtures and compares every coordinate to the in-process
+embedder by `f32::to_bits`. The promised case is the dynamically quantized `fast` preset, which both
+sides run one text at a time, on the CPU execution provider. It needs the preset's weights, so it is
+`#[ignore]`d and downloads them on the first run:
+
+```bash
+cargo test -p basemind-engine --features documents --lib -- --ignored component_parity
+```
+
+The conformance suite itself needs no weights: it drives the handshake, the framing and the shared
+protocol contract, not a model.
+
 ## Running it against a binary
 
 ```bash

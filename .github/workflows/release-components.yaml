@@ -189,7 +189,7 @@ jobs:
           ALEF="$ALEF_BIN"
           # The plan decides per row: an unchanged component is reused and builds nothing here, so
           # the archive, budget and SBOM steps only run when at least one record exists.
-          for COMPONENT in resolver-python documents; do
+          for COMPONENT in resolver-python documents semantic; do
             "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
             "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
               --output dist/components --unsigned --plan dist/plan.json

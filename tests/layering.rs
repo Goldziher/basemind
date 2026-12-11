@@ -72,6 +72,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("doc_budget", Retrieval),
     ("drift", Core),
     ("embed_observer", Core),
+    ("embed_seam", Core),
     ("events", Core),
     ("embed_progress", Core),
     ("embeddings", Retrieval),

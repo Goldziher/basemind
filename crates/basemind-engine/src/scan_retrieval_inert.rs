@@ -28,6 +28,8 @@ impl Retrieval {
         Self {
             #[cfg(feature = "code-search")]
             embedder: std::sync::Arc::new(Inert),
+            #[cfg(feature = "code-search")]
+            builtin_embedder: false,
             #[cfg(any(feature = "documents", feature = "code-search"))]
             vectors: std::sync::Arc::new(Inert),
             #[cfg(feature = "documents")]

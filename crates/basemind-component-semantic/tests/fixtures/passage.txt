@@ -1,0 +1,4 @@
+Retrieval works by putting a question and its answer in one vector space. The helper's job is the
+encoder: it turns text into the vector, and the core keeps the vector store, the index and the
+search. A batch is embedded in request order, one vector per text, so the host can pair a vector
+with the chunk it came from without re-sending the text.

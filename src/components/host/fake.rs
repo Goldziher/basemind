@@ -9,13 +9,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use basemind_component_protocol::{
-    BatchFile, Describe, ExtractBatchResult, ExtractOutcome, FileOutcome, ModuleBatchResult, ModuleItem,
-    PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response, WireEngine, WireFileFacts, decode_request,
-    encode_response,
+    BatchFile, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome, FileOutcome, ModuleBatchResult,
+    ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response, WireEngine, WireFileFacts,
+    decode_request, encode_response,
 };
 
 use super::sidecar::{OpenRequest, Sidecar};
 use super::{HelperOpener, HostError};
+
+/// The width of the vector the fake answers for every text: small enough to read in a failure.
+const FAKE_DIMENSIONS: u32 = 2;
+
+/// The value the fake puts in every component of its vectors.
+const FAKE_VECTOR: f32 = 0.5;
 
 /// One scripted answer.
 pub(super) enum Script {
@@ -241,6 +247,19 @@ impl FakeSidecar {
                     .collect();
                 return Ok(encode_response(&Response::Extracted(ExtractBatchResult {
                     items,
+                    reads: Vec::new(),
+                }))?);
+            }
+            Request::Embed(batch) => {
+                self.control
+                    .batches
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(batch.texts.len());
+                return Ok(encode_response(&Response::Embedded(EmbedBatchResult {
+                    model: batch.model.clone(),
+                    dimensions: FAKE_DIMENSIONS,
+                    vectors: vec![vec![FAKE_VECTOR; FAKE_DIMENSIONS as usize]; batch.texts.len()],
                     reads: Vec::new(),
                 }))?);
             }

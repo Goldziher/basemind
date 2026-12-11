@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use basemind_component_protocol::producer;
 use basemind_component_protocol::{
-    BasemindComponent, Capability, ComponentCallError, Describe, ExtractBatchResult, ExtractOutcome, FileOutcome,
-    ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult, Response,
-    content_digest, decode_request, encode_describe, encode_response,
+    BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome,
+    FileOutcome, ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen, Request, ResolveBatchResult,
+    Response, content_digest, decode_request, encode_describe, encode_response,
 };
 
 /// The variable that selects a fault.
@@ -34,6 +34,10 @@ const LYING_PROTOCOL: u16 = 99;
 /// The one path `ok` claims to have read outside the batch, so a test can assert the answer
 /// reports its inputs.
 const OK_READ: &str = "vendor/stub.py";
+
+/// The width of the vector the `ok` component answers for every text: small enough to read in a
+/// failure, and not any real preset's.
+const FAULT_DIMENSIONS: u32 = 2;
 
 /// How much `leak` allocates and keeps.
 const LEAK_BYTES: usize = 256 * 1024 * 1024;
@@ -145,6 +149,14 @@ impl FaultComponent {
                         ExtractOutcome::Declined(format!("fault declines {} over {} body bytes", file.path, body.len()))
                     })
                     .collect(),
+                reads: vec![read_record()],
+            }),
+            Request::Embed(batch) => Response::Embedded(EmbedBatchResult {
+                model: batch.model.clone(),
+                // Two dimensions of a constant vector per text: well formed, and obviously not a
+                // real model's answer, so a host that trusted it would be caught.
+                dimensions: FAULT_DIMENSIONS,
+                vectors: vec![vec![0.5; FAULT_DIMENSIONS as usize]; batch.texts.len()],
                 reads: vec![read_record()],
             }),
         }

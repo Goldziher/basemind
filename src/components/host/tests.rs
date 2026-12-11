@@ -96,6 +96,47 @@ fn an_extraction_batch_answers_one_outcome_per_document() {
 }
 
 #[test]
+fn an_embedding_batch_answers_one_vector_per_text_in_order() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &["one", "two"])
+        .expect("the fake embeds");
+    assert_eq!(reply.model, "fast");
+    assert_eq!(reply.dimensions, 2);
+    assert_eq!(reply.vectors, vec![vec![0.5, 0.5], vec![0.5, 0.5]]);
+    assert_eq!(control.batch_sizes(), vec![2], "one call for the whole batch");
+}
+
+/// A batch larger than the per-call file cap is split, and its answers are concatenated in request
+/// order, so the caller pairs each vector with its own text.
+#[test]
+fn a_large_embedding_batch_is_split_and_concatenated_in_order() {
+    let control = control();
+    let limits = Limits {
+        max_batch_files: 2,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &["one", "two", "three"])
+        .expect("the fake embeds");
+    assert_eq!(reply.vectors.len(), 3);
+    assert_eq!(control.batch_sizes(), vec![2, 1]);
+}
+
+#[test]
+fn an_empty_embedding_batch_never_starts_the_child() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &[])
+        .expect("nothing to embed");
+    assert_eq!(reply.vectors.len(), 0);
+    assert!(control.batch_sizes().is_empty(), "no call for an empty batch");
+}
+
+#[test]
 fn a_batch_resolves_every_file_and_sends_the_threads_budget() {
     let control = control();
     let limits = Limits {

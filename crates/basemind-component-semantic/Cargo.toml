@@ -1,0 +1,29 @@
+[package]
+name = "basemind-component-semantic"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Embedding computation (xberg presets) as a basemind component"
+license = "MIT"
+rust-version.workspace = true
+
+[[bin]]
+name = "basemind-component-semantic"
+path = "src/main.rs"
+
+[dependencies]
+basemind-component-protocol = { version = "0.35.0", path = "../basemind-component-protocol" }
+# ~keep The embedding stack is the reason this helper exists (ADR-0063, #857). xberg is not a
+# ~keep workspace dependency; this repeats the engine's requirement exactly, plus the embedding
+# ~keep feature the core's `intelligence` tier turns on.
+xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
+  "embeddings",
+  "simd-utf8",
+  "tokio-runtime",
+] }
+
+[dev-dependencies]
+basemind-component-conformance = { path = "../basemind-component-conformance" }
+
+[lints]
+workspace = true

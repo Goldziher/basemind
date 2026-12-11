@@ -64,9 +64,74 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_three() {
-    // 3 adds `Extract`/`Extracted`; the host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 3);
+fn the_protocol_version_is_four() {
+    // 4 adds `Embed`/`Embedded`; the host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 4);
+}
+
+/// An embedding batch round trips with its texts, and its answer with the model, the dimension and
+/// one vector per text in request order.
+#[test]
+fn an_embedding_batch_and_its_answer_round_trip() {
+    let batch = EmbedBatch {
+        config_id: 4,
+        engine: "xberg".to_string(),
+        model: "fast".to_string(),
+        texts: vec!["the first text".to_string(), "the second".to_string()],
+    };
+    let encoded = encode_request(&Request::Embed(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Embed(batch));
+
+    let answer = EmbedBatchResult {
+        model: "fast".to_string(),
+        dimensions: 384,
+        vectors: vec![vec![0.5, -0.25, 0.125], vec![1.0, 0.0, -1.0]],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Embedded(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Embedded(answer));
+}
+
+/// An empty batch is well formed, and so is the empty answer it earns: nothing to embed is not an
+/// error.
+#[test]
+fn an_empty_embedding_batch_round_trips() {
+    let batch = EmbedBatch {
+        config_id: 0,
+        engine: "xberg".to_string(),
+        model: "fast".to_string(),
+        texts: Vec::new(),
+    };
+    let encoded = encode_request(&Request::Embed(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Embed(batch));
+    let answer = EmbedBatchResult {
+        model: "fast".to_string(),
+        dimensions: 384,
+        vectors: Vec::new(),
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Embedded(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Embedded(answer));
+}
+
+/// A vector of a real model's width survives the encoding with every bit intact: the host writes
+/// these into its vector store, so an encoding that rounded them would corrupt the index.
+#[test]
+fn a_wide_vector_keeps_every_bit() {
+    let vector: Vec<f32> = (0..3072).map(|index| index as f32 / 3072.0 - 0.5).collect();
+    let answer = EmbedBatchResult {
+        model: "qwen3-embedding-0.6b".to_string(),
+        dimensions: 3072,
+        vectors: vec![vector.clone()],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Embedded(answer)).expect("encode");
+    let Response::Embedded(decoded) = decode_response(&encoded).expect("decode") else {
+        panic!("an embedding answer");
+    };
+    assert_eq!(decoded.dimensions, 3072);
+    let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&decoded.vectors[0]), bits(&vector));
 }
 
 /// A document batch round trips with each outcome its answer can carry: extracted text with its

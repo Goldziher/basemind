@@ -85,12 +85,16 @@ pub enum Request {
     ResolveModule(ModuleBatch),
     /// Extract the text of a batch of documents.
     Extract(ExtractBatch),
+    /// Embed a batch of texts.
+    Embed(EmbedBatch),
     /// Release resources and exit.
     Shutdown,
 }
 
 /// A component response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Not `Eq`: an embedding answer carries `f32` vectors, and a float has no total equality.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
@@ -104,6 +108,8 @@ pub enum Response {
     Modules(ModuleBatchResult),
     /// The batch's extraction outcomes, one per input file in request order.
     Extracted(ExtractBatchResult),
+    /// The batch's vectors, one per input text in request order.
+    Embedded(EmbedBatchResult),
     /// The component is shutting down.
     ShuttingDown,
 }
@@ -221,6 +227,47 @@ pub enum ExtractOutcome {
     Declined(String),
     /// The component tried and failed; the host records the reason and falls back for this file.
     Failed(String),
+}
+
+/// A batch of texts to embed, the retrieval tier's question to a helper.
+///
+/// The texts travel in the header rather than a body: they are the content, not files to read. A
+/// host therefore bounds a batch by the frame cap (`MAX_BATCH_BYTES`) as well as by its text count,
+/// and the answer is one vector per text, in the same order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct EmbedBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the vectors from: the embedding API the presets run on.
+    pub engine: String,
+    /// The model, named by the preset the host's configuration selects (`fast`, `balanced`, …), so
+    /// both ends resolve the same weights and pooling from the same table.
+    pub model: String,
+    /// The texts, in the order the host wants vectors back. Empty is a well-formed batch.
+    pub texts: Vec<String>,
+}
+
+/// The vectors of one [`EmbedBatch`].
+///
+/// Not `Eq`: vectors are `f32` and a float has no total equality. The host compares a helper's
+/// vectors with its own by [`f32::to_bits`](f32::to_bits), so equal bytes answer equal vectors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct EmbedBatchResult {
+    /// The model the vectors came from, echoed so the host refuses an answer for another model
+    /// instead of writing vectors into the wrong space.
+    pub model: String,
+    /// The length of every vector, the model's dimension.
+    pub dimensions: u32,
+    /// One vector per input text, in request order. Empty only for an empty batch.
+    pub vectors: Vec<Vec<f32>>,
+    /// Paths the component read outside the batch. A semantic helper reads none: its texts arrive
+    /// in the header, and an empty list is a truthful answer rather than a missing one.
+    pub reads: Vec<ProbeRecord>,
 }
 
 /// The corpus a module resolver answers over: the repository's indexed Python sources.
