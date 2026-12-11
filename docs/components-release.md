@@ -103,8 +103,25 @@ into the build fails the run instead of exposing the key.
 
 ## Reuse
 
-`alef component plan` reports `reuse` for a component whose input hash matches a previous lock, and
-`alef component lock --reuse <previous components.lock.json>` carries that URL, digest and
-signature forward verbatim. The current pipeline builds every component on every release; wiring
-the previous release's lock into the plan and the build matrix (so a reused row downloads the older
-asset instead of compiling) is the next step, and needs the lock's signing key to still be trusted.
+A component whose inputs did not change is not rebuilt. The pipeline runs through alef's plan
+throughout:
+
+1. **plan** is a three-host matrix — Linux, macOS and Windows — because alef refuses a plan made on
+   one host for Apple or MSVC targets. Each job plans its own targets with
+   `--previous-lock <previous components.lock.json>` when a previous run is named, and uploads its
+   `component-plan-<host>` artifact. A row is `reuse` when its fingerprint and identity match an
+   entry in that lock, apart from the version.
+2. **build** downloads its host's plan and runs `component build --plan` and
+   `component package --plan`. A `reuse` row builds and packages nothing; the record that
+   `component package --plan` writes is what records the fingerprint as the lock's `input_hash`, so
+   the next release can match it. Budget and SBOM steps run only when a record exists.
+3. **sign** signs what was built; a run that reuses every component has nothing to sign and says so.
+4. **lock** merges the three plans and runs `component lock --reuse <previous> --plan <merged>`,
+   which carries each reused entry's URL, digest and signature forward verbatim.
+
+To rehearse reuse, pass the previous run's id to `previous_lock_run`; leaving it empty builds
+everything and records the fingerprints for the next run. A lock produced without `--plan` records
+no `input_hash`, so the first release that uses this flow is the baseline everything after it can
+reuse. A reused entry keeps its original URL and signature, so its signing key must still be among
+the trusted `public_keys` — that is exactly what the two-key rotation window in the section above
+buys.
