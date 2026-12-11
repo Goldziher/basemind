@@ -84,7 +84,7 @@ pub struct ReadSummary {
 ///
 /// `visit` returns its own error type `E` to abort (for example, a project root outside the
 /// repository); it comes back as `Err(Visit(E))`.
-pub fn read_index<R, E>(
+pub fn read_index<R: Read, E>(
     source: R,
     limits: ReadLimits,
     mut visit: impl FnMut(Item<'_, '_>) -> Result<Flow, E>,

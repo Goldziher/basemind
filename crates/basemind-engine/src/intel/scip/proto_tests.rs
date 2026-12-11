@@ -46,7 +46,8 @@ fn a_document_decodes_its_path_encoding_text_and_occurrences() {
 fn a_four_number_range_keeps_both_lines() {
     let mut doc = Doc::new("a.go", vec![def(0, 0, 1, "s")]);
     doc.occurrences[0].range = vec![1, 2, 3, 4];
-    let document = parse_document(&doc.encode()).expect("decode");
+    let encoded = doc.encode();
+    let document = parse_document(&encoded).expect("decode");
     assert_eq!(
         document.occurrences[0].range,
         Range {
@@ -63,7 +64,8 @@ fn a_malformed_range_drops_the_occurrence_and_is_counted() {
     for bad in [vec![1, 2], vec![1, 2, 3, 4, 5], vec![-1, 0, 1], vec![3, 5, 2], vec![2, 5, 1, 0]] {
         let mut doc = Doc::new("a.go", vec![def(0, 0, 1, "s"), def(0, 0, 1, "t")]);
         doc.occurrences[0].range = bad.clone();
-        let document = parse_document(&doc.encode()).expect("decode");
+        let encoded = doc.encode();
+    let document = parse_document(&encoded).expect("decode");
         assert_eq!(document.occurrences.len(), 1, "{bad:?}");
         assert_eq!(document.malformed_ranges, 1, "{bad:?}");
     }
@@ -71,7 +73,8 @@ fn a_malformed_range_drops_the_occurrence_and_is_counted() {
 
 #[test]
 fn an_unknown_encoding_is_unspecified() {
-    let document = parse_document(&Doc::new("a.go", Vec::new()).with_encoding(9).encode()).expect("decode");
+    let encoded = Doc::new("a.go", Vec::new()).with_encoding(9).encode();
+    let document = parse_document(&encoded).expect("decode");
     assert_eq!(document.position_encoding, PositionEncoding::Unspecified);
 }
 

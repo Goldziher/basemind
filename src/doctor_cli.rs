@@ -262,7 +262,11 @@ fn check_external_indexes(root: &Path) -> Vec<Check> {
     if applicable.is_empty() {
         checks.push(Check::new("indexers", Level::Ok, "no indexer build inputs found"));
     }
-    checks.extend(applicable.into_iter().map(|line| Check::new("indexers", Level::Ok, line)));
+    checks.extend(
+        applicable
+            .into_iter()
+            .map(|line| Check::new("indexers", Level::Ok, line)),
+    );
     checks
 }
 
