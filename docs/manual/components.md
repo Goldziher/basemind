@@ -15,6 +15,7 @@ ceiling. A crash fails that one batch; the scan carries on with the built-in eng
 |---|---|---|
 | `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
 | `documents` | Markdown (`.md`, `.markdown`), plain text (`.txt`, `.log`) and Jupyter notebooks (`.ipynb`) | xberg |
+| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects | xberg |
 
 `documents` answers the extracted text of a file, not chunks: the core cuts what it receives with its
 own chunker, by the same rule the built-in extractor uses. A file that is its own UTF-8 text — a
@@ -31,6 +32,17 @@ when the built-in extraction then times out or rejects the file, the document is
 not counted under `docs_degraded`; the scan reports it as a timed-out or failed document instead. A
 spent `[documents] phase_budget_secs` defers the document before either extractor runs. This release
 still links xberg in the core; moving the scan pipeline onto the helper is the next slice (#855).
+
+`semantic` answers the vectors of a batch of texts (a query embed is a batch of one), not chunks and
+not rows: the core hands it the texts in the order it wants vectors back, and keeps the vector
+store, the namespaces and every search. A batch the helper fails is logged with the preset and the
+install hint and embedded in process, so a missing or broken helper never fails a scan. The promise
+is bit equality with the core's own embedding for a dynamically quantized preset (the `fast` one),
+which both sides run one text at a time, with the default CPU execution provider; a preset that is
+not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
+embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
+gets this component's CPU vectors, so the last bits are not promised to match. The vector store
+stays in the core in this slice; moving it is the next decision (#857).
 
 ## `basemind component`
 

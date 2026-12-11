@@ -823,6 +823,9 @@ jobs:
       - name: The suite against documents
         run: cargo test -p basemind-component-documents --test conformance
 
+      - name: The suite against semantic
+        run: cargo test -p basemind-component-semantic --test conformance
+
       # ~keep Parity is its own check: the same ty resolver is compiled into the core under
       # ~keep `code-intel-python`, and `tests/parity/answers.json` is the table both must answer.
       - name: The engine answers the same resolver table
@@ -837,6 +840,8 @@ jobs:
             target/debug/basemind-component-resolver-python resolver-python 0.0.0
           cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
             target/debug/basemind-component-documents documents 0.0.0
+          cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
+            target/debug/basemind-component-semantic semantic 0.0.0
           cargo run -q -p basemind-component-conformance --bin basemind-component-conformance -- \
             target/debug/basemind-component-fault fault 0.0.0
 

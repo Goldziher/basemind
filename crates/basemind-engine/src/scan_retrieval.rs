@@ -300,6 +300,11 @@ pub(crate) struct HostWiring {
 pub struct Retrieval {
     #[cfg(feature = "code-search")]
     pub(crate) embedder: std::sync::Arc<dyn Embedder>,
+    /// Whether `embedder` is this build's own scan embedder rather than a host's. Only its own may
+    /// be recomposed to ask an installed `semantic` component first: a host that supplied an
+    /// embedder owns it (ADR-0063, #857).
+    #[cfg(feature = "code-search")]
+    pub(crate) builtin_embedder: bool,
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(crate) vectors: std::sync::Arc<dyn VectorStore>,
     #[cfg(feature = "documents")]
@@ -335,6 +340,7 @@ impl Retrieval {
     #[must_use]
     pub fn embedder(mut self, embedder: std::sync::Arc<dyn Embedder>) -> Self {
         self.embedder = std::sync::Arc::clone(&embedder);
+        self.builtin_embedder = false;
         self.wiring
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -311,6 +311,11 @@ impl BasemindComponent for DocumentsComponent {
                     "documents answers document text, not import resolution",
                 ));
             }
+            Request::Embed(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not embedding batches",
+                ));
+            }
             Request::Shutdown => Response::ShuttingDown,
         };
         encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))

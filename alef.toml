@@ -54,6 +54,19 @@ executable = { build = "bash ../../scripts/build-component.sh documents {target}
   "crates/basemind-component-protocol",
 ] }
 
+# ~keep The retrieval tier's vector computation as a helper (#857). It links xberg's embedding
+# ~keep stack, which the release ships to the core today too; a later slice moves the vector store.
+[[crates.components]]
+name = "semantic"
+producer_language = "executable"
+producer_dir = "crates/basemind-component-semantic"
+provides = [{ contract = "basemind", implementation = "SemanticComponent" }]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+executable = { build = "sh ../../scripts/build-component.sh semantic {target} {profile} {out}", toolchain_version_cmd = "rustc --version", inputs = [
+  "crates/basemind-component-semantic",
+  "crates/basemind-component-protocol",
+] }
+
 [crates.component_distribution]
 # GitHub Releases is the only registry. The tag carries the core version, so the directory is the
 # release's `v<version>` and the asset name is the one `component package` writes.

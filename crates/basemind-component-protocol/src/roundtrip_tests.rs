@@ -192,6 +192,31 @@ fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
     ]
 }
 
+/// A float that survives a round trip and an equality check: `NaN` is unequal to itself, so it is
+/// excluded rather than encoded and compared.
+fn finite_f32() -> impl Strategy<Value = f32> {
+    any::<u32>()
+        .prop_map(f32::from_bits)
+        .prop_filter("a finite float", |value| value.is_finite())
+}
+
+/// The vectors of a real model's width: a small dimension in the property test, so a failing case
+/// reads, and the wide case is pinned by its own unit test.
+fn vector() -> impl Strategy<Value = Vec<f32>> {
+    proptest::collection::vec(finite_f32(), 1..12)
+}
+
+fn embed_batch() -> impl Strategy<Value = EmbedBatch> {
+    (any::<u64>(), text(), text(), proptest::collection::vec(text(), 0..4)).prop_map(
+        |(config_id, engine, model, texts)| EmbedBatch {
+            config_id,
+            engine,
+            model,
+            texts,
+        },
+    )
+}
+
 fn request() -> impl Strategy<Value = Request> {
     let configure = (any::<u64>(), text(), text()).prop_map(|(config_id, fingerprint, toml)| {
         Request::Configure(Configure {
@@ -217,12 +242,14 @@ fn request() -> impl Strategy<Value = Request> {
     let resolve_module = module_batch().prop_map(Request::ResolveModule);
     let index = proptest::collection::vec(text(), 0..5).prop_map(|files| Request::Index(ModuleIndex { files }));
     let extract = extract_batch().prop_map(Request::Extract);
+    let embed = embed_batch().prop_map(Request::Embed);
     prop_oneof![
         configure,
         resolve,
         index,
         resolve_module,
         extract,
+        embed,
         Just(Request::Shutdown)
     ]
 }
@@ -251,12 +278,27 @@ fn response() -> impl Strategy<Value = Response> {
         proptest::collection::vec(probe(), 0..3),
     )
         .prop_map(|(items, reads)| Response::Extracted(ExtractBatchResult { items, reads }));
+    let embedded = (
+        text(),
+        any::<u32>(),
+        proptest::collection::vec(vector(), 0..4),
+        proptest::collection::vec(probe(), 0..3),
+    )
+        .prop_map(|(model, dimensions, vectors, reads)| {
+            Response::Embedded(EmbedBatchResult {
+                model,
+                dimensions,
+                vectors,
+                reads,
+            })
+        });
     prop_oneof![
         Just(Response::Configured),
         Just(Response::Indexed),
         resolved,
         modules,
         extracted,
+        embedded,
         Just(Response::ShuttingDown)
     ]
 }

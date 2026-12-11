@@ -64,7 +64,9 @@ explains the cost, after checking the core's own gate (#844) is still met.
 
 The first measurement (`resolver-python` 0.35.0, `aarch64-apple-darwin`): 1.7 MiB archive,
 4.7 MiB payload. `documents` 0.35.0 on the same triple: 5.4 MiB archive, 17.9 MiB payload — its
-budget rounds that with ~15 % headroom.
+budget rounds that with ~15 % headroom. `semantic` 0.35.0 on the same triple: 13.3 MiB archive,
+41.1 MiB payload — ONNX Runtime and the xberg embedding stack are what it carries, and its budget
+rounds that with the same ~15 % headroom.
 
 ## Signing keys
 

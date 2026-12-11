@@ -211,6 +211,10 @@ impl Workspace {
         let events = self.events();
         #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
         let retrieval = self.retrieval();
+        // The scan embeds through the installed `semantic` component when one backs this store
+        // (ADR-0063, #857); a failed batch falls back to the in-process model.
+        #[cfg(all(feature = "intelligence", feature = "code-search"))]
+        let retrieval = retrieval.asking_component(store.embedder().cloned());
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
         let report = if let Some(paths) = scoped_paths {

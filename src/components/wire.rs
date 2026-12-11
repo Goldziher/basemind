@@ -12,12 +12,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
+#[cfg(feature = "intelligence")]
+use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 #[cfg(feature = "documents")]
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host};
 
 #[cfg(feature = "documents")]
 use super::host::DocumentHelperProxy;
+#[cfg(feature = "intelligence")]
+use super::host::SemanticHelperProxy;
 use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
 use super::{InstallPolicy, Registry, RegistryOptions};
 
@@ -34,6 +38,14 @@ pub const DOCUMENTS_COMPONENT: &str = "documents";
 /// The engine id the documents component extracts with.
 #[cfg(feature = "documents")]
 pub const DOCUMENTS_ENGINE: &str = "xberg";
+
+/// The semantic component this build knows how to run.
+#[cfg(feature = "intelligence")]
+pub const SEMANTIC_COMPONENT: &str = "semantic";
+
+/// The engine id the semantic component embeds with.
+#[cfg(feature = "intelligence")]
+pub const SEMANTIC_ENGINE: &str = "xberg";
 
 /// Whether a scan's component miss is repaired in the background instead of inline, process-wide.
 /// Off by default, so a CLI scan installs under `auto` as it always did; the daemon turns it on.
@@ -71,6 +83,10 @@ pub fn install() {
     // it has no document pass to consult one (ADR-0063, #855).
     #[cfg(feature = "documents")]
     install_document_host(Arc::new(documents_for));
+    // The embedding seam exists only in a build with the retrieval tier: a build that computes no
+    // vectors has nothing to ask a helper for (ADR-0063, #857).
+    #[cfg(feature = "intelligence")]
+    install_embed_host(Arc::new(semantic_for));
 }
 
 /// The module resolver `root`'s installed component backs, when it may run for that repository.
@@ -131,6 +147,34 @@ fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
         supervisor,
         DOCUMENTS_COMPONENT,
         DOCUMENTS_ENGINE,
+    )))
+}
+
+/// The embedder `root`'s installed component backs, when it may run for that repository.
+///
+/// No `UnavailableResolver` counterpart: a missing semantic component is never a scan failure. The
+/// built-in embedder answers, and a helper that fails on a batch is logged and embedded in process
+/// rather than stopping the scan, so a `fail` policy has nothing to fail here.
+#[cfg(feature = "intelligence")]
+fn semantic_for(root: &Path) -> Option<Arc<dyn Embedder>> {
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(SEMANTIC_COMPONENT) {
+        return None;
+    }
+    let options = RegistryOptions::from_config();
+    let registry = match Registry::embedded(&options) {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(%error, "the component lock could not be read; the built-in embedders answer");
+            return None;
+        }
+    };
+    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    Some(Arc::new(SemanticHelperProxy::new(
+        supervisor,
+        SEMANTIC_COMPONENT,
+        SEMANTIC_ENGINE,
     )))
 }
 

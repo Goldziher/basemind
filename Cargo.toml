@@ -55,6 +55,7 @@ members = [
   "crates/basemind-component-documents",
   "crates/basemind-component-protocol",
   "crates/basemind-component-resolver-python",
+  "crates/basemind-component-semantic",
   "crates/basemind-engine",
   "crates/lsp-positions",
   "crates/stack-graphs",
