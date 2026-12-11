@@ -236,8 +236,9 @@ pub struct StatusResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission: Option<AdmissionStatus>,
     /// Where document extraction runs: `thread` (this process) or `process` (pooled worker
-    /// processes, so a parser crash costs one document). `process` contains faults, not hostile
-    /// input: the workers are not sandboxed. Always reported.
+    /// processes, so a parser crash costs one document). `process` contains faults and, per
+    /// `[documents] worker_sandbox`, confines each worker where the platform allows. Always
+    /// reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub document_isolation: Option<String>,
     /// The decoded-outline cache behind this workspace's read stack: its resident bytes against its

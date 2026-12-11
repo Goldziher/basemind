@@ -482,6 +482,14 @@ name = "doc_process_isolation"
 required-features = ["documents"]
 
 [[test]]
+name = "doc_worker_sandbox"
+required-features = ["documents"]
+
+[[test]]
+name = "doc_worker_sandbox_off"
+required-features = ["documents"]
+
+[[test]]
 name = "doc_text_fallback"
 required-features = ["documents"]
 
