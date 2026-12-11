@@ -1009,7 +1009,6 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "basemind-component-documents",
- "basemind-component-semantic",
  "basemind-stack-graphs",
  "basemind-tree-sitter-graph",
  "basemind-tree-sitter-stack-graphs",

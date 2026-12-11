@@ -5,19 +5,21 @@
 //! batch size. `fast` is the table's only dynamically quantized preset, and the assertion is on
 //! `f32::to_bits`, so "the same vector" means the same bytes the vector store would hold.
 //!
-//! Ignored because it needs the `fast` weights: the first run downloads them, and a later run reads
-//! the cache. Run it with
-//! `cargo test -p basemind-engine --features documents --lib -- component_parity -- --ignored`.
+//! This lives here, not in the engine's own tests, because the helper now depends on the engine
+//! (ADR-0065): an engine dev-dependency on this crate would make cargo unify the helper's
+//! `code-search`/`documents` features into the engine's *default* test build, and the slim build
+//! would stop being tested. Ignored because it needs the `fast` weights: the first run downloads
+//! them, and a later run reads the cache. Run it with
+//! `cargo test -p basemind-component-semantic --test core_parity -- --ignored`.
 
 use std::path::{Path, PathBuf};
 
 use basemind_component_semantic::{COMPONENT, embed as component_embed};
+use basemind_engine::embeddings::SharedEmbedder;
 
-use crate::embeddings::SharedEmbedder;
-
-/// The two fixtures, shared with the component's own tests rather than copied.
+/// The two fixtures, shared with this crate's other tests rather than copied.
 fn fixtures() -> (PathBuf, PathBuf) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../basemind-component-semantic/tests/fixtures");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     (dir.join("passage.txt"), dir.join("question.txt"))
 }
 
