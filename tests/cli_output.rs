@@ -239,7 +239,8 @@ fn a_usage_error_is_spelled_as_the_command_line() {
 }
 
 /// `docs search` is `docs_search`, as `memory documents` was: both run the one body, so they exit
-/// alike, and a build without the document tier refuses both in the same words.
+/// alike. A build without the document tier answers a keyword page and says so, rather than
+/// refusing the tool (ADR-0064).
 #[test]
 fn docs_search_and_its_old_name_give_the_same_answer() {
     let dir = build_repo();
@@ -255,18 +256,31 @@ fn docs_search_and_its_old_name_give_the_same_answer() {
             .skip_while(|line| !line.starts_with("Error: "))
             .map(str::to_string)
             .collect();
-        (out.status.code(), error)
+        // The two runs are two processes, so their own timings differ by construction; every other
+        // field must not.
+        let answer = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            .ok()
+            .map(|mut value| {
+                if let Some(map) = value.as_object_mut() {
+                    map.remove("elapsed_us");
+                    map.remove("startup_us");
+                }
+                value
+            });
+        (out.status.code(), error, answer)
     };
-    let new = answer(&["docs", "search", "releases"]);
-    let old = answer(&["memory", "documents", "releases"]);
+    let new = answer(&["docs", "search", "releases", "--json"]);
+    let old = answer(&["memory", "documents", "releases", "--json"]);
     assert_eq!(new, old);
     if !cfg!(feature = "documents") {
-        assert_eq!(new.0, Some(1), "{new:?}");
+        assert_eq!(new.0, Some(0), "the keyword lane answers instead of failing: {new:?}");
+        let page = new.2.expect("the answer is JSON");
+        assert!(page.get("hits").is_some(), "a page of hits: {page}");
         assert!(
-            new.1
-                .first()
-                .is_some_and(|line| line.contains("`docs_search` needs the `documents` Cargo feature")),
-            "{new:?}"
+            page.get("notice")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|notice| notice.contains("keyword only")),
+            "the answer says the ranking is keyword-only: {page}"
         );
     }
 }

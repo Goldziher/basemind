@@ -307,37 +307,35 @@ fn process_file(
     // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
     let _engine_pools = crate::engine::pools::enter(&filters.pools);
     #[cfg(not(feature = "documents"))]
-    {
-        let _ = (config, scope);
-    }
+    let _ = scope;
     #[cfg(not(any(feature = "documents", feature = "code-search")))]
     {
         let _ = embed;
     }
     #[cfg(test)]
     assert!(!rel.ends_with(TEST_PANIC_FILE), "injected extraction panic for {rel}");
-    // Only code is code-mapped. Prose, data and config files belong to the document tier (chunked,
-    // searchable text); a markdown "outline" or a JSON file's keys are noise in the symbol index.
-    // When the documents tier is compiled out there is nowhere else for them to go, so they keep
-    // their grammar.
-    #[cfg(feature = "documents")]
+    // Only code is code-mapped; the document tier's rule says which files are not (ADR-0064, #855).
     let detected = filters.detect_lang(rel).lang().filter(|l| {
-        !crate::lang::is_non_code(l)
-            && !(config.documents.enabled && crate::lang::is_document_markup(l, Path::new(rel)))
+        !crate::scanner_docs_component::routes_to_documents(
+            l,
+            rel,
+            config.documents.enabled,
+            crate::scanner_docs_component::lane_active(config, store),
+        )
     });
-    #[cfg(not(feature = "documents"))]
-    let detected = filters.detect_lang(rel).lang();
     let lang = match detected {
         Some(l) => l,
         None => {
             #[cfg(feature = "documents")]
-            {
-                if matches!(source, ScanSource::WorkingTree) {
-                    return filters
-                        .retrieval
-                        .documents
-                        .process(root, rel, filters, store, config, scope, embed);
-                }
+            if matches!(source, ScanSource::WorkingTree) {
+                return filters
+                    .retrieval
+                    .documents
+                    .process(root, rel, filters, store, config, scope, embed);
+            }
+            #[cfg(not(feature = "documents"))]
+            if matches!(source, ScanSource::WorkingTree) && crate::scanner_docs_component::lane_active(config, store) {
+                return crate::scanner_docs_component::process_doc(root, rel, filters, store, config, embed);
             }
             return FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang);
         }
@@ -552,11 +550,8 @@ fn process_file(
             reused,
         },
         upsert: Some(entry),
-        #[cfg(feature = "documents")]
         doc_batch: None,
-        #[cfg(feature = "documents")]
         doc_upsert: None,
-        #[cfg(feature = "documents")]
         doc_tombstone: None,
         #[cfg(feature = "code-search")]
         code_batch,

@@ -52,7 +52,6 @@ use super::types::memory::{
     MemoryClearResponse, MemoryDeleteResponse, MemoryExportResponse, MemoryImportResponse, MemoryPutResponse,
     MemorySearchAnswer,
 };
-#[cfg(feature = "documents")]
 use super::types::search::DocsSearchResponse;
 #[cfg(feature = "code-search")]
 use super::types::search::{CodeSearchPage, GetChunkResponse};
@@ -204,10 +203,7 @@ operations! {
     CodeSearch => "code_search", code_search(CodeSearchParams) -> (), cancel;
     CodeRefs => "code_refs", code_refs(CodeRefsParams) -> CodeRefsResult;
     FindFiles => "find_files", find_files(FindFilesToolParams) -> FilesResponse;
-    #[cfg(feature = "documents")]
     DocsSearch => "docs_search", docs_search(DocsSearchParams) -> DocsSearchResponse, cancel;
-    #[cfg(not(feature = "documents"))]
-    DocsSearch => "docs_search", docs_search(DocsSearchParams) -> (), cancel;
     GitLog => "git_log", git_log(GitLogParams) -> GitLogResult;
     GitBlame => "git_blame", git_blame(GitBlameParams) -> GitBlameResult;
     GitDiff => "git_diff", git_diff(GitDiffParams) -> GitDiffResult;

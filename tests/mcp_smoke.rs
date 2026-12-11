@@ -1070,14 +1070,30 @@ async fn mcp_server_exercises_representative_tools() {
         .call_tool(call_params("docs_search", json!({ "query": "hello" })))
         .await
         .expect("docs_search");
+    assert_single_payload(&docs);
     #[cfg(feature = "documents")]
-    let _ = docs;
+    let _ = &docs;
     #[cfg(not(feature = "documents"))]
     {
-        let message = error_text(&docs);
+        // Without the document tier the tool still answers: a keyword page over the stored chunks,
+        // with a notice naming what semantic ranking needs (ADR-0064). The fixture holds no document,
+        // so the page is empty — the point is that it is a page, not an error.
+        let body = decode_text(&docs);
         assert!(
-            message.contains("`docs_search` needs the `documents` Cargo feature"),
-            "docs_search without the documents feature must name the missing feature: {message}"
+            body.get("hits").and_then(Value::as_array).is_some(),
+            "docs_search without the documents feature must answer a page: {body:?}"
+        );
+        assert!(
+            body.get("notice")
+                .and_then(Value::as_str)
+                .is_some_and(|notice| notice.contains("keyword only")),
+            "the answer must say the ranking is keyword-only: {body:?}"
+        );
+        assert!(
+            body.get("lanes_unavailable")
+                .and_then(Value::as_array)
+                .is_some_and(|lanes| !lanes.is_empty()),
+            "the semantic lane must be named unavailable: {body:?}"
         );
     }
 

@@ -102,6 +102,21 @@ internal_module!(
 #[cfg(feature = "documents")]
 pub(crate) mod doc_budget;
 internal_module!(
+    /// The `keywords` and `entity` filter rules of `docs_search`, ungated so both document search
+    /// lanes refuse a filter that can never match instead of answering an empty page (ADR-0064).
+    pub mod docs_filter;
+);
+internal_module!(
+    /// The `format` family of a MIME type: one mapping both document search lanes filter on, so a
+    /// `slim` core's keyword lane accepts the same formats the LanceDB engine does (ADR-0064).
+    pub mod docs_mime;
+);
+internal_module!(
+    /// The shapes a document search answers with. Ungated: a `slim` core that ranks stored chunks by
+    /// keyword returns the same response the document tier's engine does (ADR-0064).
+    pub mod docs_types;
+);
+internal_module!(
     pub mod drift;
 );
 internal_module!(
@@ -249,6 +264,18 @@ internal_module!(
 internal_module!(
     #[cfg(feature = "documents")]
     pub mod scanner_docs;
+);
+internal_module!(
+    /// Which files the document tier admits, without the tier: the MIME / extension tables, the
+    /// admission gate and the settled-entry test, shared by the `documents` lane and the ungated
+    /// component lane (ADR-0064, #855).
+    pub mod scanner_docs_admission;
+);
+internal_module!(
+    /// The document pass a `slim` core runs when a `documents` component is installed: the helper
+    /// answers the chunks and enrichment, and the core stores them without the extraction or vector
+    /// stack (ADR-0064, #855).
+    pub mod scanner_docs_component;
 );
 internal_module!(
     #[cfg(feature = "documents")]

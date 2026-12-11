@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(feature = "code-search", feature = "documents"))]
 use super::LifecycleNotice;
 use crate::engine::cursor::Cursor;
 use crate::path::RelPath;
@@ -364,14 +363,14 @@ pub struct GetChunkResponse {
     pub elapsed_us: u64,
 }
 
-/// The response of `docs_search`: a page of the document search engine
-/// ([`crate::lance::docs_page`]) plus the paging and timing fields.
-#[cfg(feature = "documents")]
+/// The response of `docs_search`: a page of the document search engine (`crate::lance::docs_page`
+/// where the document tier is compiled in, the keyword lane otherwise) plus the paging and timing
+/// fields. Ungated: a `slim` core with a documents component answers in the same shape (ADR-0064).
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[non_exhaustive]
 pub struct DocsSearchResponse {
     #[serde(flatten)]
-    pub page: crate::lance::docs_types::DocsPage,
+    pub page: crate::docs_types::DocsPage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<Cursor>,
     pub elapsed_us: u64,
