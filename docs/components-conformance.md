@@ -93,7 +93,8 @@ component's own crate.
 
 `basemind-component-fault` is a second binary in the same crate, and it is test-only: it answers
 nothing useful and is never packaged into a release. `BASEMIND_COMPONENT_FAULT` selects its
-behaviour — `ok` (the default), `crash`, `hang`, `leak`, `garbage`, `lie_identity`, `lie_protocol`.
+behaviour — `ok` (the default), `crash`, `hang`, `leak`, `garbage`, `lie_identity`, `lie_protocol`,
+`protocol_v5`.
 An environment variable is the channel because alef starts a sidecar with its environment cleared to
 an allowlist that does not name it, so an installed component can only ever run `ok`; only a test
 that spawns the binary itself, or one whose host passes the variable through, can ask for a fault.

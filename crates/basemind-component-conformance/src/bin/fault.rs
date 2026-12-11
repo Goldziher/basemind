@@ -20,7 +20,8 @@ use basemind_component_protocol::producer;
 use basemind_component_protocol::{
     BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome,
     ExtractedChunk, ExtractedDocument, FileOutcome, ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord,
-    ProbeSeen, Request, ResolveBatchResult, Response, content_digest, decode_request, encode_describe, encode_response,
+    ProbeSeen, Request, ResolveBatchResult, Response, VectorDeleteResult, VectorSearchResult, VectorStatsResult,
+    VectorUpsertResult, content_digest, decode_request, encode_describe, encode_response,
 };
 
 /// The variable that selects a fault.
@@ -40,6 +41,10 @@ const IMPOSTOR: &str = "fault-impostor";
 
 /// The protocol version `lie_protocol` declares instead.
 const LYING_PROTOCOL: u16 = 99;
+
+/// The protocol version `protocol_v5` declares: the one this protocol just left, so the host's
+/// equality rule is proven against a component a real install could still hold.
+const PREVIOUS_PROTOCOL: u16 = 5;
 
 /// The one path `ok` claims to have read outside the batch, so a test can assert the answer
 /// reports its inputs.
@@ -76,6 +81,8 @@ enum Fault {
     LieIdentity,
     /// Describe a protocol version the host does not speak.
     LieProtocol,
+    /// Describe the protocol version the host spoke last, which the host must refuse too.
+    ProtocolV5,
 }
 
 impl Fault {
@@ -94,8 +101,9 @@ impl Fault {
             "garbage" => Ok(Self::Garbage),
             "lie_identity" => Ok(Self::LieIdentity),
             "lie_protocol" => Ok(Self::LieProtocol),
+            "protocol_v5" => Ok(Self::ProtocolV5),
             other => Err(format!(
-                "{FAULT_ENV}={other:?} is not a fault; accepted: ok, crash, hang, leak, garbage, lie_identity, lie_protocol"
+                "{FAULT_ENV}={other:?} is not a fault; accepted: ok, crash, hang, leak, garbage, lie_identity, lie_protocol, protocol_v5"
             )),
         }
     }
@@ -191,6 +199,21 @@ impl FaultComponent {
                 vectors: vec![vec![0.5; FAULT_DIMENSIONS as usize]; batch.texts.len()],
                 reads: vec![read_record()],
             }),
+            // The vector-store operations are answered as emptily as the rest: the fault component
+            // owns no dataset, so its answers prove the wire shape travels, never a store.
+            Request::VectorUpsert(batch) => Response::VectorUpserted(VectorUpsertResult {
+                rows: u32::try_from(batch.rows.len()).unwrap_or(u32::MAX),
+            }),
+            Request::VectorSearch(_) => Response::VectorSearched(VectorSearchResult { hits: Vec::new() }),
+            Request::VectorDelete(batch) => Response::VectorDeleted(VectorDeleteResult {
+                deleted: u64::try_from(batch.keys.len()).unwrap_or(u64::MAX),
+            }),
+            Request::VectorStats(batch) => Response::VectorStated(VectorStatsResult {
+                dim: batch.store.dim,
+                model: batch.store.model.clone(),
+                rows: 0,
+                store_version: 0,
+            }),
         }
     }
 }
@@ -217,6 +240,7 @@ impl BasemindComponent for FaultComponent {
             input_hash: String::new(),
             protocol: match self.fault {
                 Fault::LieProtocol => LYING_PROTOCOL,
+                Fault::ProtocolV5 => PREVIOUS_PROTOCOL,
                 _ => PROTOCOL_VERSION,
             },
             capabilities: vec![Capability {
@@ -235,7 +259,7 @@ impl BasemindComponent for FaultComponent {
             Fault::Hang => std::thread::sleep(HANG),
             Fault::Leak => self.leak(),
             Fault::Garbage => return Ok(b"not an encoded `Response`".to_vec()),
-            Fault::Ok | Fault::LieIdentity | Fault::LieProtocol => {}
+            Fault::Ok | Fault::LieIdentity | Fault::LieProtocol | Fault::ProtocolV5 => {}
         }
         let request = decode_request(header).map_err(|error| ComponentCallError::new(error.to_string()))?;
         let response = self.answer(&request, body);

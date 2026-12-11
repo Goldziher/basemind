@@ -589,6 +589,14 @@ impl BasemindComponent for DocumentsComponent {
                     "documents answers document text, not embedding batches",
                 ));
             }
+            Request::VectorUpsert(_)
+            | Request::VectorSearch(_)
+            | Request::VectorDelete(_)
+            | Request::VectorStats(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not vector-store operations",
+                ));
+            }
             Request::Shutdown => Response::ShuttingDown,
         };
         encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))

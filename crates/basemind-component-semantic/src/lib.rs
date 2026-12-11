@@ -230,6 +230,16 @@ impl BasemindComponent for SemanticComponent {
                     "semantic answers embedding batches, not document text",
                 ));
             }
+            // Protocol 6 adds the vector-store operations; the store itself is the next slice, so
+            // this build refuses them rather than answering for a dataset it does not own yet.
+            Request::VectorUpsert(_)
+            | Request::VectorSearch(_)
+            | Request::VectorDelete(_)
+            | Request::VectorStats(_) => {
+                return Err(ComponentCallError::new(
+                    "semantic does not answer vector-store operations yet",
+                ));
+            }
             Request::Shutdown => Response::ShuttingDown,
         };
         encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))
