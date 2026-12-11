@@ -142,6 +142,7 @@ pub fn engine_config_from(
     config.models.cache_dir = lookup(MODEL_CACHE_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute);
+    config.models.offline = env_config_models::offline(&lookup, offline_all);
     config.ocr.tessdata_dir = lookup(TESSDATA_DIR_ENV)
         .filter(|value| !is_blank(value))
         .map(absolute)
@@ -404,6 +405,8 @@ fn check_data_home_installed(value: Option<OsString>, installed: &DataRoot) -> R
 
 #[path = "env_config_components.rs"]
 mod env_config_components;
+#[path = "env_config_models.rs"]
+mod env_config_models;
 
 #[cfg(test)]
 mod tests {

@@ -183,6 +183,9 @@ internal_module!(
     pub mod memory_probe;
 );
 internal_module!(
+    pub mod model_cache;
+);
+internal_module!(
     pub mod models;
 );
 internal_module!(

@@ -9,6 +9,8 @@ mod reranker;
 mod residency;
 pub mod static_tier;
 mod windows;
+#[cfg(test)]
+mod offline_tests;
 
 pub use model_key::model_key;
 use pool::auto_embed_threads;
@@ -378,6 +380,7 @@ impl SharedEmbedder {
             return Ok(backend.embed(text));
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
+        self.require_cached()?;
         let (config, model, text) = (self.config.clone(), self.model_name.clone(), text.to_string());
         load_failure::remember(
             &self.model_name,
@@ -448,6 +451,7 @@ impl SharedEmbedder {
             return static_tier::embed_batch(backend.as_ref(), texts);
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
+        self.require_cached()?;
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
@@ -462,6 +466,17 @@ impl SharedEmbedder {
             load_failure::remember(&self.model_name, outcome)
         })
         .map_err(|error| embed_failure(&error))
+    }
+
+    /// Refuse the model call when the model policy is offline and the model is not cached, so no
+    /// download starts.
+    fn require_cached(&self) -> Result<(), RetrievalError> {
+        crate::model_cache::require_cached(
+            &crate::config::engine::model_policy(),
+            crate::models::ModelKind::Embedding,
+            &self.model_name,
+        )
+        .map_err(|error| RetrievalError::ModelUnavailable(error.to_string()))
     }
 
     /// [`Self::run_on_embed_pool`] for a model call serving `kind`, recorded for the release

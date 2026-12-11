@@ -10,6 +10,8 @@
 
 use serde::Serialize;
 
+use crate::config::engine::ModelPolicy;
+
 /// What kind of model an entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,6 +100,19 @@ pub enum ModelError {
     /// The build does not include the model's feature.
     #[error("this build cannot fetch {kind} models: it lacks the `{feature}` feature")]
     NotBuilt { kind: &'static str, feature: &'static str },
+    /// The model is not in the cache and the policy forbids downloading it.
+    #[error(
+        "{kind} '{name}' ({repo}) is not in the model cache {cache} and offline mode forbids downloading it; \
+         run `basemind models prefetch {flag}` on a connected machine, then copy that cache here or set \
+         BASEMIND_MODEL_CACHE_DIR to it"
+    )]
+    Offline {
+        kind: &'static str,
+        name: String,
+        repo: String,
+        cache: String,
+        flag: String,
+    },
     /// The download or load failed.
     #[error("fetch {kind} '{name}': {reason}")]
     Fetch {
@@ -152,13 +167,47 @@ pub fn list() -> Vec<ModelEntry> {
 /// Download `selection` into the Hugging Face cache, calling `progress` with each model before its
 /// fetch starts, and stop at the first failure. A model already cached is verified, not downloaded
 /// again. Returns the fetched models.
-pub fn prefetch(selection: &Selection, mut progress: impl FnMut(&ModelEntry)) -> Result<Vec<ModelEntry>, ModelError> {
+///
+/// # Errors
+///
+/// [`ModelError::Offline`] for a Hugging Face model when the model policy is offline.
+pub fn prefetch(selection: &Selection, progress: impl FnMut(&ModelEntry)) -> Result<Vec<ModelEntry>, ModelError> {
+    prefetch_with(selection, &crate::config::engine::model_policy(), progress, fetch_kind)
+}
+
+/// [`prefetch`] under `policy`, fetching each model with `fetcher`, which answers the reason it
+/// failed. A Hugging Face model under an offline policy is refused before any fetch starts; the
+/// OCR trained data keeps its own offline refusal.
+fn prefetch_with(
+    selection: &Selection,
+    policy: &ModelPolicy,
+    mut progress: impl FnMut(&ModelEntry),
+    mut fetcher: impl FnMut(&ModelEntry) -> Result<(), String>,
+) -> Result<Vec<ModelEntry>, ModelError> {
     let wanted = resolve(selection)?;
+    if policy.offline
+        && let Some(entry) = wanted.iter().find(|entry| entry.kind != ModelKind::Ocr)
+    {
+        return Err(crate::model_cache::offline_error(policy, entry));
+    }
     for entry in &wanted {
         progress(entry);
-        fetch(entry)?;
+        fetcher(entry).map_err(|reason| ModelError::Fetch {
+            kind: kind_label(entry.kind),
+            name: entry.name.clone(),
+            reason,
+        })?;
     }
     Ok(wanted)
+}
+
+pub(crate) fn kind_label(kind: ModelKind) -> &'static str {
+    match kind {
+        ModelKind::Embedding => "embedding",
+        ModelKind::Reranker => "reranker",
+        ModelKind::Tokenizer => "tokenizer",
+        ModelKind::Ocr => "OCR language",
+    }
 }
 
 /// `selection` as listed entries, refusing a name no preset has or a model this build lacks.
@@ -199,20 +248,6 @@ fn resolve(selection: &Selection) -> Result<Vec<ModelEntry>, ModelError> {
         wanted.push(find(ModelKind::Ocr, "OCR language", "documents-ocr", name)?);
     }
     Ok(wanted)
-}
-
-fn fetch(entry: &ModelEntry) -> Result<(), ModelError> {
-    let label = match entry.kind {
-        ModelKind::Embedding => "embedding",
-        ModelKind::Reranker => "reranker",
-        ModelKind::Tokenizer => "tokenizer",
-        ModelKind::Ocr => "OCR language",
-    };
-    fetch_kind(entry).map_err(|reason| ModelError::Fetch {
-        kind: label,
-        name: entry.name.clone(),
-        reason,
-    })
 }
 
 #[cfg(any(
@@ -743,6 +778,85 @@ mod tests {
         let fetched = prefetch(&Selection::default(), |_| seen += 1).expect("nothing to fail");
         assert!(fetched.is_empty());
         assert_eq!(seen, 0);
+    }
+
+    fn policy(offline: bool, cache: &std::path::Path) -> ModelPolicy {
+        ModelPolicy {
+            offline,
+            cache_dir: Some(cache.to_path_buf()),
+        }
+    }
+
+    #[test]
+    fn prefetch_hands_every_selected_model_to_the_fetcher_in_order() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let selection = Selection {
+            tokenizer: true,
+            ..Selection::defaults()
+        };
+        let expected = resolve(&selection).expect("defaults resolve");
+        let (mut announced, mut fetched) = (Vec::new(), Vec::new());
+
+        let done = prefetch_with(
+            &selection,
+            &policy(false, dir.path()),
+            |entry| announced.push(entry.name.clone()),
+            |entry| {
+                fetched.push(entry.name.clone());
+                Ok(())
+            },
+        )
+        .expect("a stub that succeeds");
+
+        let names: Vec<String> = expected.iter().map(|e| e.name.clone()).collect();
+        assert_eq!(done, expected);
+        assert_eq!(fetched, names);
+        assert_eq!(announced, names);
+    }
+
+    #[test]
+    fn prefetch_stops_at_the_first_failing_fetch_and_names_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let selection = Selection::defaults();
+        let wanted = resolve(&selection).expect("defaults resolve");
+        if wanted.len() < 2 {
+            return;
+        }
+        let mut calls = 0;
+
+        let error = prefetch_with(&selection, &policy(false, dir.path()), |_| {}, |_| {
+            calls += 1;
+            Err("connection refused".to_string())
+        })
+        .expect_err("the stub fails");
+
+        assert_eq!(calls, 1, "no model after the failed one is fetched");
+        assert!(
+            matches!(&error, ModelError::Fetch { name, reason, .. } if name == &wanted[0].name && reason == "connection refused"),
+            "{error}"
+        );
+    }
+
+    #[cfg(feature = "intelligence")]
+    #[test]
+    fn prefetch_under_an_offline_policy_never_reaches_the_fetcher() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let preset = list().into_iter().find(|e| e.kind == ModelKind::Embedding).expect("a preset");
+        let selection = Selection {
+            embeddings: vec![preset.name.clone()],
+            ..Selection::default()
+        };
+        let mut calls = 0;
+
+        let error = prefetch_with(&selection, &policy(true, dir.path()), |_| calls += 1, |_| {
+            calls += 1;
+            Ok(())
+        })
+        .expect_err("offline");
+
+        assert_eq!(calls, 0, "no download starts under an offline policy");
+        assert!(matches!(error, ModelError::Offline { .. }), "{error}");
+        assert!(error.to_string().contains("--embedding"), "{error}");
     }
 
     #[test]

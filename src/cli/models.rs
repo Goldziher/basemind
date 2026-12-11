@@ -69,10 +69,11 @@ pub fn run(cmd: ModelsCmd, json: bool, out: &mut impl Write) -> Result<()> {
     }
 }
 
-/// A usage error for a name or build the user can change, a plain failure for a download.
+/// A usage error for a name or build the user can change, a plain failure for a download or an
+/// offline refusal.
 fn refusal(error: ModelError) -> anyhow::Error {
     match error {
-        ModelError::Fetch { .. } => anyhow::Error::new(error),
+        ModelError::Fetch { .. } | ModelError::Offline { .. } => anyhow::Error::new(error),
         other => CliExit::usage(other.to_string()),
     }
 }

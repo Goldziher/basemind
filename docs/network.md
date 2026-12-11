@@ -48,8 +48,13 @@ that names it:
 - the launcher names the release archive and where it expects the binary, and runs a cached binary
   of the pinned minor when it has one;
 - a scan or `basemind lang install` names the missing grammars and the cache to copy them into;
-- an embedding or a rerank names the model file and its repository, and the document or code-search
-  tier reports itself unavailable while the rest of the index works.
+- an embedding or a rerank names the model, its repository and the model cache it looked in, with the
+  `basemind models prefetch` flag that fetches it; the document or code-search tier reports itself
+  unavailable while the rest of the index works. The refusal comes from basemind's own look at the
+  cache before the model client runs, so no connection is attempted. `BASEMIND_OFFLINE`,
+  `HF_HUB_OFFLINE` and `HUGGINGFACE_HUB_OFFLINE` all set it. A library user sets
+  `EngineConfig::models.offline` (and `models.cache_dir`) instead of the environment;
+- `basemind models prefetch` itself is refused while offline, since it exists to download.
 
 To prepare a machine for offline use, run `basemind lang install` for the grammars and
 `basemind models prefetch` for the models (see below), or copy the caches
@@ -75,7 +80,10 @@ of a default configuration. `--ocr eng` (`documents-ocr` builds) downloads `eng.
 against a pinned SHA-256 and size, into `BASEMIND_TESSDATA_DIR` when set. A file already there that is
 not the pin is moved aside as `eng.traineddata.unverified` and replaced; a download whose hash does not
 match the pin is never published. Copy the directories (and the grammar cache) to the offline machine,
-set the same variables there, and run with `BASEMIND_OFFLINE=1`.
+set the same variables there, and run with `BASEMIND_OFFLINE=1`. The model cache directory is
+`BASEMIND_MODEL_CACHE_DIR`, the root of the Hugging Face layout (`models--<org>--<repo>/snapshots/`);
+a cache that holds the model there is used with no network, and nothing is written to the client's
+default location.
 
 `BASEMIND_TOKENIZER_CACHE_DIR` is exported to the Hugging Face client as `HF_HUB_CACHE`, because the
 tokenizer download takes no directory of its own. A model uses `BASEMIND_MODEL_CACHE_DIR` when it is
