@@ -262,6 +262,9 @@ basemind-agents = { version = "0.35.0", path = "crates/basemind-agents", optiona
 [dev-dependencies]
 base64 = "0.23"
 basemind = { path = ".", features = ["test-support"] }
+# ~keep The supervisor's failure tests drive the real fault binary through the same session the
+# ~keep conformance suite uses, so the host and the suite cannot disagree about the transport.
+basemind-component-conformance = { path = "crates/basemind-component-conformance" }
 criterion = { version = "0.8", features = ["html_reports"] }
 dunce = "1"
 # ~keep Signed fixture archives for the component registry tests: the same crates alef's runtime

@@ -97,9 +97,17 @@ behaviour — `ok` (the default), `crash`, `hang`, `leak`, `garbage`, `lie_ident
 An environment variable is the channel because alef starts a sidecar with its environment cleared to
 an allowlist that does not name it, so an installed component can only ever run `ok`; only a test
 that spawns the binary itself, or one whose host passes the variable through, can ask for a fault.
+`BASEMIND_COMPONENT_FAULT_ID` overrides the component id it describes itself as, so a host test can
+run two of them in one supervisor under two installed identities.
 
 `crates/basemind-component-conformance/tests/suite.rs` runs the whole suite against it and then
 asserts each fault's host-visible outcome — a payload that does not decode as a `Response`, an
 identity or protocol version the host's rule refuses, a connection that ends, a call that misses its
 deadline, a resident set that grows. A case that stopped firing would fail there rather than pass
 because it examined nothing.
+
+`src/components/host/fault_tests.rs` drives the same binary through the real helper supervisor:
+a crash fails only the call in flight and the fresh child serves the rest of the batch, a hang is
+killed at its deadline, a leak is killed at its ceiling, and a sibling component keeps answering
+while another one restarts. Those tests are `#[ignore]`d because they spawn processes, and they fail
+rather than pass when `BASEMIND_COMPONENT_FAULT_BIN` does not name the built binary; CI sets it.
