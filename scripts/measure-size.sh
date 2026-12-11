@@ -18,7 +18,10 @@ while [[ $# -gt 0 ]]; do
     features="${2:?missing feature set}"
     shift 2
     ;;
-  --no-features) no_features=true; shift ;;
+  --no-features)
+    no_features=true
+    shift
+    ;;
   --target)
     target="${2:?missing target triple}"
     shift 2
@@ -65,7 +68,7 @@ triple="${target:-$(rustc -vV | sed -n 's/^host: //p')}"
 if $json; then
   label="$features"
   if $no_features; then label="none"; fi
-printf '{"features":"%s","target":"%s","strip_bytes":%s,"text_bytes":%s}\n' \
+  printf '{"features":"%s","target":"%s","strip_bytes":%s,"text_bytes":%s}\n' \
     "$label" "$triple" "$strip_bytes" "${text_bytes:-0}"
 else
   printf '%s\t%s\t%s bytes stripped\t%s bytes text\n' "$features" "$triple" "$strip_bytes" "${text_bytes:-0}"
