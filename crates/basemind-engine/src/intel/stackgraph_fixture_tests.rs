@@ -655,7 +655,9 @@ fn a_use_before_a_later_declaration_binds_to_it_under_locals() {
     let use_at = src.find("second;").expect("use") as u32;
     let def_at = src.rfind("second").expect("def") as u32;
     assert!(
-        refs.intra.iter().any(|e| e.use_start == use_at && e.def_start == def_at),
+        refs.intra
+            .iter()
+            .any(|e| e.use_start == use_at && e.def_start == def_at),
         "{:?}",
         refs.intra
     );

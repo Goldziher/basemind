@@ -91,4 +91,3 @@ int nested(void) { int inside = 1; return inside; }\n";
         ]
     );
 }
-

@@ -162,7 +162,9 @@ enum Capture {
     ScopeEnd,
     /// `@local.definition[.*]`, bound this many scopes out from the innermost scope holding the
     /// node: one per trailing `.outer` in the capture name (`@local.definition.function.outer`).
-    Definition { hoist: usize },
+    Definition {
+        hoist: usize,
+    },
     /// `@local.reference[.*]`.
     Reference,
     /// `@local.ignore`: an identifier that is no lexical reference (a member after a `.`), dropped
@@ -440,7 +442,10 @@ mod tests {
         let defs: Vec<(&[u8], u32, u32)> = vec![(b"name".as_slice(), 12, 16)];
         let refs: Vec<(&[u8], u32, u32)> = vec![(b"name".as_slice(), 150, 154), (b"name".as_slice(), 50, 54)];
         let own = resolve_bindings(&scopes, &defs, &refs);
-        assert!(!own.contains_key(&150), "unhoisted, the name is visible inside its function only");
+        assert!(
+            !own.contains_key(&150),
+            "unhoisted, the name is visible inside its function only"
+        );
         let hoisted = AHashMap::from([(0usize, 1usize)]);
         let map = resolve_bindings_hoisting(&scopes, &defs, &hoisted, &refs);
         assert_eq!(map.get(&150).map(|s| s.def_start), Some(12), "a use outside binds");
@@ -464,9 +469,18 @@ mod tests {
 
     #[test]
     fn capture_names_classify_by_their_trailing_outer_segments() {
-        assert!(matches!(classify("local.definition.function"), Capture::Definition { hoist: 0 }));
-        assert!(matches!(classify("local.definition.function.outer"), Capture::Definition { hoist: 1 }));
-        assert!(matches!(classify("local.definition.type.outer.outer"), Capture::Definition { hoist: 2 }));
+        assert!(matches!(
+            classify("local.definition.function"),
+            Capture::Definition { hoist: 0 }
+        ));
+        assert!(matches!(
+            classify("local.definition.function.outer"),
+            Capture::Definition { hoist: 1 }
+        ));
+        assert!(matches!(
+            classify("local.definition.type.outer.outer"),
+            Capture::Definition { hoist: 2 }
+        ));
         assert!(matches!(classify("local.scope"), Capture::Scope));
         assert!(matches!(classify("local.scope.start"), Capture::ScopeStart));
         assert!(matches!(classify("local.scope.end"), Capture::ScopeEnd));

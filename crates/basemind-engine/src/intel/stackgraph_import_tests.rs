@@ -102,4 +102,3 @@ fn c_quoted_includes_are_module_only_imports_and_system_includes_are_not_imports
     };
     assert_eq!(imports, vec![module_only("a.h", 10), module_only("dir/b.h", 44)]);
 }
-
