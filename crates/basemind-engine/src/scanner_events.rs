@@ -39,7 +39,6 @@ fn degraded(status: &FileStatus) -> Option<DegradedFileReason> {
         FileStatus::Updated { had_errors: true, .. } => Some(DegradedFileReason::ParseErrors),
         FileStatus::ParseTimedOut => Some(DegradedFileReason::ParseTimedOut),
         FileStatus::ExtractFailed { .. } => Some(DegradedFileReason::ExtractFailed),
-        #[cfg(feature = "documents")]
         FileStatus::DocIndexed { degraded: true, .. } => Some(DegradedFileReason::DocumentFallback),
         _ => None,
     }

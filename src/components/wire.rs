@@ -11,16 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-#[cfg(feature = "documents")]
 use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
 #[cfg(feature = "intelligence")]
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
-#[cfg(feature = "documents")]
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host};
 
-#[cfg(feature = "documents")]
 use super::host::DocumentHelperProxy;
 #[cfg(feature = "intelligence")]
 use super::host::SemanticHelperProxy;
@@ -34,11 +31,9 @@ pub const MODULE_COMPONENT: &str = "resolver-python";
 pub const MODULE_ENGINE: &str = "ty";
 
 /// The documents component this build knows how to run.
-#[cfg(feature = "documents")]
 pub const DOCUMENTS_COMPONENT: &str = "documents";
 
 /// The engine id the documents component extracts with.
-#[cfg(feature = "documents")]
 pub const DOCUMENTS_ENGINE: &str = "xberg";
 
 /// The semantic component this build knows how to run.
@@ -81,9 +76,8 @@ pub fn component_languages(component: &str) -> &'static [&'static str] {
 /// store opens; embedders that install none keep the engines compiled into the core.
 pub fn install() {
     install_host(Arc::new(resolver_for));
-    // The document extractor seam exists only in a build with the documents tier: a build without
-    // it has no document pass to consult one (ADR-0063, #855).
-    #[cfg(feature = "documents")]
+    // A `slim` core has no document tier, and the ungated lane is the pass that consults the helper
+    // (ADR-0064, #855): the seam is installed in every build that can run a component.
     install_document_host(Arc::new(documents_for));
     // The embedding seam exists only in a build with the retrieval tier: a build that computes no
     // vectors has nothing to ask a helper for (ADR-0063, #857).
@@ -129,7 +123,6 @@ fn unavailable(config: &ConfigV1) -> Option<Arc<dyn ModuleResolver>> {
 /// No `UnavailableResolver` counterpart: a missing documents component is never a scan failure. The
 /// built-in extractor answers, and a helper that fails on one document degrades that document
 /// (`docs_degraded`) rather than stopping the pass, so a `fail` policy has nothing to fail here.
-#[cfg(feature = "documents")]
 fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
     let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
     if !config.components.allows(DOCUMENTS_COMPONENT) {
@@ -159,7 +152,6 @@ fn documents_for(root: &Path) -> Option<Arc<dyn DocumentExtractor>> {
 
 /// The session configuration a documents helper runs under: the `[documents]` settings it honours,
 /// as `basemind.toml` syntax, with a generation derived from those settings.
-#[cfg(feature = "documents")]
 fn document_configure(config: &ConfigV1) -> Configure {
     use std::hash::{Hash, Hasher};
 
