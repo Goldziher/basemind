@@ -604,3 +604,138 @@ fn the_same_workspace_id_under_a_different_root_is_refused() {
         "group-one"
     );
 }
+
+/// The refresh after a component install re-resolves the named files it is given, with no
+/// re-extraction and no tree walk: it drops the facts the previous engine cached and recomputes them.
+#[test]
+fn refresh_resolution_recomputes_a_named_files_facts() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let ws = workspace_with_sources();
+    // The pool stores the canonical root and the scanner strips exactly that prefix from its paths.
+    let root = canonical(&ws);
+    let target = WorkspaceTarget::at(&root);
+    pool.hosted_rescan(&target, None, false, false, false).expect("scan");
+    assert_eq!(pool.len(), 1);
+
+    let entry = pool.entry(target.key()).expect("the scanned workspace is hot");
+    let rref = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("alpha.rs"))
+            .expect("alpha.rs indexed");
+        // The facts the previous engine left: a real blob the resolve cache still accepts (every
+        // key field matches), marked so a pass that did not drop it is visible.
+        let mut stale = store
+            .read_resolved_by_hex(&file.hash_hex)
+            .expect("read the facts")
+            .expect("alpha.rs has facts");
+        stale.imports.push(crate::intel::model::ImportEdge {
+            local: "stale".to_owned(),
+            specifier: "./stale".to_owned(),
+            imported: None,
+            is_type: false,
+            local_start: 0,
+            module_only: false,
+        });
+        store
+            .write_resolved_hex(&file.hash_hex, &stale)
+            .expect("write the stale facts");
+        store.blob_path_rref_hex(&file.hash_hex)
+    };
+
+    let names = [root.join("alpha.rs")];
+    let (stats, cancelled) = pool
+        .refresh_resolution(&target, &names, &ScanCancel::default())
+        .expect("refresh resolution");
+    assert!(!cancelled);
+    assert_eq!(stats.updated, 0, "the refresh re-extracts nothing");
+    assert!(rref.exists(), "the refresh computed the facts of the named file");
+    let recomputed = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("alpha.rs"))
+            .expect("alpha.rs indexed");
+        store
+            .read_resolved_by_hex(&file.hash_hex)
+            .expect("read the facts")
+            .expect("the facts are back")
+    };
+    assert!(
+        recomputed.imports.iter().all(|edge| edge.local != "stale"),
+        "the pass dropped the cached facts and recomputed them, not served them again"
+    );
+
+    // Only the named file: the sibling's facts are untouched, so the scope is the paths given.
+    let beta = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("beta.rs"))
+            .expect("beta.rs indexed");
+        store.blob_path_rref_hex(&file.hash_hex)
+    };
+    assert!(beta.exists(), "an unnamed file keeps its facts");
+}
+
+/// A refresh whose cached facts cannot be dropped fails rather than scanning over them, and leaves
+/// the workspace usable: the pass it would have run would read the facts it was meant to replace.
+#[test]
+fn a_refresh_that_cannot_drop_the_cached_facts_fails_without_scanning() {
+    store::init_isolated_cache();
+    let pool = WorkspacePool::new(DEFAULT_HOT_CAP);
+    let ws = workspace_with_sources();
+    // A body no other test writes: the blob store is content-addressed and shared by the whole test
+    // binary, so a fixture every test holds would let a parallel test recreate the blob between the
+    // remove and the block. ~keep
+    let unique = format!(
+        "pub fn unique_{}() -> u32 {{ 7 }}\n",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    );
+    std::fs::write(ws.path().join("unique.rs"), &unique).expect("write unique.rs");
+    let root = canonical(&ws);
+    let target = WorkspaceTarget::at(&root);
+    pool.hosted_rescan(&target, None, false, false, false).expect("scan");
+    let entry = pool.entry(target.key()).expect("the scanned workspace is hot");
+    let rref = {
+        let store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = store
+            .index
+            .files
+            .get(&crate::path::RelPath::new("unique.rs"))
+            .expect("unique.rs indexed");
+        store.blob_path_rref_hex(&file.hash_hex)
+    };
+    let facts = std::fs::read(&rref).expect("the facts were written");
+    std::fs::remove_file(&rref).expect("drop the facts");
+    // A directory in the blob's place cannot be removed by the drop, whatever the platform.
+    std::fs::create_dir(&rref).expect("block the facts path");
+
+    let names = [root.join("unique.rs")];
+    assert!(
+        pool.refresh_resolution(&target, &names, &ScanCancel::default())
+            .is_err(),
+        "a blob that cannot be dropped fails the refresh instead of reporting a no-op"
+    );
+    assert!(
+        pool.entry(target.key()).is_some(),
+        "the error leaves the workspace hot and usable"
+    );
+
+    std::fs::remove_dir(&rref).expect("unblock the facts path");
+    std::fs::write(&rref, facts).expect("restore the stale facts");
+    let (stats, cancelled) = pool
+        .refresh_resolution(&target, &names, &ScanCancel::default())
+        .expect("a refresh once the path is free again");
+    assert!(!cancelled);
+    assert_eq!(stats.updated, 0, "the refresh re-extracts nothing");
+    assert!(rref.exists(), "and it recomputed the facts");
+}

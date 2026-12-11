@@ -8,6 +8,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
@@ -21,6 +22,34 @@ pub const MODULE_COMPONENT: &str = "resolver-python";
 
 /// The engine id the component answers targets for.
 pub const MODULE_ENGINE: &str = "ty";
+
+/// Whether a scan's component miss is repaired in the background instead of inline, process-wide.
+/// Off by default, so a CLI scan installs under `auto` as it always did; the daemon turns it on.
+static BACKGROUND_INSTALLS: AtomicBool = AtomicBool::new(false);
+
+/// Turn background component installs on (or off) for this process. The daemon sets it before it
+/// opens any workspace, so no scan it serves waits on a download: the scan records the fallback and
+/// the daemon installs the component and re-resolves the affected languages afterwards.
+pub fn set_background_installs(enabled: bool) {
+    BACKGROUND_INSTALLS.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether this process's scans leave a needed component for the background.
+#[must_use]
+pub fn background_installs() -> bool {
+    BACKGROUND_INSTALLS.load(Ordering::Relaxed)
+}
+
+/// The languages a component's engine resolves, as the scanner's language ids. Empty for a
+/// component this build has no language scope for: a re-resolve cannot be targeted at it, so an
+/// install of one leaves the workspace to the next full scan.
+#[must_use]
+pub fn component_languages(component: &str) -> &'static [&'static str] {
+    match component {
+        MODULE_COMPONENT => &["python"],
+        _ => &[],
+    }
+}
 
 /// Install the host factory once per process. Called by the binary's engine setup, before any
 /// store opens; embedders that install none keep the engines compiled into the core.
@@ -66,6 +95,17 @@ fn supervisor_options(root: &Path, config: &ConfigV1) -> SupervisorOptions {
     let mut options = SupervisorOptions::new(root);
     options.limits = limits(config);
     options.install = match config.components.install {
+        // The daemon's scans hand the download to the pool and record the fallback instead, so no
+        // request waits on it.
+        ComponentInstall::Auto
+            if background_installs() && config.components.on_missing == ComponentOnMissing::Fallback =>
+        {
+            InstallPolicy::Background
+        }
+        // A `fail` workspace is never downgraded to the background: the daemon's forwarded rescan
+        // drops the component failure from its answer (`pool.rescan_as` returns stats), so a pass
+        // that fell back would report `Rescanned` where this config requires a nonzero failure. It
+        // keeps `Auto`, installs inline and fails naming the component, as a CLI scan does.
         ComponentInstall::Auto => InstallPolicy::Auto,
         ComponentInstall::Never => InstallPolicy::Never,
     };
@@ -130,8 +170,20 @@ impl ModuleResolver for UnavailableResolver {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
     use super::*;
     use basemind_engine::intel::model::ImportEdge;
+
+    /// Serialises the tests that read or write the process-global background switch, so one test's
+    /// setting is never the other's.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        let guard = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        set_background_installs(false);
+        guard
+    }
 
     fn import() -> ImportEdge {
         ImportEdge {
@@ -172,6 +224,7 @@ mod tests {
 
     #[test]
     fn should_map_the_install_policy() {
+        let _serial = serial();
         let mut config = ConfigV1::with_defaults();
         config.components.install = ComponentInstall::Never;
         assert_eq!(
@@ -183,5 +236,59 @@ mod tests {
             supervisor_options(Path::new("/repo"), &config).install,
             InstallPolicy::Auto
         );
+    }
+
+    #[test]
+    fn should_leave_the_daemons_auto_install_to_the_background() {
+        let _serial = serial();
+        let mut config = ConfigV1::with_defaults();
+        config.components.install = ComponentInstall::Auto;
+        set_background_installs(true);
+        assert!(background_installs());
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Background
+        );
+        // `never` is the repository's refusal, and the daemon's switch does not override it.
+        config.components.install = ComponentInstall::Never;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Never
+        );
+        set_background_installs(false);
+        assert!(!background_installs());
+        config.components.install = ComponentInstall::Auto;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Auto
+        );
+    }
+
+    #[test]
+    fn should_scope_a_component_to_its_languages() {
+        assert_eq!(component_languages(MODULE_COMPONENT), ["python"]);
+        assert!(component_languages("documents").is_empty());
+        assert!(component_languages("").is_empty());
+    }
+
+    #[test]
+    fn should_not_downgrade_a_fail_workspace_to_the_background() {
+        let _serial = serial();
+        let mut config = ConfigV1::with_defaults();
+        config.components.install = ComponentInstall::Auto;
+        config.components.on_missing = ComponentOnMissing::Fail;
+        set_background_installs(true);
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Auto,
+            "a `fail` workspace installs inline and fails, rather than reporting a fallback"
+        );
+        // The same workspace under `fallback` is the daemon's background case.
+        config.components.on_missing = ComponentOnMissing::Fallback;
+        assert_eq!(
+            supervisor_options(Path::new("/repo"), &config).install,
+            InstallPolicy::Background
+        );
+        set_background_installs(false);
     }
 }

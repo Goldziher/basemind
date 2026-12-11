@@ -332,6 +332,9 @@ internal_module!(
 #[cfg_attr(not(feature = "unstable-internals"), doc(hidden))]
 pub(crate) mod store_blob_complete;
 internal_module!(
+    pub mod store_blob_forget;
+);
+internal_module!(
     pub mod store_blob_layout;
 );
 internal_module!(

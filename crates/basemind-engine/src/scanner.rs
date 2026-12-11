@@ -49,8 +49,9 @@ pub use crate::scanner_drive::{CollectObserver, NullObserver, ScanObserver};
 /// The incremental pass over given paths lives in its own module to keep this file under the module
 /// size cap; its entry points are re-exported so callers keep importing them from `crate::scanner`.
 pub use crate::scanner_incremental::{
-    scan_named_paths_with_observer, scan_named_paths_with_observer_with_sink, scan_paths, scan_paths_with_cancel,
-    scan_paths_with_observer, scan_paths_with_observer_with_sink,
+    scan_named_paths_with_observer, scan_named_paths_with_observer_with_sink, scan_paths,
+    scan_paths_forcing_resolve_with_sink, scan_paths_with_cancel, scan_paths_with_observer,
+    scan_paths_with_observer_with_sink,
 };
 
 #[derive(Debug, Error)]
