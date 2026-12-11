@@ -64,12 +64,13 @@ isolate = "process"       # as BASEMIND_DOCUMENTS_ISOLATE
 workers = 4               # as BASEMIND_DOCUMENT_WORKERS, the default
 worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB, 0 disables the ceiling
 worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS, 0 disables the ceiling
+worker_sandbox = "auto"   # as BASEMIND_DOCUMENT_WORKER_SANDBOX: "auto", "off" or "require"
 ```
 
 `index_status` reports the mode as `document_isolation`.
 
-- **Only the operator sets it.** A `[documents] isolate`, `workers`, `worker_memory_mb` or
-  `worker_cpu_secs` in a repository's `basemind.toml` is ignored with a warning.
+- **Only the operator sets it.** A `[documents] isolate`, `workers`, `worker_memory_mb`,
+  `worker_cpu_secs` or `worker_sandbox` in a repository's `basemind.toml` is ignored with a warning.
 - **What runs in a worker.** Parsing the document, chunking it and applying
   `max_chunks_per_document`: the hidden `extract-worker` command of the same binary, a pool
   of up to `workers` processes started on demand and replaced after 256 documents. Embedding stays in
@@ -98,27 +99,56 @@ worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS, 0 disables the
   `program`; by default the worker is the running executable. The same `doc_isolation` field carries
   the two ceilings.
 
+### The worker sandbox
+
+Each worker confines itself before it reads a document, so a parser that is exploited reaches only
+what the sandbox allows. The scanning process stages each document into the worker's own scratch
+directory (a hard link, else a copy, removed after the answer), because a worker serves many
+documents and a sandbox cannot be widened after it is applied. The worker then reads that copy and
+nothing else of the user's. `worker_sandbox` chooses the behaviour:
+
+- `auto` (the default): apply every layer the platform offers. A layer it lacks is logged once as a
+  warning, with what that leaves open, and the worker runs without it.
+- `require`: a worker that cannot apply every layer answers each document with a failure instead of
+  parsing it unsandboxed.
+- `off`: no sandbox and no staging; the worker reads the document where it is.
+
+What each platform isolates:
+
+| | Linux | macOS | Windows |
+| --- | --- | --- | --- |
+| Reads | Landlock: the scratch directory, the system library and font paths, the executable's directory and the tessdata directory | Seatbelt: the home directories and volumes (`/Users`, `/Volumes`, `/home`) are denied; the scratch directory, the executable's directory and the tessdata directory are re-allowed | not isolated |
+| Writes | Landlock: the scratch directory and `/dev/null` | Seatbelt: the scratch directory and `/dev/null` | low integrity level: the scratch directory (labelled low by the scanning process) |
+| Network | seccomp denies `socket`, `connect`, `bind`, `listen` and `accept`; Landlock denies TCP bind and connect on ABI 4 and later | Seatbelt `deny network*` | not isolated |
+| New processes | seccomp denies `execve`, `fork` and `clone` without `CLONE_THREAD` (threads still start) | Seatbelt denies fork and exec | job object with one active process |
+| Also denied | `ptrace`, `process_vm_*`, `io_uring`, `bpf`, `mount`, `unshare`, `setns`, `chroot` | | UI access through the job object |
+| Needs | seccomp: any supported kernel. Landlock: Linux 5.13 or later with the `landlock` security module enabled; without it only the seccomp layer applies | `sandbox_init`, present on every supported macOS | the `icacls` that ships with Windows |
+
+What the sandbox changes for documents:
+
+- **OCR cannot download trained data.** The worker has no network. Set `[ocr] tessdata_dir` to a
+  directory that already holds the languages you need, or run OCR with `worker_sandbox = "off"`.
+- **A model or font cache outside the system paths is not readable** in the worker. Document
+  extraction reads fonts from the system font directories only.
+- **Windows reports an incomplete sandbox.** It cannot confine reads or the network without an
+  AppContainer, so under `auto` it logs that once and `require` refuses every document there.
+- **The environment is not cleared.** The worker inherits the scanning process's environment
+  variables; the sandbox limits what it can reach, not what it already knows.
+
+The Linux, macOS and policy-table tests run on their platforms in CI. The Windows layers were
+written against the documented API and have no test on a Windows machine in this change; treat the
+gap as open until one exists.
+
 What this does not cover:
 
-- **It is not a sandbox.** A worker has the user's privileges, environment and filesystem and network
-  access. It contains faults, not an attacker: a parser bug that gives code execution does so as the
-  user.
+- **The worker is a fault boundary first.** A sandbox escape or a kernel bug defeats it; it narrows
+  what an exploited parser can do, it does not make hostile files safe to process.
 - **Code files are parsed in the scanning process.** Tree-sitter grammars (loaded as shared
   libraries) run in-process in both modes. For untrusted code, turn the document and OCR tiers off
   or run the whole scan in a container.
 - **It costs time.** Each worker starts a process and loads the extractor's models on first use, and
   every extracted document crosses a pipe. Measure on your corpus before turning it on for a large
   one.
-
-### Planned hardening
-
-One follow-up is designed and not built. It does not change the isolation mode's contract above.
-
-- **Per-platform sandboxes.** Linux: Landlock, allowing read access to the input and the model
-  directory only, plus a seccomp deny list for sockets, process creation and `ptrace`; a kernel
-  without Landlock runs the worker unsandboxed with a logged notice. macOS: a deny-default profile
-  of the system sandbox that allows reading the input. Windows: a restricted token inside the job
-  object above. Each sandbox needs a test that proves the denial on its platform.
 
 ### Measuring the cost
 

@@ -149,6 +149,7 @@ threads, so a scan of many unchanged files does not spend its system time on per
 | `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
 | `BASEMIND_DOCUMENT_WORKER_MEMORY_MB` | `4096` | CLI, daemon | Address-space ceiling of one extraction worker, in MiB (`0` disables it). Applied as `RLIMIT_AS` on Unix; macOS rejects a finite limit and runs the worker without one; Windows uses a job object's process-memory limit. Unset: `[documents] worker_memory_mb` in the user settings file. Operator-only: the value in a repository's `basemind.toml` is ignored. A worker ended by the ceiling fails one document (`worker_limit`) and the scan continues. |
 | `BASEMIND_DOCUMENT_WORKER_CPU_SECS` | `600` | CLI, daemon | CPU seconds one extraction worker may consume (`0` disables it). Applied as `RLIMIT_CPU` on Unix; Windows uses a job object's per-process user-time limit. Unset: `[documents] worker_cpu_secs` in the user settings file. Operator-only, and a worker ended by the ceiling fails one document (`worker_limit`). |
+| `BASEMIND_DOCUMENT_WORKER_SANDBOX` | `auto` | CLI, daemon | Whether an extraction worker sandboxes itself: `auto` applies every layer the platform offers and logs the ones it lacks, `require` makes a worker without every layer refuse its documents, `off` disables the sandbox. Landlock and seccomp on Linux, a Seatbelt profile on macOS, a low integrity level and a job object on Windows; see [Isolating document extraction](documents.md#the-worker-sandbox). Unset: `[documents] worker_sandbox` in the user settings file. Operator-only. |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -236,6 +237,7 @@ isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
 workers = 4           # as BASEMIND_DOCUMENT_WORKERS
 worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB; 0 disables the ceiling
 worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS; 0 disables the ceiling
+worker_sandbox = "auto"   # as BASEMIND_DOCUMENT_WORKER_SANDBOX; "auto", "off" or "require"
 
 [ocr]
 tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR

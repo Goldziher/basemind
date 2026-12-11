@@ -80,9 +80,9 @@ pub fn sanitize_repo_config(config: &mut ConfigV1, grants: Grants) {
 /// the protection the operator turned on, asking for `process` would spend the operator's processes
 /// on the repository's say-so, and a repository must not be able to switch its own worker ceilings
 /// off. Set them with `BASEMIND_DOCUMENTS_ISOLATE`, `BASEMIND_DOCUMENT_WORKERS`,
-/// `BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, `BASEMIND_DOCUMENT_WORKER_CPU_SECS` or the user settings
-/// file.
-const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers", "worker_memory_mb", "worker_cpu_secs"];
+/// `BASEMIND_DOCUMENT_WORKER_MEMORY_MB`, `BASEMIND_DOCUMENT_WORKER_CPU_SECS`,
+/// `BASEMIND_DOCUMENT_WORKER_SANDBOX` or the user settings file.
+const OPERATOR_DOCUMENT_KEYS: &[&str] = &["isolate", "workers", "worker_memory_mb", "worker_cpu_secs", "worker_sandbox"];
 
 /// Drop the operator-only keys from the `[documents]` table of a repository config, warning once for
 /// each that was set.
@@ -96,7 +96,7 @@ pub(super) fn strip_operator_document_keys(config: &mut serde_json::Value) {
                 "ignoring [documents] {key} in basemind.toml: document extraction isolation and its worker \
                  limits are chosen only by the operator, with BASEMIND_DOCUMENTS_ISOLATE, \
                  BASEMIND_DOCUMENT_WORKERS, BASEMIND_DOCUMENT_WORKER_MEMORY_MB, \
-                 BASEMIND_DOCUMENT_WORKER_CPU_SECS or the user settings file"
+                 BASEMIND_DOCUMENT_WORKER_CPU_SECS, BASEMIND_DOCUMENT_WORKER_SANDBOX or the user settings file"
             ));
         }
     }
@@ -310,6 +310,7 @@ mod tests {
                 "workers": 64,
                 "worker_memory_mb": 0,
                 "worker_cpu_secs": 0,
+                "worker_sandbox": "off",
                 "embed": false,
             },
         });

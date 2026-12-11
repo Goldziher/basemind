@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::config::daemon::{AdmissionLimits, DaemonCaps};
-use crate::config::engine::{DependencyHomes, DocIsolation};
+use crate::config::engine::{DependencyHomes, DocIsolation, DocSandbox};
 use crate::config::engine::{ExtraRootsGrant, bool_env};
 use crate::config::root_guard::ALLOW_ANY_ROOT_ENV;
 use crate::config::trust::{ALLOW_DEPENDENCY_ROOTS_ENV, ALLOW_FOLLOW_SYMLINKS_ENV};
@@ -71,6 +71,8 @@ pub const DOCUMENT_WORKERS_ENV: &str = "BASEMIND_DOCUMENT_WORKERS";
 pub const DOCUMENT_WORKER_MEMORY_MB_ENV: &str = "BASEMIND_DOCUMENT_WORKER_MEMORY_MB";
 /// CPU seconds one document extraction worker may consume; `0` disables it.
 pub const DOCUMENT_WORKER_CPU_SECS_ENV: &str = "BASEMIND_DOCUMENT_WORKER_CPU_SECS";
+/// `auto`, `off` or `require`: whether a document extraction worker sandboxes itself.
+pub const DOCUMENT_WORKER_SANDBOX_ENV: &str = "BASEMIND_DOCUMENT_WORKER_SANDBOX";
 /// Cargo's home; `~/.cargo` when unset.
 pub const CARGO_HOME_ENV: &str = "CARGO_HOME";
 /// The Go module cache; `$GOPATH/pkg/mod` when unset.
@@ -205,6 +207,9 @@ fn doc_isolation(
     if let Some(secs) = settings.documents.worker_cpu_secs {
         policy.worker_cpu_secs = secs;
     }
+    if let Some(mode) = settings.documents.worker_sandbox {
+        policy.sandbox = mode;
+    }
     if let Some(value) = text(lookup, DOCUMENTS_ISOLATE_ENV) {
         policy.mode = DocIsolation::parse(&value).ok_or_else(|| {
             EngineError::invalid_argument(format!(
@@ -237,6 +242,13 @@ fn doc_isolation(
         policy.worker_cpu_secs = value.trim().parse::<u64>().map_err(|_| {
             EngineError::invalid_argument(format!(
                 "{DOCUMENT_WORKER_CPU_SECS_ENV} must be a whole number of seconds (0 disables the limit), not {value:?}"
+            ))
+        })?;
+    }
+    if let Some(value) = text(lookup, DOCUMENT_WORKER_SANDBOX_ENV) {
+        policy.sandbox = DocSandbox::parse(&value).ok_or_else(|| {
+            EngineError::invalid_argument(format!(
+                "{DOCUMENT_WORKER_SANDBOX_ENV} must be `auto`, `off` or `require`, not {value:?}"
             ))
         })?;
     }

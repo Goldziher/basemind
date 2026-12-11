@@ -20,6 +20,20 @@ pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
 pub mod doc_record;
+#[cfg(feature = "documents")]
+pub(crate) mod doc_sandbox;
+#[cfg(feature = "documents")]
+#[allow(dead_code, reason = "each platform builds its sandbox from one half of these filters; tests cover both")]
+mod doc_sandbox_filters;
+#[cfg(all(feature = "documents", target_os = "linux"))]
+mod doc_sandbox_linux;
+#[cfg(all(feature = "documents", target_os = "macos"))]
+mod doc_sandbox_macos;
+#[cfg(feature = "documents")]
+#[allow(dead_code, reason = "the path queries are the policy table's test surface")]
+pub(crate) mod doc_sandbox_policy;
+#[cfg(all(feature = "documents", windows))]
+mod doc_sandbox_windows;
 pub mod doc_seam;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_tessdata;

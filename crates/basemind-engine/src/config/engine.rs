@@ -109,8 +109,8 @@ pub enum DocIsolation {
     #[default]
     Thread,
     /// In a pool of worker processes: a parser that crashes or never returns costs one document, not
-    /// the scan. Faults only; the worker is not sandboxed (see the manual's "Isolating document
-    /// extraction").
+    /// the scan. The worker sandboxes itself per `[documents] worker_sandbox` (see the manual's
+    /// "Isolating document extraction").
     Process,
 }
 
@@ -144,6 +144,39 @@ pub const DEFAULT_DOC_WORKER_MEMORY_MB: u64 = 4096;
 /// by it.
 pub const DEFAULT_DOC_WORKER_CPU_SECS: u64 = 600;
 
+/// Whether an extraction worker sandboxes itself (`[documents] worker_sandbox`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocSandbox {
+    /// Apply every layer the platform offers; a layer it lacks is recorded as a notice and the
+    /// worker runs without it.
+    #[default]
+    Auto,
+    /// No sandbox: the worker keeps the scanning process's privileges.
+    Off,
+    /// As `auto`, but a worker that could not apply every layer refuses its documents instead of
+    /// parsing them unsandboxed.
+    Require,
+}
+
+impl DocSandbox {
+    /// The spelling the setting and the variable use.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::Require => "require",
+        }
+    }
+
+    /// The mode `value` spells, ignoring case and surrounding whitespace.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Auto, Self::Off, Self::Require]
+            .into_iter()
+            .find(|mode| value.trim().eq_ignore_ascii_case(mode.as_str()))
+    }
+}
+
 /// The operator's choice of document-extraction isolation. Only the operator makes it: a
 /// repository's own `basemind.toml` can neither pick `process` nor weaken it back to `thread`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +199,9 @@ pub struct DocIsolationPolicy {
     /// `[documents] worker_cpu_secs`); `0` disables it. Applied as `RLIMIT_CPU` on Unix and a job
     /// object's per-process user-time limit on Windows.
     pub worker_cpu_secs: u64,
+    /// Whether a worker confines itself to its scratch directory, without network or new processes
+    /// (`BASEMIND_DOCUMENT_WORKER_SANDBOX`, else `[documents] worker_sandbox`).
+    pub sandbox: DocSandbox,
 }
 
 impl Default for DocIsolationPolicy {
@@ -176,6 +212,7 @@ impl Default for DocIsolationPolicy {
             program: None,
             worker_memory_mb: DEFAULT_DOC_WORKER_MEMORY_MB,
             worker_cpu_secs: DEFAULT_DOC_WORKER_CPU_SECS,
+            sandbox: DocSandbox::default(),
         }
     }
 }
@@ -530,6 +567,25 @@ pub fn update(change: impl FnOnce(&mut EngineConfig)) {
     change(&mut config);
     *installed = Some(Arc::new(config));
     GENERATION.fetch_add(1, Ordering::Release);
+}
+
+#[cfg(test)]
+mod sandbox_mode_tests {
+    use super::DocSandbox;
+
+    #[test]
+    fn a_sandbox_mode_parses_by_its_spelling() {
+        for (text, mode) in [
+            ("auto", DocSandbox::Auto),
+            (" OFF ", DocSandbox::Off),
+            ("Require", DocSandbox::Require),
+        ] {
+            assert_eq!(DocSandbox::parse(text), Some(mode), "{text:?}");
+            assert_eq!(DocSandbox::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(DocSandbox::parse("strict"), None);
+        assert_eq!(DocSandbox::default(), DocSandbox::Auto);
+    }
 }
 
 #[cfg(test)]
