@@ -548,7 +548,7 @@ fn go_fixtures_resolve_as_asserted() {
 
 #[test]
 fn rust_fixtures_resolve_as_asserted() {
-    run_language("rust", 9);
+    run_language("rust", 10);
 }
 
 #[test]
