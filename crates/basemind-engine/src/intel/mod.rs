@@ -42,6 +42,9 @@ pub(crate) mod module_resolver;
 /// Ruby `require_relative` and `require` resolution.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_ruby;
+/// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_solidity;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;

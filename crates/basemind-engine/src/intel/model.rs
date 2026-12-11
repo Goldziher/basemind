@@ -58,7 +58,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 20: Solidity files resolve their `import` directives to file edges (relative paths, remappings,
+///   library directories and `node_modules`), so cached Solidity facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 20;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
