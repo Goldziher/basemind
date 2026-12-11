@@ -41,8 +41,10 @@ is bit equality with the core's own embedding for a dynamically quantized preset
 which both sides run one text at a time, with the default CPU execution provider; a preset that is
 not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
 embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
-gets this component's CPU vectors, so the last bits are not promised to match. The vector store
-stays in the core in this slice; moving it is the next decision (#857).
+gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds; the core
+still keeps and opens its own store, and which backend a workspace uses is the next slice
+(#854, ADR-0065).
 
 ## `basemind component`
 
