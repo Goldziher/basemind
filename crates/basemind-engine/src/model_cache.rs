@@ -41,7 +41,10 @@ pub fn require_cached(policy: &ModelPolicy, kind: ModelKind, name: &str) -> Resu
     if !policy.offline {
         return Ok(());
     }
-    let Some(entry) = crate::models::list().into_iter().find(|entry| entry.kind == kind && entry.name == name) else {
+    let Some(entry) = crate::models::list()
+        .into_iter()
+        .find(|entry| entry.kind == kind && entry.name == name)
+    else {
         return Ok(());
     };
     if is_cached(&hub_dir(policy.cache_dir.as_deref()), &entry.repo) {
@@ -76,10 +79,14 @@ fn hub_dir_from(explicit: Option<&Path>, lookup: impl Fn(&str) -> Option<OsStrin
 
 /// Whether `hub` holds a snapshot of `repo` with at least one file.
 fn is_cached(hub: &Path, repo: &str) -> bool {
-    let snapshots = hub.join(format!("models--{}", repo.replace('/', "--"))).join("snapshots");
-    std::fs::read_dir(snapshots).into_iter().flatten().flatten().any(|revision| {
-        std::fs::read_dir(revision.path()).is_ok_and(|mut files| files.next().is_some())
-    })
+    let snapshots = hub
+        .join(format!("models--{}", repo.replace('/', "--")))
+        .join("snapshots");
+    std::fs::read_dir(snapshots)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|revision| std::fs::read_dir(revision.path()).is_ok_and(|mut files| files.next().is_some()))
 }
 
 #[cfg(test)]
@@ -104,7 +111,10 @@ mod tests {
     }
 
     fn snapshot(hub: &Path, repo: &str, file: &str) {
-        let dir = hub.join(format!("models--{}", repo.replace('/', "--"))).join("snapshots").join("rev");
+        let dir = hub
+            .join(format!("models--{}", repo.replace('/', "--")))
+            .join("snapshots")
+            .join("rev");
         std::fs::create_dir_all(&dir).expect("snapshot dir");
         std::fs::write(dir.join(file), b"weights").expect("snapshot file");
     }
@@ -112,11 +122,22 @@ mod tests {
     #[test]
     fn the_hub_cache_follows_the_clients_precedence() {
         let vars = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
         };
         let explicit = Path::new("/explicit");
-        assert_eq!(hub_dir_from(Some(explicit), vars(&[("HF_HUB_CACHE", "/hub")])), explicit);
-        assert_eq!(hub_dir_from(None, vars(&[("HF_HUB_CACHE", "/hub"), ("HF_HOME", "/home")])), Path::new("/hub"));
+        assert_eq!(
+            hub_dir_from(Some(explicit), vars(&[("HF_HUB_CACHE", "/hub")])),
+            explicit
+        );
+        assert_eq!(
+            hub_dir_from(None, vars(&[("HF_HUB_CACHE", "/hub"), ("HF_HOME", "/home")])),
+            Path::new("/hub")
+        );
         assert_eq!(hub_dir_from(None, vars(&[("HF_HOME", "/hf")])), Path::new("/hf/hub"));
         assert_eq!(
             hub_dir_from(None, vars(&[("XDG_CACHE_HOME", "/xdg")])),
@@ -148,7 +169,10 @@ mod tests {
     #[test]
     fn offline_refuses_an_uncached_embedding_naming_the_model_and_the_prefetch_command() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let preset = list().into_iter().find(|e| e.kind == ModelKind::Embedding).expect("a preset");
+        let preset = list()
+            .into_iter()
+            .find(|e| e.kind == ModelKind::Embedding)
+            .expect("a preset");
 
         let error = require_cached(&policy(true, dir.path()), ModelKind::Embedding, &preset.name)
             .expect_err("empty cache, offline")
@@ -157,14 +181,20 @@ mod tests {
         assert!(error.contains(&preset.name), "{error}");
         assert!(error.contains(&preset.repo), "{error}");
         assert!(error.contains(&dir.path().display().to_string()), "{error}");
-        assert!(error.contains(&format!("basemind models prefetch --embedding {}", preset.name)), "{error}");
+        assert!(
+            error.contains(&format!("basemind models prefetch --embedding {}", preset.name)),
+            "{error}"
+        );
     }
 
     #[cfg(feature = "intelligence")]
     #[test]
     fn offline_accepts_a_cached_model_and_online_never_looks() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let preset = list().into_iter().find(|e| e.kind == ModelKind::Embedding).expect("a preset");
+        let preset = list()
+            .into_iter()
+            .find(|e| e.kind == ModelKind::Embedding)
+            .expect("a preset");
 
         assert!(require_cached(&policy(false, dir.path()), ModelKind::Embedding, &preset.name).is_ok());
         snapshot(dir.path(), &preset.repo, "model.onnx");

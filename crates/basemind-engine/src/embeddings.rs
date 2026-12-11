@@ -3,14 +3,14 @@
 mod failure;
 mod load_failure;
 mod model_key;
+#[cfg(test)]
+mod offline_tests;
 mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
 mod residency;
 pub mod static_tier;
 mod windows;
-#[cfg(test)]
-mod offline_tests;
 
 pub use model_key::model_key;
 use pool::auto_embed_threads;

@@ -824,10 +824,15 @@ mod tests {
         }
         let mut calls = 0;
 
-        let error = prefetch_with(&selection, &policy(false, dir.path()), |_| {}, |_| {
-            calls += 1;
-            Err("connection refused".to_string())
-        })
+        let error = prefetch_with(
+            &selection,
+            &policy(false, dir.path()),
+            |_| {},
+            |_| {
+                calls += 1;
+                Err("connection refused".to_string())
+            },
+        )
         .expect_err("the stub fails");
 
         assert_eq!(calls, 1, "no model after the failed one is fetched");
@@ -841,20 +846,28 @@ mod tests {
     #[test]
     fn prefetch_under_an_offline_policy_never_reaches_the_fetcher() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let preset = list().into_iter().find(|e| e.kind == ModelKind::Embedding).expect("a preset");
+        let preset = list()
+            .into_iter()
+            .find(|e| e.kind == ModelKind::Embedding)
+            .expect("a preset");
         let selection = Selection {
             embeddings: vec![preset.name.clone()],
             ..Selection::default()
         };
-        let mut calls = 0;
+        let calls = std::cell::Cell::new(0);
 
-        let error = prefetch_with(&selection, &policy(true, dir.path()), |_| calls += 1, |_| {
-            calls += 1;
-            Ok(())
-        })
+        let error = prefetch_with(
+            &selection,
+            &policy(true, dir.path()),
+            |_| calls.set(calls.get() + 1),
+            |_| {
+                calls.set(calls.get() + 1);
+                Ok(())
+            },
+        )
         .expect_err("offline");
 
-        assert_eq!(calls, 0, "no download starts under an offline policy");
+        assert_eq!(calls.get(), 0, "no download starts under an offline policy");
         assert!(matches!(error, ModelError::Offline { .. }), "{error}");
         assert!(error.to_string().contains("--embedding"), "{error}");
     }

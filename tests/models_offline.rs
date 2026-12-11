@@ -34,8 +34,14 @@ fn an_offline_prefetch_refuses_naming_the_model_and_writes_nothing() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{variable}: {stderr}");
         assert!(stderr.contains(&default_embedding()), "{variable}: {stderr}");
-        assert!(stderr.contains("offline mode forbids downloading"), "{variable}: {stderr}");
-        assert!(stderr.contains("basemind models prefetch --embedding"), "{variable}: {stderr}");
+        assert!(
+            stderr.contains("offline mode forbids downloading"),
+            "{variable}: {stderr}"
+        );
+        assert!(
+            stderr.contains("basemind models prefetch --embedding"),
+            "{variable}: {stderr}"
+        );
         assert_eq!(std::fs::read_dir(cache.path()).expect("cache").count(), 0, "{variable}");
     }
 }

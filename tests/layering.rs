@@ -1439,6 +1439,10 @@ const ALLOWED_ENV_READS: &[(&str, usize)] = &[
         "crates/basemind-engine/src/data_root.rs -> directories::ProjectDirs::from",
         1,
     ),
+    // Where the Hugging Face client keeps its model cache is defined by its own variables
+    // (`HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`): the check that a model is present must look where
+    // the client looks, so it mirrors that resolution; an explicit setting overrides it.
+    ("crates/basemind-engine/src/model_cache.rs -> std::env::var_os", 1),
 ];
 
 const ENV_READS: &[&str] = &["var", "var_os", "vars", "vars_os"];

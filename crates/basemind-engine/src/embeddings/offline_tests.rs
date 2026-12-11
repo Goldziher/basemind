@@ -9,7 +9,9 @@ fn an_offline_policy_refuses_an_uncached_model_without_a_download() {
     let cache = tempfile::tempdir().expect("tempdir");
     let preset = crate::models::list()
         .into_iter()
-        .find(|entry| entry.kind == crate::models::ModelKind::Embedding && static_tier::backend_for(&entry.name).is_none())
+        .find(|entry| {
+            entry.kind == crate::models::ModelKind::Embedding && static_tier::backend_for(&entry.name).is_none()
+        })
         .expect("a downloadable preset");
     let embedder = SharedEmbedder::load(&preset.name, 1, 1).expect("known preset");
     let before = crate::config::engine::current();

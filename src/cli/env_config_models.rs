@@ -53,7 +53,10 @@ mod tests {
     fn either_switch_turns_the_models_offline() {
         for word in ["1", "true", " YES ", "on"] {
             assert!(offline_with(&[(OFFLINE_ENV, word)]), "{OFFLINE_ENV}={word:?}");
-            assert!(offline_with(&[(HF_HUB_OFFLINE_ENV, word)]), "{HF_HUB_OFFLINE_ENV}={word:?}");
+            assert!(
+                offline_with(&[(HF_HUB_OFFLINE_ENV, word)]),
+                "{HF_HUB_OFFLINE_ENV}={word:?}"
+            );
             assert!(offline_with(&[("HUGGINGFACE_HUB_OFFLINE", word)]), "legacy={word:?}");
         }
     }
