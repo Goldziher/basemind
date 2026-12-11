@@ -65,10 +65,28 @@ env:
   COMPONENT: resolver-python
 
 jobs:
+  # ~keep alef refuses a plan made on another host for Apple and MSVC targets, so each host family
+  # ~keep plans its own rows and the build jobs read the one they run on.
   plan:
-    name: Plan the component builds
-    runs-on: ubuntu-latest
+    name: Plan / ${{ matrix.name }}
+    runs-on: ${{ matrix.host }}
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            host: ubuntu-latest
+            alef: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu
+          - name: macos
+            host: macos-26
+            alef: aarch64-apple-darwin
+            targets: aarch64-apple-darwin
+          - name: windows
+            host: windows-2022
+            alef: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,7 +109,7 @@ jobs:
         run: python3 scripts/check_component_signing.py
 
       - name: Install alef
-        run: scripts/install-alef.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/alef"
+        run: scripts/install-alef.sh ${{ matrix.alef }} "$RUNNER_TEMP/alef"
       - name: Download the previous lock
         if: inputs.previous_lock_run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -101,10 +119,11 @@ jobs:
           run-id: ${{ inputs.previous_lock_run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Plan
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          args=(--target "aarch64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc")
+          args=(--target "${{ matrix.targets }}")
           if [ -f dist/previous/components.lock.json ]; then
             args+=(--previous-lock dist/previous/components.lock.json)
           fi
@@ -113,7 +132,7 @@ jobs:
       - name: Upload the plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: component-plan
+          name: component-plan-${{ matrix.name }}
           path: dist/plan.json
           if-no-files-found: error
           retention-days: 7
@@ -129,12 +148,16 @@ jobs:
         include:
           - triple: aarch64-apple-darwin
             os: macos-26
+            plan: macos
           - triple: x86_64-unknown-linux-gnu
             os: ubuntu-latest
+            plan: linux
           - triple: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
+            plan: linux
           - triple: x86_64-pc-windows-msvc
             os: windows-2022
+            plan: windows
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,7 +178,7 @@ jobs:
       - name: Download the plan
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: component-plan
+          name: component-plan-${{ matrix.plan }}
           path: dist
       - name: Build, package and SBOM
         shell: bash
@@ -167,9 +190,9 @@ jobs:
           ALEF="$RUNNER_TEMP/alef/alef"
           # The plan decides per row: an unchanged component is reused from the previous lock and
           # builds nothing here, so the archive, budget and SBOM steps only run when a record exists.
-          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan.json
+          "$ALEF" component build --component "$COMPONENT" --target "$TRIPLE" --plan dist/plan/plan.json
           "$ALEF" component package --component "$COMPONENT" --target "$TRIPLE" --version "$VERSION" \
-            --output dist/components --unsigned --plan dist/plan.json
+            --output dist/components --unsigned --plan dist/plan/plan.json
           if compgen -G "dist/components/*.record.json" > /dev/null; then
             mise exec -- python3 scripts/check_component_budgets.py dist/components
             mise exec -- python3 scripts/component_sbom.py dist/components dist/sbom
@@ -263,11 +286,28 @@ jobs:
           path: dist
           # The unsigned rehearsal downloads archives into dist/components; the signed path uses
           # dist/artifacts. The lock step picks the directory that exists.
-      - name: Download the plan
+      - name: Download the plans
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: component-plan
+          pattern: component-plan-*
+          merge-multiple: false
           path: dist/plan
+      - name: Merge the plans
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib
+          plans = sorted(pathlib.Path("dist/plan").glob("component-plan-*/plan.json"))
+          rows, debug, schema = [], False, None
+          for path in plans:
+              plan = json.loads(path.read_text())
+              schema = plan["schema_version"]
+              debug = debug or plan.get("debug", False)
+              rows.extend(plan["rows"])
+          merged = {"schema_version": schema, "debug": debug, "rows": rows}
+          pathlib.Path("dist/plan.json").write_text(json.dumps(merged, indent=2))
+          print(f"merged {len(plans)} plan(s), {len(rows)} row(s)")
+          PY
       - name: Download the previous lock
         if: inputs.previous_lock_run != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -285,7 +325,7 @@ jobs:
           input="dist/components"
           if [ "$SIGNED" = "true" ]; then input="dist/artifacts"; fi
           plan=()
-          if [ -f dist/plan/plan.json ]; then plan=(--plan dist/plan/plan.json); fi
+          if [ -f dist/plan.json ]; then plan=(--plan dist/plan.json); fi
           reuse=()
           if [ -f dist/previous/components.lock.json ]; then reuse=(--reuse dist/previous/components.lock.json); fi
           if [ "${#reuse[@]}" -gt 0 ]; then
