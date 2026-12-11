@@ -772,8 +772,8 @@ inherit .methods
 
 [
   (scoped_identifier
-    name: (identifier)
-    path: [(identifier) (scoped_identifier name: (identifier))] @prefix) @path
+    path: [(identifier) (scoped_identifier name: (identifier))] @prefix
+    name: (identifier)) @path
   (scoped_type_identifier
     path: [(identifier) (scoped_identifier name: (identifier))] @prefix) @path
 ] {
