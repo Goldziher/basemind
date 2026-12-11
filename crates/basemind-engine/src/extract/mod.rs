@@ -45,6 +45,10 @@ mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
+#[cfg(feature = "sql-ast")]
+pub(crate) mod sql_ast;
+#[cfg(all(test, feature = "sql-ast"))]
+mod sql_ast_tests;
 mod sql_header;
 #[cfg(test)]
 mod sql_relations_tests;
@@ -205,7 +209,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
 /// - 30: a Java `implements` or interface `extends` list records a generic, a qualified and a generic
 ///   qualified interface as an inheritance edge, not only a bare name.
-pub const EXTRACT_EPOCH: u16 = 30;
+/// - 31 (only in a build with the `sql-ast` feature, which keeps 30 otherwise so a default build never
+///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
+///   `CREATE INDEX ... ON`, triggers and foreign keys.
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 31 } else { 30 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

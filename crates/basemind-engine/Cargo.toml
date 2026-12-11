@@ -134,6 +134,12 @@ code-intel-python = [
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
+# SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
+# qualified relation names and the relations tree-sitter misses (`CREATE INDEX ON`, foreign keys,
+# triggers). Tree-sitter stays the fallback for any statement sqlparser rejects. Without the feature the
+# extraction output is unchanged.
+sql-ast = ["dep:sqlparser"]
+
 test-support = []
 
 [dependencies]
@@ -222,6 +228,7 @@ tree-sitter = "0.27"
 tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0", path = "../tree-sitter-graph", optional = true }
 tree-sitter-language-pack = "1.29.0"
 tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
+sqlparser = { version = "0.62", default-features = false, features = ["visitor", "recursive-protection"], optional = true }
 ty_module_resolver = { version = "=0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
