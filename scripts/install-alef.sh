@@ -49,12 +49,24 @@ else
 fi
 mkdir -p "$dest"
 if [[ "$asset" == *.zip ]]; then
-  unzip -q "$staging/$asset" -d "$staging/unpacked"
+  # The Windows asset is a zip of `alef-<triple>/alef.exe`. Git Bash has no `unzip`, and a native
+  # PowerShell needs Windows paths, so convert through cygpath for it.
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$staging/$asset" -d "$staging/unpacked"
+  elif command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "Expand-Archive -LiteralPath '$(cygpath -w "$staging/$asset")' -DestinationPath '$(cygpath -w "$staging/unpacked")' -Force"
+  else
+    echo "install-alef: neither unzip nor PowerShell can extract $asset" >&2
+    exit 1
+  fi
+  built="$staging/unpacked/${asset%.zip}/alef.exe"
 else
   tar -xzf "$staging/$asset" -C "$staging" --strip-components=1
-  mkdir -p "$staging/unpacked"
-  cp "$staging/alef" "$staging/unpacked/alef"
+  built="$staging/alef"
 fi
-cp "$staging/unpacked/alef" "$dest/alef"
+# Installed as `alef` on every platform: the workflow names it that way, and Windows runs a PE
+# without the extension when the path is explicit.
+cp "$built" "$dest/alef"
 chmod +x "$dest/alef"
 "$dest/alef" --version
