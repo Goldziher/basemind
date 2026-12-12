@@ -19,16 +19,7 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
-/// Size cutovers above which a text-like document skips the markdown splitter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChunkCutovers {
-    /// Structured or marked-up text: markdown, csv, json, yaml, xml, toml, ini.
-    pub markdown_bytes: u64,
-    /// `text/plain`: `.txt`, `.log` and friends.
-    pub plain_text_bytes: u64,
-}
+pub use super::doc_record::ChunkCutovers;
 
 /// True for formats whose extracted text is roughly the size of the file. Binary containers (PDF,
 /// Office, images) are excluded: their file size says nothing about the text they yield, and a

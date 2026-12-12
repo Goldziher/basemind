@@ -6,13 +6,37 @@ use std::sync::Mutex;
 
 use crate::config::{DocumentsConfig, ResourcesConfig};
 use crate::extract::doc::DocBlobs;
-use crate::extract::doc_seam::{DocumentExtractor, DocumentInput, DocumentOutcome, DocumentText};
+use crate::extract::doc_seam::{DocumentChunk, DocumentExtractor, DocumentInput, DocumentOutcome, ExtractedDocument};
 use crate::hashing;
 use crate::scanner::EmbedMode;
 use crate::scanner_docs::extract_and_persist_doc;
 use crate::scanner_file::read_working_tree;
 use crate::scanner_filter::Filters;
 use crate::store::Store;
+
+/// A document with one chunk, as a helper answers it.
+fn stub(text: &str) -> ExtractedDocument {
+    ExtractedDocument {
+        chunks: vec![DocumentChunk {
+            text: text.to_owned(),
+            source: None,
+            byte_start: 0,
+            byte_end: u32::try_from(text.len()).expect("a stub fits a u32"),
+            line_start: Some(1),
+            line_end: Some(1),
+            section: Vec::new(),
+        }],
+        text: text.to_owned(),
+        keywords: Vec::new(),
+        entities: Vec::new(),
+        summary: None,
+        detected_languages: Vec::new(),
+        languages: Vec::new(),
+        pages: 0,
+        ocr_pages: 0,
+        warnings: Vec::new(),
+    }
+}
 
 /// The answer a fake gives for one path, and what it was asked.
 #[derive(Default)]
@@ -29,12 +53,7 @@ impl DocumentExtractor for Fake {
                 match file.path {
                     "declined.txt" => DocumentOutcome::Declined("the fake does not cover it".to_owned()),
                     "bad.txt" => DocumentOutcome::Failed("the fake could not read it".to_owned()),
-                    _ => DocumentOutcome::Extracted(DocumentText {
-                        text: "typed by the helper\n".to_owned(),
-                        pages: 0,
-                        ocr_pages: 0,
-                        warnings: Vec::new(),
-                    }),
+                    _ => DocumentOutcome::Extracted(stub("typed by the helper\n")),
                 }
             })
             .collect()

@@ -33,11 +33,9 @@
 //!   make a per-root child meaningful.
 
 mod admission;
-#[cfg(feature = "documents")]
 mod documents;
 mod proxy;
 mod rss;
-#[cfg(feature = "intelligence")]
 mod semantic;
 mod sidecar;
 mod supervisor;
@@ -45,18 +43,18 @@ mod supervisor;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
 pub use admission::{HelperMemoryProbe, probe_setting};
-#[cfg(feature = "documents")]
 pub use documents::DocumentHelperProxy;
 /// Only the daemon reads a fallback reason back, and only a comms build has one.
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub(crate) use proxy::component_in_reason;
 pub use proxy::{HelperProxy, ModuleHelperProxy};
-#[cfg(feature = "intelligence")]
 pub use semantic::SemanticHelperProxy;
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
 pub use supervisor::{BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, Supervisor, SupervisorOptions};

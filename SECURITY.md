@@ -89,9 +89,13 @@ page and chunk ceilings and the archive entry limits bound the damage; they do n
 - `[documents] isolate = "process"` (operator setting, see
   [Isolating document extraction](docs/manual/documents.md#isolating-document-extraction)) runs
   document extraction in worker processes, so a crash or a hang in a document parser costs that one
-  document. It is fault isolation, not a sandbox: a worker has the user's filesystem and network
-  access, though `[documents] worker_memory_mb` and `worker_cpu_secs` bound its memory and CPU, and
-  its resident memory is counted in the footprint reading the admission gates sample.
+  document. Each worker also sandboxes itself (`[documents] worker_sandbox`, default `auto`): on
+  Linux with Landlock and seccomp, on macOS with a Seatbelt profile, it reads only its scratch
+  directory and fixed system paths, writes only the scratch directory, and has no network or new
+  process; Windows lowers the worker's integrity level and bounds its processes but does not confine
+  reads or the network. A layer a platform lacks is logged, and `worker_sandbox = "require"` refuses
+  documents instead. `worker_memory_mb` and `worker_cpu_secs` bound its memory and CPU, and its
+  resident memory is counted in the footprint reading the admission gates sample.
 - Code files are always parsed in the scanning process, whatever the setting.
 - For input you do not control, also disable the document and OCR tiers (`[documents] enabled =
   false`), or run the whole scan in a container or a VM.

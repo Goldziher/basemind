@@ -169,7 +169,6 @@ fn repeated_references_give_sorted_distinct_edges() {
 
 #[cfg(feature = "code-intel-stack")]
 mod scan {
-    use super::*;
     use crate::config::ConfigV1;
     use crate::index::view::IndexView;
     use crate::path::RelPath;

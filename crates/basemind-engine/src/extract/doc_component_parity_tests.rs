@@ -14,7 +14,10 @@ use basemind_component_documents::{Format, extract as component_extract};
 use crate::backpressure::DocPhase;
 use crate::extract::ExtractError;
 use crate::extract::doc::{ComponentDoc, DocConfig, FileMapDoc, extract_doc, extract_with_component};
-use crate::extract::doc_seam::{DocumentExtractor, DocumentInput, DocumentOutcome, DocumentText};
+use crate::extract::doc_seam::{
+    DocumentChunk, DocumentEntity, DocumentExtractor, DocumentInput, DocumentKeyword, DocumentLanguage,
+    DocumentOutcome, ExtractedDocument,
+};
 
 /// The component behind the seam, calling the library the binary calls.
 struct Component;
@@ -24,8 +27,49 @@ impl DocumentExtractor for Component {
         files
             .iter()
             .map(|file| match component_extract(file.path, file.mime_type, file.bytes) {
-                Ok(extracted) => DocumentOutcome::Extracted(DocumentText {
+                Ok(extracted) => DocumentOutcome::Extracted(ExtractedDocument {
                     text: extracted.text,
+                    chunks: extracted
+                        .chunks
+                        .into_iter()
+                        .map(|chunk| DocumentChunk {
+                            text: chunk.text,
+                            source: chunk.source,
+                            byte_start: chunk.byte_start,
+                            byte_end: chunk.byte_end,
+                            line_start: chunk.line_start,
+                            line_end: chunk.line_end,
+                            section: chunk.section,
+                        })
+                        .collect(),
+                    keywords: extracted
+                        .keywords
+                        .into_iter()
+                        .map(|keyword| DocumentKeyword {
+                            term: keyword.term,
+                            score: keyword.score,
+                            algorithm: keyword.algorithm,
+                        })
+                        .collect(),
+                    entities: extracted
+                        .entities
+                        .into_iter()
+                        .map(|entity| DocumentEntity {
+                            text: entity.text,
+                            category: entity.category,
+                            count: entity.count,
+                        })
+                        .collect(),
+                    summary: extracted.summary,
+                    detected_languages: extracted.detected_languages,
+                    languages: extracted
+                        .languages
+                        .into_iter()
+                        .map(|language| DocumentLanguage {
+                            language: language.language,
+                            confidence: language.confidence,
+                        })
+                        .collect(),
                     pages: extracted.pages,
                     ocr_pages: extracted.ocr_pages,
                     warnings: extracted.warnings,
@@ -49,8 +93,23 @@ impl DocumentExtractor for Unasked {
         files
             .iter()
             .map(|_| {
-                DocumentOutcome::Extracted(DocumentText {
-                    text: "answered anyway\n".to_owned(),
+                let text = "answered anyway\n".to_owned();
+                DocumentOutcome::Extracted(ExtractedDocument {
+                    chunks: vec![DocumentChunk {
+                        text: text.clone(),
+                        source: None,
+                        byte_start: 0,
+                        byte_end: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                        line_start: Some(1),
+                        line_end: Some(1),
+                        section: Vec::new(),
+                    }],
+                    text,
+                    keywords: Vec::new(),
+                    entities: Vec::new(),
+                    summary: None,
+                    detected_languages: Vec::new(),
+                    languages: Vec::new(),
                     pages: 0,
                     ocr_pages: 0,
                     warnings: Vec::new(),
@@ -111,6 +170,24 @@ fn the_component_extracts_the_same_text_as_the_core() {
     }
 }
 
+/// Every covered format comes out chunk for chunk identical: the helper cuts the text with the
+/// core's rules, so a document scanned through a helper stores the blob the built-in path would
+/// have written (ADR-0064's parity gate).
+#[test]
+fn the_helper_and_the_built_in_path_cut_the_same_chunks() {
+    for (name, mime_type) in covered() {
+        let path = fixtures().join(name);
+        let core = extract_doc(&path, Some(mime_type), &config()).expect("the core extracts");
+        let component = through_component(name, mime_type);
+        assert_eq!(component.content, core.content, "{name}: the text differs");
+        assert_eq!(component.chunks, core.chunks, "{name}: the chunks differ");
+        assert_eq!(
+            component.linear_chunked, core.linear_chunked,
+            "{name}: the recorded chunker differs"
+        );
+    }
+}
+
 /// The plain-text format is cut from the file by both sides, so the chunks must match exactly: same
 /// texts, same byte spans, same line ranges.
 #[test]
@@ -166,33 +243,45 @@ fn the_helper_path_stores_the_same_enrichment_as_the_built_in_path() {
         },
         summarization: crate::config::SummarizationConfig {
             enabled: true,
-            max_tokens: Some(64),
             ..crate::config::SummarizationConfig::default()
         },
         ..DocConfig::default()
     };
-    let path = fixtures().join("notes.txt");
-    let core = extract_doc(&path, Some("text/plain"), &enriched).expect("the core extracts");
-    let ComponentDoc::Extracted(component) =
-        extract_with_component(&path, "notes.txt", "text/plain", &enriched, &Component).expect("the helper answers")
-    else {
-        panic!("the component did not extract the fixture");
-    };
+    let text = extract_doc(&fixtures().join("notes.txt"), Some("text/plain"), &enriched).expect("the core extracts");
     assert!(
-        !core.keywords.is_empty(),
+        !text.keywords.is_empty(),
         "the fixture is long enough for the keyword post-processor to run"
     );
-    assert_eq!(component.keywords, core.keywords, "the keyword rows differ");
-    assert_eq!(component.entities, core.entities, "the entity rows differ");
-    assert_eq!(component.summary, core.summary, "the summary differs");
-    assert_eq!(
-        component.detected_languages, core.detected_languages,
-        "the detected languages differ"
-    );
-    assert_eq!(
-        component.language_confidences, core.language_confidences,
-        "the language confidences differ"
-    );
+    for (name, mime_type) in covered() {
+        let path = fixtures().join(name);
+        let core = extract_doc(&path, Some(mime_type), &enriched).expect("the core extracts");
+        let ComponentDoc::Extracted(component) =
+            extract_with_component(&path, name, mime_type, &enriched, &Component).expect("the helper answers")
+        else {
+            panic!("the component did not extract {name}");
+        };
+        assert_eq!(component.keywords, core.keywords, "{name}: the keyword rows differ");
+        assert_eq!(component.entities, core.entities, "{name}: the entity rows differ");
+        match (&component.summary, &core.summary) {
+            (Some(component), Some(core)) => {
+                assert_eq!(component.text, core.text, "{name}: the summary differs");
+                assert_eq!(
+                    component.strategy, core.strategy,
+                    "{name}: the summary strategy differs"
+                );
+            }
+            (None, None) => {}
+            _ => panic!("{name}: one path summarised the fixture and the other did not"),
+        }
+        assert_eq!(
+            component.detected_languages, core.detected_languages,
+            "{name}: the detected languages differ"
+        );
+        assert_eq!(
+            component.language_confidences, core.language_confidences,
+            "{name}: the language confidences differ"
+        );
+    }
 }
 
 /// The document phase's clock covers a helper-only pass: with the budget spent, admission denies the
@@ -232,8 +321,23 @@ fn an_answer_past_the_document_timeout_degrades_the_document() {
         fn extract(&self, files: &[DocumentInput<'_>]) -> Vec<DocumentOutcome> {
             std::thread::sleep(Duration::from_millis(2));
             let _ = files;
-            vec![DocumentOutcome::Extracted(DocumentText {
-                text: "typed by the helper\n".to_owned(),
+            let text = "typed by the helper\n".to_owned();
+            vec![DocumentOutcome::Extracted(ExtractedDocument {
+                chunks: vec![DocumentChunk {
+                    text: text.clone(),
+                    source: None,
+                    byte_start: 0,
+                    byte_end: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                    line_start: Some(1),
+                    line_end: Some(1),
+                    section: Vec::new(),
+                }],
+                text,
+                keywords: Vec::new(),
+                entities: Vec::new(),
+                summary: None,
+                detected_languages: Vec::new(),
+                languages: Vec::new(),
                 pages: 0,
                 ocr_pages: 0,
                 warnings: Vec::new(),
@@ -303,4 +407,78 @@ fn a_utf8_text_document_records_the_prose_chunker() {
         !doc.linear_chunked,
         "a UTF-8 text file is chunked by the source chunker, not linearly"
     );
+}
+
+/// ADR-0064's parity gate for the stores: the blob the ungated lane writes in a `slim` core is
+/// byte-identical to the one the gated lane writes, for every fixture the component answers. Both
+/// lanes run here (this build compiles both) over the same configuration, so a difference is a
+/// difference the reader would see after switching builds.
+#[test]
+fn the_ungated_lane_and_the_document_lane_write_the_same_blob() {
+    use crate::config::ConfigV1;
+
+    for (name, mime_type) in covered() {
+        crate::store::init_isolated_cache();
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy the fixture");
+        let mut config = ConfigV1::with_defaults();
+        config.documents = crate::config::DocumentsConfig {
+            embed: false,
+            ..crate::config::DocumentsConfig::default()
+        };
+        let filters =
+            crate::scanner_filter::Filters::build(&config, Vec::new(), crate::scanner_vectors::test_retrieval())
+                .expect("filters");
+        let store = crate::store::Store::open(dir.path(), crate::store::VIEW_WORKING)
+            .expect("open")
+            .with_document_extractor(Arc::new(Component));
+        let abs = dir.path().join(name);
+
+        // The ungated lane, as a `slim` core runs it.
+        let result = crate::scanner_docs_component::process_doc(
+            dir.path(),
+            name,
+            &filters,
+            &store,
+            &config,
+            crate::scanner::EmbedMode::Deferred,
+        );
+        assert!(
+            matches!(result.status, crate::scanner::FileStatus::DocIndexed { .. }),
+            "{name}: the ungated lane indexed the fixture, got {:?}",
+            result.status
+        );
+        // The drive applies the result's buffered entry; the lane hands it over rather than writing
+        // it, so this test reads it from the result.
+        let entry = result.doc_upsert.clone().expect("the ungated lane's DocEntry");
+        let ungated = std::fs::read(store.blob_path_doc_hex(&entry.hash_hex)).expect("the ungated blob");
+
+        // Read it again as the gated lane: the same content, through `extract_and_persist_doc`, with
+        // the cached blob removed so this is a fresh extraction rather than the reuse branch.
+        std::fs::remove_file(store.blob_path_doc_hex(&entry.hash_hex)).expect("remove the blob");
+        let (bytes, size, mtime) =
+            crate::scanner_file::read_working_tree(dir.path(), name, 1 << 20, false).expect("read the fixture");
+        let hash = crate::hashing::hash_bytes(&bytes);
+        let hex = crate::hashing::hex(&hash);
+        crate::scanner_docs::extract_and_persist_doc(
+            &store,
+            name,
+            &abs,
+            &hash,
+            (size, mtime),
+            mime_type,
+            &config.documents,
+            &config.resources,
+            &filters,
+            crate::scanner::EmbedMode::Deferred,
+        )
+        .expect("the document lane extracts")
+        .expect("a document batch");
+        let gated = std::fs::read(store.blob_path_doc_hex(&hex)).expect("the gated blob");
+
+        assert_eq!(
+            ungated, gated,
+            "{name}: the two lanes wrote different .doc.msgpack blobs"
+        );
+    }
 }

@@ -83,16 +83,65 @@ fn an_extraction_batch_answers_one_outcome_per_document() {
     let reply = supervisor.extract(COMPONENT, "xberg", &documents);
     assert_eq!(reply.items.len(), 2);
     assert!(
-        matches!(&reply.items[0], ExtractOutcome::Extracted { text, .. } if text == "text of docs/a.txt"),
+        matches!(&reply.items[0], ExtractOutcome::Extracted(document) if document.text == "text of docs/a.txt"),
         "{:?}",
         reply.items
     );
     assert!(
-        matches!(&reply.items[1], ExtractOutcome::Extracted { text, .. } if text == "text of docs/b.md"),
+        matches!(&reply.items[1], ExtractOutcome::Extracted(document) if document.text == "text of docs/b.md"),
         "{:?}",
         reply.items
     );
     assert_eq!(control.batch_sizes(), vec![2]);
+}
+
+/// A document whose extraction crashes the helper fails that document only: the crash is retried
+/// once for the member in flight, and the documents after it are still served by a fresh child.
+#[test]
+fn a_crash_in_a_document_batch_fails_only_that_document() {
+    let control = control();
+    // doc 0 answers; doc 1 crashes the child, and its retry crashes the fresh one too; doc 2 is then
+    // served by the child spawned after the retry.
+    control.script([Script::Answer, Script::Crash, Script::Crash, Script::Answer]);
+    let limits = Limits {
+        max_batch_files: 1,
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let documents = [
+        DocumentInput {
+            path: "docs/a.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"a",
+        },
+        DocumentInput {
+            path: "docs/b.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"b",
+        },
+        DocumentInput {
+            path: "docs/c.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"c",
+        },
+    ];
+    let reply = supervisor.extract(COMPONENT, "xberg", &documents);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Extracted(document) if document.text == "text of docs/a.txt"),
+        "{:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[1], ExtractOutcome::Failed(reason) if reason == "error"),
+        "the crashed document is degraded: {:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[2], ExtractOutcome::Extracted(document) if document.text == "text of docs/c.txt"),
+        "the scan continues after the crash: {:?}",
+        reply.items
+    );
 }
 
 #[test]

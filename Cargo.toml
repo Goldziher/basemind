@@ -159,12 +159,25 @@ code-intel-python = ["basemind-engine/code-intel-python", "code-intel-stack"]
 
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
+# SQL analysis with sqlparser beside tree-sitter (`basemind-engine/src/extract/sql_ast.rs`, #795).
+sql-ast = ["basemind-engine/sql-ast"]
+
 # The shipped core (ADR-0063): everything that answers without a model or a heavy engine, plus the
 # component host. `full` still links every engine for parity tests and distributors; `scripts/
 # check-core-size.sh` gates this set (#844).
 slim = ["comms", "code-intel-js", "code-intel-stack"]
 
-full = ["documents", "documents-ocr", "documents-heic", "documents-ner", "memory", "comms", "code-intel", "code-search"]
+full = [
+  "documents",
+  "documents-ocr",
+  "documents-heic",
+  "documents-ner",
+  "memory",
+  "comms",
+  "code-intel",
+  "code-search",
+  "sql-ast",
+]
 
 test-support = ["basemind-engine/test-support"]
 
@@ -262,6 +275,9 @@ basemind-agents = { version = "0.35.0", path = "crates/basemind-agents", optiona
 [dev-dependencies]
 base64 = "0.23"
 basemind = { path = ".", features = ["test-support"] }
+# ~keep The supervisor's failure tests drive the real fault binary through the same session the
+# ~keep conformance suite uses, so the host and the suite cannot disagree about the transport.
+basemind-component-conformance = { path = "crates/basemind-component-conformance" }
 criterion = { version = "0.8", features = ["html_reports"] }
 dunce = "1"
 # ~keep Signed fixture archives for the component registry tests: the same crates alef's runtime
@@ -476,6 +492,14 @@ required-features = ["documents"]
 
 [[test]]
 name = "doc_process_isolation"
+required-features = ["documents"]
+
+[[test]]
+name = "doc_worker_sandbox"
+required-features = ["documents"]
+
+[[test]]
+name = "doc_worker_sandbox_off"
 required-features = ["documents"]
 
 [[test]]
