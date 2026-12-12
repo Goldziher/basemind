@@ -87,18 +87,7 @@ pub(crate) fn donor_matches(index: &Index, key: &str, builder: &Builder) -> bool
 
 /// Look through the workspaces of `workspaces_dir` other than `own_workspace` that belong to
 /// `group`, and report the first whose working view matches `key` and `builder`. A workspace whose
-/// map cannot be read is passed over: it is cache, and the lookup must not fail a scan.
-pub(crate) fn survey(
-    workspaces_dir: &Path,
-    own_workspace: &str,
-    group: &str,
-    key: &str,
-    builder: &Builder,
-) -> SeedVerdict {
-    locate(workspaces_dir, own_workspace, group, key, builder).0
-}
-
-/// [`survey`], also returning the donor's decoded map when one was found.
+/// map cannot be read is passed over: it is cache, and the lookup must not fail a scan. Also returns the donor's decoded map when one was found.
 pub(crate) fn locate(
     workspaces_dir: &Path,
     own_workspace: &str,

@@ -14,7 +14,8 @@ people working on or operating basemind.
 
 `[scan] seed_worktree_map` (off by default) makes the first scan of a view that holds no entry yet
 look for a donor and, when one exists, index the files its checkout vouches for from the stored
-blobs instead of reading them. Everything else about the scan is unchanged.
+blobs instead of reading them (a file whose donor content has no current grep-bloom row is still
+read once to backfill that row). Everything else about the scan is unchanged.
 
 - **The key** is the git tree id of `HEAD`, from the provenance a scan records in the file map
   (`index_status` shows it as `provenance.revision.tree`). A commit id is the wrong key: two commits

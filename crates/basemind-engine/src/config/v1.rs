@@ -197,8 +197,9 @@ pub struct ScanConfig {
     /// Off by default. When on, the first scan of a view that holds no entry yet, in a clean work
     /// tree, looks for another worktree of the repository group whose indexed git tree equals this
     /// one's and logs whether it found one (`worktree seed plan`). A file whose checkout-index blob
-    /// id equals the one that worktree recorded is then indexed from the stored blobs without being
-    /// read; every other file is scanned as usual (see `docs/manual/worktree-seed.md`).
+    /// id equals the one that worktree recorded is then indexed from the stored blobs without its source being
+    /// read, except that a donor with no current grep-bloom row for that content costs one read to
+    /// backfill it; every other file is scanned as usual (see `docs/manual/worktree-seed.md`).
     #[serde(default)]
     pub seed_worktree_map: bool,
 }
