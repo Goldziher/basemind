@@ -20,6 +20,20 @@ pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
 pub mod doc_record;
+#[cfg(feature = "documents")]
+pub(crate) mod doc_sandbox;
+#[cfg(feature = "documents")]
+#[allow(dead_code, reason = "each platform builds its sandbox from one half of these filters; tests cover both")]
+mod doc_sandbox_filters;
+#[cfg(all(feature = "documents", target_os = "linux"))]
+mod doc_sandbox_linux;
+#[cfg(all(feature = "documents", target_os = "macos"))]
+mod doc_sandbox_macos;
+#[cfg(feature = "documents")]
+#[allow(dead_code, reason = "the path queries are the policy table's test surface")]
+pub(crate) mod doc_sandbox_policy;
+#[cfg(all(feature = "documents", windows))]
+mod doc_sandbox_windows;
 pub mod doc_seam;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_tessdata;
@@ -44,10 +58,16 @@ pub mod l3;
 pub mod locals;
 mod metrics;
 #[cfg(test)]
+mod lua_override_tests;
+#[cfg(test)]
 mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
+#[cfg(feature = "sql-ast")]
+pub(crate) mod sql_ast;
+#[cfg(all(test, feature = "sql-ast"))]
+mod sql_ast_tests;
 mod sql_header;
 #[cfg(test)]
 mod sql_relations_tests;
@@ -56,6 +76,8 @@ mod starlark_header;
 pub mod symbol_id;
 #[cfg(test)]
 mod symbol_id_tests;
+#[cfg(test)]
+mod solidity_tests;
 #[cfg(test)]
 mod symbol_kinds_proto_tests;
 #[cfg(test)]
@@ -210,7 +232,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   qualified interface as an inheritance edge, not only a bare name.
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
-pub const EXTRACT_EPOCH: u16 = 31;
+/// - 32 (only in a build with the `sql-ast` feature, which keeps 31 otherwise so a default build never
+///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
+///   `CREATE INDEX ... ON`, triggers and foreign keys.
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 32 } else { 31 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

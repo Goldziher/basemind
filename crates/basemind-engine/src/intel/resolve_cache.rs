@@ -13,6 +13,7 @@
 //! | content hash | the blob's file name |
 //! | language | `FileResolvedRefs::language` |
 //! | `precise` switch | `FileResolvedRefs::precise` |
+//! | Python resolver mode | `FileResolvedRefs::python_resolver` (Python blobs only) |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
 //! | `.tsg` ruleset stamp | `FileResolvedRefs::ruleset` |
@@ -38,7 +39,9 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::config::PythonResolver;
 use crate::intel::model::{FileResolvedRefs, RESOLVE_EPOCH};
+use crate::intel::python_resolver;
 use crate::lang::LangId;
 use crate::store::{Store, StoreError};
 use crate::store_blob::ResolvedBlobHandle;
@@ -94,6 +97,8 @@ pub(crate) struct CacheKey<'a> {
     pub hash_hex: &'a str,
     pub lang: LangId,
     pub precise: bool,
+    /// The `[code_intel] python_resolver` of a Python file; the default for every other language.
+    pub python_resolver: PythonResolver,
     /// Lower-cased extension for JS/TS (which picks module/script and JSX parsing), empty otherwise.
     pub dialect: String,
     pub version: u16,
@@ -113,6 +118,7 @@ impl<'a> CacheKey<'a> {
             hash_hex,
             lang,
             precise,
+            python_resolver: python_resolver::stamp_for(lang, python_resolver::active()),
             dialect,
             version: RESOLVER_VERSION,
             ruleset: ruleset_stamp(lang),
@@ -123,6 +129,7 @@ impl<'a> CacheKey<'a> {
     fn accepts(&self, refs: &FileResolvedRefs) -> bool {
         refs.language == self.lang
             && refs.precise == self.precise
+            && refs.python_resolver == self.python_resolver
             && refs.dialect == self.dialect
             && refs.resolve_epoch == self.version
             && refs.ruleset == self.ruleset
@@ -131,6 +138,7 @@ impl<'a> CacheKey<'a> {
     /// Record this key's stamps on freshly computed facts.
     pub(crate) fn stamp(&self, refs: &mut FileResolvedRefs) {
         refs.precise = self.precise;
+        refs.python_resolver = self.python_resolver;
         refs.dialect.clone_from(&self.dialect);
         refs.resolve_epoch = self.version;
         refs.ruleset = self.ruleset;

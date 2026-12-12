@@ -265,6 +265,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ar_archive_writer"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "523e5e187fff36fcb8d1d19ccf0ca4ca43ec3d158316057f66dc6f72716bc5ec"
+dependencies = [
+ "object",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1006,6 +1015,8 @@ version = "0.0.0"
 dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
+ "basemind-engine",
+ "tempfile",
  "xberg",
 ]
 
@@ -1017,7 +1028,6 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "basemind-component-documents",
- "basemind-component-semantic",
  "basemind-stack-graphs",
  "basemind-tree-sitter-graph",
  "basemind-tree-sitter-stack-graphs",
@@ -1069,6 +1079,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlparser",
  "streaming-iterator",
  "strsim",
  "tar",
@@ -7723,9 +7734,9 @@ dependencies = [
 
 [[package]]
 name = "mago-bytes"
-version = "1.65.1"
+version = "1.66.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "353ef0a8d00680a198ed799df18baa46cc71feb794ab63fb35867bfc01975f8b"
+checksum = "69b3a771f769141adb2dce29634736f5bb5ed06f5c3dabcbd734579dd9e091d0"
 
 [[package]]
 name = "mago-database"
@@ -7761,9 +7772,9 @@ dependencies = [
 
 [[package]]
 name = "mago-php-version"
-version = "1.65.1"
+version = "1.66.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbc3475b6f3f560d4fcf872319549fbbef39ddb9429ecae5631864959654ee40"
+checksum = "4731575eca591106858dbda6755f328767981870c2f9c392d5ffa83b72ead54b"
 dependencies = [
  "schemars 1.2.3",
 ]
@@ -7832,15 +7843,15 @@ dependencies = [
 
 [[package]]
 name = "mago-text-edit"
-version = "1.65.1"
+version = "1.66.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04aed40943a7a9296cf5fa2d635b7fb09403aff67458b1f69a868c6695ec79c2"
+checksum = "ee37341db820d454ac15474a4675cd9c45e9e568f702ec353a9ae1f69e0aac4f"
 
 [[package]]
 name = "mago-word"
-version = "1.65.1"
+version = "1.66.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "375374a387ee8052a08ea7d4e4b27c7f48aa731d1cc15da4d73e76cf5786113b"
+checksum = "b2854f692c440344e72803d77031c8ffdf2059f8e9db1cda197c5438a633cc4d"
 dependencies = [
  "foldhash 0.2.0",
  "itoa",
@@ -8650,6 +8661,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "object"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -9636,6 +9656,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "psm"
+version = "0.1.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
+dependencies = [
+ "ar_archive_writer",
+ "cc",
+]
+
+[[package]]
 name = "ptr_meta"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10093,6 +10123,26 @@ dependencies = [
  "once_cell",
  "smallvec",
  "yoke",
+]
+
+[[package]]
+name = "recursive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0786a43debb760f491b1bc0269fe5e84155353c67482b9e60d0cfb596054b43e"
+dependencies = [
+ "recursive-proc-macro-impl",
+ "stacker",
+]
+
+[[package]]
+name = "recursive-proc-macro-impl"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76009fbe0614077fc1a2ce255e3a1881a2e3a3527097d5dc6d8212c585e7e38b"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -11460,6 +11510,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c6d1b651dc4edf07eead2a0c6c78016ce971bc2c10da5266861b13f25e7cec"
 dependencies = [
  "log",
+ "recursive",
  "sqlparser_derive",
 ]
 
@@ -11492,6 +11543,19 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stacker"
+version = "0.1.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f49d46706bacf8a2b00d51dace3f9de527c13eec3778f570c411f89e69967"
+dependencies = [
+ "cc",
+ "cfg-if",
+ "libc",
+ "psm",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "static_assertions"

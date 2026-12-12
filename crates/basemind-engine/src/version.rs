@@ -48,6 +48,12 @@ pub const BLOB_FORMAT: u16 = 34;
 /// partitions dropped (ADR-0028 rule 6).
 pub const INDEX_FORMAT: u32 = 42;
 
+/// Version of the term-index sidecar (`views/<view>/term_index.bin`, `engine::term_index_disk`). A
+/// file of another version is ignored and rewritten from the outlines, so a change to the record
+/// layout, or to the set of [`SymbolKind`](crate::extract::SymbolKind) codes it writes, bumps this
+/// and touches nothing else: the sidecar is a cache of the file map, never read as the index.
+pub const TERM_INDEX_FORMAT: u32 = 1;
+
 /// Version of the git-cache payloads. A mismatch on read is a cache miss: the value is recomputed
 /// from `gix` and rewritten, so this rebuilds lazily and cheaply with no destructive wipe.
 ///

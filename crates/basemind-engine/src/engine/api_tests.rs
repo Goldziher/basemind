@@ -358,10 +358,7 @@ fn round_trip(name: &str, response: &Response) -> Checked {
         Response::CodeSearch(answer) => round_trip_typed(name, answer),
         Response::CodeRefs(answer) => round_trip_wire(name, answer),
         Response::FindFiles(answer) => round_trip_typed(name, answer),
-        #[cfg(feature = "documents")]
         Response::DocsSearch(answer) => round_trip_wire(name, answer),
-        #[cfg(not(feature = "documents"))]
-        Response::DocsSearch(answer) => round_trip_typed(name, answer),
         Response::GitLog(answer) => round_trip_wire(name, answer),
         Response::GitBlame(answer) => round_trip_wire(name, answer),
         Response::GitDiff(answer) => round_trip_typed(name, answer),

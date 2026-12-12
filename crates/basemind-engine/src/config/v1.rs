@@ -194,10 +194,12 @@ pub struct ScanConfig {
     /// larger delta, for example a fresh checkout of a distant revision.
     #[serde(default = "ScanConfig::default_incremental_resolve_max")]
     pub incremental_resolve_max: usize,
-    /// Off by default. When on, the first scan of a view that holds no entry yet looks for another
-    /// worktree of the repository group whose indexed git tree equals this one's and logs whether it
-    /// found one (`worktree seed plan`). It changes nothing the scan indexes: it measures how often
-    /// a seed would apply before one is built (see `docs/manual/worktree-seed.md`).
+    /// Off by default. When on, the first scan of a view that holds no entry yet, in a clean work
+    /// tree, looks for another worktree of the repository group whose indexed git tree equals this
+    /// one's and logs whether it found one (`worktree seed plan`). A file whose checkout-index blob
+    /// id equals the one that worktree recorded is then indexed from the stored blobs without its source being
+    /// read, except that a donor with no current grep-bloom row for that content costs one read to
+    /// backfill it; every other file is scanned as usual (see `docs/manual/worktree-seed.md`).
     #[serde(default)]
     pub seed_worktree_map: bool,
 }
@@ -304,6 +306,11 @@ pub struct CodeIntelConfig {
     /// recomputes the PHP files on the next scan.
     #[serde(default)]
     pub php_resolver: PhpResolver,
+    /// Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and
+    /// `ty` need a build with the `code-intel-ty` feature; without it every mode resolves as
+    /// `stackgraph`. Files already resolved under another mode are re-resolved at the next scan.
+    #[serde(default)]
+    pub python_resolver: PythonResolver,
 }
 
 /// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
@@ -315,6 +322,20 @@ pub enum PhpResolver {
     Mago,
     /// tree-sitter extraction with name-based references.
     TreeSitter,
+}
+
+/// The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PythonResolver {
+    /// The stack-graph rules resolve every name and attribute. The default.
+    #[default]
+    Stackgraph,
+    /// ty resolves plain names; the stack-graph rules resolve attribute accesses (`self.method`,
+    /// `Class.CONST`, `module.attr`). A file where one engine fails keeps the other's edges.
+    Hybrid,
+    /// ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.
+    Ty,
 }
 
 impl CodeIntelConfig {
@@ -333,6 +354,7 @@ impl Default for CodeIntelConfig {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
             php_resolver: PhpResolver::default(),
+            python_resolver: PythonResolver::default(),
         }
     }
 }

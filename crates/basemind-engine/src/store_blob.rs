@@ -59,7 +59,6 @@ struct ChunkEnvelopePeek {
     extract_epoch: u16,
 }
 
-#[cfg(feature = "documents")]
 #[derive(serde::Deserialize)]
 struct BlobSchemaPeek {
     schema_ver: u16,
@@ -68,7 +67,6 @@ struct BlobSchemaPeek {
 /// Filename suffix of the combined-filemap blob.
 const FM_SUFFIX: &str = ".fm.msgpack";
 /// Filename suffix of the document blob.
-#[cfg(feature = "documents")]
 const DOC_SUFFIX: &str = ".doc.msgpack";
 /// Filename suffix of the resolution blob.
 const RREF_SUFFIX: &str = ".rref.msgpack";
@@ -214,7 +212,6 @@ fn decode_single_or_legacy<'a>(path: &Path, bytes: &'a [u8], expected: BlobKind)
     }
 }
 
-#[cfg(feature = "documents")]
 fn is_current_single_blob(blobs: &dyn BlobStore, namespace: &Path, hash_hex: &str) -> bool {
     let Ok(Some((path, bytes))) = read_blob_located(blobs, namespace, hash_hex, BlobTier::Doc) else {
         return false;
@@ -456,6 +453,8 @@ pub(crate) fn write_bytes_atomic(path: PathBuf, bytes: &[u8]) -> Result<(), Stor
             source,
         })?;
     }
+    #[cfg(test)]
+    crate::store_blob_layout::counters::note_rename();
     if let Err(source) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(StoreError::Io { path, source });
@@ -687,7 +686,6 @@ impl Store {
     }
 
     /// [`Self::filemap_blob_present`] for a document blob.
-    #[cfg(feature = "documents")]
     pub fn doc_blob_present(&self, hash_hex: &str) -> bool {
         self.blob_in_place(hash_hex, BlobTier::Doc)
     }
@@ -719,18 +717,15 @@ impl Store {
     }
 
     /// [`Self::filemap_blob_is_intact`] for a document blob.
-    #[cfg(feature = "documents")]
     pub fn doc_blob_is_intact(&self, hash_hex: &str) -> bool {
         is_current_single_blob(&*self.blobs, self.blobs_dir(), hash_hex)
     }
 
-    #[cfg(feature = "documents")]
     pub fn blob_path_doc(&self, hash: &Hash) -> PathBuf {
         let buf = hashing::hex_buf(hash);
         self.blob_path_doc_hex(hashing::hex_str(&buf))
     }
 
-    #[cfg(feature = "documents")]
     pub fn blob_path_doc_hex(&self, hash_hex: &str) -> PathBuf {
         locate_blob(self.blobs_dir(), hash_hex, DOC_SUFFIX)
     }
@@ -797,7 +792,6 @@ impl Store {
     /// readable blob when embedding is off (the reuse branch returns before this write).
     ///
     /// Generic over the document type, which the retrieval layer owns (`extract::doc::DocBlobs`).
-    #[cfg(feature = "documents")]
     pub fn write_doc_blob<T: serde::Serialize>(&self, hash: &Hash, map: &T) -> Result<(), StoreError> {
         let buf = hashing::hex_buf(hash);
         self.write_blob(BlobTier::Doc, hashing::hex_str(&buf), &encode_single_map(map)?)
@@ -805,7 +799,6 @@ impl Store {
 
     /// Read the document blob of `hash_hex` as `T`, refusing a blob whose schema version
     /// (`schema_ver` of the decoded value) is not this build's.
-    #[cfg(feature = "documents")]
     pub(crate) fn read_doc_blob_by_hex<T: serde::de::DeserializeOwned>(
         &self,
         hash_hex: &str,
@@ -831,7 +824,6 @@ impl Store {
     /// an actively-scanned doc's blob "young", so the grace actually covers those rename windows.
     /// Best-effort: a failure (blob already gone, read-only fs) only forgoes the protection for this
     /// cycle — it never fails the scan.
-    #[cfg(feature = "documents")]
     pub fn touch_doc_blob(&self, hash_hex: &str) {
         let Some(hash) = hashing::from_hex(hash_hex) else {
             return;
@@ -929,7 +921,8 @@ impl Store {
             return Ok(None);
         };
         // Only a label for a decode error: the bytes come from the store, so an injected one works.
-        let path = self.blob_path_chunk_hex(hash_hex);
+        // The pure in-place path, not `blob_path_chunk_hex`, which would probe the filesystem.
+        let path = crate::store_blob_layout::blob_path(self.blobs_dir(), hash_hex, CHUNK_SUFFIX);
         let Some((bytes, total_len, enveloped)) = self.chunk_header_prefix(&hash, &path)? else {
             return Ok(None);
         };

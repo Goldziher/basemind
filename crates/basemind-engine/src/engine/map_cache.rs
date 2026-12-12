@@ -7,6 +7,7 @@ use crate::config::list_only::ListedEntry;
 use crate::engine::l1_cache;
 use crate::engine::l1_shared::Outlines;
 use crate::engine::paged_map::PagedSet;
+use crate::engine::term_index_disk;
 use crate::extract::FileMapL1;
 use crate::path::RelPath;
 use crate::store::Store;
@@ -22,6 +23,10 @@ pub struct MapCache {
     /// warm) and patched rather than rebuilt by [`with_delta`](Self::with_delta). Backs the
     /// substring sweeps of `symbols` and `dependents`.
     terms: std::sync::OnceLock<Arc<crate::engine::term_index::TermIndex>>,
+    /// Where the term index is persisted (`views/<view>/term_index.bin`, [`crate::engine::term_index_disk`]):
+    /// read on first use instead of projecting every outline, written after a build from the
+    /// outlines. `None` for a map with no store behind it.
+    terms_sidecar: Option<std::path::PathBuf>,
     /// Every indexed HTTP route, bucketed for `code_refs` route linking, built on first use from the
     /// term index. Never patched: a snapshot derived by [`with_delta`](Self::with_delta) builds its
     /// own, so each page and lookup reads the routes of the map it was answered from.
@@ -36,6 +41,14 @@ pub struct MapCache {
     /// reads them. Projected from the index by every build; a delta keeps the previous set when the
     /// index's is the same.
     pub(crate) listed: Arc<Vec<(RelPath, ListedEntry)>>,
+}
+
+/// File name of the persisted term index inside a view directory.
+const TERM_INDEX_FILE: &str = "term_index.bin";
+
+/// Where `store` persists its term index.
+fn terms_sidecar_of(store: &Store) -> std::path::PathBuf {
+    store.view_dir.join(TERM_INDEX_FILE)
 }
 
 /// The sorted list-only files of `store`'s index.
@@ -69,6 +82,7 @@ impl MapCache {
             files,
             l1,
             terms: Default::default(),
+            terms_sidecar: Some(terms_sidecar_of(store)),
             routes: Default::default(),
             doc_paths: doc_paths_of(store),
             listed: listed_of(store),
@@ -86,6 +100,7 @@ impl MapCache {
             files: l1_cache::FileIndexView::default(),
             l1: Arc::new(l1_cache::L1Cache::placeholder()),
             terms: Default::default(),
+            terms_sidecar: None,
             routes: Default::default(),
             doc_paths: Default::default(),
             listed: Default::default(),
@@ -117,6 +132,7 @@ impl MapCache {
             files: l1_cache::FileIndexView::from_pairs(metas),
             l1,
             terms: Default::default(),
+            terms_sidecar: None,
             routes: Default::default(),
             doc_paths: Default::default(),
             listed: Default::default(),
@@ -188,15 +204,50 @@ impl MapCache {
         self.l1.load(hash_hex, extract_epoch)
     }
 
-    /// The term index, building it from one corpus stream on first use. Later calls (and the
-    /// snapshots derived by [`with_delta`](Self::with_delta)) reuse it.
+    /// The term index, on first use read from its persisted sidecar when that is exactly a
+    /// projection of this map's files, else built from one corpus stream (and persisted for the next
+    /// process). Later calls (and the snapshots derived by [`with_delta`](Self::with_delta)) reuse it.
     pub fn terms(&self) -> &crate::engine::term_index::TermIndex {
         self.terms.get_or_init(|| {
-            Arc::new(crate::engine::term_index::TermIndex::build_interned(
-                &self.interning(&self.files),
+            let interning = self.interning(&self.files);
+            if let Some(path) = &self.terms_sidecar
+                && let Some(loaded) = term_index_disk::load(path, &self.files, &interning)
+            {
+                return Arc::new(loaded);
+            }
+            let built = Arc::new(crate::engine::term_index::TermIndex::build_interned(
+                &interning,
                 |visit| self.for_each(|path, l1| visit(path, l1)),
-            ))
+            ));
+            self.persist_terms_of(&built);
+            built
         })
+    }
+
+    /// Persist the term index when this map has built one and the sidecar is not already its
+    /// projection: after a rescan derived the map by patching, the sidecar names the previous files.
+    /// A no-op while the index is unbuilt, so a rescan never pays for projecting outlines nobody
+    /// searched.
+    pub(crate) fn persist_terms(&self) {
+        if let (Some(path), Some(terms)) = (&self.terms_sidecar, self.terms.get())
+            && !term_index_disk::is_current(path, &self.files)
+        {
+            self.persist_terms_of(terms);
+        }
+    }
+
+    fn persist_terms_of(&self, terms: &crate::engine::term_index::TermIndex) {
+        let Some(path) = &self.terms_sidecar else { return };
+        if let Err(error) = term_index_disk::write(path, &self.files, terms) {
+            tracing::debug!(path = %path.display(), %error, "term index sidecar not written");
+        }
+    }
+
+    /// This map with its term index persisted at `path`.
+    #[cfg(test)]
+    pub(crate) fn with_terms_sidecar(mut self, path: std::path::PathBuf) -> Self {
+        self.terms_sidecar = Some(path);
+        self
     }
 
     /// Where this map's term index shares projections: the outline cache's pool, keyed by the
@@ -297,6 +348,7 @@ impl MapCache {
             files: self.files.with_delta(store, &self.l1.pools().strings, updated, removed),
             l1: Arc::clone(&self.l1),
             terms: Default::default(),
+            terms_sidecar: Some(terms_sidecar_of(store)),
             routes: Default::default(),
             doc_paths: doc_paths.unwrap_or_else(|| self.doc_paths_patched(store, updated, removed)),
             listed: self.listed_refreshed(store),
@@ -401,3 +453,7 @@ mod map_cache_delta_tests;
 #[cfg(test)]
 #[path = "map_cache_patch_cost_tests.rs"]
 mod map_cache_patch_cost_tests;
+
+#[cfg(test)]
+#[path = "map_cache_term_sidecar_tests.rs"]
+mod map_cache_term_sidecar_tests;

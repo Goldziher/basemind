@@ -13,7 +13,6 @@ impl Store {
     /// The document pass asks it before the extractor compiled into the core: a `Declined` answer or
     /// no extractor at all runs the built-in extractor, and a failure falls back to it for that one
     /// document (ADR-0063, #855).
-    #[cfg(feature = "documents")]
     #[must_use]
     pub fn document_extractor(&self) -> Option<&std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>> {
         self.document_extractor.as_ref()
@@ -23,7 +22,6 @@ impl Store {
     ///
     /// Set once per store, when the host opens the workspace and knows which components are
     /// installed; the production wiring is [`Store::open`]'s host lookup.
-    #[cfg(feature = "documents")]
     #[must_use]
     pub fn with_document_extractor(
         mut self,
@@ -37,7 +35,6 @@ impl Store {
     ///
     /// The retrieval tier asks it before the embedder compiled into the core: no embedder at all, a
     /// failure, or an answer of the wrong shape embeds that batch in process (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
     #[must_use]
     pub fn embedder(&self) -> Option<&std::sync::Arc<dyn crate::embed_seam::Embedder>> {
         self.embedder.as_ref()
@@ -47,7 +44,6 @@ impl Store {
     ///
     /// Set once per store, when the host opens the workspace and knows which components are
     /// installed; the production wiring is [`Store::open`]'s host lookup.
-    #[cfg(feature = "intelligence")]
     #[must_use]
     pub fn with_embedder(mut self, embedder: std::sync::Arc<dyn crate::embed_seam::Embedder>) -> Self {
         self.embedder = Some(embedder);

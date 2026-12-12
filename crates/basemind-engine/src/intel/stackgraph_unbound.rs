@@ -39,6 +39,7 @@ pub(super) fn populate(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>,
             let candidates = go::references(source, root, out);
             record_unbound(candidates.into_iter(), out);
         }
+        "rust" => super::rust::facts(source, root, out),
         "starlark" => super::starlark::populate(source, root, out),
         "bash" => super::bash::populate(source, root, out),
         _ => {}

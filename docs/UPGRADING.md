@@ -6,6 +6,14 @@ basemind keeps its index in a machine-global cache (`BASEMIND_DATA_HOME`, defaul
 by every workspace. An upgrade never asks you to wipe it. This page says what happens to the old shape and what
 is cleaned up.
 
+## A Python resolver mode
+
+`[code_intel] python_resolver` (`stackgraph`, `hybrid` or `ty`; default `stackgraph`) picks the engines that
+resolve Python names, and the resolve cache key carries it. `RESOLVE_EPOCH` is 29, so Python files re-resolve
+once at the next scan; the answers do not change under the default mode. Changing the mode re-resolves the
+Python files again and leaves every other language's facts alone. `hybrid` and `ty` need a build with the
+`code-intel-ty` feature; other builds resolve every mode as `stackgraph`.
+
 ## A `name_unique` resolution grade
 
 A `code_refs` callers page for a pinned definition (`path`) grades a call site that is matched by name
@@ -785,6 +793,7 @@ workspace rebuilds it too.
 | `verify-blobs` marker in the workspace cache directory; `hosting/<pid>` under the data directory, holding the boot the daemon was started in, its process start, its version and the blob schema it reads | The marker is written when a scan of the workspace is found to have died without finishing, or when a process about to scan finds the `hosting/<pid>` of a daemon from an earlier boot of the machine (then for every workspace at once). A daemon that was killed while the machine stayed up leaves no request. The next scan of that workspace is a full one that decodes each combined and document blob instead of trusting it for existing, rewrites the vector rows from the blobs, then removes the marker | One blob read per file and one rewrite of the vector rows, for that one scan |
 | `[documents] embed_exclude` defaults to the structured data formats (`*.json`, `*.jsonc`, `*.json5`, `*.jsonl`, `*.ndjson`, `*.geojson`, `*.yaml`, `*.yml`, `*.toml`, `*.csv`, `*.tsv`, `*.xml`) instead of `[]` ([#260](https://github.com/Goldziher/basemind/issues/260); the monorepo preset is [#213](https://github.com/Goldziher/basemind/issues/213)) | The default is part of the embed-policy fingerprint (`embed_policy_digest`), so for a config that does not set the key the fingerprint changes. The first full scan after the upgrade deletes the vector rows of those documents and keeps their chunks and keyword postings; an index rebuilt by the 0.34 release-minor bump simply never embeds them. A config that sets `embed_exclude` keeps its own list and is unaffected; set `embed_exclude = []` to embed structured data as before | One purge of vector rows, no re-extraction or re-embedding |
 | Resident term index, name dictionaries, heap retag | In memory only. Nothing on disk, nothing to migrate | none |
+| `views/<view>/term_index.bin`, the term index persisted beside the file map (`TERM_INDEX_FORMAT`) | A cache of the file map, not read as the index: a missing, older, damaged or differently stamped file is ignored and rewritten from the outlines on first use. Nothing to migrate | none |
 | `[resources] onnx_provider` defaults to `cpu` | Behaviour only: models load on the CPU provider instead of the platform default (CoreML on macOS). Set `onnx_provider = "auto"` to restore it. No on-disk change | none |
 | Daemon `IndexRead` forwarding | Wire protocol only | none |
 | Daemon protocol version 7 (0.33.0 had 4; relay 1 to 2): among its changes, the batched memory reads and the `verify` flag of a rescan | A client and a daemon of different protocol versions refuse each other at connect. A 0.33 install never meets this daemon: it runs in another protocol generation. Within the generation the rules of [running two versions side by side](#running-two-basemind-versions-side-by-side) apply: a newer client asks an older daemon to stop and has no daemon while that one serves sessions (close them or run `basemind comms stop`), and an older client that finds this daemon is told to update | none on disk |

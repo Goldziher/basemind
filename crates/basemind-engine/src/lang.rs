@@ -81,7 +81,7 @@ pub const OVERRIDE_LANGUAGES: &[LangId] = &[
 /// Languages with a hand-written override that is not pre-fetched: their grammar is downloaded on
 /// first use of a matching file, like any other pack grammar, so a first scan does not grow for
 /// users who never open them.
-pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp", "kotlin", "php", "ruby", "scala", "swift"];
+pub const LAZY_OVERRIDE_LANGUAGES: &[LangId] = &["csharp", "kotlin", "lua", "php", "ruby", "scala", "solidity", "swift"];
 
 /// Back-compat alias used by `basemind lang install` and tests that pre-warm the cache.
 pub const SUPPORTED_LANGUAGES: &[LangId] = OVERRIDE_LANGUAGES;
@@ -107,9 +107,11 @@ fn override_query_source(lang: LangId) -> Option<&'static str> {
         "starlark" => include_str!("queries/starlark.scm"),
         "csharp" => include_str!("queries/csharp.scm"),
         "kotlin" => include_str!("queries/kotlin.scm"),
+        "lua" => include_str!("queries/lua.scm"),
         "php" => include_str!("queries/php.scm"),
         "ruby" => include_str!("queries/ruby.scm"),
         "scala" => include_str!("queries/scala.scm"),
+        "solidity" => include_str!("queries/solidity.scm"),
         "swift" => include_str!("queries/swift.scm"),
         "c" => include_str!("queries/c.scm"),
         "cpp" => include_str!("queries/cpp.scm"),
