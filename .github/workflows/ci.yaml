@@ -845,7 +845,12 @@ jobs:
         run: cargo test -p basemind-component-documents --test conformance
 
       - name: The suite against semantic
-        run: cargo test -p basemind-component-semantic --test conformance
+        run: cargo test -p basemind-component-semantic --features vector --test conformance
+
+      # ~keep The store parity gate: the helper and the engine's own `LanceBackend` write the same
+      # ~keep fixture and must answer the same state, keys, order, distances and counts (ADR-0065).
+      - name: The semantic helper and the engine's store agree
+        run: cargo test -p basemind-component-semantic --features vector --test vector
 
       # ~keep Parity is its own check: the same ty resolver is compiled into the core under
       # ~keep `code-intel-python`, and `tests/parity/answers.json` is the table both must answer.

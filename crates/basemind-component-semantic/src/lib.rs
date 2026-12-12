@@ -32,6 +32,7 @@ use xberg::EmbeddingConfig;
 use xberg::EmbeddingModelType;
 use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingBackend, EmbeddingPreset};
 
+#[cfg(feature = "vector")]
 pub mod vector;
 
 /// The component id alef's manifest and the host's index both name.
@@ -45,10 +46,12 @@ pub const ENGINE: &str = "xberg";
 pub const ENGINE_VERSION: &str = "1.6.0";
 
 /// The engine id the host expects the vector store to answer with: the local LanceDB datasets.
+#[cfg(feature = "vector")]
 pub const VECTOR_ENGINE: &str = "lancedb";
 
 /// The LanceDB release the store operations run on, for the capability row, taken from the engine
 /// that links it so the two cannot disagree.
+#[cfg(feature = "vector")]
 pub const VECTOR_ENGINE_VERSION: &str = basemind_engine::lance::LANCEDB_VERSION;
 
 /// The vectors of one batch.
@@ -178,6 +181,7 @@ fn config(model: &str) -> EmbeddingConfig {
 #[derive(Default)]
 pub struct SemanticComponent {
     /// The datasets this helper has opened, kept for the life of the process (ADR-0065 rule 1).
+    #[cfg(feature = "vector")]
     stores: vector::Stores,
 }
 
@@ -212,24 +216,26 @@ impl BasemindComponent for SemanticComponent {
             // companion index (ADR-0063), which the release pipeline fills in.
             input_hash: String::new(),
             protocol: PROTOCOL_VERSION,
-            capabilities: vec![
-                Capability {
+            capabilities: {
+                let mut capabilities = vec![Capability {
                     capability: "embed".to_string(),
                     // Not language-scoped: the capability covers every text the retrieval tier hands
                     // over, and a host routes to it by the preset its configuration selects.
                     languages: Vec::new(),
                     engine: ENGINE.to_string(),
                     engine_version: ENGINE_VERSION.to_string(),
-                },
-                Capability {
+                }];
+                #[cfg(feature = "vector")]
+                capabilities.push(Capability {
                     capability: "vector".to_string(),
                     // Not language-scoped: the datasets it owns are the code, document and memory
                     // ones, and a host routes by the dataset its operation names.
                     languages: Vec::new(),
                     engine: VECTOR_ENGINE.to_string(),
                     engine_version: VECTOR_ENGINE_VERSION.to_string(),
-                },
-            ],
+                });
+                capabilities
+            },
         };
         encode_describe(&describe).map_err(|error| ComponentCallError::new(error.to_string()))
     }
@@ -262,33 +268,52 @@ impl BasemindComponent for SemanticComponent {
             }
             // Protocol 6's vector-store operations (ADR-0065): the datasets are the helper's, and
             // each one is answered by the engine's own store code over the directory the wire names.
+            #[cfg(feature = "vector")]
             Request::VectorUpsert(batch) => {
                 Response::VectorUpserted(vector::upsert(&self.stores, &batch, body).map_err(ComponentCallError::new)?)
             }
+            #[cfg(feature = "vector")]
             Request::VectorSearch(search) => {
                 Response::VectorSearched(vector::search(&self.stores, &search, body).map_err(ComponentCallError::new)?)
             }
+            #[cfg(feature = "vector")]
             Request::VectorDelete(delete) => {
                 refuse_body(body, "a vector delete carries its keys and filter in the header")?;
                 Response::VectorDeleted(vector::delete(&self.stores, &delete).map_err(ComponentCallError::new)?)
             }
+            #[cfg(feature = "vector")]
             Request::VectorStats(stats) => {
                 refuse_body(body, "a vector stats call carries its dataset in the header")?;
                 Response::VectorStated(vector::stats(&self.stores, &stats).map_err(ComponentCallError::new)?)
             }
             // Protocol 7's three reads: the rest of the engine's `VectorBackend` trait, so the core
             // can select this helper as its backend rather than only a store behind it (ADR-0065).
+            #[cfg(feature = "vector")]
             Request::VectorPresent(present) => {
                 refuse_body(body, "a vector present call carries its keys in the header")?;
                 Response::VectorPresented(vector::present(&self.stores, &present).map_err(ComponentCallError::new)?)
             }
+            #[cfg(feature = "vector")]
             Request::VectorStamps(stamps) => {
                 refuse_body(body, "a vector stamps call carries its keys in the header")?;
                 Response::VectorStamped(vector::stamps(&self.stores, &stamps).map_err(ComponentCallError::new)?)
             }
+            #[cfg(feature = "vector")]
             Request::VectorClear(clear) => {
                 refuse_body(body, "a vector clear carries its filter in the header")?;
                 Response::VectorCleared(vector::clear(&self.stores, &clear).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(not(feature = "vector"))]
+            Request::VectorUpsert(_)
+            | Request::VectorSearch(_)
+            | Request::VectorDelete(_)
+            | Request::VectorStats(_)
+            | Request::VectorPresent(_)
+            | Request::VectorStamps(_)
+            | Request::VectorClear(_) => {
+                return Err(ComponentCallError::new(
+                    "this semantic build answers embedding batches, not vector-store operations",
+                ));
             }
             Request::Shutdown => Response::ShuttingDown,
         };

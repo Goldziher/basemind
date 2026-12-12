@@ -9,6 +9,8 @@
 //! The fixture is four dimensions and a model name no preset owns, so the suite needs no weights:
 //! `model_key` of an unknown name is the name itself, which is what the directories record.
 
+#![cfg(feature = "vector")]
+
 use std::path::Path;
 
 use basemind_component_protocol::{

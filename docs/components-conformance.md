@@ -49,14 +49,16 @@ in-process resolver over it; both compare against the file, so a change in eithe
 justify one edit to the table.
 
 `semantic`'s parity is asserted on the vectors themselves, which is why it lives beside the
-embedder it compares against: `crates/basemind-engine/src/embeddings/component_parity_tests.rs` calls
-the component's own library with the shared fixtures and compares every coordinate to the in-process
-embedder by `f32::to_bits`. The promised case is the dynamically quantized `fast` preset, which both
-sides run one text at a time, on the CPU execution provider. It needs the preset's weights, so it is
-`#[ignore]`d and downloads them on the first run:
+embedder it compares against: `crates/basemind-component-semantic/tests/core_parity.rs` calls the
+component's own library with the shared fixtures and compares every coordinate to the in-process
+embedder by `f32::to_bits`. (It lives here, not in the engine's tests, because the helper depends on
+the engine: an engine dev-dependency on the helper would unify the helper's features into the
+engine's default test build.) The promised case is the dynamically quantized `fast` preset, which
+both sides run one text at a time, on the CPU execution provider. It needs the preset's weights, so
+it is `#[ignore]`d and downloads them on the first run:
 
 ```bash
-cargo test -p basemind-engine --features documents --lib -- --ignored component_parity
+cargo test -p basemind-component-semantic --features vector --test core_parity -- --ignored
 ```
 
 The conformance suite itself needs no weights: it drives the handshake, the framing and the shared
@@ -68,7 +70,11 @@ parity is asserted where both paths are reachable:
 `LanceBackend` and through the component's `VectorUpsert` — and asks both directories the same
 questions. For the code, memory and document stores it compares the recorded state, the hit keys,
 their order, the distances on the wire and the delete counts, so a second implementation of the row
-mapping, the predicates or the version rules fails a test rather than shipping.
+mapping, the predicates or the version rules fails a test rather than shipping:
+
+```bash
+cargo test -p basemind-component-semantic --features vector --test vector
+```
 
 ## Running it against a binary
 

@@ -12,6 +12,8 @@
 //! them, and a later run reads the cache. Run it with
 //! `cargo test -p basemind-component-semantic --test core_parity -- --ignored`.
 
+#![cfg(feature = "vector")]
+
 use std::path::{Path, PathBuf};
 
 use basemind_component_semantic::{COMPONENT, embed as component_embed};

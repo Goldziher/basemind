@@ -10,6 +10,15 @@ rust-version.workspace = true
 [[bin]]
 name = "basemind-component-semantic"
 path = "src/main.rs"
+required-features = ["vector"]
+
+[features]
+default = []
+# ~keep The store operations reuse the engine's own code (ADR-0065), and that code needs both
+# ~keep collection features. Off by default: a workspace build that enabled it would unify
+# ~keep `documents` and `code-search` into every other member's test build, and the core's slim leg
+# ~keep would stop being slim. The binary and its store tests turn it on.
+vector = ["dep:basemind-engine", "basemind-engine/code-search", "basemind-engine/documents"]
 
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }
@@ -20,7 +29,7 @@ basemind-component-protocol = { path = "../basemind-component-protocol" }
 # ~keep not needed because the memory collection's rows are not gated. This is the 173.6 MiB
 # ~keep LanceDB/DataFusion/Arrow tier, and it is the component's cost rather than the slim core's —
 # ~keep the size the split exists to move (docs/size-baseline.md).
-basemind-engine = { path = "../basemind-engine", features = ["unstable-internals", "code-search", "documents"] }
+basemind-engine = { path = "../basemind-engine", optional = true, features = ["unstable-internals"] }
 # ~keep The embedding stack is the reason this helper exists (ADR-0063, #857). xberg is not a
 # ~keep workspace dependency; this repeats the engine's requirement exactly, plus the embedding
 # ~keep feature the core's `intelligence` tier turns on.

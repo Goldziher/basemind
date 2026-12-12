@@ -10,6 +10,8 @@
 //! prove keeps those checks in its crate against the same [`Session`], which is what
 //! `should_answer_the_vector_operations` does over raw frames.
 
+#![cfg(feature = "vector")]
+
 use std::path::Path;
 
 use basemind_component_conformance::{Identity, Launcher, Session, run};
