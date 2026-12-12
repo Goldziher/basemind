@@ -430,18 +430,25 @@ inherit .me
   edge @name.def -> @variable.lead_pop
 }
 
-; The variable of a `when` subject belongs to its entries.
+; The variable of a `when` subject belongs to its entries. The definition is made once, from the
+; subject; each entry then reaches it.
 [
-  (when_expression (when_subject (variable_declaration (simple_identifier) @name) @variable) (when_entry) @entry)
-  (when_expression
-    (when_subject (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable))
-    (when_entry) @entry)
+  (when_subject (variable_declaration (simple_identifier) @name) @variable)
+  (when_subject (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable))
 ] {
   node @name.def
   attr (@name.def) node_definition = @name
+  edge @name.def -> @variable.lead_pop
+}
+
+[
+  (when_expression (when_subject (variable_declaration (simple_identifier) @name)) (when_entry) @entry)
+  (when_expression
+    (when_subject (multi_variable_declaration (variable_declaration (simple_identifier) @name)))
+    (when_entry) @entry)
+] {
   edge @entry.scope -> @name.def
   attr (@entry.scope -> @name.def) precedence = 1
-  edge @name.def -> @variable.lead_pop
 }
 
 ; An import defines the last segment of its path, or its alias, in the file.
