@@ -26,9 +26,18 @@
 ;; names. Binding is flow-insensitive: a declaration is visible from the whole of its scope. A
 ;; declaration shadows the same name of an enclosing scope: a scope's edge to its own declarations
 ;; has a higher precedence than its edge to the scope around it. A `for`, `foreach` or `catch`
-;; variable stays in its statement. Types are not inferred, so `x.M()` on a local variable stays
-;; unresolved; a member access binds only through a type name, a namespace name or `this`. A
-;; qualified namespace name (`namespace A.B.C`, up to five segments) defines each segment inside the
+;; variable stays in its statement.
+;;
+;; Types are propagated, not inferred. A name leads on to its declared type, so `x.M()` resolves to
+;; the member `M` of that type (and of what it inherits) when the type is written at the declaration:
+;; a local, `for` or `using` variable (`Box b = ...;`, `Box? b`, `List<Box> b`), a field, a property, a
+;; parameter of a method, constructor, local function, lambda or primary constructor, a `foreach`
+;; variable with an explicit type, a `catch` variable and an `is Box b` pattern variable. `var b = new
+;; Box()` leads to `Box`; `var b = F()`, `var` over any other expression, an array or tuple type, a
+;; qualified type name (`Ns.Box b`), a target-typed `new()` without a declared type, `out var`, a
+;; conditional access (`b?.M()`) and a call result (`F().M()`) have no type here and stay unresolved.
+;; `this.f.M()` resolves `f` in the enclosing type and then `M` in the type of `f`. A member access
+;; otherwise binds through a type name, a namespace name or `this`. A qualified namespace name (`namespace A.B.C`, up to five segments) defines each segment inside the
 ;; one before it, as nested namespaces do. A qualified type name or `using` directive resolves up to
 ;; four segments.
 ;; ================================================================================================
@@ -430,14 +439,112 @@ inherit .members
 [
   (local_declaration_statement (variable_declaration (variable_declarator name: (identifier) @name)))
   (for_statement initializer: (variable_declaration (variable_declarator name: (identifier) @name)))
+  (using_statement (variable_declaration (variable_declarator name: (identifier) @name)))
   (foreach_statement left: (identifier) @name)
   (catch_declaration name: (identifier) @name)
+  (declaration_pattern name: (identifier) @name)
   (type_parameter name: (identifier) @name)
 ] {
   node @name.def
   attr (@name.def) node_definition = @name
   edge @name.scope -> @name.def
   attr (@name.scope -> @name.def) precedence = 1
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Declared types of names
+
+; A variable, field, property, parameter or pattern variable with a written type leads on to that
+; type, so a member access on it looks the member up in the members of the type. `var x = new T(...)`
+; leads to T. The `.` pair pops the step that reached the name and pushes it again for the type.
+[
+  (local_declaration_statement
+    (variable_declaration
+      type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+      (variable_declarator name: (identifier) @name)))
+  (for_statement
+    initializer: (variable_declaration
+      type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+      (variable_declarator name: (identifier) @name)))
+  (using_statement
+    (variable_declaration
+      type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+      (variable_declarator name: (identifier) @name)))
+  (field_declaration
+    (variable_declaration
+      type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+      (variable_declarator name: (identifier) @name)))
+  (local_declaration_statement
+    (variable_declaration
+      type: (implicit_type)
+      (variable_declarator
+        name: (identifier) @name
+        (object_creation_expression type: [(identifier) @type (generic_name . (identifier) @type)]))))
+  (for_statement
+    initializer: (variable_declaration
+      type: (implicit_type)
+      (variable_declarator
+        name: (identifier) @name
+        (object_creation_expression type: [(identifier) @type (generic_name . (identifier) @type)]))))
+  (using_statement
+    (variable_declaration
+      type: (implicit_type)
+      (variable_declarator
+        name: (identifier) @name
+        (object_creation_expression type: [(identifier) @type (generic_name . (identifier) @type)]))))
+  (property_declaration
+    type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+    name: (identifier) @name)
+  (method_declaration
+    parameters: (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (constructor_declaration
+    parameters: (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (local_function_statement
+    parameters: (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (lambda_expression
+    parameters: (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (class_declaration
+    (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (struct_declaration
+    (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (record_declaration
+    (parameter_list
+      (parameter
+        type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+        name: (identifier) @name)))
+  (foreach_statement
+    type: [(identifier) @type (generic_name . (identifier) @type) (nullable_type type: (identifier) @type)]
+    left: (identifier) @name)
+  (catch_declaration type: (identifier) @type name: (identifier) @name)
+  (declaration_pattern
+    type: [(identifier) @type (generic_name . (identifier) @type)]
+    name: (identifier) @name)
+] {
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
 }
 
 ;;;;;;;;;;;;;;;;;;;;;;
@@ -464,8 +571,16 @@ inherit .members
   (variable_declaration type: (identifier) @name)
   (variable_declaration type: (generic_name . (identifier) @name))
   (parameter type: (identifier) @name)
+  (parameter type: (generic_name . (identifier) @name))
   (method_declaration returns: (identifier) @name)
   (property_declaration type: (identifier) @name)
+  (property_declaration type: (generic_name . (identifier) @name))
+  (nullable_type type: (identifier) @name)
+  (foreach_statement type: (identifier) @name)
+  (foreach_statement type: (generic_name . (identifier) @name))
+  (catch_declaration type: (identifier) @name)
+  (declaration_pattern type: (identifier) @name)
+  (declaration_pattern type: (generic_name . (identifier) @name))
   (type_argument_list (identifier) @name)
 ] {
   node @name.ref
@@ -618,4 +733,9 @@ inherit .members
   node @name.ref
   attr (@name.ref) node_reference = @name
   edge @name.ref -> @name.members
+}
+
+; `this.f.M()`: `f` is looked up in the members of the enclosing type, which leads on to its type.
+(member_access_expression expression: "this" name: (identifier)) @expr {
+  edge @expr.chain_name -> @expr.members
 }

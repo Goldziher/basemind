@@ -94,6 +94,8 @@ prints a one-line summary of the daemon's active workspaces for a shell prompt.
 ## Feature builds
 
 The release binary carries every feature. A source build picks them with Cargo features:
-`code-search` for `code_search`, `documents` for `docs_search`, `memory` for `memory_save` and
-`memory_search`, `comms` for the daemon, `basemind serve` and agent messaging; `full` enables them
-all. A tool whose feature is missing still appears and answers with an error naming the feature.
+`code-search` for `code_search`, `documents` for `docs_search`'s semantic lane (without it the tool
+answers from the keyword lane and says so), `memory` for `memory_save` and `memory_search`, `comms`
+for the daemon, `basemind serve` and agent messaging; `full` enables them all. A tool whose feature
+is missing still appears: `code_search` and the memory tools answer with an error naming the
+feature, and `docs_search` answers the keyword page with a notice.

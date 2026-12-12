@@ -4,12 +4,12 @@ use std::io::{BufReader, BufWriter, Write};
 use std::process::{Command, Stdio};
 
 use alef_component_runtime::stdio::{
-    BinaryFrameKind, StdioRequest, StdioResponse, decode_response_header, encode_call_header, read_binary_frame,
-    read_frame, write_binary_frame, write_frame,
+    BinaryFrameKind, STDIO_BINARY_PROTOCOL_VERSION, StdioRequest, StdioResponse, decode_response_header,
+    encode_call_header, read_binary_frame, read_frame, write_binary_frame, write_frame,
 };
 use basemind_component_protocol::sidecar::{CONTRACT, METHOD_CALL, pack_call};
 use basemind_component_protocol::{
-    ModuleBatch, ModuleIndex, ModuleItem, PROTOCOL_VERSION, Request, Response, decode_response, encode_request,
+    ModuleBatch, ModuleIndex, ModuleItem, Request, Response, decode_response, encode_request,
 };
 
 /// A manifest whose identity the handshake repeats; the values only have to agree with themselves.
@@ -61,6 +61,8 @@ impl Sidecar {
         std::mem::forget(dir);
         let mut child = Command::new(env!("CARGO_BIN_EXE_basemind-component-resolver-python"))
             .env("BASEMIND_COMPONENT_MANIFEST", &manifest_path)
+            // alef's transport versions, not basemind's wire version: offering both negotiates the
+            // binary framing, which the descriptor then repeats.
             .env("ALEF_STDIO_PROTOCOLS", "1,2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -108,7 +110,7 @@ impl Drop for Sidecar {
 fn should_serve_index_and_resolve_over_stdio() {
     let mut sidecar = Sidecar::start();
     let descriptor = sidecar.describe();
-    assert_eq!(descriptor["protocol_version"], PROTOCOL_VERSION);
+    assert_eq!(descriptor["protocol_version"], STDIO_BINARY_PROTOCOL_VERSION);
     assert_eq!(descriptor["component_id"], "resolver-python");
     assert_eq!(descriptor["provides"][0]["contract"], CONTRACT);
 

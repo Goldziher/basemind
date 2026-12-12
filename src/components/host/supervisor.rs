@@ -30,6 +30,8 @@ use crate::components::{InstallPolicy, Installed, Registry};
 mod documents_impl;
 #[path = "supervisor_embed.rs"]
 mod embed_impl;
+#[path = "supervisor_vector.rs"]
+mod vector_impl;
 
 pub use documents_impl::{DocumentInput, ExtractReply};
 pub use embed_impl::EmbedReply;

@@ -26,10 +26,10 @@ the built-in path cuts them where xberg's splitter says, so their chunk boundari
 
 A format the helper does not cover is declined, and the built-in extractor answers it. A file the
 helper tried and failed to extract — including an answer that arrived past
-`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted
-under `docs_degraded`, and the scan carries on with the built-in text. That fallback can fail too:
+`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted as
+a degraded document, and the scan carries on with the built-in text. That fallback can fail too:
 when the built-in extraction then times out or rejects the file, the document is not indexed and is
-not counted under `docs_degraded`; the scan reports it as a timed-out or failed document instead. A
+not counted as degraded; the scan reports it as a timed-out or failed document instead. A
 spent `[documents] phase_budget_secs` defers the document before either extractor runs. This release
 still links xberg in the core; moving the scan pipeline onto the helper is the next slice (#855).
 
@@ -41,8 +41,14 @@ is bit equality with the core's own embedding for a dynamically quantized preset
 which both sides run one text at a time, with the default CPU execution provider; a preset that is
 not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
 embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
-gets this component's CPU vectors, so the last bits are not promised to match. The vector store
-stays in the core in this slice; moving it is the next decision (#857).
+gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds.
+
+Which store a workspace uses is the deployment's choice (ADR-0065). With
+`BASEMIND_COMPONENT_VECTOR_STORE=1` and a repository whose `[components]` does not disable `semantic`,
+the workspace's scans write their code and document rows through the helper and every search reads
+them back from it; the core opens no dataset of its own. Without the variable the core keeps and
+writes its own LanceDB store, so the default path is unchanged.
 
 ## `basemind component`
 

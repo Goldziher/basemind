@@ -484,9 +484,7 @@ impl Store {
             index,
             index_db: Some(index_db),
             module_resolver: crate::intel::module_seam::host_resolver(root),
-            #[cfg(feature = "documents")]
             document_extractor: crate::extract::doc_seam::host_extractor(root),
-            #[cfg(feature = "intelligence")]
             embedder: crate::embed_seam::host_embedder(root),
             #[cfg(feature = "intelligence")]
             lance: None,
@@ -669,9 +667,7 @@ impl Store {
             index,
             index_db,
             module_resolver: None,
-            #[cfg(feature = "documents")]
             document_extractor: None,
-            #[cfg(feature = "intelligence")]
             embedder: None,
             #[cfg(feature = "intelligence")]
             lance: None,

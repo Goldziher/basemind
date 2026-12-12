@@ -140,6 +140,18 @@ impl BasemindComponent for PythonComponent {
                     "resolver-python answers module lookups, not embedding batches",
                 ));
             }
+            Request::VectorUpsert(_)
+            | Request::VectorSearch(_)
+            | Request::VectorDelete(_)
+            | Request::VectorStats(_)
+            | Request::VectorPresent(_)
+            | Request::VectorStamps(_)
+            | Request::VectorClear(_)
+            | Request::VectorLexical(_) => {
+                return Err(ComponentCallError::new(
+                    "resolver-python answers module lookups, not vector-store operations",
+                ));
+            }
             Request::Shutdown => Response::ShuttingDown,
         };
         encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))

@@ -23,6 +23,13 @@ pub mod host;
 pub mod network;
 pub mod status;
 pub mod store;
+/// The `semantic` helper as the engine's vector backend (ADR-0065). Needs the retrieval types the
+/// helper serves, so it compiles with the tier this build uses.
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+pub mod vector;
 pub mod wire;
 
 #[cfg(test)]
