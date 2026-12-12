@@ -113,8 +113,9 @@ pub fn backend() -> Retrieval {
 /// `root`'s repository group: [`backend`], rewritten to the store an installed component owns when
 /// the host factory answers (ADR-0065).
 ///
-/// The daemon's pool and the CLI embedding worker both write through this, so a pass they run lands
-/// in the same store the searches read rather than in this build's LanceDB store.
+/// Every writer that holds no [`Workspace`](crate::engine::Workspace) passes through this — the
+/// daemon's pool, the CLI scan and rescan, the watcher and the embedding worker — so a pass any of
+/// them runs lands in the same store the searches read rather than in this build's LanceDB store.
 #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
 #[must_use]
 pub fn backend_for(root: &std::path::Path, group: &crate::workspace_id::GroupId) -> Retrieval {
