@@ -66,11 +66,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_eight() {
-    // 8 adds `VectorLexical`: the document store's BM25 lane, the last operation the engine's
-    // `VectorBackend` trait has, so a `semantic` helper backend produces identical rankings rather
-    // than only identical rows (#854). The host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 8);
+fn the_protocol_version_is_nine() {
+    // 9 adds the page range to an extracted chunk: the paged formats' chunks carry the page they
+    // cover, so a helper's stored blob matches the built-in path's for PDF and Office documents
+    // (#855). The host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 9);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -177,6 +177,8 @@ fn a_document_batch_and_its_answer_round_trip() {
                     line_start: Some(1),
                     line_end: Some(1),
                     section: Vec::new(),
+                    page_start: None,
+                    page_end: None,
                 }],
                 keywords: Vec::new(),
                 entities: Vec::new(),

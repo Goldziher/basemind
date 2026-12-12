@@ -191,6 +191,8 @@ fn extracted_chunk() -> impl Strategy<Value = ExtractedChunk> {
                 line_start,
                 line_end,
                 section,
+                page_start: None,
+                page_end: None,
             },
         )
 }

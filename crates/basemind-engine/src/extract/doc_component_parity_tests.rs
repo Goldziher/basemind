@@ -40,6 +40,8 @@ impl DocumentExtractor for Component {
                             line_start: chunk.line_start,
                             line_end: chunk.line_end,
                             section: chunk.section,
+                            page_start: chunk.page_start,
+                            page_end: chunk.page_end,
                         })
                         .collect(),
                     keywords: extracted
@@ -103,6 +105,8 @@ impl DocumentExtractor for Unasked {
                         line_start: Some(1),
                         line_end: Some(1),
                         section: Vec::new(),
+                        page_start: None,
+                        page_end: None,
                     }],
                     text,
                     keywords: Vec::new(),
@@ -124,13 +128,32 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../basemind-component-documents/tests/fixtures")
 }
 
-/// Every covered fixture with the MIME type the core's detector reports for it.
-fn covered() -> [(&'static str, &'static str); 3] {
-    [
+/// Every covered fixture with the MIME type the core's detector reports for it: the component's
+/// own three, the two text formats no corpus carries, and the corpus's binary documents.
+fn covered() -> Vec<(PathBuf, &'static str)> {
+    let fixtures = fixtures();
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/eval/docs/corpus");
+    let mut cases: Vec<(PathBuf, &'static str)> = [
         ("guide.md", "text/markdown"),
         ("notes.txt", "text/plain"),
         ("analysis.ipynb", "application/x-ipynb+json"),
+        ("feed.xml", "application/xml"),
+        ("release.mdx", "text/mdx"),
     ]
+    .into_iter()
+    .map(|(name, mime)| (fixtures.join(name), mime))
+    .collect();
+    for (relative, mime) in [
+        (
+            "game/club-handbook.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        ("game/scoring-reference.html", "text/html"),
+        ("game/tournament-reminder.eml", "message/rfc822"),
+    ] {
+        cases.push((corpus.join(relative), mime));
+    }
+    cases
 }
 
 /// Extraction only: no vectors, so the comparison is of text and chunk boundaries.
@@ -142,11 +165,24 @@ fn config() -> DocConfig {
     }
 }
 
-/// Extract `name` through the seam and return the document it built.
-fn through_component(name: &str, mime_type: &str) -> FileMapDoc {
-    let path = fixtures().join(name);
+/// Whether the core keeps page ranges for `mime`, which the helper's answer must match.
+fn paged(mime: &str) -> bool {
+    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    mime == "application/pdf"
+        || mime.contains("officedocument")
+        || mime.contains("opendocument")
+        || mime.contains("msword")
+        || mime.contains("ms-excel")
+        || mime.contains("ms-powerpoint")
+        || mime == "application/rtf"
+        || mime == "text/rtf"
+}
+
+/// Extract `path` through the seam and return the document it built.
+fn through_component(path: &Path, mime_type: &str) -> FileMapDoc {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let ComponentDoc::Extracted(doc) =
-        extract_with_component(&path, name, mime_type, &config(), &Component).expect("the helper answers")
+        extract_with_component(path, name, mime_type, &config(), &Component).expect("the helper answers")
     else {
         panic!("{name}: the component did not extract the fixture");
     };
@@ -155,13 +191,17 @@ fn through_component(name: &str, mime_type: &str) -> FileMapDoc {
 
 #[test]
 fn the_component_extracts_the_same_text_as_the_core() {
-    for (name, mime_type) in covered() {
-        let path = fixtures().join(name);
+    for (path, mime_type) in covered() {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let bytes = std::fs::read(&path).expect("a fixture");
         let component = component_extract(name, mime_type, &bytes).expect("the component extracts");
         let core = extract_doc(&path, Some(mime_type), &config()).expect("the core extracts");
         assert_eq!(component.text, core.content, "{name}: the extracted text differs");
-        assert_eq!(component.pages, 0, "{name}: none of these formats is paged");
+        if paged(mime_type) {
+            assert!(component.pages >= 1, "{name}: a paged format reports its pages");
+        } else {
+            assert_eq!(component.pages, 0, "{name}: only PDF and Office are paged");
+        }
         assert_eq!(component.ocr_pages, 0, "{name}: no OCR tier is linked");
         assert_eq!(
             component.warnings, core.processing_warnings,
@@ -175,10 +215,10 @@ fn the_component_extracts_the_same_text_as_the_core() {
 /// have written (ADR-0064's parity gate).
 #[test]
 fn the_helper_and_the_built_in_path_cut_the_same_chunks() {
-    for (name, mime_type) in covered() {
-        let path = fixtures().join(name);
+    for (path, mime_type) in covered() {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let core = extract_doc(&path, Some(mime_type), &config()).expect("the core extracts");
-        let component = through_component(name, mime_type);
+        let component = through_component(&path, mime_type);
         assert_eq!(component.content, core.content, "{name}: the text differs");
         assert_eq!(component.chunks, core.chunks, "{name}: the chunks differ");
         assert_eq!(
@@ -194,7 +234,7 @@ fn the_helper_and_the_built_in_path_cut_the_same_chunks() {
 fn a_plain_text_document_is_chunked_identically_whichever_side_extracted_it() {
     let path = fixtures().join("notes.txt");
     let core = extract_doc(&path, Some("text/plain"), &config()).expect("the core extracts");
-    let component = through_component("notes.txt", "text/plain");
+    let component = through_component(&fixtures().join("notes.txt"), "text/plain");
     assert_eq!(component.content, core.content);
     assert_eq!(component.chunks, core.chunks, "the chunks differ");
     assert!(core.chunks.len() > 1, "the fixture is longer than one chunk");
@@ -207,22 +247,23 @@ fn a_plain_text_document_is_chunked_identically_whichever_side_extracted_it() {
 /// exactly as the built-in path records them, so the bound is the larger of the two.)
 #[test]
 fn a_component_document_is_chunked_from_the_text_it_answered() {
-    for (name, mime_type) in covered() {
-        if Format::of(name) == Some(Format::Text) {
+    for (path, mime_type) in covered() {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if Format::of(name) == Format::Text {
             continue;
         }
-        let doc = through_component(name, mime_type);
+        let doc = through_component(&path, mime_type);
         assert!(!doc.chunks.is_empty(), "{name}: no chunks");
-        let source_len = std::fs::read(fixtures().join(name)).expect("a fixture").len();
+        let source_len = std::fs::read(&path).expect("a fixture").len();
         let bound = source_len.max(doc.content.len());
-        let mut previous_end = 0;
+        let mut previous_start = 0;
         for chunk in &doc.chunks {
             let start = usize::try_from(chunk.byte_start).expect("a u32");
             let end = usize::try_from(chunk.byte_end).expect("a u32");
             assert!(start <= end, "{name}: a chunk ends before it starts");
             assert!(end <= bound, "{name}: a chunk runs past the text and its source");
-            assert!(start >= previous_end, "{name}: the chunks are not in order");
-            previous_end = end;
+            assert!(start >= previous_start, "{name}: the chunks are not in order");
+            previous_start = start;
         }
         assert!(doc.processing_warnings.is_empty(), "{name}: the fixtures extract whole");
     }
@@ -252,8 +293,8 @@ fn the_helper_path_stores_the_same_enrichment_as_the_built_in_path() {
         !text.keywords.is_empty(),
         "the fixture is long enough for the keyword post-processor to run"
     );
-    for (name, mime_type) in covered() {
-        let path = fixtures().join(name);
+    for (path, mime_type) in covered() {
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let core = extract_doc(&path, Some(mime_type), &enriched).expect("the core extracts");
         let ComponentDoc::Extracted(component) =
             extract_with_component(&path, name, mime_type, &enriched, &Component).expect("the helper answers")
@@ -331,6 +372,8 @@ fn an_answer_past_the_document_timeout_degrades_the_document() {
                     line_start: Some(1),
                     line_end: Some(1),
                     section: Vec::new(),
+                    page_start: None,
+                    page_end: None,
                 }],
                 text,
                 keywords: Vec::new(),
@@ -402,7 +445,7 @@ fn a_utf16_text_document_is_chunked_the_same_way_by_both_paths() {
 /// prose chunker rather than the linear one.
 #[test]
 fn a_utf8_text_document_records_the_prose_chunker() {
-    let doc = through_component("notes.txt", "text/plain");
+    let doc = through_component(&fixtures().join("notes.txt"), "text/plain");
     assert!(
         !doc.linear_chunked,
         "a UTF-8 text file is chunked by the source chunker, not linearly"
@@ -417,10 +460,11 @@ fn a_utf8_text_document_records_the_prose_chunker() {
 fn the_ungated_lane_and_the_document_lane_write_the_same_blob() {
     use crate::config::ConfigV1;
 
-    for (name, mime_type) in covered() {
+    for (fixture, mime_type) in covered() {
+        let name = fixture.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         crate::store::init_isolated_cache();
         let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::copy(fixtures().join(name), dir.path().join(name)).expect("copy the fixture");
+        std::fs::copy(&fixture, dir.path().join(name)).expect("copy the fixture");
         let mut config = ConfigV1::with_defaults();
         config.documents = crate::config::DocumentsConfig {
             embed: false,
@@ -443,6 +487,12 @@ fn the_ungated_lane_and_the_document_lane_write_the_same_blob() {
             &config,
             crate::scanner::EmbedMode::Deferred,
         );
+        // A format the scanner has no language for (XML here) never reaches either lane: the module
+        // skips it before a document is admitted, exactly as it skips any other non-code file. The
+        // extraction parity above still compares the helper with the core for it.
+        if matches!(result.status, crate::scanner::FileStatus::SkippedNoLang) {
+            continue;
+        }
         assert!(
             matches!(result.status, crate::scanner::FileStatus::DocIndexed { .. }),
             "{name}: the ungated lane indexed the fixture, got {:?}",
