@@ -387,10 +387,13 @@ persists into the Fjall `refs_by_def` reverse index.
 | JavaScript / TypeScript | oxc (`oxc_semantic` + `oxc_resolver`) | `code-intel-js` | Full scope + import/export resolution, intra- and cross-file. Self-contained — no tree-sitter grammar needed. |
 | Python, Java | vendored `.tsg` stack-graphs (`crates/stack-graphs`) | `code-intel-stack` | `.tsg` name-binding rules executed against the tree-sitter parse tree, per file, for intra-file resolution; cross-file resolution runs through the shared `SpecifierResolver` join (functions/classes/imports for both languages). Java qualified member calls are a known gap (see below). |
 | Python imports | ty's module resolver (`ty_module_resolver`) | `code-intel-python` (opt-in, adds `code-intel-stack`) | Cross-file import resolution only: the stitch's Python resolver asks ty first, over the indexed `.py`/`.pyi` files, and falls back to the path arithmetic. |
+| Python scopes, imports, exports | ruff's semantic model (`ruff_python_semantic`, `intel::python_semantic`) | `code-intel-python` | Imports, exports and re-exports for every Python file (`__all__` and `from m import y as y` name the named re-exports); with `[code_intel] python_resolver = "ruff"` also the intra-file edges, in place of the stack graphs. |
 | Every other language | tree-sitter `locals` query (`crates/basemind-engine/src/extract/locals.rs`) | none (always on) | Intra-file lexical scope binding only — the grammar-native fallback, no import resolution. |
 
 `[code_intel] precise_resolution` (default `true`) is the master switch: when `false`, the
-oxc/stack-graphs engines are skipped and every language falls back to `locals`.
+oxc/stack-graphs engines are skipped and every language falls back to `locals`. `[code_intel]
+python_resolver` (`auto` or `ruff`) picks the Python engine; the mode is part of the resolution
+cache key through the ruleset stamp.
 
 ### Intra-file vs. cross-file
 

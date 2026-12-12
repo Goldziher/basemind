@@ -477,6 +477,8 @@ fn scan_paths_inner(
         return Ok(report);
     }
 
+    #[cfg(feature = "code-intel-python")]
+    crate::intel::python_mode::set(config.code_intel.python_resolver);
     let precise = config.code_intel.precise_resolution;
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);

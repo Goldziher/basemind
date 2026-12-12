@@ -40,7 +40,7 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, Visibility};
+pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PythonResolver, Visibility};
 
 pub type Config = ConfigV1;
 
@@ -383,6 +383,17 @@ pub mod tests {
             !overridden.code_intel.precise_resolution,
             "an explicit precise_resolution = false is honored"
         );
+    }
+
+    #[test]
+    fn code_intel_python_resolver_defaults_to_auto_and_accepts_ruff() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.python_resolver, PythonResolver::Auto);
+        let ruff = parse_str("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"ruff\"\n")
+            .expect("python_resolver = \"ruff\" is a schema-accepted value");
+        assert_eq!(ruff.code_intel.python_resolver, PythonResolver::Ruff);
+        let unknown = parse_str("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"tsg\"\n");
+        assert!(unknown.is_err(), "a value outside auto and ruff is refused");
     }
 
     #[test]

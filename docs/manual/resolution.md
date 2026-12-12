@@ -60,14 +60,29 @@ the rows per grade, before any filter.
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below.
 - **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
-  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
-  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
-  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
-  import fallback resolves across files. `from m import *` at module level re-exports every name of
-  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
-  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
-  statements directly under the module and no star import). `__all__` is not read: an import binds
-  its name whether or not `__all__` lists it.
+  imports, exports and re-exports come from ruff's scopes and bindings instead of tree-sitter
+  queries. A name bound at module level under `if`, `try`/`except ImportError`, `for`, `while`,
+  `with` or `match`, by a tuple-unpack or `with` target, or by a `type` alias is an export, so a
+  definition guarded by an import fallback resolves across files. `from m import *` at module
+  level re-exports every name of `m`: a name imported from a barrel `__init__.py` follows the star
+  to its definition. A module-level `from m import y` that `__all__` lists (`=`, `+=`, `+` of lists
+  and tuples, `list(...)` and `tuple(...)`; not `__all__.extend(...)` or a comprehension), or that is
+  written `from m import y as y`, is a named re-export, which the join takes before the file's other
+  imports and star re-exports. A file that does not parse, and builds without the feature, keep the
+  tree-sitter extraction (which sees only statements directly under the module and no star import).
+- **`python_resolver = "ruff"`.** `[code_intel] python_resolver` picks the engine that binds a
+  Python name to its definition: `auto` (the default) keeps the stack-graph rules, `ruff` uses
+  ruff's semantic model, with no stack graph. The model gives class scopes visible only to their
+  own body, comprehension and lambda scopes, `global` and `nonlocal`, PEP 695 type parameters,
+  `del` and exception names unbound after their handler, and function bodies that see names defined
+  after the function. It does not resolve string annotations, forward references under
+  `from __future__ import annotations`, names a star import binds, or attributes (`a.b` binds `a`).
+  Files resolved this way report engine `ruff`; a file ruff cannot parse, the `precise_resolution =
+  false` switch and a build without `code-intel-python` use the other engines. Changing the setting
+  recomputes every Python file on the next scan. `scripts/bench_python_resolver.sh` measures a
+  corpus under `locals`, `auto` and `ruff`, and `docs/hardening.md` describes grading the edges
+  the two engines write against each other. Which engine is better, and its cost, are to be
+  measured on a corpus before `ruff` is recommended.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -141,7 +156,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `ruff`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over

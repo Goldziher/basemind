@@ -297,6 +297,21 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// Which engine resolves names inside Python files when `precise_resolution` is on.
+    /// `ruff` needs a build with `code-intel-python`; any other build resolves with the stack-graphs engine.
+    #[serde(default)]
+    pub python_resolver: PythonResolver,
+}
+
+/// The engine that resolves a Python file's names to their definitions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PythonResolver {
+    /// The stack-graphs rules, with imports, exports and star re-exports read by ruff's parser.
+    #[default]
+    Auto,
+    /// Ruff's semantic model: scopes, bindings, `global` and `nonlocal`, with no stack graph.
+    Ruff,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +329,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            python_resolver: PythonResolver::default(),
         }
     }
 }

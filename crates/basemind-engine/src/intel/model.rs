@@ -62,7 +62,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
 ///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
 ///   cross-file join follows through barrel `__init__.py` files.
-pub const RESOLVE_EPOCH: u16 = 17;
+/// - 34: Python exports come from ruff's semantic model: a name in `__all__` or imported with
+///   `from m import y as y` is a named [`ReexportEdge`] the join follows, and `[code_intel]
+///   python_resolver = "ruff"` writes intra-file edges from ruff's scopes and bindings.
+pub const RESOLVE_EPOCH: u16 = 34;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,6 +75,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// ruff's semantic model (Python, `[code_intel] python_resolver = "ruff"`).
+    Ruff,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// No engine produced facts for the file.
@@ -120,6 +125,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Ruff => "ruff",
             Self::Locals => "locals",
             Self::None => "none",
         }

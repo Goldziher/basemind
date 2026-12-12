@@ -594,6 +594,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let mut report = ScanReport::default();
     report.stats.skipped_non_utf8 = skipped_non_utf8;
     let file_map_before = store.file_map_bytes_written();
+    #[cfg(feature = "code-intel-python")]
+    crate::intel::python_mode::set(config.code_intel.python_resolver);
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {
         let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();

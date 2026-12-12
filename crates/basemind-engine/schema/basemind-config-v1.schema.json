@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "python_resolver": "auto"
       }
     },
     "analysis": {
@@ -919,9 +920,29 @@
           "default": [
             "lib"
           ]
+        },
+        "python_resolver": {
+          "description": "Which engine resolves names inside Python files when `precise_resolution` is on.\n`ruff` needs a build with `code-intel-python`; any other build resolves with the stack-graphs engine.",
+          "$ref": "#/$defs/PythonResolver",
+          "default": "auto"
         }
       },
       "additionalProperties": false
+    },
+    "PythonResolver": {
+      "description": "The engine that resolves a Python file's names to their definitions.",
+      "oneOf": [
+        {
+          "description": "The stack-graphs rules, with imports, exports and star re-exports read by ruff's parser.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "Ruff's semantic model: scopes, bindings, `global` and `nonlocal`, with no stack graph.",
+          "type": "string",
+          "const": "ruff"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",
