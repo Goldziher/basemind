@@ -6,11 +6,16 @@
 //! falls through to the engine compiled into the core; with `on_missing = "fail"` the scan reports
 //! the failure instead.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(feature = "intelligence")]
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+#[cfg(feature = "intelligence")]
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+#[cfg(feature = "intelligence")]
 use ahash::AHashMap;
 
 use basemind_component_protocol::Configure;
@@ -106,6 +111,10 @@ pub fn install() {
 
 /// The supervisor for `root`, one per root and process: every component a workspace uses shares
 /// one child per component (ADR-0065 rule 1: one helper per daemon, not one per seam).
+///
+/// Only a build with a seam that calls a component needs it: `semantic` (the embedder and the
+/// vector store). The resolver and document seams still build their own supervisor.
+#[cfg(feature = "intelligence")]
 fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
     static SUPERVISORS: OnceLock<Mutex<AHashMap<PathBuf, Arc<Supervisor>>>> = OnceLock::new();
     let cache = SUPERVISORS.get_or_init(Default::default);
@@ -133,6 +142,10 @@ fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
 pub const VECTOR_STORE_ENV: &str = "BASEMIND_COMPONENT_VECTOR_STORE";
 
 /// Whether [`VECTOR_STORE_ENV`] asks for the helper's store.
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
 fn vector_store_enabled() -> bool {
     std::env::var_os(VECTOR_STORE_ENV).is_some_and(|value| value != "0")
 }
