@@ -91,3 +91,26 @@ int nested(void) { int inside = 1; return inside; }\n";
         ]
     );
 }
+
+#[test]
+fn kotlin_top_level_names_without_private_are_exports() {
+    let src = "package demo\nprivate fun hidden() {}\nfun shown() {}\nclass Shown\nprivate class Hidden\n\
+object Single\ntypealias Names = List<String>\nconst val LIMIT = 1\nprivate val secret = 2\n\
+internal fun internalOne() {}\nfun Receiver.extension() {}\nclass Outer { fun member() {} }\n";
+    let Some(names) = export_names("kotlin", src) else {
+        return;
+    };
+    assert_eq!(
+        names,
+        [
+            "LIMIT",
+            "Names",
+            "Outer",
+            "Shown",
+            "Single",
+            "extension",
+            "internalOne",
+            "shown"
+        ]
+    );
+}

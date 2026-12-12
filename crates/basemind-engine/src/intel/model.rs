@@ -62,7 +62,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   [`ImportEdge::module_only`] imports and their non-`static` file-scope names as exports; Rust,
 ///   C++, Kotlin, Dart and Elixir files resolve through vendored `locals` queries instead of
 ///   having no engine.
-pub const RESOLVE_EPOCH: u16 = 14;
+/// - 37: Kotlin files resolve through stack-graph rules instead of `locals`, and record their imports
+///   and their non-`private` top-level names as exports.
+pub const RESOLVE_EPOCH: u16 = 37;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

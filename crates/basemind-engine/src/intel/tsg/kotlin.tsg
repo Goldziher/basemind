@@ -1,0 +1,566 @@
+;; ================================================================================================
+;; Name-binding rules for Kotlin, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-kotlin rev d6af96d2e23ef0a8ff5ab512864378cf08fba311); every node type and
+;; field name below was checked against that grammar's node-types.json. The grammar has no field
+;; names beyond `receiver`, so the rules match children by position.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new.
+;;
+;; Model. Three scoped variables carry the structure:
+;;
+;;   .scope  the lexical scope a reference starts from. The file, each function, lambda, class,
+;;           class body, `catch`, `when` entry, control-structure body and block of statements has
+;;           one, and so does a statement of a block, which sees what the statement itself and the
+;;           statements before it declare.
+;;   .out    what a declaration hands on. A name enters the `.out` of the declaration that declares
+;;           it. In a block, `.out` continues into the statement's own `.seq`, where the previous
+;;           statement's `.out` ends, so a local is visible from its declaration on. In the file and
+;;           in a class body the scope reaches every declaration's `.out`, so those names are
+;;           visible in the whole of their scope.
+;;   .me     where `this` leads: to the members of the enclosing class, or nowhere.
+;;
+;; A local `val` or `var` is not visible in its own initializer (the statement's scope reaches
+;; `.seq`, not `.out`), so `val x = x + 1` binds the `x` of an enclosing scope. A local function or
+;; class sees itself. A declaration shadows the same name of an enclosing scope (an edge to a
+;; scope's own declarations has a higher precedence than the edge to the scope around it).
+;;
+;; Members. A class, object or companion has `.members`, behind its name through a `.` step. A
+;; variable, parameter or property whose declared type is a class of this file (`Foo`, `Foo?`,
+;; `Foo<T>`) leads on to that class after its own name, so `v.field` and `v?.field` resolve through
+;; `v`, and so does `a.b.c` through each member's declared type. `this.x` resolves through the class
+;; whose body it is written in; a lambda, an anonymous function and a function or property with a
+;; receiver end that, as their `this` is not the class. Names a class inherits from a supertype of
+;; this file resolve through it, and the members of a companion are those of its class.
+;;
+;; Not modelled: the implicit `it` of a lambda (its binding depends on the callee's parameter
+;; type), scope functions that change `this` (`apply`, `with`, `run`), smart casts, the type of an
+;; initializer or a call, extension functions reached through their receiver type, overload
+;; selection, supertypes of other files, `super`, Gradle DSL semantics and named arguments.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .out
+inherit .me
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and chains
+
+(source_file) @file {
+  node @file.scope
+  node @file.out
+  node @file.me
+  edge @file.scope -> @file.out
+}
+
+[
+  (function_declaration)
+  (class_declaration)
+  (object_declaration)
+  (companion_object)
+  (lambda_literal)
+  (anonymous_function)
+  (secondary_constructor)
+  (getter)
+  (setter)
+  (catch_block)
+  (class_body)
+  (enum_class_body)
+  (control_structure_body)
+  (when_entry)
+  (statements)
+] @holder {
+  node @holder.scope
+}
+
+; Each inner scope sees the scope it is written in. A scope that is a statement of a block reaches
+; the statements before it through its `.out` instead.
+(_
+  [
+    (function_declaration)
+    (class_declaration)
+    (object_declaration)
+    (companion_object)
+    (lambda_literal)
+    (anonymous_function)
+    (secondary_constructor)
+    (getter)
+    (setter)
+    (catch_block)
+    (class_body)
+    (enum_class_body)
+    (control_structure_body)
+    (when_entry)
+    (statements)
+  ] @inner) @parent {
+  if (not (eq (node-type @parent) "statements")) {
+    edge @inner.scope -> @parent.scope
+  }
+}
+
+; The statements of a block run in order: each has `.seq`, where the names before it end, and
+; `.out`, which holds what it declares and continues to `.seq`. Its own `.scope` sees `.out`, except
+; for a property or destructuring declaration, whose initializer does not see what it declares.
+(statements (_) @stmt) {
+  node @stmt.seq
+  node @stmt.out
+  edge @stmt.out -> @stmt.seq
+  if (not (or (eq (node-type @stmt) "function_declaration")
+              (eq (node-type @stmt) "class_declaration")
+              (eq (node-type @stmt) "object_declaration")
+              (eq (node-type @stmt) "lambda_literal")
+              (eq (node-type @stmt) "anonymous_function")
+              (eq (node-type @stmt) "getter")
+              (eq (node-type @stmt) "setter"))) {
+    node @stmt.scope
+  }
+  if (not (or (eq (node-type @stmt) "property_declaration")
+              (eq (node-type @stmt) "destructuring_declaration"))) {
+    edge @stmt.scope -> @stmt.out
+  }
+  if (or (eq (node-type @stmt) "property_declaration")
+         (eq (node-type @stmt) "destructuring_declaration")) {
+    edge @stmt.scope -> @stmt.seq
+  }
+}
+
+(statements . (_) @first) @owner {
+  edge @first.seq -> @owner.scope
+}
+
+(statements (_) @previous . (_) @next) {
+  edge @next.seq -> @previous.out
+}
+
+; The top-level declarations of a file see each other in any order.
+(source_file (_) @decl) @file {
+  node @decl.out
+  edge @file.scope -> @decl.out
+  attr (@file.scope -> @decl.out) precedence = 1
+}
+
+; So do the members of a class body, which shadow what the scope around the class declares.
+[
+  (class_body (_) @member) @body
+  (enum_class_body (_) @member) @body
+] {
+  node @member.out
+  edge @body.scope -> @member.out
+  attr (@body.scope -> @member.out) precedence = 2
+  edge @body.members -> @member.out
+}
+
+;;;;;;;;;;;;;;;;;;;;
+;; Classes and members
+
+[
+  (class_declaration)
+  (object_declaration)
+  (companion_object)
+] @cls {
+  node @cls.members
+  node @cls.dotted
+  node @cls.superdot
+  attr (@cls.dotted) pop_symbol = "."
+  attr (@cls.superdot) push_symbol = "."
+  edge @cls.dotted -> @cls.members
+  edge @cls.members -> @cls.superdot
+}
+
+[
+  (class_body)
+  (enum_class_body)
+] @body {
+  node @body.members
+  node @body.me
+}
+
+; The body of a class holds its members; `this` leads to them, and a name the class does not
+; declare is looked up in its supertypes.
+[
+  (class_declaration (class_body) @body)
+  (class_declaration (enum_class_body) @body)
+  (object_declaration (class_body) @body)
+  (companion_object (class_body) @body)
+] @cls {
+  edge @cls.members -> @body.members
+  attr (@cls.members -> @body.members) precedence = 2
+  edge @body.me -> @cls.dotted
+  edge @body.scope -> @cls.superdot
+  attr (@body.scope -> @cls.superdot) precedence = 1
+}
+
+; The supertypes of a class: a `.` step behind the name of each leads to its members.
+[
+  (class_declaration (delegation_specifier (user_type) @type))
+  (class_declaration (delegation_specifier (constructor_invocation (user_type) @type)))
+  (object_declaration (delegation_specifier (user_type) @type))
+  (object_declaration (delegation_specifier (constructor_invocation (user_type) @type)))
+  (companion_object (delegation_specifier (user_type) @type))
+  (companion_object (delegation_specifier (constructor_invocation (user_type) @type)))
+] @cls {
+  edge @cls.superdot -> @type.simple
+}
+
+; The members of a companion are visible in its class body and through the class name.
+(class_declaration (class_body (companion_object) @companion) @body) @cls {
+  edge @body.scope -> @companion.members
+  attr (@body.scope -> @companion.members) precedence = 1
+  edge @cls.members -> @companion.members
+  attr (@cls.members -> @companion.members) precedence = 1
+}
+
+; A `val` or `var` parameter of the primary constructor is a member.
+(class_declaration
+  (primary_constructor (class_parameter (binding_pattern_kind) . (simple_identifier) @name))) @cls {
+  edge @cls.members -> @name.def
+}
+
+; `this` is the receiver of an extension, and nothing we resolve inside a lambda.
+[
+  (lambda_literal)
+  (anonymous_function)
+] @fn {
+  node @fn.me
+}
+
+(function_declaration receiver: (receiver_type)) @fn {
+  node @fn.me
+}
+
+(property_declaration receiver: (receiver_type)) @property {
+  node @property.me
+}
+
+[
+  (function_declaration receiver: (receiver_type (user_type) @type)) @fn
+  (function_declaration receiver: (receiver_type (nullable_type (user_type) @type))) @fn
+] {
+  edge @fn.me -> @type.simple
+}
+
+;;;;;;;;;;;;;;;;;;;;
+;; Types and leads
+
+; A written type names its first segment. `.simple` leads to that name when the type is a single
+; name, with or without type arguments: a qualified type (`a.B`) leads nowhere.
+(user_type) @type {
+  node @type.simple
+}
+
+[
+  (user_type . (type_identifier) @name .) @type
+  (user_type . (type_identifier) @name . (type_arguments) .) @type
+] {
+  edge @type.simple -> @name.ref
+}
+
+; A variable, parameter or constructor parameter leads on to its declared type after its name: pop
+; the `.` a member access pushed, push it again for the type's own lookup.
+[
+  (variable_declaration)
+  (parameter)
+  (class_parameter)
+] @owner {
+  node @owner.lead_pop
+  node @owner.lead_push
+  attr (@owner.lead_pop) pop_symbol = "."
+  attr (@owner.lead_push) push_symbol = "."
+  edge @owner.lead_pop -> @owner.lead_push
+}
+
+(_ (user_type) @type) @owner {
+  if (or (eq (node-type @owner) "variable_declaration")
+         (eq (node-type @owner) "parameter")
+         (eq (node-type @owner) "class_parameter")) {
+    edge @owner.lead_push -> @type.simple
+  }
+}
+
+(_ (nullable_type (user_type) @type)) @owner {
+  if (or (eq (node-type @owner) "variable_declaration")
+         (eq (node-type @owner) "parameter")
+         (eq (node-type @owner) "class_parameter")) {
+    edge @owner.lead_push -> @type.simple
+  }
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Definitions
+
+; A class, object and companion define their name in the scope they are written in, and the name
+; leads on to the members behind a `.`.
+[
+  (class_declaration (type_identifier) @name) @cls
+  (object_declaration (type_identifier) @name) @cls
+  (companion_object (type_identifier) @name) @cls
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @cls.out -> @name.def
+  attr (@cls.out -> @name.def) precedence = 1
+  edge @name.def -> @cls.dotted
+}
+
+(function_declaration (simple_identifier) @name) @fn {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @fn.out -> @name.def
+  attr (@fn.out -> @name.def) precedence = 1
+}
+
+(type_alias (type_identifier) @name) @alias {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @alias.out -> @name.def
+  attr (@alias.out -> @name.def) precedence = 1
+}
+
+(enum_entry (simple_identifier) @name) @entry {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @entry.out -> @name.def
+  attr (@entry.out -> @name.def) precedence = 1
+}
+
+; Properties, including the names a destructuring declaration binds.
+[
+  (property_declaration (variable_declaration (simple_identifier) @name) @variable) @decl
+  (property_declaration
+    (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable)) @decl
+  (destructuring_declaration
+    (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable)) @decl
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @decl.out -> @name.def
+  attr (@decl.out -> @name.def) precedence = 1
+  edge @name.def -> @variable.lead_pop
+}
+
+; Parameters enter the scope of their function; those of the primary constructor enter the scope
+; of the class, which its body sees.
+(function_value_parameters (parameter . (simple_identifier) @name) @param) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+  edge @name.def -> @param.lead_pop
+}
+
+[
+  (class_parameter . (simple_identifier) @name)
+  (class_parameter (modifiers) . (simple_identifier) @name)
+  (class_parameter (binding_pattern_kind) . (simple_identifier) @name)
+] @param {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+  edge @name.def -> @param.lead_pop
+}
+
+(type_parameter (type_identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+}
+
+(catch_block (simple_identifier) @name) @catch {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @catch.scope -> @name.def
+  attr (@catch.scope -> @name.def) precedence = 1
+}
+
+(setter (parameter_with_optional_type (simple_identifier) @name)) @setter {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @setter.scope -> @name.def
+  attr (@setter.scope -> @name.def) precedence = 1
+}
+
+; The explicit parameters of a lambda.
+[
+  (lambda_literal (lambda_parameters (variable_declaration (simple_identifier) @name) @variable)) @lambda
+  (lambda_literal
+    (lambda_parameters (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable))) @lambda
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @lambda.scope -> @name.def
+  attr (@lambda.scope -> @name.def) precedence = 1
+  edge @name.def -> @variable.lead_pop
+}
+
+; The variable of a `for` belongs to its body alone, which the iterated expression does not see.
+[
+  (for_statement (variable_declaration (simple_identifier) @name) @variable (control_structure_body) @body)
+  (for_statement
+    (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable)
+    (control_structure_body) @body)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @body.scope -> @name.def
+  attr (@body.scope -> @name.def) precedence = 1
+  edge @name.def -> @variable.lead_pop
+}
+
+; The variable of a `when` subject belongs to its entries.
+[
+  (when_expression (when_subject (variable_declaration (simple_identifier) @name) @variable) (when_entry) @entry)
+  (when_expression
+    (when_subject (multi_variable_declaration (variable_declaration (simple_identifier) @name) @variable))
+    (when_entry) @entry)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @entry.scope -> @name.def
+  attr (@entry.scope -> @name.def) precedence = 1
+  edge @name.def -> @variable.lead_pop
+}
+
+; An import defines the last segment of its path, or its alias, in the file.
+(import_header (identifier (simple_identifier) @name .) .) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+}
+
+(import_alias (type_identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; A name looked up from where it stands: every identifier outside the places that declare it or
+; select a member. The value of a named argument and the operands of an infix call are listed on
+; their own, as their parents also hold a name that is no reference.
+(_ (simple_identifier) @name) @parent {
+  if (not (or (eq (node-type @parent) "function_declaration")
+              (eq (node-type @parent) "class_parameter")
+              (eq (node-type @parent) "parameter")
+              (eq (node-type @parent) "parameter_with_optional_type")
+              (eq (node-type @parent) "variable_declaration")
+              (eq (node-type @parent) "enum_entry")
+              (eq (node-type @parent) "catch_block")
+              (eq (node-type @parent) "value_argument")
+              (eq (node-type @parent) "navigation_suffix")
+              (eq (node-type @parent) "identifier")
+              (eq (node-type @parent) "infix_expression")
+              (eq (node-type @parent) "callable_reference"))) {
+    node @name.ref
+    attr (@name.ref) node_reference = @name
+    edge @name.ref -> @name.scope
+  }
+}
+
+[
+  (value_argument (simple_identifier) @name .)
+  (infix_expression . (simple_identifier) @name)
+  (infix_expression (simple_identifier) @name .)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; `$name` in a string.
+(interpolated_identifier) @name {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A type name used as a type: the first segment of a written type, the type of a callable
+; reference and the type parameter a constraint speaks about.
+[
+  (user_type . (type_identifier) @name)
+  (callable_reference (type_identifier) @name)
+  (type_constraint . (type_identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member access references
+
+; `x.member`, `x?.member` and `x::member`: member is looked up in the members of what x leads to.
+; `x` is a variable, or itself a member access, and so is each earlier selector of an assignment
+; target.
+(navigation_suffix (simple_identifier) @member) @suffix {
+  node @suffix.ref
+  node @suffix.dot
+  attr (@suffix.ref) node_reference = @member
+  attr (@suffix.dot) push_symbol = "."
+  edge @suffix.ref -> @suffix.dot
+}
+
+(navigation_expression (navigation_suffix (simple_identifier)) @suffix) @selector {
+  node @selector.ref
+  edge @selector.ref -> @suffix.ref
+}
+
+[
+  (navigation_expression
+    . (simple_identifier) @operand
+    . (navigation_suffix (simple_identifier)) @suffix)
+  (navigation_expression
+    . (navigation_expression (navigation_suffix (simple_identifier))) @operand
+    . (navigation_suffix (simple_identifier)) @suffix)
+  (directly_assignable_expression
+    . (simple_identifier) @operand
+    . (navigation_suffix (simple_identifier)) @suffix)
+] {
+  edge @suffix.dot -> @operand.ref
+}
+
+(directly_assignable_expression
+  (navigation_suffix (simple_identifier)) @previous
+  . (navigation_suffix (simple_identifier)) @suffix) {
+  edge @suffix.dot -> @previous.ref
+}
+
+[
+  (navigation_expression
+    . (this_expression) @operand
+    . (navigation_suffix (simple_identifier)) @suffix)
+  (directly_assignable_expression
+    . (this_expression) @operand
+    . (navigation_suffix (simple_identifier)) @suffix)
+] {
+  if (eq (source-text @operand) "this") {
+    edge @suffix.dot -> @operand.me
+  }
+}

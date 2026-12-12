@@ -60,7 +60,8 @@ the rows per grade, before any filter.
   across files through imports; every other language gets tree-sitter scope binding, apart from
   the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
   name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
-  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
+  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir (Kotlin falls back to its query when
+  the rules cannot load). A name is visible in the whole of
   its scope, so a use before a later declaration of the same name binds to it, and a member reached
   through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. PHP, D and SCSS have no query and
   resolve nothing.
@@ -114,6 +115,21 @@ the rows per grade, before any filter.
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
   a header is not found: a quoted `#include` is a file edge of the import graph (a system include
   is not), and the file's non-`static` file-scope names are its exports.
+- **Kotlin.** Stack-graphs rules bind within one file: classes, interfaces, objects, companions, enum
+  classes and entries, functions (top-level, member and local), properties, primary-constructor
+  parameters and properties, type parameters, type aliases, imports (the last segment of the path,
+  or its alias), and the variables of `for`, `catch`, destructuring declarations, `when` subjects and
+  lambda parameters. A local is visible from its declaration on and shadows an outer one, and a
+  `val x = x` initializer binds the `x` of the scope around it; the top-level declarations of a file
+  and the members of a class see each other in any order. A member binds through a variable,
+  parameter or property whose declared type is a class of the file (`Foo`, `Foo?`, `Foo<T>`),
+  through a class, object or enum name (`Registry.create`, `Color.RED`), through `this` in a class
+  body, and through a supertype of the file, so `a.b.c` resolves along declared types. The members of
+  a companion are those of its class. Types are not inferred, so a member reached through `val x =
+  Foo()`, a call or a lambda stays unresolved, as do the implicit `it`, `this` inside a lambda or an
+  extension, extension functions reached through their receiver type, named-argument names, `super`
+  and supertypes of other files. A file records its imports (one edge per bound name, none for a
+  wildcard) and its non-`private` top-level names as exports; no resolution crosses a file.
 - **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
   variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
