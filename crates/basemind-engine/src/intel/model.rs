@@ -18,6 +18,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::config::PythonResolver;
+
 /// Schema version for the resolution blob. Shares the single source of truth with the other
 /// blobs so a bump wipes + rebuilds resolution alongside L1/L2.
 pub use crate::extract::SCHEMA_VER;
@@ -58,6 +60,8 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
+/// - 15: Rust files resolve through stack-graph rules instead of no engine, and record their top-level
+///   items as exports and their `use` bindings and globs as imports.
 /// - 25: Java files with a `static {}` block or a compact record constructor build instead of
 ///   degrading, constructor and varargs parameters, `for` headers with an omitted part and typed or
 ///   inferred lambda parameters bind, so cached Java facts are recomputed.
@@ -70,7 +74,13 @@ pub use crate::extract::SCHEMA_VER;
 ///   ruleset and 15 the Rust one).
 /// - 23: Lua files record their `require` calls with a literal module name as imports, which the
 ///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
-pub const RESOLVE_EPOCH: u16 = 28;
+/// - 29: a Python blob records the `[code_intel] python_resolver` it was computed under, and the
+///   `hybrid` and `ty` modes (feature `code-intel-ty`) record the [`ResolveEngine::Ty`] and
+///   [`ResolveEngine::TyStackgraph`] engines.
+/// - 29: merge of the Rust stack-graph ruleset with the C, Lua, C# and Java epochs above (Rust is 15).
+/// - 32: merge of the Python resolver modes with the external SCIP index ingest, so cached facts are
+///   recomputed.
+pub const RESOLVE_EPOCH: u16 = 32;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -82,6 +92,12 @@ pub enum ResolveEngine {
     Stackgraph,
     /// tree-sitter `locals` scope binding.
     Locals,
+    /// ty resolves plain names (Python, `python_resolver = "ty"`, or `hybrid` after the stack-graph
+    /// rules gave up on the file).
+    Ty,
+    /// ty resolves plain names and the stack-graph rules resolve attribute accesses (Python,
+    /// `python_resolver = "hybrid"`).
+    TyStackgraph,
     /// No engine produced facts for the file.
     None,
 }
@@ -129,6 +145,8 @@ impl ResolveEngine {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
             Self::Locals => "locals",
+            Self::Ty => "ty",
+            Self::TyStackgraph => "ty_stackgraph",
             Self::None => "none",
         }
     }
@@ -270,6 +288,10 @@ pub struct FileResolvedRefs {
     /// [`crate::intel::resolve_cache`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub precise: bool,
+    /// The `[code_intel] python_resolver` a Python file was resolved under; the default for every
+    /// other language. Part of the cache key.
+    #[serde(default, skip_serializing_if = "is_default_python_resolver")]
+    pub python_resolver: PythonResolver,
     /// The JS/TS source dialect (the lower-cased file extension, which picks module/script and JSX
     /// parsing); empty for every other language. Part of the cache key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -307,6 +329,10 @@ fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+fn is_default_python_resolver(value: &PythonResolver) -> bool {
+    *value == PythonResolver::default()
+}
+
 impl FileResolvedRefs {
     /// A resolution record carrying the current schema version and language, ready to fill.
     pub fn new(language: impl Into<String>) -> Self {
@@ -316,6 +342,7 @@ impl FileResolvedRefs {
             ruleset: 0,
             language: language.into(),
             precise: false,
+            python_resolver: PythonResolver::default(),
             dialect: String::new(),
             engine: None,
             degraded_reason: None,
@@ -382,5 +409,25 @@ mod tests {
                 module_only: true,
             }
         );
+    }
+
+    #[test]
+    fn the_ty_engines_have_stable_names() {
+        assert_eq!(ResolveEngine::Ty.as_str(), "ty");
+        assert_eq!(ResolveEngine::TyStackgraph.as_str(), "ty_stackgraph");
+    }
+
+    #[test]
+    fn the_default_python_resolver_stamp_is_not_serialized_and_another_round_trips() {
+        let mut refs = FileResolvedRefs::new("python");
+        let default_bytes = rmp_serde::to_vec_named(&refs).expect("encode");
+        assert!(
+            !default_bytes.windows(15).any(|w| w == b"python_resolver"),
+            "a blob under the default mode is byte-identical to one written before the stamp existed"
+        );
+        refs.python_resolver = PythonResolver::Hybrid;
+        let bytes = rmp_serde::to_vec_named(&refs).expect("encode");
+        let back: FileResolvedRefs = rmp_serde::from_slice(&bytes).expect("decode");
+        assert_eq!(back.python_resolver, PythonResolver::Hybrid);
     }
 }
