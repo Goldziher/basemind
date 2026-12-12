@@ -10,7 +10,6 @@ use crate::git::GitError;
 use crate::scan_evidence::{
     PHASE_CANDIDATES, PHASE_EXTRACT, PHASE_FLUSH, PHASE_LANES, PHASE_PURGE, PHASE_RESOLVE, ScanBreadcrumb,
 };
-#[cfg(feature = "documents")]
 use crate::scan_retrieval::PendingDocBatch;
 use crate::scanner_candidates::candidates_for_source;
 
@@ -216,7 +215,6 @@ impl ScanStats {
 
 /// The single end-of-drive line that replaces a warning per deferred document; `None` when nothing was
 /// deferred. Per-file detail stays at debug level.
-#[cfg(feature = "documents")]
 pub(crate) fn deferral_summary(deferred: usize, phase_budget_secs: u64) -> Option<String> {
     (deferred > 0).then(|| {
         format!(
@@ -237,19 +235,18 @@ pub struct FileResult {
     /// stashes the entry here; the single-threaded apply loop drains it into the store.
     /// Not part of the public surface — always `None` once `apply_outcomes` returns.
     pub(crate) upsert: Option<FileEntry>,
-    /// Internal: buffered document batch when this file went through the xberg branch.
-    /// Drained by the single-threaded `flush_document_batches` pass into LanceDB.
-    #[cfg(feature = "documents")]
+    /// Internal: buffered document batch when this file went through the document branch.
+    /// Drained by the single-threaded `flush_document_batches` pass into LanceDB. A build without
+    /// the document tier has no lane that writes rows, so it leaves this `None`.
+    #[cfg_attr(not(feature = "documents"), allow(dead_code))]
     pub(crate) doc_batch: Option<PendingDocBatch>,
     /// Internal: buffered [`DocEntry`] for the document tier (the doc analogue of `upsert`). The
     /// parallel `scanner_docs_lane::process_doc` stashes it; the apply loop drains it into
     /// `index.doc_files` so the next scan can skip unchanged docs and the blob GC keeps the
     /// `.doc.msgpack` cache alive.
-    #[cfg(feature = "documents")]
     pub(crate) doc_upsert: Option<crate::store::DocEntry>,
     /// Internal: buffered timeout tombstone for a document that overran its extraction budget; the
     /// apply loop drains it into `index.doc_tombstones`.
-    #[cfg(feature = "documents")]
     pub(crate) doc_tombstone: Option<crate::store_doc_tombstone::DocTombstone>,
     /// Internal: buffered code-chunk batch when this source file went through the code-search
     /// branch. Drained by the single-threaded `VectorStore::write_code_rows` pass into LanceDB.
@@ -265,11 +262,8 @@ impl FileResult {
             path,
             status,
             upsert: None,
-            #[cfg(feature = "documents")]
             doc_batch: None,
-            #[cfg(feature = "documents")]
             doc_upsert: None,
-            #[cfg(feature = "documents")]
             doc_tombstone: None,
             #[cfg(feature = "code-search")]
             code_batch: None,
@@ -292,7 +286,6 @@ pub enum FileStatus {
     /// The document-tier counterpart of [`FileStatus::Unchanged`]: the doc entry is current. Kept
     /// distinct so the stale purge never mistakes a current document for a current code entry (a
     /// path that changed tier would otherwise keep its old entry alive in the other tier).
-    #[cfg(feature = "documents")]
     DocUnchanged,
     Removed,
     SkippedTooLarge {
@@ -315,7 +308,6 @@ pub enum FileStatus {
     /// File was non-source but went through the xberg document tier instead of being
     /// dropped at `SkippedNoLang`. `chunk_count` reflects how many chunks were extracted;
     /// `embedding_dim` is the vector dimension (zero when embeddings were disabled).
-    #[cfg(feature = "documents")]
     DocIndexed {
         chunk_count: usize,
         embedding_dim: u16,
@@ -335,15 +327,12 @@ pub enum FileStatus {
     },
     /// Subset of ExtractFailed: document extraction overran `[documents] extraction_timeout_secs`
     /// and was abandoned.
-    #[cfg(feature = "documents")]
     DocTimedOut,
     /// The document already timed out, unchanged, under the same extraction limits: skipped without
     /// a retry (counted as `docs_tombstoned`). Editing the file or changing the limits retries it.
-    #[cfg(feature = "documents")]
     DocTombstoned,
     /// The document was not extracted because the document-phase budget is spent or the abandoned-thread
     /// cap is reached (counted as `docs_deferred`). Not a failure: the next scan picks it up.
-    #[cfg(feature = "documents")]
     DocDeferred,
 }
 
@@ -703,7 +692,6 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         .map(|k| k.to_str_lossy().into_owned())
         .collect();
 
-    #[cfg(feature = "documents")]
     let doc_stale: Vec<String> = store
         .index
         .doc_files
@@ -714,7 +702,6 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     // A tombstone outlives the failed extraction on purpose, but not the file: drop the ones whose path
     // is no longer a candidate of this full pass.
-    #[cfg(feature = "documents")]
     if !store.index.doc_tombstones.is_empty() {
         let live: ahash::AHashSet<&str> = candidates.iter().map(String::as_str).collect();
         store.retain_doc_tombstones(|rel| live.contains(rel.to_str_lossy().as_ref()));
@@ -722,11 +709,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 
     // A path in both "stale code entry" and "seen as document" (or the reverse) changed tier. Counted
     // here, where both sets are still alive, so the report can say a migration happened.
-    #[cfg(feature = "documents")]
-    {
-        report.stats.tier_migrated = stale.iter().filter(|k| driven.doc_seen.contains(k.as_str())).count()
-            + doc_stale.iter().filter(|k| driven.seen.contains(k.as_str())).count();
-    }
+    report.stats.tier_migrated = stale.iter().filter(|k| driven.doc_seen.contains(k.as_str())).count()
+        + doc_stale.iter().filter(|k| driven.seen.contains(k.as_str())).count();
 
     // The path sets have done their job; only the metadata-only batch descriptors outlive them.
     let DriveOutcome {
@@ -898,6 +882,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     });
     #[cfg(feature = "documents")]
     crate::scanner_integrity::remove_docs_and_flush(store, config, &filters, &scope, &doc_stale)?;
+    #[cfg(not(feature = "documents"))]
+    crate::scanner_docs_component::purge_entries(store, &doc_stale);
     run_optional_lane(LANE_BM25_STATS, || {
         crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, true)
     });

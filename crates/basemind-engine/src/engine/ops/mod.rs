@@ -68,6 +68,8 @@ mod deadcode_resolved;
 mod deadcode_rust;
 mod deadcode_symbols;
 mod docs_search;
+#[cfg(not(feature = "documents"))]
+mod docs_search_keyword;
 mod explain;
 pub mod find_files;
 mod graph_report;

@@ -255,6 +255,23 @@ pub(super) fn sync_git_history_after_scan(
     }
 }
 
+/// The retrieval a CLI pass writes through: the host's store when an installed component owns the
+/// workspace's vectors (ADR-0065), this build's otherwise.
+pub(crate) fn store_retrieval(
+    root: &std::path::Path,
+    store: &basemind::store::Store,
+) -> basemind::scan_retrieval::Retrieval {
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    {
+        basemind::retrieval_wiring::backend_for(root, &store.identity.group)
+    }
+    #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+    {
+        let _ = (root, store);
+        basemind::retrieval_wiring::backend()
+    }
+}
+
 /// Run a full scan, reporting each file as `output` says as the scan absorbs it. `embed` says
 /// whether the scan embeds as it goes or leaves the vectors to the background pass.
 ///
@@ -274,17 +291,12 @@ pub(super) fn scan_streaming(
     // through the git-history sync and until exit.
     #[cfg(feature = "intelligence")]
     let _embed_pass = basemind::embeddings::begin_embed_pass();
+    // The store this pass writes through: the host's when an installed component owns the
+    // workspace's vectors, this build's otherwise (ADR-0065). The CLI is a writer like the daemon,
+    // and a pass that skipped this would fill a store the searches never read.
+    let retrieval = store_retrieval(root, store);
     let report = output.observed(|observer| {
-        basemind::scanner::scan_with_observer(
-            root,
-            store,
-            config,
-            source,
-            embed,
-            cancel,
-            observer,
-            basemind::retrieval_wiring::backend(),
-        )
+        basemind::scanner::scan_with_observer(root, store, config, source, embed, cancel, observer, retrieval)
     })?;
     basemind::metrics::record_store_size(&store.basemind_dir);
     Ok(report)
