@@ -131,7 +131,7 @@ fn write_workspace(workspaces: &Path, name: &str, group: Option<&str>, index: Op
 }
 
 fn survey_for(workspaces: &Path) -> SeedVerdict {
-    survey(workspaces, "own", GROUP, TREE, &builder())
+    locate(workspaces, "own", GROUP, TREE, &builder()).0
 }
 
 #[test]

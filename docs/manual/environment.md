@@ -78,7 +78,7 @@ and `queued` under `admission`.
 
 | Variable | Default | Scope | Effect |
 |---|---|---|---|
-| `BASEMIND_OFFLINE` | off | CLI, daemon, launcher | Never download a grammar, a component or a model, for this process and the daemon it starts; a missing one is an error naming it. Sets `HF_HUB_OFFLINE` for the models. The npm and pip installers run before basemind and still download an uncached binary. |
+| `BASEMIND_OFFLINE` | off | CLI, daemon, launcher | Never download a grammar, a component or a model, for this process and the daemon it starts; a missing one is an error naming it. Sets `HF_HUB_OFFLINE` for the models, and maps onto the engine's `models.offline` policy (as do `HF_HUB_OFFLINE` and `HUGGINGFACE_HUB_OFFLINE` set true), under which the embedder and reranker refuse an uncached model with an error naming it and `basemind models prefetch`. The npm and pip installers run before basemind and still download an uncached binary. |
 | `BASEMIND_RELEASE_BASE_URL` | GitHub | launcher, CLI, daemon | Download releases and component archives from a mirror instead of GitHub (`https://`, `file:///` or a loopback `http://` URL; layout in `docs/network.md`). |
 | `BASEMIND_COMPONENT_STORE` | none | CLI, daemon | Read-only component stores searched before the cache, separated like `PATH`. Each is verified once per process, on first use, never written, and refused when another user could replace its contents. |
 | `BASEMIND_COMPONENT_CACHE` | `<data home>/components` | CLI, daemon | Writable component cache root. An override runs without alef's verified stamp. |
@@ -133,7 +133,7 @@ threads, so a scan of many unchanged files does not spend its system time on per
 | `BASEMIND_GH_INDEX` | on | CLI, daemon | False turns the git-history index off; history queries then walk git. |
 | `BASEMIND_GIT_DISCOVER_PARENTS` | off | CLI, daemon | True indexes an ancestor repository's history for a workspace that is a subdirectory of it. |
 | `BASEMIND_GRAMMAR_OFFLINE` | off | CLI, daemon | Never download a grammar; a missing one is reported instead. Takes the values `BASEMIND_OFFLINE` takes. |
-| `BASEMIND_MODEL_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the embedding and reranker model cache; a relative path is resolved against the current directory. The engine's `EngineConfig::models.cache_dir` is the same setting for a library user. |
+| `BASEMIND_MODEL_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the embedding and reranker model cache; a relative path is resolved against the current directory. The engine's `EngineConfig::models.cache_dir` is the same setting for a library user, and `EngineConfig::models.offline` the offline policy. |
 | `BASEMIND_TOKENIZER_CACHE_DIR` | Hugging Face default (`HF_HUB_CACHE`, `HF_HOME`, the platform cache) | CLI, daemon | Base directory of the tokenizer cache, exported to the Hugging Face client as `HF_HUB_CACHE` because the tokenizer download takes no directory of its own. A model without `BASEMIND_MODEL_CACHE_DIR` follows it. A relative path is resolved against the current directory. |
 | `BASEMIND_RESOLVE_WARM` | on | CLI, daemon | `off` skips the reference-resolution warm-up during a scan, for measuring a scan without it. |
 | `BASEMIND_PARSE_TIMEOUT_MS` | `5000` | CLI, daemon | Time after which parsing one file is abandoned. |
@@ -150,6 +150,7 @@ threads, so a scan of many unchanged files does not spend its system time on per
 | `BASEMIND_DOCUMENT_WORKERS` | `4` | CLI, daemon | Most extraction worker processes alive at once when isolation is `process`. A positive integer; unset: `[documents] workers` in the user settings file. |
 | `BASEMIND_DOCUMENT_WORKER_MEMORY_MB` | `4096` | CLI, daemon | Address-space ceiling of one extraction worker, in MiB (`0` disables it). Applied as `RLIMIT_AS` on Unix; macOS rejects a finite limit and runs the worker without one; Windows uses a job object's process-memory limit. Unset: `[documents] worker_memory_mb` in the user settings file. Operator-only: the value in a repository's `basemind.toml` is ignored. A worker ended by the ceiling fails one document (`worker_limit`) and the scan continues. |
 | `BASEMIND_DOCUMENT_WORKER_CPU_SECS` | `600` | CLI, daemon | CPU seconds one extraction worker may consume (`0` disables it). Applied as `RLIMIT_CPU` on Unix; Windows uses a job object's per-process user-time limit. Unset: `[documents] worker_cpu_secs` in the user settings file. Operator-only, and a worker ended by the ceiling fails one document (`worker_limit`). |
+| `BASEMIND_DOCUMENT_WORKER_SANDBOX` | `auto` | CLI, daemon | Whether an extraction worker sandboxes itself: `auto` applies every layer the platform offers and logs the ones it lacks, `require` makes a worker without every layer refuse its documents, `off` disables the sandbox. Landlock and seccomp on Linux, a Seatbelt profile on macOS, a low integrity level and a job object on Windows; see [Isolating document extraction](documents.md#the-worker-sandbox). Unset: `[documents] worker_sandbox` in the user settings file. Operator-only. |
 | `BASEMIND_EMBED_BACKGROUND` | on | CLI | False stops `basemind scan` from starting the background worker: the vectors it leaves owed wait for the hidden `embed-worker` command, a later scan or the daemon, and the scan builds the git-history index itself before it returns. |
 | `BASEMIND_GIT_DELTA_CACHE_BYTES` | `8388608` | CLI, daemon | Git's delta-base cache per repository; `0` disables it. |
 | `BASEMIND_BLAME_MAX_BYTES` | `1048576` | CLI, daemon | A larger file is not blamed. |
@@ -237,6 +238,7 @@ isolate = "process"   # as BASEMIND_DOCUMENTS_ISOLATE; "thread" is the default
 workers = 4           # as BASEMIND_DOCUMENT_WORKERS
 worker_memory_mb = 4096   # as BASEMIND_DOCUMENT_WORKER_MEMORY_MB; 0 disables the ceiling
 worker_cpu_secs = 600     # as BASEMIND_DOCUMENT_WORKER_CPU_SECS; 0 disables the ceiling
+worker_sandbox = "auto"   # as BASEMIND_DOCUMENT_WORKER_SANDBOX; "auto", "off" or "require"
 
 [ocr]
 tessdata_dir = "/opt/tessdata"   # as BASEMIND_TESSDATA_DIR

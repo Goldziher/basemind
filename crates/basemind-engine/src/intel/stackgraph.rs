@@ -1,6 +1,6 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
@@ -73,13 +73,15 @@ const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
 /// The Go name-binding rules.
 const GO_TSG: &str = include_str!("tsg/go.tsg");
+/// The C name-binding rules. `#include` imports and file-scope exports are the extractor's.
+const C_TSG: &str = include_str!("tsg/c.tsg");
 /// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
 const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 /// The Protocol Buffers name-binding rules. `import` statements are the file-import graph's.
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 9] = [
+const TSG_LANGS: [&str; 10] = [
     "python",
     "java",
     "bash",
@@ -87,6 +89,7 @@ const TSG_LANGS: [&str; 9] = [
     "hcl",
     "terraform",
     "go",
+    "c",
     "starlark",
     "proto",
 ];
@@ -145,6 +148,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
         "go" => Some(normalize_newlines(GO_TSG)),
+        "c" => Some(normalize_newlines(C_TSG)),
         "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         "proto" => Some(normalize_newlines(PROTO_TSG)),
         _ => None,
@@ -630,6 +634,7 @@ fn extract_exports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
     let Some(export_idx) = query.capture_index_for_name("export") else {
         return;
     };
+    let storage_idx = query.capture_index_for_name("storage");
 
     let mut cursor = tree_sitter::QueryCursor::new();
     let mut matches = cursor.matches(&query, root, source);
@@ -637,12 +642,26 @@ fn extract_exports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
         let Some(node) = m.captures().iter().find(|c| c.index == export_idx).map(|c| c.node) else {
             continue;
         };
+        if is_static(m.captures(), storage_idx, source) {
+            continue;
+        }
         let Ok(name) = node.utf8_text(source) else { continue };
         out.exports.push(ExportEdge {
             name: name.to_string(),
             name_start: node.start_byte() as u32,
         });
     }
+}
+
+/// True when a match of an export query carries a `static` storage-class specifier: a name only
+/// this file can see, which no other file imports. `storage_idx` is the query's `@storage` capture.
+fn is_static(captures: &[tree_sitter::QueryCapture<'_>], storage_idx: Option<u32>, source: &[u8]) -> bool {
+    storage_idx.is_some_and(|idx| {
+        captures
+            .iter()
+            .filter(|capture| capture.index == idx)
+            .any(|capture| capture.node.utf8_text(source) == Ok("static"))
+    })
 }
 
 /// Extract import local-name bindings with a cached per-language tree-sitter query.
@@ -656,10 +675,11 @@ fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
     use streaming_iterator::StreamingIterator;
 
     let Some(query) = import_query(lang) else { return };
-    let Some(local_idx) = query.capture_index_for_name("local") else {
-        return;
-    };
+    let local_idx = query.capture_index_for_name("local");
     let module_idx = query.capture_index_for_name("module");
+    if local_idx.is_none() && module_idx.is_none() {
+        return;
+    }
     let imported_idx = query.capture_index_for_name("imported");
 
     let mut cursor = tree_sitter::QueryCursor::new();
@@ -670,6 +690,21 @@ fn extract_imports(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, out
                 .map(|c| c.node)
         };
         let text_of = |idx: Option<u32>| node_of(idx).and_then(|node| node.utf8_text(source).ok());
+        // An import that binds no name (`#include "x.h"`) has a `@module` and no `@local`: a file
+        // edge for the import graph, anchored at the specifier.
+        let Some(local_idx) = local_idx else {
+            if let (Some(module_node), Some(specifier)) = (node_of(module_idx), text_of(module_idx)) {
+                out.imports.push(ImportEdge {
+                    local: String::new(),
+                    specifier: specifier.to_string(),
+                    imported: None,
+                    is_type: false,
+                    local_start: module_node.start_byte() as u32,
+                    module_only: true,
+                });
+            }
+            continue;
+        };
         let Some(local_node) = node_of(Some(local_idx)) else {
             continue;
         };
@@ -703,6 +738,7 @@ fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
              (import_statement name: (aliased_import name: (dotted_name) @module alias: (identifier) @local))"
         }
         "java" => "(import_declaration (scoped_identifier name: (identifier) @local @imported) @module)",
+        "c" => "(preproc_include path: (string_literal (string_content) @module))",
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
@@ -720,6 +756,28 @@ fn export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     static EXPORT_QUERIES: LazyLock<OnceMap<LangId, Option<Arc<tree_sitter::Query>>>> = LazyLock::new(OnceMap::default);
     EXPORT_QUERIES.get_or_init(lang, || build_export_query(lang))
 }
+
+/// The names a C file declares at file scope that another file can use: functions and variables
+/// without `static` (prototypes included, as a header declares what a source file defines), typedef
+/// names, and macros. `@storage` collects the storage-class specifiers, which `extract_exports`
+/// reads to leave a `static` name out. A declaration inside `#if` is not listed.
+const C_EXPORTS: &str = "\
+(translation_unit (function_definition (storage_class_specifier)* @storage \
+    declarator: (function_declarator declarator: (identifier) @export)))\n\
+(translation_unit (function_definition (storage_class_specifier)* @storage \
+    declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @export))))\n\
+(translation_unit (declaration (storage_class_specifier)* @storage \
+    declarator: (function_declarator declarator: (identifier) @export)))\n\
+(translation_unit (declaration (storage_class_specifier)* @storage declarator: (identifier) @export))\n\
+(translation_unit (declaration (storage_class_specifier)* @storage \
+    declarator: (pointer_declarator declarator: (identifier) @export)))\n\
+(translation_unit (declaration (storage_class_specifier)* @storage \
+    declarator: (array_declarator declarator: (identifier) @export)))\n\
+(translation_unit (declaration (storage_class_specifier)* @storage \
+    declarator: (init_declarator declarator: (identifier) @export)))\n\
+(translation_unit (type_definition declarator: (type_identifier) @export))\n\
+(translation_unit (preproc_def name: (identifier) @export))\n\
+(translation_unit (preproc_function_def name: (identifier) @export))";
 
 fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
     let src = match lang {
@@ -750,6 +808,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
                 (record_declaration name: (identifier) @export)\n\
                 (enum_declaration name: (identifier) @export)]))"
         }
+        "c" => C_EXPORTS,
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;

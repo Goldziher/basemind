@@ -36,7 +36,6 @@ mod admission;
 mod documents;
 mod proxy;
 mod rss;
-#[cfg(feature = "intelligence")]
 mod semantic;
 mod sidecar;
 mod supervisor;
@@ -56,7 +55,6 @@ pub use documents::DocumentHelperProxy;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub(crate) use proxy::component_in_reason;
 pub use proxy::{HelperProxy, ModuleHelperProxy};
-#[cfg(feature = "intelligence")]
 pub use semantic::SemanticHelperProxy;
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
 pub use supervisor::{BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, Supervisor, SupervisorOptions};

@@ -125,6 +125,12 @@ impl Reranker for XbergReranker {
                 self.preset
             )));
         }
+        crate::model_cache::require_cached(
+            &crate::config::engine::model_policy(),
+            crate::models::ModelKind::Reranker,
+            &self.preset,
+        )
+        .map_err(|error| RetrievalError::ModelUnavailable(error.to_string()))?;
         let config = xberg::core::config::RerankerConfig {
             model: xberg::core::config::RerankerModelType::Preset {
                 name: self.preset.clone(),
