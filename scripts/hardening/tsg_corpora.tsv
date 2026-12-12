@@ -1,0 +1,12 @@
+# The corpora of the stack-graph ruleset sweep (docs/hardening.md, tests/tsg_sweep.rs), each pinned to a
+# commit so an upstream push cannot move a measured rate. Move a pin deliberately, in its own commit.
+# Columns (tab-separated): sweep language (the suffix of BASEMIND_TSG_CORPUS_<LANG>, lower case), clone URL,
+# commit, fetch depth (a number: a shell `read` drops an empty tab-separated field).
+java	https://github.com/google/guava.git	2e8ff114fd8385e5308e5b170bf746b718c9f467	1
+csharp	https://github.com/JamesNK/Newtonsoft.Json.git	52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa	1
+go	https://github.com/hashicorp/terraform.git	ff79b3b490ca06ec4acc0003212f46a0e89c9008	1
+bash	https://github.com/nvm-sh/nvm.git	2c3c81460220c3164d991cfcd68f130dc85e25e2	1
+starlark	https://github.com/bazelbuild/bazel-skylib.git	a920cdfe02154b916b493b4ffdd08087f0498fc7	1
+hcl	https://github.com/terraform-aws-modules/terraform-aws-vpc.git	de96717ffa9ef9315ea14687055c0d53f85db5c6	1
+terraform	https://github.com/terraform-aws-modules/terraform-aws-vpc.git	de96717ffa9ef9315ea14687055c0d53f85db5c6	1
+proto	https://github.com/googleapis/googleapis.git	b958589b4265234f5052c120077ca729f9e372e7	1
