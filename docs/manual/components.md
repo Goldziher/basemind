@@ -41,8 +41,14 @@ is bit equality with the core's own embedding for a dynamically quantized preset
 which both sides run one text at a time, with the default CPU execution provider; a preset that is
 not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
 embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
-gets this component's CPU vectors, so the last bits are not promised to match. The vector store
-stays in the core in this slice; moving it is the next decision (#857).
+gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds.
+
+Which store a workspace uses is the deployment's choice (ADR-0065). With
+`BASEMIND_COMPONENT_VECTOR_STORE=1` and a repository whose `[components]` does not disable `semantic`,
+the workspace's scans write their code and document rows through the helper and every search reads
+them back from it; the core opens no dataset of its own. Without the variable the core keeps and
+writes its own LanceDB store, so the default path is unchanged.
 
 ## `basemind component`
 

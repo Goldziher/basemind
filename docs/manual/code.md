@@ -151,13 +151,16 @@ names (`var.region` is a use of `variable "region"`), and a module `source` with
 an import row. Both have a file-import resolver: a shell `source ./lib.sh` is an edge to the script
 (tried beside the importer, then from the repository root; a path under `/` or `~` is external), and a
 module `source` is an edge to every `.tf` and `.tofu` file of the directory it names, so `importers`
-and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby and Swift have file-import resolvers too. C#,
+and `cycles` see them. C#, Kotlin, Scala, PHP, Ruby, Lua and Swift have file-import resolvers too. C#,
 Kotlin and Scala resolve an import to the files declaring the namespace or package (and, when the
 imported type is known, only the file declaring it), indexed from each file's L1 `namespace` /
 `package` row. PHP first maps a `use` through the PSR-4 roots of the nearest `composer.json`, then
 through the same namespace index. Ruby resolves `require_relative` beside the importer and `require`
 under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
-gem, not an unresolved file. Swift maps `import Foo` to the directory of the `Foo` target in the
+gem, not an unresolved file. Lua resolves a `require("a.b")` with a literal name to `a/b.lua` or
+`a/b/init.lua` from the repository root; a `.luarc.json` `runtime.path` replaces those templates, and
+each `workspace.library` directory adds its own (a template outside the repository is ignored, and a
+`require` matching no file is a rock or the standard library, so external). Swift maps `import Foo` to the directory of the `Foo` target in the
 nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
 declares it. SQL carries relations too: a query, view or function body is a call site on
 each table it reads or writes (`FROM`, `JOIN`, `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`), and

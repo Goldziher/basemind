@@ -23,9 +23,8 @@
 #![cfg(feature = "documents")]
 
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-use ahash::AHashSet;
 use anyhow::Context as _;
 use xberg::core::mime;
 use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingPreset};
@@ -33,7 +32,6 @@ use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingPreset};
 use crate::config::{DocumentsConfig, ResourcesConfig};
 use crate::extract::ExtractError;
 use crate::extract::doc::{DocBlobs, DocConfig, FileMapDoc, extract_doc};
-use crate::extract::doc_guard::ChunkCutovers;
 use crate::hashing::{self, Hash};
 use crate::scan_retrieval::PendingDocBatch;
 use crate::scanner::EmbedMode;
@@ -60,167 +58,28 @@ pub(crate) fn preset_dim(name: &str) -> anyhow::Result<u16> {
         .with_context(|| format!("preset {name} dimensions {} exceeds u16", preset.dimensions))
 }
 
-/// Translate the project-level `[documents]` config into the xberg-facing
-/// [`DocConfig`] the extractor expects. Pulled out so the wiring in
-/// `process_file` stays a single call.
-pub(crate) fn doc_config_from(cfg: &DocumentsConfig, resources: &ResourcesConfig, embed: bool) -> DocConfig {
-    DocConfig {
-        max_pages: cfg.max_pages,
-        extraction_timeout_secs: cfg.extraction_timeout_secs,
-        max_abandoned_extractions: cfg.max_abandoned_extractions,
-        phase: None,
-        max_chunks_per_document: cfg.max_chunks_per_document,
-        chunk_cutovers: ChunkCutovers {
-            markdown_bytes: cfg.markdown_chunk_max_bytes,
-            plain_text_bytes: cfg.plain_text_chunk_max_bytes,
-        },
-        max_characters: cfg.max_characters,
-        overlap: cfg.overlap,
-        embedding_preset: Some(cfg.embedding_preset.clone()),
-        embed,
-        language: cfg.language.clone(),
-        keywords: cfg.keywords.clone(),
-        ner: cfg.ner.clone(),
-        summarization: cfg.summarization.clone(),
-        embed_max_threads: resources.effective_embed_threads(cfg.embed_max_threads),
-        embed_batch_size: resources.embed_batch_size,
-        document_models: resources.document_models,
-        onnx_provider: resources.onnx_provider,
-        max_archive_bytes: usize::try_from(cfg.max_archive_bytes).unwrap_or(usize::MAX),
-        max_archive_entries: cfg.max_archive_entries,
-        isolation: crate::config::engine::with(|engine| engine.doc_isolation.mode),
-    }
+/// The helper-facing [`DocConfig`] this configuration asks for. The ungated component lane owns the
+/// translation ([`crate::scanner_docs_component::doc_config_from`]) so both lanes store what the same
+/// configuration says; this build asks for vectors, which only it can produce.
+pub(crate) use crate::scanner_docs_component::doc_config_from;
+
+/// The MIME type of `abs` as the document tier's detector reports it: the extension table, then
+/// `mime_guess`. The ungated lane answers the same question from
+/// [`crate::scanner_docs_admission::document_mime`], and the parity tests compare the two.
+pub(crate) fn detect_document_mime(abs: &Path) -> Option<String> {
+    mime::detect_mime_type(abs, false).ok()
 }
 
-/// Archive / compressed-container extensions. ALWAYS rejected: xberg's archive extractor is not
-/// compiled in (recursively unpacking and embedding every entry was the observed 1119%-CPU / 15 GB
-/// footgun), and `documents.extract_archives` is accepted but inert. This extension floor is the
-/// primary guard because `mime::detect_mime_type` is extension-based and several of these
-/// (`.jar/.whl/.war/...`) collapse to `application/octet-stream` via the `mime_guess` fallback, so a
-/// MIME-only denylist would miss them.
-const ARCHIVE_EXTENSIONS: &[&str] = &[
-    "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "zstd", "7z", "rar", "lz", "lz4", "lzma", "br",
-    "cab", "ar", "iso", "dmg", "jar", "war", "ear", "apk", "whl", "egg", "deb", "rpm", "nupkg", "pkg", "msi", "crate",
-];
-
-/// Native / compiled-binary extensions. ALWAYS rejected — these carry no extractable text.
-const BINARY_EXTENSIONS: &[&str] = &[
-    "so", "dylib", "dll", "a", "o", "obj", "bin", "exe", "wasm", "class", "pyc", "pyo", "pyd", "node", "pack", "idx",
-];
-
-/// Document formats temporarily rejected because xberg 1.0.14 routes them through biblib 0.4.3's
-/// vulnerable quick-xml 0.37 parser (RUSTSEC-2026-0194). Remove with the matching MIME guard once
-/// xberg #1398 ships its already-landed biblib 0.8 / quick-xml 0.41 dependency update.
-const UNSAFE_DOCUMENT_EXTENSIONS: &[&str] = &["enw"];
-
-/// MIME counterpart to [`UNSAFE_DOCUMENT_EXTENSIONS`]. Keeping both guards makes the rejection
-/// explicit even if xberg's extension-based MIME detection learns another EndNote XML suffix.
-const UNSAFE_DOCUMENT_MIME: &[&str] = &["application/x-endnote+xml"];
-
-/// Archive MIME denylist (belt-and-suspenders with [`ARCHIVE_EXTENSIONS`]) — catches content-typed
-/// archives xberg maps to a real archive MIME. Entries ending in `/` are prefix matches (see
-/// [`matches_mime`]).
-const ARCHIVE_MIME: &[&str] = &[
-    "application/zip",
-    "application/x-tar",
-    "application/gzip",
-    "application/x-7z-compressed",
-    "application/java-archive",
-    "application/vnd.rar",
-];
-
-/// Binary MIME denylist — the unambiguously non-extractable native-binary + audio/video/font
-/// families. ALWAYS rejected. `image/` is deliberately NOT listed here: with the OCR tier compiled
-/// in, xberg extracts text from images. Without it they are denied separately, see
-/// [`is_denied_binary_or_archive`].
-const BINARY_MIME: &[&str] = &[
-    "application/wasm",
-    "application/x-executable",
-    "application/x-sharedlib",
-    "application/x-mach-binary",
-    "application/octet-stream",
-    "audio/",
-    "video/",
-    "font/",
-];
-
-/// Lazily-initialized `AHashSet` view of `exts`, built once and reused across all scanner threads.
-///
-/// Replaces the O(n) `slice::contains` call in [`is_denied_binary_or_archive`] with an O(1) hash
-/// lookup. The `OnceLock` ensures thread-safe initialisation.
-fn ext_set(
-    cell: &'static OnceLock<AHashSet<&'static str>>,
-    exts: &'static [&'static str],
-) -> &'static AHashSet<&'static str> {
-    cell.get_or_init(|| exts.iter().copied().collect())
-}
-
-fn archive_ext_set() -> &'static AHashSet<&'static str> {
-    static SET: OnceLock<AHashSet<&'static str>> = OnceLock::new();
-    ext_set(&SET, ARCHIVE_EXTENSIONS)
-}
-
-fn binary_ext_set() -> &'static AHashSet<&'static str> {
-    static SET: OnceLock<AHashSet<&'static str>> = OnceLock::new();
-    ext_set(&SET, BINARY_EXTENSIONS)
-}
-
-/// True when a file must be skipped by the document tier because it is unsafe to parse, a binary
-/// blob, an archive / compressed container, on the user-configured `extension_denylist`, or a raster
-/// image unless `[documents.ocr] enabled` is on in a build with the OCR tier (it would be indexed
-/// with metadata and no text).
-fn is_denied_binary_or_archive(abs: &Path, mime_type: &str, cfg: &DocumentsConfig) -> bool {
-    if let Some(ext) = abs.extension().and_then(|e| e.to_str()) {
-        let ext_lower = ext.to_ascii_lowercase();
-        if UNSAFE_DOCUMENT_EXTENSIONS.contains(&ext_lower.as_str())
-            || binary_ext_set().contains(ext_lower.as_str())
-            || cfg
-                .extension_denylist
-                .iter()
-                .any(|e| crate::config::rules::normalize_extension(e) == ext_lower)
-        {
-            return true;
-        }
-        if archive_ext_set().contains(ext_lower.as_str()) {
-            return true;
-        }
-    }
-    if BINARY_MIME.iter().any(|entry| matches_mime(entry, mime_type)) {
-        return true;
-    }
-    if UNSAFE_DOCUMENT_MIME.iter().any(|entry| matches_mime(entry, mime_type)) {
-        return true;
-    }
-    if ARCHIVE_MIME.iter().any(|entry| matches_mime(entry, mime_type)) {
-        return true;
-    }
-    !(cfg.ocr.enabled && crate::extract::doc_tiers::ocr_compiled())
-        && crate::extract::doc_tiers::is_ocr_only_mime(mime_type)
-}
-
-/// Quick filter run before any xberg work happens. Returns the MIME type when the file should be
-/// document-extracted, or `None` when it should be skipped (configured-off, archive/binary, MIME
-/// unknown, MIME outside the allowlist). The type is `given` when the caller knows it (a
-/// dependency's extension-less `README`), else detected from the name.
-///
-/// The MIME allowlist is treated as "match this exact MIME OR a prefix ending
-/// in `/`" so callers can say `"image/"` to whitelist every image type.
+/// Quick filter run before any xberg work happens, with this build's detector and OCR tier. See
+/// [`crate::scanner_docs_admission::should_extract_document_with`] for the contract.
 pub(crate) fn should_extract_document_as(abs: &Path, cfg: &DocumentsConfig, given: Option<&str>) -> Option<String> {
-    if !cfg.enabled {
-        return None;
-    }
-    let mime_type = match given {
-        Some(mime_type) => mime_type.to_string(),
-        None => mime::detect_mime_type(abs, false).ok()?,
-    };
-    if is_denied_binary_or_archive(abs, &mime_type, cfg) {
-        return None;
-    }
-    if cfg.mime_allowlist.is_empty() {
-        return Some(mime_type);
-    }
-    let allowed = cfg.mime_allowlist.iter().any(|entry| matches_mime(entry, &mime_type));
-    if allowed { Some(mime_type) } else { None }
+    crate::scanner_docs_admission::should_extract_document_with(
+        abs,
+        cfg,
+        given,
+        crate::scanner_docs_admission::ocr_compiled(),
+        detect_document_mime,
+    )
 }
 
 /// [`should_extract_document_as`] with the type detected from the name.
@@ -229,14 +88,23 @@ pub(crate) fn should_extract_document(abs: &Path, cfg: &DocumentsConfig) -> Opti
     should_extract_document_as(abs, cfg, None)
 }
 
-fn matches_mime(entry: &str, mime_type: &str) -> bool {
-    if entry == mime_type {
-        return true;
-    }
-    if let Some(prefix) = entry.strip_suffix('/') {
-        return mime_type.starts_with(prefix) && mime_type.as_bytes().get(prefix.len()) == Some(&b'/');
-    }
-    false
+/// The pure settled-entry test both document lanes share, re-exported here for the callers that have
+/// always named it through this module.
+pub(crate) use crate::scanner_docs_admission::doc_entry_settled;
+
+/// The MIME matcher the admission tests drive through this module's re-exports.
+#[cfg(test)]
+pub(crate) use crate::scanner_docs_admission::matches_mime;
+
+/// The unreachable-checkout verdict for `abs` as this build answers it (the compiled OCR tier).
+#[cfg(test)]
+pub(crate) fn is_denied_binary_or_archive(abs: &Path, mime_type: &str, cfg: &DocumentsConfig) -> bool {
+    crate::scanner_docs_admission::is_denied_binary_or_archive(
+        abs,
+        mime_type,
+        cfg,
+        crate::scanner_docs_admission::ocr_compiled(),
+    )
 }
 
 /// Run xberg against `abs`, write the document blob to the content-addressed
@@ -343,31 +211,6 @@ pub(crate) fn file_stamp(abs: &Path) -> Option<(u64, i64)> {
 /// never disagree about the requirement — a disagreement is exactly the issue-#44 loop.
 pub(crate) fn doc_embed_requested(rel: &str, cfg: &DocumentsConfig, mode: EmbedMode, filters: &Filters) -> bool {
     matches!(mode, EmbedMode::Inline) && cfg.embed && filters.doc_embed_allowed(rel)
-}
-
-/// The pure (IO-free) half of the `process_doc` unchanged fast path: does a tracked entry settle the
-/// current pass without re-processing? True when the content hash and preset both match AND either
-/// the doc is embedded, a prior pass already attempted embedding (issue #44 follow-up — a failed
-/// attempt must not be re-extracted + retried every scan), or this pass does not ask to embed. The
-/// caller ANDs this with a blob-existence probe (the blob may have been GC'd out from under a
-/// still-tracked entry).
-///
-/// The entry must also carry the current `config_digest` (so a changed chunk / extraction knob
-/// re-processes the doc), and `reflush` (the embed policy changed since the last scan) sends every
-/// doc that wants vectors back through the pipeline so its rows are rebuilt from the cached blob.
-pub(crate) fn doc_entry_settled(
-    existing: &crate::store::DocEntry,
-    hash_hex: &str,
-    embedding_preset: &str,
-    embed_requested: bool,
-    config_digest: &str,
-    reflush: bool,
-) -> bool {
-    existing.hash_hex == hash_hex
-        && existing.embedding_preset == embedding_preset
-        && existing.config_digest == config_digest
-        && !(embed_requested && reflush)
-        && (existing.embedded || existing.embed_attempted || !embed_requested)
 }
 
 /// True when a cached document blob can be reused without re-extraction. When embedding is on the

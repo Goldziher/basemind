@@ -4,8 +4,8 @@
 //! arguments are accepted under the hidden `basemind memory documents`, the spelling before `docs`
 //! existed.
 //!
-//! The tool is registered in every build and gates in the body, so a build without the `documents`
-//! feature surfaces the tool's own "rebuild with --features …" error.
+//! The tool is registered in every build and decides in the body: without the `documents` feature it
+//! answers the keyword page (with a notice naming the semantic lane as unavailable).
 
 use std::io::Write;
 

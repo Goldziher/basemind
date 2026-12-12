@@ -164,12 +164,26 @@ code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 # dependency. Part of `full`; not of `slim`.
 code-intel-scip = ["basemind-engine/code-intel-scip"]
 
+# SQL analysis with sqlparser beside tree-sitter (`basemind-engine/src/extract/sql_ast.rs`, #795).
+sql-ast = ["basemind-engine/sql-ast"]
+
 # The shipped core (ADR-0063): everything that answers without a model or a heavy engine, plus the
 # component host. `full` still links every engine for parity tests and distributors; `scripts/
 # check-core-size.sh` gates this set (#844).
 slim = ["comms", "code-intel-js", "code-intel-stack"]
 
-full = ["documents", "documents-ocr", "documents-heic", "documents-ner", "memory", "comms", "code-intel", "code-intel-scip", "code-search"]
+full = [
+  "documents",
+  "documents-ocr",
+  "documents-heic",
+  "documents-ner",
+  "memory",
+  "comms",
+  "code-intel",
+  "code-intel-scip",
+  "code-search",
+  "sql-ast",
+]
 
 test-support = ["basemind-engine/test-support"]
 
@@ -484,6 +498,14 @@ required-features = ["documents"]
 
 [[test]]
 name = "doc_process_isolation"
+required-features = ["documents"]
+
+[[test]]
+name = "doc_worker_sandbox"
+required-features = ["documents"]
+
+[[test]]
+name = "doc_worker_sandbox_off"
 required-features = ["documents"]
 
 [[test]]
