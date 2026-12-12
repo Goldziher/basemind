@@ -297,6 +297,23 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The engine that resolves Lua references. `emmylua` (default) runs the EmmyLua analyzer
+    /// (feature `code-intel-lua`) and falls back to `locals` for a file it cannot analyze; `locals` is
+    /// tree-sitter scope binding only. Inert in a build without `code-intel-lua`. Takes effect on files
+    /// (re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.
+    #[serde(default)]
+    pub lua_resolver: LuaResolver,
+}
+
+/// The engine behind Lua reference resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LuaResolver {
+    /// The EmmyLua analyzer, with tree-sitter `locals` as the fallback for a file it cannot analyze.
+    #[default]
+    Emmylua,
+    /// Tree-sitter `locals` scope binding only.
+    Locals,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +331,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            lua_resolver: LuaResolver::default(),
         }
     }
 }

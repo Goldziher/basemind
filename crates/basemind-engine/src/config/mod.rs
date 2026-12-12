@@ -40,7 +40,7 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, Visibility};
+pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, LuaResolver, Visibility};
 
 pub type Config = ConfigV1;
 
@@ -382,6 +382,19 @@ pub mod tests {
         assert!(
             !overridden.code_intel.precise_resolution,
             "an explicit precise_resolution = false is honored"
+        );
+    }
+
+    #[test]
+    fn code_intel_lua_resolver_defaults_to_emmylua_and_parses_locals() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.lua_resolver, LuaResolver::Emmylua);
+        let locals = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nlua_resolver = \"locals\"\n")
+            .expect("[code_intel] lua_resolver = \"locals\" is schema-accepted");
+        assert_eq!(locals.code_intel.lua_resolver, LuaResolver::Locals);
+        assert!(
+            parse_str("\"$schema\" = \"v1\"\n[code_intel]\nlua_resolver = \"luajit\"\n").is_err(),
+            "an unknown engine is rejected"
         );
     }
 

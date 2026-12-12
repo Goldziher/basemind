@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "lua_resolver": "emmylua"
       }
     },
     "analysis": {
@@ -919,9 +920,29 @@
           "default": [
             "lib"
           ]
+        },
+        "lua_resolver": {
+          "description": "The engine that resolves Lua references. `emmylua` (default) runs the EmmyLua analyzer\n(feature `code-intel-lua`) and falls back to `locals` for a file it cannot analyze; `locals` is\ntree-sitter scope binding only. Inert in a build without `code-intel-lua`. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
+          "$ref": "#/$defs/LuaResolver",
+          "default": "emmylua"
         }
       },
       "additionalProperties": false
+    },
+    "LuaResolver": {
+      "description": "The engine behind Lua reference resolution.",
+      "oneOf": [
+        {
+          "description": "The EmmyLua analyzer, with tree-sitter `locals` as the fallback for a file it cannot analyze.",
+          "type": "string",
+          "const": "emmylua"
+        },
+        {
+          "description": "Tree-sitter `locals` scope binding only.",
+          "type": "string",
+          "const": "locals"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

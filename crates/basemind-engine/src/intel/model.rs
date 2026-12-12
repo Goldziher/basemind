@@ -60,7 +60,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
 /// - 23: Lua files record their `require` calls with a literal module name as imports, which the
 ///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
-pub const RESOLVE_EPOCH: u16 = 23;
+/// - 33: Lua files resolve through the EmmyLua analyzer when the build has `code-intel-lua`
+///   (`[code_intel] lua_resolver`): locals, upvalues, parameters and in-file globals bind to their
+///   declarations, and the blob records [`ResolveEngine::EmmyLua`].
+pub const RESOLVE_EPOCH: u16 = 33;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -72,6 +75,8 @@ pub enum ResolveEngine {
     Stackgraph,
     /// tree-sitter `locals` scope binding.
     Locals,
+    /// The EmmyLua analyzer (Lua).
+    EmmyLua,
     /// No engine produced facts for the file.
     None,
 }
@@ -119,6 +124,7 @@ impl ResolveEngine {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
             Self::Locals => "locals",
+            Self::EmmyLua => "emmylua",
             Self::None => "none",
         }
     }
