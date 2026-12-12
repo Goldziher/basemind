@@ -247,8 +247,10 @@ jobs:
           if [ "$COMPONENT_RELEASE" = "true" ] && [ "$COMPONENT_SIGNED" = "true" ]; then
             required+=("components.lock.json")
             for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-pc-windows-msvc; do
-              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz")
-              required+=("basemind-component-resolver-python-${version}-${triple}.tar.gz.cdx.json")
+              for component in resolver-python documents semantic; do
+                required+=("basemind-component-${component}-${version}-${triple}.tar.gz")
+                required+=("basemind-component-${component}-${version}-${triple}.tar.gz.cdx.json")
+              done
             done
           fi
 
@@ -398,6 +400,8 @@ jobs:
     if: ${{ !inputs.plugins-only && vars.COMPONENT_RELEASE == 'true' && always() && needs.meta.result == 'success' }}
     permissions:
       contents: read
+      # The called workflow downloads a previous run's lock artifact for reuse.
+      actions: read
     uses: ./.github/workflows/release-components.yaml
     with:
       ref: ${{ needs.meta.outputs.tag }}

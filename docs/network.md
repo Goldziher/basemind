@@ -51,10 +51,48 @@ that names it:
 - an embedding or a rerank names the model file and its repository, and the document or code-search
   tier reports itself unavailable while the rest of the index works.
 
-To prepare a machine for offline use, run `basemind lang install` for the grammars and
-`basemind models prefetch` for the models (see below), or copy the caches
-(`~/.cache/basemind/versions/`, the grammar cache that `basemind lang list` prints, and the model
-and tokenizer caches) from a machine that has them.
+To prepare a machine for offline use, build a bundle on a connected machine and install it there
+(see below), or copy the caches by hand: `~/.cache/basemind/versions/`, the grammar cache that
+`basemind lang list` prints, and the model and tokenizer caches.
+
+### Bundle a connected machine for an offline one
+
+`basemind component bundle` writes one file that carries everything the network would have
+supplied: the component archives the lock names, the lock itself, and, when asked, model files,
+Tesseract trained data and the tree-sitter grammar libraries. `basemind component install --offline
+--from <bundle>` verifies all of it before it writes anything.
+
+```sh
+# connected machine
+basemind component bundle --out basemind-bundle.tar --all \
+  --with-models balanced --with-tessdata eng --with-grammars
+# air-gapped machine
+basemind component install --offline --from basemind-bundle.tar
+```
+
+The bundle is a plain tar carrying `bundle.json` (schema version, tool version, triples, and each
+entry's archive path, size and SHA-256), `components.lock.json`, the component archives, and the
+data files when asked. It is deterministic: a second build over the same inputs writes the same
+bytes. `--triple` selects the platforms to carry (the host by default), `--components` the
+components (the repository's `[components]` set by default), and `--all` every component the lock
+lists for those triples.
+
+`install --from` takes a lock file as before and now also a bundle. For a bundle it verifies, before
+the first write, the manifest schema, every entry's path (an absolute path or one with a `..` is
+refused), size and SHA-256, and each archive's pairing with the lock it carries; then each archive
+goes through alef's install path, which checks its manifest, identity and Ed25519 signature before
+its object directory is published. The lock is verified against the keys embedded in this basemind
+when the embedded lock holds any, and against its own keys in a bootstrap build. A modified byte
+anywhere fails the command naming the entry and leaves every cache as it was. Model files land in
+the model cache, trained data in the tessdata directory and grammar libraries in the grammar cache;
+a grammar bundle records the `tree-sitter-language-pack` version it was built with and is refused by
+another version. On macOS the written files have `com.apple.quarantine` cleared after the verified
+unpack, so a bundle carried through a browser on the building machine still loads.
+
+A bundle is the offline path for components, models and grammars. The binary itself is still the
+launcher's or the package manager's job: install it on the offline machine and point `BASEMIND_BIN`
+at it. Copying the caches by hand, as described above, remains the fallback when you cannot run
+`component bundle` on the connected machine.
 
 ### Prefetch the models
 
@@ -128,7 +166,9 @@ network. A store (or the directory above it) another user could write is refused
 
 `BASEMIND_OFFLINE=1` refuses a missing component with a message naming it and
 `basemind component install <name>`; a `file://` mirror or a store still serves, because both are
-local.
+local. `basemind component bundle` builds the file that install needs, and
+`basemind component install --offline --from <bundle>` writes nothing until the whole bundle has been
+verified — see "Offline mode" above.
 
 ## How a component runs
 

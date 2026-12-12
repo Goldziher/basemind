@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use basemind_component_protocol::{FileOutcome, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen};
+use basemind_component_protocol::{ExtractOutcome, FileOutcome, PROTOCOL_VERSION, ProbeClass, ProbeRecord, ProbeSeen};
 use basemind_engine::intel::file_resolver::{FileResolver, ResolveRequest};
 use basemind_engine::intel::model::{DegradedReason, ResolveEngine};
 
 use super::fake::{FakeControl, FakeOpener, Script, describe};
-use super::supervisor::{BatchInput, SupervisorOptions};
+use super::supervisor::{BatchInput, DocumentInput, SupervisorOptions};
 use super::{ComponentLimits, HelperProxy, HostError, Limits, Supervisor};
 use crate::components::{InstallPolicy, Installed};
 
@@ -62,6 +62,127 @@ fn failure(item: &FileOutcome) -> Option<&str> {
         FileOutcome::Failed(reason) => Some(reason.as_str()),
         _ => None,
     }
+}
+
+#[test]
+fn an_extraction_batch_answers_one_outcome_per_document() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let documents = [
+        DocumentInput {
+            path: "docs/a.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"a",
+        },
+        DocumentInput {
+            path: "docs/b.md".to_owned(),
+            mime_type: "text/markdown",
+            source: b"b",
+        },
+    ];
+    let reply = supervisor.extract(COMPONENT, "xberg", &documents);
+    assert_eq!(reply.items.len(), 2);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Extracted(document) if document.text == "text of docs/a.txt"),
+        "{:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[1], ExtractOutcome::Extracted(document) if document.text == "text of docs/b.md"),
+        "{:?}",
+        reply.items
+    );
+    assert_eq!(control.batch_sizes(), vec![2]);
+}
+
+/// A document whose extraction crashes the helper fails that document only: the crash is retried
+/// once for the member in flight, and the documents after it are still served by a fresh child.
+#[test]
+fn a_crash_in_a_document_batch_fails_only_that_document() {
+    let control = control();
+    // doc 0 answers; doc 1 crashes the child, and its retry crashes the fresh one too; doc 2 is then
+    // served by the child spawned after the retry.
+    control.script([Script::Answer, Script::Crash, Script::Crash, Script::Answer]);
+    let limits = Limits {
+        max_batch_files: 1,
+        max_in_flight: 1,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let documents = [
+        DocumentInput {
+            path: "docs/a.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"a",
+        },
+        DocumentInput {
+            path: "docs/b.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"b",
+        },
+        DocumentInput {
+            path: "docs/c.txt".to_owned(),
+            mime_type: "text/plain",
+            source: b"c",
+        },
+    ];
+    let reply = supervisor.extract(COMPONENT, "xberg", &documents);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Extracted(document) if document.text == "text of docs/a.txt"),
+        "{:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[1], ExtractOutcome::Failed(reason) if reason == "error"),
+        "the crashed document is degraded: {:?}",
+        reply.items
+    );
+    assert!(
+        matches!(&reply.items[2], ExtractOutcome::Extracted(document) if document.text == "text of docs/c.txt"),
+        "the scan continues after the crash: {:?}",
+        reply.items
+    );
+}
+
+#[test]
+fn an_embedding_batch_answers_one_vector_per_text_in_order() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &["one", "two"])
+        .expect("the fake embeds");
+    assert_eq!(reply.model, "fast");
+    assert_eq!(reply.dimensions, 2);
+    assert_eq!(reply.vectors, vec![vec![0.5, 0.5], vec![0.5, 0.5]]);
+    assert_eq!(control.batch_sizes(), vec![2], "one call for the whole batch");
+}
+
+/// A batch larger than the per-call file cap is split, and its answers are concatenated in request
+/// order, so the caller pairs each vector with its own text.
+#[test]
+fn a_large_embedding_batch_is_split_and_concatenated_in_order() {
+    let control = control();
+    let limits = Limits {
+        max_batch_files: 2,
+        ..Limits::default()
+    };
+    let supervisor = supervisor(&control, limits);
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &["one", "two", "three"])
+        .expect("the fake embeds");
+    assert_eq!(reply.vectors.len(), 3);
+    assert_eq!(control.batch_sizes(), vec![2, 1]);
+}
+
+#[test]
+fn an_empty_embedding_batch_never_starts_the_child() {
+    let control = control();
+    let supervisor = supervisor(&control, Limits::default());
+    let reply = supervisor
+        .embed(COMPONENT, "xberg", "fast", &[])
+        .expect("nothing to embed");
+    assert_eq!(reply.vectors.len(), 0);
+    assert!(control.batch_sizes().is_empty(), "no call for an empty batch");
 }
 
 #[test]
@@ -288,6 +409,38 @@ fn should_forget_a_failed_install_between_passes() {
             "{policy:?} after a pass"
         );
     }
+}
+
+/// The documents proxy starts a pass the same way. The store outlives one pass under the watcher and
+/// the daemon, so a verify that failed before the component was installed is attempted again by the
+/// next drive instead of being remembered for the store's life.
+#[cfg(feature = "documents")]
+#[test]
+fn should_forget_a_failed_documents_install_between_passes() {
+    const DOCUMENTS: &str = "documents";
+    let control = control();
+    let opener = Arc::new(FakeOpener {
+        control: Arc::clone(&control),
+    });
+    let supervisor = Supervisor::for_test(options("/repo", Limits::default()), opener, Vec::new());
+    let proxy = super::DocumentHelperProxy::new(Arc::clone(&supervisor), DOCUMENTS, "xberg");
+    let documents = [DocumentInput {
+        path: "docs/a.txt".to_owned(),
+        mime_type: "text/plain",
+        source: b"a",
+    }];
+    let reply = supervisor.extract(DOCUMENTS, "xberg", &documents);
+    assert!(
+        matches!(&reply.items[0], ExtractOutcome::Failed(reason) if reason == "unavailable"),
+        "{:?}",
+        reply.items
+    );
+    assert!(supervisor.remembers_failure(DOCUMENTS));
+    basemind_engine::extract::doc_seam::DocumentExtractor::begin_pass(&proxy);
+    assert!(
+        !supervisor.remembers_failure(DOCUMENTS),
+        "the proxy reached the supervisor"
+    );
 }
 
 /// A submodule lookup carries the package file the stitch already resolved.

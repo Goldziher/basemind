@@ -15,10 +15,11 @@ the upstream stack-graphs project, maintained in-tree because upstream targets a
 tree-sitter. The fork root-caused and fixed two upstream panics and drops the C-FFI, serde,
 sqlite, and visualization modules basemind doesn't use. It backs the Python/Java half of the
 code-intelligence tier (see [Code intelligence](#code-intelligence-precise-resolution) below).
-`basemind-component-protocol` is a component's vocabulary (ADR-0063);
-`basemind-component-resolver-python` is the one engine shipped as a component today, and
-`basemind-component-conformance` drives any component binary through the producer contract
-([components-conformance.md](components-conformance.md)).
+`basemind-component-protocol` is a component's vocabulary (ADR-0063); the components shipped today
+are `basemind-component-resolver-python` (ty's module resolver), `basemind-component-documents`
+(the document tier's text extraction, #855) and `basemind-component-semantic` (the retrieval tier's
+vector computation and vector store, #857, #854), and `basemind-component-conformance` drives any
+component binary through the producer contract ([components-conformance.md](components-conformance.md)).
 
 > This document describes the system as-built. For *why* a given decision was made and which
 > alternatives were rejected, see the Architecture Decision Records in [`adr/`](adr/README.md).
@@ -232,7 +233,7 @@ src/
 │   ├── types/<area>.rs     — the operations' responses (code, files, git, grep, memory, refs,
 │   │                         search)
 │   ├── refs/, memory/      — code_refs resolution; memory notes and their vectors
-│   ├── term_index.rs, l1_cache.rs, map_cache.rs — resident term index, decoded-outline and
+│   ├── term_index.rs, term_index_disk.rs, l1_cache.rs, map_cache.rs — resident and persisted term index, decoded-outline and
 │   │                         file-map caches (max_map_cache_mb); l1_shared.rs — the
 │   │                         outline cache the daemon's hosted read stacks share
 │   └── budget.rs, cursor.rs, filters.rs, freshness.rs, pick.rs, files.rs, error.rs — the
@@ -284,8 +285,8 @@ src/
 ├── render.rs, hashing.rs, watcher.rs                   — supporting modules
 
 crates/                    — workspace members: basemind-agents (agent launch), basemind-engine,
-                             basemind-component-protocol, -resolver-python and -conformance
-                             (ADR-0063) and the vendored tree-sitter-0.26 stack-graphs fork
+                             basemind-component-protocol, -resolver-python, -documents, -semantic and
+                             -conformance (ADR-0063) and the vendored tree-sitter-0.26 stack-graphs fork
                              (stack-graphs, tree-sitter-graph, tree-sitter-stack-graphs,
                              lsp-positions)
 ```
@@ -650,6 +651,13 @@ without changing a single result:
   strings, held per file with no spans or signatures; a hit fetches its span and signature from the
   outline cache by `(path, symbol index)`, so only the returned page is decoded. It is built in the
   background when a full cache is published and patched, not rebuilt, by an incremental rescan.
+  It is also persisted (`engine/term_index_disk.rs`, `views/<view>/term_index.bin`): the first use
+  in a process reads the file instead of decoding every outline, and falls back to the build, then
+  rewrites the file, when it is missing, of another `TERM_INDEX_FORMAT`, damaged (a trailing digest
+  covers it), or stamped for a different file view (a digest of every path, content hash, language
+  and extract epoch). A whole-tree rescan rewrites it once the index has been built; an incremental
+  one only patches the resident index, so the next process rebuilds and rewrites it. A format bump
+  of the file touches nothing else, and `cache clear --component views` removes it with the view.
 
 Both are memory only: nothing is persisted or migrated.
 
