@@ -58,7 +58,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 25: Java files with a `static {}` block or a compact record constructor build instead of
+///   degrading, constructor and varargs parameters, `for` headers with an omitted part and typed or
+///   inferred lambda parameters bind, so cached Java facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 25;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
