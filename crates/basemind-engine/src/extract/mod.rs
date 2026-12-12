@@ -62,6 +62,10 @@ mod override_parity_tests;
 mod query_walk;
 mod rationale;
 mod rust_macro_items;
+#[cfg(feature = "sql-ast")]
+pub(crate) mod sql_ast;
+#[cfg(all(test, feature = "sql-ast"))]
+mod sql_ast_tests;
 mod sql_header;
 #[cfg(test)]
 mod sql_relations_tests;
@@ -224,7 +228,10 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   qualified interface as an inheritance edge, not only a bare name.
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
-pub const EXTRACT_EPOCH: u16 = 31;
+/// - 32 (only in a build with the `sql-ast` feature, which keeps 31 otherwise so a default build never
+///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
+///   `CREATE INDEX ... ON`, triggers and foreign keys.
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 32 } else { 31 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
