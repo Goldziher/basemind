@@ -506,7 +506,7 @@ fn comms_stop_waits_for_a_slow_answer_from_a_daemon_on_another_protocol() {
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("stop --json prints JSON");
     assert_eq!(
         report,
-        serde_json::json!({ "stopped": true, "force_terminated": 0 }),
+        serde_json::json!({ "stopped": true, "force_terminated": 0, "embed_workers_terminated": 0 }),
         "the daemon's own answer is what stopped it"
     );
 }

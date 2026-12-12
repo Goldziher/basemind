@@ -34,7 +34,7 @@ mod tests;
 const SAMPLES: usize = 15;
 
 /// Resolution classes `code_refs` grades a call site with.
-const RESOLUTIONS: [&str; 7] = [
+const RESOLUTIONS: [&str; 8] = [
     "same_file",
     "imported",
     "scope_resolved",
@@ -42,6 +42,7 @@ const RESOLUTIONS: [&str; 7] = [
     "name_only",
     "external",
     "path_match",
+    "name_unique",
 ];
 
 /// What a case found: counts for the false-positive and false-negative tally, the notes that say what
