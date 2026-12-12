@@ -68,7 +68,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 16: C# names lead on to their declared type, so `x.M()` on a local, field, property, parameter,
 ///   `foreach`, `catch` or pattern variable resolves through the members of the type (14 is the C
 ///   ruleset and 15 the Rust one).
-pub const RESOLVE_EPOCH: u16 = 27;
+/// - 23: Lua files record their `require` calls with a literal module name as imports, which the
+///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
+pub const RESOLVE_EPOCH: u16 = 28;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
