@@ -76,6 +76,17 @@ pub struct Store {
     /// the cross-file stitch asks it before the engine compiled into the core, so a `slim` build
     /// still resolves precise imports once the component is installed (ADR-0063).
     pub(crate) module_resolver: Option<std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>>,
+    /// The document extractor an installed component backs, if the host set one
+    /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
+    /// into the core, so a build without the extraction stack still reads documents once the
+    /// component is installed (ADR-0063, #855).
+    pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
+    /// The embedder an installed `semantic` component backs, if the host set one
+    /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the
+    /// core, so a build without the embedding stack still vectorises text once the component is
+    /// installed (ADR-0063, #857).
+    #[cfg(feature = "intelligence")]
+    pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).
@@ -178,6 +189,17 @@ pub struct Store {
     /// the cross-file stitch asks it before the engine compiled into the core, so a `slim` build
     /// still resolves precise imports once the component is installed (ADR-0063).
     pub(crate) module_resolver: Option<std::sync::Arc<dyn crate::intel::module_seam::ModuleResolver>>,
+    /// The document extractor an installed component backs, if the host set one
+    /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
+    /// into the core, so a build without the extraction stack still reads documents once the
+    /// component is installed (ADR-0063, #855).
+    pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
+    /// The embedder an installed `semantic` component backs, if the host set one
+    /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the
+    /// core, so a build without the embedding stack still vectorises text once the component is
+    /// installed (ADR-0063, #857).
+    #[cfg(feature = "intelligence")]
+    pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
     /// namespace language (see [`crate::intel::module_namespaces::NamespaceCache`]).

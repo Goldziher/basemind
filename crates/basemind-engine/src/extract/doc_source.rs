@@ -19,48 +19,7 @@ use std::path::Path;
 
 use super::DocChunk;
 
-/// How a source's lines group, which decides where a chunk may end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    /// Paragraphs and log lines.
-    Prose,
-    /// One record per line; `header` when the first line names the columns, `quoted` when a field
-    /// in double quotes may hold a line break (CSV).
-    Records { header: bool, quoted: bool },
-    /// Nested keys, by indentation.
-    Tree,
-}
-
-/// The shape of a document of `mime` when its file is its text, else `None`.
-pub(crate) fn shape(mime: &str) -> Option<Shape> {
-    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    match mime.as_str() {
-        "text/plain" => Some(Shape::Prose),
-        "text/csv" | "application/csv" => Some(Shape::Records {
-            header: true,
-            quoted: true,
-        }),
-        "text/tab-separated-values" => Some(Shape::Records {
-            header: true,
-            quoted: false,
-        }),
-        "application/x-ndjson" | "application/jsonl" | "application/x-jsonlines" => Some(Shape::Records {
-            header: false,
-            quoted: false,
-        }),
-        "application/json" | "text/json" | "application/yaml" | "application/x-yaml" | "text/yaml" | "text/x-yaml"
-        | "application/toml" | "application/x-toml" | "text/toml" | "text/x-toml" => Some(Shape::Tree),
-        _ => None,
-    }
-}
-
-/// The text of the file at `path`. `None` when it cannot be read, is not UTF-8 (UTF-16, Latin-1:
-/// xberg's decoded text is chunked instead, where a lossy decode would interleave NULs and
-/// replacement characters into every chunk), or holds only whitespace.
-pub(crate) fn read(path: &Path) -> Option<String> {
-    let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    (!text.trim().is_empty()).then_some(text)
-}
+pub(crate) use crate::extract::doc_record::{Shape, read, shape};
 
 /// Byte spans of the chunks of `text`, each at most `max_chars` characters, in order. Whitespace-only
 /// spans are dropped. O(n): each window is scanned once, and an overlap only within its own window.

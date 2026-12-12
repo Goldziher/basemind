@@ -10,6 +10,7 @@ mod const_signature_tests;
 mod csharp_parity_tests;
 #[cfg(feature = "documents")]
 pub mod doc;
+pub(crate) mod doc_component;
 #[cfg(feature = "documents")]
 pub mod doc_cost;
 #[cfg(feature = "documents")]
@@ -18,6 +19,8 @@ pub mod doc_fallback;
 pub mod doc_guard;
 #[cfg(feature = "documents")]
 pub mod doc_pool;
+pub mod doc_record;
+pub mod doc_seam;
 #[cfg(feature = "documents")]
 pub(crate) mod doc_tessdata;
 #[cfg(feature = "documents")]
@@ -209,10 +212,12 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 29: a Java class records its `extends` superclass as an inheritance edge, as it does an `implements` entry.
 /// - 30: a Java `implements` or interface `extends` list records a generic, a qualified and a generic
 ///   qualified interface as an inheritance edge, not only a bare name.
-/// - 31 (only in a build with the `sql-ast` feature, which keeps 30 otherwise so a default build never
+/// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
+///   previous pipeline is re-extracted instead of reused.
+/// - 32 (only in a build with the `sql-ast` feature, which keeps 31 otherwise so a default build never
 ///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
 ///   `CREATE INDEX ... ON`, triggers and foreign keys.
-pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 31 } else { 30 };
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 32 } else { 31 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
@@ -234,7 +239,6 @@ pub enum ExtractError {
     DocTimeout(std::time::Duration),
     /// Document extraction was not started: the document-phase budget is spent or too many timed-out
     /// extraction threads are still running. Not a verdict on the file; it is retried on the next scan.
-    #[cfg(feature = "documents")]
     #[error("document extraction deferred: {0}")]
     DocDeferred(String),
     /// The document extraction worker process failed (`[documents] isolate = "process"`): `reason` is

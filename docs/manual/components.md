@@ -9,18 +9,81 @@ A helper is an out-of-process child. The core spawns it only when a scan needs i
 archive against `components.lock.json` before it runs, and kills it on its deadline or memory
 ceiling. A crash fails that one batch; the scan carries on with the built-in engine.
 
+## Components today
+
+| Component | Covers | Engine |
+|---|---|---|
+| `resolver-python` | Import specifiers of Python sources, for the cross-file stitch | ty's module resolver |
+| `documents` | Markdown (`.md`, `.markdown`), plain text (`.txt`, `.log`) and Jupyter notebooks (`.ipynb`) | xberg |
+| `semantic` | Embedding a batch of texts with the presets `[documents] embedding_preset` selects | xberg |
+
+`documents` answers the extracted text of a file, not chunks: the core cuts what it receives with its
+own chunker, by the same rule the built-in extractor uses. A file that is its own UTF-8 text — a
+`.txt` or `.log` — is cut from the file by both paths, chunk for chunk. A text file that is not its
+own UTF-8 text (a BOM-prefixed UTF-16 `.txt`, say) is decoded by xberg and cut linearly by both, so
+its chunk boundaries match too. Markdown and notebooks are cut linearly from the helper's text, where
+the built-in path cuts them where xberg's splitter says, so their chunk boundaries can differ.
+
+A format the helper does not cover is declined, and the built-in extractor answers it. A file the
+helper tried and failed to extract — including an answer that arrived past
+`[documents] extraction_timeout_secs`, which is not used — is logged with the reason and counted as
+a degraded document, and the scan carries on with the built-in text. That fallback can fail too:
+when the built-in extraction then times out or rejects the file, the document is not indexed and is
+not counted as degraded; the scan reports it as a timed-out or failed document instead. A
+spent `[documents] phase_budget_secs` defers the document before either extractor runs. This release
+still links xberg in the core; moving the scan pipeline onto the helper is the next slice (#855).
+
+`semantic` answers the vectors of a batch of texts (a query embed is a batch of one), not chunks and
+not rows: the core hands it the texts in the order it wants vectors back, and keeps the vector
+store, the namespaces and every search. A batch the helper fails is logged with the preset and the
+install hint and embedded in process, so a missing or broken helper never fails a scan. The promise
+is bit equality with the core's own embedding for a dynamically quantized preset (the `fast` one),
+which both sides run one text at a time, with the default CPU execution provider; a preset that is
+not dynamically quantized is embedded in batches whose padded width follows the host's `[resources]
+embed_batch_size`, and a host that configures CoreML, CUDA or TensorRT in `[resources] onnx_provider`
+gets this component's CPU vectors, so the last bits are not promised to match. The helper also answers the vector-store operations over the dataset directory the core
+computes (protocol 6), so it opens an existing dataset in place and never re-embeds.
+
+Which store a workspace uses is the deployment's choice (ADR-0065). With
+`BASEMIND_COMPONENT_VECTOR_STORE=1` and a repository whose `[components]` does not disable `semantic`,
+the workspace's scans write their code and document rows through the helper and every search reads
+them back from it; the core opens no dataset of its own. Without the variable the core keeps and
+writes its own LanceDB store, so the default path is unchanged.
+
 ## `basemind component`
 
 | Command | Job |
 |---|---|
 | `component list` | Every component the lock names for this machine, its state (`installed`, `available`, `missing`, `corrupt`, `incompatible`), root, size and contracts. Grammars and models appear as data rows pointing at `basemind lang` and `basemind models`. |
-| `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy; `--from <lock>` reads a lock from a file (a bundle or mirror); `--all-for-repo` installs what this repository enables. |
+| `component install <name>…` | Download and verify one or more components. `--offline` accepts only a cached or store copy or a bundle; `--from <path>` reads a lock from a file, or a bundle from the `.tar` that `bundle` writes; `--all-for-repo` installs what this repository enables. |
 | `component update [<name>…]` | Re-download the locked artifact, replacing the cached copy. With no names, every installed component. |
 | `component remove <name>…` | Delete a copy from the writable cache. A read-only store is never touched. |
 | `component doctor [<name>…]` | Verify, spawn and handshake each component, including the identity check. Never downloads; exits 1 when one fails. |
 | `component prune` | Delete cached objects the lock no longer references. `--older-than-days N` also drops objects unused for N days. |
+| `component bundle --out <file>` | Write one deterministic tar carrying the component archives, the lock, and — with `--with-models`, `--with-tessdata`, `--with-grammars` — the model files, trained data and grammar libraries an offline machine needs. `--triple` picks the platforms (host by default), `--components` the components (the repository's set by default), `--all` every component the lock lists. A missing entry is an error naming it. |
+| `component install --offline --from <bundle>` | Install a bundle on a machine with no network. The manifest schema, every entry's path, size and SHA-256 and each archive's pairing with the lock are verified before the first write, then each archive through alef's signed install path. A modified byte fails naming the entry and writes nothing. |
 
-Every command takes `--json`. `list` and `doctor` emit a `schema_version` envelope.
+Every command takes `--json`. `list` and `doctor` emit a `schema_version` envelope; `bundle` and a
+bundle install emit the manifest or the installed files.
+
+## Offline bundles
+
+A bundle is one plain tar: `bundle.json` (schema version, tool version, triples, and each entry's
+archive path, size and SHA-256), `components.lock.json`, the component archives, and the data files
+the flags ask for. It is deterministic, so two builds over the same inputs produce the same bytes.
+
+```sh
+basemind component bundle --out basemind-bundle.tar --all --with-models balanced --with-grammars
+basemind component install --offline --from basemind-bundle.tar
+```
+
+The archive names in the lock are plain file names, and a bundle entry may only name a path inside
+the directory it belongs to: an absolute path, a `..` component or a backslash separator is refused
+before anything is written. Component archives go into the component cache, models into the model
+cache (`BASEMIND_MODEL_CACHE_DIR`, else `HF_HUB_CACHE`), trained data into `BASEMIND_TESSDATA_DIR`
+(else the OCR cache) and grammar libraries into the grammar cache. A grammar bundle is valid only for
+the `tree-sitter-language-pack` version it was built with, and the install refuses another. On macOS
+the written files have `com.apple.quarantine` cleared after the verified unpack.
 
 ## `[components]`
 

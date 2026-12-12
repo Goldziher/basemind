@@ -239,7 +239,8 @@ fn a_usage_error_is_spelled_as_the_command_line() {
 }
 
 /// `docs search` is `docs_search`, as `memory documents` was: both run the one body, so they exit
-/// alike, and a build without the document tier refuses both in the same words.
+/// alike. A build without the document tier answers a keyword page and says so, rather than
+/// refusing the tool (ADR-0064).
 #[test]
 fn docs_search_and_its_old_name_give_the_same_answer() {
     let dir = build_repo();
@@ -255,18 +256,37 @@ fn docs_search_and_its_old_name_give_the_same_answer() {
             .skip_while(|line| !line.starts_with("Error: "))
             .map(str::to_string)
             .collect();
-        (out.status.code(), error)
+        // The two runs are two processes, so their own timings differ by construction; every other
+        // field must not.
+        let raw = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+        // The two runs are also two workspace opens: the first may see a rescan it just started and
+        // the second the settled index, so the lifecycle notice differs by process state, not by the
+        // command that was run. Compare the command's own fields without it; the keyword-lane
+        // assertion below reads the unmodified answer, where the notice is the tool's own.
+        let comparable = raw.clone().map(|mut value| {
+            if let Some(map) = value.as_object_mut() {
+                map.remove("elapsed_us");
+                map.remove("startup_us");
+                map.remove("notice");
+            }
+            value
+        });
+        (out.status.code(), error, comparable, raw)
     };
-    let new = answer(&["docs", "search", "releases"]);
-    let old = answer(&["memory", "documents", "releases"]);
-    assert_eq!(new, old);
+    let new = answer(&["docs", "search", "releases", "--json"]);
+    let old = answer(&["memory", "documents", "releases", "--json"]);
+    assert_eq!(new.0, old.0);
+    assert_eq!(new.1, old.1);
+    assert_eq!(new.2, old.2);
     if !cfg!(feature = "documents") {
-        assert_eq!(new.0, Some(1), "{new:?}");
+        assert_eq!(new.0, Some(0), "the keyword lane answers instead of failing: {new:?}");
+        let page = new.3.expect("the answer is JSON");
+        assert!(page.get("hits").is_some(), "a page of hits: {page}");
         assert!(
-            new.1
-                .first()
-                .is_some_and(|line| line.contains("`docs_search` needs the `documents` Cargo feature")),
-            "{new:?}"
+            page.get("notice")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|notice| notice.contains("keyword only")),
+            "the answer says the ranking is keyword-only: {page}"
         );
     }
 }

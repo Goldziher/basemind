@@ -149,6 +149,11 @@ pub fn list() -> Vec<ModelEntry> {
     entries
 }
 
+#[path = "models_files.rs"]
+mod files;
+
+pub use self::files::{CachedFile, TessdataPin, cached_files, tessdata_dir, tessdata_pins};
+
 /// Download `selection` into the Hugging Face cache, calling `progress` with each model before its
 /// fetch starts, and stop at the first failure. A model already cached is verified, not downloaded
 /// again. Returns the fetched models.
@@ -801,6 +806,62 @@ mod tests {
             matches!(error, ModelError::Unknown { .. } | ModelError::NotBuilt { .. }),
             "{error}"
         );
+    }
+
+    fn demo_entry() -> ModelEntry {
+        ModelEntry {
+            kind: ModelKind::Embedding,
+            name: "demo".to_string(),
+            repo: "acme/demo".to_string(),
+            description: "a fixture".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_cached_model_reports_the_files_a_bundle_carries() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("models--acme--demo").join("snapshots").join("abc123");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("config.json"), b"{}").unwrap();
+        std::fs::write(snapshot.join("model.onnx"), b"weights").unwrap();
+
+        let files = cached_files(&[demo_entry()], root.path()).expect("a cached model");
+
+        let relatives: Vec<String> = files
+            .iter()
+            .map(|file| file.relative.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            relatives,
+            [
+                "models--acme--demo/snapshots/abc123/config.json",
+                "models--acme--demo/snapshots/abc123/model.onnx"
+            ]
+        );
+        assert_eq!(files[0].model, "demo");
+        assert_eq!(files[0].kind, ModelKind::Embedding);
+        assert_eq!(files[1].size, 7);
+    }
+
+    #[test]
+    fn a_model_that_was_never_prefetched_is_named_with_the_command_that_fetches_it() {
+        let root = tempfile::tempdir().unwrap();
+        let error = cached_files(&[demo_entry()], root.path()).expect_err("nothing is cached");
+        let message = error.to_string();
+        assert!(message.contains("demo"), "{message}");
+        assert!(
+            message.contains("basemind models prefetch --embedding demo"),
+            "{message}"
+        );
+        assert!(message.contains("acme/demo"), "{message}");
+    }
+
+    #[test]
+    fn a_snapshot_directory_with_no_files_is_not_a_cached_model() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("models--acme--demo").join("snapshots")).unwrap();
+        let error = cached_files(&[demo_entry()], root.path()).expect_err("no files");
+        assert!(error.to_string().contains("holds no snapshot files"), "{error}");
     }
 
     #[cfg(feature = "documents-ocr")]

@@ -121,13 +121,18 @@ pub struct Workspace {
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
-    /// this build's ([`crate::retrieval_wiring::backend`]).
+    /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
+    /// store rewrites it, so the searches read where that scan wrote (ADR-0065).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub(crate) retrieval: std::sync::OnceLock<crate::scan_retrieval::Retrieval>,
+    pub(crate) retrieval: arc_swap::ArcSwapOption<crate::scan_retrieval::Retrieval>,
     /// The vector store the searches and scan writes go through, resolved once from the retrieval
     /// stack and the workspace's repository group.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
+    /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked at most once:
+    /// `Some` when the installed component owns its vector store, `None` when this build's does.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) host_vector: std::sync::OnceLock<Option<Arc<dyn crate::vector_backend::VectorBackend>>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]
@@ -323,13 +328,18 @@ pub struct Workspace {
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) embedder: std::sync::OnceLock<Arc<crate::embeddings::SharedEmbedder>>,
     /// The retrieval stack this workspace's scans and searches run with: its own engine's, else
-    /// this build's ([`crate::retrieval_wiring::backend`]).
+    /// this build's ([`crate::retrieval_wiring::backend`]). A scan that finds a host-owned vector
+    /// store rewrites it, so the searches read where that scan wrote (ADR-0065).
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-    pub(crate) retrieval: std::sync::OnceLock<crate::scan_retrieval::Retrieval>,
+    pub(crate) retrieval: arc_swap::ArcSwapOption<crate::scan_retrieval::Retrieval>,
     /// The vector store the searches and scan writes go through, resolved once from the retrieval
     /// stack and the workspace's repository group.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) vector_backend: std::sync::OnceLock<Arc<dyn crate::vector_backend::VectorBackend>>,
+    /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked at most once:
+    /// `Some` when the installed component owns its vector store, `None` when this build's does.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) host_vector: std::sync::OnceLock<Option<Arc<dyn crate::vector_backend::VectorBackend>>>,
     /// The host's reranker, when it supplied one ([`Workspace::set_reranker`]); the searches run
     /// xberg's configured cross-encoder otherwise.
     #[cfg(any(feature = "documents", feature = "code-search"))]

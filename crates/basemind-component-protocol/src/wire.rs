@@ -3,6 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::vector::{
+    VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorLexed, VectorLexical, VectorPresent,
+    VectorPresented, VectorSearch, VectorSearchResult, VectorStamped, VectorStamps, VectorStats, VectorStatsResult,
+    VectorUpsert, VectorUpsertResult,
+};
+
 /// A call the component could not complete. The message is what the host records as the batch
 /// member's failure; it never aborts the connection.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -83,12 +89,34 @@ pub enum Request {
     Index(ModuleIndex),
     /// Resolve a batch of import specifiers to the files they name.
     ResolveModule(ModuleBatch),
+    /// Extract the text of a batch of documents.
+    Extract(ExtractBatch),
+    /// Embed a batch of texts.
+    Embed(EmbedBatch),
+    /// Write vector rows into a dataset the helper owns.
+    VectorUpsert(VectorUpsert),
+    /// Rank a dataset's rows by their distance from one query vector.
+    VectorSearch(VectorSearch),
+    /// Remove rows from a dataset by the keys its store deletes by.
+    VectorDelete(VectorDelete),
+    /// Report a dataset's recorded state.
+    VectorStats(VectorStats),
+    /// Ask which of a dataset's keys already have a row.
+    VectorPresent(VectorPresent),
+    /// Ask the write each of a dataset's rows was embedded from.
+    VectorStamps(VectorStamps),
+    /// Remove every row of a dataset passing a filter.
+    VectorClear(VectorClear),
+    /// Rank a dataset's rows by their lexical (BM25) match to one text.
+    VectorLexical(VectorLexical),
     /// Release resources and exit.
     Shutdown,
 }
 
 /// A component response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Not `Eq`: an embedding answer carries `f32` vectors, and a float has no total equality.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
@@ -100,6 +128,26 @@ pub enum Response {
     Indexed,
     /// The batch's targets, one per input item in request order.
     Modules(ModuleBatchResult),
+    /// The batch's extraction outcomes, one per input file in request order.
+    Extracted(ExtractBatchResult),
+    /// The batch's vectors, one per input text in request order.
+    Embedded(EmbedBatchResult),
+    /// The rows the dataset holds from the batch.
+    VectorUpserted(VectorUpsertResult),
+    /// The nearest rows, closest first.
+    VectorSearched(VectorSearchResult),
+    /// How many rows the delete removed.
+    VectorDeleted(VectorDeleteResult),
+    /// The dataset's recorded state.
+    VectorStated(VectorStatsResult),
+    /// The request's keys that have a row, in request order.
+    VectorPresented(VectorPresented),
+    /// The write each of the request's rows was embedded from.
+    VectorStamped(VectorStamped),
+    /// How many rows the clear removed.
+    VectorCleared(VectorCleared),
+    /// The matching rows, best first.
+    VectorLexed(VectorLexed),
     /// The component is shutting down.
     ShuttingDown,
 }
@@ -159,6 +207,199 @@ pub struct ResolveBatchResult {
     pub items: Vec<FileOutcome>,
     /// Paths the component read outside the batch, so the host folds them into `resolver_io` and
     /// keeps the incremental re-stitch exact.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// A batch of documents to extract, the document tier's question to a helper.
+///
+/// Members are independent: a file that does not parse fails alone. The batch reuses [`BatchFile`]
+/// for its files, so `language` carries the file's MIME type here — the document tier names a
+/// content type where the resolve tier names a language, and the range, path and digest mean the
+/// same in both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the text from.
+    pub engine: String,
+    /// The documents, each naming a range of the request body.
+    pub files: Vec<BatchFile>,
+}
+
+/// The outcomes of one [`ExtractBatch`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractBatchResult {
+    /// One outcome per input file, in request order.
+    pub items: Vec<ExtractOutcome>,
+    /// Paths the component read outside the batch. A documents helper reads none: its files arrive
+    /// in the body, and an empty list is a truthful answer rather than a missing one.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// What became of one document in a batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ExtractOutcome {
+    /// The document the helper extracted, chunked and enriched: everything the core would
+    /// otherwise compute with the extraction stack it may not link (protocol 5, ADR-0064).
+    Extracted(ExtractedDocument),
+    /// The component does not cover this document; the host falls back to its built-in extractor.
+    Declined(String),
+    /// The component tried and failed; the host records the reason and falls back for this file.
+    Failed(String),
+}
+
+/// A document as the helper answers it: the text, the chunks it was cut into and the enrichment
+/// the host stores beside them.
+///
+/// The shapes mirror the core's `FileMapDoc` field for field where they overlap, so a host copies
+/// them into a blob instead of re-deriving them. `chunks` travel with the answer because the
+/// chunker is the helper's: the core would otherwise cut the text a second time with its own
+/// copy of the rules (ADR-0064).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractedDocument {
+    /// The document's text, exactly as the extracting engine rendered it.
+    #[serde(default)]
+    pub text: String,
+    /// The chunks the text was cut into, in order. Empty when the helper does not chunk.
+    #[serde(default)]
+    pub chunks: Vec<ExtractedChunk>,
+    /// Keywords the helper's enrichment pass found.
+    #[serde(default)]
+    pub keywords: Vec<ExtractedKeyword>,
+    /// Named entities the helper's enrichment pass found.
+    #[serde(default)]
+    pub entities: Vec<ExtractedEntity>,
+    /// The document's summary, when the helper produced one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// ISO 639-3 language codes detected in the document, in the order the detector reported them.
+    /// A detector may name a language without reporting a confidence row, so the codes travel
+    /// beside [`languages`](Self::languages) rather than being read off them.
+    #[serde(default)]
+    pub detected_languages: Vec<String>,
+    /// Language confidences the detector reported, when it reports them.
+    #[serde(default)]
+    pub languages: Vec<ExtractedLanguage>,
+    /// Pages the document has, 0 for a format that has none.
+    #[serde(default)]
+    pub pages: u32,
+    /// Pages whose text came from OCR, 0 when none did.
+    #[serde(default)]
+    pub ocr_pages: u32,
+    /// Why the document was extracted only in part, in plain words.
+    #[serde(default)]
+    pub warnings: Vec<String>,
+}
+
+/// One chunk of an [`ExtractedDocument`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractedChunk {
+    /// The chunk's text, as stored and searched.
+    pub text: String,
+    /// What the extracting engine classified the chunk as (`heading`, `table_like`,
+    /// `code_block`, …); `None` when it does not classify chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// UTF-8 byte offset where the chunk starts in the text (or in the source file, for a
+    /// document chunked from its own bytes).
+    pub byte_start: u32,
+    /// UTF-8 byte offset where the chunk ends.
+    pub byte_end: u32,
+    /// First source line the chunk covers, 1-based; text sources only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_start: Option<u32>,
+    /// Last source line the chunk covers, 1-based.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_end: Option<u32>,
+    /// Heading trail the chunk sits under, outermost first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub section: Vec<String>,
+}
+
+/// One keyword an [`ExtractedDocument`] carries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractedKeyword {
+    /// The keyword span.
+    pub term: String,
+    /// The backend's score (YAKE lower-is-better, RAKE higher-is-better).
+    pub score: f32,
+    /// The algorithm that scored it (`yake` or `rake`), so the host's blob records the same tag
+    /// its built-in path does.
+    #[serde(default)]
+    pub algorithm: String,
+}
+
+/// One named entity an [`ExtractedDocument`] carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractedEntity {
+    /// The mention exactly as it appeared in the text.
+    pub text: String,
+    /// Lowercase category name (`person`, `organization`, `date`, …).
+    pub category: String,
+    /// How many times the mention occurs in the document.
+    #[serde(default)]
+    pub count: u32,
+}
+
+/// One language detected in an [`ExtractedDocument`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct ExtractedLanguage {
+    /// ISO 639-3 language code.
+    pub language: String,
+    /// Detector confidence in `[0.0, 1.0]`.
+    pub confidence: f64,
+}
+
+/// A batch of texts to embed, the retrieval tier's question to a helper.
+///
+/// The texts travel in the header rather than a body: they are the content, not files to read. A
+/// host therefore bounds a batch by the frame cap (`MAX_BATCH_BYTES`) as well as by its text count,
+/// and the answer is one vector per text, in the same order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct EmbedBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`, so a re-Configure between pipelined calls
+    /// cannot be missed.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the vectors from: the embedding API the presets run on.
+    pub engine: String,
+    /// The model, named by the preset the host's configuration selects (`fast`, `balanced`, …), so
+    /// both ends resolve the same weights and pooling from the same table.
+    pub model: String,
+    /// The texts, in the order the host wants vectors back. Empty is a well-formed batch.
+    pub texts: Vec<String>,
+}
+
+/// The vectors of one [`EmbedBatch`].
+///
+/// Not `Eq`: vectors are `f32` and a float has no total equality. The host compares a helper's
+/// vectors with its own by [`f32::to_bits`](f32::to_bits), so equal bytes answer equal vectors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct EmbedBatchResult {
+    /// The model the vectors came from, echoed so the host refuses an answer for another model
+    /// instead of writing vectors into the wrong space.
+    pub model: String,
+    /// The length of every vector, the model's dimension.
+    pub dimensions: u32,
+    /// One vector per input text, in request order. Empty only for an empty batch.
+    pub vectors: Vec<Vec<f32>>,
+    /// Paths the component read outside the batch. A semantic helper reads none: its texts arrive
+    /// in the header, and an empty list is a truthful answer rather than a missing one.
     pub reads: Vec<ProbeRecord>,
 }
 
