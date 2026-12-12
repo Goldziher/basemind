@@ -1,4 +1,13 @@
-//! The vector-store operations a `semantic` helper answers (protocol 6, ADR-0065).
+//! The vector-store operations a `semantic` helper answers (protocol 7, ADR-0065).
+//!
+//! Seven operations carry the engine's whole `VectorBackend` trait, because the core selects the
+//! helper as its backend and every method is load-bearing: [`VectorUpsert`] replaces rows,
+//! [`VectorSearch`] ranks them, [`VectorDelete`] removes them by key, [`VectorStats`] reports the
+//! dataset, [`VectorPresent`] answers which keys already have a row (the documents scan's
+//! re-embed decision), [`VectorStamps`] answers the write each memory row was embedded from (the
+//! memory store's missing-or-behind check), and [`VectorClear`] purges the memory group. The trait's
+//! `maintain` needs no operation — a helper compacts on its own writes — and `lexical` is not
+//! offered (`capabilities.lexical = false`), so the keyword lanes stay the core's.
 //!
 //! The helper owns the Lance datasets and the core never holds a Lance type: an operation names the
 //! dataset by the directory the core computes today ([`VectorStoreRef::dir`]), so an existing index
@@ -326,6 +335,86 @@ pub struct VectorStatsResult {
     /// `VECTOR_STORE_VER`. A helper that reads an older format answers it and says so; one asked for
     /// a newer format refuses, naming the version.
     pub store_version: u32,
+}
+
+/// Ask which of `keys` the dataset holds a row for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorPresent {
+    /// The dataset to ask.
+    pub store: VectorStoreRef,
+    /// The keys to look for, meaning what [`VectorDelete::keys`] names: a code chunk's content
+    /// hash (the code store records that as the row's parent), a document's `doc_key`, or a memory
+    /// row's key. A key with no row is not an error.
+    pub keys: Vec<String>,
+}
+
+/// The keys of one [`VectorPresent`] that have a row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorPresented {
+    /// The subset of the request's keys that has a row, in request order, each key once: the
+    /// request's order is what a caller zips the answer against. A dataset that was never written
+    /// answers an empty list rather than failing — nothing is stored is a truthful answer.
+    pub present: Vec<String>,
+}
+
+/// Ask the write each of `keys` that has a row was embedded from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorStamps {
+    /// The dataset to ask.
+    pub store: VectorStoreRef,
+    /// The keys to look for, as [`VectorPresent::keys`] names them.
+    pub keys: Vec<String>,
+}
+
+/// One key of a [`VectorStamps`] that has a row, with the write it was embedded from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorStamp {
+    /// The row's key, as [`VectorRow::id`] names it.
+    pub id: String,
+    /// Microseconds since the unix epoch of the write the row was embedded from.
+    pub updated_at: i64,
+}
+
+/// The stamps of the keys that have a row.
+///
+/// A list rather than a map, so a non-Rust implementer reads one shape: an array of pairs is the
+/// same document in every language, where a map keyed by a string containing U+0001 is not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorStamped {
+    /// One entry per key with a row, in request order, each key once. A key with no row is absent
+    /// rather than stamped 0: zero would read as a write at the unix epoch, which is the wrong
+    /// answer to "is this row behind its note".
+    pub stamps: Vec<VectorStamp>,
+}
+
+/// Remove every row of a dataset passing `filter`.
+///
+/// This is the memory group purge: the rows go, the dataset stays. A code or document store
+/// refuses it, as the engine's own `VectorBackend::clear` does, rather than widening the request
+/// to something it can delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorClear {
+    /// The dataset to remove from.
+    pub store: VectorStoreRef,
+    /// Which rows go; every field that is set must hold. An unset filter clears the whole
+    /// collection, which is the group purge.
+    #[serde(default)]
+    pub filter: VectorFilter,
+}
+
+/// What one [`VectorClear`] removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorCleared {
+    /// How many rows the store reported deleting. The store's own delete result is the count; a
+    /// helper that cannot read one must fail rather than answer a guessed number.
+    pub deleted: u64,
 }
 
 /// A vector body that does not match what its header declares.

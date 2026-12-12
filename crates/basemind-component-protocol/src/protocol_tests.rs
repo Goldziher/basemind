@@ -66,10 +66,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_six() {
-    // 6 answers the vector-store operations a `semantic` helper executes against the datasets it
-    // owns; the host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 6);
+fn the_protocol_version_is_seven() {
+    // 7 adds `VectorPresent`, `VectorStamps` and `VectorClear`: the three reads the engine's
+    // `VectorBackend` trait has beyond 6's four, so a `semantic` helper can serve as the core's
+    // backend rather than only a store behind it. The host refuses any other version before a
+    // call.
+    assert_eq!(PROTOCOL_VERSION, 7);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -648,6 +650,86 @@ fn a_vector_stats_and_its_answer_round_trip() {
     assert_eq!(
         decode_response(&encoded).expect("decode"),
         Response::VectorStated(answer)
+    );
+}
+
+/// A present question round trips its keys, and its answer the subset that has a row — in request
+/// order, which is what a caller zips against.
+#[test]
+fn a_vector_present_and_its_answer_round_trip() {
+    let present = VectorPresent {
+        store: code_store(384),
+        keys: vec!["h2".to_string(), "h1".to_string(), "h-absent".to_string()],
+    };
+    let encoded = encode_request(&Request::VectorPresent(present.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorPresent(present)
+    );
+
+    let answer = VectorPresented {
+        present: vec!["h2".to_string(), "h1".to_string()],
+    };
+    let encoded = encode_response(&Response::VectorPresented(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorPresented(answer)
+    );
+}
+
+/// A stamps question round trips its keys, and its answer one `(id, updated_at)` per row that has
+/// one: a key with no row is absent from the list rather than stamped 0.
+#[test]
+fn a_vector_stamps_and_its_answer_round_trip() {
+    let identity = "g1\u{1}group\u{1}\u{1}note".to_string();
+    let stamps = VectorStamps {
+        store: VectorStoreRef {
+            store: VectorStore::Memory,
+            dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        keys: vec![identity.clone(), "g1\u{1}group\u{1}\u{1}gone".to_string()],
+    };
+    let encoded = encode_request(&Request::VectorStamps(stamps.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorStamps(stamps));
+
+    let answer = VectorStamped {
+        stamps: vec![VectorStamp {
+            id: identity,
+            updated_at: 1_763_000_000_000_000,
+        }],
+    };
+    let encoded = encode_response(&Response::VectorStamped(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorStamped(answer)
+    );
+}
+
+/// A clear round trips the filter it removes by, and its answer the count the store reported.
+#[test]
+fn a_vector_clear_and_its_answer_round_trip() {
+    let clear = VectorClear {
+        store: VectorStoreRef {
+            store: VectorStore::Memory,
+            dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        filter: VectorFilter {
+            scope: Some("g1".to_string()),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorClear(clear.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorClear(clear));
+
+    let answer = VectorCleared { deleted: 3 };
+    let encoded = encode_response(&Response::VectorCleared(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorCleared(answer)
     );
 }
 

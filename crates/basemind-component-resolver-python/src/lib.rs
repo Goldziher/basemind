@@ -143,7 +143,10 @@ impl BasemindComponent for PythonComponent {
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)
-            | Request::VectorStats(_) => {
+            | Request::VectorStats(_)
+            | Request::VectorPresent(_)
+            | Request::VectorStamps(_)
+            | Request::VectorClear(_) => {
                 return Err(ComponentCallError::new(
                     "resolver-python answers module lookups, not vector-store operations",
                 ));

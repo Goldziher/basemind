@@ -111,6 +111,76 @@ impl LanceBackend {
         }
     }
 
+    /// Remove every row of `collection` passing `filter`, answering how many rows the store
+    /// reported deleting.
+    ///
+    /// [`VectorBackend::clear`] drops the count because its contract is a set operation. The
+    /// component protocol answers it (`VectorCleared::deleted`, ADR-0065), and the memory table's
+    /// own delete result is the only truthful source: a helper that counted the rows it meant to
+    /// remove would report rows the store never held.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when the namespace is refused, the filter names a field the
+    /// memory table cannot express, or a store cannot be deleted from.
+    pub fn clear_counted(
+        &self,
+        ns: &VectorNamespace,
+        collection: Collection,
+        filter: &Filter,
+    ) -> Result<u64, RetrievalError> {
+        self.check(ns)?;
+        match collection {
+            Collection::Memory => {
+                // The fields the memory table can express; the rest have no memory meaning, and
+                // widening to the scope would delete rows the caller did not name.
+                if filter.keys.is_some()
+                    || filter.parents.is_some()
+                    || filter.mime_type.is_some()
+                    || filter.mime_group.is_some()
+                    || filter.entity_category.is_some()
+                {
+                    return Err(RetrievalError::Store(
+                        "clearing memory rows by keys, parents, mime or entity is not supported".into(),
+                    ));
+                }
+                let Some(store) = self.memory_store(ns, false)? else {
+                    return Ok(0);
+                };
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(scope) = filter.scope.as_deref() {
+                    parts.push(format!("scope = '{}'", crate::lance::escape_sql_literal(scope)));
+                }
+                if let Some(visibility) = filter.visibility.as_deref() {
+                    parts.push(format!(
+                        "visibility = '{}'",
+                        crate::lance::escape_sql_literal(visibility)
+                    ));
+                }
+                if let Some(owner) = filter.owner.as_deref() {
+                    parts.push(format!("agent_id = '{}'", crate::lance::escape_sql_literal(owner)));
+                }
+                if !filter.tags.is_empty() {
+                    let list: Vec<String> = filter
+                        .tags
+                        .iter()
+                        .map(|tag| format!("'{}'", crate::lance::escape_sql_literal(tag)))
+                        .collect();
+                    parts.push(format!("array_has_any(tags, [{}])", list.join(", ")));
+                }
+                let predicate = if parts.is_empty() {
+                    "true".to_string()
+                } else {
+                    parts.join(" AND ")
+                };
+                store.clear_memory_where(&predicate)
+            }
+            Collection::Code | Collection::Documents => Err(RetrievalError::Store(
+                format!("clearing {collection:?} rows is not supported").into(),
+            )),
+        }
+    }
+
     /// What the store behind `collection` records and holds, or `None` when nothing was written
     /// there yet.
     ///

@@ -127,16 +127,33 @@ fn a_lying_protocol_version_is_refused() {
 /// "at least", so a helper that would answer with the older message set never receives a call that
 /// names a variant it does not have.
 #[test]
+fn a_v6_only_component_is_refused() {
+    let error = refused_protocol("protocol_v6", 6);
+    let text = error.to_string();
+    assert!(
+        text.contains('6') && text.contains(&PROTOCOL_VERSION.to_string()),
+        "the refusal must name both versions: {text}"
+    );
+}
+
+/// And one two releases behind is refused by the same rule: a component that skipped a version is
+/// not treated differently from one that missed only the last.
+#[test]
 fn a_v5_only_component_is_refused() {
-    let mut session = session("protocol_v5");
-    let describe = session.describe_call(1).expect("the component describes itself");
-    assert_eq!(describe.protocol, 5);
-    let error = validate_identity(&identity(), &describe).expect_err("the host refuses the previous protocol");
+    let error = refused_protocol("protocol_v5", 5);
     let text = error.to_string();
     assert!(
         text.contains('5') && text.contains(&PROTOCOL_VERSION.to_string()),
         "the refusal must name both versions: {text}"
     );
+}
+
+/// Start `fault`, assert it declares `declared`, and return the host's refusal.
+fn refused_protocol(fault: &str, declared: u16) -> CaseError {
+    let mut session = session(fault);
+    let describe = session.describe_call(1).expect("the component describes itself");
+    assert_eq!(describe.protocol, declared);
+    validate_identity(&identity(), &describe).expect_err("the host refuses an older protocol")
 }
 
 #[test]
