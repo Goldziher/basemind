@@ -26,6 +26,9 @@ use crate::intel::model::{DegradedReason, FileResolvedRefs, ResolveEngine, Resol
 use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
 /// The most memory a ty database may retain per resolve worker once its caches are trimmed.
+/// The `(start, end)` byte spans of the attribute accesses of a file.
+pub type AttributeUses = Vec<(u32, u32)>;
+
 pub const MAX_RETAINED_BYTES_PER_WORKER: u64 = 150 * 1024 * 1024;
 
 /// The language the engine serves.
@@ -74,7 +77,7 @@ pub(crate) struct Sides {
     /// The tree-sitter `locals` facts of the file.
     pub locals: fn(&[u8]) -> FileResolvedRefs,
     /// The `(start, end)` bytes of the identifier after the dot of every attribute expression.
-    pub attribute_uses: fn(&[u8]) -> Result<Vec<(u32, u32)>, DegradedReason>,
+    pub attribute_uses: fn(&[u8]) -> Result<AttributeUses, DegradedReason>,
 }
 
 /// The engines compiled into the core.
