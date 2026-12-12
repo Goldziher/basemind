@@ -221,3 +221,60 @@ fn concurrent_writers_of_one_name_all_succeed_and_leave_a_whole_blob() {
         );
     }
 }
+
+#[test]
+fn a_new_blob_costs_no_rename_and_a_replacement_costs_one() {
+    use crate::store_blob_layout::counters;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("ab").join("r.fm.msgpack");
+    let _ = counters::take();
+
+    write_blob_bytes(path.clone(), b"first").unwrap();
+    assert_eq!(counters::take().1, 0, "a blob absent at its name is created in place");
+
+    write_blob_bytes(path.clone(), b"first").unwrap();
+    assert_eq!(counters::take().1, 0, "identical bytes are left alone");
+
+    write_blob_bytes(path, b"second").unwrap();
+    assert_eq!(counters::take().1, 1, "differing bytes are replaced by one rename");
+}
+
+#[test]
+fn a_blob_in_place_is_read_and_prefix_read_without_a_layout_probe() {
+    use crate::store_blob_backend::{BlobStore, BlobTier, FsBlobStore};
+    use crate::store_blob_layout::counters;
+    let tmp = tempfile::tempdir().unwrap();
+    let blobs = FsBlobStore::new(tmp.path().to_path_buf());
+    let hash = crate::hashing::from_hex(&hash_hex("e001")).unwrap();
+    blobs.put(BlobTier::FileMap, &hash, b"bytes").unwrap();
+    let _ = counters::take();
+
+    assert!(blobs.read_prefix(BlobTier::FileMap, &hash, 3).unwrap().is_some());
+
+    assert_eq!(counters::take().0, 0, "no locate_blob probe for a blob in place");
+}
+
+#[cfg(feature = "code-search")]
+#[test]
+fn a_chunk_peek_of_a_blob_in_place_makes_no_layout_probe() {
+    use crate::store_blob_layout::counters;
+    init_isolated_cache();
+    let tmp = tempfile::tempdir().unwrap();
+    let store = open_store(tmp.path());
+    let hash = hash_hex("e002");
+    let blob = crate::chunk::CodeChunkBlob {
+        config_digest: String::new(),
+        schema_ver: SCHEMA_VER,
+        extract_epoch: crate::extract::EXTRACT_EPOCH,
+        embedding_dim: 0,
+        embedding_model: String::new(),
+        chunks: Vec::new(),
+        embeddings: Vec::new(),
+    };
+    store.write_chunks_hex(&hash, &blob).unwrap();
+    let _ = counters::take();
+
+    assert!(store.peek_chunk_state(&hash).unwrap().is_some());
+
+    assert_eq!(counters::take().0, 0, "a peek costs the one read, no locate_blob stat");
+}

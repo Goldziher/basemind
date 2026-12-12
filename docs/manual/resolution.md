@@ -58,7 +58,12 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
-  the within-file stack-graphs rules below.
+  the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
+  name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
+  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
+  its scope, so a use before a later declaration of the same name binds to it, and a member reached
+  through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. PHP, D and SCSS have no query and
+  resolve nothing.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -71,8 +76,14 @@ the rows per grade, before any filter.
   classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
   and base types. A member access binds through a type name, a namespace name or `this`
   (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
-  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
-  and an inner declaration does not shadow an outer one of the same name.
+  type. A name leads on to the type written at its declaration, so `x.M()` binds to the member `M`
+  of that type (or one it inherits) for a local, `for` or `using` variable, a field, a property, a
+  parameter (method, constructor, local function, lambda, primary constructor), a `foreach` variable
+  with an explicit type, a `catch` variable and an `is T x` pattern variable, with a plain, generic
+  or nullable type; `var x = new T()` leads to `T`, and `this.f.M()` goes through the type of `f`.
+  Types are not otherwise inferred: `var x = F()`, a qualified type name, an array type, `out var`,
+  `x?.M()` and `F().M()` stay unresolved, nothing crosses a file, and an inner declaration does not
+  shadow an outer one of the same name.
 - **HCL and Terraform.** Stack-graphs rules bind a reference to its declaration within one file:
   `var.x` to `variable "x"`, `local.x` to an entry of `locals`, `module.m` to `module "m"`, `T.n` to
   `resource "T" "n"`, `data.T.n` to `data "T" "n"`, and in Terragrunt `dependency.d` and `include.i`.
@@ -97,6 +108,18 @@ the rows per grade, before any filter.
   files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
   the imported package directory) links those files, but a name declared in another file or package
   stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
+- **C.** Stack-graphs rules bind within one file: functions, global and local variables, parameters,
+  typedef names, enumerators and `#define` macros (object-like and function-like), with function,
+  block and `for` scoping. A declaration is visible from its declarator on (an initializer sees the
+  name it initializes), and an inner declaration shadows an outer one; file-scope names are visible
+  in the whole file. `struct`, `union` and `enum` tags are a namespace of their own, so `struct s` never
+  binds to a variable `s`, and a `goto` binds to the label of its function, never to a variable of
+  the same name. `v.field`, `p->field`, `a[i].field` and `(*p).field` resolve through a variable,
+  parameter or field whose declared type is a typedef name or a `struct` or `union` tag of the
+  file, nested access included; a cast or a call as the left side stays unresolved. Both branches of
+  `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
+  a header is not found: a quoted `#include` is a file edge of the import graph (a system include
+  is not), and the file's non-`static` file-scope names are its exports.
 - **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
   the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
   by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned
@@ -115,6 +138,16 @@ the rows per grade, before any filter.
   stack-graph rules (`tsg/starlark.tsg`), then to `locals`, and reports the reason as `degraded`.
   `[code_intel] starlark_resolver = "stackgraph"` keeps the stack-graph rules for every file; builds
   without `code-intel-starlark` always do.
+  The stack-graph fallback binds within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+  `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
+  variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
+  a `lambda` and a comprehension each see the scope they are written in, and a function sees the
+  module names defined after it. A `":name"` string in an argument of a top-level rule or macro
+  call binds to the target whose `name` argument is `"name"` in the same file, in a namespace
+  separate from variables. Binding is flow-insensitive and does not shadow, so a name assigned
+  twice binds to both assignments. `load()` stays an import row of the Starlark extractor and its
+  label is a file edge of the import graph; the rules add no edge, and a loaded symbol does not
+  bind to its definition in the other file.
 - **Protocol Buffers.** Stack-graphs rules bind within one file: a field, map value, oneof field,
   `rpc` request and response type, `extend` target, custom option name `(name)`, constant and
   aggregate-option extension name to the messages, groups, enums, services, enum values and
