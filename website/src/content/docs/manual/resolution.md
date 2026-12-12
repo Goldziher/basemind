@@ -68,10 +68,22 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note.
+- **Python resolver modes.** `[code_intel] python_resolver` picks the engines that resolve Python
+  names. `stackgraph` (the default) resolves every name and attribute with the stack-graph rules.
+  `hybrid` resolves plain names with ty and keeps the stack-graph edges only for attribute accesses
+  (`self.method`, `Class.CONST`, `module.attr`: the identifier after the dot), so no use gets edges
+  from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
+  keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
+  records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
+  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
+  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
+  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
+  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
