@@ -65,7 +65,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   [`ImportEdge::module_only`] imports and their non-`static` file-scope names as exports; Rust,
 ///   C++, Kotlin, Dart and Elixir files resolve through vendored `locals` queries instead of
 ///   having no engine.
-pub const RESOLVE_EPOCH: u16 = 26;
+/// - 16: C# names lead on to their declared type, so `x.M()` on a local, field, property, parameter,
+///   `foreach`, `catch` or pattern variable resolves through the members of the type (14 is the C
+///   ruleset and 15 the Rust one).
+pub const RESOLVE_EPOCH: u16 = 27;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
