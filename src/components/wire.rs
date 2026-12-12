@@ -6,21 +6,16 @@
 //! falls through to the engine compiled into the core; with `on_missing = "fail"` the scan reports
 //! the failure instead.
 
-use std::path::Path;
-#[cfg(feature = "intelligence")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "intelligence")]
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-#[cfg(feature = "intelligence")]
 use ahash::AHashMap;
 
 use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
-#[cfg(feature = "intelligence")]
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host as install_module_host};
@@ -40,9 +35,7 @@ use basemind_engine::vector_seam::{VectorHostRequest, install_host as install_ve
 ))]
 use basemind_engine::workspace_id::GroupId;
 
-use super::host::DocumentHelperProxy;
-#[cfg(feature = "intelligence")]
-use super::host::SemanticHelperProxy;
+use super::host::{DocumentHelperProxy, SemanticHelperProxy};
 use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
 use super::{InstallPolicy, Registry, RegistryOptions};
 
@@ -59,11 +52,9 @@ pub const DOCUMENTS_COMPONENT: &str = "documents";
 pub const DOCUMENTS_ENGINE: &str = "xberg";
 
 /// The semantic component this build knows how to run.
-#[cfg(feature = "intelligence")]
 pub const SEMANTIC_COMPONENT: &str = "semantic";
 
 /// The engine id the semantic component embeds with.
-#[cfg(feature = "intelligence")]
 pub const SEMANTIC_ENGINE: &str = "xberg";
 
 /// Whether a scan's component miss is repaired in the background instead of inline, process-wide.
@@ -101,9 +92,8 @@ pub fn install() {
     // A `slim` core has no document tier, and the ungated lane is the pass that consults the helper
     // (ADR-0064, #855): the seam is installed in every build that can run a component.
     install_document_host(Arc::new(documents_for));
-    // The embedding seam exists only in a build with the retrieval tier: a build that computes no
-    // vectors has nothing to ask a helper for (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
+    // The embedding seam is carried by every build (ADR-0064 slice 3): a build without the
+    // in-core embedding stack still vectorises text through the helper when one is installed.
     install_embed_host(Arc::new(semantic_for));
     // The vector store a `semantic` helper owns (ADR-0065): a workspace whose `[components]` names
     // the helper writes and ranks through it instead of this build's LanceDB store.
@@ -117,9 +107,8 @@ pub fn install() {
 /// The supervisor for `root`, one per root and process: every component a workspace uses shares
 /// one child per component (ADR-0065 rule 1: one helper per daemon, not one per seam).
 ///
-/// Only a build with a seam that calls a component needs it: `semantic` (the embedder and the
-/// vector store). The resolver and document seams still build their own supervisor.
-#[cfg(feature = "intelligence")]
+/// The embedding seam asks it in every build, and the vector store seam where that tier is
+/// compiled. The resolver and document seams still build their own supervisor.
 fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
     static SUPERVISORS: OnceLock<Mutex<AHashMap<PathBuf, Arc<Supervisor>>>> = OnceLock::new();
     let cache = SUPERVISORS.get_or_init(Default::default);
@@ -324,7 +313,6 @@ fn document_configure(config: &ConfigV1) -> Configure {
 /// No `UnavailableResolver` counterpart: a missing semantic component is never a scan failure. The
 /// built-in embedder answers, and a helper that fails on a batch is logged and embedded in process
 /// rather than stopping the scan, so a `fail` policy has nothing to fail here.
-#[cfg(feature = "intelligence")]
 fn semantic_for(root: &Path) -> Option<Arc<dyn Embedder>> {
     let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
     if !config.components.allows(SEMANTIC_COMPONENT) {
