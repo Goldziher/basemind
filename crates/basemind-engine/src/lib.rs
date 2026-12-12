@@ -122,8 +122,9 @@ internal_module!(
 internal_module!(
     /// The embedding seam: one interface the core's in-process embedder and a `semantic` component
     /// both implement, so a batch can be vectorised out of process without the caller knowing which
-    /// side ran it (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
+    /// side ran it (ADR-0063, #857). Not gated: a build without the embedding stack still carries
+    /// the seam and the store's field for it, and the host factory answers only when a component is
+    /// installed (ADR-0064 slice 3).
     pub mod embed_seam;
 );
 internal_module!(
