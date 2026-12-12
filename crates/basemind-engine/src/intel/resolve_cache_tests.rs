@@ -277,6 +277,7 @@ fn a_stack_graph_language_has_a_ruleset_stamp_and_others_have_none() {
     let cases = [
         ("python", true),
         ("go", true),
+        ("c", true),
         ("proto", true),
         ("typescript", false),
         ("rust", false),

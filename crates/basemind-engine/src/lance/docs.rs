@@ -68,40 +68,10 @@ pub fn group_store_dir_of(group: &crate::workspace_id::GroupId, model: &str, dim
     )
 }
 
-/// The coarse kind of a MIME type, the `kind` filter of `docs_search`.
-pub fn mime_group(mime: &str) -> &'static str {
-    let mime = mime.to_ascii_lowercase();
-    let mime = mime.split(';').next().unwrap_or_default().trim();
-    if mime == "application/pdf" {
-        "pdf"
-    } else if mime.contains("markdown") || mime == "text/mdx" || mime == "text/x-rst" || mime.contains("rst") {
-        "markdown"
-    } else if mime == "text/html" || mime == "application/xhtml+xml" {
-        "html"
-    } else if mime == "message/rfc822" || mime.contains("outlook") || mime == "application/mbox" {
-        "email"
-    } else if mime.contains("ipynb") {
-        "notebook"
-    } else if mime.contains("officedocument")
-        || mime.contains("opendocument")
-        || mime.contains("msword")
-        || mime.contains("ms-excel")
-        || mime.contains("ms-powerpoint")
-        || mime == "application/rtf"
-        || mime == "text/rtf"
-    {
-        "office"
-    } else if mime.starts_with("text/") {
-        "text"
-    } else {
-        "other"
-    }
-}
-
-/// The values [`mime_group`] returns, which `kind` accepts.
-pub const MIME_GROUPS: &[&str] = &[
-    "pdf", "office", "html", "markdown", "email", "notebook", "text", "other",
-];
+/// The coarse kind of a MIME type, the `format` filter of `docs_search`, and the values it
+/// returns. The mapping is the ungated [`crate::docs_mime`] one so a `slim` core's keyword lane
+/// filters on the same families.
+pub use crate::docs_mime::{MIME_GROUPS, mime_group};
 
 /// A filter both lanes apply before they rank (ADR-0029 rule 5). `keys` is the allowed `doc_key`
 /// set when it is small enough to send to the store; `None` leaves liveness to the caller.
@@ -494,16 +464,17 @@ impl DocStore {
     }
 
     /// Delete every row of `keys`, document rows first, so a key is never present without its
-    /// chunk rows.
+    /// chunk rows. Answers how many rows the two tables reported deleted.
     ///
     /// # Errors
     ///
     /// [`RetrievalError::Store`] when the rows cannot be deleted.
-    pub fn delete_keys(&self, keys: &[String]) -> Result<(), RetrievalError> {
+    pub fn delete_keys(&self, keys: &[String]) -> Result<u64, RetrievalError> {
         if keys.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         self.block_on(async {
+            let mut deleted = 0;
             for name in [DOCS_TABLE, DOC_CHUNKS_TABLE] {
                 let table = self.table(name).await?;
                 if table.count_rows(None).await.with_context(|| format!("count {name}"))? == 0 {
@@ -514,16 +485,26 @@ impl DocStore {
                         .iter()
                         .map(|key| format!("'{}'", escape_sql_literal(key)))
                         .collect();
-                    table
+                    let result = table
                         .delete(&format!("doc_key IN ({})", list.join(", ")))
                         .await
                         .with_context(|| format!("delete {} keys from {name}", part.len()))?;
+                    deleted += result.num_deleted_rows;
                     self.lance.after_commit(&table, name).await;
                 }
             }
-            Ok(())
+            Ok(deleted)
         })
         .map_err(|error| RetrievalError::store(&error))
+    }
+
+    /// How many rows the store holds across its two tables: its chunk rows, then its document rows.
+    ///
+    /// # Errors
+    ///
+    /// [`RetrievalError::Store`] when a table cannot be counted.
+    pub fn rows(&self) -> Result<u64, RetrievalError> {
+        Ok(self.lance.table_rows(DOC_CHUNKS_TABLE)? + self.lance.table_rows(DOCS_TABLE)?)
     }
 
     /// Hold off every write to this store until the guard drops. A sweep holds it from the read of
