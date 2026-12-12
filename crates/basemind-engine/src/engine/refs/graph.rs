@@ -33,6 +33,7 @@ const RESOLVABLE: [&str; 19] = [
     "ruby",
     "rust",
     "scala",
+    "solidity",
     "starlark",
     "swift",
     "terraform",
