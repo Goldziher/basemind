@@ -1,13 +1,13 @@
-//! The vector-store operations a `semantic` helper answers (protocol 7, ADR-0065).
+//! The vector-store operations a `semantic` helper answers (protocol 8, ADR-0065).
 //!
-//! Seven operations carry the engine's whole `VectorBackend` trait, because the core selects the
+//! Eight operations carry the engine's whole `VectorBackend` trait, because the core selects the
 //! helper as its backend and every method is load-bearing: [`VectorUpsert`] replaces rows,
 //! [`VectorSearch`] ranks them, [`VectorDelete`] removes them by key, [`VectorStats`] reports the
 //! dataset, [`VectorPresent`] answers which keys already have a row (the documents scan's
 //! re-embed decision), [`VectorStamps`] answers the write each memory row was embedded from (the
-//! memory store's missing-or-behind check), and [`VectorClear`] purges the memory group. The trait's
-//! `maintain` needs no operation — a helper compacts on its own writes — and `lexical` is not
-//! offered (`capabilities.lexical = false`), so the keyword lanes stay the core's.
+//! memory store's missing-or-behind check), [`VectorClear`] purges the memory group, and
+//! [`VectorLexical`] ranks the document store's lexical (BM25) lane. The trait's `maintain` needs
+//! no operation — a helper compacts on its own writes.
 //!
 //! The helper owns the Lance datasets and the core never holds a Lance type: an operation names the
 //! dataset by the directory the core computes today ([`VectorStoreRef::dir`]), so an existing index
@@ -256,6 +256,41 @@ pub struct VectorSearch {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct VectorSearchResult {
     /// The nearest rows, closest first.
+    pub hits: Vec<VectorHit>,
+}
+
+/// Rank the rows of a dataset by their lexical (BM25) match to one text.
+///
+/// The whole question is in the header, so the body is empty and a non-empty one is refused. Only
+/// the document store has a lexical lane; the code and memory stores answer an empty list, exactly
+/// as the engine's own `VectorBackend::lexical` does, so a helper backend produces the same ranking
+/// the core's does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorLexical {
+    /// The dataset to rank.
+    pub store: VectorStoreRef,
+    /// The text to match.
+    pub text: String,
+    /// The most hits to answer. `0` is a well-formed request with no hits.
+    pub limit: u32,
+    /// Whether the document store's full-text query allows one edit per term (a fuzzy match); the
+    /// code and memory lanes ignore it.
+    #[serde(default)]
+    pub fuzzy: bool,
+    /// Which rows may be ranked; the core's current-view filter is [`VectorFilter::parents`].
+    #[serde(default)]
+    pub filter: VectorFilter,
+}
+
+/// The hits of one [`VectorLexical`], best first.
+///
+/// Order *is* the ranking: the store's score is a rank reciprocal (`1 / (rank + 1)`), which the core
+/// reconstructs from the position, so the wire hits carry no [`distance`](VectorHit::distance).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct VectorLexed {
+    /// The matching rows, best match first.
     pub hits: Vec<VectorHit>,
 }
 
