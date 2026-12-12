@@ -1,0 +1,826 @@
+;; ================================================================================================
+;; Name-binding rules for Rust, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-rust-orchard rev 7d8120b8fd67c88f7fe0a3d45acf70f3d8080a53); every node type and
+;; field name below was checked against that grammar's node-types.json and grammar.js.
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new, and
+;; follow the structure of go.tsg.
+;;
+;; Model. Rust has two layers of names with different rules, and the rules keep them apart:
+;;
+;;   items    `fn`, `struct`, `enum`, `union`, `trait`, `type`, `const`, `static`, `mod`, `macro_rules!`
+;;            and `use`/`extern crate` bindings are visible from the whole of the file, module or
+;;            block they are declared in, before or after the declaration. A nested `fn` sees the
+;;            items around it and nothing a function body declares or receives: not its locals, its
+;;            parameters or its generics. A `mod` sees no name of the module around it.
+;;   locals   `let`, parameters, closure parameters and the bindings of `match`, `if let`, `while let`
+;;            and `for` patterns are visible to what follows them, and shadow what came before.
+;;
+;; Variables carried by the nodes:
+;;
+;;   .scope    where a reference starts its lookup: the locals and items it can see. A file, module,
+;;             function, closure, block, `match` arm, `if`, `while`, `for`, `impl`, `trait`, and a
+;;             struct, enum, union or type alias (for its generics) has one.
+;;   .items    the item layer a nested `fn` or a nested module body continues into: the file, each
+;;             block, each module body. An `impl` or `trait` body passes on to the scope of its owner,
+;;             which is where its generics and `Self` live.
+;;   .defs     where an item declaration enters. The same node as `.items` for a file, a block and a
+;;             module body; a dead end for an `impl` or `trait` body, because an associated item is not
+;;             a name of the module around it but a member of the type or trait, reached as `T::f`.
+;;   .binds    where a pattern binds a name: the `.out` of a `let` statement, the scope of a `match`
+;;             arm, closure, function, `if`, `while` or `for`.
+;;   .members  what `T::name`, `Enum::Variant`, `module::item` and `value.field` look up in: the
+;;             fields of a struct or union, the variants of an enum, the items of a module or trait.
+;;   .methods  the associated items of the `impl` blocks of the file. An `impl T` block pops
+;;             `recv:T`, and the type pushes it from its members, so `T::f` and `value.f` reach the
+;;             functions declared for the type wherever the block stands in the file.
+;;
+;; A local binding statement carries `.seq` (where the statement's own expressions look up) and `.out`
+;; (what the statement declares, continuing to `.seq`). The next statement of a block continues from
+;; the `.out` before it, so `let x = x + 1;` reads the earlier `x`. The statements of a block are all
+;; its named children, the trailing expression included.
+;;
+;; `Self` is a name of the scope of an `impl` or `trait`: it pops `Self` and pushes the type or trait
+;; the block is for, so `Self::new`, `Self { .. }` and `self.field` resolve through the declaration.
+;; A binding or field whose declared type is a named type of this file (`x: T`, `x: &T`, `let x = T {..}`,
+;; `self`, `field: T`) leads on to that type after its own name, so `x.field` and `x.method()` resolve.
+;; Calls and indexing are not typed, so `let x = f();` and `a[i].b` stay unresolved, as does a method
+;; of a value of inferred type.
+;;
+;; A bare identifier pattern is a binding when it does not start with an upper-case letter, and a
+;; use of a constant, a unit struct or a variant (`None`, `Red`) when it does.
+;;
+;; Not modelled: macro expansion (the token tree of a macro call and a `macro_rules!` body are not
+;; read), trait method resolution on inferred types, `use` of a glob (it binds nothing), the
+;; `crate`, `self` and `super` prefixes of a path, and the separate type and value namespaces: one
+;; namespace holds every name.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .items
+inherit .defs
+inherit .binds
+inherit .methods
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes
+
+(source_file) @file {
+  node @file.scope
+  node @file.items
+  node @file.binds
+  node @file.methods
+  let @file.defs = @file.items
+  edge @file.scope -> @file.items
+}
+
+; A block has its items, which shadow what is around it, and continues into the scope around it
+; through its statements (below).
+(block) @block {
+  node @block.scope
+  node @block.items
+  let @block.defs = @block.items
+  edge @block.scope -> @block.items
+  attr (@block.scope -> @block.items) precedence = 1
+}
+
+; A nested `fn` reaches the items around the block it stands in, never the block's locals.
+(_ (block) @block) @parent {
+  edge @block.items -> @parent.items
+}
+
+; An inline module sees only its own items.
+(mod_item body: (declaration_list) @list) {
+  node @list.scope
+  node @list.items
+  let @list.defs = @list.items
+  edge @list.scope -> @list.items
+}
+
+; The body of an `impl` or a `trait`: its items are members of the type, not names of the module. A
+; function inside reaches the generics and `Self` of the owner, and through them the items around it.
+[
+  (impl_item body: (declaration_list) @list) @owner
+  (trait_item body: (declaration_list) @list) @owner
+] {
+  node @list.items
+  node @list.defs
+  edge @list.items -> @owner.scope
+}
+
+[
+  (function_item)
+  (function_signature_item)
+  (impl_item)
+  (trait_item)
+  (struct_item)
+  (enum_item)
+  (union_item)
+  (type_item)
+  (closure_expression)
+  (match_arm)
+  (if_expression)
+  (while_expression)
+  (for_expression)
+] @holder {
+  node @holder.scope
+}
+
+; Pattern bindings enter the scope of the construct that owns the pattern. A named parameter of a
+; function pointer type binds nothing.
+[
+  (match_arm)
+  (closure_expression)
+  (function_item)
+  (function_signature_item)
+] @holder {
+  let @holder.binds = @holder.scope
+}
+
+(function_type) @type {
+  node @type.binds
+}
+
+; An `if`, `while` or `for` has a `.header` between itself and the scope around it: the names its
+; pattern declares enter `.scope`, while the value the pattern is matched against is evaluated before
+; them and looks in `.header`.
+[
+  (if_expression)
+  (while_expression)
+  (for_expression)
+] @holder {
+  node @holder.header
+  edge @holder.scope -> @holder.header
+  let @holder.binds = @holder.scope
+}
+
+; An item sees the items of the file, module or block it is written in; an associated item sees the
+; scope of its `impl` or `trait` through the body.
+(_
+  [
+    (function_item)
+    (function_signature_item)
+    (impl_item)
+    (trait_item)
+    (struct_item)
+    (enum_item)
+    (union_item)
+    (type_item)
+  ] @inner) @parent {
+  edge @inner.scope -> @parent.items
+}
+
+; Each inner expression scope sees the scope it is written in.
+(_
+  [
+    (block)
+    (closure_expression)
+    (match_arm)
+  ] @inner) @parent {
+  if (eq (node-type @parent) "block") {
+    edge @inner.scope -> @inner.seq
+  }
+  if (not (eq (node-type @parent) "block")) {
+    edge @inner.scope -> @parent.scope
+  }
+}
+
+(_
+  [
+    (if_expression)
+    (while_expression)
+    (for_expression)
+  ] @inner) @parent {
+  if (eq (node-type @parent) "block") {
+    edge @inner.header -> @inner.seq
+  }
+  if (not (eq (node-type @parent) "block")) {
+    edge @inner.header -> @parent.scope
+  }
+}
+
+; The `else` branch does not see the names the `if let` condition bound.
+(if_expression alternative: (else_clause) @other) @branch {
+  node @other.scope
+  edge @other.scope -> @branch.header
+}
+
+; A `let` condition looks its value up before its own bindings, except in the chain
+; `if let A(x) = a && let B(y) = f(x)`, where the later conditions see the earlier names.
+(let_condition) @condition {
+  node @condition.scope
+}
+
+(if_expression condition: (let_condition) @condition) @branch {
+  edge @condition.scope -> @branch.header
+}
+
+(while_expression condition: (let_condition) @condition) @loop {
+  edge @condition.scope -> @loop.header
+}
+
+(let_chain (let_condition) @condition) @chain {
+  edge @condition.scope -> @chain.scope
+}
+
+(match_pattern condition: (let_condition) @condition) @pattern {
+  edge @condition.scope -> @pattern.scope
+}
+
+; `for x in x.items()`: the value is evaluated before the loop variable exists.
+(for_expression value: (_) @value) @iter {
+  if (not (or (eq (node-type @value) "block")
+              (eq (node-type @value) "closure_expression")
+              (eq (node-type @value) "if_expression")
+              (eq (node-type @value) "while_expression")
+              (eq (node-type @value) "for_expression"))) {
+    let @value.scope = @iter.header
+  }
+}
+
+; Statements of a block run in order: a name a statement declares is visible to the statements after
+; it and not to itself or the ones before. Each statement has `.seq`, where its own names are looked
+; up, and `.out`, which holds what it declares and continues to `.seq`; the next statement's `.seq`
+; continues from the `.out` before it. A statement that opens a scope of its own enters the sequence
+; through that scope.
+(block (_) @stmt) {
+  node @stmt.seq
+  node @stmt.out
+  edge @stmt.out -> @stmt.seq
+  if (not (or (eq (node-type @stmt) "block")
+              (eq (node-type @stmt) "closure_expression")
+              (eq (node-type @stmt) "if_expression")
+              (eq (node-type @stmt) "while_expression")
+              (eq (node-type @stmt) "for_expression")
+              (eq (node-type @stmt) "function_item")
+              (eq (node-type @stmt) "function_signature_item")
+              (eq (node-type @stmt) "impl_item")
+              (eq (node-type @stmt) "trait_item")
+              (eq (node-type @stmt) "struct_item")
+              (eq (node-type @stmt) "enum_item")
+              (eq (node-type @stmt) "union_item")
+              (eq (node-type @stmt) "type_item"))) {
+    node @stmt.scope
+    edge @stmt.scope -> @stmt.seq
+  }
+}
+
+(block . (_) @first) @owner {
+  edge @first.seq -> @owner.scope
+}
+
+(block (_) @previous . (_) @next) {
+  edge @next.seq -> @previous.out
+}
+
+(block (let_declaration) @binding) {
+  let @binding.binds = @binding.out
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Items
+
+; Every item is a definition of its name, entered into the item layer it is written in.
+[
+  (function_item name: (identifier) @name)
+  (function_signature_item name: (identifier) @name)
+  (const_item name: (identifier) @name)
+  (static_item name: (identifier) @name)
+  (mod_item name: (identifier) @name)
+  (macro_definition name: (identifier) @name)
+  (struct_item name: (type_identifier) @name)
+  (enum_item name: (type_identifier) @name)
+  (union_item name: (type_identifier) @name)
+  (trait_item name: (type_identifier) @name)
+  (type_item name: (type_identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.defs -> @name.def
+  attr (@name.defs -> @name.def) precedence = 1
+}
+
+; A type, a trait or a module is a definition behind which a `.` step leads to its members.
+[
+  (struct_item name: (type_identifier) @name) @item
+  (enum_item name: (type_identifier) @name) @item
+  (union_item name: (type_identifier) @name) @item
+  (trait_item name: (type_identifier) @name) @item
+  (type_item name: (type_identifier) @name) @item
+  (mod_item name: (identifier) @name) @item
+] {
+  node @item.members
+  node @name.dot
+  attr (@name.dot) pop_symbol = "."
+  edge @name.def -> @name.dot
+  edge @name.dot -> @item.members
+}
+
+; The members of a struct, enum or union continue into the associated items declared with it as the
+; type of an `impl`.
+[
+  (struct_item name: (type_identifier) @name) @item
+  (enum_item name: (type_identifier) @name) @item
+  (union_item name: (type_identifier) @name) @item
+] {
+  node @name.hub
+  attr (@name.hub) push_symbol = (format "recv:{}" (source-text @name))
+  edge @item.members -> @name.hub
+  edge @name.hub -> @item.methods
+}
+
+; `type A = B;` promotes the members of B.
+(type_item type: (type_identifier) @target) @item {
+  node @target.promoted
+  attr (@target.promoted) push_symbol = "."
+  edge @item.members -> @target.promoted
+  edge @target.promoted -> @target.ref
+}
+
+; `impl T { .. }`, `impl<P> T<P> { .. }`, `impl Trait for T { .. }`: the associated items are reached
+; from the members of T. `Self` in the block is T.
+(impl_item type: [(type_identifier) @type (generic_type type: (type_identifier) @type)]) @impl {
+  node @impl.entry
+  node @impl.self_pop
+  node @impl.self_push
+  attr (@impl.entry) pop_symbol = (format "recv:{}" (source-text @type))
+  attr (@impl.self_pop) pop_symbol = "Self"
+  attr (@impl.self_push) push_symbol = (source-text @type)
+  edge @impl.methods -> @impl.entry
+  edge @impl.scope -> @impl.self_pop
+  edge @impl.self_pop -> @impl.self_push
+  edge @impl.self_push -> @impl.scope
+}
+
+(impl_item
+  type: [(type_identifier) (generic_type type: (type_identifier))]
+  body: (declaration_list
+    [
+      (function_item name: (identifier) @item)
+      (const_item name: (identifier) @item)
+      (type_item name: (type_identifier) @item)
+    ])) @impl {
+  edge @impl.entry -> @item.def
+}
+
+; `Self` of a trait is the trait.
+(trait_item name: (type_identifier) @name) @trait {
+  node @trait.self_pop
+  node @trait.self_push
+  attr (@trait.self_pop) pop_symbol = "Self"
+  attr (@trait.self_push) push_symbol = (source-text @name)
+  edge @trait.scope -> @trait.self_pop
+  edge @trait.self_pop -> @trait.self_push
+  edge @trait.self_push -> @trait.scope
+}
+
+; The items of an inline module are members of the module, so `inner::f` resolves.
+(mod_item
+  body: (declaration_list
+    [
+      (function_item name: (identifier) @name)
+      (const_item name: (identifier) @name)
+      (static_item name: (identifier) @name)
+      (mod_item name: (identifier) @name)
+      (macro_definition name: (identifier) @name)
+      (struct_item name: (type_identifier) @name)
+      (enum_item name: (type_identifier) @name)
+      (union_item name: (type_identifier) @name)
+      (trait_item name: (type_identifier) @name)
+      (type_item name: (type_identifier) @name)
+    ])) @module {
+  edge @module.members -> @name.def
+}
+
+; The items of a trait are members of the trait, so `Trait::f` resolves.
+(trait_item
+  body: (declaration_list
+    [
+      (function_item name: (identifier) @name)
+      (function_signature_item name: (identifier) @name)
+      (const_item name: (identifier) @name)
+      (type_item name: (type_identifier) @name)
+    ])) @trait {
+  edge @trait.members -> @name.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Members
+
+; Named fields of a struct or union. A field of a named type leads on to that type.
+[
+  (struct_item body: (field_declaration_list (field_declaration name: (field_identifier) @name))) @item
+  (union_item body: (field_declaration_list (field_declaration name: (field_identifier) @name))) @item
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @item.members -> @name.def
+}
+
+[
+  (struct_item
+    body: (field_declaration_list
+      (field_declaration
+        name: (field_identifier) @name
+        type: [
+          (type_identifier) @type
+          (reference_type type: (type_identifier) @type)
+          (generic_type type: (type_identifier) @type)
+        ])))
+  (union_item
+    body: (field_declaration_list
+      (field_declaration
+        name: (field_identifier) @name
+        type: [
+          (type_identifier) @type
+          (reference_type type: (type_identifier) @type)
+          (generic_type type: (type_identifier) @type)
+        ])))
+] {
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
+}
+
+; The variants of an enum.
+(enum_item body: (enum_variant_list (enum_variant name: (identifier) @name))) @item {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @item.members -> @name.def
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Generics
+
+; Type, const and lifetime parameters enter the scope of the item they are declared on.
+[
+  (type_parameter name: (type_identifier) @name)
+  (const_parameter name: (identifier) @name)
+  (lifetime_parameter name: (lifetime) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Imports
+
+; `use a::b::c;`, `use c;`, `use a::{b, c};` and `use a::b as c;` bind the last name, or the alias, in
+; the item layer. A glob binds nothing.
+[
+  (use_declaration argument: (scoped_identifier name: (identifier) @name))
+  (use_declaration argument: (identifier) @name)
+  (use_list (scoped_identifier name: (identifier) @name))
+  (use_list (identifier) @name)
+  (use_as_clause alias: (identifier) @name)
+  (extern_crate_declaration alias: (identifier) @name)
+  (extern_crate_declaration !alias name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.defs -> @name.def
+  attr (@name.defs -> @name.def) precedence = 1
+}
+
+; `use a::b::{self}` binds `b`.
+(scoped_use_list
+  path: [(identifier) @path (scoped_identifier name: (identifier) @path)]
+  list: (use_list (self) @name)) {
+  node @name.def
+  attr (@name.def) type = "pop_symbol", symbol = (source-text @path), is_definition, source_node = @name
+  edge @name.defs -> @name.def
+  attr (@name.defs -> @name.def) precedence = 1
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; Parameters and locals
+
+; `self`: a definition of its own name that leads on to `Self`, the type of the `impl` or the trait.
+(self_parameter (self) @name) {
+  node @name.def
+  node @name.lead_pop
+  node @name.lead_push
+  node @name.self_ref
+  attr (@name.def) node_definition = @name
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  attr (@name.self_ref) push_symbol = "Self"
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 1
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @name.self_ref
+  edge @name.self_ref -> @name.scope
+}
+
+; A name a pattern binds. The pattern stands in a `let`, a parameter, a closure, a `match` arm, an
+; `if let` or `while let` condition or a `for` loop; `.binds` is where the nearest of them takes it.
+[
+  (let_declaration pattern: (identifier) @name (#match? @name "^[^A-Z]"))
+  (parameter pattern: (identifier) @name (#match? @name "^[^A-Z]"))
+  (closure_parameters (identifier) @name (#match? @name "^[^A-Z]"))
+  (match_pattern . (identifier) @name (#match? @name "^[^A-Z]"))
+  (for_expression pattern: (identifier) @name (#match? @name "^[^A-Z]"))
+  (let_condition pattern: (identifier) @name (#match? @name "^[^A-Z]"))
+  (tuple_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (slice_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (tuple_struct_pattern "(" (identifier) @name (#match? @name "^[^A-Z]"))
+  (reference_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (ref_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (mut_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (or_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (box_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (captured_pattern (identifier) @name (#match? @name "^[^A-Z]"))
+  (field_pattern pattern: (identifier) @name (#match? @name "^[^A-Z]"))
+  (field_pattern name: (shorthand_field_identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.binds -> @name.def
+  attr (@name.binds -> @name.def) precedence = 1
+}
+
+; A binding of a declared type leads on to that type: `x: T`, `x: &T`, `x: T<P>`, `let x = T { .. }`
+; and `let x = &T { .. }`.
+[
+  (let_declaration
+    pattern: (identifier) @name
+    type: [
+      (type_identifier) @type
+      (reference_type type: (type_identifier) @type)
+      (generic_type type: (type_identifier) @type)
+    ]
+    (#match? @name "^[^A-Z]"))
+  (parameter
+    pattern: (identifier) @name
+    type: [
+      (type_identifier) @type
+      (reference_type type: (type_identifier) @type)
+      (generic_type type: (type_identifier) @type)
+    ]
+    (#match? @name "^[^A-Z]"))
+  (let_declaration
+    pattern: (identifier) @name
+    value: (struct_expression name: (type_identifier) @type)
+    (#match? @name "^[^A-Z]"))
+  (let_declaration
+    pattern: (identifier) @name
+    value: (reference_expression value: (struct_expression name: (type_identifier) @type))
+    (#match? @name "^[^A-Z]"))
+] {
+  node @name.lead_pop
+  node @name.lead_push
+  attr (@name.lead_pop) pop_symbol = "."
+  attr (@name.lead_push) push_symbol = "."
+  edge @name.def -> @name.lead_pop
+  edge @name.lead_pop -> @name.lead_push
+  edge @name.lead_push -> @type.ref
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; A type name in a type position, looked up from where it stands. The names a declaration defines
+; (the name of an item, a generic parameter, an associated type binding) are definitions, not
+; references.
+[
+  (generic_type type: (type_identifier) @name)
+  (generic_type_with_turbofish type: (type_identifier) @name)
+  (reference_type type: (type_identifier) @name)
+  (pointer_type type: (type_identifier) @name)
+  (array_type element: (type_identifier) @name)
+  (tuple_type (type_identifier) @name)
+  (function_type trait: (type_identifier) @name)
+  (function_type return_type: (type_identifier) @name)
+  (abstract_type trait: (type_identifier) @name)
+  (dynamic_type trait: (type_identifier) @name)
+  (bounded_type (type_identifier) @name)
+  (trait_bounds (type_identifier) @name)
+  (type_arguments (type_identifier) @name)
+  (type_binding type: (type_identifier) @name)
+  (removed_trait_bound (type_identifier) @name)
+  (higher_ranked_trait_bound type: (type_identifier) @name)
+  (unsafe_bound_type type: (type_identifier) @name)
+  (qualified_type type: (type_identifier) @name)
+  (qualified_type alias: (type_identifier) @name)
+  (field_declaration type: (type_identifier) @name)
+  (ordered_field_declaration_list type: (type_identifier) @name)
+  (parameter type: (type_identifier) @name)
+  (parameters (type_identifier) @name)
+  (let_declaration type: (type_identifier) @name)
+  (const_item type: (type_identifier) @name)
+  (static_item type: (type_identifier) @name)
+  (const_parameter type: (type_identifier) @name)
+  (type_item type: (type_identifier) @name)
+  (type_parameter default_type: (type_identifier) @name)
+  (trait_item alias_body: (type_identifier) @name)
+  (function_item return_type: (type_identifier) @name)
+  (function_signature_item return_type: (type_identifier) @name)
+  (closure_expression return_type: (type_identifier) @name)
+  (impl_item trait: (type_identifier) @name)
+  (impl_item type: (type_identifier) @name)
+  (where_predicate left: (type_identifier) @name)
+  (struct_expression name: (type_identifier) @name)
+  (struct_pattern type: (type_identifier) @name)
+  (type_cast_expression type: (type_identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A lifetime in a position that uses it.
+[
+  (reference_type (lifetime) @name)
+  (type_arguments (lifetime) @name)
+  (trait_bounds (lifetime) @name)
+  (self_parameter (lifetime) @name)
+  (where_predicate left: (lifetime) @name)
+  (dynamic_type trait: (lifetime) @name)
+  (bounded_type (lifetime) @name)
+  (use_bounds (lifetime) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A name used as a value, looked up from where it stands. The names a pattern declares are
+; definitions, not references, so `let y = x` references `x` only.
+[
+  (arguments [(identifier) (self)] @name)
+  (call_expression function: (identifier) @name)
+  (generic_function function: (identifier) @name)
+  (binary_expression left: [(identifier) (self)] @name)
+  (binary_expression right: [(identifier) (self)] @name)
+  (unary_expression [(identifier) (self)] @name)
+  (reference_expression value: [(identifier) (self)] @name)
+  (try_expression [(identifier) (self)] @name)
+  (type_cast_expression value: [(identifier) (self)] @name)
+  (assignment_expression left: [(identifier) (self)] @name)
+  (assignment_expression right: [(identifier) (self)] @name)
+  (compound_assignment_expr left: [(identifier) (self)] @name)
+  (compound_assignment_expr right: [(identifier) (self)] @name)
+  (return_expression [(identifier) (self)] @name)
+  (become_expression [(identifier) (self)] @name)
+  (yield_expression [(identifier) (self)] @name)
+  (await_expression [(identifier) (self)] @name)
+  (field_expression value: [(identifier) (self)] @name)
+  (array_expression [(identifier) (self)] @name)
+  (tuple_expression [(identifier) (self)] @name)
+  (parenthesized_expression [(identifier) (self)] @name)
+  (index_expression [(identifier) (self)] @name)
+  (range_expression [(identifier) (self)] @name)
+  (break_expression [(identifier) (self)] @name)
+  (closure_expression body: [(identifier) (self)] @name)
+  (match_expression value: [(identifier) (self)] @name)
+  (match_arm value: [(identifier) (self)] @name)
+  (match_pattern condition: [(identifier) (self)] @name)
+  (if_expression condition: [(identifier) (self)] @name)
+  (while_expression condition: [(identifier) (self)] @name)
+  (let_condition value: [(identifier) (self)] @name)
+  (let_chain [(identifier) (self)] @name)
+  (for_expression value: [(identifier) (self)] @name)
+  (let_declaration value: [(identifier) (self)] @name)
+  (const_item value: [(identifier) (self)] @name)
+  (static_item value: [(identifier) (self)] @name)
+  (enum_variant value: [(identifier) (self)] @name)
+  (field_initializer value: [(identifier) (self)] @name)
+  (shorthand_field_initializer (identifier) @name)
+  (base_field_initializer [(identifier) (self)] @name)
+  (expression_statement [(identifier) (self)] @name)
+  (block [(identifier) (self)] @name)
+  (array_type length: (identifier) @name)
+  (macro_invocation macro: (identifier) @name)
+  (tuple_struct_pattern type: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; An upper-case identifier in a pattern is a use of a constant, a unit struct or a variant.
+[
+  (match_pattern . (identifier) @name (#match? @name "^[A-Z]"))
+  (tuple_pattern (identifier) @name (#match? @name "^[A-Z]"))
+  (slice_pattern (identifier) @name (#match? @name "^[A-Z]"))
+  (tuple_struct_pattern "(" (identifier) @name (#match? @name "^[A-Z]"))
+  (reference_pattern (identifier) @name (#match? @name "^[A-Z]"))
+  (or_pattern (identifier) @name (#match? @name "^[A-Z]"))
+  (let_declaration pattern: (identifier) @name (#match? @name "^[A-Z]"))
+  (field_pattern pattern: (identifier) @name (#match? @name "^[A-Z]"))
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Paths and members
+
+; `a::b`, `Type::assoc`, `Enum::Variant`, `module::item`: the last name is looked up in the members
+; of what the path before it leads to. The path stops at a prefix that is no name of this file, such
+; as `crate`, `self`, `super` or an angle-bracketed type.
+[
+  (scoped_identifier name: (identifier) @name) @path
+  (scoped_type_identifier name: (type_identifier) @name) @path
+] {
+  node @path.ref
+  node @path.dot
+  attr (@path.ref) node_reference = @name
+  attr (@path.dot) push_symbol = "."
+  edge @path.ref -> @path.dot
+}
+
+[
+  (scoped_identifier path: (identifier) @name)
+  (scoped_type_identifier path: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+[
+  (scoped_identifier
+    path: [(identifier) (scoped_identifier name: (identifier))] @prefix
+    name: (identifier)) @path
+  (scoped_type_identifier
+    path: [(identifier) (scoped_identifier name: (identifier))] @prefix) @path
+] {
+  edge @path.dot -> @prefix.ref
+}
+
+; `value.field` and `value.method()`: the member is looked up in the members of what `value` leads
+; to. `value` is a variable, `self`, or itself a field access. The chain stops at an operand that is
+; none of them, such as a call.
+(field_expression field: (field_identifier) @member) @access {
+  node @access.ref
+  node @access.dot
+  attr (@access.ref) node_reference = @member
+  attr (@access.dot) push_symbol = "."
+  edge @access.ref -> @access.dot
+}
+
+(field_expression
+  value: [(identifier) (self) (field_expression field: (field_identifier))] @operand
+  field: (field_identifier)) @access {
+  edge @access.dot -> @operand.ref
+}
+
+; `T { field: value }` and `T { field }`: the field is looked up in the members of T.
+(struct_expression
+  name: [(type_identifier) (scoped_type_identifier)] @type
+  body: (field_initializer_list
+    [
+      (field_initializer field: (field_identifier) @field)
+      (shorthand_field_initializer (identifier) @field)
+    ])) {
+  node @field.field_ref
+  node @field.field_dot
+  attr (@field.field_ref) node_reference = @field
+  attr (@field.field_dot) push_symbol = "."
+  edge @field.field_ref -> @field.field_dot
+  edge @field.field_dot -> @type.ref
+}
+
+; `T { field: pattern }` and `T { field }`: the field is looked up in the members of T.
+(struct_pattern
+  type: [(type_identifier) (scoped_type_identifier)] @type
+  (field_pattern name: [(field_identifier) (shorthand_field_identifier)] @field)) {
+  node @field.field_ref
+  node @field.field_dot
+  attr (@field.field_ref) node_reference = @field
+  attr (@field.field_dot) push_symbol = "."
+  edge @field.field_ref -> @field.field_dot
+  edge @field.field_dot -> @type.ref
+}
