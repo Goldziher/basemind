@@ -6,17 +6,29 @@
 //! falls through to the engine compiled into the core; with `on_missing = "fail"` the scan reports
 //! the failure instead.
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+
+use ahash::AHashMap;
 
 use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
 #[cfg(feature = "intelligence")]
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
-use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host};
+use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host as install_module_host};
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+use basemind_engine::vector_backend::VectorBackend;
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+use basemind_engine::vector_seam::{VectorHostRequest, install_host as install_vector_host};
 
 use super::host::DocumentHelperProxy;
 #[cfg(feature = "intelligence")]
@@ -75,7 +87,7 @@ pub fn component_languages(component: &str) -> &'static [&'static str] {
 /// Install the host factory once per process. Called by the binary's engine setup, before any
 /// store opens; embedders that install none keep the engines compiled into the core.
 pub fn install() {
-    install_host(Arc::new(resolver_for));
+    install_module_host(Arc::new(resolver_for));
     // A `slim` core has no document tier, and the ungated lane is the pass that consults the helper
     // (ADR-0064, #855): the seam is installed in every build that can run a component.
     install_document_host(Arc::new(documents_for));
@@ -83,6 +95,67 @@ pub fn install() {
     // vectors has nothing to ask a helper for (ADR-0063, #857).
     #[cfg(feature = "intelligence")]
     install_embed_host(Arc::new(semantic_for));
+    // The vector store a `semantic` helper owns (ADR-0065): a workspace whose `[components]` names
+    // the helper writes and ranks through it instead of this build's LanceDB store.
+    #[cfg(all(
+        feature = "intelligence",
+        any(feature = "documents", feature = "code-search", feature = "memory")
+    ))]
+    install_vector_host(Arc::new(vector_for));
+}
+
+/// The supervisor for `root`, one per root and process: every component a workspace uses shares
+/// one child per component (ADR-0065 rule 1: one helper per daemon, not one per seam).
+fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
+    static SUPERVISORS: OnceLock<Mutex<AHashMap<PathBuf, Arc<Supervisor>>>> = OnceLock::new();
+    let cache = SUPERVISORS.get_or_init(Default::default);
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(supervisor) = cache.get(root) {
+        return Some(Arc::clone(supervisor));
+    }
+    let registry = match Registry::embedded(&RegistryOptions::from_config()) {
+        Ok(Some(registry)) => registry,
+        Ok(None) => return None,
+        Err(error) => {
+            tracing::warn!(%error, "the component lock could not be read; the built-in engines answer");
+            return None;
+        }
+    };
+    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, config));
+    cache.insert(root.to_path_buf(), Arc::clone(&supervisor));
+    Some(supervisor)
+}
+
+/// Whether this process routes a workspace's searches through the `semantic` helper's store
+/// (ADR-0065). Off by default: the scan's write path is rewired in the next slice, and until it is,
+/// a workspace would write its rows locally and read them from the helper. The #854 acceptance run
+/// and the retrieval benchmark turn it on.
+pub const VECTOR_STORE_ENV: &str = "BASEMIND_COMPONENT_VECTOR_STORE";
+
+/// Whether [`VECTOR_STORE_ENV`] asks for the helper's store.
+fn vector_store_enabled() -> bool {
+    std::env::var_os(VECTOR_STORE_ENV).is_some_and(|value| value != "0")
+}
+
+/// The vector backend a `semantic` helper backs for `request`'s workspace, when `[components]`
+/// allows it and [`VECTOR_STORE_ENV`] asks for it.
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+fn vector_for(request: &VectorHostRequest<'_>) -> Option<Arc<dyn VectorBackend>> {
+    if !vector_store_enabled() {
+        return None;
+    }
+    let config = crate::config::load(request.root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(SEMANTIC_COMPONENT) {
+        return None;
+    }
+    let supervisor = supervisor_for(request.root, &config)?;
+    let backend =
+        super::vector::ComponentVectorBackend::new(supervisor, SEMANTIC_COMPONENT, request.group, request.namespace)
+            .ok()?;
+    Some(Arc::new(backend))
 }
 
 /// The module resolver `root`'s installed component backs, when it may run for that repository.
@@ -185,16 +258,9 @@ fn semantic_for(root: &Path) -> Option<Arc<dyn Embedder>> {
     if !config.components.allows(SEMANTIC_COMPONENT) {
         return None;
     }
-    let options = RegistryOptions::from_config();
-    let registry = match Registry::embedded(&options) {
-        Ok(Some(registry)) => registry,
-        Ok(None) => return None,
-        Err(error) => {
-            tracing::warn!(%error, "the component lock could not be read; the built-in embedders answer");
-            return None;
-        }
-    };
-    let supervisor = Supervisor::new(Arc::new(registry), supervisor_options(root, &config));
+    // The same supervisor the vector store uses, so a workspace runs one `semantic` child
+    // whichever seam asks first (ADR-0065 rule 1).
+    let supervisor = supervisor_for(root, &config)?;
     Some(Arc::new(SemanticHelperProxy::new(
         supervisor,
         SEMANTIC_COMPONENT,
