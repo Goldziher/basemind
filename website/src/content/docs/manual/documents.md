@@ -24,8 +24,11 @@ The hidden `memory documents` command is the same search under its earlier name.
 
 ## Contracts
 
-- `docs_search` needs a build with the `documents` feature (the release binary has it); without it
-  the call is an error naming the feature. Documents must be scanned first: `basemind scan`.
+- `docs_search` answers in every build. The release binary carries the `documents` feature and ranks
+  each query by meaning and by words; a build without it ranks the documents a scan stored by
+  keyword only and says so in the answer's `notice`, with the vector lane in `lanes_unavailable`;
+  an installed `documents` component adds the semantic lane back (ADR-0064). Documents must be
+  scanned first: `basemind scan`.
 - `format` is one of `pdf`, `office`, `html`, `markdown`, `email`, `notebook`, `text`, `other`.
   `path` is a repository-relative prefix, or a glob over the whole path when it holds `*`, as in
   the code tools. Filters apply before ranking.

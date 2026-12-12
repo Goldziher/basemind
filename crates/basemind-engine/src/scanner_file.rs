@@ -231,7 +231,7 @@ where
 /// counts as referenced for the sweep, and a rebuild or an embedding pass reuses every file's blob,
 /// so touching those would cost three metadata writes per file. A sweep that read the blob's mtime
 /// just before the touch can still remove it; that window is a few microseconds and accepted.
-fn touch_reused_blobs(store: &Store, hash_hex: &str) {
+pub(crate) fn touch_reused_blobs(store: &Store, hash_hex: &str) {
     if store.hash_is_held(hash_hex)
         || store
             .index
@@ -251,7 +251,7 @@ fn touch_reused_blobs(store: &Store, hash_hex: &str) {
 /// True when the extraction blobs required to classify a file as `Unchanged` are present on disk for
 /// `hash_hex`: the combined-filemap blob always, plus the code-chunk sidecar when code-search
 /// chunking is enabled (so toggling the feature on re-chunks rather than being skipped as unchanged).
-fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters, hash_hex: &str) -> bool {
+pub(crate) fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters, hash_hex: &str) -> bool {
     // After an unclean shutdown a blob the fsynced file map names may be torn or empty, and a file
     // skipped over it as unchanged would stay unreadable for good. ~keep
     let filemap_exists = if filters.verify_blobs {
@@ -268,22 +268,6 @@ fn extraction_sidecars_present(store: &Store, config: &Config, filters: &Filters
         let _ = config;
         filemap_exists
     }
-}
-
-/// The stamp of the chunk sidecar this pass just wrote or reused for `hash_hex`, read back from its
-/// header; `None` when chunking is off or no sidecar exists.
-#[cfg(feature = "code-search")]
-fn written_stamp(store: &Store, config: &Config, hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
-    if !crate::scanner_code::should_chunk(config) {
-        return None;
-    }
-    let peek = store.peek_chunk_state(hash_hex).ok().flatten()?;
-    Some(crate::chunk_stamp::ChunkStamp::from_peek(&peek))
-}
-
-#[cfg(not(feature = "code-search"))]
-fn written_stamp(_store: &Store, _config: &Config, _hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
-    None
 }
 
 /// Process a single relative path. Returns a `FileResult`; if the file is being
@@ -307,37 +291,35 @@ fn process_file(
     // driving thread entered, so every file re-enters them (ADR-0050 decision 7). ~keep
     let _engine_pools = crate::engine::pools::enter(&filters.pools);
     #[cfg(not(feature = "documents"))]
-    {
-        let _ = (config, scope);
-    }
+    let _ = scope;
     #[cfg(not(any(feature = "documents", feature = "code-search")))]
     {
         let _ = embed;
     }
     #[cfg(test)]
     assert!(!rel.ends_with(TEST_PANIC_FILE), "injected extraction panic for {rel}");
-    // Only code is code-mapped. Prose, data and config files belong to the document tier (chunked,
-    // searchable text); a markdown "outline" or a JSON file's keys are noise in the symbol index.
-    // When the documents tier is compiled out there is nowhere else for them to go, so they keep
-    // their grammar.
-    #[cfg(feature = "documents")]
+    // Only code is code-mapped; the document tier's rule says which files are not (ADR-0064, #855).
     let detected = filters.detect_lang(rel).lang().filter(|l| {
-        !crate::lang::is_non_code(l)
-            && !(config.documents.enabled && crate::lang::is_document_markup(l, Path::new(rel)))
+        !crate::scanner_docs_component::routes_to_documents(
+            l,
+            rel,
+            config.documents.enabled,
+            crate::scanner_docs_component::lane_active(config, store),
+        )
     });
-    #[cfg(not(feature = "documents"))]
-    let detected = filters.detect_lang(rel).lang();
     let lang = match detected {
         Some(l) => l,
         None => {
             #[cfg(feature = "documents")]
-            {
-                if matches!(source, ScanSource::WorkingTree) {
-                    return filters
-                        .retrieval
-                        .documents
-                        .process(root, rel, filters, store, config, scope, embed);
-                }
+            if matches!(source, ScanSource::WorkingTree) {
+                return filters
+                    .retrieval
+                    .documents
+                    .process(root, rel, filters, store, config, scope, embed);
+            }
+            #[cfg(not(feature = "documents"))]
+            if matches!(source, ScanSource::WorkingTree) && crate::scanner_docs_component::lane_active(config, store) {
+                return crate::scanner_docs_component::process_doc(root, rel, filters, store, config, embed);
             }
             return FileResult::bare(rel.to_string(), FileStatus::SkippedNoLang);
         }
@@ -345,6 +327,7 @@ fn process_file(
 
     if matches!(source, ScanSource::WorkingTree)
         && let Some(result) = unchanged_file(root, rel, filters, store, config, lang, embed, index_batch)
+            .or_else(|| crate::scanner_seed::seeded_file(root, rel, filters, store, config, lang, embed, index_batch))
     {
         return result;
     }
@@ -542,7 +525,7 @@ fn process_file(
         content_key: Some(content),
         lines: crate::scanner_lines::count_lines(&bytes),
         git_oid: crate::scanner_checkout::oid_to_record(filters.checkout.as_ref(), root, rel),
-        chunk_stamp: written_stamp(store, config, hash_hex_str),
+        chunk_stamp: crate::scanner_seed::written_stamp(store, config, hash_hex_str),
     };
     FileResult {
         path: rel.to_string(),
@@ -552,11 +535,8 @@ fn process_file(
             reused,
         },
         upsert: Some(entry),
-        #[cfg(feature = "documents")]
         doc_batch: None,
-        #[cfg(feature = "documents")]
         doc_upsert: None,
-        #[cfg(feature = "documents")]
         doc_tombstone: None,
         #[cfg(feature = "code-search")]
         code_batch,

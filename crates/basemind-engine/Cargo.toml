@@ -133,7 +133,30 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# PHP names resolved by mago's names tier (`src/intel/php_mago.rs`): every identifier gets its fully-qualified
+# name, joined across files through composer's PSR-4 roots. Tree-sitter extraction stays the fallback. Default
+# and `code-intel-stack`-only builds omit it; `code-intel` and `full` include it.
+code-intel-php = [
+  "code-intel-stack",
+  "dep:mago-allocator",
+  "dep:mago-database",
+  "dep:mago-names",
+  "dep:mago-span",
+  "dep:mago-syntax",
+]
+
+# Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
+# and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
+# carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
+code-intel-ty = ["code-intel-stack"]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
+
+# SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
+# qualified relation names and the relations tree-sitter misses (`CREATE INDEX ON`, foreign keys,
+# triggers). Tree-sitter stays the fallback for any statement sqlparser rejects. Without the feature the
+# extraction output is unchanged.
+sql-ast = ["dep:sqlparser"]
 
 test-support = []
 
@@ -163,6 +186,12 @@ libc = "0.2"
 # ~keep retag the heap off `VM_MEMORY_IOACCELERATOR`, and `mi_is_in_heap_region`, which proves the binary's allocator.
 libmimalloc-sys = { version = "0.1", features = ["extended"] }
 lru = "0.19.2"
+# ~keep The mago crates release together and share types: one version, pinned exactly (feature `code-intel-php`).
+mago-allocator = { version = "=1.65.1", optional = true }
+mago-database = { version = "=1.65.1", default-features = false, optional = true }
+mago-names = { version = "=1.65.1", optional = true }
+mago-span = { version = "=1.65.1", optional = true }
+mago-syntax = { version = "=1.65.1", optional = true }
 memchr = "2"
 notify = "9"
 nucleo-matcher = "0.3.1"
@@ -226,6 +255,10 @@ tree-sitter = "0.27"
 tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0", path = "../tree-sitter-graph", optional = true }
 tree-sitter-language-pack = "1.29.0"
 tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
+sqlparser = { version = "0.62", default-features = false, features = [
+  "visitor",
+  "recursive-protection",
+], optional = true }
 ty_module_resolver = { version = "0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
@@ -246,7 +279,6 @@ file-id = "0.2.3"
 
 [dev-dependencies]
 basemind-component-documents = { path = "../basemind-component-documents" }
-basemind-component-semantic = { path = "../basemind-component-semantic" }
 proptest = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 

@@ -52,6 +52,7 @@ use crate::config::list_only::ListedEntry;
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::index::view::IndexView;
 use crate::intel::model::RESOLVE_EPOCH;
+use crate::intel::python_resolver;
 use crate::intel::resolve_cache;
 use crate::intel::resolve_pass::{PathDelta, resolve_pass, resolve_pass_incremental};
 use crate::intel::resolver_io::{self, Cursor, HASH_LEN, Hash, Recorded, Recording, Seen};
@@ -64,6 +65,9 @@ pub(crate) const INCREMENTAL_MAX_CHANGED_PERCENT: usize = 25;
 
 /// Layout revision of the encoded [`ResolveState`]; a record of another revision never matches.
 const STATE_VERSION: u8 = 3;
+
+/// Where the active Python resolver mode sits in the build byte, above the four feature bits.
+const PYTHON_RESOLVER_SHIFT: u8 = 4;
 
 /// Encoded length of a [`ResolveState`]: version, epoch (2), build, precision, rulesets stamp (4),
 /// origin, inputs digest.
@@ -207,11 +211,14 @@ impl ResolveState {
             cfg!(feature = "code-intel-js"),
             cfg!(feature = "code-intel-stack"),
             cfg!(feature = "code-intel-python"),
+            cfg!(feature = "code-intel-php"),
+            cfg!(feature = "code-intel-ty"),
         ];
         let build = features
             .iter()
             .enumerate()
             .fold(0u8, |bits, (bit, on)| bits | (u8::from(*on) << bit));
+        let build = build | (python_resolver::state_code() << PYTHON_RESOLVER_SHIFT);
         Self {
             epoch: RESOLVE_EPOCH,
             build,

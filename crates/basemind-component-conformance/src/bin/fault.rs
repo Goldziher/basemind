@@ -20,8 +20,9 @@ use basemind_component_protocol::producer;
 use basemind_component_protocol::{
     BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome,
     ExtractedChunk, ExtractedDocument, FileOutcome, ModuleBatchResult, PROTOCOL_VERSION, ProbeClass, ProbeRecord,
-    ProbeSeen, Request, ResolveBatchResult, Response, VectorDeleteResult, VectorSearchResult, VectorStatsResult,
-    VectorUpsertResult, content_digest, decode_request, encode_describe, encode_response,
+    ProbeSeen, Request, ResolveBatchResult, Response, VectorCleared, VectorDeleteResult, VectorLexed, VectorPresented,
+    VectorSearchResult, VectorStamped, VectorStatsResult, VectorUpsertResult, content_digest, decode_request,
+    encode_describe, encode_response,
 };
 
 /// The variable that selects a fault.
@@ -42,9 +43,17 @@ const IMPOSTOR: &str = "fault-impostor";
 /// The protocol version `lie_protocol` declares instead.
 const LYING_PROTOCOL: u16 = 99;
 
-/// The protocol version `protocol_v5` declares: the one this protocol just left, so the host's
+/// The protocol version `protocol_v7` declares: the one this protocol just left, so the host's
 /// equality rule is proven against a component a real install could still hold.
-const PREVIOUS_PROTOCOL: u16 = 5;
+const PREVIOUS_PROTOCOL: u16 = 7;
+
+/// The protocol version `protocol_v6` declares: one release further behind, so a component that
+/// skipped the version just left is refused by the same rule.
+const OLD_PROTOCOL: u16 = 6;
+
+/// The protocol version `protocol_v5` declares: three releases behind, so a component that skipped
+/// two is refused by the same rule rather than a different one.
+const OLDEST_PROTOCOL: u16 = 5;
 
 /// The one path `ok` claims to have read outside the batch, so a test can assert the answer
 /// reports its inputs.
@@ -82,6 +91,10 @@ enum Fault {
     /// Describe a protocol version the host does not speak.
     LieProtocol,
     /// Describe the protocol version the host spoke last, which the host must refuse too.
+    ProtocolV7,
+    /// Describe a protocol version one release further behind the host's.
+    ProtocolV6,
+    /// Describe a protocol version three releases behind the host's.
     ProtocolV5,
 }
 
@@ -101,9 +114,11 @@ impl Fault {
             "garbage" => Ok(Self::Garbage),
             "lie_identity" => Ok(Self::LieIdentity),
             "lie_protocol" => Ok(Self::LieProtocol),
+            "protocol_v7" => Ok(Self::ProtocolV7),
+            "protocol_v6" => Ok(Self::ProtocolV6),
             "protocol_v5" => Ok(Self::ProtocolV5),
             other => Err(format!(
-                "{FAULT_ENV}={other:?} is not a fault; accepted: ok, crash, hang, leak, garbage, lie_identity, lie_protocol, protocol_v5"
+                "{FAULT_ENV}={other:?} is not a fault; accepted: ok, crash, hang, leak, garbage, lie_identity, lie_protocol, protocol_v7, protocol_v6, protocol_v5"
             )),
         }
     }
@@ -214,6 +229,10 @@ impl FaultComponent {
                 rows: 0,
                 store_version: 0,
             }),
+            Request::VectorPresent(_) => Response::VectorPresented(VectorPresented { present: Vec::new() }),
+            Request::VectorStamps(_) => Response::VectorStamped(VectorStamped { stamps: Vec::new() }),
+            Request::VectorClear(_) => Response::VectorCleared(VectorCleared { deleted: 0 }),
+            Request::VectorLexical(_) => Response::VectorLexed(VectorLexed { hits: Vec::new() }),
         }
     }
 }
@@ -240,7 +259,9 @@ impl BasemindComponent for FaultComponent {
             input_hash: String::new(),
             protocol: match self.fault {
                 Fault::LieProtocol => LYING_PROTOCOL,
-                Fault::ProtocolV5 => PREVIOUS_PROTOCOL,
+                Fault::ProtocolV7 => PREVIOUS_PROTOCOL,
+                Fault::ProtocolV6 => OLD_PROTOCOL,
+                Fault::ProtocolV5 => OLDEST_PROTOCOL,
                 _ => PROTOCOL_VERSION,
             },
             capabilities: vec![Capability {
@@ -259,7 +280,12 @@ impl BasemindComponent for FaultComponent {
             Fault::Hang => std::thread::sleep(HANG),
             Fault::Leak => self.leak(),
             Fault::Garbage => return Ok(b"not an encoded `Response`".to_vec()),
-            Fault::Ok | Fault::LieIdentity | Fault::LieProtocol | Fault::ProtocolV5 => {}
+            Fault::Ok
+            | Fault::LieIdentity
+            | Fault::LieProtocol
+            | Fault::ProtocolV7
+            | Fault::ProtocolV6
+            | Fault::ProtocolV5 => {}
         }
         let request = decode_request(header).map_err(|error| ComponentCallError::new(error.to_string()))?;
         let response = self.answer(&request, body);

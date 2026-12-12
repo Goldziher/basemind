@@ -80,13 +80,11 @@ pub struct Store {
     /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
     /// into the core, so a build without the extraction stack still reads documents once the
     /// component is installed (ADR-0063, #855).
-    #[cfg(feature = "documents")]
     pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
     /// The embedder an installed `semantic` component backs, if the host set one
     /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the
     /// core, so a build without the embedding stack still vectorises text once the component is
     /// installed (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
     pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a
@@ -194,13 +192,11 @@ pub struct Store {
     /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
     /// into the core, so a build without the extraction stack still reads documents once the
     /// component is installed (ADR-0063, #855).
-    #[cfg(feature = "documents")]
     pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
     /// The embedder an installed `semantic` component backs, if the host set one
     /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the
     /// core, so a build without the embedding stack still vectorises text once the component is
     /// installed (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
     pub(crate) embedder: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>,
     /// The L1 namespace index (C#, Kotlin, Scala, PHP) the resolve stitch narrows imports with,
     /// kept for one scan generation so an incremental pass does not re-read every outline of a

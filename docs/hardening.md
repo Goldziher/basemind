@@ -362,7 +362,9 @@ BASEMIND_TSG_CORPUS_GO=/path/to/go cargo test --features code-intel-stack \
 Each test asserts a ceiling on the percentage of degraded files, read from a `CEILING_<LANG>`
 constant at the top of the file. The ceilings start permissive (100) and are ratcheted down to the
 measured rate plus a small margin after each language's first sweep. Pin each corpus by commit so
-rates compare run to run. The ruleset robustness fixes (#862, #836) use this sweep to measure
+rates compare run to run: `scripts/hardening/tsg_corpora.tsv` pins one public repository per
+language, and `scripts/hardening/fetch_tsg_corpus.sh LANG DEST` fetches it at that commit and prints
+the sweep command. The ruleset robustness fixes (#862, #836) use this sweep to measure
 their effect.
 
 ## CI (`.github/workflows/hardening.yaml`)

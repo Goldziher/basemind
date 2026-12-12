@@ -307,8 +307,7 @@ pub struct Filters {
     #[cfg_attr(not(feature = "documents"), allow(dead_code))]
     pub(crate) doc_guard_digest: String,
     /// The current scan's document-phase budget (`[documents] phase_budget_secs`), re-armed by every
-    /// drive. Shared with extraction through [`crate::extract::doc::DocConfig::phase`].
-    #[cfg(feature = "documents")]
+    /// drive. Shared with extraction through [`crate::extract::doc_record::DocConfig::phase`].
     pub(crate) doc_phase: std::sync::Arc<crate::backpressure::DocPhase>,
     /// Whether the document embedder works, probed on the first document that owes vectors.
     #[cfg(feature = "documents")]
@@ -318,7 +317,6 @@ pub struct Filters {
     #[cfg(feature = "code-search")]
     pub(crate) model_key: String,
     /// [`crate::config::DocumentsConfig::effective_phase_budget_secs`], to re-arm [`Self::doc_phase`].
-    #[cfg_attr(not(feature = "documents"), allow(dead_code))]
     pub(crate) doc_phase_budget_secs: u64,
     /// The engine whose pools and memory probe this scan runs under, bound once here so every
     /// worker re-enters the same scope (ADR-0050 decision 7).
@@ -373,6 +371,9 @@ pub struct Filters {
     dep_docs: std::sync::OnceLock<crate::deps_docs::DepDocs>,
     /// The checkout's staging index, read by a working-tree pass: what vouches for a file without a read.
     pub(crate) checkout: Option<crate::scanner_checkout::CheckoutIndex>,
+    /// A sibling worktree's file map, when `[scan] seed_worktree_map` found one for this tree: the
+    /// evidence [`crate::scanner_seed`] indexes a file from without reading it.
+    pub(crate) seed: Option<ahash::AHashMap<crate::path::RelPath, crate::store::FileEntry>>,
     /// ADR-0061: this pass's workspace byte cap; `None` off (the default), so no file pays for it.
     pub(crate) cap: Option<Arc<crate::scanner_cap::ScanCap>>,
 }
@@ -442,7 +443,6 @@ impl Filters {
             code_digest: crate::config::rules::code_digest(&config.code_search),
             doc_digest,
             doc_guard_digest,
-            #[cfg(feature = "documents")]
             doc_phase: std::sync::Arc::default(),
             #[cfg(feature = "documents")]
             doc_embedder_ready: std::sync::OnceLock::new(),
@@ -467,6 +467,7 @@ impl Filters {
             docs_embedded: std::sync::atomic::AtomicUsize::new(0),
             dep_docs: std::sync::OnceLock::new(),
             checkout: None,
+            seed: None,
             cap: None,
         })
     }

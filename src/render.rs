@@ -518,7 +518,6 @@ fn row_for(res: &FileResult, verbosity: Verbosity) -> Option<Row<'_>> {
                 })
             }
         }
-        #[cfg(feature = "documents")]
         FileStatus::DocUnchanged => {
             if v == Verbosity::Verbose {
                 Some(Row {
@@ -603,14 +602,12 @@ fn row_for(res: &FileResult, verbosity: Verbosity) -> Option<Row<'_>> {
             style: Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red))),
             detail: format!("(read failed: {msg})"),
         }),
-        #[cfg(feature = "documents")]
         FileStatus::DocTimedOut => Some(Row {
             symbol: '✗',
             label: "fail",
             style: Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red))),
             detail: "(document extraction timed out; see [documents] extraction_timeout_secs)".to_string(),
         }),
-        #[cfg(feature = "documents")]
         FileStatus::DocTombstoned => {
             if v == Verbosity::Verbose {
                 Some(Row {
@@ -623,7 +620,6 @@ fn row_for(res: &FileResult, verbosity: Verbosity) -> Option<Row<'_>> {
                 None
             }
         }
-        #[cfg(feature = "documents")]
         FileStatus::DocDeferred => Some(Row {
             symbol: '·',
             label: "defer",
@@ -637,7 +633,6 @@ fn row_for(res: &FileResult, verbosity: Verbosity) -> Option<Row<'_>> {
             style: Style::new().fg_color(Some(Color::Ansi(AnsiColor::Red))),
             detail: format!("(extract failed: {msg})"),
         }),
-        #[cfg(feature = "documents")]
         FileStatus::DocIndexed {
             chunk_count,
             embedding_dim,
