@@ -12,9 +12,10 @@
 use std::path::Path;
 
 use basemind_component_protocol::{
-    BasemindComponent, Request, Response, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorMetadata,
-    VectorRow as WireRow, VectorSearchResult, VectorSpan, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert,
-    VectorUpsertResult, decode_response, encode_request, encode_vectors,
+    BasemindComponent, Request, Response, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter,
+    VectorHit, VectorMetadata, VectorPresent, VectorRow as WireRow, VectorSearchResult, VectorSpan, VectorStamps,
+    VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult, decode_response, encode_request,
+    encode_vectors,
 };
 use basemind_component_semantic::SemanticComponent;
 use basemind_engine::lance::VECTOR_STORE_VER;
@@ -141,6 +142,46 @@ fn delete(component: &SemanticComponent, store: &VectorStoreRef, keys: &[&str], 
     match call(component, &Request::VectorDelete(request), &[]).expect("the component deletes from a dataset") {
         Response::VectorDeleted(VectorDeleteResult { deleted }) => deleted,
         other => panic!("a delete answered {other:?}"),
+    }
+}
+
+/// The component's present answer over `store`: the keys that have a row, in request order.
+fn present(component: &SemanticComponent, store: &VectorStoreRef, keys: &[&str]) -> Vec<String> {
+    let request = VectorPresent {
+        store: store.clone(),
+        keys: keys.iter().map(|key| (*key).to_string()).collect(),
+    };
+    match call(component, &Request::VectorPresent(request), &[]).expect("the component answers what is present") {
+        Response::VectorPresented(result) => result.present,
+        other => panic!("a present answered {other:?}"),
+    }
+}
+
+/// The component's stamps answer over `store`, as `(id, updated_at)` pairs in request order.
+fn stamps(component: &SemanticComponent, store: &VectorStoreRef, keys: &[&str]) -> Vec<(String, i64)> {
+    let request = VectorStamps {
+        store: store.clone(),
+        keys: keys.iter().map(|key| (*key).to_string()).collect(),
+    };
+    match call(component, &Request::VectorStamps(request), &[]).expect("the component answers the stamps") {
+        Response::VectorStamped(result) => result
+            .stamps
+            .into_iter()
+            .map(|stamp| (stamp.id, stamp.updated_at))
+            .collect(),
+        other => panic!("a stamps call answered {other:?}"),
+    }
+}
+
+/// The component's clear over `store`, answering the store's own count.
+fn clear(component: &SemanticComponent, store: &VectorStoreRef, filter: VectorFilter) -> u64 {
+    let request = VectorClear {
+        store: store.clone(),
+        filter,
+    };
+    match call(component, &Request::VectorClear(request), &[]).expect("the component clears a dataset") {
+        Response::VectorCleared(VectorCleared { deleted }) => deleted,
+        other => panic!("a clear answered {other:?}"),
     }
 }
 
@@ -384,6 +425,66 @@ fn the_memory_store_answers_and_writes_what_the_engine_does() {
         1,
         "the same-key note of another scope survived"
     );
+
+    // The memory store's missing-or-behind check: one `(id, updated_at)` per note that has a row,
+    // in request order, with the key that has none omitted rather than stamped 0.
+    let asked = [
+        memory_row_key("scope-a", "group", "", "note-2").0,
+        memory_row_key("scope-a", "group", "", "gone").0,
+        memory_row_key("scope-b", "group", "", "note-1").0,
+    ];
+    let asked_keys: Vec<RowKey> = asked.iter().map(|key| RowKey(key.clone())).collect();
+    let engine_stamps = engine_of_engine
+        .stamps(&namespace(), Collection::Memory, &asked_keys)
+        .expect("the engine's stamps");
+    let component_stamps = stamps(
+        &component,
+        &component_store,
+        &asked.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        component_stamps,
+        vec![(asked[0].clone(), 7), (asked[2].clone(), 7)],
+        "the note rows the store holds, in request order"
+    );
+    let mut engine_pairs: Vec<(String, i64)> = engine_stamps.into_iter().map(|(key, stamp)| (key.0, stamp)).collect();
+    engine_pairs.sort();
+    let mut component_pairs = component_stamps;
+    component_pairs.sort();
+    assert_eq!(component_pairs, engine_pairs, "identical stamps");
+
+    // The same intersection the present case asks, over the memory collection.
+    let held = memory_row_key("scope-a", "group", "", "note-2");
+    let other = memory_row_key("scope-b", "group", "", "note-1");
+    let deleted = memory_row_key("scope-a", "group", "", "note-1");
+    assert_eq!(
+        present(
+            &component,
+            &component_store,
+            &[held.0.as_str(), other.0.as_str(), deleted.0.as_str()]
+        ),
+        vec![held.0, other.0],
+        "the deleted note's key is absent, its scope sibling's is present"
+    );
+
+    // The memory group purge: every row passing the filter, and the store's own count.
+    let purge = VectorFilter {
+        scope: Some("scope-a".into()),
+        visibility: Some("group".into()),
+        owner: Some(String::new()),
+        ..VectorFilter::default()
+    };
+    let component_cleared = clear(&component, &component_store, purge.clone());
+    let engine_cleared = engine_of_engine
+        .clear_counted(&namespace(), Collection::Memory, &engine_filter(&purge))
+        .expect("the engine's clear");
+    assert_eq!(component_cleared, 1, "one note row held the scope");
+    assert_eq!(component_cleared, engine_cleared, "identical clear counts");
+    assert_eq!(
+        stats(&component, &component_store).rows,
+        1,
+        "the other scope's row survived the clear"
+    );
 }
 
 /// The document store: the same chunk keys and order, no distance on either side (the document
@@ -415,6 +516,21 @@ fn the_document_store_answers_and_writes_what_the_engine_does() {
     let engine_store = store_ref(VectorStore::Documents, &engine_dir);
     let component_store = store_ref(VectorStore::Documents, &component_dir);
     assert_eq!(upsert(&component, &component_store, &rows.0).rows, 3);
+
+    // The documents scan's re-embed decision: the keys that already have a row, in request order.
+    let asked = ["doc-a", "doc-c", "doc-b"];
+    let asked_keys: Vec<RowKey> = asked.iter().map(|key| RowKey((*key).to_string())).collect();
+    let engine_present = engine_of_engine
+        .present(&namespace(), Collection::Documents, &asked_keys)
+        .expect("the engine's present");
+    assert_eq!(
+        present(&component, &component_store, &asked),
+        vec!["doc-a".to_string(), "doc-b".to_string()],
+        "the documents the store already holds, in request order"
+    );
+    let mut engine_present: Vec<String> = engine_present.into_iter().map(|key| key.0).collect();
+    engine_present.sort();
+    assert_eq!(engine_present, vec!["doc-a".to_string(), "doc-b".to_string()]);
 
     let query = [0.9, 0.1, 0.0, 0.0];
     let filter = VectorFilter {
@@ -470,6 +586,10 @@ fn the_document_store_answers_and_writes_what_the_engine_does() {
         .expect("the engine's ranking after the delete");
     assert_eq!(wire_ids(&after_component.hits), ranked_ids(&after_engine));
     assert_eq!(stats(&component, &component_store).rows, 2);
+    assert!(
+        present(&component, &component_store, &["doc-a"]).is_empty(),
+        "a deleted document is owed a vector again"
+    );
 }
 
 /// A body that is not what its header declares is refused before the dataset exists: a short body
@@ -548,13 +668,46 @@ fn a_body_beside_a_header_only_request_is_refused() {
     let refused = call(
         &component,
         &Request::VectorDelete(VectorDelete {
-            store,
+            store: store.clone(),
             keys: Vec::new(),
             filter: VectorFilter::default(),
         }),
         &[0x00],
     )
     .expect_err("a body beside a delete");
+    assert!(refused.contains("header"), "{refused}");
+
+    let refused = call(
+        &component,
+        &Request::VectorPresent(VectorPresent {
+            store: store.clone(),
+            keys: Vec::new(),
+        }),
+        &[0x00],
+    )
+    .expect_err("a body beside a present");
+    assert!(refused.contains("header"), "{refused}");
+
+    let refused = call(
+        &component,
+        &Request::VectorStamps(VectorStamps {
+            store: store.clone(),
+            keys: Vec::new(),
+        }),
+        &[0x00],
+    )
+    .expect_err("a body beside stamps");
+    assert!(refused.contains("header"), "{refused}");
+
+    let refused = call(
+        &component,
+        &Request::VectorClear(VectorClear {
+            store,
+            filter: VectorFilter::default(),
+        }),
+        &[0x00],
+    )
+    .expect_err("a body beside a clear");
     assert!(refused.contains("header"), "{refused}");
 }
 

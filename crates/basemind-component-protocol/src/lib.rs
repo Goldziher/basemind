@@ -30,8 +30,9 @@ pub use codec::{
     ProtocolError, decode_describe, decode_request, decode_response, encode_describe, encode_request, encode_response,
 };
 pub use vector::{
-    VectorBodyError, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorMetadata, VectorRow,
-    VectorSearch, VectorSearchResult, VectorSpan, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef,
+    VectorBodyError, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit,
+    VectorMetadata, VectorPresent, VectorPresented, VectorRow, VectorSearch, VectorSearchResult, VectorSpan,
+    VectorStamp, VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef,
     VectorUpsert, VectorUpsertResult, encode_vectors,
 };
 pub use wire::{
@@ -54,8 +55,11 @@ pub use wire::{
 /// extraction stack stores what the helper answered instead of re-deriving it. 6 adds
 /// [`Request::VectorUpsert`], [`Request::VectorSearch`], [`Request::VectorDelete`] and
 /// [`Request::VectorStats`] with their answers: the vector-store operations a `semantic` helper
-/// executes against the datasets it owns, so the core never holds a Lance type (ADR-0065).
-pub const PROTOCOL_VERSION: u16 = 6;
+/// executes against the datasets it owns, so the core never holds a Lance type (ADR-0065). 7 adds
+/// [`Request::VectorPresent`], [`Request::VectorStamps`] and [`Request::VectorClear`] with their
+/// answers: the three reads the engine's `VectorBackend` trait has beyond 6's four, so the helper
+/// can serve as the core's backend rather than only a store behind it (ADR-0065).
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// The Rust side of the contract: a component implements it, and the host reaches it through
 /// alef's `invoke_bytes` methods ([`sidecar::METHOD_DESCRIBE`], [`sidecar::METHOD_CALL`]).

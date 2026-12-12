@@ -432,6 +432,23 @@ fn vector_delete() -> impl Strategy<Value = VectorDelete> {
         .prop_map(|(store, keys, filter)| VectorDelete { store, keys, filter })
 }
 
+fn vector_present() -> impl Strategy<Value = VectorPresent> {
+    (vector_store_ref(), proptest::collection::vec(text(), 0..4))
+        .prop_map(|(store, keys)| VectorPresent { store, keys })
+}
+
+fn vector_stamps() -> impl Strategy<Value = VectorStamps> {
+    (vector_store_ref(), proptest::collection::vec(text(), 0..4)).prop_map(|(store, keys)| VectorStamps { store, keys })
+}
+
+fn vector_stamp() -> impl Strategy<Value = VectorStamp> {
+    (text(), any::<i64>()).prop_map(|(id, updated_at)| VectorStamp { id, updated_at })
+}
+
+fn vector_clear() -> impl Strategy<Value = VectorClear> {
+    (vector_store_ref(), vector_filter()).prop_map(|(store, filter)| VectorClear { store, filter })
+}
+
 fn vector_hit() -> impl Strategy<Value = VectorHit> {
     (
         text(),
@@ -483,6 +500,9 @@ fn request() -> impl Strategy<Value = Request> {
     let search = vector_search().prop_map(Request::VectorSearch);
     let delete = vector_delete().prop_map(Request::VectorDelete);
     let stats = vector_store_ref().prop_map(|store| Request::VectorStats(VectorStats { store }));
+    let present = vector_present().prop_map(Request::VectorPresent);
+    let stamps = vector_stamps().prop_map(Request::VectorStamps);
+    let clear = vector_clear().prop_map(Request::VectorClear);
     prop_oneof![
         configure,
         resolve,
@@ -494,6 +514,9 @@ fn request() -> impl Strategy<Value = Request> {
         search,
         delete,
         stats,
+        present,
+        stamps,
+        clear,
         Just(Request::Shutdown)
     ]
 }
@@ -548,6 +571,11 @@ fn response() -> impl Strategy<Value = Response> {
             store_version,
         })
     });
+    let presented = proptest::collection::vec(text(), 0..4)
+        .prop_map(|present| Response::VectorPresented(VectorPresented { present }));
+    let stamped = proptest::collection::vec(vector_stamp(), 0..4)
+        .prop_map(|stamps| Response::VectorStamped(VectorStamped { stamps }));
+    let cleared = any::<u64>().prop_map(|deleted| Response::VectorCleared(VectorCleared { deleted }));
     prop_oneof![
         Just(Response::Configured),
         Just(Response::Indexed),
@@ -559,6 +587,9 @@ fn response() -> impl Strategy<Value = Response> {
         searched,
         deleted,
         stated,
+        presented,
+        stamped,
+        cleared,
         Just(Response::ShuttingDown)
     ]
 }

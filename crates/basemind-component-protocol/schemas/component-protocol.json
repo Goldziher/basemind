@@ -784,6 +784,39 @@
           "required": ["vector_stats"]
         },
         {
+          "description": "Ask which of a dataset's keys already have a row.",
+          "type": "object",
+          "properties": {
+            "vector_present": {
+              "$ref": "#/$defs/VectorPresent"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_present"]
+        },
+        {
+          "description": "Ask the write each of a dataset's rows was embedded from.",
+          "type": "object",
+          "properties": {
+            "vector_stamps": {
+              "$ref": "#/$defs/VectorStamps"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_stamps"]
+        },
+        {
+          "description": "Remove every row of a dataset passing a filter.",
+          "type": "object",
+          "properties": {
+            "vector_clear": {
+              "$ref": "#/$defs/VectorClear"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_clear"]
+        },
+        {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
@@ -946,11 +979,73 @@
           "required": ["vector_stated"]
         },
         {
+          "description": "The request's keys that have a row, in request order.",
+          "type": "object",
+          "properties": {
+            "vector_presented": {
+              "$ref": "#/$defs/VectorPresented"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_presented"]
+        },
+        {
+          "description": "The write each of the request's rows was embedded from.",
+          "type": "object",
+          "properties": {
+            "vector_stamped": {
+              "$ref": "#/$defs/VectorStamped"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_stamped"]
+        },
+        {
+          "description": "How many rows the clear removed.",
+          "type": "object",
+          "properties": {
+            "vector_cleared": {
+              "$ref": "#/$defs/VectorCleared"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_cleared"]
+        },
+        {
           "description": "The component is shutting down.",
           "type": "string",
           "const": "shutting_down"
         }
       ]
+    },
+    "VectorClear": {
+      "description": "Remove every row of a dataset passing `filter`.\n\nThis is the memory group purge: the rows go, the dataset stays. A code or document store\nrefuses it, as the engine's own `VectorBackend::clear` does, rather than widening the request\nto something it can delete.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Which rows go; every field that is set must hold. An unset filter clears the whole\ncollection, which is the group purge.",
+          "$ref": "#/$defs/VectorFilter",
+          "default": {}
+        },
+        "store": {
+          "description": "The dataset to remove from.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store"]
+    },
+    "VectorCleared": {
+      "description": "What one [`VectorClear`] removed.",
+      "type": "object",
+      "properties": {
+        "deleted": {
+          "description": "How many rows the store reported deleting. The store's own delete result is the count; a\nhelper that cannot read one must fail rather than answer a guessed number.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": ["deleted"]
     },
     "VectorDelete": {
       "description": "Remove rows by the keys their store deletes by.",
@@ -1176,6 +1271,38 @@
         }
       }
     },
+    "VectorPresent": {
+      "description": "Ask which of `keys` the dataset holds a row for.",
+      "type": "object",
+      "properties": {
+        "keys": {
+          "description": "The keys to look for, meaning what [`VectorDelete::keys`] names: a code chunk's content\nhash (the code store records that as the row's parent), a document's `doc_key`, or a memory\nrow's key. A key with no row is not an error.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "store": {
+          "description": "The dataset to ask.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store", "keys"]
+    },
+    "VectorPresented": {
+      "description": "The keys of one [`VectorPresent`] that have a row.",
+      "type": "object",
+      "properties": {
+        "present": {
+          "description": "The subset of the request's keys that has a row, in request order, each key once: the\nrequest's order is what a caller zips the answer against. A dataset that was never written\nanswers an empty list rather than failing — nothing is stored is a truthful answer.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["present"]
+    },
     "VectorRow": {
       "description": "One row of a [`VectorUpsert`].\n\nThe fields mirror the engine's row types (`lance::CodeRow`, `lance::DocChunkRow` and\n`lance::MemoryRow`) so a helper writes what the core would have written: every field is\npresent, and the ones a store does not use are `None` or empty.",
       "type": "object",
@@ -1280,6 +1407,54 @@
           "minimum": 0
         }
       }
+    },
+    "VectorStamp": {
+      "description": "One key of a [`VectorStamps`] that has a row, with the write it was embedded from.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "The row's key, as [`VectorRow::id`] names it.",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "Microseconds since the unix epoch of the write the row was embedded from.",
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": ["id", "updated_at"]
+    },
+    "VectorStamped": {
+      "description": "The stamps of the keys that have a row.\n\nA list rather than a map, so a non-Rust implementer reads one shape: an array of pairs is the\nsame document in every language, where a map keyed by a string containing U+0001 is not.",
+      "type": "object",
+      "properties": {
+        "stamps": {
+          "description": "One entry per key with a row, in request order, each key once. A key with no row is absent\nrather than stamped 0: zero would read as a write at the unix epoch, which is the wrong\nanswer to \"is this row behind its note\".",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VectorStamp"
+          }
+        }
+      },
+      "required": ["stamps"]
+    },
+    "VectorStamps": {
+      "description": "Ask the write each of `keys` that has a row was embedded from.",
+      "type": "object",
+      "properties": {
+        "keys": {
+          "description": "The keys to look for, as [`VectorPresent::keys`] names them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "store": {
+          "description": "The dataset to ask.",
+          "$ref": "#/$defs/VectorStoreRef"
+        }
+      },
+      "required": ["store", "keys"]
     },
     "VectorStats": {
       "description": "Report a dataset's recorded state without ranking or writing.",

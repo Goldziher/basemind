@@ -592,7 +592,10 @@ impl BasemindComponent for DocumentsComponent {
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)
-            | Request::VectorStats(_) => {
+            | Request::VectorStats(_)
+            | Request::VectorPresent(_)
+            | Request::VectorStamps(_)
+            | Request::VectorClear(_) => {
                 return Err(ComponentCallError::new(
                     "documents answers document text, not vector-store operations",
                 ));

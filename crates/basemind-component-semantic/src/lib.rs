@@ -8,10 +8,11 @@
 //! embed once the component is installed.
 //!
 //! The second is the store itself. The helper owns the Lance datasets of the workspaces it serves:
-//! `VectorUpsert`, `VectorSearch`, `VectorDelete` and `VectorStats` address a dataset by the
-//! directory the core computes today, and the operations are answered by the engine's own store
-//! code ([`vector`]), so an index written by an earlier release opens unchanged and nothing
-//! re-embeds. The core never holds a Lance type.
+//! seven operations carry the engine's whole `VectorBackend` trait — `VectorUpsert`,
+//! `VectorSearch`, `VectorDelete`, `VectorStats`, `VectorPresent`, `VectorStamps` and
+//! `VectorClear` — and they address a dataset by the directory the core computes today, answered by
+//! the engine's own store code ([`vector`]), so an index written by an earlier release opens
+//! unchanged and nothing re-embeds. The core never holds a Lance type.
 //!
 //! The interface stays narrow: the helper answers vectors, never chunks, and it reads no file. A
 //! batch's texts arrive in the request header, a batch's vectors in the frame body, and the only
@@ -274,6 +275,20 @@ impl BasemindComponent for SemanticComponent {
             Request::VectorStats(stats) => {
                 refuse_body(body, "a vector stats call carries its dataset in the header")?;
                 Response::VectorStated(vector::stats(&self.stores, &stats).map_err(ComponentCallError::new)?)
+            }
+            // Protocol 7's three reads: the rest of the engine's `VectorBackend` trait, so the core
+            // can select this helper as its backend rather than only a store behind it (ADR-0065).
+            Request::VectorPresent(present) => {
+                refuse_body(body, "a vector present call carries its keys in the header")?;
+                Response::VectorPresented(vector::present(&self.stores, &present).map_err(ComponentCallError::new)?)
+            }
+            Request::VectorStamps(stamps) => {
+                refuse_body(body, "a vector stamps call carries its keys in the header")?;
+                Response::VectorStamped(vector::stamps(&self.stores, &stamps).map_err(ComponentCallError::new)?)
+            }
+            Request::VectorClear(clear) => {
+                refuse_body(body, "a vector clear carries its filter in the header")?;
+                Response::VectorCleared(vector::clear(&self.stores, &clear).map_err(ComponentCallError::new)?)
             }
             Request::Shutdown => Response::ShuttingDown,
         };

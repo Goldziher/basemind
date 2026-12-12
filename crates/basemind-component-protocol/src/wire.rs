@@ -4,8 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::vector::{
-    VectorDelete, VectorDeleteResult, VectorSearch, VectorSearchResult, VectorStats, VectorStatsResult, VectorUpsert,
-    VectorUpsertResult,
+    VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorPresent, VectorPresented, VectorSearch,
+    VectorSearchResult, VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorUpsert, VectorUpsertResult,
 };
 
 /// A call the component could not complete. The message is what the host records as the batch
@@ -100,6 +100,12 @@ pub enum Request {
     VectorDelete(VectorDelete),
     /// Report a dataset's recorded state.
     VectorStats(VectorStats),
+    /// Ask which of a dataset's keys already have a row.
+    VectorPresent(VectorPresent),
+    /// Ask the write each of a dataset's rows was embedded from.
+    VectorStamps(VectorStamps),
+    /// Remove every row of a dataset passing a filter.
+    VectorClear(VectorClear),
     /// Release resources and exit.
     Shutdown,
 }
@@ -131,6 +137,12 @@ pub enum Response {
     VectorDeleted(VectorDeleteResult),
     /// The dataset's recorded state.
     VectorStated(VectorStatsResult),
+    /// The request's keys that have a row, in request order.
+    VectorPresented(VectorPresented),
+    /// The write each of the request's rows was embedded from.
+    VectorStamped(VectorStamped),
+    /// How many rows the clear removed.
+    VectorCleared(VectorCleared),
     /// The component is shutting down.
     ShuttingDown,
 }

@@ -15,13 +15,14 @@ use std::path::Path;
 use basemind_component_conformance::{Identity, Launcher, Session, run};
 use basemind_component_protocol::sidecar::{METHOD_CALL, pack_call};
 use basemind_component_protocol::{
-    Request, Response, VectorDelete, VectorDeleteResult, VectorFilter, VectorRow, VectorSearch, VectorSearchResult,
-    VectorSpan, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult,
-    decode_response, encode_request, encode_vectors,
+    Request, Response, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorPresent,
+    VectorPresented, VectorRow, VectorSearch, VectorSearchResult, VectorSpan, VectorStamp, VectorStamped, VectorStamps,
+    VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult, decode_response,
+    encode_request, encode_vectors,
 };
 use basemind_engine::lance::backend::{LanceBackend, LancePaths};
 use basemind_engine::vector_backend::{
-    Collection, ModelId, RowBatch, VectorBackend, VectorNamespace, VectorRow as Row,
+    Collection, ModelId, RowBatch, VectorBackend, VectorNamespace, VectorRow as Row, memory_row_key,
 };
 
 const MODEL: &str = "fixture";
@@ -54,8 +55,8 @@ fn should_conform_over_stdio() {
     );
 }
 
-/// The binary advertises the vector operations and answers all four over the wire, against a
-/// dataset the test wrote through the engine's own backend in the directory it names.
+/// The binary advertises the vector operations and answers all seven over the wire, against the
+/// datasets the test wrote through the engine's own backend in the directories it names.
 #[test]
 fn should_answer_the_vector_operations() {
     let identity = Identity::new("semantic", env!("CARGO_PKG_VERSION"));
@@ -185,9 +186,117 @@ fn should_answer_the_vector_operations() {
     };
     assert_eq!(rows, 3, "the helper wrote into the dataset the engine wrote");
 
-    let Response::VectorDeleted(VectorDeleteResult { deleted }) = exchange(
+    // The three reads protocol 7 adds: which keys already have a row, which write a memory row was
+    // embedded from, and the memory group purge. All three over the same frames a host sends.
+    let Response::VectorPresented(VectorPresented { present }) = exchange(
         &mut session,
         6,
+        &Request::VectorPresent(VectorPresent {
+            store: store.clone(),
+            keys: vec!["hash-b".into(), "hash-x".into(), "hash-a".into()],
+        }),
+        &[],
+    )
+    .expect("a present answer") else {
+        panic!("a present did not answer with its keys");
+    };
+    assert_eq!(
+        present,
+        ["hash-b", "hash-a"],
+        "the keys that have a row, in request order"
+    );
+
+    let memory_dir = temp.path().join("memory");
+    let memory_ns = VectorNamespace {
+        partition: "fixture".into(),
+        model: ModelId(MODEL.into()),
+        dim: DIM,
+    };
+    let note = |key: &str, at: i64, vector: [f32; 4]| Row {
+        parent: Some("scope-a".into()),
+        updated_at: Some(at),
+        visibility: Some("group".into()),
+        owner: Some(String::new()),
+        ..Row::new(memory_row_key("scope-a", "group", "", key).0, vector.to_vec())
+    };
+    LanceBackend::at(LancePaths::one(&memory_dir), MODEL, DIM)
+        .upsert(
+            &memory_ns,
+            Collection::Memory,
+            RowBatch(vec![
+                note("note-1", 11, [1.0, 0.0, 0.0, 0.0]),
+                note("note-2", 22, [0.0, 1.0, 0.0, 0.0]),
+            ]),
+        )
+        .expect("the memory fixture");
+    let memory = VectorStoreRef {
+        store: VectorStore::Memory,
+        dir: memory_dir.to_string_lossy().into_owned(),
+        model: MODEL.into(),
+        dim: DIM,
+    };
+
+    let Response::VectorStamped(VectorStamped { stamps }) = exchange(
+        &mut session,
+        7,
+        &Request::VectorStamps(VectorStamps {
+            store: memory.clone(),
+            keys: vec![
+                memory_row_key("scope-a", "group", "", "note-2").0,
+                memory_row_key("scope-a", "group", "", "gone").0,
+                memory_row_key("scope-a", "group", "", "note-1").0,
+            ],
+        }),
+        &[],
+    )
+    .expect("a stamps answer") else {
+        panic!("a stamps call did not answer with its stamps");
+    };
+    assert_eq!(
+        stamps,
+        vec![
+            VectorStamp {
+                id: memory_row_key("scope-a", "group", "", "note-2").0,
+                updated_at: 22,
+            },
+            VectorStamp {
+                id: memory_row_key("scope-a", "group", "", "note-1").0,
+                updated_at: 11,
+            },
+        ],
+        "one pair per row that has one, in request order, with the absent key omitted"
+    );
+
+    let Response::VectorCleared(VectorCleared { deleted }) = exchange(
+        &mut session,
+        8,
+        &Request::VectorClear(VectorClear {
+            store: memory.clone(),
+            filter: VectorFilter {
+                scope: Some("scope-a".into()),
+                ..VectorFilter::default()
+            },
+        }),
+        &[],
+    )
+    .expect("a clear answer") else {
+        panic!("a clear did not answer with its count");
+    };
+    assert_eq!(deleted, 2, "the purge answers the store's own count");
+    let Response::VectorStated(VectorStatsResult { rows, .. }) = exchange(
+        &mut session,
+        9,
+        &Request::VectorStats(VectorStats { store: memory }),
+        &[],
+    )
+    .expect("a stats answer") else {
+        panic!("stats did not answer with the dataset's state");
+    };
+    assert_eq!(rows, 0, "the clear removed every memory row of the scope");
+
+    let Response::VectorDeleted(VectorDeleteResult { deleted }) = exchange(
+        &mut session,
+        10,
         &Request::VectorDelete(VectorDelete {
             store: store.clone(),
             keys: vec!["hash-a".into()],
@@ -215,11 +324,11 @@ fn should_answer_the_vector_operations() {
     }))
     .expect("encode");
     let payload = pack_call(&header, &[0x00]).expect("a short body");
-    session.send_call(7, METHOD_CALL, &payload).expect("the frame");
-    let answer = session.answer_for(7).expect("an answer");
+    session.send_call(11, METHOD_CALL, &payload).expect("the frame");
+    let answer = session.answer_for(11).expect("an answer");
     assert_ne!(answer.status, 0, "a short body is a refusal, not an answer");
     let Response::VectorStated(VectorStatsResult { rows, .. }) =
-        exchange(&mut session, 8, &Request::VectorStats(VectorStats { store }), &[]).expect("a stats answer")
+        exchange(&mut session, 12, &Request::VectorStats(VectorStats { store }), &[]).expect("a stats answer")
     else {
         panic!("stats did not answer with the dataset's state");
     };

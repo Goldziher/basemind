@@ -618,53 +618,7 @@ impl VectorBackend for LanceBackend {
     }
 
     fn clear(&self, ns: &VectorNamespace, collection: Collection, filter: &Filter) -> Result<(), RetrievalError> {
-        self.check(ns)?;
-        match collection {
-            Collection::Memory => {
-                // The fields the memory table can express; the rest have no memory meaning, and
-                // widening to the scope would delete rows the caller did not name.
-                if filter.keys.is_some()
-                    || filter.parents.is_some()
-                    || filter.mime_type.is_some()
-                    || filter.mime_group.is_some()
-                    || filter.entity_category.is_some()
-                {
-                    return Err(RetrievalError::Store(
-                        "clearing memory rows by keys, parents, mime or entity is not supported".into(),
-                    ));
-                }
-                let Some(store) = self.memory_store(ns, false)? else {
-                    return Ok(());
-                };
-                let mut parts: Vec<String> = Vec::new();
-                if let Some(scope) = filter.scope.as_deref() {
-                    parts.push(format!("scope = '{}'", super::escape_sql_literal(scope)));
-                }
-                if let Some(visibility) = filter.visibility.as_deref() {
-                    parts.push(format!("visibility = '{}'", super::escape_sql_literal(visibility)));
-                }
-                if let Some(owner) = filter.owner.as_deref() {
-                    parts.push(format!("agent_id = '{}'", super::escape_sql_literal(owner)));
-                }
-                if !filter.tags.is_empty() {
-                    let list: Vec<String> = filter
-                        .tags
-                        .iter()
-                        .map(|tag| format!("'{}'", super::escape_sql_literal(tag)))
-                        .collect();
-                    parts.push(format!("array_has_any(tags, [{}])", list.join(", ")));
-                }
-                let predicate = if parts.is_empty() {
-                    "true".to_string()
-                } else {
-                    parts.join(" AND ")
-                };
-                store.clear_memory_where(&predicate).map(|_| ())
-            }
-            Collection::Code | Collection::Documents => Err(RetrievalError::Store(
-                format!("clearing {collection:?} rows is not supported").into(),
-            )),
-        }
+        self.clear_counted(ns, collection, filter).map(|_| ())
     }
 
     fn nearest(

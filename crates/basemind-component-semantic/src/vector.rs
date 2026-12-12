@@ -36,13 +36,14 @@
 //! are the core's to hydrate from its own map, which is how `code_search`, `docs_search` and
 //! `memory_search` read a Lance hit today.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use basemind_component_protocol::{
-    VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorMetadata, VectorRow as WireRow, VectorSearch,
-    VectorSearchResult, VectorSpan, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert,
+    VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorMetadata,
+    VectorPresent, VectorPresented, VectorRow as WireRow, VectorSearch, VectorSearchResult, VectorSpan, VectorStamp,
+    VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert,
     VectorUpsertResult,
 };
 use basemind_engine::lance::VECTOR_STORE_VER;
@@ -155,6 +156,98 @@ pub fn stats(stores: &Stores, stats: &VectorStats) -> Result<VectorStatsResult, 
         rows: state.rows,
         store_version: state.store_version,
     })
+}
+
+/// Which of a dataset's keys already have a row.
+///
+/// `present` is a set intersection: a key with no row is not an error, and a dataset that was
+/// never written answers an empty list. Refusing an absent dataset here would leave a caller
+/// unable to tell "not built yet" from "the helper is broken", and the documents scan asks this
+/// precisely to decide what it still owes a vector for.
+///
+/// # Errors
+///
+/// A store that records another model or dimension, or one that cannot be read.
+pub fn present(stores: &Stores, present: &VectorPresent) -> Result<VectorPresented, String> {
+    let collection = collection(present.store.store);
+    let dataset = Dataset::open(stores, &present.store, collection, false)?;
+    let keys: Vec<RowKey> = present.keys.iter().cloned().map(RowKey).collect();
+    let held = dataset
+        .backend
+        .present(&dataset.namespace, collection, &keys)
+        .map_err(|error| dataset.error("reading what is present in", error))?;
+    let held: HashSet<&str> = held.iter().map(|key| key.0.as_str()).collect();
+    Ok(VectorPresented {
+        present: request_order(&present.keys, |key| held.contains(key)),
+    })
+}
+
+/// The write each of a dataset's rows was embedded from, omitting the keys with no row.
+///
+/// Only the memory store records a stamp, so the code and document stores answer an empty list —
+/// the engine's own [`VectorBackend::stamps`] contract. A key with no row is absent rather than
+/// stamped 0: zero is a write at the unix epoch, which is the wrong answer to "is this row behind
+/// its note".
+///
+/// # Errors
+///
+/// A store that records another model or dimension, or one that cannot be read.
+pub fn stamps(stores: &Stores, stamps: &VectorStamps) -> Result<VectorStamped, String> {
+    let collection = collection(stamps.store.store);
+    let dataset = Dataset::open(stores, &stamps.store, collection, false)?;
+    let keys: Vec<RowKey> = stamps.keys.iter().cloned().map(RowKey).collect();
+    let found = dataset
+        .backend
+        .stamps(&dataset.namespace, collection, &keys)
+        .map_err(|error| dataset.error("reading the write stamps of", error))?;
+    let mut out: Vec<VectorStamp> = Vec::with_capacity(found.len());
+    for key in &keys {
+        let Some(updated_at) = found.get(key) else {
+            continue;
+        };
+        if out.iter().any(|stamp| stamp.id == key.0) {
+            continue;
+        }
+        out.push(VectorStamp {
+            id: key.0.clone(),
+            updated_at: *updated_at,
+        });
+    }
+    Ok(VectorStamped { stamps: out })
+}
+
+/// Remove every row of a dataset passing `filter`, answering how many the store reported.
+///
+/// The memory group purge, and only the memory collection: a code or document store refuses it,
+/// exactly as the engine's own [`VectorBackend::clear`] does. The count is the store's own delete
+/// result (`LanceBackend::clear_counted`), never the number of rows the helper meant to remove.
+///
+/// # Errors
+///
+/// A store that records another model or dimension, a filter that names a field the store cannot
+/// express, a collection that cannot be cleared, or a store that cannot be deleted from.
+pub fn clear(stores: &Stores, clear: &VectorClear) -> Result<VectorCleared, String> {
+    let collection = collection(clear.store.store);
+    let dataset = Dataset::open(stores, &clear.store, collection, false)?;
+    let deleted = dataset
+        .backend
+        .clear_counted(&dataset.namespace, collection, &filter(&clear.filter))
+        .map_err(|error| dataset.error("clearing", error))?;
+    Ok(VectorCleared { deleted })
+}
+
+/// The keys of `requested` that `held` names, in request order, each key once.
+///
+/// The engine answers a set and the wire answers a list: request order is what a caller zips its
+/// answer against, so the helper restores it rather than putting a hash order on the wire.
+fn request_order(requested: &[String], held: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(requested.len());
+    for key in requested {
+        if held(key) && !out.iter().any(|seen| seen == key) {
+            out.push(key.clone());
+        }
+    }
+    out
 }
 
 /// One dataset an operation addresses: the engine's backend over its directory, and the namespace
