@@ -39,7 +39,7 @@ use crate::config::StarlarkResolver;
 use crate::intel::model::{DegradedReason, ExportEdge, FileResolvedRefs, ImportEdge, ResolveEngine, ResolvedEdge};
 
 /// The deepest statement and expression nesting the walk follows before the file degrades.
-const MAX_DEPTH: usize = 256;
+const MAX_DEPTH: usize = 96;
 
 /// Mixed into the resolve cache's ruleset stamp so facts computed by this engine and by the
 /// stack graph never share a cache key.
@@ -93,6 +93,9 @@ struct LoadBinding {
 /// the nesting exceeds [`MAX_DEPTH`]; the caller falls back to the stack-graph facts.
 pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
     let text = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
+    if bracket_depth(source) > MAX_DEPTH {
+        return Err(DegradedReason::NodeCap);
+    }
     let module = AstModule::parse("", text.to_owned(), &dialect()).map_err(|error| {
         tracing::debug!(%error, "starlark: parse failed");
         DegradedReason::Error
@@ -120,6 +123,24 @@ pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason>
     out.exports = export_edges(root, source);
     out.engine = Some(ResolveEngine::Starlark);
     Ok(out)
+}
+
+/// The deepest bracket nesting of `source`, counted over the raw bytes (a bracket inside a string
+/// counts too, which only makes the guard stricter). It runs before the parser, whose own recursion
+/// has no bound a hostile file could not exceed.
+fn bracket_depth(source: &[u8]) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    for byte in source {
+        match byte {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
 }
 
 fn dialect() -> Dialect {
