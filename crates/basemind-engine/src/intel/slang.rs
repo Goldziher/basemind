@@ -95,7 +95,6 @@ impl CompilationBuilderConfig for SingleFile<'_> {
 struct Token {
     text: String,
     start: u32,
-    end: u32,
 }
 
 /// Resolve one Solidity file with Slang.
@@ -256,11 +255,10 @@ fn tokens(root: &Cursor, kinds: &[TerminalKind]) -> Vec<Token> {
 }
 
 fn token_at(cursor: &Cursor) -> Option<Token> {
-    let (start, end) = span(&cursor.text_range())?;
+    let (start, _) = span(&cursor.text_range())?;
     Some(Token {
         text: cursor.node().unparse(),
         start,
-        end,
     })
 }
 
