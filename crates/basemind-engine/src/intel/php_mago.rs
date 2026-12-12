@@ -29,7 +29,7 @@ use mago_database::file::FileId;
 use mago_names::ResolvedNames;
 use mago_names::resolver::NameResolver;
 use mago_span::HasSpan;
-use mago_syntax::cst::{NamespaceBody, Program, Statement};
+use mago_syntax::cst::{NamespaceBody, Statement};
 use mago_syntax::parser::parse_file_content;
 
 use crate::config::PhpResolver;
