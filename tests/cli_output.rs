@@ -258,27 +258,29 @@ fn docs_search_and_its_old_name_give_the_same_answer() {
             .collect();
         // The two runs are two processes, so their own timings differ by construction; every other
         // field must not.
-        let answer = serde_json::from_slice::<serde_json::Value>(&out.stdout)
-            .ok()
-            .map(|mut value| {
-                if let Some(map) = value.as_object_mut() {
-                    map.remove("elapsed_us");
-                    map.remove("startup_us");
-                    // The two runs are also two workspace opens: the first may see a rescan it just
-                    // started and the second the settled index, so the lifecycle notice differs by
-                    // process state, not by the command that was run.
-                    map.remove("notice");
-                }
-                value
-            });
-        (out.status.code(), error, answer)
+        let raw = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+        // The two runs are also two workspace opens: the first may see a rescan it just started and
+        // the second the settled index, so the lifecycle notice differs by process state, not by the
+        // command that was run. Compare the command's own fields without it; the keyword-lane
+        // assertion below reads the unmodified answer, where the notice is the tool's own.
+        let comparable = raw.clone().map(|mut value| {
+            if let Some(map) = value.as_object_mut() {
+                map.remove("elapsed_us");
+                map.remove("startup_us");
+                map.remove("notice");
+            }
+            value
+        });
+        (out.status.code(), error, comparable, raw)
     };
     let new = answer(&["docs", "search", "releases", "--json"]);
     let old = answer(&["memory", "documents", "releases", "--json"]);
-    assert_eq!(new, old);
+    assert_eq!(new.0, old.0);
+    assert_eq!(new.1, old.1);
+    assert_eq!(new.2, old.2);
     if !cfg!(feature = "documents") {
         assert_eq!(new.0, Some(0), "the keyword lane answers instead of failing: {new:?}");
-        let page = new.2.expect("the answer is JSON");
+        let page = new.3.expect("the answer is JSON");
         assert!(page.get("hits").is_some(), "a page of hits: {page}");
         assert!(
             page.get("notice")
