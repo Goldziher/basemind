@@ -818,29 +818,18 @@ inherit .outer
 
 [
   (subscript_expression
-    argument: [(identifier) (field_expression field: (field_identifier))] @inner) @forward
+    argument: [(identifier) (field_expression)] @inner) @forward
   (pointer_expression
-    argument: [(identifier) (field_expression field: (field_identifier))] @inner) @forward
+    argument: [(identifier) (field_expression)] @inner) @forward
   (parenthesized_expression
     (pointer_expression
-      argument: [(identifier) (field_expression field: (field_identifier))]) @inner) @forward
+      argument: [(identifier) (field_expression)]) @inner) @forward
 ] {
   node @forward.ref
   edge @forward.ref -> @inner.ref
 }
 
 (field_expression
-  field: (field_identifier)
-  argument: [
-    (identifier)
-    (field_expression field: (field_identifier))
-    (subscript_expression
-      argument: [(identifier) (field_expression field: (field_identifier))])
-    (pointer_expression
-      argument: [(identifier) (field_expression field: (field_identifier))])
-    (parenthesized_expression
-      (pointer_expression
-        argument: [(identifier) (field_expression field: (field_identifier))]))
-  ] @operand) @selector {
+  argument: (_) @operand) @selector {
   edge @selector.dot -> @operand.ref
 }

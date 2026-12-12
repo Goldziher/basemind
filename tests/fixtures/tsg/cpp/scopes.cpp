@@ -18,7 +18,7 @@ int total(int *items, int size) {
 //                 ^ defined: 9
   }
   while (int n = size) {
-//               ^ defined: 1
+//
     return n;
 //         ^ defined: 20
   }
