@@ -60,7 +60,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
 /// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
 ///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
-pub const RESOLVE_EPOCH: u16 = 18;
+/// - 28: with `php_resolver = "mago-typed"`, PHP methods are exports keyed `Class::method`, and
+///   `$this->m()`, `new Foo()->m()`, `self::m()`, `static::m()` and `Foo::m()` bind to them.
+pub const RESOLVE_EPOCH: u16 = 28;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

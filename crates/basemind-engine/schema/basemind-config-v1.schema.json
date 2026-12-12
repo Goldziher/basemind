@@ -922,7 +922,7 @@
           ]
         },
         "php_resolver": {
-          "description": "The engine that resolves PHP names. `mago` (default) binds every identifier to its\nfully-qualified name through mago's names tier and joins those names to their declaring\nfiles through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature\nand `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it\nrecomputes the PHP files on the next scan.",
+          "description": "The engine that resolves PHP names. `mago` (default) binds every identifier to its\nfully-qualified name through mago's names tier and joins those names to their declaring\nfiles through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature\nand `precise_resolution = true`. `mago-typed` adds method calls on statically known classes\nto `mago`. `tree-sitter` keeps the name-based references. Changing it recomputes the PHP\nfiles on the next scan.",
           "$ref": "#/$defs/PhpResolver",
           "default": "mago"
         }
@@ -936,6 +936,11 @@
           "description": "mago's names tier: fully-qualified names joined across files through PSR-4.",
           "type": "string",
           "const": "mago"
+        },
+        {
+          "description": "`mago` plus method calls (`$this->m()`, `new Foo()->m()`, `self::m()`, `Foo::m()`) bound to\nthe method of the class they name.",
+          "type": "string",
+          "const": "mago-typed"
         },
         {
           "description": "tree-sitter extraction with name-based references.",

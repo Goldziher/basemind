@@ -300,8 +300,9 @@ pub struct CodeIntelConfig {
     /// The engine that resolves PHP names. `mago` (default) binds every identifier to its
     /// fully-qualified name through mago's names tier and joins those names to their declaring
     /// files through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature
-    /// and `precise_resolution = true`. `tree-sitter` keeps the name-based references. Changing it
-    /// recomputes the PHP files on the next scan.
+    /// and `precise_resolution = true`. `mago-typed` adds method calls on statically known classes
+    /// to `mago`. `tree-sitter` keeps the name-based references. Changing it recomputes the PHP
+    /// files on the next scan.
     #[serde(default)]
     pub php_resolver: PhpResolver,
 }
@@ -313,6 +314,9 @@ pub enum PhpResolver {
     /// mago's names tier: fully-qualified names joined across files through PSR-4.
     #[default]
     Mago,
+    /// `mago` plus method calls (`$this->m()`, `new Foo()->m()`, `self::m()`, `Foo::m()`) bound to
+    /// the method of the class they name.
+    MagoTyped,
     /// tree-sitter extraction with name-based references.
     TreeSitter,
 }
