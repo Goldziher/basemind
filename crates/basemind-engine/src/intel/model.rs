@@ -61,7 +61,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 25: Java files with a `static {}` block or a compact record constructor build instead of
 ///   degrading, constructor and varargs parameters, `for` headers with an omitted part and typed or
 ///   inferred lambda parameters bind, so cached Java facts are recomputed.
-pub const RESOLVE_EPOCH: u16 = 25;
+/// - 14: C files resolve through stack-graph rules and record their quoted `#include`s as
+///   [`ImportEdge::module_only`] imports and their non-`static` file-scope names as exports; Rust,
+///   C++, Kotlin, Dart and Elixir files resolve through vendored `locals` queries instead of
+///   having no engine.
+pub const RESOLVE_EPOCH: u16 = 26;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
