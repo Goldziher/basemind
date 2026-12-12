@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install ai-rulez
-        uses: xberg-io/actions/setup-ai-rulez@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+        uses: xberg-io/actions/setup-ai-rulez@34caeab9bf794b9b830a4600655e99f6a200a4eb # v1.54.1
       - name: Verify the target release version matches the plugin
         env:
           PLUGIN_RELEASE_TAG: ${{ inputs.tag }}
@@ -31,7 +31,7 @@ jobs:
       - name: Verify public skill exports
         run: python3 scripts/sync_public_skills.py --check
       - name: Package all supported plugin runtimes
-        uses: xberg-io/actions/package-ai-rulez-plugin@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+        uses: xberg-io/actions/package-ai-rulez-plugin@34caeab9bf794b9b830a4600655e99f6a200a4eb # v1.54.1
         with:
           cursor-marketplace: "true"
           tag: ${{ github.sha }}
@@ -50,7 +50,7 @@ jobs:
             --owner=0 --group=0 --numeric-owner -cf - -C dist/plugin . | gzip -n > "$bundle"
           (cd dist && sha256sum "$(basename "$bundle")") > "$bundle.sha256"
       - name: Attach verified plugin archive and metadata
-        uses: xberg-io/actions/upload-release-assets@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+        uses: xberg-io/actions/upload-release-assets@34caeab9bf794b9b830a4600655e99f6a200a4eb # v1.54.1
         with:
           tag: ${{ inputs.tag }}
           assets: |

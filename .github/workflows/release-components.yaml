@@ -94,7 +94,7 @@ jobs:
         with:
           use-sccache: "false"
       - name: Setup mise
-        uses: xberg-io/actions/setup-mise@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+        uses: xberg-io/actions/setup-mise@34caeab9bf794b9b830a4600655e99f6a200a4eb # v1.54.1
 
       # ~keep The signing key lives in the `release` environment and only the `sign` job may name
       # ~keep it. This gate reads the workflow itself, so a future edit that binds the environment
@@ -163,7 +163,7 @@ jobs:
           targets: ${{ matrix.triple }}
           use-sccache: "false"
       - name: Setup mise
-        uses: xberg-io/actions/setup-mise@99d53f80811ca42afe467ca3b8cd0efaf9a90c66 # v1.53.0
+        uses: xberg-io/actions/setup-mise@34caeab9bf794b9b830a4600655e99f6a200a4eb # v1.54.1
 
       - name: Install alef
         shell: bash
