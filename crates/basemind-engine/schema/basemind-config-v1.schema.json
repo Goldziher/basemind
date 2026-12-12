@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "proto_resolver": "protox"
       }
     },
     "analysis": {
@@ -919,9 +920,29 @@
           "default": [
             "lib"
           ]
+        },
+        "proto_resolver": {
+          "description": "The engine that resolves Protocol Buffers type references: `protox` (default) parses each\nfile with `protox-parse` and binds names by protoc's scoping rules across the imports\n(`code-intel-proto`); `stackgraph` keeps the `proto.tsg` stack-graph rules, which resolve\nwithin one file. A build without `code-intel-proto` always uses the stack-graph rules. A\nchange recomputes every `.proto` file on the next scan.",
+          "$ref": "#/$defs/ProtoResolver",
+          "default": "protox"
         }
       },
       "additionalProperties": false
+    },
+    "ProtoResolver": {
+      "description": "The engine that resolves Protocol Buffers type references.",
+      "oneOf": [
+        {
+          "description": "`protox-parse` descriptors joined across imports by protoc's scoping rules.",
+          "type": "string",
+          "const": "protox"
+        },
+        {
+          "description": "The `proto.tsg` stack-graph rules, which resolve within one file.",
+          "type": "string",
+          "const": "stackgraph"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

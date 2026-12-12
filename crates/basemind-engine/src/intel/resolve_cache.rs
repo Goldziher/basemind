@@ -3,7 +3,8 @@
 //! ## What is cached, and why that part is safe
 //!
 //! [`resolve_file`](crate::intel::resolve::resolve_file) is a pure function of one file: its bytes,
-//! its language, the `precise_resolution` switch, and (JS/TS only) the dialect its extension picks.
+//! its language, the `precise_resolution` switch, the `[code_intel] proto_resolver` choice (`.proto`
+//! files only), and (JS/TS only) the dialect its extension picks.
 //! It reads no other file. Its output ([`FileResolvedRefs`]: intra-file edges from the stack-graph /
 //! oxc / `locals` engines plus the file's own import, export and re-export lists) is therefore
 //! cached in the file's `.rref` blob, keyed by
@@ -15,7 +16,7 @@
 //! | `precise` switch | `FileResolvedRefs::precise` |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
-//! | `.tsg` ruleset stamp | `FileResolvedRefs::ruleset` |
+//! | `.tsg` ruleset stamp, mixed with the `proto_resolver` choice for `.proto` | `FileResolvedRefs::ruleset` |
 //!
 //! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
 //! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
@@ -51,7 +52,11 @@ pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
 #[cfg(feature = "code-intel-stack")]
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
-    crate::intel::stackgraph::ruleset_stamp(lang)
+    let stamp = crate::intel::stackgraph::ruleset_stamp(lang);
+    if lang == "proto" {
+        return crate::intel::resolve::proto_stamp(stamp, crate::intel::resolve::proto_resolver());
+    }
+    stamp
 }
 
 /// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
@@ -63,7 +68,7 @@ pub(crate) fn ruleset_stamp(_lang: LangId) -> u32 {
 /// One stamp over every stack-graph ruleset; `0` when none is compiled in.
 #[cfg(feature = "code-intel-stack")]
 pub(crate) fn rulesets_stamp() -> u32 {
-    crate::intel::stackgraph::rulesets_stamp()
+    crate::intel::stackgraph::rulesets_stamp() ^ ruleset_stamp("proto")
 }
 
 /// One stamp over every stack-graph ruleset; `0` when none is compiled in.

@@ -1,0 +1,13 @@
+syntax = "proto2";
+
+package opts;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.EnumValueOptions {
+  optional bool value_flag = 50004;
+}
+
+enum Kind {
+  KIND_UNKNOWN = 0 [(value_flag) = true];
+}

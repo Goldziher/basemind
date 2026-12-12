@@ -1,0 +1,26 @@
+syntax = "proto2";
+
+package agree.v1;
+
+import "agree/base/types.proto";
+import public "agree/v1/shared.proto";
+
+message Request {
+  message Local {
+    message Deep {}
+  }
+
+  optional Local.Deep deep = 1;
+  optional .agree.base.Money absolute = 2;
+  optional Shared shared = 3;
+  optional base.Outer.Inner.Mode mode = 4;
+}
+
+extend agree.base.Extendable {
+  optional agree.base.Money extra = 100;
+}
+
+service Api {
+  rpc Do(Request) returns (agree.base.Money);
+  rpc Watch(stream Shared) returns (stream Request);
+}

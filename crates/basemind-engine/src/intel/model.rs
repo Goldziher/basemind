@@ -61,7 +61,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 19: Protocol Buffers files resolve through `protox-parse` and the protoc scoping rules
 ///   (`code-intel-proto`): their declarations are exports and the references no declaration of the
 ///   file binds are [`UnboundRef`]s the import join binds across files.
-pub const RESOLVE_EPOCH: u16 = 19;
+/// - 35: the Protocol Buffers engine is chosen by `[code_intel] proto_resolver` and part of the cache
+///   key, and a `.proto` file that overruns its wall-clock budget degrades with
+///   [`DegradedReason::Timeout`].
+pub const RESOLVE_EPOCH: u16 = 35;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

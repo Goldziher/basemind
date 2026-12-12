@@ -12,6 +12,7 @@ use std::path::Path;
 
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 use crate::intel::model::DegradedReason;
+use crate::config::ProtoResolver;
 use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
 
@@ -47,6 +48,19 @@ pub fn supports(language: &str) -> bool {
 /// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#) are skipped and every language falls back
 /// to tree-sitter `locals` scope binding.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
+    resolve_file_with(lang, path, source, precise, proto_resolver())
+}
+
+/// [`resolve_file`] with the Protocol Buffers engine given instead of read from the process setting.
+pub(crate) fn resolve_file_with(
+    lang: LangId,
+    path: &Path,
+    source: &[u8],
+    precise: bool,
+    proto: ProtoResolver,
+) -> FileResolvedRefs {
+    #[cfg(not(feature = "code-intel-proto"))]
+    let _ = proto;
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
     let _ = (path, precise);
     #[cfg(feature = "code-intel-js")]
@@ -59,7 +73,7 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
     #[cfg(feature = "code-intel-proto")]
-    if precise && lang == "proto" {
+    if precise && lang == "proto" && proto == ProtoResolver::Protox {
         return match crate::intel::proto_facts::resolve(source) {
             Ok(refs) => refs,
             Err(reason) => degraded(resolve_proto_fallback(source), reason),
@@ -87,6 +101,44 @@ fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolved
     facts.degraded_reason = Some(reason);
     facts
 }
+
+/// Whether `[code_intel] proto_resolver` selects `protox`; the scan sets it before the resolve pass.
+#[cfg(feature = "code-intel-proto")]
+static PROTOX_SELECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Select the Protocol Buffers engine from `[code_intel] proto_resolver`. Call once before the
+/// resolve pass fans out; a build without `code-intel-proto` always uses the stack-graph rules.
+pub fn configure_proto_resolver(choice: ProtoResolver) {
+    #[cfg(feature = "code-intel-proto")]
+    PROTOX_SELECTED.store(choice == ProtoResolver::Protox, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "code-intel-proto"))]
+    let _ = choice;
+}
+
+/// The Protocol Buffers engine [`configure_proto_resolver`] selected.
+pub(crate) fn proto_resolver() -> ProtoResolver {
+    #[cfg(feature = "code-intel-proto")]
+    if !PROTOX_SELECTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return ProtoResolver::Stackgraph;
+    }
+    ProtoResolver::Protox
+}
+
+/// The Protocol Buffers ruleset stamp `stack_stamp` becomes under `choice`, so facts from one engine
+/// never answer a lookup for the other. A build without `code-intel-proto` keeps the stamp.
+pub(crate) fn proto_stamp(stack_stamp: u32, choice: ProtoResolver) -> u32 {
+    #[cfg(feature = "code-intel-proto")]
+    if choice == ProtoResolver::Protox {
+        return (stack_stamp ^ PROTOX_STAMP_SALT).max(1);
+    }
+    #[cfg(not(feature = "code-intel-proto"))]
+    let _ = choice;
+    stack_stamp
+}
+
+/// Mixed into the stamp of the Protocol Buffers ruleset while `protox` resolves them.
+#[cfg(feature = "code-intel-proto")]
+const PROTOX_STAMP_SALT: u32 = 0x9E37_79B9;
 
 /// Size the stack-graph admission budget from the resolved footprint ceiling in MiB (`0` keeps the
 /// default). Call once before the resolve pass fans out.

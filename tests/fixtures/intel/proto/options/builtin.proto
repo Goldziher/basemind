@@ -1,0 +1,9 @@
+syntax = "proto2";
+
+package opts;
+
+option java_package = "com.example.opts";
+
+message Plain {
+  optional int32 a = 1 [deprecated = true, default = 3];
+}

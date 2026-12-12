@@ -135,3 +135,86 @@ fn lookup_candidates_run_from_the_innermost_scope_out_to_the_root() {
     assert_eq!(candidates("a.b.M", ".c.D"), ["c.D"]);
     assert_eq!(candidates("", "Z"), ["Z"]);
 }
+
+mod options {
+    use super::*;
+
+    const FILE: &str = include_str!("../../../../tests/fixtures/intel/proto/options/file.proto");
+    const MESSAGE: &str = include_str!("../../../../tests/fixtures/intel/proto/options/message.proto");
+    const FIELD: &str = include_str!("../../../../tests/fixtures/intel/proto/options/field.proto");
+    const ENUM_VALUE: &str = include_str!("../../../../tests/fixtures/intel/proto/options/enum_value.proto");
+    const ABSOLUTE: &str = include_str!("../../../../tests/fixtures/intel/proto/options/absolute.proto");
+    const SERVICE_RPC: &str = include_str!("../../../../tests/fixtures/intel/proto/options/service_rpc.proto");
+    const AGGREGATE: &str = include_str!("../../../../tests/fixtures/intel/proto/options/aggregate.proto");
+    const SUBFIELD: &str = include_str!("../../../../tests/fixtures/intel/proto/options/subfield.proto");
+    const BUILTIN: &str = include_str!("../../../../tests/fixtures/intel/proto/options/builtin.proto");
+
+    fn edges(text: &str) -> Vec<(u32, u32)> {
+        facts(text).intra.iter().map(|e| (e.use_start, e.def_start)).collect()
+    }
+
+    /// The edge from `name` inside the option written as `use_anchor` to its extension declaration.
+    fn option_edge(text: &str, name: &str, use_anchor: &str, def_anchor: &str) -> (u32, u32) {
+        edge(text, (use_anchor, name), (def_anchor, name))
+    }
+
+    #[test]
+    fn an_extension_name_binds_in_every_option_form_that_names_one_on_its_own() {
+        let cases = [
+            (FILE, "file_tag", "(file_tag) = \"x\"", "file_tag = 50001"),
+            (MESSAGE, "msg_tag", "(msg_tag) = \"x\"", "msg_tag = 50002"),
+            (FIELD, "field_tag", "(field_tag) = 1", "field_tag = 50003"),
+            (ENUM_VALUE, "value_flag", "(value_flag) = true", "value_flag = 50004"),
+            (ABSOLUTE, "abs_tag", "(.opts.abs_tag)", "abs_tag = 50005"),
+        ];
+        for (text, name, use_anchor, def_anchor) in cases {
+            assert_eq!(
+                edges(text),
+                [option_edge(text, name, use_anchor, def_anchor)],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_and_an_rpc_option_each_bind_to_their_extension() {
+        assert_eq!(
+            edges(SERVICE_RPC),
+            [
+                option_edge(SERVICE_RPC, "service_tag", "(service_tag) = \"s\"", "service_tag = 50006"),
+                option_edge(SERVICE_RPC, "rpc_tag", "(rpc_tag) = \"r\"", "rpc_tag = 50007"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_aggregate_valued_option_binds_its_extension_name_and_not_the_message_fields() {
+        let meta_type = edge(AGGREGATE, ("Meta meta = 50008", "Meta"), ("message Meta", "Meta"));
+        let option = option_edge(AGGREGATE, "meta", "(meta) = {", "meta = 50008");
+        assert_eq!(edges(AGGREGATE), [meta_type, option]);
+    }
+
+    #[test]
+    fn an_option_that_selects_a_sub_field_of_an_extension_binds_the_extension_name() {
+        let meta_type = edge(SUBFIELD, ("Meta meta = 50009", "Meta"), ("message Meta", "Meta"));
+        let option = option_edge(SUBFIELD, "meta", "(meta).owner", "meta = 50009");
+        assert_eq!(edges(SUBFIELD), [meta_type, option]);
+    }
+
+    #[test]
+    fn built_in_options_name_no_symbol() {
+        let refs = facts(BUILTIN);
+        assert_eq!(refs.intra, []);
+        assert_eq!(refs.unbound, []);
+        assert_eq!(export_names(&refs), ["opts.Plain"]);
+    }
+
+    #[test]
+    fn a_file_over_its_time_budget_degrades_with_a_timeout() {
+        assert_eq!(
+            resolve_within(FILE.as_bytes(), Duration::ZERO).err(),
+            Some(DegradedReason::Timeout)
+        );
+        assert!(resolve_within(FILE.as_bytes(), Duration::from_secs(60)).is_ok());
+    }
+}

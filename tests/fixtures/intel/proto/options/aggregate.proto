@@ -1,0 +1,18 @@
+syntax = "proto2";
+
+package opts;
+
+import "google/protobuf/descriptor.proto";
+
+message Meta {
+  optional string owner = 1;
+  optional int32 level = 2;
+}
+
+extend google.protobuf.MessageOptions {
+  optional Meta meta = 50008;
+}
+
+message Tagged {
+  option (meta) = { owner: "a" level: 2 };
+}

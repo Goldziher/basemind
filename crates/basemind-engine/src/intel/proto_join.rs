@@ -151,3 +151,7 @@ impl ProtoImports {
 #[cfg(test)]
 #[path = "proto_join_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "proto_agreement_tests.rs"]
+mod agreement_tests;

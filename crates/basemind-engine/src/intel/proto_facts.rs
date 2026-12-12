@@ -18,9 +18,14 @@
 //! is used, so a span that does not cover the name it should (an unsupported construct, a column that
 //! counts tabs differently) drops the reference instead of anchoring it on the wrong bytes.
 //!
+//! One file has a wall-clock budget ([`PROTO_BUDGET`]); a file that overruns it degrades with
+//! [`DegradedReason::Timeout`] and the stack-graph engine answers instead.
+//!
 //! Editions files (`edition = "2023";`) are not accepted upstream. A same-length shim rewrites the
 //! statement to a `syntax` statement before parsing; a file that still fails to parse degrades to the
 //! stack-graph engine with [`DegradedReason::Error`].
+
+use std::time::{Duration, Instant};
 
 use ahash::AHashMap;
 use prost_types::{DescriptorProto, FileDescriptorProto};
@@ -53,8 +58,19 @@ const METHOD_OUTPUT: i32 = 3;
 const FIELD_TYPE_NAME: i32 = 6;
 const UNINTERPRETED_OPTION: i32 = 999;
 
+/// Wall-clock budget of one file: a file whose parse and walk take longer degrades with
+/// [`DegradedReason::Timeout`], like a stack-graph build that overruns its budget.
+const PROTO_BUDGET: Duration = Duration::from_secs(3);
+
 /// Compute the facts of a `.proto` file with `protox-parse`.
 pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason> {
+    resolve_within(source, PROTO_BUDGET)
+}
+
+/// [`resolve`] under a wall-clock `budget`. `protox-parse` cannot be interrupted, so the budget is
+/// checked after the parse and between the declarations of the walk.
+fn resolve_within(source: &[u8], budget: Duration) -> Result<FileResolvedRefs, DegradedReason> {
+    let started = Instant::now();
     let text = std::str::from_utf8(source).map_err(|_| DegradedReason::NonUtf8)?;
     if text.len() > MAX_PROTO_BYTES {
         return Err(DegradedReason::NodeCap);
@@ -63,11 +79,21 @@ pub(crate) fn resolve(source: &[u8]) -> Result<FileResolvedRefs, DegradedReason>
         tracing::debug!(%error, "protox: parse failed");
         DegradedReason::Error
     })?;
+    let expired = || started.elapsed() >= budget;
+    if expired() {
+        return Err(DegradedReason::Timeout);
+    }
     let mut out = FileResolvedRefs::new("proto");
     out.engine = Some(ResolveEngine::Protox);
     let mut walk = Walk::new(text, &parsed);
     walk.file(&parsed);
+    if expired() {
+        return Err(DegradedReason::Timeout);
+    }
     walk.options(&parsed);
+    if expired() {
+        return Err(DegradedReason::Timeout);
+    }
     walk.finish(&mut out);
     Ok(out)
 }

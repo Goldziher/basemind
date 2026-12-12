@@ -297,6 +297,24 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The engine that resolves Protocol Buffers type references: `protox` (default) parses each
+    /// file with `protox-parse` and binds names by protoc's scoping rules across the imports
+    /// (`code-intel-proto`); `stackgraph` keeps the `proto.tsg` stack-graph rules, which resolve
+    /// within one file. A build without `code-intel-proto` always uses the stack-graph rules. A
+    /// change recomputes every `.proto` file on the next scan.
+    #[serde(default)]
+    pub proto_resolver: ProtoResolver,
+}
+
+/// The engine that resolves Protocol Buffers type references.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProtoResolver {
+    /// `protox-parse` descriptors joined across imports by protoc's scoping rules.
+    #[default]
+    Protox,
+    /// The `proto.tsg` stack-graph rules, which resolve within one file.
+    Stackgraph,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +332,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            proto_resolver: ProtoResolver::default(),
         }
     }
 }

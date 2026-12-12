@@ -1,0 +1,13 @@
+syntax = "proto2";
+
+package opts;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MessageOptions {
+  optional string msg_tag = 50002;
+}
+
+message Tagged {
+  option (msg_tag) = "x";
+}

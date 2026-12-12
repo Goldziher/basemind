@@ -478,6 +478,7 @@ fn scan_paths_inner(
     }
 
     let precise = config.code_intel.precise_resolution;
+    crate::intel::resolve::configure_proto_resolver(config.code_intel.proto_resolver);
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;

@@ -596,6 +596,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let file_map_before = store.file_map_bytes_written();
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
     let warmer = if resolve_inputs.is_some() {
+        crate::intel::resolve::configure_proto_resolver(config.code_intel.proto_resolver);
         let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(
             root,

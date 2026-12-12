@@ -253,6 +253,8 @@ file-id = "0.2.3"
 basemind-component-documents = { path = "../basemind-component-documents" }
 basemind-component-semantic = { path = "../basemind-component-semantic" }
 proptest = "1"
+# ~keep Strict protoc-equivalent compilation, the oracle of the Protocol Buffers agreement test (`src/intel/proto_agreement_tests.rs`).
+protox = "0.10.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
 [lints]
