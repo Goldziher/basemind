@@ -617,11 +617,12 @@ fn populate_from_tree(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, 
     unbound::populate(lang, source, root, out);
 }
 
-/// Reference implementation of the imports/exports extraction that parses `source` itself, as the
-/// engine did before it shared the stack-graph build's parse tree. Tests compare the shared-tree
-/// path against it; a parse or query failure leaves `out` untouched.
-#[cfg(test)]
-fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
+/// The imports/exports extraction on its own: parses `source` itself instead of sharing the
+/// stack-graph build's parse tree. The `ty` Python mode, which builds no stack graph, takes its
+/// cross-file facts from it, and tests compare the shared-tree path against it; a parse or query
+/// failure leaves `out` untouched.
+#[cfg_attr(not(any(test, feature = "code-intel-ty")), allow(dead_code))]
+pub(crate) fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {

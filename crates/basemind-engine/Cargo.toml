@@ -132,6 +132,11 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
+# Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
+# and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
+# carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
+code-intel-ty = ["code-intel-stack"]
+
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
 
 # SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
