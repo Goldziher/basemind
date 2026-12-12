@@ -33,6 +33,9 @@ pub(crate) mod module_graphql_analysis;
 /// Java file-level module resolution (`import` names, wildcards and the importer's package → `.java` files).
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_java;
+/// Lua `require` resolution (a dotted module name → the `.lua` or `init.lua` file).
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_lua;
 /// C#, Kotlin and Scala import resolution over a namespace-to-files index of the L1 rows.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_namespaces;
@@ -49,6 +52,9 @@ pub(crate) mod module_resolver;
 /// Ruby `require_relative` and `require` resolution.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_ruby;
+/// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_solidity;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;
@@ -72,6 +78,12 @@ pub(crate) mod module_swift;
 /// module-directory join that binds a file's unbound references to the declarations of its siblings.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
+/// Python resolution through ty (feature `code-intel-ty`): the engine seam, the `hybrid` merge
+/// policy and the per-worker memory budget.
+#[cfg(feature = "code-intel-ty")]
+pub mod python_hybrid;
+/// The process-wide `[code_intel] python_resolver` mode of a scan.
+pub mod python_resolver;
 pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;

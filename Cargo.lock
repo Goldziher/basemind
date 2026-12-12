@@ -1046,6 +1046,8 @@ version = "0.0.0"
 dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
+ "basemind-engine",
+ "tempfile",
  "xberg",
 ]
 
@@ -1058,7 +1060,6 @@ dependencies = [
  "apollo-compiler",
  "arc-swap",
  "basemind-component-documents",
- "basemind-component-semantic",
  "basemind-stack-graphs",
  "basemind-tree-sitter-graph",
  "basemind-tree-sitter-stack-graphs",
@@ -1105,6 +1106,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlparser",
  "streaming-iterator",
  "strsim",
  "tar",
@@ -10074,6 +10076,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "recursive"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0786a43debb760f491b1bc0269fe5e84155353c67482b9e60d0cfb596054b43e"
+dependencies = [
+ "recursive-proc-macro-impl",
+ "stacker",
+]
+
+[[package]]
+name = "recursive-proc-macro-impl"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76009fbe0614077fc1a2ce255e3a1881a2e3a3527097d5dc6d8212c585e7e38b"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "redb"
 version = "3.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11471,6 +11493,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c6d1b651dc4edf07eead2a0c6c78016ce971bc2c10da5266861b13f25e7cec"
 dependencies = [
  "log",
+ "recursive",
  "sqlparser_derive",
 ]
 

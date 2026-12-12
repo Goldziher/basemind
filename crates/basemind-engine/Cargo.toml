@@ -137,7 +137,18 @@ code-intel-python = [
 # of `code-intel-stack`; `code-intel` and `full` include it.
 code-intel-graphql = ["code-intel-stack", "dep:apollo-compiler"]
 
+# Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
+# and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
+# carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
+code-intel-ty = ["code-intel-stack"]
+
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-graphql"]
+
+# SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized
+# qualified relation names and the relations tree-sitter misses (`CREATE INDEX ON`, foreign keys,
+# triggers). Tree-sitter stays the fallback for any statement sqlparser rejects. Without the feature the
+# extraction output is unchanged.
+sql-ast = ["dep:sqlparser"]
 
 test-support = []
 
@@ -230,6 +241,10 @@ tree-sitter = "0.27"
 tree-sitter-graph = { package = "basemind-tree-sitter-graph", version = "0.35.0", path = "../tree-sitter-graph", optional = true }
 tree-sitter-language-pack = "1.29.0"
 tree-sitter-stack-graphs = { package = "basemind-tree-sitter-stack-graphs", version = "0.35.0", path = "../tree-sitter-stack-graphs", optional = true }
+sqlparser = { version = "0.62", default-features = false, features = [
+  "visitor",
+  "recursive-protection",
+], optional = true }
 ty_module_resolver = { version = "0.0.23", optional = true }
 # Verified Tesseract trained-data download for `models prefetch --ocr` (`src/models.rs`). The OCR
 # stack already carries ureq through xberg, so this adds only a direct edge under the same feature.
@@ -250,7 +265,6 @@ file-id = "0.2.3"
 
 [dev-dependencies]
 basemind-component-documents = { path = "../basemind-component-documents" }
-basemind-component-semantic = { path = "../basemind-component-semantic" }
 proptest = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
 

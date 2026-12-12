@@ -227,9 +227,11 @@ impl Workspace {
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             embedder: std::sync::OnceLock::new(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
-            retrieval: std::sync::OnceLock::new(),
+            retrieval: Default::default(),
             #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
             vector_backend: std::sync::OnceLock::new(),
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            host_vector: std::sync::OnceLock::new(),
             #[cfg(any(feature = "documents", feature = "code-search"))]
             reranker: std::sync::OnceLock::new(),
             token_estimate: std::sync::OnceLock::new(),
