@@ -75,6 +75,14 @@ fn is_sha256_hex(value: &str) -> bool {
     value.len() == SHA256_HEX_LEN && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// The `tree-sitter-language-pack` version this build's pin table was generated for: the version
+/// whose cached parser libraries a bundle's grammar data is valid for. `None` when the embedded
+/// table does not parse, which the grammar download path already refuses.
+#[must_use]
+pub fn pack_version() -> Option<&'static str> {
+    table().as_ref().ok().map(|table| table.pack_version.as_str())
+}
+
 /// The pack's platform key for this build, as in the pack's manifest `platforms` map.
 pub fn platform_key() -> String {
     let os = if cfg!(target_os = "macos") {

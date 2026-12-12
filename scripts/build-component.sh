@@ -14,13 +14,26 @@ profile="${3:?profile (release or debug)}"
 out="${4:?output path}"
 
 crate="basemind-component-${component}"
-target_dir="${CARGO_TARGET_DIR:-target}"
+# ~keep The semantic helper's vector-store feature is off by default so a workspace build does not
+# ~keep unify the LanceDB tier into every other member's test build; its binary needs it (ADR-0065).
+feature_args=()
+if [[ "$component" == "semantic" ]]; then
+  feature_args=(--features vector)
+fi
+# alef runs the build in `producer_dir`, so a relative `target` would name the member's own
+# directory and miss the workspace's artifacts entirely; ask cargo where the workspace is (a
+# relative CARGO_TARGET_DIR stays relative to this same directory, as cargo reads it).
+if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
+  target_dir="${CARGO_TARGET_DIR}"
+else
+  target_dir="$(dirname "$(cargo locate-project --workspace --message-format plain)")/target"
+fi
 
 if [[ "$profile" == "release" ]]; then
-  cargo build --locked --release -p "$crate" --bin "$crate" --target "$target"
+  cargo build --locked --release -p "$crate" --bin "$crate" --target "$target" "${feature_args[@]}"
   built="${target_dir}/${target}/release/${crate}"
 else
-  cargo build --locked -p "$crate" --bin "$crate" --target "$target"
+  cargo build --locked -p "$crate" --bin "$crate" --target "$target" "${feature_args[@]}"
   built="${target_dir}/${target}/debug/${crate}"
 fi
 

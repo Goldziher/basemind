@@ -1,0 +1,356 @@
+//! `semantic`: the retrieval tier's vector computation and vector store as a basemind component
+//! (ADR-0063, ADR-0065, #857, #854).
+//!
+//! The component answers two questions for the retrieval tier: what vectors does this batch of
+//! texts have, and what does a dataset hold, rank or lose. The first is the embedding presets the
+//! core knows — the same `xberg` crate, the same preset table, the same pooling, normalisation and
+//! tokenizer limit — made out of process, so a core built without the embedding stack can still
+//! embed once the component is installed.
+//!
+//! The second is the store itself. The helper owns the Lance datasets of the workspaces it serves:
+//! eight operations carry the engine's whole `VectorBackend` trait — `VectorUpsert`,
+//! `VectorSearch`, `VectorDelete`, `VectorStats`, `VectorPresent`, `VectorStamps`, `VectorClear`
+//! and `VectorLexical` — and they address a dataset by the directory the core computes today, answered by
+//! the engine's own store code ([`vector`]), so an index written by an earlier release opens
+//! unchanged and nothing re-embeds. The core never holds a Lance type.
+//!
+//! The interface stays narrow: the helper answers vectors, never chunks, and it reads no file. A
+//! batch's texts arrive in the request header, a batch's vectors in the frame body, and the only
+//! paths it touches are the dataset directories it is told.
+//!
+//! Bit equality with the core's own embedding is promised for a dynamically quantized preset (the
+//! `fast` one): xberg runs such a model one text at a time on both sides, so a text's vector cannot
+//! depend on the rest of its batch. A preset that is not dynamically quantized is embedded in
+//! batches whose padded width depends on the host's `[resources] embed_batch_size`, so the two
+//! sides may differ in a vector's last bits; the engine's parity test pins the promised case.
+
+use basemind_component_protocol::{
+    BasemindComponent, Capability, ComponentCallError, Describe, EmbedBatch, EmbedBatchResult, PROTOCOL_VERSION,
+    Request, Response, decode_request, encode_describe, encode_response,
+};
+use xberg::EmbeddingConfig;
+use xberg::EmbeddingModelType;
+use xberg::embeddings::{EMBEDDING_PRESETS, EmbeddingBackend, EmbeddingPreset};
+
+#[cfg(feature = "vector")]
+pub mod vector;
+
+/// The component id alef's manifest and the host's index both name.
+pub const COMPONENT: &str = "semantic";
+
+/// The engine id the host expects these vectors from: the embedding API the presets run on.
+pub const ENGINE: &str = "xberg";
+
+/// The xberg release the component links, for the capability row. Informational: the host routes by
+/// the component id, and alef's lock is what pins the build.
+pub const ENGINE_VERSION: &str = "1.6.0";
+
+/// The engine id the host expects the vector store to answer with: the local LanceDB datasets.
+#[cfg(feature = "vector")]
+pub const VECTOR_ENGINE: &str = "lancedb";
+
+/// The LanceDB release the store operations run on, for the capability row, taken from the engine
+/// that links it so the two cannot disagree.
+#[cfg(feature = "vector")]
+pub const VECTOR_ENGINE_VERSION: &str = basemind_engine::lance::LANCEDB_VERSION;
+
+/// The vectors of one batch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Embedded {
+    /// The model the vectors came from.
+    pub model: String,
+    /// The length of every vector.
+    pub dimensions: u32,
+    /// One vector per text, in request order.
+    pub vectors: Vec<Vec<f32>>,
+}
+
+/// The preset `model` names, or the error the host records for the batch: the presets are a closed
+/// table, so an unknown name is a configuration mistake rather than a failed call.
+///
+/// # Errors
+///
+/// The name is not in the preset table, or names a preset whose backend this component does not
+/// link (the pure-Rust static tier, which runs no ONNX model).
+pub fn preset(model: &str) -> Result<&'static EmbeddingPreset, String> {
+    let preset = EMBEDDING_PRESETS
+        .iter()
+        .find(|preset| preset.name == model)
+        .ok_or_else(|| {
+            format!(
+                "unknown embedding preset `{model}`; available: {}",
+                EMBEDDING_PRESETS
+                    .iter()
+                    .map(|preset| preset.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+    if preset.backend != EmbeddingBackend::Onnx {
+        return Err(format!(
+            "`{model}` is an xberg static-tier preset; this component links the ONNX backend only"
+        ));
+    }
+    Ok(preset)
+}
+
+/// Embed `texts` with the preset `model` names, one vector per text in order.
+///
+/// An empty batch is answered without touching the model: nothing to embed is not an error, and the
+/// answer states the model's dimension so the host can check it.
+///
+/// # Errors
+///
+/// The preset is unknown or not covered ([`preset`]), a text is empty (xberg refuses one), or the
+/// model could not be loaded or run. The message is what the host records and logs before embedding
+/// the batch in process.
+pub fn embed(model: &str, texts: &[&str]) -> Result<Embedded, String> {
+    let preset = preset(model)?;
+    let dimensions = u32::try_from(preset.dimensions).map_err(|_| {
+        format!(
+            "`{model}` declares {} dimensions, more than a call can report",
+            preset.dimensions
+        )
+    })?;
+    if let Some(position) = texts.iter().position(|text| text.is_empty()) {
+        return Err(format!(
+            "text {} of the batch is empty; every text must hold something",
+            position + 1
+        ));
+    }
+    if texts.is_empty() {
+        return Ok(Embedded {
+            model: model.to_string(),
+            dimensions,
+            vectors: Vec::new(),
+        });
+    }
+    let vectors = xberg::embeddings::embed_texts(texts, &config(model))
+        .map_err(|error| format!("embedding `{model}`: {error}"))?;
+    if vectors.len() != texts.len() {
+        return Err(format!(
+            "`{model}` answered {} vectors for {} texts",
+            vectors.len(),
+            texts.len()
+        ));
+    }
+    if let Some(vector) = vectors.iter().find(|vector| vector.len() != dimensions as usize) {
+        return Err(format!(
+            "`{model}` answered a vector of {} dimensions, not the preset's {dimensions}",
+            vector.len()
+        ));
+    }
+    Ok(Embedded {
+        model: model.to_string(),
+        dimensions,
+        vectors,
+    })
+}
+
+/// The embedding settings the component asks xberg for: the core's own, minus the two the helper
+/// cannot know.
+///
+/// `normalize` is what the core asks for, and the preset table decides pooling and tokenization
+/// limit, so those cannot drift. The execution provider is the CPU one, which is the core's default
+/// and the one its vectors are promised against: a host that configures CoreML, CUDA or TensorRT in
+/// `[resources] onnx_provider` gets this component's CPU vectors, so the two are not promised to
+/// agree bit for bit in that configuration. `cache_dir` is xberg's own discovery
+/// (`HF_HUB_CACHE`/`HF_HOME`/platform default) because the helper does not read basemind's config;
+/// it decides where the weights are read from, not what they compute.
+fn config(model: &str) -> EmbeddingConfig {
+    EmbeddingConfig {
+        model: EmbeddingModelType::Preset {
+            name: model.to_string(),
+        },
+        normalize: true,
+        // xberg's own default; a dynamically quantized model runs one text per call whatever this
+        // says, which is what makes the promised parity independent of both ends' batch shape.
+        batch_size: 0,
+        show_download_progress: false,
+        cache_dir: None,
+        acceleration: Some(xberg::AccelerationConfig {
+            provider: xberg::core::config::ExecutionProviderType::Cpu,
+            device_id: 0,
+        }),
+        max_embed_duration_secs: Some(60),
+        max_sequence_length: None,
+    }
+}
+
+/// The `semantic` component.
+#[derive(Default)]
+pub struct SemanticComponent {
+    /// The datasets this helper has opened, kept for the life of the process (ADR-0065 rule 1).
+    #[cfg(feature = "vector")]
+    stores: vector::Stores,
+}
+
+impl SemanticComponent {
+    /// A component with nothing to configure: the model and the texts arrive with each batch, and a
+    /// dataset with each vector operation.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One embedding batch: the vectors, or the reason the whole batch failed.
+    fn embed_batch(&self, batch: &EmbedBatch) -> Result<EmbedBatchResult, String> {
+        let texts: Vec<&str> = batch.texts.iter().map(String::as_str).collect();
+        let embedded = embed(&batch.model, &texts)?;
+        Ok(EmbedBatchResult {
+            model: embedded.model,
+            dimensions: embedded.dimensions,
+            vectors: embedded.vectors,
+            // Every text travels in the header; the helper reads nothing outside its batch.
+            reads: Vec::new(),
+        })
+    }
+}
+
+impl BasemindComponent for SemanticComponent {
+    fn describe(&self) -> Result<Vec<u8>, ComponentCallError> {
+        let describe = Describe {
+            component: COMPONENT.to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            // Alef's manifest does not carry a content hash; the host compares this with its
+            // companion index (ADR-0063), which the release pipeline fills in.
+            input_hash: String::new(),
+            protocol: PROTOCOL_VERSION,
+            capabilities: {
+                // `mut` is used only when the `vector` feature adds a capability.
+                #[cfg_attr(not(feature = "vector"), allow(unused_mut))]
+                let mut capabilities = vec![Capability {
+                    capability: "embed".to_string(),
+                    // Not language-scoped: the capability covers every text the retrieval tier hands
+                    // over, and a host routes to it by the preset its configuration selects.
+                    languages: Vec::new(),
+                    engine: ENGINE.to_string(),
+                    engine_version: ENGINE_VERSION.to_string(),
+                }];
+                #[cfg(feature = "vector")]
+                capabilities.push(Capability {
+                    capability: "vector".to_string(),
+                    // Not language-scoped: the datasets it owns are the code, document and memory
+                    // ones, and a host routes by the dataset its operation names.
+                    languages: Vec::new(),
+                    engine: VECTOR_ENGINE.to_string(),
+                    engine_version: VECTOR_ENGINE_VERSION.to_string(),
+                });
+                capabilities
+            },
+        };
+        encode_describe(&describe).map_err(|error| ComponentCallError::new(error.to_string()))
+    }
+
+    fn call(&self, header: &[u8], body: &[u8]) -> Result<Vec<u8>, ComponentCallError> {
+        let request = decode_request(header).map_err(|error| ComponentCallError::new(error.to_string()))?;
+        let response = match request {
+            // A semantic helper has no session state and no corpus to replace; the shared
+            // conformance suite sends `Index`, and an empty corpus is what it already has.
+            Request::Configure(_) => Response::Configured,
+            Request::Index(_) => Response::Indexed,
+            Request::Embed(batch) => {
+                if !body.is_empty() {
+                    return Err(ComponentCallError::new(format!(
+                        "an embedding batch carries its texts in the header; {} body bytes accompanied it",
+                        body.len()
+                    )));
+                }
+                Response::Embedded(self.embed_batch(&batch).map_err(ComponentCallError::new)?)
+            }
+            Request::Resolve(_) | Request::ResolveModule(_) => {
+                return Err(ComponentCallError::new(
+                    "semantic answers embedding batches, not import resolution",
+                ));
+            }
+            Request::Extract(_) => {
+                return Err(ComponentCallError::new(
+                    "semantic answers embedding batches, not document text",
+                ));
+            }
+            // Protocol 6's vector-store operations (ADR-0065): the datasets are the helper's, and
+            // each one is answered by the engine's own store code over the directory the wire names.
+            #[cfg(feature = "vector")]
+            Request::VectorUpsert(batch) => {
+                Response::VectorUpserted(vector::upsert(&self.stores, &batch, body).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(feature = "vector")]
+            Request::VectorSearch(search) => {
+                Response::VectorSearched(vector::search(&self.stores, &search, body).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(feature = "vector")]
+            Request::VectorDelete(delete) => {
+                refuse_body(body, "a vector delete carries its keys and filter in the header")?;
+                Response::VectorDeleted(vector::delete(&self.stores, &delete).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(feature = "vector")]
+            Request::VectorStats(stats) => {
+                refuse_body(body, "a vector stats call carries its dataset in the header")?;
+                Response::VectorStated(vector::stats(&self.stores, &stats).map_err(ComponentCallError::new)?)
+            }
+            // Protocol 7's three reads: the rest of the engine's `VectorBackend` trait, so the core
+            // can select this helper as its backend rather than only a store behind it (ADR-0065).
+            #[cfg(feature = "vector")]
+            Request::VectorPresent(present) => {
+                refuse_body(body, "a vector present call carries its keys in the header")?;
+                Response::VectorPresented(vector::present(&self.stores, &present).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(feature = "vector")]
+            Request::VectorStamps(stamps) => {
+                refuse_body(body, "a vector stamps call carries its keys in the header")?;
+                Response::VectorStamped(vector::stamps(&self.stores, &stamps).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(feature = "vector")]
+            Request::VectorClear(clear) => {
+                refuse_body(body, "a vector clear carries its filter in the header")?;
+                Response::VectorCleared(vector::clear(&self.stores, &clear).map_err(ComponentCallError::new)?)
+            }
+            // Protocol 8's lexical lane: the engine's BM25 ranking over the document store, so a
+            // helper backend answers the same rankings the in-process backend does (ADR-0065).
+            #[cfg(feature = "vector")]
+            Request::VectorLexical(lexical) => {
+                refuse_body(body, "a vector lexical call carries its text and filter in the header")?;
+                Response::VectorLexed(vector::lexical(&self.stores, &lexical).map_err(ComponentCallError::new)?)
+            }
+            #[cfg(not(feature = "vector"))]
+            Request::VectorUpsert(_)
+            | Request::VectorSearch(_)
+            | Request::VectorDelete(_)
+            | Request::VectorStats(_)
+            | Request::VectorPresent(_)
+            | Request::VectorStamps(_)
+            | Request::VectorClear(_)
+            | Request::VectorLexical(_) => {
+                return Err(ComponentCallError::new(
+                    "this semantic build answers embedding batches, not vector-store operations",
+                ));
+            }
+            Request::Shutdown => Response::ShuttingDown,
+        };
+        encode_response(&response).map_err(|error| ComponentCallError::new(error.to_string()))
+    }
+}
+
+/// Refuse bytes beside a request whose arguments are all in its header, naming what the request
+/// carries instead: a body a request does not read is a host mistake that would otherwise pass
+/// silently.
+#[cfg(feature = "vector")]
+fn refuse_body(body: &[u8], what: &str) -> Result<(), ComponentCallError> {
+    if body.is_empty() {
+        return Ok(());
+    }
+    Err(ComponentCallError::new(format!(
+        "{what}; {} body bytes accompanied it",
+        body.len()
+    )))
+}
+
+/// Serve this process's stdin and stdout until alef closes the connection.
+///
+/// # Errors
+///
+/// The sidecar error when the manifest beside the executable is missing, a frame is malformed, or
+/// the host closes the stream. `main` prints it and exits nonzero.
+pub fn serve() -> Result<(), basemind_component_protocol::producer::ServeError> {
+    basemind_component_protocol::producer::serve_stdio(&SemanticComponent::new())
+}

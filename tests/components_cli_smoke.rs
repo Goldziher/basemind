@@ -113,8 +113,18 @@ fn should_scan_python_without_an_installed_component() {
             .success()
     );
     assert!(
+        // The identity is set per call: a CI runner has no global user.name/user.email, and the
+        // commit is the fixture's HEAD, not a user's.
         Command::new("git")
-            .args(["commit", "-qm", "init"])
+            .args([
+                "-c",
+                "user.name=basemind",
+                "-c",
+                "user.email=basemind@example.com",
+                "commit",
+                "-qm",
+                "init",
+            ])
             .current_dir(root)
             .status()
             .unwrap()

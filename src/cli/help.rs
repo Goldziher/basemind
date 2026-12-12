@@ -209,16 +209,20 @@ Next: `basemind component install <name>` to download one.";
 
 /// `basemind component install`.
 pub const COMPONENT_INSTALL: &str = "\
-When to use: a component the repository needs is missing, or you want to prepare a cache before a
-scan (or before going offline).
+When to use: a component the repository needs is missing, you want to prepare a cache before a
+scan, or a machine with no network has a bundle written by `basemind component bundle`.
 
 Returns: one row per component with its version, cache or store root and path. The archive is
-verified against the embedded lock\'s size and SHA-256 before it is unpacked, then its manifest and
-signature, so a component the lock does not list is refused without a download. `--all-for-repo`
-installs what this repository\'s `[components]` table enables.
+verified against the lock\'s size and SHA-256 before it is unpacked, then its manifest and signature,
+so a component the lock does not list is refused without a download. `--all-for-repo` installs what
+this repository\'s `[components]` table enables. `--from` takes a lock file, or a bundle: a bundle\'s
+manifest, every entry\'s size and SHA-256 and each archive\'s pair with the lock are verified before
+the first write, so a modified byte anywhere fails the install naming the entry and leaves every
+cache as it was. On macOS the written files have `com.apple.quarantine` cleared after the verified
+unpack, and a failure there is a warning.
 
 Example:
-  basemind component install resolver-python
+  basemind component install --offline --from basemind-bundle.tar
 
 Next: `basemind component doctor` to check that it starts.";
 
@@ -272,6 +276,24 @@ Example:
   basemind component prune --older-than-days 30
 
 Next: `basemind cache stats` for the machine-global cache totals.";
+
+/// `basemind component bundle`.
+pub const COMPONENT_BUNDLE: &str = "\
+When to use: moving this machine's components, models, trained data and grammars to one with no
+network — an air-gapped host, or a CI image built here and run there.
+
+Returns: the bundle path, its size and one row per file it carries. A deterministic tar holding
+`bundle.json` (schema version, tool version, triples, and each entry's path, size and SHA-256), the
+lock its component archives belong to, the archives themselves, and, when asked, model files
+(`--with-models`), Tesseract trained data (`--with-tessdata`) and the tree-sitter parser libraries
+(`--with-grammars`). Archives are downloaded through `BASEMIND_RELEASE_BASE_URL` (a `file://` mirror
+included) and checked against the lock before they are added; an entry the inputs cannot supply makes
+the command fail naming it rather than write a partial bundle.
+
+Example:
+  basemind component bundle --out basemind-bundle.tar --all --with-models balanced --with-tessdata eng
+
+Next: `basemind component install --offline --from basemind-bundle.tar` on the other machine.";
 
 /// `basemind models prefetch`.
 pub const MODELS_PREFETCH: &str = "\
