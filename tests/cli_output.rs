@@ -264,6 +264,10 @@ fn docs_search_and_its_old_name_give_the_same_answer() {
                 if let Some(map) = value.as_object_mut() {
                     map.remove("elapsed_us");
                     map.remove("startup_us");
+                    // The two runs are also two workspace opens: the first may see a rescan it just
+                    // started and the second the settled index, so the lifecycle notice differs by
+                    // process state, not by the command that was run.
+                    map.remove("notice");
                 }
                 value
             });
