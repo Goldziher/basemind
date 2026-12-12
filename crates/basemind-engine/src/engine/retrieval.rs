@@ -164,10 +164,22 @@ impl Workspace {
         }
         let backend = match self.retrieval().host_backend() {
             Some(backend) => backend,
-            None => Arc::new(crate::lance::backend::LanceBackend::for_group(
-                self.identity.group.clone(),
-                self.config.documents.embedding_preset.clone(),
-            )),
+            // A host factory (an installed component, ADR-0065) is asked for this workspace's
+            // datasets; `None` keeps this build's store, so it can never leave a workspace without
+            // a backend. The namespace names the model and dimension both sides must agree on.
+            None => match self.vector_namespace().ok().and_then(|namespace| {
+                crate::vector_seam::host_backend(&crate::vector_seam::VectorHostRequest {
+                    root: &self.root,
+                    group: &self.identity.group,
+                    namespace: &namespace,
+                })
+            }) {
+                Some(backend) => backend,
+                None => Arc::new(crate::lance::backend::LanceBackend::for_group(
+                    self.identity.group.clone(),
+                    self.config.documents.embedding_preset.clone(),
+                )),
+            },
         } as Arc<dyn crate::vector_backend::VectorBackend>;
         Ok(Arc::clone(self.vector_backend.get_or_init(|| backend)))
     }
