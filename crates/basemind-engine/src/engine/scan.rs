@@ -121,7 +121,13 @@ impl Workspace {
             }
         };
         if let Some(cache) = new_cache {
-            self.cache.store(Arc::new(cache));
+            let cache = Arc::new(cache);
+            self.cache.store(Arc::clone(&cache));
+            if !was_scoped {
+                // A whole-tree pass is rare enough to carry the term index to disk; a watcher batch
+                // is not, and the next process rebuilds the one it patched.
+                cache.persist_terms();
+            }
         }
         self.note_index_changed();
 
@@ -215,6 +221,19 @@ impl Workspace {
         // (ADR-0063, #857); a failed batch falls back to the in-process model.
         #[cfg(all(feature = "intelligence", feature = "code-search"))]
         let retrieval = retrieval.asking_component(store.embedder().cloned());
+        // A workspace whose host owns the vector store writes its rows there, not in this build's
+        // LanceDB store: without this the scan would write locally while every search read the
+        // helper, an answer with no rows (ADR-0065). Binding the backend also rewires the retrieval
+        // kept for the searches that follow, so reads and the next pass agree.
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = match self.host_vector_backend() {
+            Some(host) => {
+                let retrieval = retrieval.backend(host);
+                self.set_retrieval(retrieval.clone());
+                retrieval
+            }
+            None => retrieval,
+        };
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
         let report = if let Some(paths) = scoped_paths {
@@ -432,3 +451,7 @@ fn settled_documents(owed: &[PathBuf], still_owed: &std::collections::HashSet<Pa
 #[cfg(all(test, feature = "documents"))]
 #[path = "scan_resume_tests.rs"]
 mod resume_tests;
+
+#[cfg(all(test, feature = "code-search", feature = "documents"))]
+#[path = "vector_seam_tests.rs"]
+mod seam_tests;

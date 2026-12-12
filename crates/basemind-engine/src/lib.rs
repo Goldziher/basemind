@@ -451,6 +451,13 @@ internal_module!(
     pub mod upgrade_plan;
 );
 internal_module!(
+    /// The vector backend a host installs (ADR-0065): a factory keyed by the workspace root and its
+    /// repository group, so an installed component can serve the datasets without the engine naming
+    /// it or computing the namespace the host owns.
+    #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+    pub mod vector_seam;
+);
+internal_module!(
     #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
     pub mod vector_backend;
 );

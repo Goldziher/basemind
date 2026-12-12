@@ -38,6 +38,12 @@ impl WorkspacePool {
         let busy_guard = entry.begin_busy();
         let outcome = {
             let config = entry.config();
+            // Resolved before the store lock: a host that has to start its helper must not hold the
+            // writer while it does.
+            #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+            let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
+            #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+            let retrieval = crate::retrieval_wiring::backend();
             let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
             match forget_paths(&store, &entry.root, paths) {
                 Ok(()) => {
@@ -50,7 +56,7 @@ impl WorkspacePool {
                         EmbedMode::Deferred,
                         cancel,
                         &mut scanner::NullObserver,
-                        crate::retrieval_wiring::backend(),
+                        retrieval,
                     );
                     // Before the scan's error propagates, as in `scan_entry`: a poisoned handle fails
                     // every later commit for the life of the daemon. ~keep

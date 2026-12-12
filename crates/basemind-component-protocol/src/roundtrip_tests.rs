@@ -449,6 +449,18 @@ fn vector_clear() -> impl Strategy<Value = VectorClear> {
     (vector_store_ref(), vector_filter()).prop_map(|(store, filter)| VectorClear { store, filter })
 }
 
+fn vector_lexical() -> impl Strategy<Value = VectorLexical> {
+    (vector_store_ref(), text(), any::<u32>(), any::<bool>(), vector_filter()).prop_map(
+        |(store, text, limit, fuzzy, filter)| VectorLexical {
+            store,
+            text,
+            limit,
+            fuzzy,
+            filter,
+        },
+    )
+}
+
 fn vector_hit() -> impl Strategy<Value = VectorHit> {
     (
         text(),
@@ -503,6 +515,7 @@ fn request() -> impl Strategy<Value = Request> {
     let present = vector_present().prop_map(Request::VectorPresent);
     let stamps = vector_stamps().prop_map(Request::VectorStamps);
     let clear = vector_clear().prop_map(Request::VectorClear);
+    let lexical = vector_lexical().prop_map(Request::VectorLexical);
     prop_oneof![
         configure,
         resolve,
@@ -517,6 +530,7 @@ fn request() -> impl Strategy<Value = Request> {
         present,
         stamps,
         clear,
+        lexical,
         Just(Request::Shutdown)
     ]
 }
@@ -576,6 +590,8 @@ fn response() -> impl Strategy<Value = Response> {
     let stamped = proptest::collection::vec(vector_stamp(), 0..4)
         .prop_map(|stamps| Response::VectorStamped(VectorStamped { stamps }));
     let cleared = any::<u64>().prop_map(|deleted| Response::VectorCleared(VectorCleared { deleted }));
+    let lexed =
+        proptest::collection::vec(vector_hit(), 0..4).prop_map(|hits| Response::VectorLexed(VectorLexed { hits }));
     prop_oneof![
         Just(Response::Configured),
         Just(Response::Indexed),
@@ -590,6 +606,7 @@ fn response() -> impl Strategy<Value = Response> {
         presented,
         stamped,
         cleared,
+        lexed,
         Just(Response::ShuttingDown)
     ]
 }

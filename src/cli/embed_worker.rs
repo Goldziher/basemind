@@ -471,7 +471,7 @@ pub fn run_with_ids(
             ..WorkerReport::default()
         }));
     }
-    let mut report = run_local_target(&target, config, crate::retrieval_wiring::backend())?;
+    let mut report = run_local_target(&target, config, retrieval_for(&target))?;
     // A scan may have handed a build to this run while it embedded.
     let after = if report.stopped {
         history::Phase::NotOwed
@@ -481,6 +481,20 @@ pub fn run_with_ids(
     report.stopped |= after == history::Phase::Stopped;
     report.history_commits = before.commits().or(after.commits());
     Ok(Some(report))
+}
+
+/// The store this worker's pass writes through: the host's when an installed component owns the
+/// workspace's vectors (ADR-0065), this build's own otherwise.
+fn retrieval_for(target: &crate::workspace_target::WorkspaceTarget) -> Retrieval {
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    {
+        crate::retrieval_wiring::backend_for(&target.root, &target.identity.group)
+    }
+    #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+    {
+        let _ = target;
+        crate::retrieval_wiring::backend()
+    }
 }
 
 /// The target the ids name, as the worker's `anyhow` result.
