@@ -15,9 +15,9 @@ use std::path::Path;
 
 use basemind_component_protocol::{
     BasemindComponent, Request, Response, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter,
-    VectorHit, VectorMetadata, VectorPresent, VectorRow as WireRow, VectorSearchResult, VectorSpan, VectorStamps,
-    VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult, decode_response, encode_request,
-    encode_vectors,
+    VectorHit, VectorLexical, VectorMetadata, VectorPresent, VectorRow as WireRow, VectorSearchResult, VectorSpan,
+    VectorStamps, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult, decode_response,
+    encode_request, encode_vectors,
 };
 use basemind_component_semantic::SemanticComponent;
 use basemind_engine::lance::VECTOR_STORE_VER;
@@ -80,6 +80,33 @@ fn search(
     {
         Response::VectorSearched(result) => result,
         other => panic!("a search answered {other:?}"),
+    }
+}
+
+/// The component's lexical ranking over `store`, best first.
+fn lexical(
+    component: &SemanticComponent,
+    store: &VectorStoreRef,
+    text: &str,
+    limit: u32,
+    fuzzy: bool,
+    filter: VectorFilter,
+) -> Vec<VectorHit> {
+    match call(
+        component,
+        &Request::VectorLexical(VectorLexical {
+            store: store.clone(),
+            text: text.to_string(),
+            limit,
+            fuzzy,
+            filter,
+        }),
+        &[],
+    )
+    .expect("the component lexically ranks a dataset it was given")
+    {
+        Response::VectorLexed(result) => result.hits,
+        other => panic!("a lexical call answered {other:?}"),
     }
 }
 
@@ -594,6 +621,99 @@ fn the_document_store_answers_and_writes_what_the_engine_does() {
     );
 }
 
+/// The document store's lexical lane: the engine's BM25 ranking and the component's `VectorLexical`
+/// answer identical hit ids in identical order, so a helper backend ranks as the core does. The
+/// code and memory stores have no lexical lane on either side, so both answer empty rather than
+/// inventing one.
+#[test]
+fn the_lexical_lane_answers_what_the_engine_does() {
+    let temp = tempfile::tempdir().expect("a temp dir");
+    let dir = temp.path().join("docs-lexical");
+    let chunk = |doc: &str, ord: u32, text: &str, vector: [f32; 4]| VectorRow {
+        parent: Some(doc.into()),
+        ordinal: ord,
+        text: text.into(),
+        mime_type: Some("text/markdown".into()),
+        mime_group: Some("markdown".into()),
+        ..VectorRow::new(doc_row_key(doc, ord).0, vector.to_vec())
+    };
+    let rows = RowBatch(vec![
+        chunk("doc-a", 0, "the printer setup guide", [1.0, 0.0, 0.0, 0.0]),
+        chunk("doc-a", 1, "the network setup guide", [0.0, 1.0, 0.0, 0.0]),
+        chunk("doc-b", 0, "the printer driver download", [0.0, 0.0, 1.0, 0.0]),
+    ]);
+    let engine_backend = engine(&dir);
+    engine_backend
+        .upsert(&namespace(), Collection::Documents, rows)
+        .expect("the engine's write");
+    // The lexical lane needs the full-text index, which a scan builds at the end of its pass.
+    engine_backend
+        .maintain(&namespace())
+        .expect("the document store's indexes");
+    let component = SemanticComponent::new();
+    let store = store_ref(VectorStore::Documents, &dir);
+
+    let cases = [
+        ("printer", false, VectorFilter::default()),
+        (
+            "printer",
+            true,
+            VectorFilter {
+                parents: Some(vec!["doc-a".into()]),
+                ..VectorFilter::default()
+            },
+        ),
+        ("driver", false, VectorFilter::default()),
+    ];
+    for (text, fuzzy, filter) in cases {
+        let engine_hits = engine_backend
+            .lexical(
+                &namespace(),
+                Collection::Documents,
+                text,
+                &engine_filter(&filter),
+                10,
+                fuzzy,
+            )
+            .expect("the engine's lexical ranking");
+        let wire_hits = lexical(&component, &store, text, 10, fuzzy, filter);
+        assert_eq!(
+            wire_ids(&wire_hits),
+            engine_hits.iter().map(|hit| hit.key.0.clone()).collect::<Vec<_>>(),
+            "identical ids in identical order for {text:?}"
+        );
+        assert!(
+            wire_hits.iter().all(|hit| hit.distance.is_none()),
+            "a lexical hit carries no distance: the order is the score"
+        );
+    }
+
+    // The code and memory stores have no lexical lane: the engine answers empty and so does the
+    // component, rather than inventing a ranking.
+    for (wire, engine_collection, name) in [
+        (VectorStore::Code, Collection::Code, "absent-code"),
+        (VectorStore::Memory, Collection::Memory, "absent-memory"),
+    ] {
+        let empty = temp.path().join(name);
+        let store = store_ref(wire, &empty);
+        let engine_hits = engine(&empty)
+            .lexical(
+                &namespace(),
+                engine_collection,
+                "printer",
+                &Filter::default(),
+                10,
+                false,
+            )
+            .expect("the engine's empty lexical lane");
+        assert!(engine_hits.is_empty(), "{name} has no lexical lane");
+        assert!(
+            lexical(&component, &store, "printer", 10, false, VectorFilter::default()).is_empty(),
+            "{name} answers empty through the component too"
+        );
+    }
+}
+
 /// A body that is not what its header declares is refused before the dataset exists: a short body
 /// and a long one both leave a directory that was never created untouched.
 #[test]
@@ -704,12 +824,26 @@ fn a_body_beside_a_header_only_request_is_refused() {
     let refused = call(
         &component,
         &Request::VectorClear(VectorClear {
-            store,
+            store: store.clone(),
             filter: VectorFilter::default(),
         }),
         &[0x00],
     )
     .expect_err("a body beside a clear");
+    assert!(refused.contains("header"), "{refused}");
+
+    let refused = call(
+        &component,
+        &Request::VectorLexical(VectorLexical {
+            store,
+            text: "printer".into(),
+            limit: 1,
+            fuzzy: false,
+            filter: VectorFilter::default(),
+        }),
+        &[0x00],
+    )
+    .expect_err("a body beside a lexical call");
     assert!(refused.contains("header"), "{refused}");
 }
 

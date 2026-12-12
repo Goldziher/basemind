@@ -141,33 +141,83 @@ impl Workspace {
         embedded.map_err(embed_error)
     }
 
-    /// Take `retrieval` as this workspace's retrieval stack: the engine calls this once at open.
+    /// Take `retrieval` as this workspace's retrieval stack: the engine calls this once at open,
+    /// and a scan that finds a host-owned vector store rewrites it (ADR-0065), so the searches
+    /// that follow read the store that scan wrote to.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) fn set_retrieval(&self, retrieval: crate::scan_retrieval::Retrieval) {
-        let _ = self.retrieval.set(retrieval);
+        self.retrieval.store(Some(Arc::new(retrieval)));
     }
 
-    /// This workspace's retrieval stack: its engine's, else this build's.
+    /// This workspace's retrieval stack: its engine's, else this build's, kept so every call shares
+    /// one stack.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) fn retrieval(&self) -> crate::scan_retrieval::Retrieval {
-        self.retrieval
-            .get_or_init(crate::scan_retrieval::Retrieval::local)
+        if let Some(retrieval) = self.retrieval.load_full() {
+            return (*retrieval).clone();
+        }
+        // Two calls racing here install their own build of the same stack; either is the local
+        // one, and the last store wins for the calls after them.
+        let local = crate::scan_retrieval::Retrieval::local();
+        self.retrieval.store(Some(Arc::new(local.clone())));
+        local
+    }
+
+    /// The backend the workspace's retrieval stack names, when it names one: a host that supplied
+    /// its own, or a scan that bound the host's store ([`Workspace::host_vector_backend`]). One
+    /// lock-free load, so the searches can ask it per call.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    fn named_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
+        self.retrieval.load_full()?.host_backend()
+    }
+
+    /// The host factory's answer for this workspace ([`crate::vector_seam`]), asked once and kept:
+    /// the scan that writes through it and every search that reads it share one handle.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    fn seam_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
+        self.host_vector
+            .get_or_init(|| {
+                crate::vector_seam::host_backend(&crate::vector_seam::VectorHostRequest {
+                    root: &self.root,
+                    group: &self.identity.group,
+                })
+            })
             .clone()
     }
 
-    /// The vector store every search and scan write goes through: the host's when its retrieval
-    /// stack names one, else this build's LanceDB backend over the workspace's repository group.
+    /// The host-owned vector store this workspace's scans must write through, when one answers and
+    /// the retrieval stack does not already name a backend of its own: the workspace opted into the
+    /// `semantic` helper's store (ADR-0065). `None` keeps this build's own store, locally written.
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    pub(crate) fn host_vector_backend(&self) -> Option<Arc<dyn crate::vector_backend::VectorBackend>> {
+        if self.named_backend().is_some() {
+            // A host bundle already names its backend: nothing a scan may replace.
+            return None;
+        }
+        self.seam_backend()
+    }
+
+    /// The vector store every search and scan write goes through: the one the retrieval stack names
+    /// (a host's, or the store a scan bound), else the host factory's (an installed component,
+    /// ADR-0065), else this build's LanceDB backend over the workspace's repository group. The
+    /// chosen backend is kept; a retrieval stack rewritten after that wins over the kept answer,
+    /// so a search never reads a store the scan no longer writes.
     #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
     pub(crate) fn vector_backend(&self) -> Result<Arc<dyn crate::vector_backend::VectorBackend>, EngineError> {
         if let Some(backend) = self.vector_backend.get() {
-            return Ok(Arc::clone(backend));
+            return Ok(self.named_backend().unwrap_or_else(|| Arc::clone(backend)));
         }
-        let backend = match self.retrieval().host_backend() {
+        let backend = match self.named_backend() {
             Some(backend) => backend,
-            None => Arc::new(crate::lance::backend::LanceBackend::for_group(
-                self.identity.group.clone(),
-                self.config.documents.embedding_preset.clone(),
-            )),
+            // A None answer keeps this build's store, so installing a factory can never leave a
+            // workspace without a backend.
+            None => match self.seam_backend() {
+                Some(backend) => backend,
+                None => Arc::new(crate::lance::backend::LanceBackend::for_group(
+                    self.identity.group.clone(),
+                    self.config.documents.embedding_preset.clone(),
+                )),
+            },
         } as Arc<dyn crate::vector_backend::VectorBackend>;
         Ok(Arc::clone(self.vector_backend.get_or_init(|| backend)))
     }

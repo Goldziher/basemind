@@ -66,12 +66,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_seven() {
-    // 7 adds `VectorPresent`, `VectorStamps` and `VectorClear`: the three reads the engine's
-    // `VectorBackend` trait has beyond 6's four, so a `semantic` helper can serve as the core's
-    // backend rather than only a store behind it. The host refuses any other version before a
-    // call.
-    assert_eq!(PROTOCOL_VERSION, 7);
+fn the_protocol_version_is_eight() {
+    // 8 adds `VectorLexical`: the document store's BM25 lane, the last operation the engine's
+    // `VectorBackend` trait has, so a `semantic` helper backend produces identical rankings rather
+    // than only identical rows (#854). The host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 8);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -730,6 +729,60 @@ fn a_vector_clear_and_its_answer_round_trip() {
     assert_eq!(
         decode_response(&encoded).expect("decode"),
         Response::VectorCleared(answer)
+    );
+}
+
+/// A lexical question round trips its text, limit, fuzzy flag and filter in the header, and its
+/// answer the ranked hits — best first, with no distance, because the order is the score.
+#[test]
+fn a_vector_lexical_and_its_answer_round_trip() {
+    let lexical = VectorLexical {
+        store: VectorStoreRef {
+            store: VectorStore::Documents,
+            dir: "/data/basemind/cache/groups/g1/lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        text: "installing the printer".to_string(),
+        limit: 10,
+        fuzzy: true,
+        filter: VectorFilter {
+            parents: Some(vec!["doc-a".to_string()]),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorLexical(lexical.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorLexical(lexical)
+    );
+
+    let answer = VectorLexed {
+        hits: vec![
+            VectorHit {
+                id: "doc-a\u{1}0".to_string(),
+                parent: None,
+                path: None,
+                span: VectorSpan::default(),
+                text: None,
+                metadata: VectorMetadata::default(),
+                distance: None,
+            },
+            VectorHit {
+                id: "doc-a\u{1}2".to_string(),
+                parent: None,
+                path: None,
+                span: VectorSpan::default(),
+                text: None,
+                metadata: VectorMetadata::default(),
+                distance: None,
+            },
+        ],
+    };
+    let encoded = encode_response(&Response::VectorLexed(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorLexed(answer)
     );
 }
 

@@ -127,6 +127,18 @@ fn a_lying_protocol_version_is_refused() {
 /// "at least", so a helper that would answer with the older message set never receives a call that
 /// names a variant it does not have.
 #[test]
+fn a_v7_only_component_is_refused() {
+    let error = refused_protocol("protocol_v7", 7);
+    let text = error.to_string();
+    assert!(
+        text.contains('7') && text.contains(&PROTOCOL_VERSION.to_string()),
+        "the refusal must name both versions: {text}"
+    );
+}
+
+/// One release further behind is refused by the same rule: a component that skipped the version
+/// just left is not treated differently from one that missed only the last.
+#[test]
 fn a_v6_only_component_is_refused() {
     let error = refused_protocol("protocol_v6", 6);
     let text = error.to_string();
@@ -136,8 +148,8 @@ fn a_v6_only_component_is_refused() {
     );
 }
 
-/// And one two releases behind is refused by the same rule: a component that skipped a version is
-/// not treated differently from one that missed only the last.
+/// And one three releases behind is refused by the same rule: a component that skipped two versions
+/// is not treated differently from one that missed only the last.
 #[test]
 fn a_v5_only_component_is_refused() {
     let error = refused_protocol("protocol_v5", 5);

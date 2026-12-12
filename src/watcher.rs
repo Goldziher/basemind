@@ -648,6 +648,20 @@ pub fn watch(
     watch_store_with::<RecommendedWatcher>(root, store, config, shutdown, on_batch)
 }
 
+/// The retrieval a watcher pass writes through: the host's store when an installed component owns
+/// the workspace's vectors (ADR-0065), this build's otherwise.
+fn batch_retrieval(root: &Path, store: &Store) -> crate::scan_retrieval::Retrieval {
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    {
+        crate::retrieval_wiring::backend_for(root, &store.identity.group)
+    }
+    #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+    {
+        let _ = (root, store);
+        crate::retrieval_wiring::backend()
+    }
+}
+
 /// [`watch`] over the notify backend `W` (see [`watch_with`]).
 fn watch_store_with<W: notify::Watcher>(
     root: &Path,
@@ -660,6 +674,7 @@ fn watch_store_with<W: notify::Watcher>(
     {
         let mut guard = store.lock().expect("store poisoned");
         let mut observer = CollectObserver::new();
+        let retrieval = batch_retrieval(root, &guard);
         let report = crate::scanner::scan_with_observer(
             root,
             &mut guard,
@@ -668,7 +683,7 @@ fn watch_store_with<W: notify::Watcher>(
             crate::scanner::EmbedMode::Inline,
             &crate::scanner::ScanCancel::new(),
             &mut observer,
-            crate::retrieval_wiring::backend(),
+            retrieval,
         )?;
         on_batch(WatchBatch {
             kind: BatchKind::InitialScan,
@@ -697,6 +712,7 @@ fn watch_store_with<W: notify::Watcher>(
             let config = Arc::clone(&current.lock().expect("config poisoned"));
             let mut guard = store.lock().expect("store poisoned");
             let mut observer = CollectObserver::new();
+            let retrieval = batch_retrieval(root, &guard);
             let scanned = if matches!(kind, BatchKind::FullRescan) {
                 crate::scanner::scan_with_observer(
                     root,
@@ -706,7 +722,7 @@ fn watch_store_with<W: notify::Watcher>(
                     crate::scanner::EmbedMode::Inline,
                     &crate::scanner::ScanCancel::new(),
                     &mut observer,
-                    crate::retrieval_wiring::backend(),
+                    retrieval.clone(),
                 )
             } else {
                 crate::scanner::scan_paths_with_observer(
@@ -717,7 +733,7 @@ fn watch_store_with<W: notify::Watcher>(
                     crate::scanner::EmbedMode::Inline,
                     &crate::scanner::ScanCancel::new(),
                     &mut observer,
-                    crate::retrieval_wiring::backend(),
+                    retrieval,
                 )
             };
             match scanned {

@@ -55,6 +55,39 @@ impl FileTerms {
         }
     }
 
+    /// A projection from its stored parts, or `None` when they are not one [`from_l1`](Self::from_l1)
+    /// could have produced: every name must end at a [`SEP`], in increasing order, and the last
+    /// must end the blob, because the lookups index `names` by `name_ends` unchecked.
+    pub(crate) fn from_parts(
+        names: Box<[u8]>,
+        name_ends: Box<[u32]>,
+        kinds: Box<[SymbolKind]>,
+        imports: Box<[u8]>,
+    ) -> Option<Self> {
+        if name_ends.len() != kinds.len() {
+            return None;
+        }
+        let mut previous: Option<u32> = None;
+        for &end in &name_ends {
+            if previous.is_some_and(|prev| end <= prev) || names.get(end as usize) != Some(&SEP) {
+                return None;
+            }
+            previous = Some(end);
+        }
+        let blob_ends_at = previous.map_or(0, |last| last as usize + 1);
+        (names.len() == blob_ends_at).then_some(Self {
+            names,
+            name_ends,
+            kinds,
+            imports,
+        })
+    }
+
+    /// The stored parts, the inverse of [`from_parts`](Self::from_parts).
+    pub(crate) fn parts(&self) -> (&[u8], &[u32], &[SymbolKind], &[u8]) {
+        (&*self.names, &*self.name_ends, &*self.kinds, &*self.imports)
+    }
+
     /// Bytes this projection holds on the heap.
     #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
@@ -139,6 +172,15 @@ impl<'a> Interning<'a> {
         }
     }
 
+    /// The projection of `terms` the pool already holds for the file at `path` (named by the
+    /// language and epoch the index recorded for it), else `terms` themselves.
+    pub(crate) fn adopt(&self, path: &RelPath, language: &str, extract_epoch: u16, terms: FileTerms) -> Arc<FileTerms> {
+        match (self.hash_of)(path) {
+            Some(hash) => self.pool.intern((hash, language.into(), extract_epoch), || terms),
+            None => Arc::new(terms),
+        }
+    }
+
     fn terms(&self, path: &RelPath, l1: &FileMapL1) -> Arc<FileTerms> {
         match (self.hash_of)(path) {
             Some(hash) => self
@@ -198,6 +240,17 @@ impl TermIndex {
         Self {
             files: self.files.patched(removals.chain(updates)),
         }
+    }
+
+    /// The index of `files`, in any order.
+    pub(crate) fn from_files(files: Vec<(RelPath, Arc<FileTerms>)>) -> Self {
+        Self {
+            files: PagedMap::from_unsorted(files),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&RelPath, &FileTerms)> {
