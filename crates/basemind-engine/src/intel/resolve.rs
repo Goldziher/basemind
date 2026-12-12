@@ -3,6 +3,8 @@
 //!
 //! - **JS/TS/JSX/TSX** (feature `code-intel-js`) → oxc: full scope + import/export resolution
 //!   with precise use/def spans. Needs no tree-sitter grammar.
+//! - **PHP** (feature `code-intel-php`) → mago's names tier: fully-qualified names joined across
+//!   files through composer's PSR-4 roots.
 //! - **everything else** → tree-sitter `locals`: intra-file scope binding across ~80+ grammars.
 //!
 //! This is the compute half of the scanner's second pass; the pass itself (caching + index
@@ -33,6 +35,10 @@ pub fn supports(language: &str) -> bool {
     if is_js_ts(lang) {
         return true;
     }
+    #[cfg(feature = "code-intel-php")]
+    if lang == "php" {
+        return true;
+    }
     #[cfg(feature = "code-intel-stack")]
     if crate::intel::stackgraph::has_tsg_ruleset(lang) {
         return true;
@@ -58,6 +64,20 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-php")]
+    if precise && lang == "php" && crate::intel::php_mago::enabled() {
+        return match crate::intel::php_mago::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_via_locals(lang, source), reason),
+        };
+    }
+    #[cfg(feature = "code-intel-ty")]
+    if precise && lang == "python" {
+        let mode = crate::intel::python_resolver::active();
+        if mode != crate::config::PythonResolver::Stackgraph {
+            return crate::intel::python_hybrid::resolve(mode, source);
+        }
+    }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
@@ -68,9 +88,16 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     resolve_via_locals(lang, source)
 }
 
+/// Select the engine that resolves PHP files for the rest of the process, from `[code_intel]
+/// php_resolver`. Call before the resolve pass fans out.
+#[cfg(feature = "code-intel-php")]
+pub fn configure_php_resolver(resolver: crate::config::PhpResolver) {
+    crate::intel::php_mago::configure(resolver);
+}
+
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
+pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts
 }
@@ -148,7 +175,7 @@ fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Result<FileResolvedRe
 /// Emits real identifier spans via `LocalBindings::edges_spanned` — the end bytes come straight
 /// from the tree-sitter capture nodes, so `goto_definition` name extraction and span-containment
 /// work on non-JS languages instead of degrading against zero-width spans.
-fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
+pub(crate) fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let mut out = FileResolvedRefs::new(lang);
@@ -279,10 +306,7 @@ mod support_tests {
         assert!(supports("python"), "python has a vendored locals query");
         assert!(supports("go"), "go has a vendored locals query");
         assert!(supports("ruby"), "ruby ships an upstream locals query");
-        assert!(
-            !supports("rust"),
-            "rust has neither a precise engine nor a locals query"
-        );
+        assert!(supports("rust"), "rust has a stack-graph ruleset");
         assert!(!supports("not-a-language"));
     }
 }

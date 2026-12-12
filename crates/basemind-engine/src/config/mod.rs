@@ -40,7 +40,7 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, Visibility};
+pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PhpResolver, PythonResolver, Visibility};
 
 pub type Config = ConfigV1;
 
@@ -383,6 +383,23 @@ pub mod tests {
             !overridden.code_intel.precise_resolution,
             "an explicit precise_resolution = false is honored"
         );
+    }
+
+    #[test]
+    fn code_intel_python_resolver_defaults_to_stackgraph_and_parses_each_mode() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.python_resolver, PythonResolver::Stackgraph);
+        for (name, expected) in [
+            ("stackgraph", PythonResolver::Stackgraph),
+            ("hybrid", PythonResolver::Hybrid),
+            ("ty", PythonResolver::Ty),
+        ] {
+            let raw = format!("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"{name}\"\n");
+            let cfg = parse_str(&raw).expect("every python_resolver mode is schema-accepted");
+            assert_eq!(cfg.code_intel.python_resolver, expected, "mode {name}");
+        }
+        let rejected = parse_str("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"pyright\"\n");
+        assert!(rejected.is_err(), "an unknown python_resolver is refused");
     }
 
     #[test]

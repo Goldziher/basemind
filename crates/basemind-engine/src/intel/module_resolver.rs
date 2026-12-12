@@ -1,6 +1,6 @@
 //! File-level module resolution for languages whose imports name modules rather than bindings:
 //! Rust (`mod`, `use`), Go (package import paths), Protocol Buffers (`import` paths), Starlark
-//! (`load` labels), Terraform, shell, Java (packages), and C#, Kotlin, Scala, PHP, Ruby and Swift.
+//! (`load` labels), Terraform, shell, Java (packages), and C#, Kotlin, Scala, PHP, Ruby, Swift and Solidity.
 //!
 //! The binding stitch ([`crate::intel::xfile`]) joins an import to the export it binds and needs
 //! per-file import/export facts. These resolvers need neither: they read the importer's L1 outline
@@ -28,7 +28,10 @@
 //!   `composer.json` or the same namespace index.
 //! - [`crate::intel::module_ruby`]: `require_relative` beside the importer and `require` under the
 //!   configured load paths.
+//! - [`crate::intel::module_lua`]: `require` module names under the `package.path` templates.
 //! - [`crate::intel::module_swift`]: `import Foo` to the files of the SwiftPM target `Foo`.
+//! - [`crate::intel::module_solidity`]: `import "./A.sol"` and remapped, library and `node_modules`
+//!   paths to the `.sol` file.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -42,12 +45,14 @@ use crate::index::keys::EdgeKinds;
 use crate::intel::model::FileResolvedRefs;
 use crate::intel::module_go::{GoModules, is_go_file};
 use crate::intel::module_java::JavaPackages;
+use crate::intel::module_lua::LuaRequires;
 use crate::intel::module_namespaces::{CSharpNamespaces, KotlinNamespaces, NamespaceIndex, ScalaNamespaces};
 use crate::intel::module_php::PhpNamespaces;
 use crate::intel::module_proto::ProtoImports;
 use crate::intel::module_ruby::RubyRequires;
 use crate::intel::module_rust::RustModules;
 use crate::intel::module_shell::ShellSources;
+use crate::intel::module_solidity::SolidityImports;
 use crate::intel::module_starlark::StarlarkLoads;
 use crate::intel::module_swift::SwiftPackages;
 use crate::intel::module_terraform::TerraformModules;
@@ -137,7 +142,9 @@ pub enum ModuleResolver {
     Scala(ScalaNamespaces),
     Php(PhpNamespaces),
     Ruby(RubyRequires),
+    Lua(LuaRequires),
     Swift(SwiftPackages),
+    Solidity(SolidityImports),
 }
 
 impl ModuleResolver {
@@ -158,7 +165,9 @@ impl ModuleResolver {
                 | "scala"
                 | "php"
                 | "ruby"
+                | "lua"
                 | "swift"
+                | "solidity"
         )
     }
 
@@ -184,7 +193,9 @@ impl ModuleResolver {
             "scala" => Some(Self::Scala(ScalaNamespaces)),
             "php" => Some(Self::Php(PhpNamespaces::default())),
             "ruby" => Some(Self::Ruby(RubyRequires)),
+            "lua" => Some(Self::Lua(LuaRequires::default())),
             "swift" => Some(Self::Swift(SwiftPackages::default())),
+            "solidity" => Some(Self::Solidity(SolidityImports::default())),
             _ => None,
         }
     }
@@ -215,7 +226,9 @@ impl ModuleResolver {
             Self::Scala(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
             Self::Php(resolver) => resolver.resolve(probe, namespaces, importer, &l1.imports),
             Self::Ruby(resolver) => resolver.resolve(probe, ruby_load_paths, importer, &l1.imports),
+            Self::Lua(resolver) => resolver.resolve(probe, &l1.imports),
             Self::Swift(resolver) => resolver.resolve(probe, importer, &l1.imports),
+            Self::Solidity(resolver) => resolver.resolve(probe, importer, &l1.imports),
         }
     }
 }
@@ -697,6 +710,7 @@ mod tests {
             "php",
             "ruby",
             "swift",
+            "solidity",
         ] {
             assert!(ModuleResolver::supports(language), "{language}");
             assert!(ModuleResolver::for_language(language).is_some(), "{language}");
