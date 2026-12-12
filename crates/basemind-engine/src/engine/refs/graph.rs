@@ -26,6 +26,7 @@ const RESOLVABLE: [&str; 19] = [
     "java",
     "javascript",
     "kotlin",
+    "lua",
     "php",
     "proto",
     "python",

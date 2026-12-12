@@ -49,6 +49,9 @@ pub struct DocumentsSettings {
     /// CPU seconds one worker may consume (`0` disables it). `BASEMIND_DOCUMENT_WORKER_CPU_SECS` wins
     /// when set.
     pub worker_cpu_secs: Option<u64>,
+    /// `"auto"` (the default), `"off"` or `"require"`: whether a worker sandboxes itself.
+    /// `BASEMIND_DOCUMENT_WORKER_SANDBOX` wins when set.
+    pub worker_sandbox: Option<super::engine::DocSandbox>,
 }
 
 /// The `[ocr]` table.
@@ -141,13 +144,14 @@ mod tests {
     fn the_documents_table_sets_the_isolation() {
         use crate::config::engine::DocIsolation;
         let documents = settings_in(
-            "[documents]\nisolate = \"process\"\nworkers = 2\nworker_memory_mb = 1024\nworker_cpu_secs = 60\n",
+            "[documents]\nisolate = \"process\"\nworkers = 2\nworker_memory_mb = 1024\nworker_cpu_secs = 60\nworker_sandbox = \"require\"\n",
         )
         .documents;
         assert_eq!(documents.isolate, Some(DocIsolation::Process));
         assert_eq!(documents.workers, Some(2));
         assert_eq!(documents.worker_memory_mb, Some(1024));
         assert_eq!(documents.worker_cpu_secs, Some(60));
+        assert_eq!(documents.worker_sandbox, Some(crate::config::engine::DocSandbox::Require));
         assert_eq!(settings_in("[documents]\n").documents.isolate, None);
         assert_eq!(settings_in("[documents]\n").documents.worker_memory_mb, None);
         assert_eq!(
