@@ -1048,6 +1048,8 @@ dependencies = [
  "ruff_db",
  "ruff_python_ast",
  "ruff_python_parser",
+ "ruff_python_semantic",
+ "ruff_text_size",
  "salsa",
  "salsa-macro-rules",
  "salsa-macros",
@@ -10298,6 +10300,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ruff_cache"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "635370cff6220d9598b2e726578fb8337841d89d5098f55e2cb7c57a1a6a8758"
+dependencies = [
+ "char_str",
+ "filetime",
+ "glob",
+ "globset",
+ "itertools 0.15.0",
+ "regex",
+ "seahash",
+]
+
+[[package]]
 name = "ruff_db"
 version = "0.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10343,6 +10360,16 @@ dependencies = [
  "get-size2",
  "is-macro",
  "ruff_text_size",
+]
+
+[[package]]
+name = "ruff_index"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "889be21253e167c4c4481030e82ad49d97a976db78caf80f6e5410cfa989bd80"
+dependencies = [
+ "get-size2",
+ "ruff_macros",
 ]
 
 [[package]]
@@ -10430,6 +10457,25 @@ dependencies = [
  "thin-vec",
  "unicode-ident",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ruff_python_semantic"
+version = "0.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "531a408fe948ee2f868c6ac6c5dfd64c4c71c5c6b5215c035e23b3748e0fce08"
+dependencies = [
+ "bitflags 2.13.2",
+ "is-macro",
+ "ruff_cache",
+ "ruff_index",
+ "ruff_macros",
+ "ruff_python_ast",
+ "ruff_python_parser",
+ "ruff_python_stdlib",
+ "ruff_text_size",
+ "rustc-hash",
+ "smallvec",
 ]
 
 [[package]]
@@ -10763,6 +10809,12 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "seahash"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "security-framework"
