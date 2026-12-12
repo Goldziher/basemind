@@ -1,0 +1,45 @@
+[package]
+name = "basemind-component-resolver-rust"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.0"
+publish = false
+description = "rust-analyzer's name resolution as an opt-in basemind component"
+license = "MIT"
+
+[[bin]]
+name = "basemind-component-resolver-rust"
+path = "src/main.rs"
+
+# A workspace of its own: rust-analyzer needs salsa `^0.28.6` while the root lockfile holds ty's
+# `=0.28.5`, so the two engines must never share a lockfile (ADR-0063, #842, #857).
+[workspace]
+
+[features]
+default = []
+# Resolve through rust-analyzer. Without it the component builds, answers every lookup as a miss
+# and reports why, so the host falls back to its built-in Rust resolution.
+code-intel-rust-analyzer = [
+  "dep:ra_ap_ide",
+  "dep:ra_ap_load-cargo",
+  "dep:ra_ap_project_model",
+  "dep:ra_ap_vfs",
+]
+
+[dependencies]
+basemind-component-protocol = { path = "../basemind-component-protocol" }
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+# ~keep rust-analyzer's library crates are published weekly as 0.0.N with no compatibility promise:
+# ~keep every one is pinned to the same exact release, and the API they expose is used only in
+# ~keep `src/rust_analyzer.rs`.
+ra_ap_ide = { version = "=0.0.370", optional = true }
+ra_ap_load-cargo = { version = "=0.0.370", optional = true }
+ra_ap_project_model = { version = "=0.0.370", optional = true }
+ra_ap_vfs = { version = "=0.0.370", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.clippy]
+all = "warn"

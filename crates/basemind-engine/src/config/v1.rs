@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
+use super::rust_analyzer::RustAnalyzerConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
@@ -297,6 +298,9 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).
+    #[serde(default)]
+    pub rust_analyzer: RustAnalyzerConfig,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +318,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            rust_analyzer: RustAnalyzerConfig::default(),
         }
     }
 }
