@@ -63,6 +63,7 @@ pub(super) fn cmd_rescan(
         )
         .context("rescan (full)")?
     } else {
+        let retrieval = super::main_scan::store_retrieval(root, &store);
         output
             .observed(|observer| {
                 basemind::scanner::scan_named_paths_with_observer(
@@ -73,7 +74,7 @@ pub(super) fn cmd_rescan(
                     basemind::scanner::EmbedMode::Inline,
                     &cancel,
                     observer,
-                    basemind::retrieval_wiring::backend(),
+                    retrieval,
                 )
             })
             .context("rescan (paths)")?

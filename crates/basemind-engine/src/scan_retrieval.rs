@@ -176,13 +176,15 @@ pub trait VectorStore: Send + Sync {
 }
 
 /// Per-file deferred-LanceDB-write descriptor. Constructed inside `process_file`'s parallel
-/// worker; consumed in the single-threaded apply pass via [`DocumentSink::flush`].
+/// worker; consumed in the single-threaded apply pass via `DocumentSink::flush`.
 ///
 /// Deliberately **metadata only** — it carries the content hash needed to re-read the persisted
 /// `.doc.msgpack` blob at flush time, NOT the chunk text or the embedding vectors. Accumulating the
 /// vectors here (one `Vec<f32>` per chunk, hundreds of chunks per document) across an entire corpus
 /// was the memory leak this shape fixes: the flush now rebuilds one file's rows at a time.
-#[cfg(feature = "documents")]
+///
+/// Compiled without the `documents` feature too: the ungated component lane builds one so the scan
+/// counts its documents the same way, and a build with no document rows simply never queues it.
 #[derive(Debug, Clone)]
 pub struct PendingDocBatch {
     /// Repository-relative path, forward-slash separated. Becomes the `path`
@@ -300,6 +302,11 @@ pub(crate) struct HostWiring {
 pub struct Retrieval {
     #[cfg(feature = "code-search")]
     pub(crate) embedder: std::sync::Arc<dyn Embedder>,
+    /// Whether `embedder` is this build's own scan embedder rather than a host's. Only its own may
+    /// be recomposed to ask an installed `semantic` component first: a host that supplied an
+    /// embedder owns it (ADR-0063, #857).
+    #[cfg(feature = "code-search")]
+    pub(crate) builtin_embedder: bool,
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(crate) vectors: std::sync::Arc<dyn VectorStore>,
     #[cfg(feature = "documents")]
@@ -335,6 +342,7 @@ impl Retrieval {
     #[must_use]
     pub fn embedder(mut self, embedder: std::sync::Arc<dyn Embedder>) -> Self {
         self.embedder = std::sync::Arc::clone(&embedder);
+        self.builtin_embedder = false;
         self.wiring
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

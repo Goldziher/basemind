@@ -317,6 +317,17 @@ fn open_worker_lock(cache_dir: &Path) -> anyhow::Result<File> {
 
 /// Whether a worker holds the lock of `cache_dir`. A lock that cannot be opened is no worker.
 fn worker_running(cache_dir: &Path) -> bool {
+    // Windows resolves a byte-range lock conflict within one process permissively, so the process
+    // that holds the lock cannot see it from a second handle. Only the holder writes the pid under
+    // the lock, so a file naming this process is this process's own lock.
+    #[cfg(windows)]
+    if std::fs::read_to_string(cache_dir.join(WORKER_LOCK_FILE))
+        .ok()
+        .and_then(|contents| parse_worker_pid(&contents))
+        == Some(std::process::id())
+    {
+        return true;
+    }
     let Ok(file) = open_worker_lock(cache_dir) else {
         return false;
     };
@@ -460,7 +471,7 @@ pub fn run_with_ids(
             ..WorkerReport::default()
         }));
     }
-    let mut report = run_local_target(&target, config, crate::retrieval_wiring::backend())?;
+    let mut report = run_local_target(&target, config, retrieval_for(&target))?;
     // A scan may have handed a build to this run while it embedded.
     let after = if report.stopped {
         history::Phase::NotOwed
@@ -470,6 +481,20 @@ pub fn run_with_ids(
     report.stopped |= after == history::Phase::Stopped;
     report.history_commits = before.commits().or(after.commits());
     Ok(Some(report))
+}
+
+/// The store this worker's pass writes through: the host's when an installed component owns the
+/// workspace's vectors (ADR-0065), this build's own otherwise.
+fn retrieval_for(target: &crate::workspace_target::WorkspaceTarget) -> Retrieval {
+    #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+    {
+        crate::retrieval_wiring::backend_for(&target.root, &target.identity.group)
+    }
+    #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+    {
+        let _ = target;
+        crate::retrieval_wiring::backend()
+    }
 }
 
 /// The target the ids name, as the worker's `anyhow` result.

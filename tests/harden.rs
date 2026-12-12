@@ -208,7 +208,8 @@ const CLI_TOOLS: [&str; 4] = [
 
 /// Tools whose retrieval stack is feature-gated. Gated off, they answer with an `isError` result
 /// naming the Cargo feature, which the harness records as skipped rather than failed.
-const FEATURE_GATED_TOOLS: [&str; 4] = ["code_search", "docs_search", "memory_save", "memory_search"];
+// ~keep `docs_search` is not here: a build without `documents` answers from the keyword lane (ADR-0064).
+const FEATURE_GATED_TOOLS: [&str; 3] = ["code_search", "memory_save", "memory_search"];
 
 /// Arguments that page or bound a response without selecting what the tool does.
 const PAGING_ARGS: [&str; 3] = ["limit", "cursor", "max_tokens"];
@@ -1656,8 +1657,8 @@ fn tolerates_only_the_expected_refusals() {
     assert!(tolerated_failure("agent_inbox:peek", daemon_refusal));
     assert!(tolerated_failure("agent_inbox:peek", "rmcp error: tool not found"));
     assert!(tolerated_failure(
-        "docs_search",
-        "is_error: needs the `documents` Cargo feature"
+        "memory_search",
+        "is_error: needs the `memory` Cargo feature"
     ));
     assert!(!tolerated_failure("code_grep", daemon_refusal));
     assert!(!tolerated_failure("agent_threads", "is_error: database is locked"));
