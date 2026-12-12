@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `[code_intel] python_resolver = "stackgraph" | "hybrid" | "ty"` and the `code-intel-ty` feature (#770, #771, #773, #774, #776): the Python engine seam (`NameEngine`, registered with `intel::python_hybrid::register_engine`), the `hybrid` merge policy (ty answers plain names, the stack-graph rules answer only attribute identifiers, no use gets edges from both; a failure of either engine keeps the other's facts and records the reason) and the `ty` mode (no stack graph, `locals` on failure), with the new engines `ty` and `ty_stackgraph`, the mode stamped in the resolve blob and its cache key and folded into the resolve state, and a 150 MiB per-worker retained-memory budget that trims the engine. The default stays `stackgraph`, the feature stays out of `code-intel` and `full`, and no ty-backed engine ships in this change: it is selected by registering one. `RESOLVE_EPOCH` is 29, so Python files re-resolve once
 - `scripts/hardening/tsg_corpora.tsv` and `fetch_tsg_corpus.sh` pin one public corpus per language of the stack-graph ruleset sweep (#837), so measured degrade rates compare run to run.
 
 - Desk evaluations of eight embedded resolver engines (kotlin-analyzer, java-analyzer, cpp_ls, trekr, oak and arity, ELP, hcl-edit, nil) in `docs/spikes/`, with an index (#821-#828). They are unmeasured: no build, timing or precision figures. No code or `RESOLVE_EPOCH` change
