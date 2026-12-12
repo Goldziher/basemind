@@ -168,8 +168,10 @@ fn a_configured_root_overrides_inference() {
 #[test]
 fn the_switch_turns_the_join_off() {
     let dir = project();
-    let mut intel = CodeIntelConfig::default();
-    intel.graphql_resolver = false;
+    let intel = CodeIntelConfig {
+        graphql_resolver: false,
+        ..CodeIntelConfig::default()
+    };
     let (edges, probes) = join_in(dir.path(), &FILES, &intel, "api/schema.graphqls");
     assert_eq!((edges, probes.contains("api")), (Vec::new(), false));
 }
