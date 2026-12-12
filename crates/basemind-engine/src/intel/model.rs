@@ -60,10 +60,22 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
+/// - 25: Java files with a `static {}` block or a compact record constructor build instead of
+///   degrading, constructor and varargs parameters, `for` headers with an omitted part and typed or
+///   inferred lambda parameters bind, so cached Java facts are recomputed.
+/// - 14: C files resolve through stack-graph rules and record their quoted `#include`s as
+///   [`ImportEdge::module_only`] imports and their non-`static` file-scope names as exports; Rust,
+///   C++, Kotlin, Dart and Elixir files resolve through vendored `locals` queries instead of
+///   having no engine.
+/// - 16: C# names lead on to their declared type, so `x.M()` on a local, field, property, parameter,
+///   `foreach`, `catch` or pattern variable resolves through the members of the type (14 is the C
+///   ruleset and 15 the Rust one).
+/// - 23: Lua files record their `require` calls with a literal module name as imports, which the
+///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
 /// - 29: a Python blob records the `[code_intel] python_resolver` it was computed under, and the
 ///   `hybrid` and `ty` modes (feature `code-intel-ty`) record the [`ResolveEngine::Ty`] and
 ///   [`ResolveEngine::TyStackgraph`] engines.
-pub const RESOLVE_EPOCH: u16 = 29;
+pub const RESOLVE_EPOCH: u16 = 30;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

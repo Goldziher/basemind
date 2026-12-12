@@ -817,6 +817,17 @@
           "required": ["vector_clear"]
         },
         {
+          "description": "Rank a dataset's rows by their lexical (BM25) match to one text.",
+          "type": "object",
+          "properties": {
+            "vector_lexical": {
+              "$ref": "#/$defs/VectorLexical"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_lexical"]
+        },
+        {
           "description": "Release resources and exit.",
           "type": "string",
           "const": "shutdown"
@@ -1012,6 +1023,17 @@
           "required": ["vector_cleared"]
         },
         {
+          "description": "The matching rows, best first.",
+          "type": "object",
+          "properties": {
+            "vector_lexed": {
+              "$ref": "#/$defs/VectorLexed"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["vector_lexed"]
+        },
+        {
           "description": "The component is shutting down.",
           "type": "string",
           "const": "shutting_down"
@@ -1167,6 +1189,51 @@
         }
       },
       "required": ["id"]
+    },
+    "VectorLexed": {
+      "description": "The hits of one [`VectorLexical`], best first.\n\nOrder *is* the ranking: the store's score is a rank reciprocal (`1 / (rank + 1)`), which the core\nreconstructs from the position, so the wire hits carry no [`distance`](VectorHit::distance).",
+      "type": "object",
+      "properties": {
+        "hits": {
+          "description": "The matching rows, best match first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VectorHit"
+          }
+        }
+      },
+      "required": ["hits"]
+    },
+    "VectorLexical": {
+      "description": "Rank the rows of a dataset by their lexical (BM25) match to one text.\n\nThe whole question is in the header, so the body is empty and a non-empty one is refused. Only\nthe document store has a lexical lane; the code and memory stores answer an empty list, exactly\nas the engine's own `VectorBackend::lexical` does, so a helper backend produces the same ranking\nthe core's does.",
+      "type": "object",
+      "properties": {
+        "filter": {
+          "description": "Which rows may be ranked; the core's current-view filter is [`VectorFilter::parents`].",
+          "$ref": "#/$defs/VectorFilter",
+          "default": {}
+        },
+        "fuzzy": {
+          "description": "Whether the document store's full-text query allows one edit per term (a fuzzy match); the\ncode and memory lanes ignore it.",
+          "type": "boolean",
+          "default": false
+        },
+        "limit": {
+          "description": "The most hits to answer. `0` is a well-formed request with no hits.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "store": {
+          "description": "The dataset to rank.",
+          "$ref": "#/$defs/VectorStoreRef"
+        },
+        "text": {
+          "description": "The text to match.",
+          "type": "string"
+        }
+      },
+      "required": ["store", "text", "limit"]
     },
     "VectorMetadata": {
       "description": "The store-specific columns of a row or hit.\n\nOne struct rather than one per store: the three datasets share most of their columns, the\noperation's [`VectorStore`] says which apply, and a non-Rust implementer reads one shape.",
