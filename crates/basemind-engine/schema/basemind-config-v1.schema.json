@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "python_resolver": "stackgraph"
       }
     },
     "analysis": {
@@ -919,9 +920,34 @@
           "default": [
             "lib"
           ]
+        },
+        "python_resolver": {
+          "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and\n`ty` need a build with the `code-intel-ty` feature; without it every mode resolves as\n`stackgraph`. Files already resolved under another mode are re-resolved at the next scan.",
+          "$ref": "#/$defs/PythonResolver",
+          "default": "stackgraph"
         }
       },
       "additionalProperties": false
+    },
+    "PythonResolver": {
+      "description": "The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].",
+      "oneOf": [
+        {
+          "description": "The stack-graph rules resolve every name and attribute. The default.",
+          "type": "string",
+          "const": "stackgraph"
+        },
+        {
+          "description": "ty resolves plain names; the stack-graph rules resolve attribute accesses (`self.method`,\n`Class.CONST`, `module.attr`). A file where one engine fails keeps the other's edges.",
+          "type": "string",
+          "const": "hybrid"
+        },
+        {
+          "description": "ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.",
+          "type": "string",
+          "const": "ty"
+        }
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

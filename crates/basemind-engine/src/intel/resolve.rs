@@ -58,6 +58,13 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-ty")]
+    if precise && lang == "python" {
+        let mode = crate::intel::python_resolver::active();
+        if mode != crate::config::PythonResolver::Stackgraph {
+            return crate::intel::python_hybrid::resolve(mode, source);
+        }
+    }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
@@ -70,7 +77,7 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
+pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts
 }
@@ -148,7 +155,7 @@ fn resolve_js(lang: LangId, path: &Path, source: &[u8]) -> Result<FileResolvedRe
 /// Emits real identifier spans via `LocalBindings::edges_spanned` — the end bytes come straight
 /// from the tree-sitter capture nodes, so `goto_definition` name extraction and span-containment
 /// work on non-JS languages instead of degrading against zero-width spans.
-fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
+pub(crate) fn resolve_via_locals(lang: LangId, source: &[u8]) -> FileResolvedRefs {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let mut out = FileResolvedRefs::new(lang);

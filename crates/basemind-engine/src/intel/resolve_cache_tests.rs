@@ -76,9 +76,13 @@ fn an_unchanged_file_is_served_from_the_cache_without_running_the_engine() {
 #[test]
 fn a_changed_key_part_misses_and_runs_the_engine_again() {
     type Change = fn(CacheKey<'_>) -> CacheKey<'_>;
-    let changes: [(&str, Change); 6] = [
+    let changes: [(&str, Change); 7] = [
         ("language", |k| CacheKey { lang: "java", ..k }),
         ("precise switch", |k| CacheKey { precise: false, ..k }),
+        ("python resolver", |k| CacheKey {
+            python_resolver: PythonResolver::Hybrid,
+            ..k
+        }),
         ("dialect", |k| CacheKey {
             dialect: "pyi".to_string(),
             ..k
