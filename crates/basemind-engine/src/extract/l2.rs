@@ -43,6 +43,8 @@ pub(super) fn extract_l2_from_tree(
     }
     if lang == "sql" {
         super::sql_scope::drop_cte_references(root, source, &mut calls);
+        #[cfg(feature = "sql-ast")]
+        super::sql_ast::enrich_calls(root, source, &mut calls);
     }
     let docs = run_docs(lang, root, source)?;
 

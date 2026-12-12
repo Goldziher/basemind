@@ -283,10 +283,7 @@ fn scan_paths_inner(
     let mut removed: Vec<String> = Vec::new();
     // Touched paths that are not (or no longer) indexed: kept only if a resolver consulted them.
     let mut other: Vec<String> = Vec::new();
-    #[cfg(feature = "documents")]
     let mut doc_removed: Vec<String> = Vec::new();
-    #[cfg(not(feature = "documents"))]
-    let doc_removed: Vec<String> = Vec::new();
     for abs in paths {
         let rel = match abs.strip_prefix(root) {
             Ok(p) => {
@@ -381,7 +378,6 @@ fn scan_paths_inner(
         doc_batches,
         code_batches,
         seen,
-        #[cfg(feature = "documents")]
         doc_seen,
     } = drive_scan(&drive, &rels, store, &mut report.stats, observer)?;
 
@@ -398,7 +394,6 @@ fn scan_paths_inner(
                     report.stats.tier_migrated += 1;
                 }
             }
-            #[cfg(feature = "documents")]
             if !doc_seen.contains(rel) && store.lookup_doc(rel).is_some() {
                 doc_removed.push(rel.clone());
                 if seen.contains(rel) {
@@ -409,11 +404,8 @@ fn scan_paths_inner(
     }
     removed.sort();
     removed.dedup();
-    #[cfg(feature = "documents")]
-    {
-        doc_removed.sort();
-        doc_removed.dedup();
-    }
+    doc_removed.sort();
+    doc_removed.dedup();
 
     if ends_unchanged(force_resolve, &report.stats, &removed, &doc_removed, &other) {
         return finish_unchanged_pass(
@@ -437,7 +429,6 @@ fn scan_paths_inner(
         report.stats.removed += 1;
     }
 
-    #[cfg(feature = "documents")]
     for rel in &doc_removed {
         observer.on_file(FileResult::bare(rel.clone(), FileStatus::Removed));
         report.stats.removed += 1;
@@ -542,6 +533,8 @@ fn scan_paths_inner(
     });
     #[cfg(feature = "documents")]
     crate::scanner_integrity::remove_docs_and_flush(store, config, filter.filters(), &scope, &doc_removed)?;
+    #[cfg(not(feature = "documents"))]
+    crate::scanner_docs_component::purge_entries(store, &doc_removed);
     run_optional_lane(LANE_BM25_STATS, || {
         crate::scanner_flush::finish_bm25_pass(store, config, bm25_pass, false)
     });

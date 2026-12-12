@@ -3,21 +3,20 @@
 //! from the workspace (the view's document map, the store, the query embedder, the reranker
 //! setting), keeps the ranking for the pages that follow and names the tool in its errors.
 //!
-//! Advertised in every build: one without the `documents` feature answers "rebuild with
-//! `--features documents`" instead of an empty result.
+//! Advertised in every build: one without the `documents` feature ranks the stored chunks by keyword
+//! (`super::docs_search_keyword`), so it answers the same query shape with a notice saying the
+//! ranking is lexical (ADR-0064).
 
 #[cfg(not(feature = "documents"))]
 impl crate::engine::workspace::Workspace {
-    /// `docs_search` in a build without the document tier.
+    /// `docs_search` in a build without the document tier: a keyword ranking over the `.doc.msgpack`
+    /// blobs the ungated component lane stored.
     pub fn docs_search(
         &self,
-        _p: crate::engine::types::search::DocsSearchParams,
-        _cancelled: &dyn Fn() -> bool,
-    ) -> Result<(), crate::engine::error::EngineError> {
-        Err(crate::engine::error::EngineError::feature_missing(
-            "docs_search",
-            "documents",
-        ))
+        p: crate::engine::types::search::DocsSearchParams,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<crate::engine::types::search::DocsSearchResponse, crate::engine::error::EngineError> {
+        super::docs_search_keyword::search(self, p, cancelled)
     }
 }
 
