@@ -14,6 +14,7 @@
 
 use std::time::SystemTime;
 
+use super::family;
 use super::position::LineIndex;
 use super::proto::{Document, Occurrence};
 use super::symbol::{self, DescriptorKind};
@@ -66,17 +67,21 @@ enum Verdict {
     Unverifiable,
 }
 
-/// The name the text of an occurrence of `symbol` should spell, when it can be checked.
-fn spelled_name(symbol: &str) -> Option<String> {
-    let (name, kind) = symbol::last_descriptor(symbol)?;
-    (kind.is_spelled_in_source() && !name.starts_with('<') && kind != DescriptorKind::Macro).then_some(name)
+/// The name the text of `occurrence` should spell, when it can be checked: not for a local, a
+/// namespace, a constructor or a macro, nor for a name its indexer leaves unspelled
+/// ([`family::leaves_unspelled`]).
+fn spelled_name(document: &Document<'_>, occurrence: &Occurrence<'_>) -> Option<String> {
+    let (name, kind) = symbol::last_descriptor(occurrence.symbol)?;
+    let checkable = kind.is_spelled_in_source() && !name.starts_with('<') && kind != DescriptorKind::Macro;
+    (checkable && !family::leaves_unspelled(occurrence.symbol, document.language, &name, occurrence.is_definition()))
+        .then_some(name)
 }
 
 fn verdict(document: &Document<'_>, source: &[u8], lines: &LineIndex, occurrence: &Occurrence<'_>) -> Verdict {
     let Some((start, end)) = lines.byte_span(source, occurrence.range, document.position_encoding) else {
         return Verdict::Mismatch;
     };
-    let Some(name) = spelled_name(occurrence.symbol) else {
+    let Some(name) = spelled_name(document, occurrence) else {
         return Verdict::Unverifiable;
     };
     match source.get(start as usize..end as usize) {

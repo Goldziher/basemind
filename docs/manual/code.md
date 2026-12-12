@@ -198,6 +198,23 @@ engines' edges for the uses it covers; every other use keeps the engines' edges.
 changed after the index was built is ignored (its recorded text, or its modification time and a
 sample of its definitions, must still match), so an edit never leaves an edge on a wrong span.
 
+The freshness sample compares the text at a definition or use with the last name of its symbol. Some
+indexers anchor a symbol on text that does not spell it, so those occurrences are not read as a
+mismatch (the indexer is identified by the scheme of its symbols):
+
+| Indexer | Command | Unspelled at a use |
+| --- | --- | --- |
+| `scip-go` | `scip-go --output index.scip` (module root) | none |
+| `scip-clang` | `scip-clang --compdb-path=compile_commands.json` | `operator...` |
+| `scip-java` | `scip-java index` (Java, Kotlin, Scala) | Kotlin operator conventions (`invoke`, `get`, `iterator`, `componentN`, ...); Scala `apply`, `unapply`, `unapplySeq`, `update` |
+| `scip-dotnet` | `scip-dotnet index <solution or project>` | `op_*`, indexer `Item`; `.ctor` and `.cctor` at definitions too |
+| `scip-ruby` | `scip-ruby --index-file index.scip` | `initialize` (a `new` call) |
+| `scip-dart` | `dart pub global run scip_dart ./` | `call` |
+| `scip-python` | `scip-python index . --project-name <name>` | dunder methods (`__init__` for `Foo()`) |
+
+Haskell (`hiedb`) and Swift (index store) are detected and reported by `doctor` but not ingested:
+their formats are not SCIP.
+
 ## Failures name their fix
 
 An argument a tool does not take is refused with a did-you-mean and the accepted list. A failure

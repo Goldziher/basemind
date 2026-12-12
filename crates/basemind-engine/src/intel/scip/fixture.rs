@@ -74,6 +74,11 @@ impl Doc {
         self
     }
 
+    pub(super) fn with_language(mut self, language: &str) -> Self {
+        self.language = language.to_string();
+        self
+    }
+
     pub(super) fn with_encoding(mut self, encoding: u64) -> Self {
         self.encoding = encoding;
         self
