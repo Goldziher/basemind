@@ -81,7 +81,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   [`ResolveEngine::TyStackgraph`] engines.
 /// - 29: merge of the Rust stack-graph ruleset with the C, Lua, C# and Java epochs above (Rust is 15).
 /// - 32: merge of the Solidity import resolution (20) with the Python resolver modes above.
-pub const RESOLVE_EPOCH: u16 = 32;
+/// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
+///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
+/// - 33: merge of the PHP mago resolution (18) with the Solidity and Python resolver epochs above.
+pub const RESOLVE_EPOCH: u16 = 33;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -91,6 +94,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// mago's names tier (PHP).
+    Mago,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// ty resolves plain names (Python, `python_resolver = "ty"`, or `hybrid` after the stack-graph
@@ -145,6 +150,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Mago => "mago",
             Self::Locals => "locals",
             Self::Ty => "ty",
             Self::TyStackgraph => "ty_stackgraph",
