@@ -3,8 +3,14 @@
 //! The engine chooses a workspace's vector store at [`Workspace::vector_backend`](crate::api) time:
 //! a retrieval stack that names a backend wins, else this module's process-global factory is asked,
 //! else this build's LanceDB store answers. The factory receives the workspace root (whose
-//! `[components]` decides it), the repository group and the namespace the searches use, so a host
-//! can address the same datasets without the engine naming a component (ADR-0039).
+//! `[components]` decides it) and the repository group, so a host can address the same datasets
+//! without the engine naming a component (ADR-0039).
+//!
+//! The host computes the namespace, not the engine: the model and dimension a workspace's rows
+//! carry are the host's to know (the helper may serve a preset this build's table does not hold),
+//! and asking the engine for `VectorNamespace` would load this build's embedding model before the
+//! host had a chance to answer. The host derives the same model id and dimension from the preset
+//! table without loading anything.
 //!
 //! The factory answers `None` for a workspace it does not serve; the engine then keeps its own
 //! store, so installing a factory can never leave a workspace without a backend.
@@ -12,7 +18,7 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::vector_backend::{VectorBackend, VectorNamespace};
+use crate::vector_backend::VectorBackend;
 use crate::workspace_id::GroupId;
 
 /// What a host needs to name the datasets a vector backend serves.
@@ -22,8 +28,6 @@ pub struct VectorHostRequest<'a> {
     pub root: &'a Path,
     /// The repository group the workspace's stores belong to.
     pub group: &'a GroupId,
-    /// The model and dimension every row and query in the workspace carries.
-    pub namespace: &'a VectorNamespace,
 }
 
 /// A host's factory for the vector backend an installed component backs.

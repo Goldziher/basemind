@@ -59,6 +59,25 @@ Each step is one process, so its peak RSS (from `/usr/bin/time`) and its cold op
 
 Lexical recall is reported against the brute-force BM25 truth but is not judged: the rule only bounds lexical latency.
 
+## The engine's own store (`engine`)
+
+The arms above measure stores over a synthetic corpus. `engine` measures the store a workspace
+actually writes and reads (ADR-0065, #854): it opens `<repo>` as a workspace, scans it, and ranks one
+semantic `code_search` per line of `<queries-file>`, printing the top hits and the p50/p95 overhead of
+each query. Which store answers is the deployment's switch, not a flag:
+
+```sh
+BENCH_BIN=$CARGO_TARGET_DIR/release/examples/retrieval_bench
+$BENCH_BIN engine <repo> queries.txt --hits 10                       # this build's LanceDB store
+BASEMIND_COMPONENT_VECTOR_STORE=1 $BENCH_BIN engine <repo> queries.txt --hits 10   # the semantic helper
+```
+
+The second run needs a `semantic` component installed (`basemind component install semantic`) and a
+repository whose `[components]` does not disable it; without one the factory answers `None` and the
+run reports `"backend": "bundled"` like the first. Both runs index one repository, so run them one
+at a time and compare the two `query` lines and the `summary` line per query; the `backend` field on
+every line says which store produced it.
+
 ## Decision rule
 
 LanceDB stays if arm B meets every row below at both deciding tiers, at 1%, 10% and 100% filter selectivity crossed
