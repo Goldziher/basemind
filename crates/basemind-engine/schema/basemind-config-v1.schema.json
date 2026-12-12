@@ -203,7 +203,8 @@
         "precise_resolution": true,
         "ruby_load_paths": [
           "lib"
-        ]
+        ],
+        "solidity_resolver": "slang"
       }
     },
     "analysis": {
@@ -919,9 +920,21 @@
           "default": [
             "lib"
           ]
+        },
+        "solidity_resolver": {
+          "description": "The engine that resolves references in Solidity files. `slang` (default) binds them through\nSlang's binding graph (`code-intel-solidity`), parsing each file under the version its\n`pragma solidity` names; a file Slang cannot parse, or a build without the feature, falls\nback to tree-sitter name matching. `tree-sitter` skips Slang. Inert while\n`precise_resolution` is `false`. Takes effect on the next scan.",
+          "$ref": "#/$defs/SolidityResolver",
+          "default": "slang"
         }
       },
       "additionalProperties": false
+    },
+    "SolidityResolver": {
+      "type": "string",
+      "enum": [
+        "slang",
+        "tree-sitter"
+      ]
     },
     "AnalysisConfig": {
       "description": "Inputs of the CLI analyses (`basemind code deadcode`).",

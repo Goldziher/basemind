@@ -207,6 +207,7 @@ impl ResolveState {
             cfg!(feature = "code-intel-js"),
             cfg!(feature = "code-intel-stack"),
             cfg!(feature = "code-intel-python"),
+            cfg!(feature = "code-intel-solidity"),
         ];
         let build = features
             .iter()

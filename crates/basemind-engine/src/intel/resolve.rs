@@ -3,6 +3,8 @@
 //!
 //! - **JS/TS/JSX/TSX** (feature `code-intel-js`) → oxc: full scope + import/export resolution
 //!   with precise use/def spans. Needs no tree-sitter grammar.
+//! - **Solidity** (feature `code-intel-solidity`) → Slang's binding graph, parsed under the version
+//!   the file's `pragma solidity` names.
 //! - **everything else** → tree-sitter `locals`: intra-file scope binding across ~80+ grammars.
 //!
 //! This is the compute half of the scanner's second pass; the pass itself (caching + index
@@ -10,7 +12,11 @@
 
 use std::path::Path;
 
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[cfg(any(
+    feature = "code-intel-js",
+    feature = "code-intel-stack",
+    feature = "code-intel-solidity"
+))]
 use crate::intel::model::DegradedReason;
 use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
 use crate::lang::LangId;
@@ -33,6 +39,10 @@ pub fn supports(language: &str) -> bool {
     if is_js_ts(lang) {
         return true;
     }
+    #[cfg(feature = "code-intel-solidity")]
+    if lang == "solidity" && crate::intel::slang::selected() {
+        return true;
+    }
     #[cfg(feature = "code-intel-stack")]
     if crate::intel::stackgraph::has_tsg_ruleset(lang) {
         return true;
@@ -44,7 +54,7 @@ pub fn supports(language: &str) -> bool {
 /// empty facts (the caller simply writes no resolved edges for that file).
 ///
 /// `precise` is the `[code_intel] precise_resolution` master switch: when `false`, the precise
-/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#) are skipped and every language falls back
+/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#, Slang for Solidity) are skipped and every language falls back
 /// to tree-sitter `locals` scope binding.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
     #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
@@ -65,11 +75,31 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
             Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
         }
     }
+    #[cfg(feature = "code-intel-solidity")]
+    if precise && lang == "solidity" && crate::intel::slang::selected() {
+        match crate::intel::slang::resolve_solidity(lang, source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+        }
+    }
     resolve_via_locals(lang, source)
 }
 
+/// Apply the `[code_intel]` choices that pick an engine (`solidity_resolver`). Call before a scan
+/// resolves files; the choice is part of the resolve cache key.
+pub fn configure_engines(config: &crate::config::CodeIntelConfig) {
+    #[cfg(feature = "code-intel-solidity")]
+    crate::intel::slang::configure(config.solidity_resolver);
+    #[cfg(not(feature = "code-intel-solidity"))]
+    let _ = config;
+}
+
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[cfg(any(
+    feature = "code-intel-js",
+    feature = "code-intel-stack",
+    feature = "code-intel-solidity"
+))]
 fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts

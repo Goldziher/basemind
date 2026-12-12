@@ -60,7 +60,11 @@ pub use crate::extract::SCHEMA_VER;
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
 /// - 20: Solidity files resolve their `import` directives to file edges (relative paths, remappings,
 ///   library directories and `node_modules`), so cached Solidity facts are recomputed.
-pub const RESOLVE_EPOCH: u16 = 20;
+/// - 32: Solidity files resolve through Slang's binding graph (`[code_intel] solidity_resolver`):
+///   references bind to their definitions across scopes, inheritance and `using for`, and the file
+///   records its top-level declarations as exports and its `import` directives as imports, so cached
+///   Solidity facts are recomputed.
+pub const RESOLVE_EPOCH: u16 = 32;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -70,6 +74,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// Slang's Solidity binding graph.
+    Slang,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// No engine produced facts for the file.
@@ -118,6 +124,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Slang => "slang",
             Self::Locals => "locals",
             Self::None => "none",
         }

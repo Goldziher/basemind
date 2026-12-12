@@ -15,7 +15,7 @@
 //! | `precise` switch | `FileResolvedRefs::precise` |
 //! | JS/TS dialect | `FileResolvedRefs::dialect` |
 //! | [`RESOLVER_VERSION`] | `FileResolvedRefs::resolve_epoch` |
-//! | `.tsg` ruleset stamp | `FileResolvedRefs::ruleset` |
+//! | `.tsg` ruleset stamp, or the Solidity engine | `FileResolvedRefs::ruleset` |
 //!
 //! A blob whose stamps differ from the requested key is a miss and is overwritten. A blob that
 //! cannot be read or decoded (torn, truncated, wrong schema) is also a miss, never an error: the pass
@@ -48,27 +48,47 @@ use crate::store_blob::ResolvedBlobHandle;
 /// file resolves to. Every blob stamped with an older version then misses.
 pub const RESOLVER_VERSION: u16 = RESOLVE_EPOCH;
 
-/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
-#[cfg(feature = "code-intel-stack")]
+/// The stamp of what resolves `lang`'s files: the stack-graph ruleset it resolves with, or for
+/// Solidity the engine `[code_intel] solidity_resolver` selects; `0` for a language with neither.
 pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
-    crate::intel::stackgraph::ruleset_stamp(lang)
+    if lang == "solidity" {
+        return solidity_stamp();
+    }
+    stack_ruleset_stamp(lang)
 }
 
-/// The stamp of the stack-graph ruleset `lang` resolves with; `0` for a language without one.
-#[cfg(not(feature = "code-intel-stack"))]
-pub(crate) fn ruleset_stamp(_lang: LangId) -> u32 {
+/// One stamp over every ruleset and the Solidity engine; `0` when none is compiled in.
+pub(crate) fn rulesets_stamp() -> u32 {
+    stack_rulesets_stamp() ^ solidity_stamp()
+}
+
+#[cfg(feature = "code-intel-solidity")]
+fn solidity_stamp() -> u32 {
+    crate::intel::slang::stamp()
+}
+
+#[cfg(not(feature = "code-intel-solidity"))]
+fn solidity_stamp() -> u32 {
     0
 }
 
-/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
 #[cfg(feature = "code-intel-stack")]
-pub(crate) fn rulesets_stamp() -> u32 {
+fn stack_ruleset_stamp(lang: LangId) -> u32 {
+    crate::intel::stackgraph::ruleset_stamp(lang)
+}
+
+#[cfg(not(feature = "code-intel-stack"))]
+fn stack_ruleset_stamp(_lang: LangId) -> u32 {
+    0
+}
+
+#[cfg(feature = "code-intel-stack")]
+fn stack_rulesets_stamp() -> u32 {
     crate::intel::stackgraph::rulesets_stamp()
 }
 
-/// One stamp over every stack-graph ruleset; `0` when none is compiled in.
 #[cfg(not(feature = "code-intel-stack"))]
-pub(crate) fn rulesets_stamp() -> u32 {
+fn stack_rulesets_stamp() -> u32 {
     0
 }
 

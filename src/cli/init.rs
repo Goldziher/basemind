@@ -107,6 +107,8 @@ pub(crate) const INIT_SCAFFOLD_TOML: &str = r##"# basemind configuration — htt
 # distinguishes a shadowed local from an import instead of matching by name. Set false to fall back to fast
 # tree-sitter locals binding for every language. Applies to files (re)scanned after the change.
 # precise_resolution = true
+# Solidity references: "slang" (default) binds them through Slang's binding graph, "tree-sitter" skips it.
+# solidity_resolver = "slang"
 
 [watch]
 # Coalesce filesystem events within this window (milliseconds).

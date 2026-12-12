@@ -527,6 +527,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     retrieval: Retrieval,
     caps: crate::store_gc_workspace_cap::WorkspaceCaps,
 ) -> Result<ScanReport, ScanError> {
+    crate::intel::resolve::configure_engines(&config.code_intel);
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
     let _scan_span = crate::spans::scan(&store.identity.workspace, &store.view).entered();

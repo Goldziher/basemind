@@ -40,7 +40,7 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, Visibility};
+pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, SolidityResolver, Visibility};
 
 pub type Config = ConfigV1;
 
@@ -383,6 +383,23 @@ pub mod tests {
             !overridden.code_intel.precise_resolution,
             "an explicit precise_resolution = false is honored"
         );
+    }
+
+    #[test]
+    fn code_intel_solidity_resolver_defaults_to_slang_and_parses_both_spellings() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.solidity_resolver, SolidityResolver::Slang);
+        let tree_sitter = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nsolidity_resolver = \"tree-sitter\"\n")
+            .expect("`tree-sitter` is a schema-accepted solidity_resolver");
+        assert_eq!(tree_sitter.code_intel.solidity_resolver, SolidityResolver::TreeSitter);
+        let slang = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nsolidity_resolver = \"slang\"\n")
+            .expect("`slang` is a schema-accepted solidity_resolver");
+        assert_eq!(slang.code_intel.solidity_resolver, SolidityResolver::Slang);
+    }
+
+    #[test]
+    fn code_intel_solidity_resolver_rejects_an_unknown_engine() {
+        assert!(parse_str("\"$schema\" = \"v1\"\n[code_intel]\nsolidity_resolver = \"solc\"\n").is_err());
     }
 
     #[test]

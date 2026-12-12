@@ -297,6 +297,21 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The engine that resolves references in Solidity files. `slang` (default) binds them through
+    /// Slang's binding graph (`code-intel-solidity`), parsing each file under the version its
+    /// `pragma solidity` names; a file Slang cannot parse, or a build without the feature, falls
+    /// back to tree-sitter name matching. `tree-sitter` skips Slang. Inert while
+    /// `precise_resolution` is `false`. Takes effect on the next scan.
+    #[serde(default)]
+    pub solidity_resolver: SolidityResolver,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum SolidityResolver {
+    #[default]
+    Slang,
+    TreeSitter,
 }
 
 impl CodeIntelConfig {
@@ -314,6 +329,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            solidity_resolver: SolidityResolver::default(),
         }
     }
 }

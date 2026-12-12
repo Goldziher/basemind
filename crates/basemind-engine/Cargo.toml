@@ -132,7 +132,11 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python"]
+# Solidity references resolved by Slang's binding graph (`src/intel/slang.rs`); tree-sitter extraction
+# stays the fallback. `code-intel` and `full` include it.
+code-intel-solidity = ["dep:slang_solidity"]
+
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-solidity"]
 
 test-support = []
 
@@ -197,6 +201,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Hashes an operator-supplied tessdata file against its pin (`extract/doc_tessdata.rs`).
 sha2 = { version = "0.11", optional = true }
+slang_solidity = { version = "1.3.11", optional = true }
 stack-graphs = { package = "basemind-stack-graphs", version = "0.35.0", path = "../stack-graphs", optional = true }
 streaming-iterator = "0.1"
 strsim = "0.11"

@@ -58,7 +58,18 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
-  the within-file stack-graphs rules below.
+  the within-file stack-graphs rules below and Solidity.
+- **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
+  inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
+  variables, modifiers, events, errors and file-level constants, base contracts in the inheritance
+  list, `super`, `Library.fn` and `using Library for T` calls, and member access. A call of an
+  overloaded name binds to its overloads. Each file is parsed under the latest version its
+  `pragma solidity` admits (the latest Slang supports when it has none), because an older grammar
+  rejects syntax a newer one accepts. A name an `import` brings in does not bind to the imported
+  file's declaration yet. A file that is not UTF-8, is over 2 MiB, whose pragma no supported
+  version satisfies, or that has a parse error is resolved by tree-sitter and reports `non_utf8`,
+  `node_cap`, `unsupported` or `error`. `[code_intel] solidity_resolver = "tree-sitter"` skips
+  Slang; changing it recomputes the Solidity files on the next scan. The engine reports as `slang`.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -132,7 +143,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `slang`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over
