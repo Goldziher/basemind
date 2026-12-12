@@ -468,6 +468,14 @@ impl WorkspacePool {
         let config = entry.config();
         let rebuild_pending = entry.rebuild_pending();
         let gen_before = entry.full_scan_gen();
+        // The store every pass writes through: the host's when an installed component owns this
+        // workspace's vectors, this build's otherwise (ADR-0065). The daemon is the main writer, so
+        // a pass that skipped this would fill a store the searches never read. Resolved before the
+        // store lock: a host that has to start its helper must not hold the writer while it does.
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = crate::retrieval_wiring::backend_for(&entry.root, &entry.identity.group);
+        #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
+        let retrieval = crate::retrieval_wiring::backend();
         let mut store = entry.store.lock().unwrap_or_else(PoisonError::into_inner);
         let full = full || rebuild_pending || store.needs_full_scan();
         let incremental = matches!(paths, Some(ref p) if !full && !p.is_empty());
@@ -500,7 +508,7 @@ impl WorkspacePool {
                     mode,
                     cancel,
                     observer,
-                    crate::retrieval_wiring::backend(),
+                    retrieval.clone(),
                 )
             } else {
                 scanner::scan_paths_with_observer_with_sink(
@@ -512,7 +520,7 @@ impl WorkspacePool {
                     mode,
                     cancel,
                     observer,
-                    crate::retrieval_wiring::backend(),
+                    retrieval.clone(),
                 )
             }
         } else {
@@ -525,7 +533,7 @@ impl WorkspacePool {
                 mode,
                 cancel,
                 &mut scanner::NullObserver,
-                crate::retrieval_wiring::backend(),
+                retrieval,
             )
         };
         // Before the scan's error propagates: a poisoned handle fails every later commit for the life

@@ -28,12 +28,17 @@ use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_
     feature = "intelligence",
     any(feature = "documents", feature = "code-search", feature = "memory")
 ))]
-use basemind_engine::vector_backend::VectorBackend;
+use basemind_engine::vector_backend::{ModelId, VectorBackend, VectorNamespace};
 #[cfg(all(
     feature = "intelligence",
     any(feature = "documents", feature = "code-search", feature = "memory")
 ))]
 use basemind_engine::vector_seam::{VectorHostRequest, install_host as install_vector_host};
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+use basemind_engine::workspace_id::GroupId;
 
 use super::host::DocumentHelperProxy;
 #[cfg(feature = "intelligence")]
@@ -135,10 +140,9 @@ fn supervisor_for(root: &Path, config: &ConfigV1) -> Option<Arc<Supervisor>> {
     Some(supervisor)
 }
 
-/// Whether this process routes a workspace's searches through the `semantic` helper's store
-/// (ADR-0065). Off by default: the scan's write path is rewired in the next slice, and until it is,
-/// a workspace would write its rows locally and read them from the helper. The #854 acceptance run
-/// and the retrieval benchmark turn it on.
+/// Whether this process routes a workspace's searches and scan writes through the `semantic`
+/// helper's store (ADR-0065). Off by default: a workspace keeps this build's own store unless the
+/// deployment opts in. The #854 acceptance run and the retrieval benchmark turn it on.
 pub const VECTOR_STORE_ENV: &str = "BASEMIND_COMPONENT_VECTOR_STORE";
 
 /// Whether [`VECTOR_STORE_ENV`] asks for the helper's store.
@@ -150,6 +154,60 @@ fn vector_store_enabled() -> bool {
     std::env::var_os(VECTOR_STORE_ENV).is_some_and(|value| value != "0")
 }
 
+/// The configuration a helper store serves `root` under, when [`VECTOR_STORE_ENV`] asks for one and
+/// the repository's `[components]` allows the `semantic` helper. `None` keeps this build's store.
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+fn vector_store_config(root: &Path) -> Option<ConfigV1> {
+    if !vector_store_enabled() {
+        return None;
+    }
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    config.components.allows(SEMANTIC_COMPONENT).then_some(config)
+}
+
+/// The namespace the workspace's vectors live in: its repository group, and the model and dimension
+/// its `[documents] embedding_preset` names (ADR-0065).
+///
+/// The host computes it, and computes it without loading a model. Asking the engine would load this
+/// build's embedder before the host could answer, and the helper may serve a preset this build's
+/// table does not carry: a `code-search` build therefore asks the scan's own embedder — the preset
+/// table plus the helper the factory already built — and a build without that tier reads the table
+/// directly, which is the same model id and dimension for the presets both know.
+#[cfg(all(
+    feature = "intelligence",
+    any(feature = "documents", feature = "code-search", feature = "memory")
+))]
+fn namespace_of(
+    config: &ConfigV1,
+    group: &GroupId,
+    helper: Option<Arc<dyn basemind_engine::embed_seam::Embedder>>,
+) -> Option<VectorNamespace> {
+    #[cfg(feature = "code-search")]
+    let (model, dim) = {
+        use basemind_engine::scan_retrieval::{Embedder, EmbedderSpec};
+        let embedder = basemind_engine::embeddings::ScanEmbedder::with_component(helper);
+        let spec = EmbedderSpec::from_config(config);
+        (embedder.model_id(&spec), embedder.dim(&spec).ok()?)
+    };
+    #[cfg(not(feature = "code-search"))]
+    let (model, dim) = {
+        let _ = helper;
+        let preset = config.documents.embedding_preset.as_str();
+        (
+            basemind_engine::embeddings::model_key(preset).into_owned(),
+            basemind_engine::embeddings::known_preset_dimension(preset).ok()?,
+        )
+    };
+    Some(VectorNamespace {
+        partition: group.as_str().to_string(),
+        model: ModelId(model),
+        dim,
+    })
+}
+
 /// The vector backend a `semantic` helper backs for `request`'s workspace, when `[components]`
 /// allows it and [`VECTOR_STORE_ENV`] asks for it.
 #[cfg(all(
@@ -157,17 +215,18 @@ fn vector_store_enabled() -> bool {
     any(feature = "documents", feature = "code-search", feature = "memory")
 ))]
 fn vector_for(request: &VectorHostRequest<'_>) -> Option<Arc<dyn VectorBackend>> {
-    if !vector_store_enabled() {
-        return None;
-    }
-    let config = crate::config::load(request.root).unwrap_or_else(|_| ConfigV1::with_defaults());
-    if !config.components.allows(SEMANTIC_COMPONENT) {
-        return None;
-    }
+    let config = vector_store_config(request.root)?;
     let supervisor = supervisor_for(request.root, &config)?;
+    // The same supervisor the embedding seam uses, so a workspace runs one `semantic` child
+    // whichever seam asks first (ADR-0065 rule 1).
+    let helper: Option<Arc<dyn basemind_engine::embed_seam::Embedder>> = Some(Arc::new(SemanticHelperProxy::new(
+        Arc::clone(&supervisor),
+        SEMANTIC_COMPONENT,
+        SEMANTIC_ENGINE,
+    )));
+    let namespace = namespace_of(&config, request.group, helper)?;
     let backend =
-        super::vector::ComponentVectorBackend::new(supervisor, SEMANTIC_COMPONENT, request.group, request.namespace)
-            .ok()?;
+        super::vector::ComponentVectorBackend::new(supervisor, SEMANTIC_COMPONENT, request.group, &namespace).ok()?;
     Some(Arc::new(backend))
 }
 
@@ -460,6 +519,43 @@ mod tests {
         assert_eq!(component_languages(MODULE_COMPONENT), ["python"]);
         assert!(component_languages("documents").is_empty());
         assert!(component_languages("").is_empty());
+    }
+
+    /// The helper's store is opt-in twice over: the deployment's environment variable and the
+    /// repository's `[components]`. The environment variable is process-global, so this is the only
+    /// test that moves it, and it restores the previous value.
+    #[cfg(all(
+        feature = "intelligence",
+        any(feature = "documents", feature = "code-search", feature = "memory")
+    ))]
+    #[test]
+    fn should_serve_the_helpers_store_only_when_the_environment_and_the_repository_allow_it() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let previous = std::env::var_os(VECTOR_STORE_ENV);
+        // Off by default, whatever the repository says.
+        unsafe { std::env::remove_var(VECTOR_STORE_ENV) };
+        assert!(vector_store_config(root.path()).is_none(), "off without the variable");
+
+        std::fs::write(
+            root.path().join("basemind.toml"),
+            "\"$schema\" = \"v1\"\n\n[components]\ndisable = [\"semantic\"]\n",
+        )
+        .expect("config");
+        unsafe { std::env::set_var(VECTOR_STORE_ENV, "1") };
+        assert!(
+            vector_store_config(root.path()).is_none(),
+            "the repository's `[components] disable` refuses the helper"
+        );
+
+        // The same environment with a repository that does not refuse it: the gate is the
+        // repository's, not a second reason to answer `None`.
+        std::fs::write(root.path().join("basemind.toml"), "\"$schema\" = \"v1\"\n").expect("config");
+        let config = vector_store_config(root.path()).expect("the helper's store is selected");
+        assert!(config.components.allows(SEMANTIC_COMPONENT));
+        match previous {
+            Some(value) => unsafe { std::env::set_var(VECTOR_STORE_ENV, value) },
+            None => unsafe { std::env::remove_var(VECTOR_STORE_ENV) },
+        }
     }
 
     #[test]
