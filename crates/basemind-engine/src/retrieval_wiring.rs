@@ -48,9 +48,35 @@ impl Retrieval {
     /// its features compile in, or none.
     #[must_use]
     pub fn local() -> Self {
+        #[cfg(feature = "intelligence")]
+        {
+            Self::local_with_components(None)
+        }
+        #[cfg(not(feature = "intelligence"))]
+        {
+            Self::none()
+        }
+    }
+
+    /// [`Retrieval::local`] whose batches are asked of `component` first, before the embedder this
+    /// build compiles in (ADR-0063, #857). The engine passes the embedder its store resolved from
+    /// the installed `semantic` component; a failed batch is embedded in process.
+    #[cfg(feature = "intelligence")]
+    #[must_use]
+    pub(crate) fn local_with_components(component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>) -> Self {
         let retrieval = Self::none();
         #[cfg(feature = "code-search")]
-        let retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder));
+        let mut retrieval = retrieval.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder::with_component(
+            component,
+        )));
+        #[cfg(feature = "code-search")]
+        {
+            // This is this build's own embedder, so a scan may recompose it with the component's
+            // seam; `Retrieval::embedder` clears the marker for a host's own.
+            retrieval.builtin_embedder = true;
+        }
+        #[cfg(not(feature = "code-search"))]
+        let _ = component;
         #[cfg(any(feature = "documents", feature = "code-search"))]
         let retrieval = retrieval.vectors(std::sync::Arc::new(crate::scanner_vectors::LanceVectors));
         #[cfg(feature = "documents")]
@@ -59,10 +85,43 @@ impl Retrieval {
         let retrieval = retrieval.mark_local();
         retrieval
     }
+
+    /// Ask `component` first for every batch this build embeds in process (ADR-0063, #857).
+    ///
+    /// The engine attaches the embedder its store resolved from the installed `semantic` component
+    /// at the point a scan holds the store, so the scan's chunks go through the helper too. A host
+    /// that supplied its own embedder keeps it: nothing a host owns is replaced.
+    #[cfg(all(feature = "intelligence", feature = "code-search"))]
+    #[must_use]
+    pub(crate) fn asking_component(self, component: Option<std::sync::Arc<dyn crate::embed_seam::Embedder>>) -> Self {
+        if component.is_none() || !self.local_backend || !self.builtin_embedder {
+            return self;
+        }
+        self.embedder(std::sync::Arc::new(crate::embeddings::ScanEmbedder::with_component(
+            component,
+        )))
+    }
 }
 
 /// [`Retrieval::local`](crate::scan_retrieval::Retrieval::local), under the name the scan entry points have always been passed it by.
 #[must_use]
 pub fn backend() -> Retrieval {
     Retrieval::local()
+}
+
+/// The retrieval a scan writer that holds no [`Workspace`](crate::engine::Workspace) runs with for
+/// `root`'s repository group: [`backend`], rewritten to the store an installed component owns when
+/// the host factory answers (ADR-0065).
+///
+/// Every writer that holds no [`Workspace`](crate::engine::Workspace) passes through this — the
+/// daemon's pool, the CLI scan and rescan, the watcher and the embedding worker — so a pass any of
+/// them runs lands in the same store the searches read rather than in this build's LanceDB store.
+#[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+#[must_use]
+pub fn backend_for(root: &std::path::Path, group: &crate::workspace_id::GroupId) -> Retrieval {
+    let retrieval = backend();
+    match crate::vector_seam::host_backend(&crate::vector_seam::VectorHostRequest { root, group }) {
+        Some(host) => retrieval.backend(host),
+        None => retrieval,
+    }
 }

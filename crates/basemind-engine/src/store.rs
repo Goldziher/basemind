@@ -17,6 +17,7 @@ mod durability;
 mod file_map;
 #[path = "store_file_map_log.rs"]
 mod file_map_log;
+mod seams;
 pub use durability::RESCAN_OWED;
 pub(crate) use durability::open_index_for_writer;
 #[cfg(test)]
@@ -483,6 +484,9 @@ impl Store {
             index,
             index_db: Some(index_db),
             module_resolver: crate::intel::module_seam::host_resolver(root),
+            document_extractor: crate::extract::doc_seam::host_extractor(root),
+            #[cfg(feature = "intelligence")]
+            embedder: crate::embed_seam::host_embedder(root),
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]
@@ -664,6 +668,9 @@ impl Store {
             index,
             index_db,
             module_resolver: None,
+            document_extractor: None,
+            #[cfg(feature = "intelligence")]
+            embedder: None,
             #[cfg(feature = "intelligence")]
             lance: None,
             #[cfg(feature = "intelligence")]

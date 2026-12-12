@@ -102,7 +102,29 @@ internal_module!(
 #[cfg(feature = "documents")]
 pub(crate) mod doc_budget;
 internal_module!(
+    /// The `keywords` and `entity` filter rules of `docs_search`, ungated so both document search
+    /// lanes refuse a filter that can never match instead of answering an empty page (ADR-0064).
+    pub mod docs_filter;
+);
+internal_module!(
+    /// The `format` family of a MIME type: one mapping both document search lanes filter on, so a
+    /// `slim` core's keyword lane accepts the same formats the LanceDB engine does (ADR-0064).
+    pub mod docs_mime;
+);
+internal_module!(
+    /// The shapes a document search answers with. Ungated: a `slim` core that ranks stored chunks by
+    /// keyword returns the same response the document tier's engine does (ADR-0064).
+    pub mod docs_types;
+);
+internal_module!(
     pub mod drift;
+);
+internal_module!(
+    /// The embedding seam: one interface the core's in-process embedder and a `semantic` component
+    /// both implement, so a batch can be vectorised out of process without the caller knowing which
+    /// side ran it (ADR-0063, #857).
+    #[cfg(feature = "intelligence")]
+    pub mod embed_seam;
 );
 internal_module!(
     pub mod embed_observer;
@@ -242,6 +264,18 @@ internal_module!(
 internal_module!(
     #[cfg(feature = "documents")]
     pub mod scanner_docs;
+);
+internal_module!(
+    /// Which files the document tier admits, without the tier: the MIME / extension tables, the
+    /// admission gate and the settled-entry test, shared by the `documents` lane and the ungated
+    /// component lane (ADR-0064, #855).
+    pub mod scanner_docs_admission;
+);
+internal_module!(
+    /// The document pass a `slim` core runs when a `documents` component is installed: the helper
+    /// answers the chunks and enrichment, and the core stores them without the extraction or vector
+    /// stack (ADR-0064, #855).
+    pub mod scanner_docs_component;
 );
 internal_module!(
     #[cfg(feature = "documents")]
@@ -415,6 +449,13 @@ internal_module!(
 );
 internal_module!(
     pub mod upgrade_plan;
+);
+internal_module!(
+    /// The vector backend a host installs (ADR-0065): a factory keyed by the workspace root and its
+    /// repository group, so an installed component can serve the datasets without the engine naming
+    /// it or computing the namespace the host owns.
+    #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]
+    pub mod vector_seam;
 );
 internal_module!(
     #[cfg(any(feature = "documents", feature = "code-search", feature = "memory"))]

@@ -217,6 +217,23 @@ impl Workspace {
         let events = self.events();
         #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
         let retrieval = self.retrieval();
+        // The scan embeds through the installed `semantic` component when one backs this store
+        // (ADR-0063, #857); a failed batch falls back to the in-process model.
+        #[cfg(all(feature = "intelligence", feature = "code-search"))]
+        let retrieval = retrieval.asking_component(store.embedder().cloned());
+        // A workspace whose host owns the vector store writes its rows there, not in this build's
+        // LanceDB store: without this the scan would write locally while every search read the
+        // helper, an answer with no rows (ADR-0065). Binding the backend also rewires the retrieval
+        // kept for the searches that follow, so reads and the next pass agree.
+        #[cfg(any(feature = "memory", feature = "documents", feature = "code-search"))]
+        let retrieval = match self.host_vector_backend() {
+            Some(host) => {
+                let retrieval = retrieval.backend(host);
+                self.set_retrieval(retrieval.clone());
+                retrieval
+            }
+            None => retrieval,
+        };
         #[cfg(not(any(feature = "memory", feature = "documents", feature = "code-search")))]
         let retrieval = crate::retrieval_wiring::backend();
         let report = if let Some(paths) = scoped_paths {
@@ -434,3 +451,7 @@ fn settled_documents(owed: &[PathBuf], still_owed: &std::collections::HashSet<Pa
 #[cfg(all(test, feature = "documents"))]
 #[path = "scan_resume_tests.rs"]
 mod resume_tests;
+
+#[cfg(all(test, feature = "code-search", feature = "documents"))]
+#[path = "vector_seam_tests.rs"]
+mod seam_tests;
