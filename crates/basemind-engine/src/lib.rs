@@ -336,6 +336,9 @@ internal_module!(
     pub mod scanner_read;
 );
 internal_module!(
+    pub mod scanner_seed;
+);
+internal_module!(
     pub mod scanner_sink;
 );
 mod scanner_source;
