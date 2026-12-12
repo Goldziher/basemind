@@ -17,14 +17,15 @@ use std::path::Path;
 use basemind_component_conformance::{Identity, Launcher, Session, run};
 use basemind_component_protocol::sidecar::{METHOD_CALL, pack_call};
 use basemind_component_protocol::{
-    Request, Response, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorPresent,
-    VectorPresented, VectorRow, VectorSearch, VectorSearchResult, VectorSpan, VectorStamp, VectorStamped, VectorStamps,
-    VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert, VectorUpsertResult, decode_response,
-    encode_request, encode_vectors,
+    Request, Response, VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorLexed,
+    VectorLexical, VectorPresent, VectorPresented, VectorRow, VectorSearch, VectorSearchResult, VectorSpan,
+    VectorStamp, VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef,
+    VectorUpsert, VectorUpsertResult, decode_response, encode_request, encode_vectors,
 };
 use basemind_engine::lance::backend::{LanceBackend, LancePaths};
 use basemind_engine::vector_backend::{
-    Collection, ModelId, RowBatch, VectorBackend, VectorNamespace, VectorRow as Row, memory_row_key,
+    Collection, Filter, ModelId, RowBatch, VectorBackend, VectorNamespace, VectorRow as Row, doc_row_key,
+    memory_row_key,
 };
 
 const MODEL: &str = "fixture";
@@ -57,7 +58,7 @@ fn should_conform_over_stdio() {
     );
 }
 
-/// The binary advertises the vector operations and answers all seven over the wire, against the
+/// The binary advertises the vector operations and answers all eight over the wire, against the
 /// datasets the test wrote through the engine's own backend in the directories it names.
 #[test]
 fn should_answer_the_vector_operations() {
@@ -311,6 +312,73 @@ fn should_answer_the_vector_operations() {
     };
     assert_eq!(deleted, 2, "one content key is its two chunk rows");
 
+    // Protocol 8's lexical lane: a document dataset written by the engine, ranked over the wire.
+    let docs_dir = temp.path().join("documents");
+    let docs_ns = VectorNamespace {
+        partition: "fixture".into(),
+        model: ModelId(MODEL.into()),
+        dim: DIM,
+    };
+    let chunk = |doc: &str, ord: u32, text: &str, vector: [f32; 4]| Row {
+        parent: Some(doc.into()),
+        ordinal: ord,
+        text: text.into(),
+        mime_type: Some("text/markdown".into()),
+        mime_group: Some("markdown".into()),
+        ..Row::new(doc_row_key(doc, ord).0, vector.to_vec())
+    };
+    let docs_backend = LanceBackend::at(LancePaths::one(&docs_dir), MODEL, DIM);
+    docs_backend
+        .upsert(
+            &docs_ns,
+            Collection::Documents,
+            RowBatch(vec![
+                chunk("doc-a", 0, "the printer setup guide", [1.0, 0.0, 0.0, 0.0]),
+                chunk("doc-a", 1, "the network setup guide", [0.0, 1.0, 0.0, 0.0]),
+                chunk("doc-b", 0, "the printer driver download", [0.0, 0.0, 1.0, 0.0]),
+            ]),
+        )
+        .expect("the document fixture");
+    // The full-text index a scan builds at the end of its pass.
+    docs_backend.maintain(&docs_ns).expect("the lexical index");
+    let engine_hits = docs_backend
+        .lexical(
+            &docs_ns,
+            Collection::Documents,
+            "printer",
+            &Filter::default(),
+            10,
+            false,
+        )
+        .expect("the engine's lexical ranking");
+    let docs_store = VectorStoreRef {
+        store: VectorStore::Documents,
+        dir: docs_dir.to_string_lossy().into_owned(),
+        model: MODEL.into(),
+        dim: DIM,
+    };
+    let Response::VectorLexed(VectorLexed { hits }) = exchange(
+        &mut session,
+        11,
+        &Request::VectorLexical(VectorLexical {
+            store: docs_store,
+            text: "printer".into(),
+            limit: 10,
+            fuzzy: false,
+            filter: VectorFilter::default(),
+        }),
+        &[],
+    )
+    .expect("a lexical answer") else {
+        panic!("a lexical call did not answer with hits");
+    };
+    assert_eq!(
+        hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
+        engine_hits.iter().map(|hit| hit.key.0.as_str()).collect::<Vec<_>>(),
+        "the helper ranks exactly as the engine does"
+    );
+    assert!(hits.iter().all(|hit| hit.distance.is_none()), "the order is the score");
+
     // A refused body answers a status and leaves the connection serving: the frame's payload is what
     // the host records, and the dataset is untouched by it.
     let header = encode_request(&Request::VectorUpsert(VectorUpsert {
@@ -326,11 +394,11 @@ fn should_answer_the_vector_operations() {
     }))
     .expect("encode");
     let payload = pack_call(&header, &[0x00]).expect("a short body");
-    session.send_call(11, METHOD_CALL, &payload).expect("the frame");
-    let answer = session.answer_for(11).expect("an answer");
+    session.send_call(12, METHOD_CALL, &payload).expect("the frame");
+    let answer = session.answer_for(12).expect("an answer");
     assert_ne!(answer.status, 0, "a short body is a refusal, not an answer");
     let Response::VectorStated(VectorStatsResult { rows, .. }) =
-        exchange(&mut session, 12, &Request::VectorStats(VectorStats { store }), &[]).expect("a stats answer")
+        exchange(&mut session, 13, &Request::VectorStats(VectorStats { store }), &[]).expect("a stats answer")
     else {
         panic!("stats did not answer with the dataset's state");
     };

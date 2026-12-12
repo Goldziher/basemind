@@ -535,9 +535,9 @@ pub(crate) fn scan_with_observer_capped_with_sink(
         .as_deref()
         .map(|root| crate::scan_evidence::MemoryLog::start(root, phase_peaks.clone()));
     let unlisted = preflight(store)?;
-    if matches!(source, ScanSource::WorkingTree) {
-        crate::store_seed::report_plan(store, root, config);
-    }
+    let seed = matches!(source, ScanSource::WorkingTree)
+        .then(|| crate::store_seed::donor_files(store, root, config))
+        .flatten();
 
     let submodule_roots = submodule_roots_for_source(root, &source);
     let mut filters = Filters::build(config, submodule_roots, retrieval)?;
@@ -552,6 +552,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     filters.checkout = matches!(source, ScanSource::WorkingTree)
         .then(|| crate::scanner_checkout::CheckoutIndex::load(root))
         .flatten();
+    filters.seed = seed.filter(|_| filters.checkout.is_some());
     advance(&mut breadcrumb, &mut phase_span, &phase_peaks, PHASE_CANDIDATES, None);
     let walked = candidates_for_source(root, config, &filters, &source, cancel)?;
     let crate::scanner_candidates::Candidates {
@@ -583,7 +584,10 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let mut report = ScanReport::default();
     report.stats.skipped_non_utf8 = skipped_non_utf8;
     let file_map_before = store.file_map_bytes_written();
+    crate::intel::python_resolver::configure(config.code_intel.python_resolver);
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
+    #[cfg(feature = "code-intel-php")]
+    crate::intel::resolve::configure_php_resolver(config.code_intel.php_resolver);
     let warmer = if resolve_inputs.is_some() {
         let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(

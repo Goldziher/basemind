@@ -87,6 +87,12 @@ const LAYERS: &[(&str, Layer)] = &[
     ("extract::doc_fallback", Retrieval),
     ("extract::doc_guard", Retrieval),
     ("extract::doc_pool", Retrieval),
+    ("extract::doc_sandbox", Retrieval),
+    ("extract::doc_sandbox_filters", Retrieval),
+    ("extract::doc_sandbox_linux", Retrieval),
+    ("extract::doc_sandbox_macos", Retrieval),
+    ("extract::doc_sandbox_policy", Retrieval),
+    ("extract::doc_sandbox_windows", Retrieval),
     ("extract::doc_seam", Core),
     ("extract::doc_tessdata", Retrieval),
     ("extract::doc_tiers", Retrieval),
@@ -110,6 +116,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("lead", Root),
     ("mcp", Root),
     ("memory_probe", Core),
+    ("model_cache", Retrieval),
     ("models", Retrieval),
     ("once_map", Core),
     ("path", Core),
@@ -141,6 +148,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("scanner_embed_state", Core),
     ("scanner_events", Core),
     ("scanner_file", Core),
+    ("scanner_seed", Core),
     ("scanner_filter", Core),
     ("scanner_flush", Core),
     ("scanner_incremental", Core),
@@ -199,6 +207,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("upgrade_plan", Core),
     ("vector_backend", Core),
     ("vector_backend_memory", Core),
+    ("vector_seam", Core),
     ("version", Core),
     ("watch_health", Core),
     ("watcher", Root),
@@ -1446,6 +1455,10 @@ const ALLOWED_ENV_READS: &[(&str, usize)] = &[
         "crates/basemind-engine/src/data_root.rs -> directories::ProjectDirs::from",
         1,
     ),
+    // Where the Hugging Face client keeps its model cache is defined by its own variables
+    // (`HF_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`): the check that a model is present must look where
+    // the client looks, so it mirrors that resolution; an explicit setting overrides it.
+    ("crates/basemind-engine/src/model_cache.rs -> std::env::var_os", 1),
 ];
 
 const ENV_READS: &[&str] = &["var", "var_os", "vars", "vars_os"];

@@ -8,9 +8,9 @@
 //! embed once the component is installed.
 //!
 //! The second is the store itself. The helper owns the Lance datasets of the workspaces it serves:
-//! seven operations carry the engine's whole `VectorBackend` trait — `VectorUpsert`,
-//! `VectorSearch`, `VectorDelete`, `VectorStats`, `VectorPresent`, `VectorStamps` and
-//! `VectorClear` — and they address a dataset by the directory the core computes today, answered by
+//! eight operations carry the engine's whole `VectorBackend` trait — `VectorUpsert`,
+//! `VectorSearch`, `VectorDelete`, `VectorStats`, `VectorPresent`, `VectorStamps`, `VectorClear`
+//! and `VectorLexical` — and they address a dataset by the directory the core computes today, answered by
 //! the engine's own store code ([`vector`]), so an index written by an earlier release opens
 //! unchanged and nothing re-embeds. The core never holds a Lance type.
 //!
@@ -217,6 +217,8 @@ impl BasemindComponent for SemanticComponent {
             input_hash: String::new(),
             protocol: PROTOCOL_VERSION,
             capabilities: {
+                // `mut` is used only when the `vector` feature adds a capability.
+                #[cfg_attr(not(feature = "vector"), allow(unused_mut))]
                 let mut capabilities = vec![Capability {
                     capability: "embed".to_string(),
                     // Not language-scoped: the capability covers every text the retrieval tier hands
@@ -303,6 +305,13 @@ impl BasemindComponent for SemanticComponent {
                 refuse_body(body, "a vector clear carries its filter in the header")?;
                 Response::VectorCleared(vector::clear(&self.stores, &clear).map_err(ComponentCallError::new)?)
             }
+            // Protocol 8's lexical lane: the engine's BM25 ranking over the document store, so a
+            // helper backend answers the same rankings the in-process backend does (ADR-0065).
+            #[cfg(feature = "vector")]
+            Request::VectorLexical(lexical) => {
+                refuse_body(body, "a vector lexical call carries its text and filter in the header")?;
+                Response::VectorLexed(vector::lexical(&self.stores, &lexical).map_err(ComponentCallError::new)?)
+            }
             #[cfg(not(feature = "vector"))]
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
@@ -310,7 +319,8 @@ impl BasemindComponent for SemanticComponent {
             | Request::VectorStats(_)
             | Request::VectorPresent(_)
             | Request::VectorStamps(_)
-            | Request::VectorClear(_) => {
+            | Request::VectorClear(_)
+            | Request::VectorLexical(_) => {
                 return Err(ComponentCallError::new(
                     "this semantic build answers embedding batches, not vector-store operations",
                 ));
@@ -324,6 +334,7 @@ impl BasemindComponent for SemanticComponent {
 /// Refuse bytes beside a request whose arguments are all in its header, naming what the request
 /// carries instead: a body a request does not read is a host mistake that would otherwise pass
 /// silently.
+#[cfg(feature = "vector")]
 fn refuse_body(body: &[u8], what: &str) -> Result<(), ComponentCallError> {
     if body.is_empty() {
         return Ok(());

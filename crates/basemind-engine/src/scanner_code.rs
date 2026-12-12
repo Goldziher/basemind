@@ -338,6 +338,47 @@ pub(crate) fn chunk_and_embed(
     }))
 }
 
+/// What [`chunk_and_embed`] returns for a file whose chunk sidecar is current, built from the
+/// sidecar alone. The outer `None` means the sidecar cannot stand in for the file's bytes (it is
+/// missing, legacy, from an older extract epoch, or its embeddings are not reusable now) and the
+/// caller must read the file; the inner `None` is a chunkless file. Writes nothing.
+pub(crate) fn batch_from_sidecar(
+    store: &Store,
+    rel: &str,
+    hash_hex: &str,
+    language: &str,
+    config: &Config,
+    filters: &Filters,
+    mode: EmbedMode,
+) -> Option<Option<PendingCodeBatch>> {
+    let cfg = &config.code_search;
+    let digest = filters.code_digest.as_str();
+    let blob = store
+        .read_chunks_by_hex(hash_hex)
+        .ok()
+        .flatten()
+        .filter(|blob| blob.config_digest == digest && !chunk_blob_predates_epoch(blob))
+        .filter(|blob| chunk_blob_is_current(blob, digest, language))?;
+    if !(matches!(mode, EmbedMode::Inline) && cfg.embed && filters.code_embed_allowed(rel)) {
+        return Some(bm25_batch_from_chunks(rel, hash_hex, &blob.chunks, cfg));
+    }
+    let dim = filters.retrieval.embedder.dim(&EmbedderSpec::from_config(config)).ok()?;
+    if !code_cache_is_reusable(&blob, dim, &filters.model_key) {
+        return None;
+    }
+    let over_cap = over_chunk_cap(rel, blob.chunks.len(), cfg);
+    Some(Some(PendingCodeBatch {
+        rel_path: rel.to_string(),
+        blob_hash: hash_hex.to_string(),
+        embedding_dim: if over_cap { 0 } else { dim },
+        bm25: if over_cap {
+            Vec::new()
+        } else {
+            build_chunk_postings(&blob.chunks)
+        },
+    }))
+}
+
 /// Delete the `code_chunks` rows of files that no longer exist (or are no longer allowed). Runs in
 /// the serial apply pass after the batch flush, so it reuses an already-open LanceStore when the
 /// same scan wrote chunks. Best-effort: never opens (i.e. never *creates*) the vector store when it

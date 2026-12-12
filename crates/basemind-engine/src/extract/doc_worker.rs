@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use super::ExtractError;
 use super::doc::{DocConfig, Extracted, extract_unembedded};
+use super::doc_sandbox::{self, Enforcement};
+use super::doc_sandbox_policy::SandboxSpec;
 use super::doc_worker_limits::{AppliedLimits, WorkerLimits};
 
 /// The hidden `basemind` subcommand that runs [`serve`].
@@ -36,6 +38,8 @@ pub(crate) struct RequestRef<'a> {
     pub config: &'a DocConfig,
     /// The ceilings this worker applies to itself before reading the document.
     pub limits: WorkerLimits,
+    /// The sandbox this worker builds around itself before reading the document.
+    pub sandbox: &'a SandboxSpec,
 }
 
 /// One extraction, as the worker reads it.
@@ -45,6 +49,7 @@ pub(crate) struct Request {
     mime_type: Option<String>,
     config: DocConfig,
     limits: WorkerLimits,
+    sandbox: SandboxSpec,
 }
 
 /// What a worker answers.
@@ -56,6 +61,8 @@ pub(crate) enum Response {
     Ready {
         /// The ceilings the worker is really running under.
         applied: WorkerLimits,
+        /// The sandbox layers the worker really applied, and a notice for each it could not.
+        sandbox: Enforcement,
     },
     /// The document, chunked, without vectors.
     Extracted(Box<Extracted>),
@@ -150,6 +157,9 @@ pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
     let mut input = io::BufReader::new(input);
     let mut output = io::BufWriter::new(output);
     let mut applied: Option<AppliedLimits> = None;
+    // Set when `worker_sandbox = "require"` could not be met: the worker then answers every request
+    // with this reason and parses nothing.
+    let mut refusal: Option<String> = None;
     while let Some(frame) = read_frame(&mut input).context("read an extraction request")? {
         let request: Request = decode(&frame).context("decode an extraction request")?;
         // The limits are the same on every request from a pool; apply them once, before the worker
@@ -158,17 +168,27 @@ pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
         // ceilings when its handle closes.
         if applied.is_none() {
             let guard = AppliedLimits::apply(request.limits);
+            let sandbox = doc_sandbox::apply(&request.sandbox).unwrap_or_else(|reason| {
+                refusal = Some(reason);
+                Enforcement::default()
+            });
             let ready = encode(&Response::Ready {
                 applied: guard.applied(),
+                sandbox,
             })
             .context("encode the limits the worker applied")?;
             write_frame(&mut output, &ready).context("write the limits the worker applied")?;
             applied = Some(guard);
         }
-        inject_fault(&request.path);
-        let response = match extract_unembedded(&request.path, request.mime_type.as_deref(), &request.config) {
-            Ok(extracted) => Response::Extracted(Box::new(extracted)),
-            Err(error) => Response::Failed(error.into()),
+        let response = match &refusal {
+            Some(reason) => Response::Failed(Failure::Document(reason.clone())),
+            None => {
+                inject_fault(&request.path);
+                match extract_unembedded(&request.path, request.mime_type.as_deref(), &request.config) {
+                    Ok(extracted) => Response::Extracted(Box::new(extracted)),
+                    Err(error) => Response::Failed(error.into()),
+                }
+            }
         };
         let payload = encode(&response).context("encode an extraction response")?;
         write_frame(&mut output, &payload).context("write an extraction response")?;
@@ -185,7 +205,10 @@ pub fn serve(input: impl Read, output: impl Write) -> anyhow::Result<()> {
 /// - `hang`: never answer, standing in for a parser that never returns;
 /// - `cpu_limit`: raise `SIGXCPU`, the signal `RLIMIT_CPU` sends when a worker reaches its ceiling;
 /// - `memory_limit`: allocate until the address-space ceiling refuses, then abort, standing in for a
-///   parser that exhausts the worker's memory limit.
+///   parser that exhausts the worker's memory limit;
+/// - `probe_socket`: try to listen on a local TCP port and abort if the sandbox let it, then extract;
+/// - `probe_write`: try to write a file in the system temporary directory, outside the worker's
+///   scratch directory, and abort if the sandbox let it, then extract.
 #[cfg(feature = "test-support")]
 pub const TEST_FAULT_ENV: &str = "BASEMIND_TEST_FAULT_DOC_WORKER";
 
@@ -207,9 +230,29 @@ fn inject_fault(path: &Path) {
         },
         Some("cpu_limit") => raise_cpu_limit(),
         Some("memory_limit") => exhaust_memory(),
+        Some("probe_socket") => abort_if(std::net::TcpListener::bind("127.0.0.1:0").is_ok()),
+        Some("probe_write") => abort_if(write_outside_scratch()),
         Some(_) => std::process::abort(),
         None => {}
     }
+}
+
+/// Abort the worker when `escaped`: the sandbox let a forbidden action through.
+#[cfg(feature = "test-support")]
+fn abort_if(escaped: bool) {
+    if escaped {
+        std::process::abort();
+    }
+}
+
+/// Whether a file could be written next to the system's temporary directory's top level, which no
+/// worker's scratch directory is.
+#[cfg(feature = "test-support")]
+fn write_outside_scratch() -> bool {
+    let target = std::env::temp_dir().join(format!("basemind-sandbox-probe-{}", std::process::id()));
+    let written = std::fs::write(&target, b"escaped").is_ok();
+    let _ = std::fs::remove_file(&target);
+    written
 }
 
 /// The signal a Unix `RLIMIT_CPU` sends when the soft ceiling is reached. Elsewhere the fault stands
@@ -258,6 +301,7 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::config::engine::DocSandbox;
 
     fn frames(payloads: &[&[u8]]) -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -313,11 +357,17 @@ mod tests {
             memory_bytes: Some(2048 * 1024 * 1024),
             cpu_secs: Some(600),
         };
+        let sandbox = SandboxSpec {
+            scratch: PathBuf::from("/scratch/w1"),
+            read_roots: vec![PathBuf::from("/opt/tessdata")],
+            ..SandboxSpec::default()
+        };
         let request = RequestRef {
             path: Path::new("a/b.pdf"),
             mime_type: Some("application/pdf"),
             config: &config,
             limits,
+            sandbox: &sandbox,
         };
         let back: Request = decode(&encode(&request).expect("encode")).expect("decode");
         assert_eq!(back.path, Path::new("a/b.pdf"));
@@ -328,6 +378,7 @@ mod tests {
         assert_eq!(back.config.chunk_cutovers, config.chunk_cutovers);
         assert_eq!(back.config.keywords.max_keywords, config.keywords.max_keywords);
         assert_eq!(back.limits, limits, "the worker's ceilings travel with the request");
+        assert_eq!(back.sandbox, sandbox, "the sandbox spec travels with the request");
     }
 
     #[test]
@@ -344,6 +395,10 @@ mod tests {
             mime_type: Some("text/markdown"),
             config: &config,
             limits: WorkerLimits::default(),
+            sandbox: &SandboxSpec {
+                mode: DocSandbox::Off,
+                ..SandboxSpec::default()
+            },
         })
         .expect("encode");
         let mut output = Vec::new();
@@ -352,7 +407,8 @@ mod tests {
         let mut answers = Cursor::new(output);
         let ready: Response = decode(&read_frame(&mut answers).expect("read").expect("a ready frame")).expect("decode");
         assert!(
-            matches!(ready, Response::Ready { applied } if applied == WorkerLimits::default()),
+            matches!(&ready, Response::Ready { applied, sandbox }
+                if *applied == WorkerLimits::default() && *sandbox == Enforcement::default()),
             "{ready:?}"
         );
         for _ in 0..2 {

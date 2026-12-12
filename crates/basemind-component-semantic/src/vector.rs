@@ -41,16 +41,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use basemind_component_protocol::{
-    VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorMetadata,
-    VectorPresent, VectorPresented, VectorRow as WireRow, VectorSearch, VectorSearchResult, VectorSpan, VectorStamp,
-    VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef, VectorUpsert,
-    VectorUpsertResult,
+    VectorClear, VectorCleared, VectorDelete, VectorDeleteResult, VectorFilter, VectorHit, VectorLexed, VectorLexical,
+    VectorMetadata, VectorPresent, VectorPresented, VectorRow as WireRow, VectorSearch, VectorSearchResult, VectorSpan,
+    VectorStamp, VectorStamped, VectorStamps, VectorStats, VectorStatsResult, VectorStore, VectorStoreRef,
+    VectorUpsert, VectorUpsertResult,
 };
 use basemind_engine::lance::VECTOR_STORE_VER;
 use basemind_engine::lance::backend::{LanceBackend, LancePaths, RankedHit};
 use basemind_engine::lance::stats::recorded_store;
 use basemind_engine::vector_backend::{
-    Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorNamespace, VectorRow,
+    Collection, Filter, ModelId, RowBatch, RowKey, VectorBackend, VectorHit as EngineHit, VectorNamespace, VectorRow,
 };
 
 /// The datasets this helper has opened, by directory.
@@ -114,6 +114,39 @@ pub fn search(stores: &Stores, search: &VectorSearch, body: &[u8]) -> Result<Vec
         .map_err(|error| dataset.error("ranking", error))?;
     Ok(VectorSearchResult {
         hits: hits.into_iter().map(hit).collect(),
+    })
+}
+
+/// Rank a dataset's rows by their lexical (BM25) match to one text, best first.
+///
+/// This is [`LanceBackend::lexical`] over the wire, not a second implementation: the document store
+/// answers its BM25 lane, and the code and memory stores answer an empty list — exactly the engine's
+/// own behaviour, so a core that selects this helper ranks as it does in process. An absent dataset
+/// also answers empty rather than refusing, because the engine's query path never creates a store.
+/// The hits carry no distance: the store scores a document by its rank reciprocal (`1 / (rank + 1)`)
+/// and the wire's order is that ranking, so the core turns the position back into the score.
+///
+/// # Errors
+///
+/// A store that records another model or dimension, or a store that cannot be read.
+pub fn lexical(stores: &Stores, lexical: &VectorLexical) -> Result<VectorLexed, String> {
+    let collection = collection(lexical.store.store);
+    let dataset = Dataset::open(stores, &lexical.store, collection, false)?;
+    let limit = usize::try_from(lexical.limit)
+        .map_err(|_| format!("a limit of {} hits is more than this host can rank", lexical.limit))?;
+    let hits = dataset
+        .backend
+        .lexical(
+            &dataset.namespace,
+            collection,
+            &lexical.text,
+            &filter(&lexical.filter),
+            limit,
+            lexical.fuzzy,
+        )
+        .map_err(|error| dataset.error("lexically ranking", error))?;
+    Ok(VectorLexed {
+        hits: hits.into_iter().map(lexical_hit).collect(),
     })
 }
 
@@ -431,6 +464,23 @@ fn row_of(row: &WireRow, vector: Vec<f32>) -> VectorRow {
         visibility: row.metadata.visibility.clone(),
         owner: row.metadata.owner.clone(),
         tags: row.metadata.tags.clone(),
+    }
+}
+
+/// One lexically ranked row as the wire answers it: a pointer and no distance, because the store's
+/// score is the rank reciprocal the core reconstructs from the hits' order.
+fn lexical_hit(hit: EngineHit) -> VectorHit {
+    VectorHit {
+        id: hit.key.0,
+        parent: None,
+        path: None,
+        span: VectorSpan::default(),
+        text: None,
+        metadata: VectorMetadata {
+            updated_at: hit.updated_at,
+            ..VectorMetadata::default()
+        },
+        distance: None,
     }
 }
 
