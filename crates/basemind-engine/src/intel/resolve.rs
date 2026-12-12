@@ -65,6 +65,13 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
             Err(reason) => return degraded_stackgraph(lang, source, reason),
         }
     }
+    #[cfg(feature = "code-intel-ty")]
+    if precise && lang == "python" {
+        let mode = crate::intel::python_resolver::active();
+        if mode != crate::config::PythonResolver::Stackgraph {
+            return crate::intel::python_hybrid::resolve(mode, source);
+        }
+    }
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
@@ -96,7 +103,7 @@ pub fn configure_starlark_resolver(resolver: crate::config::StarlarkResolver) {
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
-fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
+pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts
 }
@@ -305,10 +312,7 @@ mod support_tests {
         assert!(supports("python"), "python has a vendored locals query");
         assert!(supports("go"), "go has a vendored locals query");
         assert!(supports("ruby"), "ruby ships an upstream locals query");
-        assert!(
-            !supports("rust"),
-            "rust has neither a precise engine nor a locals query"
-        );
+        assert!(supports("rust"), "rust has a stack-graph ruleset");
         assert!(!supports("not-a-language"));
     }
 }

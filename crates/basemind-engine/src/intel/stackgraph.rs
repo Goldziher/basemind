@@ -1,6 +1,6 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, Rust, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
@@ -53,6 +53,8 @@ mod bash;
 mod go;
 #[path = "stackgraph_hcl.rs"]
 mod hcl;
+#[path = "stackgraph_rust.rs"]
+mod rust;
 #[path = "stackgraph_scratch.rs"]
 mod scratch;
 #[path = "stackgraph_starlark.rs"]
@@ -73,6 +75,9 @@ const CSHARP_TSG: &str = include_str!("tsg/csharp.tsg");
 const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
 /// The Go name-binding rules.
 const GO_TSG: &str = include_str!("tsg/go.tsg");
+/// The Rust name-binding rules. The `use` imports and the exports for the cross-file side are read
+/// from the parse tree (`stackgraph_rust.rs`); `mod` and `use` paths map onto files in `module_rust.rs`.
+const RUST_TSG: &str = include_str!("tsg/rust.tsg");
 /// The C name-binding rules. `#include` imports and file-scope exports are the extractor's.
 const C_TSG: &str = include_str!("tsg/c.tsg");
 /// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
@@ -81,7 +86,7 @@ const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 10] = [
+const TSG_LANGS: [&str; 11] = [
     "python",
     "java",
     "bash",
@@ -89,6 +94,7 @@ const TSG_LANGS: [&str; 10] = [
     "hcl",
     "terraform",
     "go",
+    "rust",
     "c",
     "starlark",
     "proto",
@@ -148,6 +154,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "csharp" => Some(normalize_newlines(CSHARP_TSG)),
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
         "go" => Some(normalize_newlines(GO_TSG)),
+        "rust" => Some(normalize_newlines(RUST_TSG)),
         "c" => Some(normalize_newlines(C_TSG)),
         "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         "proto" => Some(normalize_newlines(PROTO_TSG)),
@@ -610,11 +617,12 @@ fn populate_from_tree(lang: LangId, source: &[u8], root: tree_sitter::Node<'_>, 
     unbound::populate(lang, source, root, out);
 }
 
-/// Reference implementation of the imports/exports extraction that parses `source` itself, as the
-/// engine did before it shared the stack-graph build's parse tree. Tests compare the shared-tree
-/// path against it; a parse or query failure leaves `out` untouched.
-#[cfg(test)]
-fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
+/// The imports/exports extraction on its own: parses `source` itself instead of sharing the
+/// stack-graph build's parse tree. The `ty` Python mode, which builds no stack graph, takes its
+/// cross-file facts from it, and tests compare the shared-tree path against it; a parse or query
+/// failure leaves `out` untouched.
+#[cfg_attr(not(any(test, feature = "code-intel-ty")), allow(dead_code))]
+pub(crate) fn populate_imports_exports(lang: LangId, source: &[u8], out: &mut FileResolvedRefs) {
     use crate::lang::{ParseOutcome, parse_with_default_timeout, with_parser};
 
     let Ok(ParseOutcome::Ok(tree)) = with_parser(lang, |p| parse_with_default_timeout(p, source)) else {
@@ -852,6 +860,10 @@ mod unbound_tests;
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_go_tests.rs"]
 mod go_tests;
+
+#[cfg(all(test, feature = "code-intel-stack"))]
+#[path = "stackgraph_rust_tests.rs"]
+mod rust_tests;
 
 #[cfg(all(test, feature = "code-intel-stack"))]
 #[path = "stackgraph_script_facts_tests.rs"]

@@ -204,7 +204,8 @@
         "ruby_load_paths": [
           "lib"
         ],
-        "starlark_resolver": "starlark"
+        "starlark_resolver": "starlark",
+        "python_resolver": "stackgraph"
       }
     },
     "analysis": {
@@ -925,9 +926,34 @@
           "description": "The engine that resolves names in Starlark files (Bazel `BUILD` and `.bzl`, Buck, Tilt).\n`starlark` (default) parses with `starlark_syntax` and Starlark's scoping rules\n(`code-intel-starlark`); `stackgraph` keeps the `starlark.tsg` stack-graph rules. A file the\nparser rejects falls back to the stack-graph facts either way. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
           "$ref": "#/$defs/StarlarkResolver",
           "default": "starlark"
+        },
+        "python_resolver": {
+          "description": "Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and\n`ty` need a build with the `code-intel-ty` feature; without it every mode resolves as\n`stackgraph`. Files already resolved under another mode are re-resolved at the next scan.",
+          "$ref": "#/$defs/PythonResolver",
+          "default": "stackgraph"
         }
       },
       "additionalProperties": false
+    },
+    "PythonResolver": {
+      "description": "The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].",
+      "oneOf": [
+        {
+          "description": "The stack-graph rules resolve every name and attribute. The default.",
+          "type": "string",
+          "const": "stackgraph"
+        },
+        {
+          "description": "ty resolves plain names; the stack-graph rules resolve attribute accesses (`self.method`,\n`Class.CONST`, `module.attr`). A file where one engine fails keeps the other's edges.",
+          "type": "string",
+          "const": "hybrid"
+        },
+        {
+          "description": "ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.",
+          "type": "string",
+          "const": "ty"
+        }
+      ]
     },
     "StarlarkResolver": {
       "description": "The engine behind `[code_intel] starlark_resolver`.",

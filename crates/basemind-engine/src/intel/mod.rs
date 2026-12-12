@@ -45,6 +45,9 @@ pub(crate) mod module_resolver;
 /// Ruby `require_relative` and `require` resolution.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_ruby;
+/// Solidity `import` resolution: relative paths, remappings, library directories and `node_modules`.
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+pub(crate) mod module_solidity;
 /// Rust file-level module resolution (`mod` and `use` paths → module files), for the import graph.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_rust;
@@ -68,6 +71,12 @@ pub(crate) mod module_swift;
 /// module-directory join that binds a file's unbound references to the declarations of its siblings.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
+/// Python resolution through ty (feature `code-intel-ty`): the engine seam, the `hybrid` merge
+/// policy and the per-worker memory budget.
+#[cfg(feature = "code-intel-ty")]
+pub mod python_hybrid;
+/// The process-wide `[code_intel] python_resolver` mode of a scan.
+pub mod python_resolver;
 pub mod resolve;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;

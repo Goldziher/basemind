@@ -138,6 +138,11 @@ code-intel-python = [
 # and `full` include it.
 code-intel-starlark = ["code-intel-stack", "dep:starlark_syntax"]
 
+# Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
+# and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
+# carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
+code-intel-ty = ["code-intel-stack"]
+
 code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-starlark"]
 
 # SQL analysis with sqlparser beside the tree-sitter extraction (`src/extract/sql_ast.rs`): normalized

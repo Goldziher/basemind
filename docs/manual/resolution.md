@@ -120,6 +120,24 @@ the rows per grade, before any filter.
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
   a header is not found: a quoted `#include` is a file edge of the import graph (a system include
   is not), and the file's non-`static` file-scope names are its exports.
+- **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
+  `union`, `trait`, `type`, `const`, `static`, inline `mod` and `macro_rules!` names, `use`
+  bindings (aliases, groups, `self` in a group, `extern crate`), generic, const and lifetime
+  parameters, parameters, closures and the bindings of `let`, `let ... else`, `match`, `if let`,
+  `while let` and `for` patterns (tuple, struct, slice, reference and `@` patterns). Items are
+  visible from the whole of their file, module or block; a nested `fn` sees the items around it but
+  neither the locals nor the generics of the function it is in, and an inline `mod` sees no name of
+  the module around it. Locals are sequential and shadow: `let x = x + 1;` reads the earlier `x`. An
+  `impl` binds `Self` to its type, so `Self::new`, `Type::assoc`, `Enum::Variant`, `module::item`,
+  `Self { field: .. }`, `Type { field }` patterns, `self.field` and `self.method()` resolve through
+  a type, a variable, parameter or field whose declared type (or `let x = T { .. }` literal) is a
+  type of the file. A call and an index are not typed, so `let x = f();` and a method of a value of
+  inferred type stay unresolved, as does everything inside a macro call or a `macro_rules!` body, a
+  glob `use`, and the `crate`, `self` and `super` prefixes of a path. A bare upper-case identifier in
+  a pattern is a use of a constant or a variant, any other one a binding. The file records its
+  top-level items as exports and its `use` bindings (and globs, module-only) as imports; the file
+  import graph (`mod` and `use` paths to files) is `module_rust.rs`'s, and no resolver binds an
+  import to the export of another file yet.
 - **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
   the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
   by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned
@@ -173,7 +191,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over
@@ -181,6 +199,18 @@ the rows per grade, before any filter.
   `resolution_note` of `code_refs` callers and implementations, `index_status.resolution_degraded`,
   and the scan summary. Each gives the exact count per reason and the first three paths in path
   order, and a repository with no degraded file carries none of them.
+- **Python resolver modes.** `[code_intel] python_resolver` picks the engines that resolve Python
+  names. `stackgraph` (the default) resolves every name and attribute with the stack-graph rules.
+  `hybrid` resolves plain names with ty and keeps the stack-graph edges only for attribute accesses
+  (`self.method`, `Class.CONST`, `module.attr`: the identifier after the dot), so no use gets edges
+  from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
+  keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
+  records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
+  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
+  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
+  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
+  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route

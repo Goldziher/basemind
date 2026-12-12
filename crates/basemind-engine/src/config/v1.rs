@@ -306,6 +306,25 @@ pub struct CodeIntelConfig {
     /// (re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.
     #[serde(default)]
     pub starlark_resolver: StarlarkResolver,
+    /// Which engines resolve Python names: `stackgraph` (default), `hybrid` or `ty`. `hybrid` and
+    /// `ty` need a build with the `code-intel-ty` feature; without it every mode resolves as
+    /// `stackgraph`. Files already resolved under another mode are re-resolved at the next scan.
+    #[serde(default)]
+    pub python_resolver: PythonResolver,
+}
+
+/// The engines that resolve Python names, see [`CodeIntelConfig::python_resolver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PythonResolver {
+    /// The stack-graph rules resolve every name and attribute. The default.
+    #[default]
+    Stackgraph,
+    /// ty resolves plain names; the stack-graph rules resolve attribute accesses (`self.method`,
+    /// `Class.CONST`, `module.attr`). A file where one engine fails keeps the other's edges.
+    Hybrid,
+    /// ty resolves plain names and no stack graph is built. Attribute accesses are not resolved.
+    Ty,
 }
 
 /// The engine behind `[code_intel] starlark_resolver`.
@@ -335,6 +354,7 @@ impl Default for CodeIntelConfig {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
             starlark_resolver: StarlarkResolver::default(),
+            python_resolver: PythonResolver::default(),
         }
     }
 }

@@ -470,6 +470,7 @@ fn scan_paths_inner(
 
     crate::intel::resolve::configure_starlark_resolver(config.code_intel.starlark_resolver);
     let precise = config.code_intel.precise_resolution;
+    crate::intel::python_resolver::configure(config.code_intel.python_resolver);
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;
