@@ -1,9 +1,11 @@
 //! The memory and document verb tools of `BasemindServer`: `memory_save`, `memory_search` and
 //! `docs_search` (ADR-0018).
 //!
-//! All three are registered in every build; the `memory` and `documents` feature gates are
-//! enforced in the engine ops (`engine/ops/{memory,docs_search}.rs`), so a binary without them answers "rebuild with
-//! `--features …`" instead of hiding the tool. See `tools.rs` for the shim contract.
+//! All three are registered in every build. The `memory` gate is enforced in the engine op
+//! (`engine/ops/memory.rs`), so a binary without it answers "rebuild with `--features memory`"
+//! instead of hiding the tool. `docs_search` answers in every build too: a binary without the
+//! `documents` tier ranks the stored chunks by keyword (`engine/ops/docs_search_keyword.rs`) and
+//! says so in the answer's notice. See `tools.rs` for the shim contract.
 
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::wrapper::Parameters;

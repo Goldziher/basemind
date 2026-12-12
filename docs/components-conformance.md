@@ -49,18 +49,32 @@ in-process resolver over it; both compare against the file, so a change in eithe
 justify one edit to the table.
 
 `semantic`'s parity is asserted on the vectors themselves, which is why it lives beside the
-embedder it compares against: `crates/basemind-engine/src/embeddings/component_parity_tests.rs` calls
-the component's own library with the shared fixtures and compares every coordinate to the in-process
-embedder by `f32::to_bits`. The promised case is the dynamically quantized `fast` preset, which both
-sides run one text at a time, on the CPU execution provider. It needs the preset's weights, so it is
-`#[ignore]`d and downloads them on the first run:
+embedder it compares against: `crates/basemind-component-semantic/tests/core_parity.rs` calls the
+component's own library with the shared fixtures and compares every coordinate to the in-process
+embedder by `f32::to_bits`. (It lives here, not in the engine's tests, because the helper depends on
+the engine: an engine dev-dependency on the helper would unify the helper's features into the
+engine's default test build.) The promised case is the dynamically quantized `fast` preset, which
+both sides run one text at a time, on the CPU execution provider. It needs the preset's weights, so
+it is `#[ignore]`d and downloads them on the first run:
 
 ```bash
-cargo test -p basemind-engine --features documents --lib -- --ignored component_parity
+cargo test -p basemind-component-semantic --features vector --test core_parity -- --ignored
 ```
 
 The conformance suite itself needs no weights: it drives the handshake, the framing and the shared
 protocol contract, not a model.
+
+`semantic`'s vector operations are the engine's own store code behind a wire (ADR-0065), so their
+parity is asserted where both paths are reachable:
+`crates/basemind-component-semantic/tests/vector.rs` writes one fixture twice — through the engine's
+`LanceBackend` and through the component's `VectorUpsert` — and asks both directories the same
+questions. For the code, memory and document stores it compares the recorded state, the hit keys,
+their order, the distances on the wire and the delete counts, so a second implementation of the row
+mapping, the predicates or the version rules fails a test rather than shipping:
+
+```bash
+cargo test -p basemind-component-semantic --features vector --test vector
+```
 
 ## Running it against a binary
 
@@ -93,13 +107,22 @@ component's own crate.
 
 `basemind-component-fault` is a second binary in the same crate, and it is test-only: it answers
 nothing useful and is never packaged into a release. `BASEMIND_COMPONENT_FAULT` selects its
-behaviour — `ok` (the default), `crash`, `hang`, `leak`, `garbage`, `lie_identity`, `lie_protocol`.
+behaviour — `ok` (the default), `crash`, `hang`, `leak`, `garbage`, `lie_identity`, `lie_protocol`,
+`protocol_v5`.
 An environment variable is the channel because alef starts a sidecar with its environment cleared to
 an allowlist that does not name it, so an installed component can only ever run `ok`; only a test
 that spawns the binary itself, or one whose host passes the variable through, can ask for a fault.
+`BASEMIND_COMPONENT_FAULT_ID` overrides the component id it describes itself as, so a host test can
+run two of them in one supervisor under two installed identities.
 
 `crates/basemind-component-conformance/tests/suite.rs` runs the whole suite against it and then
 asserts each fault's host-visible outcome — a payload that does not decode as a `Response`, an
 identity or protocol version the host's rule refuses, a connection that ends, a call that misses its
 deadline, a resident set that grows. A case that stopped firing would fail there rather than pass
 because it examined nothing.
+
+`src/components/host/fault_tests.rs` drives the same binary through the real helper supervisor:
+a crash fails only the call in flight and the fresh child serves the rest of the batch, a hang is
+killed at its deadline, a leak is killed at its ceiling, and a sibling component keeps answering
+while another one restarts. Those tests are `#[ignore]`d because they spawn processes, and they fail
+rather than pass when `BASEMIND_COMPONENT_FAULT_BIN` does not name the built binary; CI sets it.

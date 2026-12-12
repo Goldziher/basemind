@@ -172,21 +172,72 @@ fn extract_batch() -> impl Strategy<Value = ExtractBatch> {
     })
 }
 
-fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
-    let extracted = (
+fn extracted_chunk() -> impl Strategy<Value = ExtractedChunk> {
+    (
         text(),
+        proptest::option::of(text()),
+        any::<u32>(),
+        any::<u32>(),
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(any::<u32>()),
+        proptest::collection::vec(text(), 0..3),
+    )
+        .prop_map(
+            |(text, source, byte_start, byte_end, line_start, line_end, section)| ExtractedChunk {
+                text,
+                source,
+                byte_start,
+                byte_end,
+                line_start,
+                line_end,
+                section,
+            },
+        )
+}
+
+fn extracted_document() -> impl Strategy<Value = ExtractedDocument> {
+    (
+        text(),
+        proptest::collection::vec(extracted_chunk(), 0..4),
+        proptest::collection::vec((text(), finite_f32(), text()), 0..3),
+        proptest::collection::vec((text(), text(), any::<u32>()), 0..3),
+        proptest::option::of(text()),
+        proptest::collection::vec(text(), 0..3),
+        proptest::collection::vec((text(), finite_f64()), 0..3),
         any::<u32>(),
         any::<u32>(),
         proptest::collection::vec(text(), 0..3),
     )
-        .prop_map(|(text, pages, ocr_pages, warnings)| ExtractOutcome::Extracted {
-            text,
-            pages,
-            ocr_pages,
-            warnings,
-        });
+        .prop_map(
+            |(text, chunks, keywords, entities, summary, detected_languages, languages, pages, ocr_pages, warnings)| {
+                ExtractedDocument {
+                    text,
+                    chunks,
+                    keywords: keywords
+                        .into_iter()
+                        .map(|(term, score, algorithm)| ExtractedKeyword { term, score, algorithm })
+                        .collect(),
+                    entities: entities
+                        .into_iter()
+                        .map(|(text, category, count)| ExtractedEntity { text, category, count })
+                        .collect(),
+                    summary,
+                    detected_languages,
+                    languages: languages
+                        .into_iter()
+                        .map(|(language, confidence)| ExtractedLanguage { language, confidence })
+                        .collect(),
+                    pages,
+                    ocr_pages,
+                    warnings,
+                }
+            },
+        )
+}
+
+fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
     prop_oneof![
-        extracted,
+        extracted_document().prop_map(ExtractOutcome::Extracted),
         text().prop_map(ExtractOutcome::Declined),
         text().prop_map(ExtractOutcome::Failed),
     ]
@@ -197,6 +248,12 @@ fn extract_outcome() -> impl Strategy<Value = ExtractOutcome> {
 fn finite_f32() -> impl Strategy<Value = f32> {
     any::<u32>()
         .prop_map(f32::from_bits)
+        .prop_filter("a finite float", |value| value.is_finite())
+}
+
+fn finite_f64() -> impl Strategy<Value = f64> {
+    any::<u64>()
+        .prop_map(f64::from_bits)
         .prop_filter("a finite float", |value| value.is_finite())
 }
 
@@ -215,6 +272,214 @@ fn embed_batch() -> impl Strategy<Value = EmbedBatch> {
             texts,
         },
     )
+}
+
+fn vector_store() -> impl Strategy<Value = VectorStore> {
+    prop_oneof![
+        Just(VectorStore::Code),
+        Just(VectorStore::Memory),
+        Just(VectorStore::Documents),
+    ]
+}
+
+fn vector_store_ref() -> impl Strategy<Value = VectorStoreRef> {
+    (vector_store(), text(), text(), any::<u16>()).prop_map(|(store, dir, model, dim)| VectorStoreRef {
+        store,
+        dir,
+        model,
+        dim,
+    })
+}
+
+fn vector_span() -> impl Strategy<Value = VectorSpan> {
+    (
+        any::<u32>(),
+        any::<u32>(),
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(any::<u32>()),
+    )
+        .prop_map(|(byte_start, byte_end, line_start, line_end)| VectorSpan {
+            byte_start,
+            byte_end,
+            line_start,
+            line_end,
+        })
+}
+
+fn vector_metadata() -> impl Strategy<Value = VectorMetadata> {
+    let code = (
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+    );
+    let document = (
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(any::<u32>()),
+        proptest::option::of(text()),
+    );
+    let document_metadata = (
+        proptest::collection::vec(text(), 0..3),
+        proptest::option::of(text()),
+        proptest::collection::vec(text(), 0..3),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+    );
+    let memory = (
+        proptest::collection::vec(text(), 0..3),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(any::<i64>()),
+        proptest::option::of(any::<i64>()),
+    );
+    (code, document, document_metadata, memory).prop_map(
+        |(
+            (symbol, kind, lang),
+            (ordinal, mime_type, mime_group, chunk_kind, page_start, page_end, section),
+            (entity_categories, title, keywords, package, package_version),
+            (tags, visibility, owner, created_at, updated_at),
+        )| VectorMetadata {
+            symbol,
+            kind,
+            lang,
+            ordinal,
+            mime_type,
+            mime_group,
+            chunk_kind,
+            page_start,
+            page_end,
+            section,
+            entity_categories,
+            title,
+            keywords,
+            package,
+            package_version,
+            tags,
+            visibility,
+            owner,
+            created_at,
+            updated_at,
+        },
+    )
+}
+
+fn vector_row() -> impl Strategy<Value = VectorRow> {
+    (
+        text(),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        vector_span(),
+        text(),
+        vector_metadata(),
+    )
+        .prop_map(|(id, parent, path, span, text, metadata)| VectorRow {
+            id,
+            parent,
+            path,
+            span,
+            text,
+            metadata,
+        })
+}
+
+fn vector_filter() -> impl Strategy<Value = VectorFilter> {
+    (
+        proptest::option::of(proptest::collection::vec(text(), 0..4)),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        proptest::collection::vec(text(), 0..3),
+    )
+        .prop_map(
+            |(parents, scope, mime_type, mime_group, entity_category, visibility, owner, tags)| VectorFilter {
+                parents,
+                scope,
+                mime_type,
+                mime_group,
+                entity_category,
+                visibility,
+                owner,
+                tags,
+            },
+        )
+}
+
+fn vector_upsert() -> impl Strategy<Value = VectorUpsert> {
+    (vector_store_ref(), proptest::collection::vec(vector_row(), 0..4))
+        .prop_map(|(store, rows)| VectorUpsert { store, rows })
+}
+
+fn vector_search() -> impl Strategy<Value = VectorSearch> {
+    (vector_store_ref(), any::<u32>(), vector_filter()).prop_map(|(store, limit, filter)| VectorSearch {
+        store,
+        limit,
+        filter,
+    })
+}
+
+fn vector_delete() -> impl Strategy<Value = VectorDelete> {
+    (
+        vector_store_ref(),
+        proptest::collection::vec(text(), 0..4),
+        vector_filter(),
+    )
+        .prop_map(|(store, keys, filter)| VectorDelete { store, keys, filter })
+}
+
+fn vector_present() -> impl Strategy<Value = VectorPresent> {
+    (vector_store_ref(), proptest::collection::vec(text(), 0..4))
+        .prop_map(|(store, keys)| VectorPresent { store, keys })
+}
+
+fn vector_stamps() -> impl Strategy<Value = VectorStamps> {
+    (vector_store_ref(), proptest::collection::vec(text(), 0..4)).prop_map(|(store, keys)| VectorStamps { store, keys })
+}
+
+fn vector_stamp() -> impl Strategy<Value = VectorStamp> {
+    (text(), any::<i64>()).prop_map(|(id, updated_at)| VectorStamp { id, updated_at })
+}
+
+fn vector_clear() -> impl Strategy<Value = VectorClear> {
+    (vector_store_ref(), vector_filter()).prop_map(|(store, filter)| VectorClear { store, filter })
+}
+
+fn vector_lexical() -> impl Strategy<Value = VectorLexical> {
+    (vector_store_ref(), text(), any::<u32>(), any::<bool>(), vector_filter()).prop_map(
+        |(store, text, limit, fuzzy, filter)| VectorLexical {
+            store,
+            text,
+            limit,
+            fuzzy,
+            filter,
+        },
+    )
+}
+
+fn vector_hit() -> impl Strategy<Value = VectorHit> {
+    (
+        text(),
+        proptest::option::of(text()),
+        proptest::option::of(text()),
+        vector_span(),
+        proptest::option::of(text()),
+        vector_metadata(),
+        proptest::option::of(finite_f32()),
+    )
+        .prop_map(|(id, parent, path, span, text, metadata, distance)| VectorHit {
+            id,
+            parent,
+            path,
+            span,
+            text,
+            metadata,
+            distance,
+        })
 }
 
 fn request() -> impl Strategy<Value = Request> {
@@ -243,6 +508,14 @@ fn request() -> impl Strategy<Value = Request> {
     let index = proptest::collection::vec(text(), 0..5).prop_map(|files| Request::Index(ModuleIndex { files }));
     let extract = extract_batch().prop_map(Request::Extract);
     let embed = embed_batch().prop_map(Request::Embed);
+    let upsert = vector_upsert().prop_map(Request::VectorUpsert);
+    let search = vector_search().prop_map(Request::VectorSearch);
+    let delete = vector_delete().prop_map(Request::VectorDelete);
+    let stats = vector_store_ref().prop_map(|store| Request::VectorStats(VectorStats { store }));
+    let present = vector_present().prop_map(Request::VectorPresent);
+    let stamps = vector_stamps().prop_map(Request::VectorStamps);
+    let clear = vector_clear().prop_map(Request::VectorClear);
+    let lexical = vector_lexical().prop_map(Request::VectorLexical);
     prop_oneof![
         configure,
         resolve,
@@ -250,6 +523,14 @@ fn request() -> impl Strategy<Value = Request> {
         resolve_module,
         extract,
         embed,
+        upsert,
+        search,
+        delete,
+        stats,
+        present,
+        stamps,
+        clear,
+        lexical,
         Just(Request::Shutdown)
     ]
 }
@@ -292,6 +573,25 @@ fn response() -> impl Strategy<Value = Response> {
                 reads,
             })
         });
+    let upserted = any::<u32>().prop_map(|rows| Response::VectorUpserted(VectorUpsertResult { rows }));
+    let searched = proptest::collection::vec(vector_hit(), 0..4)
+        .prop_map(|hits| Response::VectorSearched(VectorSearchResult { hits }));
+    let deleted = any::<u64>().prop_map(|deleted| Response::VectorDeleted(VectorDeleteResult { deleted }));
+    let stated = (any::<u16>(), text(), any::<u64>(), any::<u32>()).prop_map(|(dim, model, rows, store_version)| {
+        Response::VectorStated(VectorStatsResult {
+            dim,
+            model,
+            rows,
+            store_version,
+        })
+    });
+    let presented = proptest::collection::vec(text(), 0..4)
+        .prop_map(|present| Response::VectorPresented(VectorPresented { present }));
+    let stamped = proptest::collection::vec(vector_stamp(), 0..4)
+        .prop_map(|stamps| Response::VectorStamped(VectorStamped { stamps }));
+    let cleared = any::<u64>().prop_map(|deleted| Response::VectorCleared(VectorCleared { deleted }));
+    let lexed =
+        proptest::collection::vec(vector_hit(), 0..4).prop_map(|hits| Response::VectorLexed(VectorLexed { hits }));
     prop_oneof![
         Just(Response::Configured),
         Just(Response::Indexed),
@@ -299,6 +599,14 @@ fn response() -> impl Strategy<Value = Response> {
         modules,
         extracted,
         embedded,
+        upserted,
+        searched,
+        deleted,
+        stated,
+        presented,
+        stamped,
+        cleared,
+        lexed,
         Just(Response::ShuttingDown)
     ]
 }

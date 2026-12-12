@@ -80,7 +80,6 @@ pub struct Store {
     /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
     /// into the core, so a build without the extraction stack still reads documents once the
     /// component is installed (ADR-0063, #855).
-    #[cfg(feature = "documents")]
     pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
     /// The embedder an installed `semantic` component backs, if the host set one
     /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the
@@ -194,7 +193,6 @@ pub struct Store {
     /// ([`Store::with_document_extractor`]): the document pass asks it before the extractor compiled
     /// into the core, so a build without the extraction stack still reads documents once the
     /// component is installed (ADR-0063, #855).
-    #[cfg(feature = "documents")]
     pub(crate) document_extractor: Option<std::sync::Arc<dyn crate::extract::doc_seam::DocumentExtractor>>,
     /// The embedder an installed `semantic` component backs, if the host set one
     /// ([`Store::with_embedder`]): the retrieval tier asks it before the embedder compiled into the

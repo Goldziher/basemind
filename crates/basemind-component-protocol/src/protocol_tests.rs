@@ -2,6 +2,8 @@
 
 use super::*;
 
+use crate::sidecar::MAX_PAYLOAD;
+
 fn facts() -> WireFileFacts {
     WireFileFacts {
         language: "python".to_string(),
@@ -64,9 +66,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_four() {
-    // 4 adds `Embed`/`Embedded`; the host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 4);
+fn the_protocol_version_is_eight() {
+    // 8 adds `VectorLexical`: the document store's BM25 lane, the last operation the engine's
+    // `VectorBackend` trait has, so a `semantic` helper backend produces identical rankings rather
+    // than only identical rows (#854). The host refuses any other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 8);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -163,12 +167,26 @@ fn a_document_batch_and_its_answer_round_trip() {
 
     let answer = ExtractBatchResult {
         items: vec![
-            ExtractOutcome::Extracted {
+            ExtractOutcome::Extracted(ExtractedDocument {
                 text: "# Guide\n\nInstall it.\n".to_string(),
+                chunks: vec![ExtractedChunk {
+                    text: "# Guide".to_string(),
+                    source: Some("heading".to_string()),
+                    byte_start: 0,
+                    byte_end: 7,
+                    line_start: Some(1),
+                    line_end: Some(1),
+                    section: Vec::new(),
+                }],
+                keywords: Vec::new(),
+                entities: Vec::new(),
+                summary: None,
+                detected_languages: vec!["eng".to_string()],
+                languages: Vec::new(),
                 pages: 0,
                 ocr_pages: 0,
                 warnings: vec!["html: nested past the depth limit".to_string()],
-            },
+            }),
             ExtractOutcome::Declined("images are not covered".to_string()),
             ExtractOutcome::Failed("the notebook does not parse".to_string()),
         ],
@@ -194,12 +212,18 @@ fn an_extracted_outcome_with_only_its_text_decodes() {
     };
     assert_eq!(
         answer.items,
-        vec![ExtractOutcome::Extracted {
+        vec![ExtractOutcome::Extracted(ExtractedDocument {
             text: "hi".to_string(),
+            chunks: Vec::new(),
+            keywords: Vec::new(),
+            entities: Vec::new(),
+            summary: None,
+            detected_languages: Vec::new(),
+            languages: Vec::new(),
             pages: 0,
             ocr_pages: 0,
             warnings: Vec::new(),
-        }]
+        })]
     );
 }
 
@@ -465,4 +489,455 @@ fn only_a_hashed_probe_with_a_16_byte_digest_yields_one() {
     assert_eq!(probe(ProbeSeen::Hashed, Some(vec![7; 17])).hashed_digest(), None);
     assert_eq!(probe(ProbeSeen::Hashed, None).hashed_digest(), None);
     assert_eq!(probe(ProbeSeen::Present, Some(vec![7; 16])).hashed_digest(), None);
+}
+
+/// A code-chunk dataset, as the core names it today: the per-model directory under the group's
+/// `code-lance/`, with its recorded model and dimension.
+fn code_store(dim: u16) -> VectorStoreRef {
+    VectorStoreRef {
+        store: VectorStore::Code,
+        dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+        model: "fast".to_string(),
+        dim,
+    }
+}
+
+/// One code-chunk row with every field its store records.
+fn code_row(id: &str, content: &str) -> VectorRow {
+    VectorRow {
+        id: id.to_string(),
+        parent: Some(content.to_string()),
+        path: Some("crates/core/src/lib.rs".to_string()),
+        span: VectorSpan {
+            byte_start: 10,
+            byte_end: 24,
+            line_start: Some(2),
+            line_end: Some(3),
+        },
+        text: "fn target() {}".to_string(),
+        metadata: VectorMetadata {
+            symbol: Some("target".to_string()),
+            kind: Some("function".to_string()),
+            lang: Some("rust".to_string()),
+            ..VectorMetadata::default()
+        },
+    }
+}
+
+/// A vector upsert round trips with every header field, and its body decodes to exactly the
+/// vectors it encoded, one per row in order.
+#[test]
+fn a_vector_upsert_and_its_answer_round_trip() {
+    let batch = VectorUpsert {
+        store: code_store(4),
+        rows: vec![code_row("c1", "h1"), code_row("c2", "h2")],
+    };
+    let encoded = encode_request(&Request::VectorUpsert(batch.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorUpsert(batch.clone())
+    );
+
+    let vectors = vec![vec![0.5, -0.25, 0.125, 1.0], vec![0.0, 0.0, 0.0, -1.0]];
+    let body = encode_vectors(&vectors);
+    assert_eq!(batch.body_len().expect("a body length"), body.len());
+    assert_eq!(batch.vectors(&body).expect("the vectors"), vectors);
+
+    let answer = VectorUpsertResult { rows: 2 };
+    let encoded = encode_response(&Response::VectorUpserted(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorUpserted(answer)
+    );
+}
+
+/// A search round trips with its limit and current-view filter, and its one query vector decodes
+/// from the body.
+#[test]
+fn a_vector_search_and_its_answer_round_trip() {
+    let search = VectorSearch {
+        store: code_store(4),
+        limit: 20,
+        filter: VectorFilter {
+            parents: Some(vec!["h1".to_string(), "h2".to_string()]),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorSearch(search.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorSearch(search.clone())
+    );
+
+    let query = vec![0.25, -0.5, 0.75, 1.0];
+    let body = encode_vectors(std::slice::from_ref(&query));
+    assert_eq!(search.query(&body).expect("the query vector"), query);
+
+    let answer = VectorSearchResult {
+        hits: vec![VectorHit {
+            id: "c1".to_string(),
+            parent: Some("h1".to_string()),
+            path: Some("crates/core/src/lib.rs".to_string()),
+            span: VectorSpan {
+                byte_start: 10,
+                byte_end: 24,
+                line_start: Some(2),
+                line_end: Some(3),
+            },
+            text: None,
+            metadata: VectorMetadata {
+                symbol: Some("target".to_string()),
+                kind: Some("function".to_string()),
+                lang: Some("rust".to_string()),
+                ..VectorMetadata::default()
+            },
+            distance: Some(0.5),
+        }],
+    };
+    let encoded = encode_response(&Response::VectorSearched(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorSearched(answer)
+    );
+}
+
+/// A delete round trips its keys and its memory identity filter, and its answer round trips the
+/// count.
+#[test]
+fn a_vector_delete_and_its_answer_round_trip() {
+    let delete = VectorDelete {
+        store: VectorStoreRef {
+            store: VectorStore::Memory,
+            dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        keys: vec!["group\u{1}individual\u{1}agent-1\u{1}note".to_string()],
+        filter: VectorFilter {
+            scope: Some("g1".to_string()),
+            visibility: Some("individual".to_string()),
+            owner: Some("agent-1".to_string()),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorDelete(delete.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorDelete(delete));
+
+    let answer = VectorDeleteResult { deleted: 1 };
+    let encoded = encode_response(&Response::VectorDeleted(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorDeleted(answer)
+    );
+}
+
+/// A stats question round trips its dataset, and its answer the recorded dimension, model, row
+/// count and store version.
+#[test]
+fn a_vector_stats_and_its_answer_round_trip() {
+    let stats = VectorStats { store: code_store(384) };
+    let encoded = encode_request(&Request::VectorStats(stats.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorStats(stats));
+
+    let answer = VectorStatsResult {
+        dim: 384,
+        model: "fast".to_string(),
+        rows: 42,
+        store_version: 1001,
+    };
+    let encoded = encode_response(&Response::VectorStated(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorStated(answer)
+    );
+}
+
+/// A present question round trips its keys, and its answer the subset that has a row — in request
+/// order, which is what a caller zips against.
+#[test]
+fn a_vector_present_and_its_answer_round_trip() {
+    let present = VectorPresent {
+        store: code_store(384),
+        keys: vec!["h2".to_string(), "h1".to_string(), "h-absent".to_string()],
+    };
+    let encoded = encode_request(&Request::VectorPresent(present.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorPresent(present)
+    );
+
+    let answer = VectorPresented {
+        present: vec!["h2".to_string(), "h1".to_string()],
+    };
+    let encoded = encode_response(&Response::VectorPresented(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorPresented(answer)
+    );
+}
+
+/// A stamps question round trips its keys, and its answer one `(id, updated_at)` per row that has
+/// one: a key with no row is absent from the list rather than stamped 0.
+#[test]
+fn a_vector_stamps_and_its_answer_round_trip() {
+    let identity = "g1\u{1}group\u{1}\u{1}note".to_string();
+    let stamps = VectorStamps {
+        store: VectorStoreRef {
+            store: VectorStore::Memory,
+            dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        keys: vec![identity.clone(), "g1\u{1}group\u{1}\u{1}gone".to_string()],
+    };
+    let encoded = encode_request(&Request::VectorStamps(stamps.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorStamps(stamps));
+
+    let answer = VectorStamped {
+        stamps: vec![VectorStamp {
+            id: identity,
+            updated_at: 1_763_000_000_000_000,
+        }],
+    };
+    let encoded = encode_response(&Response::VectorStamped(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorStamped(answer)
+    );
+}
+
+/// A clear round trips the filter it removes by, and its answer the count the store reported.
+#[test]
+fn a_vector_clear_and_its_answer_round_trip() {
+    let clear = VectorClear {
+        store: VectorStoreRef {
+            store: VectorStore::Memory,
+            dir: "/data/basemind/cache/groups/g1/code-lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        filter: VectorFilter {
+            scope: Some("g1".to_string()),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorClear(clear.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::VectorClear(clear));
+
+    let answer = VectorCleared { deleted: 3 };
+    let encoded = encode_response(&Response::VectorCleared(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorCleared(answer)
+    );
+}
+
+/// A lexical question round trips its text, limit, fuzzy flag and filter in the header, and its
+/// answer the ranked hits — best first, with no distance, because the order is the score.
+#[test]
+fn a_vector_lexical_and_its_answer_round_trip() {
+    let lexical = VectorLexical {
+        store: VectorStoreRef {
+            store: VectorStore::Documents,
+            dir: "/data/basemind/cache/groups/g1/lance/fast-384-1a2b3c4d".to_string(),
+            model: "fast".to_string(),
+            dim: 384,
+        },
+        text: "installing the printer".to_string(),
+        limit: 10,
+        fuzzy: true,
+        filter: VectorFilter {
+            parents: Some(vec!["doc-a".to_string()]),
+            ..VectorFilter::default()
+        },
+    };
+    let encoded = encode_request(&Request::VectorLexical(lexical.clone())).expect("encode");
+    assert_eq!(
+        decode_request(&encoded).expect("decode"),
+        Request::VectorLexical(lexical)
+    );
+
+    let answer = VectorLexed {
+        hits: vec![
+            VectorHit {
+                id: "doc-a\u{1}0".to_string(),
+                parent: None,
+                path: None,
+                span: VectorSpan::default(),
+                text: None,
+                metadata: VectorMetadata::default(),
+                distance: None,
+            },
+            VectorHit {
+                id: "doc-a\u{1}2".to_string(),
+                parent: None,
+                path: None,
+                span: VectorSpan::default(),
+                text: None,
+                metadata: VectorMetadata::default(),
+                distance: None,
+            },
+        ],
+    };
+    let encoded = encode_response(&Response::VectorLexed(answer.clone())).expect("encode");
+    assert_eq!(
+        decode_response(&encoded).expect("decode"),
+        Response::VectorLexed(answer)
+    );
+}
+
+/// A store kind the protocol does not name is refused: a default would write a row into the wrong
+/// dataset, so an unknown name must never decode.
+#[test]
+fn an_unknown_vector_store_is_refused_not_defaulted() {
+    let value = serde_json::json!({
+        "vector_stats": {
+            "store": {"store": "blobs", "dir": "/d", "model": "fast", "dim": 4}
+        }
+    });
+    let bytes = rmp_serde::to_vec_named(&value).expect("encode");
+    assert!(
+        decode_request(&bytes).is_err(),
+        "a store kind the protocol does not name decoded successfully"
+    );
+
+    // The named kinds do decode, so the refusal is about the unknown one and not the shape.
+    for store in ["code", "memory", "documents"] {
+        let value = serde_json::json!({
+            "vector_stats": {
+                "store": {"store": store, "dir": "/d", "model": "fast", "dim": 4}
+            }
+        });
+        let bytes = rmp_serde::to_vec_named(&value).expect("encode");
+        assert!(decode_request(&bytes).is_ok(), "{store} must decode");
+    }
+}
+
+/// The body is exactly `rows × dim × 4` bytes: shorter or longer than the header declares is a
+/// refused call, never a partial write.
+#[test]
+fn a_vector_body_of_another_length_is_refused() {
+    let batch = VectorUpsert {
+        store: code_store(4),
+        rows: vec![code_row("c1", "h1"), code_row("c2", "h2")],
+    };
+    let declared = batch.body_len().expect("a declared length");
+    assert_eq!(declared, 2 * 4 * 4);
+
+    let short = vec![0u8; declared - 4];
+    let long = vec![0u8; declared + 4];
+    let exact = vec![0u8; declared];
+    assert_eq!(
+        batch.vectors(&short),
+        Err(VectorBodyError::Short {
+            declared,
+            actual: declared - 4,
+        })
+    );
+    assert_eq!(
+        batch.vectors(&long),
+        Err(VectorBodyError::Long {
+            declared,
+            actual: declared + 4,
+        })
+    );
+    assert!(
+        batch.vectors(&exact).is_ok(),
+        "a body of exactly the declared length is the batch"
+    );
+}
+
+/// A query carries exactly one vector, and a body of any other length is refused.
+#[test]
+fn a_query_body_of_another_length_is_refused() {
+    let search = VectorSearch {
+        store: code_store(4),
+        limit: 5,
+        filter: VectorFilter::default(),
+    };
+    assert_eq!(search.body_len().expect("a declared length"), 16);
+    assert_eq!(
+        search.query(&[0u8; 12]),
+        Err(VectorBodyError::Short {
+            declared: 16,
+            actual: 12,
+        })
+    );
+    assert_eq!(
+        search.query(&[0u8; 20]),
+        Err(VectorBodyError::Long {
+            declared: 16,
+            actual: 20,
+        })
+    );
+}
+
+/// A batch whose body reaches the frame cap is refused before it is built, and one just under the
+/// cap is accepted. The header and its length prefix travel beside the body, so a body filling the
+/// cap can never pack.
+#[test]
+fn a_vector_batch_at_the_frame_cap_is_refused() {
+    let per_row = 4096 * std::mem::size_of::<f32>();
+    let rows =
+        |count: usize| -> Vec<VectorRow> { (0..count).map(|index| code_row(&format!("c{index}"), "h")).collect() };
+
+    let at_cap = VectorUpsert {
+        store: code_store(4096),
+        rows: rows(MAX_PAYLOAD / per_row),
+    };
+    assert_eq!(
+        at_cap.body_len(),
+        Err(VectorBodyError::TooLarge {
+            bytes: MAX_PAYLOAD,
+            cap: MAX_PAYLOAD,
+        })
+    );
+
+    let under = VectorUpsert {
+        store: code_store(4096),
+        rows: rows(MAX_PAYLOAD / per_row - 1),
+    };
+    let declared = under.body_len().expect("a batch just under the cap");
+    assert_eq!(declared, MAX_PAYLOAD - per_row);
+    let body = vec![0u8; declared];
+    assert_eq!(under.vectors(&body).expect("the body").len(), MAX_PAYLOAD / per_row - 1);
+}
+
+/// A store that declares no dimensions cannot have a vector of that length, so both operations
+/// refuse it rather than answering an empty, plausible result.
+#[test]
+fn a_store_with_no_dimensions_is_refused() {
+    let batch = VectorUpsert {
+        store: code_store(0),
+        rows: Vec::new(),
+    };
+    assert_eq!(batch.body_len(), Err(VectorBodyError::ZeroDimension));
+    let search = VectorSearch {
+        store: code_store(0),
+        limit: 1,
+        filter: VectorFilter::default(),
+    };
+    assert_eq!(search.body_len(), Err(VectorBodyError::ZeroDimension));
+}
+
+/// The body is raw little-endian `f32`s, so every bit survives the trip, including a negative zero
+/// and a NaN payload a rounded encoding would rewrite.
+#[test]
+fn a_vector_body_keeps_every_bit() {
+    let vector = vec![0.0, -0.0, 1.0, f32::NAN, f32::from_bits(0x7fc0_0001), f32::MAX];
+    let search = VectorSearch {
+        store: code_store(vector.len() as u16),
+        limit: 1,
+        filter: VectorFilter::default(),
+    };
+    let body = encode_vectors(std::slice::from_ref(&vector));
+    assert_eq!(&body[..4], &0.0f32.to_le_bytes(), "the first coordinate, little-endian");
+    assert_eq!(
+        &body[4..8],
+        &(-0.0f32).to_le_bytes(),
+        "a negative zero keeps its sign bit"
+    );
+    let decoded = search.query(&body).expect("the query vector");
+    let bits = |values: &[f32]| values.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&decoded), bits(&vector));
 }

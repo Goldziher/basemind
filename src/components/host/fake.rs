@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use basemind_component_protocol::{
-    BatchFile, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome, FileOutcome, ModuleBatchResult,
-    ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response, WireEngine, WireFileFacts,
-    decode_request, encode_response,
+    BatchFile, Describe, EmbedBatchResult, ExtractBatchResult, ExtractOutcome, ExtractedChunk, ExtractedDocument,
+    FileOutcome, ModuleBatchResult, ModuleItem, PROTOCOL_VERSION, ProbeRecord, Request, ResolveBatchResult, Response,
+    WireEngine, WireFileFacts, decode_request, encode_response,
 };
 
 use super::sidecar::{OpenRequest, Sidecar};
@@ -238,11 +238,28 @@ impl FakeSidecar {
                 let items = batch
                     .files
                     .iter()
-                    .map(|file| ExtractOutcome::Extracted {
-                        text: format!("text of {}", file.path),
-                        pages: 0,
-                        ocr_pages: 0,
-                        warnings: Vec::new(),
+                    .map(|file| {
+                        let text = format!("text of {}", file.path);
+                        ExtractOutcome::Extracted(ExtractedDocument {
+                            chunks: vec![ExtractedChunk {
+                                byte_start: 0,
+                                byte_end: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                                text: text.clone(),
+                                source: None,
+                                line_start: Some(1),
+                                line_end: Some(1),
+                                section: Vec::new(),
+                            }],
+                            text,
+                            keywords: Vec::new(),
+                            entities: Vec::new(),
+                            summary: None,
+                            detected_languages: Vec::new(),
+                            languages: Vec::new(),
+                            pages: 0,
+                            ocr_pages: 0,
+                            warnings: Vec::new(),
+                        })
                     })
                     .collect();
                 return Ok(encode_response(&Response::Extracted(ExtractBatchResult {

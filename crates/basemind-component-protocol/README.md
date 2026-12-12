@@ -31,13 +31,19 @@ answers the handshake from the verified `component.json` alef installs beside th
 dispatches calls to that trait. It speaks alef's protocol 2 (binary frames) to a host that offers
 it and protocol 1 (JSON envelopes) otherwise.
 
-The wire carries five kinds of work: per-file `Resolve` facts, one `Index` that names the corpus a
+The wire carries six kinds of work: per-file `Resolve` facts, one `Index` that names the corpus a
 module resolver answers over (the repository's Python files), the module lookups the cross-file
 stitch asks (`ResolveModule`: which file does this specifier, or this `from … import x` submodule,
 name) with the repository-relative paths the component consulted, `Extract` (protocol 3): the
 document tier's text, page counts and warnings for a batch of documents, one outcome per file —
-extracted, declined, or failed with its reason, and `Embed` (protocol 4): a batch of texts and the
-model preset to vectorise them with, answered by one `f32` vector per text in request order.
+extracted, declined, or failed with its reason, `Embed` (protocol 4): a batch of texts and the
+model preset to vectorise them with, answered by one `f32` vector per text in request order, and
+the vector-store operations (protocol 6, ADR-0065): `VectorUpsert`, `VectorSearch`, `VectorDelete`
+and `VectorStats` against a dataset the `semantic` helper owns. Each names the dataset by its
+absolute directory, model and dimension, so an index the core wrote opens in place and nothing
+re-embeds. A batch's vectors travel in the frame body as concatenated little-endian `f32`s — the
+header carries one row of identity per vector and the body exactly `rows × dim × 4` bytes — and a
+body that is short, overrunning or at the 16 MiB frame cap is refused.
 
 `schemas/component-protocol.json` is generated from the message types (`--features schemars`) and
 is kept in step by `tests/schema.rs`.

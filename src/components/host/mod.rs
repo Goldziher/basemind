@@ -33,7 +33,6 @@
 //!   make a per-root child meaningful.
 
 mod admission;
-#[cfg(feature = "documents")]
 mod documents;
 mod proxy;
 mod rss;
@@ -45,12 +44,13 @@ mod supervisor;
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod fault_tests;
+#[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
 pub use admission::{HelperMemoryProbe, probe_setting};
-#[cfg(feature = "documents")]
 pub use documents::DocumentHelperProxy;
 /// Only the daemon reads a fallback reason back, and only a comms build has one.
 #[cfg(all(feature = "comms", any(unix, windows)))]

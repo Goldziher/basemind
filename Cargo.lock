@@ -866,6 +866,7 @@ dependencies = [
  "base64 0.23.1",
  "basemind",
  "basemind-agents",
+ "basemind-component-conformance",
  "basemind-component-protocol",
  "basemind-engine",
  "blake3",
@@ -952,7 +953,11 @@ dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
  "blake3",
+ "memchr",
+ "serde",
+ "serde_json",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "xberg",
 ]
 
@@ -991,6 +996,8 @@ version = "0.0.0"
 dependencies = [
  "basemind-component-conformance",
  "basemind-component-protocol",
+ "basemind-engine",
+ "tempfile",
  "xberg",
 ]
 
@@ -1002,7 +1009,6 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "basemind-component-documents",
- "basemind-component-semantic",
  "basemind-stack-graphs",
  "basemind-tree-sitter-graph",
  "basemind-tree-sitter-stack-graphs",

@@ -230,3 +230,8 @@ blake3 = "ac0a64c9c8e7b400eb1487816c82b0362b56af5a4335ddbc6e77f2d25295029f"
 number = 63
 status = "accepted"
 blake3 = "5d6fe9dcf0b20ea5fe724b917bf2fed5eee310e27a23e923e165e021ee4c6afc"
+
+[adrs."docs/adr/0065-the-semantic-helper-owns-the-vector-store.md"]
+number = 65
+status = "accepted"
+blake3 = "0a89aa3ac600d9c536d07508efd48ee57eb7d35638409174551e64cbc8bf4c62"

@@ -82,6 +82,7 @@ and `queued` under `admission`.
 | `BASEMIND_RELEASE_BASE_URL` | GitHub | launcher, CLI, daemon | Download releases and component archives from a mirror instead of GitHub (`https://`, `file:///` or a loopback `http://` URL; layout in `docs/network.md`). |
 | `BASEMIND_COMPONENT_STORE` | none | CLI, daemon | Read-only component stores searched before the cache, separated like `PATH`. Each is verified once per process, on first use, never written, and refused when another user could replace its contents. |
 | `BASEMIND_COMPONENT_CACHE` | `<data home>/components` | CLI, daemon | Writable component cache root. An override runs without alef's verified stamp. |
+| `BASEMIND_COMPONENT_VECTOR_STORE` | unset | CLI, daemon | Route a workspace's vector reads through the installed `semantic` component instead of this build's LanceDB store. Off by default: the scan still writes its rows locally until the write path moves, so only the #854 acceptance run and the retrieval benchmark set it. |
 
 `HF_ENDPOINT` redirects the Hugging Face model downloads (default `https://huggingface.co`) and
 `TREE_SITTER_LANGUAGE_PACK_MANIFEST_URL` the grammar manifest (`https://` or `file://`), for a

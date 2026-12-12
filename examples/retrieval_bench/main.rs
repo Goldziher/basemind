@@ -8,17 +8,21 @@
 //! retrieval_bench build <A|B|C> <ingest|index|append|optimize> <corpus-dir> <store-dir>
 //! retrieval_bench query <A|B|C> <corpus-dir> <store-dir> --selectivity <1|10|100> --live <100|90|50>
 //!                       --state <base|appended|optimized> [--key-list <count>]
+//! retrieval_bench engine <repo> <queries-file> [--hits <n>]
 //! retrieval_bench probe <nulls|fts-no-index> <scratch-dir>
 //! retrieval_bench probe inlist <corpus-dir> <store-dir> --keys <count>
 //! ```
 //!
 //! One process per measurement, so peak RSS and the cold open are clean; `benchmarks/retrieval/run.sh`
 //! drives the matrix. Every measurement is one NDJSON line on stdout. Every directory is an explicit
-//! argument: the harness never resolves basemind's data home.
+//! argument: the harness never resolves basemind's data home — except `engine`, which scans a real
+//! repository into it (`BASEMIND_DATA_HOME`) because the engine's own store is what it measures.
 #![cfg(feature = "documents")]
 
 mod backend;
 mod corpus;
+#[cfg(feature = "code-search")]
+mod engine_mode;
 mod fjall_flat;
 mod lance_flat;
 mod lance_indexed;
@@ -92,6 +96,18 @@ enum Command {
         k: usize,
         #[command(flatten)]
         knobs: Knobs,
+    },
+    /// Scan a real repository and rank the semantic lane through the vector store the workspace
+    /// selected (ADR-0065): this build's LanceDB store, or the `semantic` helper's when
+    /// `BASEMIND_COMPONENT_VECTOR_STORE=1` and the repository's `[components]` allows it.
+    #[cfg(feature = "code-search")]
+    Engine {
+        repo: PathBuf,
+        /// One query per line; `#` starts a comment.
+        queries: PathBuf,
+        /// Ranked hits reported per query.
+        #[arg(long, default_value_t = 10)]
+        hits: usize,
     },
     Probe {
         #[command(subcommand)]
@@ -534,6 +550,8 @@ fn main() -> Result<()> {
             k,
             &knobs,
         ),
+        #[cfg(feature = "code-search")]
+        Command::Engine { repo, queries, hits } => engine_mode::run(&repo, &queries, hits),
         Command::Probe { probe } => {
             let result = match probe {
                 ProbeCommand::Nulls { scratch_dir } => probe::nulls(&scratch_dir)?,
