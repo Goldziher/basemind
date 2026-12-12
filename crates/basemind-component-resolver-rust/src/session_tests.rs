@@ -124,8 +124,10 @@ fn should_miss_on_a_submodule_lookup_without_asking_the_engine() {
 #[test]
 fn should_keep_answering_after_one_lookup_fails() {
     let mut fake = Fake::answering("a.rs", ITEM_OFFSET, "b.rs");
-    fake.answers
-        .insert(("broken.rs".to_owned(), "use x::".len()), Err(AnalyzerError::new("boom")));
+    fake.answers.insert(
+        ("broken.rs".to_owned(), "use x::".len()),
+        Err(AnalyzerError::new("boom")),
+    );
     let (dir, mut session) = session(fake, "");
     std::fs::write(dir.path().join("broken.rs"), "use x::y;\n").expect("broken.rs");
     let result = session.resolve(&[lookup("broken.rs", "x::y"), lookup("a.rs", "crate::b::Item")], far());
@@ -169,7 +171,12 @@ fn should_not_load_the_engine_while_switched_off() {
     let result = session.resolve(&[lookup("a.rs", "crate::b::Item")], far());
     assert_eq!(result.targets, [None]);
     assert_eq!(loads.load(Ordering::SeqCst), 0);
-    assert!(session.unavailable_reason().expect("a reason").contains("enabled is false"));
+    assert!(
+        session
+            .unavailable_reason()
+            .expect("a reason")
+            .contains("enabled is false")
+    );
 }
 
 #[test]
@@ -181,7 +188,12 @@ fn should_fall_back_when_the_corpus_exceeds_max_files() {
     let result = session.resolve(&[lookup("a.rs", "crate::b::Item")], far());
     assert_eq!(result.targets, [None]);
     assert_eq!(loads.load(Ordering::SeqCst), 0);
-    assert!(session.unavailable_reason().expect("a reason").contains("max_files = 1"));
+    assert!(
+        session
+            .unavailable_reason()
+            .expect("a reason")
+            .contains("max_files = 1")
+    );
 }
 
 #[test]
@@ -214,7 +226,12 @@ fn should_fall_back_when_the_load_outlasts_its_budget() {
     session.budgets.load = Duration::from_millis(10);
     let result = session.resolve(&[lookup("a.rs", "crate::b::Item")], far());
     assert_eq!(result.targets, [None]);
-    assert!(session.unavailable_reason().expect("a reason").contains("load_timeout_secs"));
+    assert!(
+        session
+            .unavailable_reason()
+            .expect("a reason")
+            .contains("load_timeout_secs")
+    );
 }
 
 #[test]
@@ -247,7 +264,11 @@ fn should_fall_back_without_a_root() {
 #[test]
 fn should_keep_its_configuration_when_a_payload_is_refused() {
     let (_dir, mut session) = session(Fake::default(), "");
-    assert!(session.configure("[code_intel.rust_analyzer]\nmax_files = 0\n").is_err());
+    assert!(
+        session
+            .configure("[code_intel.rust_analyzer]\nmax_files = 0\n")
+            .is_err()
+    );
     assert!(session.settings.enabled);
 }
 

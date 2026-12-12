@@ -79,7 +79,10 @@ impl<L: Loader> RustComponent<L> {
         let mut state = self.state.lock().expect("the session lock");
         match request {
             Request::Configure(configure) => {
-                state.session.configure(&configure.toml).map_err(ComponentCallError::new)?;
+                state
+                    .session
+                    .configure(&configure.toml)
+                    .map_err(ComponentCallError::new)?;
                 state.config_id = configure.config_id;
                 Ok(Response::Configured)
             }
@@ -98,9 +101,7 @@ impl<L: Loader> RustComponent<L> {
             | Request::VectorStats(_)
             | Request::VectorPresent(_)
             | Request::VectorStamps(_)
-            | Request::VectorClear(_) => Err(ComponentCallError::new(
-                "resolver-rust answers module lookups only",
-            )),
+            | Request::VectorClear(_) => Err(ComponentCallError::new("resolver-rust answers module lookups only")),
         }
     }
 

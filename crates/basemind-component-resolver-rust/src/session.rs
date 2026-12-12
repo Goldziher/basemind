@@ -137,7 +137,10 @@ impl<L: Loader> Session<L> {
         match analyzer.definition_file(&lookup.importer, offset) {
             Ok(target) => target.filter(|file| self.indexed.contains(file)),
             Err(error) => {
-                eprintln!("resolver-rust: resolving {} in {}: {error}", lookup.specifier, lookup.importer);
+                eprintln!(
+                    "resolver-rust: resolving {} in {}: {error}",
+                    lookup.specifier, lookup.importer
+                );
                 None
             }
         }

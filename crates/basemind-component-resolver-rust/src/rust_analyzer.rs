@@ -33,8 +33,9 @@ impl Loader for RustAnalyzerLoader {
             num_worker_threads: 1,
             proc_macro_processes: 1,
         };
-        let (database, vfs, _proc_macro_client) = load_workspace_at(root, &cargo, &load, &|_| {})
-            .map_err(|error| AnalyzerError::new(format!("loading the Cargo workspace at {}: {error:#}", root.display())))?;
+        let (database, vfs, _proc_macro_client) = load_workspace_at(root, &cargo, &load, &|_| {}).map_err(|error| {
+            AnalyzerError::new(format!("loading the Cargo workspace at {}: {error:#}", root.display()))
+        })?;
         // rust-analyzer joins the root onto the working directory without canonicalising it, and the
         // paths its file table returns are spelled that way.
         let root = std::env::current_dir()

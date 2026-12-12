@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use basemind_component_protocol::{
-    BasemindComponent, Configure, ModuleBatch, ModuleIndex, ModuleItem, PROTOCOL_VERSION, Request, ResolveBatch, Response,
-    decode_describe, decode_response, encode_request,
+    BasemindComponent, Configure, ModuleBatch, ModuleIndex, ModuleItem, PROTOCOL_VERSION, Request, ResolveBatch,
+    Response, decode_describe, decode_response, encode_request,
 };
 use tempfile::TempDir;
 
@@ -101,10 +101,7 @@ fn should_resolve_through_the_engine_once_configured_and_indexed() {
     let component = RustComponent::new(AlwaysB);
     configure(&component, 7, dir.path(), true);
     index(&component);
-    assert_eq!(
-        targets(call(&component, batch(ENGINE, 7))),
-        [Some("b.rs".to_owned())]
-    );
+    assert_eq!(targets(call(&component, batch(ENGINE, 7))), [Some("b.rs".to_owned())]);
 }
 
 #[test]
@@ -156,12 +153,16 @@ fn should_refuse_a_malformed_configure_payload() {
 #[test]
 fn should_refuse_a_request_that_is_not_a_module_lookup() {
     let component = RustComponent::new(AlwaysB);
-    let error = call(&component, Request::Resolve(ResolveBatch {
+    let error = call(
+        &component,
+        Request::Resolve(ResolveBatch {
             config_id: 0,
             engine: ENGINE.to_owned(),
             threads: 0,
             files: Vec::new(),
-        })).unwrap_err();
+        }),
+    )
+    .unwrap_err();
     assert!(error.contains("module lookups only"), "{error}");
 }
 
