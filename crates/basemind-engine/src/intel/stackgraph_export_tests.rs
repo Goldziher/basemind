@@ -91,3 +91,18 @@ int nested(void) { int inside = 1; return inside; }\n";
         ]
     );
 }
+
+#[test]
+fn cpp_file_scope_names_without_static_are_exports_and_namespace_members_are_not() {
+    let src = "namespace util { int hidden = 1; }\nclass Widget { int member; };\nstruct Point { int x; };\n\
+enum Color { Red };\nusing Id = int;\ntemplate <typename T> class Box { };\n\
+template <typename T> T twice(T value) { return value; }\nstatic int internal() { return 1; }\n\
+int shown() { return 2; }\nint prototype(int);\nclass Forward;\n";
+    let Some(names) = export_names("cpp", src) else {
+        return;
+    };
+    assert_eq!(
+        names,
+        ["Box", "Color", "Id", "Point", "Widget", "prototype", "shown", "twice", "util"]
+    );
+}

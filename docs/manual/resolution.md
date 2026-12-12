@@ -114,6 +114,24 @@ the rows per grade, before any filter.
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
   a header is not found: a quoted `#include` is a file edge of the import graph (a system include
   is not), and the file's non-`static` file-scope names are its exports.
+- **C++.** Stack-graphs rules bind within one file with the C rules plus namespaces, classes,
+  templates, lambdas, references and qualification: functions, variables (structured bindings and
+  range-`for` variables too), parameters, typedefs, aliases, classes, structs, unions, enums,
+  enumerators, template parameters and macros, with function, block, `for`, `if`, `while`, `switch`,
+  `catch`, lambda and template scoping; a declaration in an `if`, `while`, `switch` or `for` header
+  belongs to that statement. A namespace body, a class body and the file see all of their own names.
+  `ns::f`, `Class::member` and `a::b::f` bind only to what the qualifier holds (a qualifier is looked up
+  where the name is written), `v.field`, `p->field`, `r.field` and `a[i].field` resolve through a
+  variable, parameter or field whose declared type is a class, struct, typedef or alias of the file, also
+  qualified or a template instance, and a method called on one binds to its declaration in the class. The
+  body of a function written outside its class (`T C::f() {}`) sees the members of `C` before the
+  scopes around it. A class that lists a base class sees no name outside its own body, and a name
+  inherited from a base is not found, so such a use stays unresolved rather than binding to an unrelated
+  name. Not modelled: overload resolution (an overload set binds as a whole), argument-dependent lookup,
+  `using` declarations and directives, namespace aliases, `namespace a::b {}`, a namespace reopened in
+  the same file, member initializers, `this`, `auto` and `C<T>::` members. A quoted `#include` is a file
+  edge of the import graph, and the file's non-`static` file-scope names, classes and namespaces are
+  its exports.
 - **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
   variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,

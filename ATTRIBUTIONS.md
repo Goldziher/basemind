@@ -53,7 +53,7 @@ Terraform, Go, Starlark and Protocol Buffers.
     stanza requires a `parameters` field and so skipped it).
   - an assignment now carries an `.output` flowing from its right side, so a chained assignment
     (`a = b = c`, which nests) no longer references an undefined `.output` on the inner assignment.
-- `src/intel/tsg/bash.tsg`, `csharp.tsg`, `hcl.tsg`, `go.tsg`, `c.tsg`, `starlark.tsg` and `proto.tsg` are
+- `src/intel/tsg/bash.tsg`, `csharp.tsg`, `hcl.tsg`, `go.tsg`, `c.tsg`, `cpp.tsg`, `starlark.tsg` and `proto.tsg` are
   written for basemind against the pinned grammars. They reuse the global declarations and attribute shorthand block that the
   stack-graphs rule files and tsg_indexer share, and are credited as such in their headers.
 

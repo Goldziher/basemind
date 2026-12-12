@@ -1,6 +1,6 @@
 //! Stack-graph resolution engine (feature `code-intel-stack`).
 //!
-//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
+//! Turns a Python, Java, Bash, C#, HCL, Terraform, Go, C, C++, Starlark or Protocol Buffers file into precise intra-file `FileResolvedRefs` by executing the
 //! vendored `.tsg` name-binding rules against the file's tree-sitter parse tree, building a
 //! per-file `StackGraph`, and running the `ForwardPartialPathStitcher` to resolve every
 //! reference node to the definition node(s) it binds to *within the same file*.
@@ -75,13 +75,16 @@ const HCL_TSG: &str = include_str!("tsg/hcl.tsg");
 const GO_TSG: &str = include_str!("tsg/go.tsg");
 /// The C name-binding rules. `#include` imports and file-scope exports are the extractor's.
 const C_TSG: &str = include_str!("tsg/c.tsg");
+/// The C++ name-binding rules, an extension of the C rules. `#include` imports and file-scope
+/// exports are the extractor's.
+const CPP_TSG: &str = include_str!("tsg/cpp.tsg");
 /// The Starlark name-binding rules. `load()` imports are the extractor's, not this ruleset's.
 const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 /// The Protocol Buffers name-binding rules. `import` statements are the file-import graph's.
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 10] = [
+const TSG_LANGS: [&str; 11] = [
     "python",
     "java",
     "bash",
@@ -90,6 +93,7 @@ const TSG_LANGS: [&str; 10] = [
     "terraform",
     "go",
     "c",
+    "cpp",
     "starlark",
     "proto",
 ];
@@ -149,6 +153,7 @@ fn tsg_source(lang: LangId) -> Option<String> {
         "hcl" | "terraform" => Some(normalize_newlines(HCL_TSG)),
         "go" => Some(normalize_newlines(GO_TSG)),
         "c" => Some(normalize_newlines(C_TSG)),
+        "cpp" => Some(normalize_newlines(CPP_TSG)),
         "starlark" => Some(normalize_newlines(STARLARK_TSG)),
         "proto" => Some(normalize_newlines(PROTO_TSG)),
         _ => None,
@@ -738,7 +743,7 @@ fn build_import_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
              (import_statement name: (aliased_import name: (dotted_name) @module alias: (identifier) @local))"
         }
         "java" => "(import_declaration (scoped_identifier name: (identifier) @local @imported) @module)",
-        "c" => "(preproc_include path: (string_literal (string_content) @module))",
+        "c" | "cpp" => "(preproc_include path: (string_literal (string_content) @module))",
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
@@ -779,7 +784,28 @@ const C_EXPORTS: &str = "\
 (translation_unit (preproc_def name: (identifier) @export))\n\
 (translation_unit (preproc_function_def name: (identifier) @export))";
 
+/// What a C++ file declares at file scope beyond [`C_EXPORTS`]: classes, structs, unions and enums
+/// written with a body, namespaces, aliases, and the same under a `template`. A name inside a
+/// namespace is not listed.
+const CPP_EXPORTS: &str = "\
+(translation_unit [\n\
+    (class_specifier name: (type_identifier) @export body: (_))\n\
+    (struct_specifier name: (type_identifier) @export body: (_))\n\
+    (union_specifier name: (type_identifier) @export body: (_))\n\
+    (enum_specifier name: (type_identifier) @export body: (_))\n\
+    (declaration type: (class_specifier name: (type_identifier) @export body: (_)))\n\
+    (declaration type: (struct_specifier name: (type_identifier) @export body: (_)))\n\
+    (declaration type: (union_specifier name: (type_identifier) @export body: (_)))\n\
+    (declaration type: (enum_specifier name: (type_identifier) @export body: (_)))\n\
+    (namespace_definition name: (namespace_identifier) @export)\n\
+    (alias_declaration name: (type_identifier) @export)\n\
+    (template_declaration (class_specifier name: (type_identifier) @export body: (_)))\n\
+    (template_declaration (struct_specifier name: (type_identifier) @export body: (_)))\n\
+    (template_declaration \
+        (function_definition declarator: (function_declarator declarator: (identifier) @export)))])";
+
 fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
+    let cpp_exports = format!("{C_EXPORTS}\n{CPP_EXPORTS}");
     let src = match lang {
         "python" => {
             "(module (function_definition name: (identifier) @export))\n\
@@ -809,6 +835,7 @@ fn build_export_query(lang: LangId) -> Option<Arc<tree_sitter::Query>> {
                 (enum_declaration name: (identifier) @export)]))"
         }
         "c" => C_EXPORTS,
+        "cpp" => cpp_exports.as_str(),
         _ => return None,
     };
     let ts_language = crate::lang::language(lang).ok()?;
