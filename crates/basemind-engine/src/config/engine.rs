@@ -315,11 +315,20 @@ pub struct ModelPolicy {
     /// Base directory of the Hugging Face model cache (`BASEMIND_MODEL_CACHE_DIR`). `None` keeps
     /// the Hugging Face client's own location (`HF_HUB_CACHE`, `HF_HOME`, the platform cache).
     pub cache_dir: Option<PathBuf>,
+    /// Never download a model (`BASEMIND_OFFLINE`, `HF_HUB_OFFLINE`). The embedder and the
+    /// reranker refuse to load a model missing from the cache with an error naming it and
+    /// `basemind models prefetch`, and a prefetch is refused; a model already cached still serves.
+    pub offline: bool,
 }
 
 /// The configured model cache directory, if any.
 pub fn model_cache_dir() -> Option<PathBuf> {
     with(|config| config.models.cache_dir.clone())
+}
+
+/// The installed model policy.
+pub fn model_policy() -> ModelPolicy {
+    with(|config| config.models.clone())
 }
 
 /// Operator grants. A repository's own `basemind.toml` can ask for each of these but never grant

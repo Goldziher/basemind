@@ -35,7 +35,6 @@ impl Store {
     ///
     /// The retrieval tier asks it before the embedder compiled into the core: no embedder at all, a
     /// failure, or an answer of the wrong shape embeds that batch in process (ADR-0063, #857).
-    #[cfg(feature = "intelligence")]
     #[must_use]
     pub fn embedder(&self) -> Option<&std::sync::Arc<dyn crate::embed_seam::Embedder>> {
         self.embedder.as_ref()
@@ -45,7 +44,6 @@ impl Store {
     ///
     /// Set once per store, when the host opens the workspace and knows which components are
     /// installed; the production wiring is [`Store::open`]'s host lookup.
-    #[cfg(feature = "intelligence")]
     #[must_use]
     pub fn with_embedder(mut self, embedder: std::sync::Arc<dyn crate::embed_seam::Embedder>) -> Self {
         self.embedder = Some(embedder);
