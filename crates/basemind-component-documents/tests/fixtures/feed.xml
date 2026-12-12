@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Ground station status</title>
+  <entry>
+    <title>Pass schedule updated</title>
+    <summary>The evening pass moved to 19:40 UTC after the antenna swap.</summary>
+  </entry>
+  <entry>
+    <title>Antenna swap complete</title>
+    <summary>Both dishes are back on the network and tracking.</summary>
+  </entry>
+</feed>

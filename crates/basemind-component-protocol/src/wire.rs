@@ -323,6 +323,12 @@ pub struct ExtractedChunk {
     /// Heading trail the chunk sits under, outermost first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub section: Vec<String>,
+    /// First page the chunk covers, 1-based; paged formats only (PDF, Office).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_start: Option<u32>,
+    /// Last page the chunk covers, 1-based; paged formats only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_end: Option<u32>,
 }
 
 /// One keyword an [`ExtractedDocument`] carries.
