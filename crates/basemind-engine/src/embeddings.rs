@@ -5,6 +5,8 @@ mod component_seam_tests;
 mod failure;
 mod load_failure;
 mod model_key;
+#[cfg(test)]
+mod offline_tests;
 mod pool;
 #[cfg(any(feature = "documents", feature = "code-search"))]
 mod reranker;
@@ -371,6 +373,7 @@ impl SharedEmbedder {
                 .ok_or_else(|| embed_failure(&anyhow!("the semantic component returned no vector")));
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
+        self.require_cached()?;
         let (config, model, text) = (self.config.clone(), self.model_name.clone(), text.to_string());
         load_failure::remember(
             &self.model_name,
@@ -444,6 +447,7 @@ impl SharedEmbedder {
             return Ok(vectors);
         }
         load_failure::recent(&self.model_name).map_err(|error| embed_failure(&error))?;
+        self.require_cached()?;
         embed_in_windows(texts, self.config.batch_size, self.batch_tokens, |window| {
             let (config, model) = (self.config.clone(), self.model_name.clone());
             let owned: Vec<String> = window.iter().map(|t| (*t).to_string()).collect();
@@ -458,6 +462,17 @@ impl SharedEmbedder {
             load_failure::remember(&self.model_name, outcome)
         })
         .map_err(|error| embed_failure(&error))
+    }
+
+    /// Refuse the model call when the model policy is offline and the model is not cached, so no
+    /// download starts.
+    fn require_cached(&self) -> Result<(), RetrievalError> {
+        crate::model_cache::require_cached(
+            &crate::config::engine::model_policy(),
+            crate::models::ModelKind::Embedding,
+            &self.model_name,
+        )
+        .map_err(|error| RetrievalError::ModelUnavailable(error.to_string()))
     }
 
     /// `texts` from an installed `semantic` helper, when one answers with the shape this embedder
