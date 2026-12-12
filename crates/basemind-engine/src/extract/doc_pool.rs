@@ -17,8 +17,14 @@
 //! resident set is counted in the footprint the admission gates sample ([`crate::worker_footprint`])
 //! until the worker is reaped, including when an idle one outlives its TTL.
 //!
-//! What it does not: the worker runs with this process's privileges, environment and filesystem view.
-//! It isolates faults, not hostile input. See the manual's "Isolating document extraction".
+//! Each worker also sandboxes itself ([`super::doc_sandbox`], `[documents] worker_sandbox`): it reads
+//! a fixed set of system paths and its own scratch directory, writes only that directory, and has
+//! no network or process creation. The pool stages each document into the worker's scratch
+//! directory before the request, so the sandbox, which cannot be widened, never has to name a
+//! document. A layer the platform lacks is reported in the worker's first answer and logged once.
+//!
+//! What it does not: the sandbox is per platform and partial where the platform has no mechanism, and
+//! the worker keeps this process's environment. See the manual's "Isolating document extraction".
 
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
@@ -29,6 +35,8 @@ use std::time::{Duration, Instant};
 
 use super::ExtractError;
 use super::doc::{DocConfig, Extracted};
+use super::doc_sandbox::{SandboxSetting, note_sandbox};
+use super::doc_sandbox_policy::SandboxSpec;
 use super::doc_worker::{RequestRef, Response, WORKER_SUBCOMMAND, decode, encode, read_frame, write_frame};
 use super::doc_worker_limits::WorkerLimits;
 use crate::worker_footprint::WorkerFootprint;
@@ -136,6 +144,10 @@ struct Worker {
     /// The ceilings the worker reported it really applied, from its first answer. `None` until the
     /// handshake arrives: without it a death cannot be attributed to a limit.
     applied: Option<WorkerLimits>,
+    /// What this worker is told to confine itself to: its scratch directory and the extra read roots.
+    sandbox: SandboxSpec,
+    /// Holds the scratch directory for as long as the worker lives.
+    _scratch: Option<tempfile::TempDir>,
     /// Set once the process has been reaped here, so a second reap never touches a reused pid.
     reaped: Option<Reaped>,
     served: usize,
@@ -146,7 +158,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(program: &Path) -> io::Result<Self> {
+    fn spawn(program: &Path, sandbox: &SandboxSetting) -> io::Result<Self> {
+        let (spec, scratch) = sandbox.spec_for_new_worker()?;
         let mut child = Command::new(program)
             .arg(WORKER_SUBCOMMAND)
             .stdin(Stdio::piped())
@@ -183,6 +196,8 @@ impl Worker {
             stdin,
             answers,
             applied: None,
+            sandbox: spec,
+            _scratch: scratch,
             reaped: None,
             served: 0,
             idle_since: Instant::now(),
@@ -266,8 +281,9 @@ impl Worker {
     fn read_ready(&mut self, limit: Duration) -> Result<(), Failure> {
         match self.answers.recv_timeout(limit) {
             Ok(Ok(Some(frame))) => match decode::<Response>(&frame) {
-                Ok(Response::Ready { applied }) => {
+                Ok(Response::Ready { applied, sandbox }) => {
                     self.applied = Some(applied);
+                    note_sandbox(&sandbox);
                     Ok(())
                 }
                 Ok(_) => {
@@ -477,6 +493,8 @@ struct Pool {
     size: usize,
     /// The ceilings every worker applies to itself.
     limits: WorkerLimits,
+    /// How each worker sandboxes itself.
+    sandbox: SandboxSetting,
     state: Mutex<State>,
     available: Condvar,
 }
@@ -487,12 +505,18 @@ impl Pool {
             program,
             size: size.max(1),
             limits,
+            sandbox: SandboxSetting::default(),
             state: Mutex::new(State {
                 idle: Vec::new(),
                 live: 0,
             }),
             available: Condvar::new(),
         }
+    }
+
+    fn with_sandbox(mut self, sandbox: SandboxSetting) -> Self {
+        self.sandbox = sandbox;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -515,7 +539,7 @@ impl Pool {
             if state.live < self.size {
                 state.live += 1;
                 drop(state);
-                return Worker::spawn(&self.program).map_err(|error| {
+                return Worker::spawn(&self.program, &self.sandbox).map_err(|error| {
                     self.release_slot();
                     Failure::new(
                         UNAVAILABLE,
@@ -579,13 +603,15 @@ impl Pool {
 fn pool() -> Result<&'static Pool, Failure> {
     static POOL: OnceLock<Result<Pool, String>> = OnceLock::new();
     POOL.get_or_init(|| {
-        let policy = crate::config::engine::with(|engine| engine.doc_isolation.clone());
+        let (policy, tessdata) =
+            crate::config::engine::with(|engine| (engine.doc_isolation.clone(), engine.ocr.tessdata_dir.clone()));
         let limits = WorkerLimits::from_policy(&policy);
         let program = match policy.program {
             Some(program) => program,
             None => std::env::current_exe().map_err(|error| format!("locate this executable: {error}"))?,
         };
-        Ok(Pool::new(program, policy.workers, limits))
+        let sandbox = SandboxSetting::new(policy.sandbox, &program, tessdata);
+        Ok(Pool::new(program, policy.workers, limits).with_sandbox(sandbox))
     })
     .as_ref()
     .map_err(|detail| Failure::new(UNAVAILABLE, detail.clone()))
@@ -602,14 +628,31 @@ fn answer_limit(config: &DocConfig) -> Duration {
 /// in this one, short of embedding.
 pub(crate) fn extract(path: &Path, mime_type: Option<&str>, config: &DocConfig) -> Result<Extracted, ExtractError> {
     let pool = pool().map_err(|failure| failure.into_error(path))?;
-    let request = encode(&RequestRef {
-        path,
+    let mut worker = pool.checkout().map_err(|failure| failure.into_error(path))?;
+    let staged = match pool.sandbox.stage(&worker.sandbox, path) {
+        Ok(staged) => staged,
+        Err(error) => {
+            pool.checkin(worker);
+            return Err(ExtractError::Document(format!(
+                "stage {} into the worker's sandbox: {error}",
+                path.display()
+            )));
+        }
+    };
+    let encoded = encode(&RequestRef {
+        path: staged.as_ref().map_or(path, |staged| staged.path()),
         mime_type,
         config,
         limits: pool.limits,
-    })
-    .map_err(|error| ExtractError::Document(format!("encode the extraction request: {error}")))?;
-    let mut worker = pool.checkout().map_err(|failure| failure.into_error(path))?;
+        sandbox: &worker.sandbox,
+    });
+    let request = match encoded {
+        Ok(request) => request,
+        Err(error) => {
+            pool.checkin(worker);
+            return Err(ExtractError::Document(format!("encode the extraction request: {error}")));
+        }
+    };
     let answer = match worker.call(&request, answer_limit(config)) {
         Ok(frame) => frame,
         Err(failure) => {
