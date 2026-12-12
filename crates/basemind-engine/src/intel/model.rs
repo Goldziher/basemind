@@ -58,7 +58,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 13: Starlark files record each `load()` symbol as an import and their public globals as exports,
 ///   and shell files record their functions as exports and the commands they left unbound (when they
 ///   `source` a script), which the `source` join binds across the scripts of the closure.
-pub const RESOLVE_EPOCH: u16 = 13;
+/// - 19: Protocol Buffers files resolve through `protox-parse` and the protoc scoping rules
+///   (`code-intel-proto`): their declarations are exports and the references no declaration of the
+///   file binds are [`UnboundRef`]s the import join binds across files.
+pub const RESOLVE_EPOCH: u16 = 19;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -68,6 +71,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// `protox-parse` descriptors joined by protoc's scoping rules (Protocol Buffers).
+    Protox,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// No engine produced facts for the file.
@@ -116,6 +121,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Protox => "protox",
             Self::Locals => "locals",
             Self::None => "none",
         }

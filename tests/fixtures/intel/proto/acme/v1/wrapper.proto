@@ -1,0 +1,5 @@
+syntax = "proto3";
+
+package acme.v1;
+
+import public "acme/v1/receipt.proto";

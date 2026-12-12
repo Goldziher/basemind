@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package acme.v1;
+
+import "common/money.proto";
+import "acme/v1/wrapper.proto";
+
+message Invoice {
+  message Line {
+    common.Money.Unit unit = 1;
+  }
+
+  common.Money total = 1;
+  .common.Money absolute = 2;
+  map<string, common.Money> by_currency = 3;
+  Line first = 4;
+  Status status = 5;
+}
+
+service Billing {
+  rpc Get(Invoice) returns (Invoice);
+  rpc Pay(common.Money) returns (Receipt);
+}
