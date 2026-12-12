@@ -94,6 +94,7 @@ fn only_an_import_public_statement_is_public() {
 }
 
 mod scan {
+    use crate::index::view::IndexView;
     use crate::config::ConfigV1;
     use crate::path::RelPath;
     use crate::scanner::{EmbedMode, ScanSource, scan};
