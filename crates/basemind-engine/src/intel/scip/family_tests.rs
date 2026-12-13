@@ -19,24 +19,6 @@ fn the_scheme_names_the_indexer() {
 }
 
 #[test]
-fn each_indexer_maps_to_a_toolchain_family() {
-    let known: Vec<&str> = crate::intel::external_index::toolchain::FAMILIES
-        .iter()
-        .map(|family| family.name)
-        .collect();
-    for indexer in [
-        Indexer::Python,
-        Indexer::Java,
-        Indexer::Clang,
-        Indexer::Dotnet,
-        Indexer::Ruby,
-        Indexer::Dart,
-    ] {
-        assert!(known.contains(&indexer.family_name()), "{indexer:?}");
-    }
-}
-
-#[test]
 fn implicit_calls_are_left_unspelled_at_uses_only() {
     // (symbol, language, name, definition, expected)
     let cases = [

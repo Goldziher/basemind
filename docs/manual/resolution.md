@@ -100,6 +100,11 @@ the rows per grade, before any filter.
   version satisfies, or that has a parse error is resolved by tree-sitter and reports `non_utf8`,
   `node_cap`, `unsupported` or `error`. `[code_intel] solidity_resolver = "tree-sitter"` skips
   Slang; changing it recomputes the Solidity files on the next scan. The engine reports as `slang`.
+- **Lua.** With the `code-intel-lua` feature (not in `full`), references inside a `.lua` file bind
+  through the EmmyLua analyzer: locals, upvalues, parameters and the globals the file defines.
+  A file that is not UTF-8, is over 512 KiB or has a syntax error resolves with tree-sitter `locals`
+  and reports why. `[code_intel] lua_resolver = "locals"` skips the analyzer. The engine reports as
+  `emmylua`.
 - **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
   imports, exports and re-exports come from ruff's scopes and bindings instead of tree-sitter
   queries. A name bound at module level under `if`, `try`/`except ImportError`, `for`, `while`,

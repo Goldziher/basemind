@@ -63,18 +63,6 @@ impl Indexer {
         }
     }
 
-    /// The toolchain family (`intel::external_index::toolchain::FAMILIES`) this indexer belongs to.
-    pub fn family_name(self) -> &'static str {
-        match self {
-            Self::Python => "python",
-            Self::Java => "java",
-            Self::Clang => "clang",
-            Self::Dotnet => "dotnet",
-            Self::Ruby => "ruby",
-            Self::Dart => "dart",
-        }
-    }
-
     /// Whether an occurrence of `name` is legitimately written without spelling it. `language` is the
     /// document's `language` field; `definition` tells a definition from a use. A definition is
     /// spelled unless the indexer anchors it on something else (a .NET constructor).

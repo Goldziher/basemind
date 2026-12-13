@@ -201,6 +201,7 @@ hook fires, so the engine never blocks a runtime thread.
 | `memory` | semantic search over memory notes |
 | `code-intel-js`, `code-intel-stack`, `code-intel-python`, `code-intel` | reference resolution for JavaScript and TypeScript, for stack-graph languages, for Python, and all three |
 | `code-intel-lua` | Lua reference resolution through the EmmyLua analyzer, selected by `[code_intel] lua_resolver` |
+| `code-intel-solidity` | Solidity reference resolution through Slang's binding graph, selected by `[code_intel] solidity_resolver` |
 | `comms` | the daemon-hosted code paths (shared outlines, scan queue); the daemon is in the `basemind` crate |
 | `unstable-internals` | the internal modules, in the documentation and the semver checks |
 | `test-support` | in-memory test doubles such as `MemoryBlobStore` |

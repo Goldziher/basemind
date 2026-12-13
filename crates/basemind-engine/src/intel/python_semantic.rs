@@ -576,7 +576,15 @@ impl<'a> Checker<'a> {
             Stmt::AnnAssign(assign) => assign.value.is_some(),
             _ => false,
         };
-        assigns_value && self.module_body.iter().any(|top| std::ptr::eq(top, stmt))
+        assigns_value && self.is_top_level(stmt)
+    }
+
+    /// Whether `stmt` is one of the module's own statements: a binary search by start offset, since
+    /// the body is in source order.
+    fn is_top_level(&self, stmt: &Stmt) -> bool {
+        self.module_body
+            .binary_search_by_key(&stmt.range().start(), |top| top.range().start())
+            .is_ok_and(|index| std::ptr::eq(&self.module_body[index], stmt))
     }
 
     /// Record the names a module-level `__all__` assignment lists.

@@ -178,7 +178,7 @@ fn bind_members(
             });
         } else if !declared.contains_key(call.class.as_bytes()) {
             out.imports.push(ImportEdge {
-                local: call.name.clone(),
+                local: key.clone(),
                 specifier: call.class.clone(),
                 imported: Some(key),
                 is_type: false,

@@ -19,8 +19,9 @@ every feature of the `basemind` crate and of `basemind-engine`; the
 | `documents-heic` | `documents-ocr` | HEIC and HEIF photos, decoded through libheif (with libde265) and then OCR'd like any raster image. Links the system libheif dynamically; needs libheif 1.19 or newer. | yes |
 | `documents-ner` | `documents` | ONNX named-entity recognition: `[documents.ner]` and the `entity` filter of `docs_search`. | yes |
 | `documents-ocr-paddle` | `documents-ocr` | PaddleOCR as an extra OCR stage. Source builds only; not in the published binaries. | no |
-| `code-search` | `code-intel-lua` | none | Lua reference resolution through the EmmyLua analyzer (`emmylua_code_analysis`): locals, upvalues, parameters and in-file globals. Tree-sitter `locals` is the fallback. Selected by `[code_intel] lua_resolver`. | no |
-| `intelligence` | Hybrid code search over indexed chunks: vector, BM25 and exact-symbol lanes (`code_search`, `basemind code chunk`, `basemind code context` seeds). | yes |
+| `code-search` | `intelligence` | Hybrid code search over indexed chunks: vector, BM25 and exact-symbol lanes (`code_search`, `basemind code chunk`, `basemind code context` seeds). | yes |
+| `code-intel-lua` | none | Lua reference resolution through the EmmyLua analyzer (`emmylua_code_analysis`): locals, upvalues, parameters and in-file globals. Tree-sitter `locals` is the fallback. Selected by `[code_intel] lua_resolver`. | no |
+| `code-intel-solidity` | none | Solidity reference resolution through Slang's binding graph (`slang_solidity`). Tree-sitter is the fallback. Selected by `[code_intel] solidity_resolver`. | yes |
 | `memory` | `intelligence` | Shared memory notes (`memory_save`, `memory_search`). | yes |
 | `comms` | none | Agent-to-agent comms: threads, per-agent inboxes and the `agent_post`, `agent_inbox` and `agent_threads` tools, the `basemind agent` and `workspace` commands, and the daemon's HTTP front-end. | yes |
 | `code-intel` | `code-intel-js`, `code-intel-stack`, `code-intel-python` | Precise, import-resolved references for JavaScript and TypeScript (oxc) and for Python and Java (stack graphs). See [Reference resolution](/manual/resolution/). | yes |

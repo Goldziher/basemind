@@ -8,11 +8,11 @@ is cleaned up.
 
 ## A Python resolver mode
 
-`[code_intel] python_resolver` (`stackgraph`, `hybrid` or `ty`; default `stackgraph`) picks the engines that
+`[code_intel] python_resolver` (`stackgraph`, `hybrid`, `ty` or `ruff`; default `stackgraph`) picks the engines that
 resolve Python names, and the resolve cache key carries it. `RESOLVE_EPOCH` is 29, so Python files re-resolve
 once at the next scan; the answers do not change under the default mode. Changing the mode re-resolves the
 Python files again and leaves every other language's facts alone. `hybrid` and `ty` need a build with the
-`code-intel-ty` feature; other builds resolve every mode as `stackgraph`.
+`code-intel-ty` feature and `ruff` needs `code-intel-python`; other builds resolve every mode as `stackgraph`.
 
 ## A `name_unique` resolution grade
 

@@ -229,3 +229,27 @@ fn this_inside_an_anonymous_class_is_not_the_enclosing_class() {
     assert!(refs.intra.is_empty(), "{:?}", refs.intra);
     assert!(member_imports(&refs).is_empty());
 }
+
+#[test]
+fn a_method_import_is_bound_under_its_class_key_so_it_cannot_shadow_a_function() {
+    let source = "<?php\nnamespace App;\nuse Lib\\Mailer;\nnew Mailer()->send();\n";
+    let refs = resolve_typed(source);
+    let locals: Vec<&str> = refs
+        .imports
+        .iter()
+        .filter(|import| import.imported.as_deref() == Some("Lib\\Mailer::send"))
+        .map(|import| import.local.as_str())
+        .collect();
+    assert_eq!(locals, ["Lib\\Mailer::send"]);
+}
+
+#[test]
+fn configure_selects_the_typed_tier_and_restores_the_default() {
+    configure(PhpResolver::MagoTyped);
+    let (typed_on, typed_stamp) = (typed(), stamp());
+    configure(PhpResolver::Mago);
+    assert!(typed_on);
+    assert_eq!(typed_stamp, stamp_for(true, true));
+    assert!(!typed());
+    assert_eq!(stamp(), stamp_for(true, false));
+}
