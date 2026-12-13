@@ -232,10 +232,11 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   qualified interface as an inheritance edge, not only a bare name.
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
-/// - 32 (only in a build with the `sql-ast` feature, which keeps 31 otherwise so a default build never
+/// - 32: Lua `require` calls and Solidity imports are captured as import edges.
+/// - 33 (only in a build with the `sql-ast` feature, which keeps 32 otherwise so a default build never
 ///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
 ///   `CREATE INDEX ... ON`, triggers and foreign keys.
-pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 32 } else { 31 };
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 33 } else { 32 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {

@@ -792,6 +792,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "tokenizer")]
     #[test]
     fn prefetch_hands_every_selected_model_to_the_fetcher_in_order() {
         let dir = tempfile::tempdir().expect("tempdir");

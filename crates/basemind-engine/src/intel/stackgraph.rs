@@ -91,7 +91,7 @@ const STARLARK_TSG: &str = include_str!("tsg/starlark.tsg");
 const PROTO_TSG: &str = include_str!("tsg/proto.tsg");
 
 /// The languages this engine has a `.tsg` ruleset for.
-const TSG_LANGS: [&str; 12] = [
+const TSG_LANGS: [&str; 13] = [
     "python",
     "java",
     "bash",
