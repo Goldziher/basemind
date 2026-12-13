@@ -245,3 +245,25 @@ the rows per grade, before any filter.
   defines the name. `relation: "definition"` on a call returns its route with
   `resolution: "path_match"`, or the tied routes under `ambiguous` and no `definition`. URLs built
   from variables are out of reach.
+
+## Rust deep mode (rust-analyzer)
+
+By default Rust `use` paths resolve by module-tree arithmetic over `Cargo.toml` layouts, which does
+not follow `pub use` re-exports. `[code_intel.rust_analyzer]` opts into rust-analyzer's name
+resolution through the `resolver-rust` component, which loads the Cargo workspace into a helper
+process and asks where the last segment of a `use` path is defined.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Turn the deep mode on. |
+| `max_files` | `20000` | More indexed Rust files than this keep the built-in resolution. |
+| `load_timeout_secs` | `300` | The workspace load may take this long. |
+| `batch_timeout_secs` | `60` | Lookups still waiting when a batch passes this use the built-in resolution. |
+| `build_scripts` | `false` | Run `cargo check` for build scripts. Executes repository code. |
+| `proc_macros` | `false` | Expand procedural macros. Executes repository code. |
+
+The helper's memory ceiling is `[components.limits] memory_mb`. A lookup rust-analyzer does not
+answer is never an error: a failed or timed-out load, a path written inside a braced group
+(`use a::{b, c};`), a target outside the indexed files (a dependency, the standard library) and a
+`resolver-rust` built without the `code-intel-rust-analyzer` feature all fall back to the built-in
+resolution.

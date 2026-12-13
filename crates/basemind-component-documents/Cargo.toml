@@ -25,13 +25,24 @@ toml = "1.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
   "chunking",
+  # Every pure-Rust format the core's `documents` tier extracts. PDF is absent on purpose: its
+  # feature links pdfium, which the archive has to carry and sign, and that is the native-libraries
+  # slice of #855. OCR and HEIC are the same story.
+  "excel",
+  "email",
+  "html",
+  "keywords-rake",
   "keywords-yake",
   "language-detection",
   "markdown-footnotes",
+  "mdx",
   "notebook",
+  "office",
+  "quality",
   "summarization",
   "simd-utf8",
   "tokio-runtime",
+  "xml",
 ] }
 
 [dev-dependencies]

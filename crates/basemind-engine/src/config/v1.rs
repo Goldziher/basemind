@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::code::CodeSearchConfig;
 use super::comms::CommsConfig;
 use super::components::ComponentsConfig;
+use super::rust_analyzer::RustAnalyzerConfig;
 use super::documents::{DocumentsConfig, LlmConfig};
 use super::resources::ResourcesConfig;
 use super::roles::RolesConfig;
@@ -299,6 +300,9 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The opt-in rust-analyzer deep mode for Rust `use` paths (`resolver-rust` component).
+    #[serde(default)]
+    pub rust_analyzer: RustAnalyzerConfig,
     /// The engine that resolves PHP names. `mago` (default) binds every identifier to its
     /// fully-qualified name through mago's names tier and joins those names to their declaring
     /// files through composer's PSR-4 roots; it needs a build with the `code-intel-php` feature
@@ -353,6 +357,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            rust_analyzer: RustAnalyzerConfig::default(),
             php_resolver: PhpResolver::default(),
             python_resolver: PythonResolver::default(),
         }
