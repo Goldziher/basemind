@@ -61,11 +61,21 @@ def save_rule(v: Verdict, records: list[dict[str, Any]], args: argparse.Namespac
         return
     p95 = percentile(times, 95)
     rewritten = [s.get("rewritten_bytes", {}).get("total", 0) for s in saves if s.get("ok")]
+    stores: dict[str, list[int]] = {}
+    for save in saves:
+        if not save.get("ok"):
+            continue
+        for name, value in save.get("rewritten_bytes", {}).items():
+            if name in ("total", "index.msgpack"):
+                continue
+            stores.setdefault(name, []).append(value)
+    largest = max(((statistics.median(values), name) for name, values in stores.items()), default=None)
+    mostly = f", mostly {largest[1]}" if largest and largest[0] > 0 else ""
     v.add(
         "M2 per-save cost",
         p95 <= args.save_ms,
         f"p95 {p95:.0f} ms, median {statistics.median(times):.0f} ms, max {max(times):.0f} ms over {len(times)} saves "
-        f"with {args.worktrees} sibling views; {statistics.median(rewritten) / MIB:.2f} MiB rewritten per save (median)",
+        f"with {args.worktrees} sibling views; {statistics.median(rewritten) / MIB:.2f} MiB rewritten per save (median){mostly}",
         f"p95 {p95:.0f} ms",
         f"<= {args.save_ms:g} ms",
     )
