@@ -50,13 +50,22 @@ config_for() {
 
 # Print "<wall seconds> <peak RSS MiB>" of the command in "$@", with the `time` the platform has.
 measure() {
-  local log
+  local log status=0
   log="$(mktemp)"
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    /usr/bin/time -l "$@" >/dev/null 2>"$log"
+    /usr/bin/time -l "$@" >/dev/null 2>"$log" || status=$?
+  else
+    /usr/bin/time -v "$@" >/dev/null 2>"$log" || status=$?
+  fi
+  if ((status != 0)); then
+    cat "$log" >&2
+    rm -f "$log"
+    echo "bench_python_resolver: scan failed with status $status" >&2
+    return "$status"
+  fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
     awk '/ real / {wall = $1} /maximum resident set size/ {rss = $1 / 1048576} END {printf "%s %.1f\n", wall, rss}' "$log"
   else
-    /usr/bin/time -v "$@" >/dev/null 2>"$log"
     awk -F': ' '
       /Elapsed \(wall clock\)/ {n = split($2, p, ":"); wall = (n == 3) ? p[1] * 3600 + p[2] * 60 + p[3] : p[1] * 60 + p[2]}
       /Maximum resident set size/ {rss = $2 / 1024}
@@ -73,6 +82,7 @@ for mode in locals stackgraph ruff; do
     repo="$work/$mode-$run/repo"
     mkdir -p "$repo" "$work/$mode-$run/data"
     cp -R "$corpus/." "$repo/"
+    rm -f "$repo/basemind.toml"
     config_for "$mode" >"$repo/basemind.toml"
     export BASEMIND_DATA_HOME="$work/$mode-$run/data"
     read -r wall rss < <(measure "$bin" scan --root "$repo" --quiet --no-git-history)

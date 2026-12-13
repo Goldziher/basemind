@@ -69,6 +69,33 @@ class BenchPythonResolverArguments(unittest.TestCase):
             [(mode, run) for mode in MODES for run in ("1", "2")],
         )
 
+    def test_a_failing_scan_prints_its_diagnostics_and_fails_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus"
+            corpus.mkdir()
+            binary = Path(tmp) / "basemind"
+            binary.write_text("#!/usr/bin/env bash\necho scan-diagnostic >&2\nexit 7\n", encoding="utf-8")
+            binary.chmod(0o755)
+            result = run_bench(str(corpus), binary=str(binary))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scan-diagnostic", result.stderr)
+        self.assertIn("scan failed with status 7", result.stderr)
+
+    def test_a_symlinked_corpus_config_is_replaced_not_written_through(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus"
+            corpus.mkdir()
+            target = Path(tmp) / "external.toml"
+            target.write_text("keep\n", encoding="utf-8")
+            (corpus / "basemind.toml").symlink_to(target)
+            binary = Path(tmp) / "basemind"
+            binary.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            binary.chmod(0o755)
+            result = run_bench(str(corpus), binary=str(binary))
+            untouched = target.read_text(encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(untouched, "keep\n")
+
 
 if __name__ == "__main__":
     unittest.main()

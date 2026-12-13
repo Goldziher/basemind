@@ -215,3 +215,68 @@ fn an_import_inside_a_function_is_never_a_reexport() {
     let src = "def f():\n    from m import a as a\n    return a\n__all__ = [\"a\"]\n";
     assert!(named_reexports(src).is_empty());
 }
+
+#[test]
+fn guarded_import_alternatives_are_each_a_named_reexport() {
+    let src = "try:\n    from .fast import f\nexcept ImportError:\n    from .slow import f\n__all__ = [\"f\"]\n";
+    assert_eq!(
+        named_reexports(src),
+        [reexport(".fast", "f", "f"), reexport(".slow", "f", "f")]
+    );
+}
+
+#[test]
+fn a_later_dunder_all_assignment_replaces_the_names_and_a_conditional_one_adds_to_them() {
+    let cases: &[(&str, &[&str])] = &[
+        ("from m import a, b\n__all__ = [\"a\"]\n__all__ = [\"b\"]\n", &["b"]),
+        ("from m import a, b\n__all__ = [\"a\"]\n__all__: list[str]\n__all__ += [\"b\"]\n", &["a", "b"]),
+        (
+            "from m import a, b\nif X:\n    __all__ = [\"a\"]\nelse:\n    __all__ = [\"b\"]\n",
+            &["a", "b"],
+        ),
+    ];
+    for (src, expected) in cases {
+        let mut names: Vec<String> = named_reexports(src).into_iter().map(|row| row.1).collect();
+        names.sort();
+        assert_eq!(names, *expected, "re-exports of {src:?}");
+    }
+}
+
+#[test]
+fn a_named_reexport_is_anchored_at_the_module_of_an_absolute_import_and_the_dot_of_a_relative_one() {
+    let src = "from m import a as a\nx = 1.5\nfrom .impl import b as b\n";
+    let starts: Vec<u32> = analysis(src, false).reexports.iter().map(|r| r.specifier_start).collect();
+    assert_eq!(starts, [at(src, "m import", 0), at(src, ".impl", 0)]);
+}
+
+#[test]
+fn a_deletion_under_a_global_declaration_leaves_later_reads_unbound() {
+    let src = "x = 1\ndef f():\n    global x\n    del x\n    return x\n";
+    assert!(edges(src).is_empty());
+}
+
+#[test]
+fn a_bare_annotation_keeps_the_live_assignment_it_follows() {
+    let src = "def f():\n    x = 1\n    x: int\n    return x\n";
+    assert_eq!(edges(src), [(at(src, "return x", 0) + 7, at(src, "x = 1", 0))]);
+}
+
+#[test]
+fn an_augmented_assignment_reads_its_target_before_its_value_rebinds_it() {
+    let src = "x = 1\nx += (x := 2)\n";
+    assert_eq!(edges(src), [(at(src, "x +=", 0), 0)]);
+}
+
+#[test]
+fn a_generic_type_alias_value_sees_its_own_type_parameters_and_the_alias_is_exported() {
+    let src = "T = int\ntype Alias[T] = list[T]\n";
+    assert_eq!(edges(src), [(at(src, "T]", 1), at(src, "T]", 0))]);
+    let exported: Vec<String> = analysis(src, false).exports.into_iter().map(|export| export.name).collect();
+    assert_eq!(exported, ["T", "Alias"]);
+}
+
+#[test]
+fn a_match_capture_binds_after_the_pattern_it_names() {
+    let src = "class K:\n    V = 3\nmatch 1:\n    case K.V as K:\n        pass\n";
+    assert_eq!(edges(src), [(at(src, "K.V", 0), at(src, "class K", 0) + 6)]);
+}

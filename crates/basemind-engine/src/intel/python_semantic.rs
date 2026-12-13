@@ -72,6 +72,7 @@ pub(crate) fn analyze<'a>(text: &'a str, body: &'a [Stmt], resolve_names: bool) 
     let semantic = SemanticModel::new(&[], &[], PythonVersion::latest(), PySourceType::Python, path, module);
     let mut checker = Checker {
         text,
+        module_body: body,
         semantic,
         resolve_names,
         deferred: Vec::new(),
@@ -103,6 +104,7 @@ struct FromBinding {
 
 struct Checker<'a> {
     text: &'a str,
+    module_body: &'a [Stmt],
     semantic: SemanticModel<'a>,
     resolve_names: bool,
     deferred: Vec<Deferred<'a>>,
@@ -172,11 +174,15 @@ impl<'a> Checker<'a> {
         exports
     }
 
-    /// The `from` imports of the module scope that the module re-exports by name.
+    /// The `from` imports of the module scope that the module re-exports by name. Every binding of a
+    /// name counts, not only the last, so the alternatives of `try: from .fast import f` /
+    /// `except ImportError: from .slow import f` stay available to the cross-file join, which takes
+    /// the first that reaches a definition.
     fn named_reexports(&self) -> Vec<ReexportEdge> {
         let global = self.semantic.global_scope();
         global
             .bindings()
+            .flat_map(|(name, _)| global.get_all(name).map(move |id| (name, id)))
             .filter_map(|(name, id)| {
                 let from = self.from_imports.get(&id)?;
                 if !from.explicit && !self.dunder_all.contains(name) {
@@ -200,13 +206,15 @@ impl<'a> Checker<'a> {
     }
 
     /// Bind `name` in the current scope. A name the scope declared `global` or `nonlocal` keeps the
-    /// outer binding, which is returned instead of a new one.
+    /// outer binding, which is returned instead of a new one, unless the new binding unbinds the
+    /// name: a deletion or the end of an exception handler leaves later reads without a definition.
     fn bind(&mut self, name: &'a str, range: TextRange, kind: BindingKind<'a>, flags: BindingFlags) -> BindingId {
         if let Some(existing) = self.semantic.current_scope().get(name)
             && matches!(
                 self.semantic.binding(existing).kind,
                 BindingKind::Global(Some(_)) | BindingKind::Nonlocal(..)
             )
+            && !matches!(kind, BindingKind::Deletion | BindingKind::UnboundException(_))
         {
             return existing;
         }
@@ -379,6 +387,8 @@ impl<'a> Checker<'a> {
             Expr::Name(name) => {
                 let kind = if assign.value.is_some() {
                     BindingKind::Assignment
+                } else if self.has_live_binding(name.id.as_str()) {
+                    return;
                 } else {
                     BindingKind::Annotation
                 };
@@ -388,16 +398,36 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `x += v` reads `x`, then binds it.
+    /// Whether the current scope holds a binding of `name` that still has a value: a bare
+    /// annotation leaves it in place.
+    fn has_live_binding(&self, name: &str) -> bool {
+        self.semantic.current_scope().get(name).is_some_and(|id| {
+            !matches!(
+                self.semantic.binding(id).kind,
+                BindingKind::Annotation | BindingKind::Deletion | BindingKind::UnboundException(_)
+            )
+        })
+    }
+
+    /// `x += v` reads `x`, evaluates `v`, then binds `x`.
     fn aug_assign(&mut self, assign: &'a ast::StmtAugAssign) {
-        self.visit_expr(&assign.value);
         match assign.target.as_ref() {
             Expr::Name(name) => {
                 self.load(name);
+                self.visit_expr(&assign.value);
                 self.bind(name.id.as_str(), name.range, BindingKind::Assignment, BindingFlags::empty());
             }
-            target => self.visit_expr(target),
+            target => {
+                self.visit_expr(&assign.value);
+                self.visit_expr(target);
+            }
         }
+    }
+
+    /// `type A[T] = v`: `A` binds in the enclosing scope, `v` sees `T` through the annotation scope.
+    fn type_alias(&mut self, alias: &'a ast::StmtTypeAlias) {
+        self.visit_expr(&alias.name);
+        self.type_scope(alias.type_params.as_deref(), |this| this.visit_expr(&alias.value));
     }
 
     fn global(&mut self, names: &'a [Identifier]) {
@@ -526,25 +556,36 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The byte where the module specifier of `stmt` begins: its first leading dot, else the
-    /// module name.
+    /// The byte where the module specifier of `stmt` begins: the module name of an absolute import,
+    /// else the first leading dot of the statement.
     fn specifier_start(&self, stmt: &StmtImportFrom) -> u32 {
-        let statement_start = stmt.range.start().to_usize();
-        let first_dot = self
-            .text
-            .get(statement_start..)
-            .and_then(|rest| rest.find('.'))
-            .map(|offset| (statement_start + offset) as u32);
-        match (&stmt.module, stmt.level) {
-            (Some(module), 0) => module.range.start().to_u32(),
-            _ => first_dot.unwrap_or(statement_start as u32),
+        if let (Some(module), 0) = (&stmt.module, stmt.level) {
+            return module.range.start().to_u32();
         }
+        let start = stmt.range.start().to_usize();
+        let statement = self.text.get(start..stmt.range.end().to_usize()).unwrap_or_default();
+        statement.find('.').map_or(start, |offset| start + offset) as u32
+    }
+
+    /// Whether `stmt` is a top-level assignment of a value to `__all__`, which replaces the names an
+    /// earlier one listed. `+=` accumulates, a bare annotation changes nothing, and an assignment under
+    /// a branch may not run, so it adds to the names.
+    fn replaces_dunder_all(&self, stmt: &Stmt) -> bool {
+        let assigns_value = match stmt {
+            Stmt::Assign(_) => true,
+            Stmt::AnnAssign(assign) => assign.value.is_some(),
+            _ => false,
+        };
+        assigns_value && self.module_body.iter().any(|top| std::ptr::eq(top, stmt))
     }
 
     /// Record the names a module-level `__all__` assignment lists.
     fn collect_dunder_all(&mut self, stmt: &'a Stmt) {
         if !self.at_module_level() || !assigns_dunder_all(stmt) {
             return;
+        }
+        if self.replaces_dunder_all(stmt) {
+            self.dunder_all.clear();
         }
         let (names, _flags) = self.semantic.extract_dunder_all_names(stmt);
         self.dunder_all.extend(names.iter().map(|name| name.name()));
@@ -559,6 +600,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
             Stmt::ClassDef(def) => self.class_def(def),
             Stmt::AnnAssign(assign) => self.ann_assign(assign),
             Stmt::AugAssign(assign) => self.aug_assign(assign),
+            Stmt::TypeAlias(alias) => self.type_alias(alias),
             Stmt::Global(global) => self.global(&global.names),
             Stmt::Nonlocal(nonlocal) => self.nonlocal(&nonlocal.names),
             Stmt::Import(import) => import.names.iter().for_each(|alias| self.import(alias)),
@@ -621,10 +663,10 @@ impl<'a> Visitor<'a> for Checker<'a> {
             Pattern::MatchMapping(pattern) => pattern.rest.as_ref(),
             _ => None,
         };
+        visitor::walk_pattern(self, pattern);
         if let Some(name) = bound {
             self.bind_identifier(name, BindingKind::Assignment);
         }
-        visitor::walk_pattern(self, pattern);
     }
 }
 
