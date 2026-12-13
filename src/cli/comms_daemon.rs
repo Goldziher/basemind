@@ -30,6 +30,12 @@ const AGENT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 
 /// for up to an hour past its last use, which is exactly the residency the sweep exists to bound.
 const READ_STACK_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How often the vanished-root sweep runs. A removed worktree's store is what keeps `cache gc` from
+/// reaping its cache, and a sweep skips an entry that is busy, so the clock has to be tight enough
+/// that several attempts fall inside a caller's wait: at a minute a single scan in flight could make
+/// a removed workspace outlive a 70-second settle.
+const VANISHED_ROOT_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How often the global blob GC + budget sweep runs, on its OWN task — deliberately not part of
 /// the prune loop. The GC can block up to its lock-timeout behind a long rescan (it takes the
 /// blob-GC write lock; every rescan holds the read side), and when it shared a loop with the
@@ -281,6 +287,23 @@ pub fn run() -> Result<()> {
             }
         });
 
+        // The vanished-root sweep runs on its own, tight clock: a removed worktree's store blocks
+        // `cache gc` from reaping its cache, and the sweep skips an entry a scan holds, so one
+        // attempt is not enough. ~keep
+        let broker_for_vanished = broker.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(VANISHED_ROOT_SWEEP_EVERY);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let vanished = broker_for_vanished.evict_vanished_workspaces();
+                if vanished > 0 {
+                    tracing::info!(vanished, "daemon: released workspaces whose root is gone");
+                    crate::allocator::release_unused_memory();
+                }
+            }
+        });
+
         // The read-stack sweep runs on its own task, not folded into the prune loop above: the two ~keep
         // bound different things on clocks an order apart, and the prune loop's hourly tick would ~keep
         // make a five-minute read-stack TTL unobservable. ~keep
@@ -290,11 +313,6 @@ pub fn run() -> Result<()> {
             tick.tick().await;
             loop {
                 tick.tick().await;
-                let vanished = broker_for_stacks.evict_vanished_workspaces();
-                if vanished > 0 {
-                    tracing::info!(vanished, "daemon: released workspaces whose root is gone");
-                    crate::allocator::release_unused_memory();
-                }
                 let dropped = broker_for_stacks.evict_read_stacks_past_idle_ttl();
                 if dropped > 0 {
                     tracing::info!(dropped, "daemon: shed idle hosted read stacks from RAM");
