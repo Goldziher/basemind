@@ -73,3 +73,10 @@ fn a_version_probe_reads_the_first_output_line() {
     let go = reports.iter().find(|r| r.family.name == "go").expect("go");
     assert_eq!(go.version.as_deref(), Some("scip-go v0.1.26"));
 }
+
+#[test]
+fn the_go_command_names_the_output_the_family_declares() {
+    let go = family("go");
+    assert_eq!(go.index_command, "scip-go --output index.scip");
+    assert!(go.index_command.ends_with(go.output));
+}

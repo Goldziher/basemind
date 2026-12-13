@@ -43,7 +43,7 @@ pub const FAMILIES: &[Family] = &[
         binary: "scip-go",
         version_args: &["--version"],
         build_inputs: &["go.mod"],
-        index_command: "scip-go",
+        index_command: "scip-go --output index.scip",
         output: "index.scip",
     },
     Family {

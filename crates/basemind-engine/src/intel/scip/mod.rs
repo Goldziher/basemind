@@ -9,12 +9,15 @@
 //! - [`wire`], [`proto`] and [`reader`] decode the protobuf by hand and stream it: one document in
 //!   memory at a time, every length checked before it allocates.
 //! - [`paths`] confines the index to the repository; [`position`] converts SCIP positions to bytes.
+//! - [`family`] lists the names an indexer leaves unspelled in source (`new` for `initialize`, `Foo()`
+//!   for `__init__`), which the freshness check must not read as a mismatch.
 //! - [`fresh`] decides whether a document still describes the file on disk, and [`symbol`] reads the
 //!   names the check compares against.
 //! - [`ingest`] runs the two passes (definitions, then references) and hands each fresh document's
 //!   edges to the caller; [`stage`] writes them to the index with SCIP provenance and
 //!   [`fingerprint`] identifies the index file cheaply.
 
+pub mod family;
 pub mod fingerprint;
 pub mod fresh;
 pub mod ingest;

@@ -129,3 +129,36 @@ fn only_an_evenly_spaced_sample_of_the_definitions_is_verified() {
         Err(StaleReason::SampleMismatch)
     );
 }
+
+const RUBY_SOURCE: &str = "class Foo\n  def initialize; end\nend\nFoo.new\n";
+const RUBY_INIT: &str = "scip-ruby gem p 1 Foo#initialize().";
+
+fn use_of_new(symbol: &str, language: &str) -> bool {
+    let doc = Doc::new(
+        "a.rb",
+        vec![def(1, 6, 16, symbol), reference(3, 4, 7, symbol)],
+    )
+    .with_language(language);
+    let encoded = doc.encode();
+    let document = parse_document(&encoded).expect("decode");
+    let lines = LineIndex::new(RUBY_SOURCE.as_bytes()).expect("lines");
+    use_matches(&document, RUBY_SOURCE.as_bytes(), &lines, &document.occurrences[1])
+}
+
+#[test]
+fn a_ruby_new_call_is_a_valid_use_of_initialize() {
+    assert!(use_of_new(RUBY_INIT, "ruby"));
+}
+
+#[test]
+fn the_same_text_on_another_indexers_symbol_is_a_mismatch() {
+    assert!(!use_of_new("scip-go gomod m v1 a/initialize().", "go"));
+}
+
+#[test]
+fn a_ruby_document_with_a_moved_initialize_definition_is_still_stale() {
+    let doc = Doc::new("a.rb", vec![def(1, 6, 16, RUBY_INIT)]).with_language("ruby");
+    let moved = format!("# header\n{RUBY_SOURCE}");
+    assert_eq!(verdict_of(&doc, &moved, None, None), Err(StaleReason::SampleMismatch));
+    assert_eq!(verdict_of(&doc, RUBY_SOURCE, None, None), Ok(Basis::Sampled));
+}
