@@ -10,6 +10,7 @@ use tree_sitter::{Query, Tree};
 const KOTLIN: &str = include_str!("../../../../tests/fixtures/kotlin/Shapes.kt");
 const PHP: &str = include_str!("../../../../tests/fixtures/php/Shapes.php");
 const RUBY: &str = include_str!("../../../../tests/fixtures/ruby/shapes.rb");
+const RUBY_META: &str = include_str!("../../../../tests/fixtures/ruby/metaprogramming.rb");
 const SCALA: &str = include_str!("../../../../tests/fixtures/scala/Shapes.scala");
 const SWIFT: &str = include_str!("../../../../tests/fixtures/swift/Shapes.swift");
 
@@ -256,8 +257,57 @@ fn ruby_calls_name_the_invoked_method() {
     );
     assert_eq!(call_at(&calls, "area", 26).start_col, 12);
     call_at(&calls, "raise", 6);
-    // Ruby constructs through `Class.new`, so the constructor call is the `new` method.
-    assert_eq!(calls.iter().filter(|c| c.callee == "new").count(), 2, "{calls:?}");
+    // A constructor call on a constant reports the class, not `new`.
+    assert_eq!(calls.iter().filter(|c| c.callee == "new").count(), 0, "{calls:?}");
+    assert_eq!(calls.iter().filter(|c| c.callee == "Circle").count(), 2, "{calls:?}");
+}
+
+#[test]
+fn ruby_constant_references_and_bare_calls_are_call_sites() {
+    let calls = calls("ruby", RUBY_META);
+    // `Ledger.new` and `Billing::Ledger.new` name the class; `prepare` and `compute` are bare calls.
+    assert_eq!(call_at(&calls, "Ledger", 19).start_col, 15);
+    assert_eq!(call_at(&calls, "Ledger", 20).start_col, 23);
+    call_at(&calls, "prepare", 18);
+    call_at(&calls, "compute", 21);
+    assert!(calls.iter().all(|c| c.callee != "new"), "{calls:?}");
+    call_at(&calls, "Struct", 2);
+    call_at(&calls, "Data", 3);
+}
+
+#[test]
+fn ruby_qualified_mixins_are_implementations() {
+    let l1 = outline("ruby", RUBY_META);
+    assert_eq!(
+        implementations(&l1),
+        [("Invoice", "Auditable"), ("Invoice", "Comparable")]
+    );
+}
+
+#[test]
+fn ruby_metaprogramming_declares_symbols() {
+    let l1 = outline("ruby", RUBY_META);
+    for (name, kind) in [
+        ("Point", SymbolKind::Class),
+        ("Pair", SymbolKind::Class),
+        ("x", SymbolKind::Field),
+        ("y", SymbolKind::Field),
+        ("left", SymbolKind::Field),
+        ("right", SymbolKind::Field),
+        ("total", SymbolKind::Getter),
+        ("currency", SymbolKind::Getter),
+        ("note", SymbolKind::Setter),
+        ("status", SymbolKind::Field),
+        ("paid?", SymbolKind::Method),
+        ("overdue?", SymbolKind::Method),
+    ] {
+        assert!(has(&l1, name, kind), "missing {name} as {kind:?}: {:?}", l1.symbols);
+    }
+    assert!(
+        l1.symbols.iter().all(|s| !s.name.starts_with(':')),
+        "a symbol literal keeps its colon: {:?}",
+        l1.symbols
+    );
 }
 
 #[test]
