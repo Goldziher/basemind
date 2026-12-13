@@ -235,10 +235,12 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 ///   qualified interface as an inheritance edge, not only a bare name.
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
-/// - 32 (only in a build with the `sql-ast` feature, which keeps 31 otherwise so a default build never
-///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
-///   `CREATE INDEX ... ON`, triggers and foreign keys.
-pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 32 } else { 31 };
+/// - 32: the resolver query set grew (GraphQL, proto, Starlark, Solidity and the PHP/Lua/Rust
+///   additions), which changes what every build extracts; it also carries the SQL output the
+///   `sql-ast` feature adds (dialect-normalized relation names, `CREATE INDEX ... ON`, triggers and
+///   foreign keys). One bump for both, because the query change re-extracts a default build anyway,
+///   so the feature no longer needs an epoch of its own.
+pub const EXTRACT_EPOCH: u16 = 32;
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
