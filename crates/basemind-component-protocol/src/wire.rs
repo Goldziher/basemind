@@ -93,6 +93,8 @@ pub enum Request {
     Extract(ExtractBatch),
     /// Embed a batch of texts.
     Embed(EmbedBatch),
+    /// Score the documents of a batch against one query.
+    Rerank(RerankBatch),
     /// Write vector rows into a dataset the helper owns.
     VectorUpsert(VectorUpsert),
     /// Rank a dataset's rows by their distance from one query vector.
@@ -132,6 +134,8 @@ pub enum Response {
     Extracted(ExtractBatchResult),
     /// The batch's vectors, one per input text in request order.
     Embedded(EmbedBatchResult),
+    /// The batch's scores, one per input document in request order.
+    Reranked(RerankResult),
     /// The rows the dataset holds from the batch.
     VectorUpserted(VectorUpsertResult),
     /// The nearest rows, closest first.
@@ -406,6 +410,55 @@ pub struct EmbedBatchResult {
     pub vectors: Vec<Vec<f32>>,
     /// Paths the component read outside the batch. A semantic helper reads none: its texts arrive
     /// in the header, and an empty list is a truthful answer rather than a missing one.
+    pub reads: Vec<ProbeRecord>,
+}
+
+/// A cross-encoder rerank batch: one query scored against the documents the host already fused.
+///
+/// The helper computes scores only. The host keeps the fusion, the order it will keep and the
+/// truncation, so a helper can be swapped for the in-process reranker without moving a ranking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RerankBatch {
+    /// The configuration generation this batch was built under; a component refuses a batch whose
+    /// id does not match the session's `Configure`.
+    #[serde(default)]
+    pub config_id: u64,
+    /// The engine id the host expects the scores from: the reranker API the presets run on.
+    pub engine: String,
+    /// The reranker preset the host's configuration selects (`bge-reranker-base`, …).
+    pub model: String,
+    /// The search query the documents are scored against.
+    pub query: String,
+    /// The documents to score, in the order the host wants scores back.
+    pub documents: Vec<String>,
+    /// How many of the best documents the host will keep. A hint: the host truncates.
+    #[serde(default)]
+    pub top: u32,
+}
+
+/// One scored document of a [`RerankBatch`]: its position in the request and its score.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RerankHit {
+    /// Index into the batch's `documents`.
+    pub index: u32,
+    /// The cross-encoder score; higher is better.
+    pub score: f32,
+}
+
+/// The best [`RerankBatch`] documents, best first.
+///
+/// Not `Eq`: scores are `f32`. The host compares them by [`f32::to_bits`](f32::to_bits), so equal
+/// bytes rank equally.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct RerankResult {
+    /// The preset the scores came from, echoed so the host refuses an answer for another model.
+    pub model: String,
+    /// The scored documents, best first; at most the batch's `top`.
+    pub hits: Vec<RerankHit>,
+    /// Paths the component read outside the batch. A semantic helper reads none.
     pub reads: Vec<ProbeRecord>,
 }
 

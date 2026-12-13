@@ -66,11 +66,11 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn the_protocol_version_is_nine() {
-    // 9 adds the page range to an extracted chunk: the paged formats' chunks carry the page they
-    // cover, so a helper's stored blob matches the built-in path's for PDF and Office documents
-    // (#855). The host refuses any other version before a call.
-    assert_eq!(PROTOCOL_VERSION, 9);
+fn the_protocol_version_is_ten() {
+    // 10 adds the rerank batch: one query scored against the documents a search fused, so the
+    // retrieval tier's rerank stage can run in the `semantic` helper (#854). The host refuses any
+    // other version before a call.
+    assert_eq!(PROTOCOL_VERSION, 10);
 }
 
 /// An embedding batch round trips with its texts, and its answer with the model, the dimension and
@@ -94,6 +94,33 @@ fn an_embedding_batch_and_its_answer_round_trip() {
     };
     let encoded = encode_response(&Response::Embedded(answer.clone())).expect("encode");
     assert_eq!(decode_response(&encoded).expect("decode"), Response::Embedded(answer));
+}
+
+/// A rerank batch and its answer round trip: the query, the documents and the top hint out, the
+/// scored hits in best-first order back.
+#[test]
+fn a_rerank_batch_and_its_answer_round_trip() {
+    let batch = RerankBatch {
+        config_id: 4,
+        engine: "xberg".to_string(),
+        model: "balanced".to_string(),
+        query: "retry a failed upload".to_string(),
+        documents: vec!["the first passage".to_string(), "the second".to_string()],
+        top: 2,
+    };
+    let encoded = encode_request(&Request::Rerank(batch.clone())).expect("encode");
+    assert_eq!(decode_request(&encoded).expect("decode"), Request::Rerank(batch));
+
+    let answer = RerankResult {
+        model: "balanced".to_string(),
+        hits: vec![
+            RerankHit { index: 1, score: 0.875 },
+            RerankHit { index: 0, score: 0.125 },
+        ],
+        reads: Vec::new(),
+    };
+    let encoded = encode_response(&Response::Reranked(answer.clone())).expect("encode");
+    assert_eq!(decode_response(&encoded).expect("decode"), Response::Reranked(answer));
 }
 
 /// An empty batch is well formed, and so is the empty answer it earns: nothing to embed is not an

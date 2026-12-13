@@ -35,6 +35,10 @@ basemind-engine = { path = "../basemind-engine", optional = true, features = ["u
 # ~keep feature the core's `intelligence` tier turns on.
 xberg = { git = "https://github.com/xberg-io/xberg", branch = "main", default-features = false, features = [
   "embeddings",
+  # The cross-encoder stage a search asks for (#854): the same presets and ONNX runtime the core's
+  # in-process reranker uses, so the helper scores with the weights the host configured.
+  "reranker",
+  "reranker-presets",
   "simd-utf8",
   "tokio-runtime",
 ] }
