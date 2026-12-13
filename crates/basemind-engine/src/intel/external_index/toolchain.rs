@@ -14,6 +14,9 @@ use std::time::Duration;
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const VERSION_POLL: Duration = Duration::from_millis(20);
 
+/// The argument of a family's `invocation` that [`Family::command`] replaces with the project name.
+pub const PROJECT_PLACEHOLDER: &str = "{project}";
+
 /// One indexer family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Family {
@@ -30,6 +33,12 @@ pub struct Family {
     pub build_inputs: &'static [&'static str],
     /// The command that would produce an index, as the user would run it.
     pub index_command: &'static str,
+    /// The same command as a program and its arguments, run directly and never through a shell.
+    /// [`PROJECT_PLACEHOLDER`] stands for the project name the caller supplies.
+    pub invocation: &'static [&'static str],
+    /// Binaries other than the indexer that producing an index needs (a toolchain or runtime), looked
+    /// up on `PATH`.
+    pub prerequisites: &'static [&'static str],
     /// Where that command writes its index, relative to the repository root.
     pub output: &'static str,
 }
@@ -44,6 +53,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["go.mod"],
         index_command: "scip-go --output index.scip",
+        prerequisites: &["go"],
+        invocation: &["scip-go", "--output", "index.scip"],
         output: "index.scip",
     },
     Family {
@@ -53,6 +64,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["tsconfig.json", "package.json"],
         index_command: "scip-typescript index",
+        prerequisites: &["node"],
+        invocation: &["scip-typescript", "index"],
         output: "index.scip",
     },
     Family {
@@ -62,6 +75,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["pyproject.toml", "setup.py", "requirements.txt"],
         index_command: "scip-python index . --project-name <name>",
+        prerequisites: &["node"],
+        invocation: &["scip-python", "index", ".", "--project-name", PROJECT_PLACEHOLDER],
         output: "index.scip",
     },
     Family {
@@ -71,6 +86,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["pom.xml", "build.gradle", "build.gradle.kts", "build.sbt"],
         index_command: "scip-java index",
+        prerequisites: &["java"],
+        invocation: &["scip-java", "index"],
         output: "index.scip",
     },
     Family {
@@ -80,6 +97,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["compile_commands.json"],
         index_command: "scip-clang --compdb-path=compile_commands.json",
+        prerequisites: &[],
+        invocation: &["scip-clang", "--compdb-path=compile_commands.json"],
         output: "index.scip",
     },
     Family {
@@ -89,6 +108,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["*.sln", "*.csproj"],
         index_command: "scip-dotnet index",
+        prerequisites: &["dotnet"],
+        invocation: &["scip-dotnet", "index"],
         output: "index.scip",
     },
     Family {
@@ -98,6 +119,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["Gemfile", "sorbet/config"],
         index_command: "scip-ruby --index-file index.scip",
+        prerequisites: &[],
+        invocation: &["scip-ruby", "--index-file", "index.scip"],
         output: "index.scip",
     },
     Family {
@@ -107,6 +130,8 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["pubspec.yaml"],
         index_command: "dart pub global run scip_dart ./",
+        prerequisites: &["dart"],
+        invocation: &["dart", "pub", "global", "run", "scip_dart", "./"],
         output: "index.scip",
     },
     Family {
@@ -115,7 +140,9 @@ pub const FAMILIES: &[Family] = &[
         binary: "hiedb",
         version_args: &["--version"],
         build_inputs: &["*.cabal", "stack.yaml"],
-        index_command: "cabal build --ghc-options=-fwrite-ide-info && hiedb index .hie",
+        index_command: "hiedb -D .hiedb index .hie",
+        prerequisites: &["ghc"],
+        invocation: &["hiedb", "-D", ".hiedb", "index", ".hie"],
         output: ".hiedb",
     },
     Family {
@@ -125,9 +152,23 @@ pub const FAMILIES: &[Family] = &[
         version_args: &["--version"],
         build_inputs: &["Package.swift", "*.xcodeproj"],
         index_command: "swift build -Xswiftc -index-store-path -Xswiftc .build/index/store",
+        prerequisites: &[],
+        invocation: &["swift", "build", "-Xswiftc", "-index-store-path", "-Xswiftc", ".build/index/store"],
         output: ".build/*/index/store",
     },
 ];
+
+impl Family {
+    /// The program and arguments that produce an index, with the project name filled in.
+    pub fn command(&self, project: &str) -> (String, Vec<String>) {
+        let mut parts = self
+            .invocation
+            .iter()
+            .map(|part| if *part == PROJECT_PLACEHOLDER { project } else { *part }.to_string());
+        let program = parts.next().unwrap_or_default();
+        (program, parts.collect())
+    }
+}
 
 /// What detection found for one family.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +180,8 @@ pub struct FamilyReport {
     pub version: Option<String>,
     /// The build inputs present in the repository, as the table names them.
     pub build_inputs_present: Vec<&'static str>,
+    /// The prerequisites ([`Family::prerequisites`]) not found on `PATH`.
+    pub missing_prerequisites: Vec<&'static str>,
 }
 
 impl FamilyReport {
@@ -159,8 +202,13 @@ impl FamilyReport {
         } else {
             "no build inputs".to_string()
         };
+        let missing = if self.missing_prerequisites.is_empty() {
+            String::new()
+        } else {
+            format!("; missing on PATH: {}", self.missing_prerequisites.join(", "))
+        };
         format!(
-            "{}: indexer {binary}; build inputs: {inputs}; command: `{}` -> {}",
+            "{}: indexer {binary}; build inputs: {inputs}{missing}; command: `{}` -> {}",
             self.family.name, self.family.index_command, self.family.output
         )
     }
@@ -232,11 +280,18 @@ pub fn detect(root: &Path, path_dirs: &[PathBuf], with_versions: bool) -> Vec<Fa
                 .copied()
                 .filter(|input| input_present(root, input))
                 .collect();
+            let missing_prerequisites = family
+                .prerequisites
+                .iter()
+                .copied()
+                .filter(|binary| find_on_path(binary, path_dirs).is_none())
+                .collect();
             FamilyReport {
                 family,
                 binary_path,
                 version,
                 build_inputs_present,
+                missing_prerequisites,
             }
         })
         .collect()
