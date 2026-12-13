@@ -80,6 +80,17 @@ the rows per grade, before any filter.
   tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
   files on the next scan.
+- **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
+  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
+  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
+  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
+  import fallback resolves across files. `from m import *` at module level re-exports every name of
+  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
+  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
+  statements directly under the module and no star import). `__all__` is not read: an import binds
+  its name whether or not `__all__` lists it.
+
+
 - **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
   hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
   component tags bind to the right declaration, and the cross-file join follows the file's imports

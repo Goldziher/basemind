@@ -84,7 +84,11 @@ pub use crate::extract::SCHEMA_VER;
 /// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
 ///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
 /// - 33: merge of the PHP mago resolution (18) with the Solidity and Python resolver epochs above.
-pub const RESOLVE_EPOCH: u16 = 33;
+/// - 17: Python files read their exports, imports and star re-exports from ruff's parser: names bound
+///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
+///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
+///   cross-file join follows through barrel `__init__.py` files.
+pub const RESOLVE_EPOCH: u16 = 34;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
