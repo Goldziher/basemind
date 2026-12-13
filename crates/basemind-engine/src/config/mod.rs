@@ -6,10 +6,12 @@ pub mod daemon;
 pub mod documents;
 pub mod documents_validate;
 pub mod engine;
+pub mod external_indexes;
 pub mod layered;
 pub mod list_only;
 pub mod resources;
 pub mod roles;
+pub mod rust_analyzer;
 pub mod root_guard;
 pub mod rules;
 pub mod secrets;
@@ -25,6 +27,7 @@ use thiserror::Error;
 
 pub use code::CodeSearchConfig;
 pub use comms::CommsConfig;
+pub use rust_analyzer::RustAnalyzerConfig;
 pub use components::{ComponentInstall, ComponentLimitsConfig, ComponentOnMissing, ComponentsConfig};
 pub use documents::{
     AGENT_CONFIG_GLOBS, DependenciesConfig, DocLanguageConfig, DocumentsConfig, KeywordAlgorithm, KeywordsConfig,
@@ -33,6 +36,7 @@ pub use documents::{
 };
 #[cfg(feature = "intelligence")]
 pub(crate) use documents_validate::MAX_ABANDONED_EXTRACTIONS;
+pub use external_indexes::{ExternalIndexEntry, ExternalIndexFormat, ExternalIndexesConfig};
 pub use layered::{ConfigLayers, LoadedConfig, NoOverrides, OverrideLayer, defaults_only, merge_layers};
 pub use resources::{
     DEFAULT_EMBED_BATCH_TOKENS, DocumentModelProfile, FootprintKeyword, MaxFootprint, OnnxProvider, ResourcesConfig,
@@ -40,7 +44,7 @@ pub use resources::{
 pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
-pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PythonResolver, Visibility};
+pub use v1::{CodeIntelConfig, ConfigV1, DeprecatedSection, LanguageConfig, PhpResolver, PythonResolver, Visibility};
 
 pub type Config = ConfigV1;
 
@@ -305,6 +309,7 @@ fn parse_v1(raw: &str) -> Result<Config, ConfigError> {
     agents_policy::strip_repo_agents(&mut json_value);
     trust::strip_operator_document_keys(&mut json_value);
     trust::strip_repo_tessdata_dir(&mut json_value);
+    trust::strip_operator_external_index_keys(&mut json_value);
 
     let schema_tag = json_value
         .as_object()
@@ -383,6 +388,19 @@ pub mod tests {
             !overridden.code_intel.precise_resolution,
             "an explicit precise_resolution = false is honored"
         );
+    }
+
+    #[test]
+    fn code_intel_rust_analyzer_is_off_by_default_and_parses_through_the_load_path() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert!(!default_cfg.code_intel.rust_analyzer.enabled);
+        let on = parse_str(
+            "\"$schema\" = \"v1\"\n[code_intel.rust_analyzer]\nenabled = true\nmax_files = 42\n",
+        )
+        .expect("[code_intel.rust_analyzer] is a schema-accepted table");
+        assert!(on.code_intel.rust_analyzer.enabled);
+        assert_eq!(on.code_intel.rust_analyzer.max_files, 42);
+        assert_eq!(on.code_intel.rust_analyzer.load_timeout_secs, 300);
     }
 
     #[test]

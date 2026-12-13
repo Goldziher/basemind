@@ -62,8 +62,47 @@ the rows per grade, before any filter.
   name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
   Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
   its scope, so a use before a later declaration of the same name binds to it, and a member reached
-  through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. PHP, D and SCSS have no query and
-  resolve nothing.
+  through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. D and SCSS have no query and resolve
+  nothing; PHP resolves through mago, below.
+- **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
+  names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
+  (including group and `function`/`const` imports) and a leading `\` are folded in. A class,
+  interface, trait, enum, function or constant declared in the file is an export keyed by its
+  name, and a use of a name declared in the same file is a `same_file` edge. A use of any other
+  name is joined to its declaring file through the PSR-4 roots of the nearest `composer.json`
+  above the file, then through the namespace index (a name exactly one indexed file declares), and
+  is `imported`; every manifest and candidate file consulted is a probe, so adding the file
+  re-stitches the importer. An unqualified function or constant written in a namespace also tries
+  the global name, as PHP does at run time, the namespaced name winning. Methods, properties
+  and class constants need types, which this tier does not infer, so `$obj->method()` stays
+  name-matched, and so do facades and other `__callStatic` magic and names no root places (vendor
+  packages not indexed). A file mago rejects, one over the size cap and a minified file keep the
+  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
+  or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
+  files on the next scan.
+- **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
+  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
+  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
+  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
+  import fallback resolves across files. `from m import *` at module level re-exports every name of
+  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
+  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
+  statements directly under the module and no star import). `__all__` is not read: an import binds
+  its name whether or not `__all__` lists it.
+
+
+- **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
+  hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
+  component tags bind to the right declaration, and the cross-file join follows the file's imports
+  and re-exports through `oxc_resolver` (`tsconfig` `paths`, workspace packages without
+  `node_modules`, barrels with `export *` and `export { a as b } from`). Known gaps, each pinned by
+  a golden fixture rather than hidden: `oxc_semantic` is single-file, so a member access
+  (`obj.method`, `this.field`, `ns.member`, `<Panel.Header />`) has no edge beyond its object; a
+  type-only import is no runtime edge; only a literal call of the global `require` is a CommonJS
+  file edge; a dynamic `import()` is no edge. The golden suite (`tests/fixtures/intel/js` and
+  `.../ts`, run as `js_golden`) asserts every edge it lists exactly, and an oxc bump must pass it
+  unchanged. The `oxc_*` crates are required at one version and checked in CI by
+  `scripts/check_oxc_lockstep.py`; see CONTRIBUTING.md.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -187,7 +226,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `mago`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over
@@ -220,3 +259,25 @@ the rows per grade, before any filter.
   defines the name. `relation: "definition"` on a call returns its route with
   `resolution: "path_match"`, or the tied routes under `ambiguous` and no `definition`. URLs built
   from variables are out of reach.
+
+## Rust deep mode (rust-analyzer)
+
+By default Rust `use` paths resolve by module-tree arithmetic over `Cargo.toml` layouts, which does
+not follow `pub use` re-exports. `[code_intel.rust_analyzer]` opts into rust-analyzer's name
+resolution through the `resolver-rust` component, which loads the Cargo workspace into a helper
+process and asks where the last segment of a `use` path is defined.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Turn the deep mode on. |
+| `max_files` | `20000` | More indexed Rust files than this keep the built-in resolution. |
+| `load_timeout_secs` | `300` | The workspace load may take this long. |
+| `batch_timeout_secs` | `60` | Lookups still waiting when a batch passes this use the built-in resolution. |
+| `build_scripts` | `false` | Run `cargo check` for build scripts. Executes repository code. |
+| `proc_macros` | `false` | Expand procedural macros. Executes repository code. |
+
+The helper's memory ceiling is `[components.limits] memory_mb`. A lookup rust-analyzer does not
+answer is never an error: a failed or timed-out load, a path written inside a braced group
+(`use a::{b, c};`), a target outside the indexed files (a dependency, the standard library) and a
+`resolver-rust` built without the `code-intel-rust-analyzer` feature all fall back to the built-in
+resolution.

@@ -27,6 +27,8 @@ fn answer(text: &str) -> ExtractedDocument {
             line_start: Some(1),
             line_end: Some(1),
             section: vec!["Notes".to_owned()],
+            page_start: None,
+            page_end: None,
         }],
         keywords: vec![DocumentKeyword {
             term: "notes".to_owned(),

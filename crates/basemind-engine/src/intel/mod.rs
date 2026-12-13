@@ -13,10 +13,17 @@
 
 /// Files whose precise resolution engine gave up, summarised for every surface over the facts.
 pub mod degraded;
+/// Opt-in use of indexes built by a language's own indexer: discovery, toolchain detection, the runner and staleness.
+pub mod external_index;
+/// Grades the resolved edges of two engines against each other for the precision gate's dump.
+pub mod edge_diff;
 pub mod file_resolver;
 #[cfg(feature = "code-intel-js")]
 pub mod js;
 pub mod model;
+/// PHP names resolved by mago's names tier.
+#[cfg(feature = "code-intel-php")]
+pub(crate) mod php_mago;
 /// Directory listings, source reads and declaration scans shared by the file-level resolvers.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_decl;
@@ -91,10 +98,16 @@ pub(crate) mod resolve_pass;
 pub(crate) mod resolve_schedule;
 /// Which resolve pass a working-tree scan may run: skipped, incremental or wholesale.
 pub mod resolve_state;
+/// SCIP index ingestion (feature `code-intel-scip`): definition and reference edges from a language's own indexer.
+#[cfg(feature = "code-intel-scip")]
+pub mod scip;
 /// Resolves files beside the extract phase, warming the per-file cache the resolve pass reads.
 pub(crate) mod resolve_stream;
 /// The byte bounds of the warm-up: queued source, the largest file, source resolving at once.
 pub(crate) mod resolve_stream_budget;
+/// Python imports, exports and star re-exports from ruff's parser (feature `code-intel-python`).
+#[cfg(feature = "code-intel-python")]
+pub(crate) mod python_facts;
 /// Per-language module-specifier resolution (importer specifier → repo-relative target file),
 /// shared by the cross-file stitch and its incremental re-stitch. JS/TS via oxc; Python/Java via
 /// path arithmetic over conventional package/source-root layouts.

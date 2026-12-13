@@ -276,6 +276,10 @@ fn reexports(record: &ModuleRecord<'_>) -> Vec<ReexportEdge> {
 }
 
 #[cfg(test)]
+#[path = "js_golden_tests.rs"]
+mod js_golden;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

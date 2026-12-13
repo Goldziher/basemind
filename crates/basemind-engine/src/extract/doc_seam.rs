@@ -44,6 +44,10 @@ pub struct DocumentChunk {
     pub line_end: Option<u32>,
     /// Heading trail the chunk sits under, outermost first.
     pub section: Vec<String>,
+    /// First page the chunk covers, 1-based; paged formats only (PDF, Office).
+    pub page_start: Option<u32>,
+    /// Last page the chunk covers, 1-based.
+    pub page_end: Option<u32>,
 }
 
 /// One keyword a helper's enrichment pass found.

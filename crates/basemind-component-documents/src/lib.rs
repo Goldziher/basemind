@@ -35,7 +35,9 @@ pub const ENGINE: &str = "xberg";
 /// the component id, and alef's lock is what pins the build.
 pub const ENGINE_VERSION: &str = "1.6.0";
 
-/// The document the component extracts, by extension: the three formats it covers today.
+/// The document the component extracts, by extension. Markdown, plain text and notebooks have a
+/// path of their own; every other document (Office, spreadsheets, email, HTML, XML, MDX) is handed
+/// to xberg with the MIME type the host's detector reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     /// Markdown, rendered to Markdown.
@@ -44,18 +46,20 @@ pub enum Format {
     Text,
     /// A Jupyter notebook, rendered to Markdown from its cells.
     Notebook,
+    /// A document xberg claims by the host's MIME type.
+    Document,
 }
 
 impl Format {
-    /// The format of `path`, or `None` when the component does not cover it.
+    /// The format of `path`: the three the component renders itself, else [`Self::Document`].
     #[must_use]
-    pub fn of(path: &str) -> Option<Self> {
-        let extension = path.rsplit('.').next()?.to_ascii_lowercase();
+    pub fn of(path: &str) -> Self {
+        let extension = path.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
         match extension.as_str() {
-            "md" | "markdown" | "mdown" | "mkd" => Some(Self::Markdown),
-            "txt" | "text" | "log" => Some(Self::Text),
-            "ipynb" => Some(Self::Notebook),
-            _ => None,
+            "md" | "markdown" | "mdown" | "mkd" => Self::Markdown,
+            "txt" | "text" | "log" => Self::Text,
+            "ipynb" => Self::Notebook,
+            _ => Self::Document,
         }
     }
 
@@ -74,8 +78,79 @@ impl Format {
                     "text/plain"
                 }
             }
+            Self::Document => hint,
         }
     }
+}
+
+/// The core's coarse MIME group (`docs_mime::mime_group`), which decides whether a document is
+/// paged and whether its own text is the chunking source. Kept in step with it: a side that reads a
+/// source the other does not stores different spans for the same file.
+fn group(mime: &str) -> &'static str {
+    let mime = mime.to_ascii_lowercase();
+    let mime = mime.split(';').next().unwrap_or_default().trim();
+    if mime == "application/pdf" {
+        "pdf"
+    } else if mime.contains("markdown") || mime == "text/mdx" || mime == "text/x-rst" || mime.contains("rst") {
+        "markdown"
+    } else if mime == "text/html" || mime == "application/xhtml+xml" {
+        "html"
+    } else if mime == "message/rfc822" || mime.contains("outlook") || mime == "application/mbox" {
+        "email"
+    } else if mime.contains("ipynb") {
+        "notebook"
+    } else if mime.contains("officedocument")
+        || mime.contains("opendocument")
+        || mime.contains("msword")
+        || mime.contains("ms-excel")
+        || mime.contains("ms-powerpoint")
+        || mime == "application/rtf"
+        || mime == "text/rtf"
+    {
+        "office"
+    } else if mime.starts_with("text/") {
+        "text"
+    } else {
+        "other"
+    }
+}
+
+/// Whether the core keeps page ranges for `mime`: its group is `pdf` or `office`.
+fn paged(mime: &str) -> bool {
+    matches!(group(mime), "pdf" | "office")
+}
+
+/// The file's own text, when the core reads it as the chunking source: Markdown and text only, up
+/// to the core's own size cap.
+fn text_source(mime: &str, bytes: &[u8]) -> Option<String> {
+    if !matches!(group(mime), "markdown" | "text") || bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    String::from_utf8(bytes.to_vec()).ok()
+}
+
+/// Whether this build's xberg features cover a document the host classified as `mime`.
+///
+/// The host sends every document the document tier admitted, so a format this build does not link
+/// is declined per file and the core's own extractor answers it: PDF and images here, because their
+/// features carry pdfium, and anything else outside the pure-Rust formats.
+#[must_use]
+pub fn covers(mime: &str) -> bool {
+    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    mime.starts_with("text/")
+        || mime == "message/rfc822"
+        || mime.contains("officedocument")
+        || mime.contains("opendocument")
+        || mime.ends_with("+xml")
+        || matches!(
+            mime.as_str(),
+            "application/xml"
+                | "application/rtf"
+                | "application/msword"
+                | "application/vnd.ms-excel"
+                | "application/vnd.ms-powerpoint"
+                | "application/x-ipynb+json"
+        )
 }
 
 /// Extract, chunk and enrich the document `bytes`, which the host read from `path`.
@@ -93,7 +168,7 @@ pub fn extract(path: &str, mime_type: &str, bytes: &[u8]) -> Result<ExtractedDoc
 
 /// [`extract`] under the settings the host configured.
 fn extract_with(path: &str, mime_type: &str, bytes: &[u8], policy: &Policy) -> Result<ExtractedDocument, String> {
-    let format = Format::of(path).ok_or_else(|| format!("{path}: this component does not cover the format"))?;
+    let format = Format::of(path);
     // A text file is its own extraction: the core reads the file rather than trusting a renderer,
     // and taking the bytes here is the same answer without a parser in the way. The enrichment
     // still runs over that text, as the core's post-processors do.
@@ -138,11 +213,9 @@ fn extract_with_xberg(
         Some(error) => format!("{path}: {}", error.message),
         None => format!("{path}: the extractor returned no document"),
     })?;
-    // The file's own text, when it is UTF-8: the core looks a chunk's lines up in the source even
-    // when the renderer rewrote the text it stores.
-    let source = (format != Format::Text)
-        .then(|| String::from_utf8(bytes.to_vec()).ok())
-        .flatten();
+    // The file's own text, when the core reads it as the chunking source: the lines a chunk covers
+    // are looked up there even when the renderer rewrote the text it stores.
+    let source = text_source(mime_type, bytes);
     let extracted = document.extracted_keywords.take().unwrap_or_default();
     let entities = document.entities.take().unwrap_or_default();
     let summary = document.summary.take();
@@ -177,7 +250,13 @@ fn extract_with_xberg(
     answer.chunks = if linear || content_chunks.is_empty() {
         chunk::linear_chunks(&answer.text, source.as_deref())
     } else {
-        chunk::xberg_chunks(&answer.text, mime_type, source.as_deref(), &content_chunks)
+        chunk::xberg_chunks(
+            &answer.text,
+            mime_type,
+            source.as_deref(),
+            &content_chunks,
+            paged(mime_type),
+        )
     };
     if answer.chunks.is_empty() && !answer.text.trim().is_empty() {
         answer.chunks = chunk::linear_chunks(&answer.text, source.as_deref());
@@ -529,7 +608,7 @@ fn outcome(file: &BatchFile, body: &[u8], policy: &Policy) -> ExtractOutcome {
             file.path, digest, file.digest
         ));
     }
-    if Format::of(&file.path).is_none() {
+    if !covers(&file.language) {
         return ExtractOutcome::Declined(format!("{}: this component does not cover it", file.path));
     }
     // `language` carries the MIME type on a document batch (see `ExtractBatch`).
