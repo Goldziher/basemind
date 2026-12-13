@@ -106,7 +106,9 @@ pub use crate::extract::SCHEMA_VER;
 /// - 28: with `php_resolver = "mago-typed"`, PHP methods are exports keyed `Class::method`, and
 ///   `$this->m()`, `new Foo()->m()`, `self::m()`, `static::m()` and `Foo::m()` bind to them.
 /// - 39: merge of the PHP typed tier (28 on its branch) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 39;
+/// - 40: C++ files resolve through stack-graph rules instead of the `locals` query, and record their
+///   quoted `#include`s as [`ImportEdge::module_only`] imports and their file-scope names as exports.
+pub const RESOLVE_EPOCH: u16 = 40;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

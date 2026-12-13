@@ -282,6 +282,7 @@ fn a_stack_graph_language_has_a_ruleset_stamp_and_others_have_none() {
         ("python", true),
         ("go", true),
         ("c", true),
+        ("cpp", true),
         ("proto", true),
         ("rust", true),
         ("typescript", false),

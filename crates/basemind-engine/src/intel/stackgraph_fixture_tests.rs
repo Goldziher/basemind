@@ -611,6 +611,11 @@ fn c_fixtures_resolve_as_asserted() {
 }
 
 #[test]
+fn cpp_fixtures_resolve_as_asserted() {
+    run_language("cpp", 6);
+}
+
+#[test]
 fn starlark_fixtures_resolve_as_asserted() {
     run_language("starlark", 12);
 }

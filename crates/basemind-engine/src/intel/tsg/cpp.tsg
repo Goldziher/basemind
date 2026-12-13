@@ -1,0 +1,835 @@
+;; ================================================================================================
+;; Name-binding rules for C++, resolved within one file.
+;;
+;; Written for basemind against the grammar pinned in grammar_pins.json (tree-sitter-language-pack
+;; 1.29.0, tree-sitter-cpp rev c009222808634c1014f82438d4883753516a2c24); every node type and field
+;; name below was checked against that grammar's node-types.json. It extends the C rules (c.tsg).
+;;
+;; The global declarations and the attribute shorthand block follow the stack-graphs conventions
+;; (github.com/github/stack-graphs, MIT OR Apache-2.0), as adapted in tsg_indexer
+;; (github.com/eas4ai/tsg_indexer, MIT OR Apache-2.0; see ATTRIBUTIONS.md). The rules are new.
+;;
+;; Model. Scoped variables carry the structure:
+;;
+;;   .scope    the lexical scope a reference starts from. The file, a namespace body, a class body,
+;;             each function, compound statement, `for`, range-`for`, `if`, `while`, `switch`,
+;;             `catch`, lambda and template declaration has one, and so does the parameter list of
+;;             a declaration that is no definition. A statement of a compound statement has one
+;;             too, which sees what the statement itself and the statements before it declare.
+;;   .out      what a statement declares and hands on to the statements after it; at file scope it
+;;             is part of the file scope. A namespace body and a class body have a dead `.out`
+;;             instead: what they declare lives in `.members`.
+;;   .members  what a file, namespace body, class body or enumerator list declares, as a name can
+;;             reach it by qualification or member access. A compound statement has a `.members`
+;;             of its own that nothing reaches, so a local never becomes a member.
+;;   .labels   the labels of a function, a namespace of its own.
+;;   .outer    the scope a function definition is written in, where the qualifier of its own name
+;;             is looked up.
+;;
+;; A declaration is visible from its declarator on in a block (an initializer sees the name it
+;; initializes); the names of a namespace body, a class body and the file are visible in the whole
+;; of it. A declaration shadows the same name of an enclosing scope (an edge to a scope's own
+;; declarations has a higher precedence than the edge to the scope around it), and a parameter
+;; shadows a member of its function's class.
+;;
+;; Qualification. `ns::name` and `Class::name` push `::` after the name and look the qualifier up
+;; where the whole name is written, so `a::b::f` binds `f` only to what `b` of `a` holds. A
+;; namespace or class leads from its own name to `.members` through a `::` step, and a class and a
+;; variable of a class type also through a `.` step. The body of a function written outside its
+;; class or namespace (`T C::f() {}`) also sees the members of `C`, before the enclosing scopes.
+;;
+;; Members. A variable, parameter or field whose declared type is a class, struct, union, typedef
+;; or alias of this file, possibly qualified or a template instance, leads on to that type after its
+;; own name, so `v.field` and `p->field` resolve through `v`. Types are not computed from
+;; expressions, so a cast, a call, `auto`, `this` or `*p` as the left side of `.` stays unresolved,
+;; while an index and a dereference of a variable are looked through.
+;;
+;; Conservative by design. The body of a class that lists a base class sees no name of the scopes
+;; around it, because the base may declare it, and a name inherited from a base is not found. Not
+;; modelled: macro expansion (a macro body is opaque), overload resolution (an overload set binds
+;; as a whole), argument-dependent lookup, `using` declarations and directives, namespace aliases,
+;; a namespace written `namespace a::b`, a namespace reopened in the same file (each body sees its
+;; own names), member initializer names, a template's members through `C<T>::`, and `#if`
+;; conditions: the branches of `#if` and `#ifdef` are all bound. A body written outside its class
+;; and a constructor named like its class keep the imprecision of those limits.
+;; ================================================================================================
+
+;;;;;;;;;;;;;;;;;;;
+;; Global Variables
+
+global FILE_PATH           ; project relative path of this file
+global PROJECT_NAME = ""   ; project name, used to isolate different projects in the same stack graph
+
+global JUMP_TO_SCOPE_NODE
+global ROOT_NODE
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Attribute Shorthands
+
+attribute node_definition = node        => type = "pop_symbol", node_symbol = node, is_definition
+attribute node_reference = node         => type = "push_symbol", node_symbol = node, is_reference
+attribute pop_symbol = symbol           => type = "pop_symbol", symbol = symbol
+attribute push_symbol = symbol          => type = "push_symbol", symbol = symbol
+
+attribute node_symbol = node            => symbol = (source-text node), source_node = node
+
+inherit .scope
+inherit .out
+inherit .members
+inherit .labels
+inherit .outer
+
+;;;;;;;;;;;;;;;;;;;;
+;; Scopes and chains
+
+(translation_unit) @file {
+  node @file.scope
+  node @file.out
+  node @file.members
+  node @file.labels
+  node @file.outer
+  edge @file.scope -> @file.out
+}
+
+[
+  (function_definition)
+  (compound_statement)
+  (for_statement)
+  (for_range_loop)
+  (if_statement)
+  (while_statement)
+  (switch_statement)
+  (catch_clause)
+  (lambda_expression)
+  (template_declaration)
+] @holder {
+  node @holder.scope
+}
+
+(compound_statement) @block {
+  node @block.members
+}
+
+(function_definition) @fn {
+  node @fn.labels
+}
+
+; Each inner scope sees the scope it is written in. A scope that is a statement of a compound
+; statement reaches the statements before it through its `.out` instead.
+(_
+  [
+    (function_definition)
+    (compound_statement)
+    (for_statement)
+    (for_range_loop)
+    (if_statement)
+    (while_statement)
+    (switch_statement)
+    (catch_clause)
+    (lambda_expression)
+    (template_declaration)
+  ] @inner) @parent {
+  if (not (eq (node-type @parent) "compound_statement")) {
+    edge @inner.scope -> @parent.scope
+  }
+}
+
+; A function definition knows the scope it is written in.
+(_ (function_definition) @inner) @parent {
+  let @inner.outer = @parent.scope
+}
+
+; The statements of a compound statement run in order: each has `.seq`, where the names before it
+; end, and `.out`, which holds what it declares and continues to `.seq`. Its own `.scope` sees both.
+(compound_statement (_) @stmt) {
+  node @stmt.seq
+  node @stmt.out
+  edge @stmt.out -> @stmt.seq
+  if (not (or (eq (node-type @stmt) "function_definition")
+              (eq (node-type @stmt) "compound_statement")
+              (eq (node-type @stmt) "for_statement")
+              (eq (node-type @stmt) "for_range_loop")
+              (eq (node-type @stmt) "if_statement")
+              (eq (node-type @stmt) "while_statement")
+              (eq (node-type @stmt) "switch_statement"))) {
+    node @stmt.scope
+  }
+  edge @stmt.scope -> @stmt.out
+}
+
+(compound_statement . (_) @first) @owner {
+  edge @first.seq -> @owner.scope
+}
+
+(compound_statement (_) @previous . (_) @next) {
+  edge @next.seq -> @previous.out
+}
+
+; The names a `for` initializer, an `if`, `while` or `switch` condition and a range-`for`
+; initializer declare belong to that statement alone, which its condition, update and body see, and
+; the declaration itself too.
+(for_statement initializer: (declaration) @init) @holder {
+  node @init.out
+  edge @holder.scope -> @init.out
+  attr (@holder.scope -> @init.out) precedence = 1
+}
+
+(for_range_loop initializer: (init_statement (declaration) @init)) @holder {
+  node @init.out
+  edge @holder.scope -> @init.out
+  attr (@holder.scope -> @init.out) precedence = 1
+}
+
+[
+  (if_statement condition: (condition_clause value: (declaration) @init)) @holder
+  (while_statement condition: (condition_clause value: (declaration) @init)) @holder
+  (switch_statement condition: (condition_clause value: (declaration) @init)) @holder
+  (if_statement condition: (condition_clause initializer: (init_statement (declaration) @init))) @holder
+  (switch_statement condition: (condition_clause initializer: (init_statement (declaration) @init))) @holder
+] {
+  node @init.out
+  edge @holder.scope -> @init.out
+  attr (@holder.scope -> @init.out) precedence = 1
+}
+
+; The parameters of a declaration that defines no function are the declaration's alone.
+[
+  (declaration declarator: (function_declarator parameters: (parameter_list) @list))
+  (declaration
+    declarator: (pointer_declarator declarator: (function_declarator parameters: (parameter_list) @list)))
+  (declaration
+    declarator: (reference_declarator (function_declarator parameters: (parameter_list) @list)))
+  (type_definition declarator: (function_declarator parameters: (parameter_list) @list))
+  (field_declaration declarator: (function_declarator parameters: (parameter_list) @list))
+  (field_declaration
+    declarator: (pointer_declarator declarator: (function_declarator parameters: (parameter_list) @list)))
+  (field_declaration
+    declarator: (reference_declarator (function_declarator parameters: (parameter_list) @list)))
+  (parameter_declaration declarator: (function_declarator parameters: (parameter_list) @list))
+] @owner {
+  node @list.scope
+  edge @list.scope -> @owner.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Namespace and class bodies
+
+; A namespace body is its own scope; its names are its members.
+(namespace_definition body: (declaration_list) @body) @ns {
+  node @body.scope
+  node @body.out
+  node @body.members
+  edge @body.scope -> @body.members
+  attr (@body.scope -> @body.members) precedence = 1
+  edge @body.scope -> @ns.scope
+}
+
+; A class body is its own scope; its names are its members.
+(field_declaration_list) @body {
+  node @body.scope
+  node @body.out
+  node @body.members
+  edge @body.scope -> @body.members
+  attr (@body.scope -> @body.members) precedence = 1
+}
+
+; A class body sees the scope around it, unless a specifier sits between the name and the body: a
+; base class may declare a name the body uses, so such a body sees no name outside itself.
+[
+  (_ name: (_) . (field_declaration_list) @body) @spec
+  (_ . (field_declaration_list) @body) @spec
+] {
+  edge @body.scope -> @spec.scope
+}
+
+(enumerator_list) @list {
+  node @list.members
+}
+
+; The enumerators of a scoped enumeration are not names of the scope around it.
+(enum_specifier ["class" "struct"] body: (enumerator_list) @list) {
+  node @list.out
+}
+
+; `namespace n { ... }` defines `n`, and behind it a `::` step leads to the members.
+(namespace_definition name: (namespace_identifier) @name body: (declaration_list) @body) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  node @name.colon
+  attr (@name.colon) pop_symbol = "::"
+  edge @name.def -> @name.colon
+  edge @name.colon -> @body.members
+}
+
+; A class, struct or union defines its name; behind it a `.` step and a `::` step lead to the
+; members.
+[
+  (class_specifier name: (type_identifier) @name body: (field_declaration_list) @body)
+  (struct_specifier name: (type_identifier) @name body: (field_declaration_list) @body)
+  (union_specifier name: (type_identifier) @name body: (field_declaration_list) @body)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  node @name.dot
+  attr (@name.dot) pop_symbol = "."
+  edge @name.def -> @name.dot
+  edge @name.dot -> @body.members
+  node @name.colon
+  attr (@name.colon) pop_symbol = "::"
+  edge @name.def -> @name.colon
+  edge @name.colon -> @body.members
+}
+
+; An enumeration defines its name; behind it a `::` step leads to its enumerators.
+(enum_specifier name: (type_identifier) @name body: (enumerator_list) @list) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  node @name.colon
+  attr (@name.colon) pop_symbol = "::"
+  edge @name.def -> @name.colon
+  edge @name.colon -> @list.members
+}
+
+; A class, struct, union or enum named without its body refers to the one written with it.
+[
+  (class_specifier name: (type_identifier) @name !body)
+  (struct_specifier name: (type_identifier) @name !body)
+  (union_specifier name: (type_identifier) @name !body)
+  (enum_specifier name: (type_identifier) @name !body)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;
+;; Types and members
+
+; A declaration, parameter, field, typedef or alias leads on to its type after its name: pop the `.`
+; a member access pushed, push it again for the type's own lookup.
+[
+  (declaration)
+  (parameter_declaration)
+  (optional_parameter_declaration)
+  (field_declaration)
+  (type_definition)
+  (alias_declaration)
+] @owner {
+  node @owner.lead_pop
+  node @owner.lead_push
+  attr (@owner.lead_pop) pop_symbol = "."
+  attr (@owner.lead_push) push_symbol = "."
+  edge @owner.lead_pop -> @owner.lead_push
+}
+
+[
+  (declaration type: [(type_identifier) (qualified_identifier) (template_type)] @type)
+  (parameter_declaration type: [(type_identifier) (qualified_identifier) (template_type)] @type)
+  (optional_parameter_declaration type: [(type_identifier) (qualified_identifier) (template_type)] @type)
+  (field_declaration type: [(type_identifier) (qualified_identifier) (template_type)] @type)
+  (type_definition type: [(type_identifier) (qualified_identifier) (template_type)] @type)
+  (alias_declaration
+    type: (type_descriptor type: [(type_identifier) (qualified_identifier) (template_type)] @type))
+] @owner {
+  edge @owner.lead_push -> @type.ref
+}
+
+[
+  (declaration
+    type: [
+      (class_specifier name: (type_identifier) @tag !body)
+      (struct_specifier name: (type_identifier) @tag !body)
+      (union_specifier name: (type_identifier) @tag !body)
+    ])
+  (parameter_declaration
+    type: [
+      (class_specifier name: (type_identifier) @tag !body)
+      (struct_specifier name: (type_identifier) @tag !body)
+      (union_specifier name: (type_identifier) @tag !body)
+    ])
+  (field_declaration
+    type: [
+      (class_specifier name: (type_identifier) @tag !body)
+      (struct_specifier name: (type_identifier) @tag !body)
+      (union_specifier name: (type_identifier) @tag !body)
+    ])
+  (type_definition
+    type: [
+      (class_specifier name: (type_identifier) @tag !body)
+      (struct_specifier name: (type_identifier) @tag !body)
+      (union_specifier name: (type_identifier) @tag !body)
+    ])
+] @owner {
+  edge @owner.lead_push -> @tag.ref
+}
+
+; A type written with its body leads straight to the members of that body.
+[
+  (declaration
+    type: [
+      (class_specifier body: (field_declaration_list) @body)
+      (struct_specifier body: (field_declaration_list) @body)
+      (union_specifier body: (field_declaration_list) @body)
+    ])
+  (parameter_declaration
+    type: [
+      (class_specifier body: (field_declaration_list) @body)
+      (struct_specifier body: (field_declaration_list) @body)
+      (union_specifier body: (field_declaration_list) @body)
+    ])
+  (field_declaration
+    type: [
+      (class_specifier body: (field_declaration_list) @body)
+      (struct_specifier body: (field_declaration_list) @body)
+      (union_specifier body: (field_declaration_list) @body)
+    ])
+  (type_definition
+    type: [
+      (class_specifier body: (field_declaration_list) @body)
+      (struct_specifier body: (field_declaration_list) @body)
+      (union_specifier body: (field_declaration_list) @body)
+    ])
+] @owner {
+  edge @owner.lead_pop -> @body.members
+}
+
+; A template instance is looked up by the name of its template.
+(template_type name: (type_identifier) @name) @instance {
+  node @instance.ref
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @instance.ref -> @name.ref
+}
+
+(_ (template_type name: (type_identifier) @name)) @parent {
+  if (not (eq (node-type @parent) "qualified_identifier")) {
+    edge @name.ref -> @name.scope
+  }
+}
+
+[
+  (field_declaration
+    declarator: [
+      (field_identifier) @name
+      (pointer_declarator declarator: (field_identifier) @name)
+      (pointer_declarator declarator: (pointer_declarator declarator: (field_identifier) @name))
+      (array_declarator declarator: (field_identifier) @name)
+      (pointer_declarator declarator: (array_declarator declarator: (field_identifier) @name))
+      (reference_declarator (field_identifier) @name)
+      (function_declarator
+        declarator: (parenthesized_declarator (pointer_declarator declarator: (field_identifier) @name)))
+    ]) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.members -> @name.def
+  edge @name.def -> @owner.lead_pop
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;
+;; Definitions
+
+; A function enters the scope it is written in; its parameters enter its own scope. A function
+; written inside its class is a member, and so is a method declared there.
+(function_definition
+  declarator: [
+    (function_declarator declarator: [(identifier) (field_identifier)] @name)
+    (pointer_declarator
+      declarator: (function_declarator declarator: [(identifier) (field_identifier)] @name))
+    (pointer_declarator
+      declarator: (pointer_declarator
+        declarator: (function_declarator declarator: [(identifier) (field_identifier)] @name)))
+    (reference_declarator (function_declarator declarator: [(identifier) (field_identifier)] @name))
+  ]) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+}
+
+(field_declaration
+  declarator: [
+    (function_declarator declarator: (field_identifier) @name)
+    (pointer_declarator declarator: (function_declarator declarator: (field_identifier) @name))
+    (reference_declarator (function_declarator declarator: (field_identifier) @name))
+  ]) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.members -> @name.def
+}
+
+; A function written outside its class or namespace sees the members of the one it names, before
+; the scopes around it: `C::f` looks `C` up where the function is written.
+(function_definition
+  declarator: [
+    (function_declarator declarator: (qualified_identifier) @q)
+    (pointer_declarator declarator: (function_declarator declarator: (qualified_identifier) @q))
+    (reference_declarator (function_declarator declarator: (qualified_identifier) @q))
+  ]) @fn {
+  edge @fn.scope -> @q.lookup
+  attr (@fn.scope -> @q.lookup) precedence = 1
+}
+
+; Variables and the declarators of a declaration, including a `for` initializer's.
+[
+  (declaration
+    declarator: [
+      (identifier) @name
+      (pointer_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+      (array_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+      (reference_declarator (identifier) @name)
+      (structured_binding_declarator (identifier) @name)
+      (function_declarator
+        declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+    ]) @owner
+  (declaration
+    declarator: (init_declarator
+      declarator: [
+        (identifier) @name
+        (pointer_declarator declarator: (identifier) @name)
+        (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+        (array_declarator declarator: (identifier) @name)
+        (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+        (reference_declarator (identifier) @name)
+        (structured_binding_declarator (identifier) @name)
+        (function_declarator
+          declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+      ])) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  edge @name.def -> @owner.lead_pop
+}
+
+; Parameters enter the scope of their function, template or own list.
+[
+  (parameter_declaration
+    declarator: [
+      (identifier) @name
+      (pointer_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (pointer_declarator declarator: (identifier) @name))
+      (array_declarator declarator: (identifier) @name)
+      (pointer_declarator declarator: (array_declarator declarator: (identifier) @name))
+      (reference_declarator (identifier) @name)
+      (function_declarator
+        declarator: (parenthesized_declarator (pointer_declarator declarator: (identifier) @name)))
+    ]) @owner
+  (optional_parameter_declaration
+    declarator: [
+      (identifier) @name
+      (pointer_declarator declarator: (identifier) @name)
+      (reference_declarator (identifier) @name)
+    ]) @owner
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 2
+  edge @name.def -> @owner.lead_pop
+}
+
+(variadic_parameter_declaration declarator: (variadic_declarator (identifier) @name)) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 2
+}
+
+; Template parameters enter the scope of their template.
+[
+  (type_parameter_declaration (type_identifier) @name)
+  (variadic_type_parameter_declaration (type_identifier) @name)
+  (optional_type_parameter_declaration name: (type_identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 2
+}
+
+; The variable of a range-`for` and the name of an initialized lambda capture enter the scope of
+; the loop or the lambda.
+[
+  (for_range_loop
+    declarator: [
+      (identifier) @name
+      (pointer_declarator declarator: (identifier) @name)
+      (reference_declarator (identifier) @name)
+      (structured_binding_declarator (identifier) @name)
+    ])
+  (lambda_capture_initializer . (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.scope -> @name.def
+  attr (@name.scope -> @name.def) precedence = 2
+}
+
+; Typedef names and aliases.
+(type_definition
+  declarator: [
+    (type_identifier) @name
+    (pointer_declarator declarator: (type_identifier) @name)
+    (pointer_declarator declarator: (pointer_declarator declarator: (type_identifier) @name))
+    (array_declarator declarator: (type_identifier) @name)
+    (reference_declarator (type_identifier) @name)
+    (function_declarator
+      declarator: (parenthesized_declarator (pointer_declarator declarator: (type_identifier) @name)))
+  ]) @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  edge @name.def -> @owner.lead_pop
+}
+
+(alias_declaration name: (type_identifier) @name) @owner {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+  edge @name.def -> @owner.lead_pop
+}
+
+; Enumerators and macros.
+(enumerator name: (identifier) @name) {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+  edge @name.members -> @name.def
+}
+
+[
+  (preproc_def name: (identifier) @name)
+  (preproc_function_def name: (identifier) @name)
+] {
+  node @name.def
+  attr (@name.def) node_definition = @name
+  edge @name.out -> @name.def
+  attr (@name.out -> @name.def) precedence = 1
+}
+
+; A label belongs to the function it is written in; `goto` looks it up there.
+(labeled_statement label: (statement_identifier) @name) {
+  node @name.def
+  attr (@name.def) type = "pop_symbol", symbol = (format "label:{}" (source-text @name)), is_definition, source_node = @name
+  edge @name.labels -> @name.def
+}
+
+(goto_statement label: (statement_identifier) @name) {
+  node @name.ref
+  attr (@name.ref) type = "push_symbol", symbol = (format "label:{}" (source-text @name)), is_reference, source_node = @name
+  edge @name.ref -> @name.labels
+}
+
+;;;;;;;;;;;;;;;;;;;;;;
+;; Plain references
+
+; A name looked up from where it stands: every identifier outside the places that declare it or
+; qualify it. An initializer's value and an enumerator's value are listed on their own, as their
+; parents also declare.
+(_ (identifier) @name) @parent {
+  if (not (or (eq (node-type @parent) "pointer_declarator")
+              (eq (node-type @parent) "array_declarator")
+              (eq (node-type @parent) "function_declarator")
+              (eq (node-type @parent) "parenthesized_declarator")
+              (eq (node-type @parent) "reference_declarator")
+              (eq (node-type @parent) "variadic_declarator")
+              (eq (node-type @parent) "structured_binding_declarator")
+              (eq (node-type @parent) "declaration")
+              (eq (node-type @parent) "parameter_declaration")
+              (eq (node-type @parent) "optional_parameter_declaration")
+              (eq (node-type @parent) "variadic_parameter_declaration")
+              (eq (node-type @parent) "parameter_list")
+              (eq (node-type @parent) "init_declarator")
+              (eq (node-type @parent) "for_range_loop")
+              (eq (node-type @parent) "lambda_capture_initializer")
+              (eq (node-type @parent) "qualified_identifier")
+              (eq (node-type @parent) "template_function")
+              (eq (node-type @parent) "using_declaration")
+              (eq (node-type @parent) "concept_definition")
+              (eq (node-type @parent) "enumerator")
+              (eq (node-type @parent) "preproc_def")
+              (eq (node-type @parent) "preproc_function_def")
+              (eq (node-type @parent) "preproc_params"))) {
+    node @name.ref
+    attr (@name.ref) node_reference = @name
+    edge @name.ref -> @name.scope
+  }
+}
+
+[
+  (init_declarator value: (identifier) @name)
+  (enumerator value: (identifier) @name)
+  (for_range_loop right: (identifier) @name)
+  (optional_parameter_declaration default_value: (identifier) @name)
+] {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+; A function template named with its arguments, `f<int>(x)`, is looked up by its name.
+(template_function name: (identifier) @name) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+}
+
+(_ (template_function name: (identifier) @name)) @parent {
+  if (not (eq (node-type @parent) "qualified_identifier")) {
+    edge @name.ref -> @name.scope
+  }
+}
+
+; A type name used as a type: every `type_identifier` outside the places that declare it or
+; qualify it.
+(_ (type_identifier) @name) @parent {
+  if (not (or (eq (node-type @parent) "type_definition")
+              (eq (node-type @parent) "pointer_declarator")
+              (eq (node-type @parent) "array_declarator")
+              (eq (node-type @parent) "function_declarator")
+              (eq (node-type @parent) "parenthesized_declarator")
+              (eq (node-type @parent) "reference_declarator")
+              (eq (node-type @parent) "struct_specifier")
+              (eq (node-type @parent) "union_specifier")
+              (eq (node-type @parent) "class_specifier")
+              (eq (node-type @parent) "enum_specifier")
+              (eq (node-type @parent) "alias_declaration")
+              (eq (node-type @parent) "type_parameter_declaration")
+              (eq (node-type @parent) "variadic_type_parameter_declaration")
+              (eq (node-type @parent) "optional_type_parameter_declaration")
+              (eq (node-type @parent) "qualified_identifier")
+              (eq (node-type @parent) "template_type"))) {
+    node @name.ref
+    attr (@name.ref) node_reference = @name
+    edge @name.ref -> @name.scope
+  }
+}
+
+(type_definition type: (type_identifier) @name) {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @name.scope
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Qualified names
+
+; `a::b::f` is a qualified name whose name is another qualified name. Every qualified name has
+; `.ref`, the reference of the name it ends in; `.colon`, the `::` step that name is looked up
+; behind; `.ctx`, where its qualifier is looked up; and `.lookup`, the step that reaches the members
+; of the qualifier of the innermost name.
+(qualified_identifier) @q {
+  node @q.ref
+  node @q.colon
+  node @q.ctx
+  node @q.lookup
+  attr (@q.colon) push_symbol = "::"
+}
+
+; The qualifier of a name is looked up where the name is written; for the name of a function
+; definition, where the function is written.
+(_ (qualified_identifier) @q) @parent {
+  if (eq (node-type @parent) "function_declarator") {
+    edge @q.ctx -> @q.outer
+  }
+  if (not (or (eq (node-type @parent) "function_declarator")
+              (eq (node-type @parent) "qualified_identifier"))) {
+    edge @q.ctx -> @q.scope
+  }
+}
+
+; The qualifier of an inner name is looked up behind the `::` of the outer one.
+(qualified_identifier name: (qualified_identifier) @inner) @outer {
+  edge @inner.ctx -> @outer.colon
+  edge @outer.ref -> @inner.ref
+  edge @outer.lookup -> @inner.lookup
+}
+
+(qualified_identifier scope: (namespace_identifier) @qualifier) @q {
+  node @qualifier.ref
+  attr (@qualifier.ref) node_reference = @qualifier
+  edge @qualifier.ref -> @q.ctx
+  edge @q.colon -> @qualifier.ref
+}
+
+(qualified_identifier name: [(identifier) (type_identifier)] @name) @q {
+  node @name.ref
+  attr (@name.ref) node_reference = @name
+  edge @name.ref -> @q.colon
+  edge @q.ref -> @name.ref
+}
+
+(qualified_identifier name: (template_type name: (type_identifier) @name)) @q {
+  edge @name.ref -> @q.colon
+}
+
+(qualified_identifier name: (template_type) @instance) @q {
+  edge @q.ref -> @instance.ref
+}
+
+(qualified_identifier name: (template_function name: (identifier) @name)) @q {
+  edge @name.ref -> @q.colon
+}
+
+; A name that ends in a plain name is looked up in the members of its qualifier.
+(qualified_identifier
+  name: [
+    (identifier)
+    (type_identifier)
+    (destructor_name)
+    (operator_name)
+    (template_function)
+    (template_type)
+  ]) @q {
+  edge @q.lookup -> @q.colon
+}
+
+;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Member access references
+
+; `x.member` and `x->member`: member is looked up in the members of what x leads to. `x` is a
+; variable, or itself a member access, an index or a dereference of one.
+(field_expression field: (field_identifier) @member) @selector {
+  node @selector.ref
+  node @selector.dot
+  attr (@selector.ref) node_reference = @member
+  attr (@selector.dot) push_symbol = "."
+  edge @selector.ref -> @selector.dot
+}
+
+[
+  (subscript_expression
+    argument: [(identifier) (field_expression)] @inner) @forward
+  (pointer_expression
+    argument: [(identifier) (field_expression)] @inner) @forward
+  (parenthesized_expression
+    (pointer_expression
+      argument: [(identifier) (field_expression)]) @inner) @forward
+] {
+  node @forward.ref
+  edge @forward.ref -> @inner.ref
+}
+
+(field_expression
+  argument: (_) @operand) @selector {
+  edge @selector.dot -> @operand.ref
+}
