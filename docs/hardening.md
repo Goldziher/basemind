@@ -296,8 +296,9 @@ Under 15 minutes of load (the sessions loop over cheap tools: `index_status`, `f
 
 1. **Save fan-out.** `soak_shared.py` is saved in one worktree ten times while the other 19 hold the same file.
    Each save is an explicit `index_rescan` (its latency is the per-save cost; the files the data home rewrote since
-   are the bytes written) and then a second edit nobody rescans, polled until `code_symbols` finds it (the staleness
-   of the watcher path).
+   are the bytes written, attributed to the store that wrote them — `index.fjall`, `lance`, `code-lance`, `blobs`,
+   `workspaces`, `git`, `comms` — so the M2 verdict names the largest) and then a second edit nobody rescans, polled
+   until `code_symbols` finds it (the staleness of the watcher path).
 2. **Branch switch.** All 20 worktrees run `git switch soak-<i>-b` at the same instant; each session is polled until
    its answers name the new branch's symbol and no longer the old one.
 3. **Retire.** Five worktrees are closed and removed, then `basemind cache gc` times how long the sweep takes and how
