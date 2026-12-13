@@ -1,0 +1,29 @@
+syntax = "proto2";
+
+package agree.base;
+
+message Money {
+  optional int64 units = 1;
+}
+
+message Outer {
+  enum Kind {
+    KIND_UNKNOWN = 0;
+  }
+
+  message Inner {
+    enum Mode {
+      MODE_UNKNOWN = 0;
+    }
+
+    optional Mode mode = 1;
+    optional Kind kind = 2;
+    optional Money money = 3;
+  }
+
+  optional Inner inner = 1;
+}
+
+message Extendable {
+  extensions 100 to 199;
+}

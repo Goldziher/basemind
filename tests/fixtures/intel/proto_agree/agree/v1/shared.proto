@@ -1,0 +1,10 @@
+syntax = "proto2";
+
+package agree.v1;
+
+import "agree/base/types.proto";
+
+message Shared {
+  optional agree.base.Outer.Kind kind = 1;
+  optional base.Money money = 2;
+}

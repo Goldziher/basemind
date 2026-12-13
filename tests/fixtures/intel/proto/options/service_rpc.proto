@@ -1,0 +1,22 @@
+syntax = "proto2";
+
+package opts;
+
+import "google/protobuf/descriptor.proto";
+import "google/protobuf/empty.proto";
+
+extend google.protobuf.ServiceOptions {
+  optional string service_tag = 50006;
+}
+
+extend google.protobuf.MethodOptions {
+  optional string rpc_tag = 50007;
+}
+
+service Api {
+  option (service_tag) = "s";
+
+  rpc Do(google.protobuf.Empty) returns (google.protobuf.Empty) {
+    option (rpc_tag) = "r";
+  }
+}

@@ -45,7 +45,7 @@ pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
-    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, PhpResolver, PythonResolver,
+    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, PhpResolver, ProtoResolver, PythonResolver,
     StarlarkResolver, Visibility,
 };
 
@@ -421,6 +421,17 @@ pub mod tests {
         }
         let rejected = parse_str("\"$schema\" = \"v1\"\n[code_intel]\npython_resolver = \"pyright\"\n");
         assert!(rejected.is_err(), "an unknown python_resolver is refused");
+    }
+
+    #[test]
+    fn code_intel_proto_resolver_defaults_to_protox_and_parses_both_choices() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.proto_resolver, ProtoResolver::Protox);
+        let stackgraph = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nproto_resolver = \"stackgraph\"\n")
+            .expect("proto_resolver = \"stackgraph\" is schema-accepted");
+        assert_eq!(stackgraph.code_intel.proto_resolver, ProtoResolver::Stackgraph);
+        let unknown = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nproto_resolver = \"protoc\"\n");
+        assert!(unknown.is_err(), "a resolver name outside the enum is rejected");
     }
 
     #[test]

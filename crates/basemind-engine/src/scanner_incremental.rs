@@ -473,6 +473,7 @@ fn scan_paths_inner(
     #[cfg(feature = "code-intel-php")]
     crate::intel::resolve::configure_php_resolver(config.code_intel.php_resolver);
     crate::intel::python_resolver::configure(config.code_intel.python_resolver);
+    crate::intel::resolve::configure_proto_resolver(config.code_intel.proto_resolver);
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
     let mut resolved = false;

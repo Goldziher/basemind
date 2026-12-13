@@ -1,0 +1,11 @@
+syntax = "proto2";
+
+package opts;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FileOptions {
+  optional string abs_tag = 50005;
+}
+
+option (.opts.abs_tag) = "x";

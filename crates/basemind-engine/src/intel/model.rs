@@ -110,7 +110,10 @@ pub use crate::extract::SCHEMA_VER;
 ///   quoted `#include`s as [`ImportEdge::module_only`] imports and their file-scope names as exports.
 /// - 41: Kotlin files resolve through stack-graph rules instead of `locals`, and record their imports
 ///   and their non-`private` top-level names as exports.
-pub const RESOLVE_EPOCH: u16 = 41;
+/// - 42: merge of the Protocol Buffers resolver choice (35 on its branch: `[code_intel] proto_resolver` is part
+///   of the cache key, and a `.proto` file that overruns its wall-clock budget degrades with
+///   [`DegradedReason::Timeout`]) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 42;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

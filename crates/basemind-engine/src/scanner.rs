@@ -590,6 +590,7 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     #[cfg(feature = "code-intel-php")]
     crate::intel::resolve::configure_php_resolver(config.code_intel.php_resolver);
     let warmer = if resolve_inputs.is_some() {
+        crate::intel::resolve::configure_proto_resolver(config.code_intel.proto_resolver);
         let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(
             root,

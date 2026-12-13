@@ -183,6 +183,10 @@ the rows per grade, before any filter.
   `node_cap`; builds without the feature use the stack-graph rules for every file. Where a file's own
   declaration and a visible file's declaration of the same name differ only in an outer scope, the
   file's own wins.
+  `[code_intel] proto_resolver = "stackgraph"` turns `protox` off and keeps the `proto.tsg` rules,
+  which resolve within one file; the default is `"protox"`, and a change recomputes every `.proto`
+  file on the next scan. One file has a 3 s wall-clock budget, and a file that overruns it keeps the
+  stack-graph facts and reports `degraded: timeout`.
 - **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
   `union`, `trait`, `type`, `const`, `static`, inline `mod` and `macro_rules!` names, `use`
   bindings (aliases, groups, `self` in a group, `extern crate`), generic, const and lifetime
