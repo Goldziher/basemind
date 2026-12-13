@@ -101,6 +101,9 @@ pub mod python_hybrid;
 /// The process-wide `[code_intel] python_resolver` mode of a scan.
 pub mod python_resolver;
 pub mod resolve;
+/// Lua name uses bound to their declarations by the EmmyLua analyzer (feature `code-intel-lua`).
+#[cfg(feature = "code-intel-lua")]
+pub mod resolve_lua;
 /// The persisted per-file resolution cache: key, validity check and the read-or-compute entry point.
 pub(crate) mod resolve_cache;
 pub(crate) mod resolve_pass;

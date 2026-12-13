@@ -5,6 +5,8 @@
 //!   with precise use/def spans. Needs no tree-sitter grammar.
 //! - **PHP** (feature `code-intel-php`) → mago's names tier: fully-qualified names joined across
 //!   files through composer's PSR-4 roots.
+//! - **Lua** (feature `code-intel-lua`, `[code_intel] lua_resolver`) → the EmmyLua analyzer: in-file
+//!   bindings of locals, upvalues, parameters and globals.
 //! - **everything else** → tree-sitter `locals`: intra-file scope binding across ~80+ grammars.
 //!
 //! This is the compute half of the scanner's second pass; the pass itself (caching + index
@@ -12,7 +14,7 @@
 
 use std::path::Path;
 
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua"))]
 use crate::intel::model::DegradedReason;
 use crate::config::ProtoResolver;
 use crate::intel::model::{FileResolvedRefs, ResolveEngine, ResolvedEdge};
@@ -51,7 +53,7 @@ pub fn supports(language: &str) -> bool {
 /// empty facts (the caller simply writes no resolved edges for that file).
 ///
 /// `precise` is the `[code_intel] precise_resolution` master switch: when `false`, the precise
-/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#) are skipped and every language falls back
+/// engines (oxc for JS/TS, stack-graphs for Python, Java, Bash and C#, EmmyLua for Lua) are skipped and every language falls back
 /// to tree-sitter `locals` scope binding.
 pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> FileResolvedRefs {
     resolve_file_with(lang, path, source, precise, proto_resolver())
@@ -67,8 +69,13 @@ pub(crate) fn resolve_file_with(
 ) -> FileResolvedRefs {
     #[cfg(not(feature = "code-intel-proto"))]
     let _ = proto;
-    #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack")))]
+    #[cfg(not(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua")))]
     let _ = (path, precise);
+    #[cfg(all(
+        feature = "code-intel-lua",
+        not(any(feature = "code-intel-js", feature = "code-intel-stack"))
+    ))]
+    let _ = path;
     #[cfg(feature = "code-intel-js")]
     if precise && is_js_ts(lang) {
         match resolve_js(lang, path, source) {
@@ -109,6 +116,13 @@ pub(crate) fn resolve_file_with(
     #[cfg(feature = "code-intel-stack")]
     if precise && crate::intel::stackgraph::has_tsg_ruleset(lang) {
         match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
+        }
+    }
+    #[cfg(feature = "code-intel-lua")]
+    if precise && lang == "lua" && crate::intel::resolve_lua::enabled() {
+        match crate::intel::resolve_lua::resolve(lang, source) {
             Ok(refs) => return refs,
             Err(reason) => return degraded(resolve_via_locals(lang, source), reason),
         }
@@ -168,7 +182,7 @@ pub fn configure_php_resolver(resolver: crate::config::PhpResolver) {
 }
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.
-#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
+#[cfg(any(feature = "code-intel-js", feature = "code-intel-stack", feature = "code-intel-lua"))]
 pub(crate) fn degraded(mut facts: FileResolvedRefs, reason: DegradedReason) -> FileResolvedRefs {
     facts.degraded_reason = Some(reason);
     facts

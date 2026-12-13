@@ -160,7 +160,10 @@ under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matchin
 gem, not an unresolved file. Lua resolves a `require("a.b")` with a literal name to `a/b.lua` or
 `a/b/init.lua` from the repository root; a `.luarc.json` `runtime.path` replaces those templates, and
 each `workspace.library` directory adds its own (a template outside the repository is ignored, and a
-`require` matching no file is a rock or the standard library, so external). Swift maps `import Foo` to the directory of the `Foo` target in the
+`require` matching no file is a rock or the standard library, so external). With the `code-intel-lua` feature, Lua name uses bind through the EmmyLua analyzer
+(`[code_intel] lua_resolver`, `emmylua` by default, `locals` for tree-sitter scope binding only):
+locals, upvalues, parameters and the globals a file defines resolve to their declarations, and a file
+the analyzer cannot take falls back to `locals`. Swift maps `import Foo` to the directory of the `Foo` target in the
 nearest `Package.swift` (`Sources/Foo`, or its `path:` argument), and to external when no manifest
 declares it. GraphQL (`.graphql`, `.graphqls`, `.gql`; feature `code-intel-graphql`, in `code-intel` and
 `full`) binds across the files of a schema root, parsed with `apollo-compiler`: a named type used in

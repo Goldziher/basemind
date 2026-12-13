@@ -45,7 +45,7 @@ pub use roles::{PathRoles, Role, RolesConfig};
 pub use secrets::{ApiKey, SecretString};
 pub use source::{ConfigSource, ProvenanceMap};
 pub use v1::{
-    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, PhpResolver, ProtoResolver, PythonResolver,
+    CodeIntelConfig, ConfigV1, DeprecatedSection, GraphqlConfig, LanguageConfig, LuaResolver, PhpResolver, ProtoResolver, PythonResolver,
     StarlarkResolver, Visibility,
 };
 
@@ -432,6 +432,19 @@ pub mod tests {
         assert_eq!(stackgraph.code_intel.proto_resolver, ProtoResolver::Stackgraph);
         let unknown = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nproto_resolver = \"protoc\"\n");
         assert!(unknown.is_err(), "a resolver name outside the enum is rejected");
+    }
+
+    #[test]
+    fn code_intel_lua_resolver_defaults_to_emmylua_and_parses_locals() {
+        let default_cfg = parse_str("\"$schema\" = \"v1\"\n").unwrap();
+        assert_eq!(default_cfg.code_intel.lua_resolver, LuaResolver::Emmylua);
+        let locals = parse_str("\"$schema\" = \"v1\"\n[code_intel]\nlua_resolver = \"locals\"\n")
+            .expect("[code_intel] lua_resolver = \"locals\" is schema-accepted");
+        assert_eq!(locals.code_intel.lua_resolver, LuaResolver::Locals);
+        assert!(
+            parse_str("\"$schema\" = \"v1\"\n[code_intel]\nlua_resolver = \"luajit\"\n").is_err(),
+            "an unknown engine is rejected"
+        );
     }
 
     #[test]

@@ -219,7 +219,8 @@
         },
         "php_resolver": "mago",
         "python_resolver": "stackgraph",
-        "proto_resolver": "protox"
+        "proto_resolver": "protox",
+        "lua_resolver": "emmylua"
       }
     },
     "analysis": {
@@ -992,6 +993,11 @@
           "description": "The engine that resolves Protocol Buffers type references: `protox` (default) parses each\nfile with `protox-parse` and binds names by protoc's scoping rules across the imports\n(`code-intel-proto`); `stackgraph` keeps the `proto.tsg` stack-graph rules, which resolve\nwithin one file. A build without `code-intel-proto` always uses the stack-graph rules. A\nchange recomputes every `.proto` file on the next scan.",
           "$ref": "#/$defs/ProtoResolver",
           "default": "protox"
+        },
+        "lua_resolver": {
+          "description": "The engine that resolves Lua references. `emmylua` (default) runs the EmmyLua analyzer\n(feature `code-intel-lua`) and falls back to `locals` for a file it cannot analyze; `locals` is\ntree-sitter scope binding only. Inert in a build without `code-intel-lua`. Takes effect on files\n(re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.",
+          "$ref": "#/$defs/LuaResolver",
+          "default": "emmylua"
         }
       },
       "additionalProperties": false
@@ -1243,6 +1249,21 @@
           "description": "The `proto.tsg` stack-graph rules, which resolve within one file.",
           "type": "string",
           "const": "stackgraph"
+        }
+      ]
+    },
+    "LuaResolver": {
+      "description": "The engine behind Lua reference resolution.",
+      "oneOf": [
+        {
+          "description": "The EmmyLua analyzer, with tree-sitter `locals` as the fallback for a file it cannot analyze.",
+          "type": "string",
+          "const": "emmylua"
+        },
+        {
+          "description": "Tree-sitter `locals` scope binding only.",
+          "type": "string",
+          "const": "locals"
         }
       ]
     },

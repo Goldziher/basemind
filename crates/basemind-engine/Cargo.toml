@@ -133,6 +133,10 @@ code-intel-python = [
   "dep:ty_module_resolver",
 ]
 
+# Lua references resolved by the EmmyLua analyzer (`src/intel/resolve_lua.rs`) before tree-sitter `locals`, which
+# stays the fallback. Not in `code-intel` or `full` until the build-size and time measurements of #807 are in.
+code-intel-lua = ["dep:emmylua_code_analysis", "dep:emmylua_parser"]
+
 # GraphQL schema and document references resolved over `apollo-compiler`'s parser
 # (`src/intel/module_graphql.rs`), joined across the files of a schema root. Rides the module stitch
 # of `code-intel-stack`; `code-intel` and `full` include it.
@@ -196,6 +200,8 @@ directories = "6"
 # Decodes an author name or email that is not UTF-8 by the commit's `encoding` header. Already in ~keep
 # the graph through gix-filter, so this adds no build cost. ~keep
 encoding_rs = "0.8.44"
+emmylua_code_analysis = { version = "0.25", optional = true }
+emmylua_parser = { version = "0.29", optional = true }
 fjall = "3.1.13"
 fs2 = "0.4"
 futures = { version = "0.3", optional = true }

@@ -113,7 +113,10 @@ pub use crate::extract::SCHEMA_VER;
 /// - 42: merge of the Protocol Buffers resolver choice (35 on its branch: `[code_intel] proto_resolver` is part
 ///   of the cache key, and a `.proto` file that overruns its wall-clock budget degrades with
 ///   [`DegradedReason::Timeout`]) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 42;
+/// - 43: Lua files resolve through the EmmyLua analyzer when the build has `code-intel-lua`
+///   (`[code_intel] lua_resolver`): locals, upvalues, parameters and in-file globals bind to their
+///   declarations, and the blob records [`ResolveEngine::EmmyLua`].
+pub const RESOLVE_EPOCH: u16 = 43;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -139,6 +142,8 @@ pub enum ResolveEngine {
     /// ty resolves plain names and the stack-graph rules resolve attribute accesses (Python,
     /// `python_resolver = "hybrid"`).
     TyStackgraph,
+    /// The EmmyLua analyzer (Lua).
+    EmmyLua,
     /// No engine produced facts for the file.
     None,
 }
@@ -192,6 +197,7 @@ impl ResolveEngine {
             Self::Apollo => "apollo",
             Self::Ty => "ty",
             Self::TyStackgraph => "ty_stackgraph",
+            Self::EmmyLua => "emmylua",
             Self::None => "none",
         }
     }

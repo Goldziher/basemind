@@ -344,6 +344,12 @@ pub struct CodeIntelConfig {
     /// change recomputes every `.proto` file on the next scan.
     #[serde(default)]
     pub proto_resolver: ProtoResolver,
+    /// The engine that resolves Lua references. `emmylua` (default) runs the EmmyLua analyzer
+    /// (feature `code-intel-lua`) and falls back to `locals` for a file it cannot analyze; `locals` is
+    /// tree-sitter scope binding only. Inert in a build without `code-intel-lua`. Takes effect on files
+    /// (re)analyzed after the change; run a full `basemind scan` to apply it to an already-indexed repo.
+    #[serde(default)]
+    pub lua_resolver: LuaResolver,
 }
 
 /// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
@@ -409,6 +415,17 @@ pub enum ProtoResolver {
     Stackgraph,
 }
 
+/// The engine behind Lua reference resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LuaResolver {
+    /// The EmmyLua analyzer, with tree-sitter `locals` as the fallback for a file it cannot analyze.
+    #[default]
+    Emmylua,
+    /// Tree-sitter `locals` scope binding only.
+    Locals,
+}
+
 impl CodeIntelConfig {
     fn default_graphql_resolver() -> bool {
         true
@@ -436,6 +453,7 @@ impl Default for CodeIntelConfig {
             php_resolver: PhpResolver::default(),
             python_resolver: PythonResolver::default(),
             proto_resolver: ProtoResolver::default(),
+            lua_resolver: LuaResolver::default(),
         }
     }
 }

@@ -518,6 +518,8 @@ pub(crate) fn scan_with_observer_capped_with_sink(
 ) -> Result<ScanReport, ScanError> {
     // The pass may stop itself at the footprint hard ceiling; that must not trip the caller's token. ~keep
     let cancel = &cancel.child();
+    #[cfg(feature = "code-intel-lua")]
+    crate::intel::resolve_lua::configure(config.code_intel.lua_resolver);
     let _scan_span = crate::spans::scan(&store.identity.workspace, &store.view).entered();
     let mut phase_span = crate::spans::PhaseSpan::for_workspace(&store.identity.workspace, events.clone());
     // A source that reports no root (a bare commit, an in-memory tree) has no directory to describe:

@@ -156,6 +156,7 @@ otel = ["dep:hyper", "dep:hyper-util", "dep:http", "dep:http-body-util", "dep:by
 code-intel-js = ["basemind-engine/code-intel-js"]
 
 code-intel-stack = ["basemind-engine/code-intel-stack"]
+code-intel-lua = ["basemind-engine/code-intel-lua"]
 
 # Python imports resolved by ty's module resolver (`src/intel/resolver_python_ty.rs`) before the
 # `code-intel-stack` path arithmetic, which stays the fallback. Default and `code-intel-stack`-only builds
