@@ -218,7 +218,10 @@ fn build_symbol(
         let cname = capture_name(q, cap.index);
         let node = cap.node;
         if cname == "symbol.name" {
-            name = node.utf8_text(source).ok().map(|s| s.to_string());
+            name = node
+                .utf8_text(source)
+                .ok()
+                .map(|text| symbol_literal_name(lang, text).to_string());
             name_node = Some(node);
         } else if cname == "symbol.decorator" {
             if let Ok(text) = node.utf8_text(source) {
@@ -316,6 +319,16 @@ fn build_symbol(
         decorators,
         scope,
     })
+}
+
+/// The name a captured literal stands for: a Ruby `:name` symbol literal (an `attr_reader` or
+/// `Struct.new` member) is `name`; every other capture is its text.
+fn symbol_literal_name<'a>(lang: LangId, text: &'a str) -> &'a str {
+    if lang == "ruby" {
+        text.strip_prefix(':').unwrap_or(text)
+    } else {
+        text
+    }
 }
 
 /// The schema-qualified name of a SQL object (`public.users`), read from the `object_reference` that

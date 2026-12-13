@@ -233,10 +233,13 @@ pub const SCHEMA_VER: u16 = crate::version::BLOB_FORMAT;
 /// - 31: chunking and enrichment moved into the `documents` helper, so a blob written by the
 ///   previous pipeline is re-extracted instead of reused.
 /// - 32: Lua `require` calls and Solidity imports are captured as import edges.
-/// - 33 (only in a build with the `sql-ast` feature, which keeps 32 otherwise so a default build never
+/// - 33: Ruby calls include bare identifiers and constant references (a constant-receiver `new` reports
+///   the class), `include A::B` is an implementation, and `attr_*`, `Struct.new`, `Data.define` and
+///   `define_method` with a literal name are symbols.
+/// - 34 (only in a build with the `sql-ast` feature, which keeps 33 otherwise so a default build never
 ///   re-extracts): SQL calls carry sqlparser's dialect-normalized relation names and gain the relations of
 ///   `CREATE INDEX ... ON`, triggers and foreign keys.
-pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 33 } else { 32 };
+pub const EXTRACT_EPOCH: u16 = if cfg!(feature = "sql-ast") { 34 } else { 33 };
 
 #[derive(Debug, Error)]
 pub enum ExtractError {
