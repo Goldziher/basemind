@@ -42,7 +42,9 @@ impl IndexStatus {
     pub fn warning(&self, rel: &str) -> Option<String> {
         match self {
             Self::Usable => None,
-            Self::Missing => Some(format!("external index `{rel}` does not exist; run your indexer to create it")),
+            Self::Missing => Some(format!(
+                "external index `{rel}` does not exist; run your indexer to create it"
+            )),
             Self::TooLarge { size_bytes, max_bytes } => Some(format!(
                 "external index `{rel}` is {} MiB, over its max_mb of {} MiB; it is skipped",
                 size_bytes / BYTES_PER_MB,

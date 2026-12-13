@@ -38,11 +38,7 @@ use crate::store::{FileEntry, Store};
 /// The stamp of the chunk sidecar this pass just wrote or reused for `hash_hex`, read back from its
 /// header; `None` when chunking is off or no sidecar exists.
 #[cfg(feature = "code-search")]
-pub(crate) fn written_stamp(
-    store: &Store,
-    config: &Config,
-    hash_hex: &str,
-) -> Option<crate::chunk_stamp::ChunkStamp> {
+pub(crate) fn written_stamp(store: &Store, config: &Config, hash_hex: &str) -> Option<crate::chunk_stamp::ChunkStamp> {
     if !crate::scanner_code::should_chunk(config) {
         return None;
     }

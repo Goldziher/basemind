@@ -46,7 +46,10 @@ fn solidity_symbols_keep_what_the_tslp_fallback_extracted() {
     let (want, got) = (name_spans(&fallback, &tree), name_spans(&ours, &tree));
     assert!(!want.is_empty(), "the fixture exercises the fallback");
     let missing: Vec<_> = want.iter().filter(|span| !got.contains(span)).collect();
-    assert!(missing.is_empty(), "solidity symbols lost fallback declarations: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "solidity symbols lost fallback declarations: {missing:?}"
+    );
 }
 
 #[test]

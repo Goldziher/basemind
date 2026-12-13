@@ -5,7 +5,12 @@ use crate::intel::model::ImportEdge;
 use crate::intel::resolve::resolve_file;
 
 fn offset(source: &str, needle: &str) -> u32 {
-    u32::try_from(source.find(needle).unwrap_or_else(|| panic!("{needle:?} is not in the source"))).unwrap()
+    u32::try_from(
+        source
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not in the source")),
+    )
+    .unwrap()
 }
 
 fn specifiers(imports: &[ImportEdge]) -> Vec<&str> {
@@ -14,7 +19,8 @@ fn specifiers(imports: &[ImportEdge]) -> Vec<&str> {
 
 #[test]
 fn a_declaration_is_an_export_keyed_by_its_fully_qualified_name() {
-    let source = "<?php\nnamespace App\\Models;\nclass User {}\ninterface Named {}\nfunction make() {}\nconst LIMIT = 3;\n";
+    let source =
+        "<?php\nnamespace App\\Models;\nclass User {}\ninterface Named {}\nfunction make() {}\nconst LIMIT = 3;\n";
     let refs = resolve(source.as_bytes()).unwrap();
     let exports: Vec<(&str, u32)> = refs.exports.iter().map(|e| (e.name.as_str(), e.name_start)).collect();
     assert_eq!(
@@ -51,7 +57,11 @@ fn a_use_of_a_name_declared_in_the_same_file_is_an_intra_edge() {
 fn two_classes_of_one_name_in_different_namespaces_import_different_names() {
     let source = "<?php\nnamespace App;\nuse Lib\\A\\Item;\nuse Lib\\B\\Item as Other;\nnew Item(); new Other();\n";
     let refs = resolve(source.as_bytes()).unwrap();
-    let uses: Vec<(&str, u32)> = refs.imports.iter().map(|i| (i.specifier.as_str(), i.local_start)).collect();
+    let uses: Vec<(&str, u32)> = refs
+        .imports
+        .iter()
+        .map(|i| (i.specifier.as_str(), i.local_start))
+        .collect();
     assert_eq!(
         uses,
         [
@@ -63,7 +73,8 @@ fn two_classes_of_one_name_in_different_namespaces_import_different_names() {
 
 #[test]
 fn use_statements_and_group_prefixes_are_not_uses() {
-    let source = "<?php\nnamespace App;\nuse Lib\\Util\\{Str, Arr};\nuse Lib\\Models\\User;\nStr::snake(); new User();\n";
+    let source =
+        "<?php\nnamespace App;\nuse Lib\\Util\\{Str, Arr};\nuse Lib\\Models\\User;\nStr::snake(); new User();\n";
     let refs = resolve(source.as_bytes()).unwrap();
     assert_eq!(specifiers(&refs.imports), ["Lib\\Util\\Str", "Lib\\Models\\User"]);
     assert_eq!(refs.imports[0].local_start, offset(source, "Str::snake"));
@@ -110,7 +121,10 @@ fn a_non_utf8_file_is_reported_as_such() {
 fn resolve_file_uses_mago_only_when_precise_resolution_is_on() {
     let source = b"<?php\nnamespace App;\nclass A {}\nnew A();\n";
     let precise = resolve_file("php", Path::new("a.php"), source, true);
-    assert_eq!((precise.engine, precise.degraded_reason), (Some(ResolveEngine::Mago), None));
+    assert_eq!(
+        (precise.engine, precise.degraded_reason),
+        (Some(ResolveEngine::Mago), None)
+    );
     let coarse = resolve_file("php", Path::new("a.php"), source, false);
     assert_ne!(coarse.engine, Some(ResolveEngine::Mago));
     assert!(coarse.exports.is_empty());

@@ -89,8 +89,6 @@ the rows per grade, before any filter.
   does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
   statements directly under the module and no star import). `__all__` is not read: an import binds
   its name whether or not `__all__` lists it.
-
-
 - **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
   hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
   component tags bind to the right declaration, and the cross-file join follows the file's imports

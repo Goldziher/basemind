@@ -77,7 +77,13 @@ fn is_public(import: &Import) -> bool {
 impl ProtoImports {
     /// Bind the references `importer` left unbound (`refs`) to the declarations of the files it
     /// imports. Empty, and nothing probed, for a file that left nothing unbound.
-    pub(crate) fn join(&mut self, store: &Store, probe: &mut Probe<'_>, importer: &str, refs: &FileResolvedRefs) -> Join {
+    pub(crate) fn join(
+        &mut self,
+        store: &Store,
+        probe: &mut Probe<'_>,
+        importer: &str,
+        refs: &FileResolvedRefs,
+    ) -> Join {
         if refs.unbound.is_empty() {
             return Join::default();
         }

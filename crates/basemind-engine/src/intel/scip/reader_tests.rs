@@ -50,7 +50,10 @@ fn documents_arrive_in_order_after_the_metadata() {
 fn an_index_without_metadata_is_refused() {
     let bytes = encode_index(None, &[Doc::new("a.go", Vec::new())]);
     let error = paths(&bytes, LIMITS).expect_err("refused");
-    assert!(matches!(error, VisitError::Read(ReadError::DocumentBeforeMetadata)), "{error}");
+    assert!(
+        matches!(error, VisitError::Read(ReadError::DocumentBeforeMetadata)),
+        "{error}"
+    );
     let empty = paths(&[], LIMITS).expect_err("refused");
     assert!(matches!(empty, VisitError::Read(ReadError::NoMetadata)), "{empty}");
 }
@@ -69,7 +72,10 @@ fn the_visitor_can_refuse_the_index_from_its_metadata() {
         _ => Ok(Flow::Continue),
     })
     .expect_err("refused");
-    assert!(matches!(&error, VisitError::Visit(reason) if reason == "outside the repository"), "{error}");
+    assert!(
+        matches!(&error, VisitError::Visit(reason) if reason == "outside the repository"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -95,7 +101,10 @@ fn a_file_over_the_index_cap_stops_the_read() {
         ..LIMITS
     };
     let error = paths(&bytes, limits).expect_err("too large");
-    assert!(matches!(error, VisitError::Read(ReadError::IndexTooLarge(_))), "{error}");
+    assert!(
+        matches!(error, VisitError::Read(ReadError::IndexTooLarge(_))),
+        "{error}"
+    );
 }
 
 #[test]
@@ -115,7 +124,10 @@ fn a_document_over_its_cap_is_refused_before_it_is_read() {
         ..LIMITS
     };
     let error = paths(&sample(), limits).expect_err("too large");
-    assert!(matches!(error, VisitError::Read(ReadError::DocumentTooLarge(4))), "{error}");
+    assert!(
+        matches!(error, VisitError::Read(ReadError::DocumentTooLarge(4))),
+        "{error}"
+    );
 }
 
 #[test]
@@ -165,5 +177,8 @@ fn a_group_wire_type_at_the_top_level_is_refused() {
     let mut bytes = encode_index(Some(encode_metadata("scip-go", "file:///repo")), &[]);
     bytes.push(0x0b);
     let error = paths(&bytes, LIMITS).expect_err("refused");
-    assert!(matches!(error, VisitError::Read(ReadError::Framing(DecodeError::WireType(3)))), "{error}");
+    assert!(
+        matches!(error, VisitError::Read(ReadError::Framing(DecodeError::WireType(3)))),
+        "{error}"
+    );
 }

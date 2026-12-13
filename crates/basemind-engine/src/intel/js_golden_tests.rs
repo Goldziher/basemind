@@ -102,7 +102,11 @@ fn parse_assertions(source: &str) -> Vec<Assertion> {
 
 /// The 1-based line of byte offset `byte` in `source`.
 fn line_of(source: &str, byte: u32) -> usize {
-    source.as_bytes()[..byte as usize].iter().filter(|&&b| b == b'\n').count() + 1
+    source.as_bytes()[..byte as usize]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
+        + 1
 }
 
 /// The byte offset of 0-based `column` on 1-based `line` of `source`.

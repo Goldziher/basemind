@@ -2,15 +2,29 @@ use super::*;
 
 #[test]
 fn the_verdict_follows_the_threshold() {
-    assert_eq!(IndexStaleness::classify(Some(3), 50), IndexStaleness::Current { commits_behind: 3 });
-    assert_eq!(IndexStaleness::classify(Some(50), 50), IndexStaleness::Current { commits_behind: 50 });
-    assert_eq!(IndexStaleness::classify(Some(51), 50), IndexStaleness::Stale { commits_behind: 51 });
+    assert_eq!(
+        IndexStaleness::classify(Some(3), 50),
+        IndexStaleness::Current { commits_behind: 3 }
+    );
+    assert_eq!(
+        IndexStaleness::classify(Some(50), 50),
+        IndexStaleness::Current { commits_behind: 50 }
+    );
+    assert_eq!(
+        IndexStaleness::classify(Some(51), 50),
+        IndexStaleness::Stale { commits_behind: 51 }
+    );
     assert_eq!(IndexStaleness::classify(None, 50), IndexStaleness::Unknown);
 }
 
 #[test]
 fn only_a_stale_index_carries_a_note() {
-    assert!(IndexStaleness::Stale { commits_behind: 60 }.note("i.scip").expect("note").contains("60 commits behind"));
+    assert!(
+        IndexStaleness::Stale { commits_behind: 60 }
+            .note("i.scip")
+            .expect("note")
+            .contains("60 commits behind")
+    );
     assert_eq!(IndexStaleness::Current { commits_behind: 1 }.note("i.scip"), None);
     assert_eq!(IndexStaleness::Unknown.note("i.scip"), None);
 }

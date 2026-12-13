@@ -67,7 +67,10 @@ fn scip_edges_land_in_both_partitions_with_their_provenance() {
     let rel = RelPath::from("b.go");
     let outcome = apply(&db, &rel, &[row(26, "a.go", 16)]);
     assert_eq!(outcome, ReplaceOutcome::default());
-    assert_eq!(path_rows(&db), vec![(26, "a.go".to_string(), 16, vec![PROVENANCE_SCIP])]);
+    assert_eq!(
+        path_rows(&db),
+        vec![(26, "a.go".to_string(), 16, vec![PROVENANCE_SCIP])]
+    );
     assert_eq!(def_rows(&db), 1);
 }
 
@@ -120,7 +123,10 @@ fn a_changed_target_replaces_the_scip_row_without_counting_it_as_orphaned() {
     apply(&db, &rel, &[row(26, "a.go", 16)]);
     let outcome = apply(&db, &rel, &[row(26, "c.go", 40)]);
     assert_eq!(outcome, ReplaceOutcome::default(), "the use keeps a SCIP edge");
-    assert_eq!(path_rows(&db), vec![(26, "c.go".to_string(), 40, vec![PROVENANCE_SCIP])]);
+    assert_eq!(
+        path_rows(&db),
+        vec![(26, "c.go".to_string(), 40, vec![PROVENANCE_SCIP])]
+    );
     assert_eq!(def_rows(&db), 1);
 }
 

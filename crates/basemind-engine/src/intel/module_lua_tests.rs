@@ -73,11 +73,7 @@ fn every_candidate_and_the_config_file_are_probed() {
 #[test]
 fn runtime_path_replaces_the_default_templates() {
     let luarc = r#"{"runtime": {"path": ["lua/?.lua", "${workspaceFolder}/src/?/init.lua", "/usr/share/lua/?.lua"]}}"#;
-    let (targets, probes) = resolve(
-        &["lua/a.lua", "a.lua", "src/b/init.lua"],
-        Some(luarc),
-        &["a", "b"],
-    );
+    let (targets, probes) = resolve(&["lua/a.lua", "a.lua", "src/b/init.lua"], Some(luarc), &["a", "b"]);
     assert_eq!(targets, [files("lua/a.lua"), files("src/b/init.lua")]);
     assert!(!probes.contains("a.lua"), "the replaced default template is not tried");
 }

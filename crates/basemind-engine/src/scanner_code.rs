@@ -362,7 +362,11 @@ pub(crate) fn batch_from_sidecar(
     if !(matches!(mode, EmbedMode::Inline) && cfg.embed && filters.code_embed_allowed(rel)) {
         return Some(bm25_batch_from_chunks(rel, hash_hex, &blob.chunks, cfg));
     }
-    let dim = filters.retrieval.embedder.dim(&EmbedderSpec::from_config(config)).ok()?;
+    let dim = filters
+        .retrieval
+        .embedder
+        .dim(&EmbedderSpec::from_config(config))
+        .ok()?;
     if !code_cache_is_reusable(&blob, dim, &filters.model_key) {
         return None;
     }

@@ -151,7 +151,10 @@ mod tests {
         assert_eq!(documents.workers, Some(2));
         assert_eq!(documents.worker_memory_mb, Some(1024));
         assert_eq!(documents.worker_cpu_secs, Some(60));
-        assert_eq!(documents.worker_sandbox, Some(crate::config::engine::DocSandbox::Require));
+        assert_eq!(
+            documents.worker_sandbox,
+            Some(crate::config::engine::DocSandbox::Require)
+        );
         assert_eq!(settings_in("[documents]\n").documents.isolate, None);
         assert_eq!(settings_in("[documents]\n").documents.worker_memory_mb, None);
         assert_eq!(

@@ -285,8 +285,8 @@ fn collect(
     let summary = reader::read_index(open_index(open)?, options.limits, |item| {
         match item {
             Item::Metadata(metadata) => {
-                state.prefix = paths::project_prefix(options.root, &metadata.project_root)
-                    .map_err(IngestError::Root)?;
+                state.prefix =
+                    paths::project_prefix(options.root, &metadata.project_root).map_err(IngestError::Root)?;
                 state.report.tool_name.clone_from(&metadata.tool_name);
                 state.report.tool_version.clone_from(&metadata.tool_version);
             }
@@ -335,7 +335,11 @@ fn collect_document(
         Basis::Sampled => state.report.fresh_by_sample += 1,
     }
     let shared: Arc<str> = Arc::from(path.as_str());
-    for occurrence in document.occurrences.iter().filter(|occurrence| occurrence.is_definition()) {
+    for occurrence in document
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.is_definition())
+    {
         if occurrence.symbol.is_empty() || symbol::is_local(occurrence.symbol) {
             continue;
         }
@@ -441,7 +445,11 @@ fn document_edges(
         external: 0,
         dropped: 0,
     };
-    for occurrence in document.occurrences.iter().filter(|occurrence| !occurrence.is_definition()) {
+    for occurrence in document
+        .occurrences
+        .iter()
+        .filter(|occurrence| !occurrence.is_definition())
+    {
         if occurrence.symbol.is_empty() {
             continue;
         }

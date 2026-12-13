@@ -5,7 +5,10 @@ fn the_repository_root_and_a_subdirectory_give_prefixes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let repo = dir.path().canonicalize().expect("canonical");
     std::fs::create_dir_all(repo.join("svc/api")).expect("mkdir");
-    assert_eq!(project_prefix(&repo, &format!("file://{}", repo.display())), Ok(String::new()));
+    assert_eq!(
+        project_prefix(&repo, &format!("file://{}", repo.display())),
+        Ok(String::new())
+    );
     assert_eq!(
         project_prefix(&repo, &format!("file://{}/svc/api", repo.display())),
         Ok("svc/api/".to_string())
@@ -59,7 +62,16 @@ fn document_paths_join_the_prefix_and_normalise() {
 
 #[test]
 fn document_paths_that_leave_the_repository_are_refused() {
-    for bad in ["", "/etc/passwd", "../x.go", "a/../../x.go", "a\\b.go", "a\0b", ".", "./"] {
+    for bad in [
+        "",
+        "/etc/passwd",
+        "../x.go",
+        "a/../../x.go",
+        "a\\b.go",
+        "a\0b",
+        ".",
+        "./",
+    ] {
         assert_eq!(repo_relative("svc/", bad), None, "{bad:?}");
     }
 }

@@ -50,6 +50,14 @@ fn require_calls_with_a_literal_are_imports_and_a_computed_name_is_not() {
 fn calls_name_the_callee() {
     let calls = calls();
     let callees: Vec<_> = calls.iter().map(|call| call.callee.as_str()).collect();
-    assert_eq!(callees.iter().filter(|callee| **callee == "helper").count(), 1, "{callees:?}");
-    assert_eq!(callees.iter().filter(|callee| **callee == "require").count(), 4, "{callees:?}");
+    assert_eq!(
+        callees.iter().filter(|callee| **callee == "helper").count(),
+        1,
+        "{callees:?}"
+    );
+    assert_eq!(
+        callees.iter().filter(|callee| **callee == "require").count(),
+        4,
+        "{callees:?}"
+    );
 }

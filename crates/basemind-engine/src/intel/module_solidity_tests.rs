@@ -65,7 +65,10 @@ fn a_relative_import_names_the_file_beside_or_above_the_importer() {
             ModuleTarget::Unresolved
         ]
     );
-    assert_eq!(resolved[0].specifier, "./IToken.sol", "the quotes are not part of the specifier");
+    assert_eq!(
+        resolved[0].specifier, "./IToken.sol",
+        "the quotes are not part of the specifier"
+    );
     assert!(probes.contains("src/Gone.sol"));
 }
 
@@ -73,13 +76,20 @@ fn a_relative_import_names_the_file_beside_or_above_the_importer() {
 fn a_remapping_replaces_the_longest_matching_prefix() {
     let (resolved, probes) = resolve(
         &[
-            ("remappings.txt", "# libraries\n@oz/=lib/openzeppelin/contracts/\n@oz/token/=vendor/token/\n"),
+            (
+                "remappings.txt",
+                "# libraries\n@oz/=lib/openzeppelin/contracts/\n@oz/token/=vendor/token/\n",
+            ),
             ("lib/openzeppelin/contracts/access/Ownable.sol", ""),
             ("vendor/token/ERC20.sol", ""),
             ("src/Vault.sol", ""),
         ],
         "src/Vault.sol",
-        &["\"@oz/access/Ownable.sol\"", "\"@oz/token/ERC20.sol\"", "\"@oz/missing/X.sol\""],
+        &[
+            "\"@oz/access/Ownable.sol\"",
+            "\"@oz/token/ERC20.sol\"",
+            "\"@oz/missing/X.sol\"",
+        ],
     );
     assert_eq!(
         targets(&resolved),
@@ -109,7 +119,10 @@ fn foundry_remappings_and_libs_apply_to_the_importers_project() {
     );
     assert_eq!(
         targets(&resolved),
-        [files(&["lib/ds-test/src/test.sol"]), files(&["deps/forge-std/src/Test.sol"])],
+        [
+            files(&["lib/ds-test/src/test.sol"]),
+            files(&["deps/forge-std/src/Test.sol"])
+        ],
         "`libs` replaces the default library directories"
     );
     assert!(probes.contains("foundry.toml"));
@@ -183,7 +196,10 @@ fn a_nested_project_reads_its_own_manifest_not_the_repository_roots() {
     );
     assert_eq!(targets(&resolved), [files(&["pkg/lib/a/X.sol"])]);
     assert!(probes.contains("pkg/remappings.txt"));
-    assert!(!probes.contains("remappings.txt"), "no manifest above the project is read");
+    assert!(
+        !probes.contains("remappings.txt"),
+        "no manifest above the project is read"
+    );
 }
 
 #[test]

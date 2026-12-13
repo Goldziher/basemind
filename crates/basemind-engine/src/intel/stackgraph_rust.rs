@@ -166,7 +166,11 @@ fn alias(source: &[u8], node: Node<'_>, prefix: &str) -> Option<ImportEdge> {
         "_" => "",
         local => local,
     };
-    let start = if local.is_empty() { path.start_byte() } else { alias.start_byte() };
+    let start = if local.is_empty() {
+        path.start_byte()
+    } else {
+        alias.start_byte()
+    };
     Some(edge(local, specifier, imported.as_deref(), start))
 }
 

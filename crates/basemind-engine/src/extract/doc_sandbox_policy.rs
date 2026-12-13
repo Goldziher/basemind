@@ -144,7 +144,11 @@ impl SandboxPolicy {
         let grants = system_read
             .iter()
             .map(|path| (Path::new(path), Access::Read))
-            .chain(system_read_write.iter().map(|path| (Path::new(path), Access::ReadWrite)))
+            .chain(
+                system_read_write
+                    .iter()
+                    .map(|path| (Path::new(path), Access::ReadWrite)),
+            )
             .map(|(path, access)| (path.to_path_buf(), access))
             .chain(spec.read_roots.iter().map(|root| (root.clone(), Access::Read)))
             .chain(std::iter::once((spec.scratch.clone(), Access::ReadWrite)))
@@ -194,7 +198,10 @@ mod tests {
             let policy = SandboxPolicy::for_host(host, &spec());
             assert!(policy.may_write(Path::new("/scratch/worker-1/input/a.pdf")), "{host:?}");
             assert!(!policy.may_write(Path::new("/home/user/a.pdf")), "{host:?}");
-            assert!(!policy.may_write(Path::new("/srv/tessdata/eng.traineddata")), "{host:?}");
+            assert!(
+                !policy.may_write(Path::new("/srv/tessdata/eng.traineddata")),
+                "{host:?}"
+            );
             assert!(!policy.may_write(Path::new("/usr/lib/libc.so.6")), "{host:?}");
         }
     }
@@ -211,7 +218,13 @@ mod tests {
         ] {
             assert!(policy.may_read(Path::new(allowed)), "{allowed}");
         }
-        for denied in ["/home/user/.ssh/id_ed25519", "/etc/shadow", "/etc/passwd", "/root", "/tmp/other"] {
+        for denied in [
+            "/home/user/.ssh/id_ed25519",
+            "/etc/shadow",
+            "/etc/passwd",
+            "/root",
+            "/tmp/other",
+        ] {
             assert!(!policy.may_read(Path::new(denied)), "{denied}");
         }
     }
@@ -239,8 +252,10 @@ mod tests {
         let policy = SandboxPolicy::for_host(Host::MacOs, &spec());
         for denied in MACOS_DENIED_READ {
             assert!(
-                policy.grants.iter().all(|grant| !Path::new(denied).starts_with(&grant.path)
-                    || grant.path == Path::new("/")),
+                policy
+                    .grants
+                    .iter()
+                    .all(|grant| !Path::new(denied).starts_with(&grant.path) || grant.path == Path::new("/")),
                 "{denied}"
             );
         }

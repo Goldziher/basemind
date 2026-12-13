@@ -138,7 +138,10 @@ impl Lines {
     fn new(text: &str) -> Self {
         let mut starts = vec![0];
         starts.extend(text.match_indices('\n').map(|(at, _)| at + 1));
-        Self { starts, len: text.len() }
+        Self {
+            starts,
+            len: text.len(),
+        }
     }
 
     fn offset(&self, line: i32, column: i32) -> Option<usize> {
@@ -222,7 +225,11 @@ impl<'a> Walk<'a> {
             }
         }
         for (index, declared) in message.enum_type.iter().enumerate() {
-            self.define(declared.name(), &qualified, &[path, &[MESSAGE_ENUM, index as i32]].concat());
+            self.define(
+                declared.name(),
+                &qualified,
+                &[path, &[MESSAGE_ENUM, index as i32]].concat(),
+            );
         }
         for (index, extension) in message.extension.iter().enumerate() {
             let extension_path = [path, &[MESSAGE_EXTENSION, index as i32]].concat();
@@ -416,7 +423,10 @@ fn is_map_entry(message: &DescriptorProto) -> bool {
 }
 
 /// The synthesized entry type of `field` when it is a map field of `message`.
-fn map_entry_of<'m>(message: &'m DescriptorProto, field: &prost_types::FieldDescriptorProto) -> Option<&'m DescriptorProto> {
+fn map_entry_of<'m>(
+    message: &'m DescriptorProto,
+    field: &prost_types::FieldDescriptorProto,
+) -> Option<&'m DescriptorProto> {
     let written = field.type_name();
     let last = written.rsplit('.').next().filter(|last| !last.is_empty())?;
     message
