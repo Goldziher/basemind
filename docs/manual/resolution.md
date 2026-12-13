@@ -89,6 +89,30 @@ the rows per grade, before any filter.
   reuses the guards of `mago` (size cap, parse errors, panics). `[code_intel] php_resolver = "tree-sitter"`,
   or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
   files on the next scan.
+- **Ruby.** With the `code-intel-ruby` feature (in `code-intel` and `full`), a `.rb` file is parsed
+  by `ruby-prism` and resolved by a basemind-owned resolver. A local binds to its first binding
+  through prism's own scope depth (blocks and lambdas see the locals around them; `def`, `class`
+  and `module` start a new scope). A constant is looked up through the lexical nesting (`module A;
+  class B; X` tries `A::B::X`, `A::X`, then `X`) and then through the ancestors the file names for
+  the class around it; one the file defines is a `same_file` edge. A class, module or constant
+  definition is an export keyed by its fully qualified name, and a class or module is also an
+  import of its own name, so a class reopened in another file joins the file that defines it.
+  Any other constant is `imported`, once per nesting level, and the cross-file join maps each
+  candidate to a file the way Zeitwerk does: `Billing::InvoiceLine` is `billing/invoice_line.rb`
+  under a root of `[code_intel] ruby_autoload_paths` (the Rails `app/*` directories and `lib` by
+  default), with ActiveSupport's inflection (`HTMLParser` is `html_parser.rb`, `OAuth2Client` is
+  `o_auth2_client.rb`) and the all-lowercase spelling an acronym override gives (`oauth/client.rb`),
+  and then the file of each enclosing namespace. Constants Ruby defines (`String`, `Hash`,
+  `StandardError`) are not imports. Methods are exports keyed `Class#method` (instance) and
+  `Class.method` (singleton), `attr_*` included; a call with the implicit receiver or `self.` binds
+  to the first method found along the class, its prepended and included modules and its
+  superclass chain: a `same_file` edge when the file defines it, else an `imported` edge to
+  `Ancestor#method` through the file of the ancestor or of the reopened class. `method_missing`,
+  `send`, `define_method` and calls on a receiver of a known type stay name-matched. A file
+  prism rejects, one over the size cap and a minified file keep the tree-sitter facts and record
+  `error` or `node_cap`. The engine reports as `prism`. `[code_intel] ruby_resolver = "tree-sitter"`,
+  or `precise_resolution = false`, keeps the name-based references; changing it recomputes the Ruby
+  files on the next scan, while a change of `ruby_autoload_paths` takes effect at the next stitch.
 - **Solidity.** With the `code-intel-solidity` feature (in `code-intel` and `full`), references
   inside a `.sol` file bind through Slang's binding graph: parameters and locals, state
   variables, modifiers, events, errors and file-level constants, base contracts in the inheritance

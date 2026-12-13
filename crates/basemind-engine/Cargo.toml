@@ -165,6 +165,12 @@ code-intel-php = [
   "dep:mago-syntax",
 ]
 
+# Ruby references resolved by a basemind-owned resolver on the `ruby-prism` parser (`src/intel/ruby_prism.rs`):
+# locals through prism's scope depth, constants by lexical nesting, definitions as exports keyed by their fully
+# qualified name, and constants joined across files through Zeitwerk autoload paths (`resolver_ruby.rs`). Tree-sitter
+# `locals` stays the fallback. Default and `code-intel-stack`-only builds omit it; `code-intel` and `full` include it.
+code-intel-ruby = ["code-intel-stack", "dep:ruby-prism"]
+
 # Python names resolved by ty (`src/intel/python_hybrid.rs`): the `[code_intel] python_resolver` modes `hybrid`
 # and `ty`, with the engine seam and the merge policy. ty is linked by registering a `NameEngine`; the feature
 # carries no ty dependency of its own and is outside `code-intel` and `full` until the binary-size check passes.
@@ -180,6 +186,7 @@ code-intel = [
   "code-intel-python",
   "code-intel-graphql",
   "code-intel-php",
+  "code-intel-ruby",
   "code-intel-proto",
   "code-intel-starlark",
   "code-intel-solidity",
@@ -259,6 +266,9 @@ ruff_python_ast = { version = "0.0.23", default-features = false, optional = tru
 ruff_python_parser = { version = "0.0.23", default-features = false, optional = true }
 ruff_python_semantic = { version = "0.0.23", default-features = false, optional = true }
 ruff_text_size = { version = "0.0.23", default-features = false, optional = true }
+# ~keep prism ships a new major roughly monthly and the generated node API changes with it: pinned exactly (feature
+# ~keep `code-intel-ruby`). The vendored C99 parser builds with `cc`, no libclang.
+ruby-prism = { version = "=2.3.0", optional = true }
 # ~keep salsa, salsa-macros and salsa-macro-rules are pinned exactly: ty_python_core 0.0.23 declares `salsa ^0.28.5` but its
 # ~keep macro-expanded code compiles only against 0.28.5, and ruff_db, ty_module_resolver, ty_python_semantic and ty_python_core must
 # ~keep share one salsa. Lift the pin once a ty release builds against a newer salsa (rust-analyzer needs `^0.28.6`, #842).

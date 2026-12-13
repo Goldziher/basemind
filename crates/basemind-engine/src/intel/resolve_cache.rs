@@ -59,6 +59,10 @@ pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     if lang == "php" {
         return crate::intel::php_mago::stamp();
     }
+    #[cfg(feature = "code-intel-ruby")]
+    if lang == "ruby" {
+        return crate::intel::ruby_prism::stamp();
+    }
     if lang == "solidity" {
         return solidity_stamp();
     }
@@ -77,13 +81,15 @@ pub(crate) fn ruleset_stamp(lang: LangId) -> u32 {
     stamp
 }
 
-/// One stamp over every ruleset and the Solidity, Lua and PHP engines; `0` when none is compiled in.
+/// One stamp over every ruleset and the Solidity, Lua, PHP and Ruby engines; `0` when none is compiled in.
 pub(crate) fn rulesets_stamp() -> u32 {
     let stamp = stack_rulesets_stamp() ^ solidity_stamp() ^ ruleset_stamp("proto");
     #[cfg(feature = "code-intel-php")]
     let stamp = stamp ^ crate::intel::php_mago::stamp();
     #[cfg(feature = "code-intel-lua")]
     let stamp = stamp ^ crate::intel::resolve_lua::stamp(0);
+    #[cfg(feature = "code-intel-ruby")]
+    let stamp = stamp ^ crate::intel::ruby_prism::stamp();
     stamp
 }
 

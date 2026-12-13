@@ -301,6 +301,13 @@ pub struct CodeIntelConfig {
     /// standard library, not a repository import. Defaults to `lib`, the gem layout.
     #[serde(default = "CodeIntelConfig::default_ruby_load_paths")]
     pub ruby_load_paths: Vec<String>,
+    /// The autoload roots Zeitwerk maps constants to files under, repo-relative. `Foo::BarBaz`
+    /// resolves to `foo/bar_baz.rb` under each root in order, with acronym-aware inflection
+    /// (`HTMLParser` is `html_parser.rb`); a constant matching no file there is a gem or the
+    /// standard library. Used by the Ruby cross-file join of `ruby_resolver = "prism"`. Defaults to
+    /// the Rails `app/*` roots and `lib`.
+    #[serde(default = "CodeIntelConfig::default_ruby_autoload_paths")]
+    pub ruby_autoload_paths: Vec<String>,
     /// Whether GraphQL schema and document references are resolved with `apollo-compiler`'s parser
     /// (feature `code-intel-graphql`): type uses link to their definitions and an operation's field
     /// selections to the schema fields they select. When `false`, GraphQL files keep their
@@ -358,6 +365,14 @@ pub struct CodeIntelConfig {
     /// `precise_resolution` is `false`. Takes effect on the next scan.
     #[serde(default)]
     pub solidity_resolver: SolidityResolver,
+    /// The engine that resolves Ruby references. `prism` (default) binds locals, constants by
+    /// lexical nesting and calls to methods of the same class or its mixins through the `ruby-prism`
+    /// parser (feature `code-intel-ruby`), and joins constants across files through
+    /// `ruby_autoload_paths`; a file prism cannot parse falls back to tree-sitter `locals`.
+    /// `tree-sitter` is `locals` only. Inert in a build without `code-intel-ruby` and while
+    /// `precise_resolution` is `false`. Changing it recomputes the Ruby files on the next scan.
+    #[serde(default)]
+    pub ruby_resolver: RubyResolver,
 }
 
 /// The engine that resolves PHP names; see [`CodeIntelConfig::php_resolver`].
@@ -436,6 +451,17 @@ pub enum LuaResolver {
     Locals,
 }
 
+/// The engine behind Ruby reference resolution; see [`CodeIntelConfig::ruby_resolver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RubyResolver {
+    /// The `ruby-prism` parser, with tree-sitter `locals` as the fallback for a file it cannot parse.
+    #[default]
+    Prism,
+    /// Tree-sitter `locals` scope binding only.
+    TreeSitter,
+}
+
 /// The engine behind Solidity reference resolution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -459,6 +485,25 @@ impl CodeIntelConfig {
     fn default_ruby_load_paths() -> Vec<String> {
         vec!["lib".to_string()]
     }
+
+    fn default_ruby_autoload_paths() -> Vec<String> {
+        [
+            "app/models",
+            "app/models/concerns",
+            "app/controllers",
+            "app/controllers/concerns",
+            "app/helpers",
+            "app/jobs",
+            "app/mailers",
+            "app/services",
+            "app/channels",
+            "app/validators",
+            "lib",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+    }
 }
 
 impl Default for CodeIntelConfig {
@@ -466,6 +511,7 @@ impl Default for CodeIntelConfig {
         Self {
             precise_resolution: Self::default_precise_resolution(),
             ruby_load_paths: Self::default_ruby_load_paths(),
+            ruby_autoload_paths: Self::default_ruby_autoload_paths(),
             graphql_resolver: Self::default_graphql_resolver(),
             graphql: GraphqlConfig::default(),
             starlark_resolver: StarlarkResolver::default(),
@@ -476,6 +522,7 @@ impl Default for CodeIntelConfig {
             proto_resolver: ProtoResolver::default(),
             lua_resolver: LuaResolver::default(),
             solidity_resolver: SolidityResolver::default(),
+            ruby_resolver: RubyResolver::default(),
         }
     }
 }

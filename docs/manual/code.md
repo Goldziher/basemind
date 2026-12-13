@@ -157,7 +157,9 @@ imported type is known, only the file declaring it), indexed from each file's L1
 `package` row. PHP first maps a `use` through the PSR-4 roots of the nearest `composer.json`, then
 through the same namespace index. Ruby resolves `require_relative` beside the importer and `require`
 under `[code_intel] ruby_load_paths` (`["lib"]` by default); a `require` matching nothing there is a
-gem, not an unresolved file. Lua resolves a `require("a.b")` with a literal name to `a/b.lua` or
+gem, not an unresolved file. With the `code-intel-ruby` feature, constants resolve across files through Zeitwerk's
+mapping (`Foo::BarBaz` is `foo/bar_baz.rb`) under `[code_intel] ruby_autoload_paths` (see
+[resolution](resolution.md)). Lua resolves a `require("a.b")` with a literal name to `a/b.lua` or
 `a/b/init.lua` from the repository root; a `.luarc.json` `runtime.path` replaces those templates, and
 each `workspace.library` directory adds its own (a template outside the repository is ignored, and a
 `require` matching no file is a rock or the standard library, so external). With the `code-intel-lua` feature, Lua name uses bind through the EmmyLua analyzer

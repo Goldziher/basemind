@@ -157,6 +157,13 @@ fn resolve_with_engine(
             Err(reason) => degraded(resolve_via_locals(lang, source), reason),
         };
     }
+    #[cfg(feature = "code-intel-ruby")]
+    if precise && lang == "ruby" && crate::intel::ruby_prism::enabled() {
+        return match crate::intel::ruby_prism::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_via_locals(lang, source), reason),
+        };
+    }
     #[cfg(feature = "code-intel-ty")]
     if precise && lang == "python" {
         let mode = crate::intel::python_resolver::active();
@@ -239,12 +246,18 @@ pub fn configure_php_resolver(resolver: crate::config::PhpResolver) {
     crate::intel::php_mago::configure(resolver);
 }
 
-/// Apply the `[code_intel]` choices that pick an engine (`solidity_resolver`). Call before a scan
-/// resolves files; the choice is part of the resolve cache key.
+/// Apply the `[code_intel]` choices that pick an engine (`solidity_resolver`, `ruby_resolver`) and
+/// the Ruby autoload roots the cross-file join reads. Call before a scan resolves files; the engine
+/// choices are part of the resolve cache key.
 pub fn configure_engines(config: &crate::config::CodeIntelConfig) {
     #[cfg(feature = "code-intel-solidity")]
     crate::intel::slang::configure(config.solidity_resolver);
-    #[cfg(not(feature = "code-intel-solidity"))]
+    #[cfg(feature = "code-intel-ruby")]
+    {
+        crate::intel::ruby_prism::configure(config.ruby_resolver);
+        crate::intel::resolver::configure_ruby_autoload_paths(&config.ruby_autoload_paths);
+    }
+    #[cfg(not(any(feature = "code-intel-solidity", feature = "code-intel-ruby")))]
     let _ = config;
 }
 
