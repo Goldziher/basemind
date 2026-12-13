@@ -185,7 +185,49 @@ the rows per grade, before any filter.
   when you need completeness.
 - **Coverage.** JavaScript and TypeScript (oxc), Python and Java (stack-graphs rules) resolve
   across files through imports; every other language gets tree-sitter scope binding, apart from
-  the within-file stack-graphs rules below.
+  the within-file stack-graphs rules below. Scope binding takes the nearest enclosing definition of a
+  name from a `locals` query: the grammar pack's where it ships one, and basemind's own for Go,
+  Python, TypeScript, TSX, Rust, C, C++, Kotlin, Dart and Elixir. A name is visible in the whole of
+  its scope, so a use before a later declaration of the same name binds to it, and a member reached
+  through a receiver (`a.b`, `a->b`, `a::b`) binds nothing. D and SCSS have no query and resolve
+  nothing; PHP resolves through mago, below.
+- **PHP.** In a build with the `code-intel-php` feature (part of `code-intel` and `full`), mago's
+  names tier binds every identifier to its fully-qualified name: the namespace, `use` aliases
+  (including group and `function`/`const` imports) and a leading `\` are folded in. A class,
+  interface, trait, enum, function or constant declared in the file is an export keyed by its
+  name, and a use of a name declared in the same file is a `same_file` edge. A use of any other
+  name is joined to its declaring file through the PSR-4 roots of the nearest `composer.json`
+  above the file, then through the namespace index (a name exactly one indexed file declares), and
+  is `imported`; every manifest and candidate file consulted is a probe, so adding the file
+  re-stitches the importer. An unqualified function or constant written in a namespace also tries
+  the global name, as PHP does at run time, the namespaced name winning. Methods, properties
+  and class constants need types, which this tier does not infer, so `$obj->method()` stays
+  name-matched, and so do facades and other `__callStatic` magic and names no root places (vendor
+  packages not indexed). A file mago rejects, one over the size cap and a minified file keep the
+  tree-sitter facts and record `error` or `node_cap`. `[code_intel] php_resolver = "tree-sitter"`,
+  or `precise_resolution = false`, keeps the name-based references; changing it recomputes the PHP
+  files on the next scan.
+- **Python imports and exports.** With `code-intel-python` (in `code-intel` and `full`), a file's
+  imports, exports and star re-exports come from ruff's parser instead of tree-sitter queries. A name
+  bound at module level under `if`, `try`/`except ImportError`, `for`, `while`, `with` or `match`, by
+  a tuple-unpack or `with` target, or by a `type` alias is an export, so a definition guarded by an
+  import fallback resolves across files. `from m import *` at module level re-exports every name of
+  `m`: a name imported from a barrel `__init__.py` follows the star to its definition. A file that
+  does not parse, and builds without the feature, keep the tree-sitter extraction (which sees only
+  statements directly under the module and no star import). `__all__` is not read: an import binds
+  its name whether or not `__all__` lists it.
+- **JavaScript and TypeScript (oxc).** `oxc_semantic` resolves each file's scopes, so shadowing,
+  hoisting, a use before its `let` or `const`, destructuring, parameters, `catch` bindings and JSX
+  component tags bind to the right declaration, and the cross-file join follows the file's imports
+  and re-exports through `oxc_resolver` (`tsconfig` `paths`, workspace packages without
+  `node_modules`, barrels with `export *` and `export { a as b } from`). Known gaps, each pinned by
+  a golden fixture rather than hidden: `oxc_semantic` is single-file, so a member access
+  (`obj.method`, `this.field`, `ns.member`, `<Panel.Header />`) has no edge beyond its object; a
+  type-only import is no runtime edge; only a literal call of the global `require` is a CommonJS
+  file edge; a dynamic `import()` is no edge. The golden suite (`tests/fixtures/intel/js` and
+  `.../ts`, run as `js_golden`) asserts every edge it lists exactly, and an oxc bump must pass it
+  unchanged. The `oxc_*` crates are required at one version and checked in CI by
+  `scripts/check_oxc_lockstep.py`; see CONTRIBUTING.md.
 - **Bash.** Stack-graphs rules bind a command to the shell function of that name and `$name`,
   `${name}` and `${name[i]}` to the assignments, `declare`/`export` names and `for` variables of the
   same file. Binding is flow-insensitive and file-wide, so a variable assigned twice binds to both
@@ -198,8 +240,14 @@ the rows per grade, before any filter.
   classes, structs, interfaces, records and enums, methods, properties, fields, parameters, locals
   and base types. A member access binds through a type name, a namespace name or `this`
   (`Outer.Widget`, `Color.Red`, `this.Speak()`) and an inherited member binds through its base
-  type. Types are not inferred, so `x.M()` on a variable stays unresolved, nothing crosses a file,
-  and an inner declaration does not shadow an outer one of the same name.
+  type. A name leads on to the type written at its declaration, so `x.M()` binds to the member `M`
+  of that type (or one it inherits) for a local, `for` or `using` variable, a field, a property, a
+  parameter (method, constructor, local function, lambda, primary constructor), a `foreach` variable
+  with an explicit type, a `catch` variable and an `is T x` pattern variable, with a plain, generic
+  or nullable type; `var x = new T()` leads to `T`, and `this.f.M()` goes through the type of `f`.
+  Types are not otherwise inferred: `var x = F()`, a qualified type name, an array type, `out var`,
+  `x?.M()` and `F().M()` stay unresolved, nothing crosses a file, and an inner declaration does not
+  shadow an outer one of the same name.
 - **HCL and Terraform.** Stack-graphs rules bind a reference to its declaration within one file:
   `var.x` to `variable "x"`, `local.x` to an entry of `locals`, `module.m` to `module "m"`, `T.n` to
   `resource "T" "n"`, `data.T.n` to `data "T" "n"`, and in Terragrunt `dependency.d` and `include.i`.
@@ -224,7 +272,69 @@ the rows per grade, before any filter.
   files of its directory, and the file import graph (`import` edges to each non-test `.go` file of
   the imported package directory) links those files, but a name declared in another file or package
   stays unresolved here, and an inner declaration does not shadow an outer one of the same name.
-- **Starlark.** Stack-graphs rules bind within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
+- **C.** Stack-graphs rules bind within one file: functions, global and local variables, parameters,
+  typedef names, enumerators and `#define` macros (object-like and function-like), with function,
+  block and `for` scoping. A declaration is visible from its declarator on (an initializer sees the
+  name it initializes), and an inner declaration shadows an outer one; file-scope names are visible
+  in the whole file. `struct`, `union` and `enum` tags are a namespace of their own, so `struct s` never
+  binds to a variable `s`, and a `goto` binds to the label of its function, never to a variable of
+  the same name. `v.field`, `p->field`, `a[i].field` and `(*p).field` resolve through a variable,
+  parameter or field whose declared type is a typedef name or a `struct` or `union` tag of the
+  file, nested access included; a cast or a call as the left side stays unresolved. Both branches of
+  `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
+  a header is not found: a quoted `#include` is a file edge of the import graph (a system include
+  is not), and the file's non-`static` file-scope names are its exports.
+- **Protocol Buffers.** With the `code-intel-proto` feature (part of `code-intel` and `full`),
+  `protox-parse` reads each `.proto` file and basemind binds type names by protoc's rules: field
+  types, rpc input and output types, extension extendees, map value types and the extension names of
+  options (`(acme.opt)`). A name is looked up from the innermost message or service outwards through
+  the package prefixes, and a leading dot names the symbol absolutely. A name a file declares binds
+  in the file; any other binds across files to a declaration of the files its `import` statements
+  resolve to and the files those re-export with `import public`, followed transitively, so a name
+  declared in a file that is not imported stays unresolved. Imports that stay external (`google/`
+  files outside the repository) contribute nothing. Editions files (`edition = "2023"`) are read
+  through a same-length rewrite to a `syntax` statement. A file that fails to parse, is not UTF-8 or is
+  larger than 4 MiB keeps the stack-graph facts and reports `degraded: error`, `non_utf8` or
+  `node_cap`; builds without the feature use the stack-graph rules for every file. Where a file's own
+  declaration and a visible file's declaration of the same name differ only in an outer scope, the
+  file's own wins.
+- **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
+  `union`, `trait`, `type`, `const`, `static`, inline `mod` and `macro_rules!` names, `use`
+  bindings (aliases, groups, `self` in a group, `extern crate`), generic, const and lifetime
+  parameters, parameters, closures and the bindings of `let`, `let ... else`, `match`, `if let`,
+  `while let` and `for` patterns (tuple, struct, slice, reference and `@` patterns). Items are
+  visible from the whole of their file, module or block; a nested `fn` sees the items around it but
+  neither the locals nor the generics of the function it is in, and an inline `mod` sees no name of
+  the module around it. Locals are sequential and shadow: `let x = x + 1;` reads the earlier `x`. An
+  `impl` binds `Self` to its type, so `Self::new`, `Type::assoc`, `Enum::Variant`, `module::item`,
+  `Self { field: .. }`, `Type { field }` patterns, `self.field` and `self.method()` resolve through
+  a type, a variable, parameter or field whose declared type (or `let x = T { .. }` literal) is a
+  type of the file. A call and an index are not typed, so `let x = f();` and a method of a value of
+  inferred type stay unresolved, as does everything inside a macro call or a `macro_rules!` body, a
+  glob `use`, and the `crate`, `self` and `super` prefixes of a path. A bare upper-case identifier in
+  a pattern is a use of a constant or a variant, any other one a binding. The file records its
+  top-level items as exports and its `use` bindings (and globs, module-only) as imports; the file
+  import graph (`mod` and `use` paths to files) is `module_rust.rs`'s, and no resolver binds an
+  import to the export of another file yet.
+- **Starlark.** In `.bzl`, `BUILD`, `BUILD.bazel`, `WORKSPACE` and `.star` files the parser of
+  the reference Rust implementation (`starlark_syntax`, feature `code-intel-starlark`) binds names
+  by Starlark's scoping rules: the module, each `def` (its parameters and every name assigned
+  anywhere in its body, so a use before the assignment is still the local), each `lambda` and each
+  comprehension (its loop variables; the first iterable is evaluated outside them). Loop variables,
+  tuple targets and the names a `load()` binds (a quoted symbol name and `alias = "name"`) are
+  bindings, and a function sees the module names defined after it. A name assigned twice binds to
+  its first assignment. A `":name"` string in a keyword argument of a top-level call (alone, in a
+  list or in a sum of lists) binds to the target whose `name = "name"` argument a top-level call,
+  assigned or not, carries, in a namespace separate from variables; `//pkg:name` and bare strings
+  bind nothing. A loaded symbol binds across files: the label of the `load()` names the file, and
+  the symbol resolves to the `def` or assignment of that name there whose name does not start with
+  `_`; a label into another repository (`@repo//...`) stays external. One dialect parses every
+  file (standard Starlark plus keyword-only parameters and top-level `if` and `for`). A file the
+  parser rejects, whose bytes are not UTF-8 or that nests deeper than 256 levels falls back to the
+  stack-graph rules (`tsg/starlark.tsg`), then to `locals`, and reports the reason as `degraded`.
+  `[code_intel] starlark_resolver = "stackgraph"` keeps the stack-graph rules for every file; builds
+  without `code-intel-starlark` always do.
+  The stack-graph fallback binds within one file in `.bzl`, `BUILD`, `BUILD.bazel`,
   `WORKSPACE` and `.star` files: functions, parameters, assignments, loop and comprehension
   variables, lambdas, and the names a `load()` binds (a quoted symbol name and `alias = "name"`). A `def`,
   a `lambda` and a comprehension each see the scope they are written in, and a function sees the
@@ -259,7 +369,7 @@ the rows per grade, before any filter.
   or size caps, a source that is not UTF-8, or an engine failure, and oxc on a source that is not
   UTF-8 or a file type it does not recognise. The scan then resolves the file with tree-sitter
   scope binding where the language has it, and records the engine that answered (`oxc`,
-  `stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
+  `stackgraph`, `mago`, `ty`, `ty_stackgraph`, `locals`, `none`) and the reason (`timeout`, `node_cap`, `non_utf8`, `error`,
   `unsupported`). `relation: "definition"` reports both in its `resolution_note` for such a file,
   so a name that is genuinely ambiguous reads differently from a file the resolver gave up on. A
   file the preferred engine resolved carries no note. The same summary reaches every surface over
@@ -267,6 +377,18 @@ the rows per grade, before any filter.
   `resolution_note` of `code_refs` callers and implementations, `index_status.resolution_degraded`,
   and the scan summary. Each gives the exact count per reason and the first three paths in path
   order, and a repository with no degraded file carries none of them.
+- **Python resolver modes.** `[code_intel] python_resolver` picks the engines that resolve Python
+  names. `stackgraph` (the default) resolves every name and attribute with the stack-graph rules.
+  `hybrid` resolves plain names with ty and keeps the stack-graph edges only for attribute accesses
+  (`self.method`, `Class.CONST`, `module.attr`: the identifier after the dot), so no use gets edges
+  from both engines; the file records the engine `ty_stackgraph`. When ty fails on a file, the file
+  keeps the full stack-graph facts and records the reason; when the rules fail it keeps ty's edges,
+  records the engine `ty` and the rules' reason. `ty` resolves plain names with ty alone and builds no
+  stack graph, so attribute accesses stay unresolved; a ty failure falls back to tree-sitter scope
+  binding. `hybrid` and `ty` need a build with the `code-intel-ty` feature and a ty engine registered
+  with it; without them every mode resolves as `stackgraph`, and a build that has the feature but no
+  engine records the reason `unsupported` on each Python file. Switching modes re-resolves the Python
+  files at the next scan and leaves every other language's facts as they are.
 - **HTTP routes.** A route is a `route` symbol named `METHOD /path`, parameters written `:param`;
   a call with a literal URL is a call site of the same shape. The callers of a route (its name, or
   `path` pinning it) are the calls it matches best, graded `path_match`: the methods agree (a route
@@ -280,6 +402,28 @@ the rows per grade, before any filter.
   defines the name. `relation: "definition"` on a call returns its route with
   `resolution: "path_match"`, or the tied routes under `ambiguous` and no `definition`. URLs built
   from variables are out of reach.
+
+### Rust deep mode (rust-analyzer)
+
+By default Rust `use` paths resolve by module-tree arithmetic over `Cargo.toml` layouts, which does
+not follow `pub use` re-exports. `[code_intel.rust_analyzer]` opts into rust-analyzer's name
+resolution through the `resolver-rust` component, which loads the Cargo workspace into a helper
+process and asks where the last segment of a `use` path is defined.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Turn the deep mode on. |
+| `max_files` | `20000` | More indexed Rust files than this keep the built-in resolution. |
+| `load_timeout_secs` | `300` | The workspace load may take this long. |
+| `batch_timeout_secs` | `60` | Lookups still waiting when a batch passes this use the built-in resolution. |
+| `build_scripts` | `false` | Run `cargo check` for build scripts. Executes repository code. |
+| `proc_macros` | `false` | Expand procedural macros. Executes repository code. |
+
+The helper's memory ceiling is `[components.limits] memory_mb`. A lookup rust-analyzer does not
+answer is never an error: a failed or timed-out load, a path written inside a braced group
+(`use a::{b, c};`), a target outside the indexed files (a dependency, the standard library) and a
+`resolver-rust` built without the `code-intel-rust-analyzer` feature all fall back to the built-in
+resolution.
 <!-- /manual:resolution -->
 
 ## Paging and budgets
