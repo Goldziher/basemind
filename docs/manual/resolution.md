@@ -159,6 +159,20 @@ the rows per grade, before any filter.
   `#if` and `#ifdef` bind. A prototype binds nothing, a macro body is opaque, and a name declared in
   a header is not found: a quoted `#include` is a file edge of the import graph (a system include
   is not), and the file's non-`static` file-scope names are its exports.
+- **Protocol Buffers.** With the `code-intel-proto` feature (part of `code-intel` and `full`),
+  `protox-parse` reads each `.proto` file and basemind binds type names by protoc's rules: field
+  types, rpc input and output types, extension extendees, map value types and the extension names of
+  options (`(acme.opt)`). A name is looked up from the innermost message or service outwards through
+  the package prefixes, and a leading dot names the symbol absolutely. A name a file declares binds
+  in the file; any other binds across files to a declaration of the files its `import` statements
+  resolve to and the files those re-export with `import public`, followed transitively, so a name
+  declared in a file that is not imported stays unresolved. Imports that stay external (`google/`
+  files outside the repository) contribute nothing. Editions files (`edition = "2023"`) are read
+  through a same-length rewrite to a `syntax` statement. A file that fails to parse, is not UTF-8 or is
+  larger than 4 MiB keeps the stack-graph facts and reports `degraded: error`, `non_utf8` or
+  `node_cap`; builds without the feature use the stack-graph rules for every file. Where a file's own
+  declaration and a visible file's declaration of the same name differ only in an outer scope, the
+  file's own wins.
 - **Rust.** Stack-graphs rules bind within one file: `fn`, `struct`, `enum` and its variants,
   `union`, `trait`, `type`, `const`, `static`, inline `mod` and `macro_rules!` names, `use`
   bindings (aliases, groups, `self` in a group, `extern crate`), generic, const and lifetime

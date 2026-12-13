@@ -76,6 +76,9 @@ pub use crate::extract::SCHEMA_VER;
 ///   ruleset and 15 the Rust one).
 /// - 23: Lua files record their `require` calls with a literal module name as imports, which the
 ///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
+/// - 19: Protocol Buffers files resolve through `protox-parse` and the protoc scoping rules
+///   (`code-intel-proto`): their declarations are exports and the references no declaration of the
+///   file binds are [`UnboundRef`]s the import join binds across files.
 /// - 29: a Python blob records the `[code_intel] python_resolver` it was computed under, and the
 ///   `hybrid` and `ty` modes (feature `code-intel-ty`) record the [`ResolveEngine::Ty`] and
 ///   [`ResolveEngine::TyStackgraph`] engines.
@@ -90,7 +93,8 @@ pub use crate::extract::SCHEMA_VER;
 ///   cross-file join follows through barrel `__init__.py` files.
 /// - 35: merge of the Python resolver modes with the external SCIP index ingest with the PHP, Solidity and rust-analyzer epochs above, so cached facts are
 ///   recomputed.
-pub const RESOLVE_EPOCH: u16 = 35;
+/// - 36: merge of the Protocol Buffers `protox-parse` resolution (33 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 36;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -100,6 +104,8 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// `protox-parse` descriptors joined by protoc's scoping rules (Protocol Buffers).
+    Protox,
     /// mago's names tier (PHP).
     Mago,
     /// tree-sitter `locals` scope binding.
@@ -156,6 +162,7 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Protox => "protox",
             Self::Mago => "mago",
             Self::Locals => "locals",
             Self::Ty => "ty",

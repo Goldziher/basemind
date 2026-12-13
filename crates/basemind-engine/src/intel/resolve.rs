@@ -64,6 +64,13 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-proto")]
+    if precise && lang == "proto" {
+        return match crate::intel::proto_facts::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_proto_fallback(source), reason),
+        };
+    }
     #[cfg(feature = "code-intel-php")]
     if precise && lang == "php" && crate::intel::php_mago::enabled() {
         return match crate::intel::php_mago::resolve(source) {
@@ -86,6 +93,12 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
         }
     }
     resolve_via_locals(lang, source)
+}
+
+/// The stack-graph facts of a `.proto` file `protox-parse` gave up on, else the `locals` facts.
+#[cfg(feature = "code-intel-proto")]
+fn resolve_proto_fallback(source: &[u8]) -> FileResolvedRefs {
+    crate::intel::stackgraph::resolve_stackgraph("proto", source).unwrap_or_else(|| resolve_via_locals("proto", source))
 }
 
 /// Select the engine that resolves PHP files for the rest of the process, from `[code_intel]

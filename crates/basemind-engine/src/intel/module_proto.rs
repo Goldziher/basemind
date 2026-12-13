@@ -17,7 +17,11 @@ const EXTERNAL_PREFIX: &str = "google/";
 
 /// Resolves the `import` statements of `.proto` files.
 #[derive(Default)]
-pub struct ProtoImports;
+pub struct ProtoImports {
+    /// What each file declares, read once per stitch by the import join.
+    #[cfg(feature = "code-intel-proto")]
+    pub(crate) declarations: ahash::AHashMap<String, std::sync::Arc<crate::intel::proto_join::DeclaringFile>>,
+}
 
 impl ProtoImports {
     pub(crate) fn resolve(&mut self, probe: &mut Probe<'_>, importer: &str, imports: &[Import]) -> Vec<ModuleImport> {
@@ -80,7 +84,7 @@ mod tests {
             })
             .collect();
         let mut probes = ProbeSet::default();
-        let targets = ProtoImports
+        let targets = ProtoImports::default()
             .resolve(
                 &mut Probe {
                     root: Path::new("."),

@@ -78,6 +78,12 @@ pub(crate) mod module_swift;
 /// module-directory join that binds a file's unbound references to the declarations of its siblings.
 #[cfg(any(feature = "code-intel-js", feature = "code-intel-stack"))]
 pub(crate) mod module_terraform;
+/// Protocol Buffers resolution facts: declarations and references read from a `protox-parse` descriptor.
+#[cfg(feature = "code-intel-proto")]
+pub(crate) mod proto_facts;
+/// The import join of Protocol Buffers: unbound type references bound by protoc's lookup order.
+#[cfg(feature = "code-intel-proto")]
+pub(crate) mod proto_join;
 /// Python resolution through ty (feature `code-intel-ty`): the engine seam, the `hybrid` merge
 /// policy and the per-worker memory budget.
 #[cfg(feature = "code-intel-ty")]

@@ -162,6 +162,9 @@ code-intel-stack = ["basemind-engine/code-intel-stack"]
 # omit it; `code-intel` and `full` include it. It adds salsa and ruff's parser and AST crates to the binary.
 code-intel-python = ["basemind-engine/code-intel-python", "code-intel-stack"]
 
+# Protocol Buffers references resolved across files by `protox-parse`; the stack-graph rules stay the fallback.
+code-intel-proto = ["basemind-engine/code-intel-proto", "code-intel-stack"]
+
 # PHP names resolved by mago's names tier, joined across files through composer's PSR-4 roots.
 code-intel-php = ["basemind-engine/code-intel-php", "code-intel-stack"]
 
@@ -169,7 +172,7 @@ code-intel-php = ["basemind-engine/code-intel-php", "code-intel-stack"]
 # until the release binary's size is measured with it (#773).
 code-intel-ty = ["basemind-engine/code-intel-ty", "code-intel-stack"]
 
-code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php"]
+code-intel = ["code-intel-js", "code-intel-stack", "code-intel-python", "code-intel-php", "code-intel-proto"]
 
 # Definition and reference edges from SCIP indexes a language's own indexer wrote (`[code_intel.external_indexes]`).
 # Inert until an index is configured. The reader decodes the wire format by hand, so the feature adds no
