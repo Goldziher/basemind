@@ -309,13 +309,16 @@ rewrite of an `index.msgpack` under the data home (its bytes, from its mtime, po
 daemon's own storage-write counter.
 
 `analyze_monorepo.py` judges the NDJSON. Every threshold is a flag; the defaults come from the 0.34.0 live-check
-decision (#166): a save costs at most 200 ms, resident memory stays under 2 GiB of the daemon's 3 GiB cap, and an added
-worktree adds at most 75% of the first scan (`MAX_ADDED_WORKTREE_PERCENT` in `tests/harden/worktrees.rs`, the bound
-of #267).
+decision (#166): a save costs at most 200 ms, an added worktree adds at most 75% of the first scan
+(`MAX_ADDED_WORKTREE_PERCENT` in `tests/harden/worktrees.rs`, the bound of #267), and the daemon's peak RSS is
+1024 MiB plus 128 MiB for every live workspace. The per-workspace term is deliberate: the pool may not shed a read
+stack a connection is serving, so a 20-worktree soak keeps 20 of them resident by design, and a flat ceiling would
+fail the design rather than a regression. The share is the ratchet: the measured marginal cost is 88–118 MiB per
+workspace on the four pinned repositories, so 128 MiB fails a build that grows it.
 
 | Rule | Measures | Threshold |
 |---|---|---|
-| M1 daemon RSS | peak resident set of the daemon over the run | <= 2048 MiB (cap 3072) |
+| M1 daemon RSS | peak resident set of the daemon over the run | <= 1024 MiB + 128 MiB per live workspace (3584 MiB at 20) |
 | M2 per-save cost | p95 of an `index_rescan` of the shared file, with 19 sibling views | <= 200 ms |
 | M3 bytes per added worktree | the largest growth of the data home when a worktree first answers, as a share of the main checkout's first scan | <= 75% |
 | M4 data dir slope | MiB/min the data directory grows under load, journals and telemetry excluded (same fit as R8) | <= 2 MiB/min unless levelled off |
