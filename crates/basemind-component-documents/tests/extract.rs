@@ -38,6 +38,7 @@ fn should_cover_every_pure_rust_document_format() {
         "application/xhtml+xml",
         "application/x-ipynb+json",
         "message/rfc822",
+        "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "application/vnd.oasis.opendocument.text",
@@ -46,7 +47,7 @@ fn should_cover_every_pure_rust_document_format() {
     ] {
         assert!(covers(mime), "{mime} should be covered");
     }
-    for mime in ["application/pdf", "image/png", "image/heic", "application/octet-stream"] {
+    for mime in ["image/png", "image/heic", "application/octet-stream"] {
         assert!(!covers(mime), "{mime} needs a native library this build does not carry");
     }
 }

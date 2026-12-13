@@ -150,6 +150,9 @@ fn covered() -> Vec<(PathBuf, &'static str)> {
         ),
         ("game/scoring-reference.html", "text/html"),
         ("game/tournament-reminder.eml", "message/rfc822"),
+        ("game/rulebook-appendix.pdf", "application/pdf"),
+        ("satellite/mission-overview.pdf", "application/pdf"),
+        ("utility/flood-response.pdf", "application/pdf"),
     ] {
         cases.push((corpus.join(relative), mime));
     }

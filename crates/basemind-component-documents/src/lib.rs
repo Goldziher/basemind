@@ -132,12 +132,15 @@ fn text_source(mime: &str, bytes: &[u8]) -> Option<String> {
 /// Whether this build's xberg features cover a document the host classified as `mime`.
 ///
 /// The host sends every document the document tier admitted, so a format this build does not link
-/// is declined per file and the core's own extractor answers it: PDF and images here, because their
-/// features carry pdfium, and anything else outside the pure-Rust formats.
+/// is declined per file and the core's own extractor answers it: images and HEIC here, because
+/// their features carry the OCR and libheif libraries the archive has to ship, and anything else
+/// outside the pure-Rust formats. PDF is covered: `xberg/pdf` is the native Rust engine, not the
+/// optional pdfium renderer.
 #[must_use]
 pub fn covers(mime: &str) -> bool {
     let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     mime.starts_with("text/")
+        || mime == "application/pdf"
         || mime == "message/rfc822"
         || mime.contains("officedocument")
         || mime.contains("opendocument")
