@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `documents` OCRs images and scanned PDF pages when built with its `ocr` tier (Tesseract +
+  leptonica, the release build), reading `BASEMIND_TESSDATA_DIR` the way the core's own tier does so
+  OCR downloads nothing; a build without the tier declines an image and the core's extractor answers
+  it. An image fixture proves the text comes back (`notice.png` → "Retry a failed upload"). HEIC is
+  still declined until libheif can be packaged (#855).
 - `documents` extracts PDFs too, through xberg's native Rust PDF engine (`xberg/pdf`, not the optional
   pdfium renderer), so the helper adds no library the archive has to carry: the engine's helper-vs-core
   parity test now runs over the three corpus PDFs and asserts the same text, chunks (page ranges

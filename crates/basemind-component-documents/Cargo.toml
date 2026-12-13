@@ -11,6 +11,12 @@ rust-version.workspace = true
 name = "basemind-component-documents"
 path = "src/main.rs"
 
+[features]
+default = []
+# Tesseract OCR for images and PDF pages with no text layer (#855). Off by default because it
+# compiles leptonica and tesseract from source; the release build enables it.
+ocr = ["xberg/ocr"]
+
 [dependencies]
 basemind-component-protocol = { path = "../basemind-component-protocol" }
 blake3 = "1"
