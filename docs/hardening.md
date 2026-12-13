@@ -348,10 +348,11 @@ the `harden` legs, so the release gate (`.github/scripts/require-green-ci.sh`), 
 
 ## Stack-graph ruleset sweep (`tests/tsg_sweep.rs`)
 
-`tsg_sweep_<lang>` (`java`, `csharp`, `go`, `bash`, `starlark`, `hcl`, `terraform`, `proto`) walks a
+`tsg_sweep_<lang>` (`java`, `csharp`, `go`, `bash`, `starlark`, `hcl`, `terraform`, `proto`, `python`) walks a
 checkout of real code, calls `resolve_stackgraph_detailed` on every file of the language and prints
 a table of files per outcome (`ok`, `timeout`, `node_cap`, `non_utf8`, `error`, ...) with the first
-failing paths. The tests are `#[ignore]`d; `BASEMIND_TSG_CORPUS_<LANG>` names the checkout, and a
+failing paths, and the share of references resolved in-file. Hidden directories and files over 2 MiB are
+skipped. A `failure causes` section follows the table: failing files grouped by reason and the engine's failure detail (build or stitch error, budget counters, first syntax error as `line:column`), digits folded so counters and sizes share a group, most frequent first with one example path. `resolve_stackgraph_diagnosed` supplies the detail; nothing is stored, so the cache is unchanged. The HCL and Terraform sweeps both match `.hcl`, `.tf` and `.tfvars`. Rust and C have no stack-graph ruleset, so they have no sweep. The tests are `#[ignore]`d; `BASEMIND_TSG_CORPUS_<LANG>` names the checkout, and a
 test without it prints a skip message and passes.
 
 ```bash
@@ -364,7 +365,9 @@ constant at the top of the file. The ceilings start permissive (100) and are rat
 measured rate plus a small margin after each language's first sweep. Pin each corpus by commit so
 rates compare run to run: `scripts/hardening/tsg_corpora.tsv` pins one public repository per
 language, and `scripts/hardening/fetch_tsg_corpus.sh LANG DEST` fetches it at that commit and prints
-the sweep command. The ruleset robustness fixes (#862, #836) use this sweep to measure
+the sweep command. Corpus-run recipe: fetch the pinned checkout (`fetch_tsg_corpus.sh csharp /tmp/tsg-csharp`), run
+`BASEMIND_TSG_CORPUS_CSHARP=/tmp/tsg-csharp cargo test --features code-intel-stack --test tsg_sweep tsg_sweep_csharp -- --ignored --nocapture`,
+read the `failure causes` list to categorise the `error` files, then set the language's `CEILING_<LANG>`. The ruleset robustness fixes (#862, #836) use this sweep to measure
 their effect.
 
 ## CI (`.github/workflows/hardening.yaml`)
