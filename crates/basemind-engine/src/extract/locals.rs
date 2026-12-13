@@ -263,6 +263,7 @@ fn build_bindings(query: &Query, root: Node, source: &[u8]) -> LocalBindings {
 ///   so an isolated scope (e.g. a grammar marking `(#set! local.scope-inherits false)`) may
 ///   over-resolve to an outer binding. Both are acceptable because over-resolving still yields an
 ///   in-file binding; JS/TS precise resolution goes through the oxc engine, not this path.
+#[cfg(test)]
 fn resolve_bindings(
     scopes: &[(u32, u32)],
     defs: &[(&[u8], u32, u32)],
