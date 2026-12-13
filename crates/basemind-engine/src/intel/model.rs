@@ -79,13 +79,31 @@ pub use crate::extract::SCHEMA_VER;
 ///   ruleset and 15 the Rust one).
 /// - 23: Lua files record their `require` calls with a literal module name as imports, which the
 ///   module stitch resolves to the `.lua` or `init.lua` file under the `package.path` templates.
+/// - 21: Starlark files resolve through `starlark_syntax` scopes (a loaded name binds to its `load()`
+///   symbol, a function, comprehension or lambda local to its binding, and every top-level binding
+///   not starting with `_`, tuple targets and loop variables included, is an export), so cached
+///   Starlark facts are recomputed.
+/// - 19: Protocol Buffers files resolve through `protox-parse` and the protoc scoping rules
+///   (`code-intel-proto`): their declarations are exports and the references no declaration of the
+///   file binds are [`UnboundRef`]s the import join binds across files.
 /// - 29: a Python blob records the `[code_intel] python_resolver` it was computed under, and the
 ///   `hybrid` and `ty` modes (feature `code-intel-ty`) record the [`ResolveEngine::Ty`] and
 ///   [`ResolveEngine::TyStackgraph`] engines.
 /// - 29: merge of the Rust stack-graph ruleset with the C, Lua, C# and Java epochs above (Rust is 15).
 /// - 32: merge of the Solidity import resolution (20) with the Python resolver modes above.
-/// - 33: merge of the GraphQL schema-root resolution (22) with the epochs above.
-pub const RESOLVE_EPOCH: u16 = 33;
+/// - 18: PHP files resolve through mago's names tier: declarations are exports keyed by their
+///   fully-qualified name, and every use of a name is an intra edge or an import of that name.
+/// - 33: merge of the PHP mago resolution (18) with the Solidity and Python resolver epochs above.
+/// - 17: Python files read their exports, imports and star re-exports from ruff's parser: names bound
+///   under `if`, `try`, `for`, `while`, `with` and `match` at module level, tuple-unpack and `with`
+///   targets and `type` aliases are exports, and `from m import *` is a star [`ReexportEdge`] the
+///   cross-file join follows through barrel `__init__.py` files.
+/// - 35: merge of the Python resolver modes with the external SCIP index ingest with the PHP, Solidity and rust-analyzer epochs above, so cached facts are
+///   recomputed.
+/// - 36: merge of the Protocol Buffers `protox-parse` resolution (33 on its branch) with the epochs above.
+/// - 37: merge of the Starlark `starlark_syntax` resolution (21) with the epochs above.
+/// - 38: merge of the GraphQL schema-root resolution (33 on its branch) with the epochs above.
+pub const RESOLVE_EPOCH: u16 = 38;
 
 /// The engine that produced a file's resolution facts.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -95,6 +113,12 @@ pub enum ResolveEngine {
     Oxc,
     /// Stack graphs (Python and Java).
     Stackgraph,
+    /// `starlark_syntax` scopes (Starlark).
+    Starlark,
+    /// `protox-parse` descriptors joined by protoc's scoping rules (Protocol Buffers).
+    Protox,
+    /// mago's names tier (PHP).
+    Mago,
     /// tree-sitter `locals` scope binding.
     Locals,
     /// `apollo-compiler`'s parser (GraphQL), whose definitions the schema-root join binds across files.
@@ -151,6 +175,9 @@ impl ResolveEngine {
         match self {
             Self::Oxc => "oxc",
             Self::Stackgraph => "stackgraph",
+            Self::Starlark => "starlark",
+            Self::Protox => "protox",
+            Self::Mago => "mago",
             Self::Locals => "locals",
             Self::Apollo => "apollo",
             Self::Ty => "ty",

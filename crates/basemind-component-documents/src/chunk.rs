@@ -129,20 +129,46 @@ fn word_start(text: &str, from: usize, end: usize) -> Option<usize> {
 /// structured data always, other text-like files once they pass their size cutover. Mirrors the
 /// core's rule for the formats this component covers (1 MiB of Markdown, 4 MiB of plain text).
 pub fn prefers_linear_chunking(mime: &str, file_len: u64) -> bool {
-    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    let text_like =
-        mime.starts_with("text/") || ["json", "yaml", "xml", "toml", "csv"].iter().any(|m| mime.contains(m));
-    if !text_like {
+    if !is_text_like(mime) {
         return false;
     }
-    if ["json", "yaml", "xml", "svg", "csv", "tab-separated"]
-        .iter()
-        .any(|marker| mime.contains(marker))
-    {
+    if is_structured_data(mime) {
         return true;
     }
-    let plain = mime.eq_ignore_ascii_case("text/plain");
+    let plain = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("text/plain");
     file_len > if plain { 4 * 1024 * 1024 } else { 1024 * 1024 }
+}
+
+/// True for formats whose extracted text is roughly the size of the file: binary containers (PDF,
+/// Office, images) are excluded, an email is text, and so is anything machine-written.
+///
+/// This is the core's predicate (`extract::doc_guard::is_text_like`), kept in step with it: a format
+/// one side sends to the splitter and the other to the linear chunker would store different chunks
+/// for the same file.
+fn is_text_like(mime: &str) -> bool {
+    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    mime.starts_with("text/")
+        || mime == "message/rfc822"
+        || ["json", "yaml", "xml", "toml", "csv"]
+            .iter()
+            .any(|marker| mime.contains(marker))
+}
+
+/// True for machine-written structured data (json, yaml, xml and svg, csv/tsv) — except the Office
+/// and OpenDocument packages, which are zips of prose whose media types merely contain "xml".
+fn is_structured_data(mime: &str) -> bool {
+    let mime = mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if mime.contains("officedocument") || mime.contains("opendocument") {
+        return false;
+    }
+    ["json", "yaml", "xml", "svg", "csv", "tab-separated"]
+        .iter()
+        .any(|marker| mime.contains(marker))
 }
 
 /// The 1-based first and last line of each span of `text`.
@@ -172,6 +198,8 @@ pub fn text_chunks(text: &str) -> Vec<ExtractedChunk> {
             line_start: Some(line_start),
             line_end: Some(line_end),
             section: Vec::new(),
+            page_start: None,
+            page_end: None,
         })
         .collect()
 }
@@ -193,6 +221,8 @@ pub fn linear_chunks(text: &str, source: Option<&str>) -> Vec<ExtractedChunk> {
             line_start: lines.as_ref().map(|lines| lines[i].0),
             line_end: lines.as_ref().map(|lines| lines[i].1),
             section: Vec::new(),
+            page_start: None,
+            page_end: None,
         })
         .collect()
 }
@@ -205,6 +235,7 @@ pub fn xberg_chunks(
     mime: &str,
     source: Option<&str>,
     chunks: &[xberg::types::Chunk],
+    paged: bool,
 ) -> Vec<ExtractedChunk> {
     let blocks = fenced_blocks(content);
     let decode = decodes_entities(mime);
@@ -235,6 +266,12 @@ pub fn xberg_chunks(
             } else {
                 text
             };
+            // The core keeps page ranges only for paged formats; a splitter may report the page a
+            // heading fell on for a text format, and storing it would differ from the built-in
+            // path's blob.
+            let pages = paged
+                .then(|| meta.first_page.map(|first| (first, meta.last_page.unwrap_or(first))))
+                .flatten();
             ExtractedChunk {
                 text,
                 source: serde_json::to_value(chunk.chunk_type)
@@ -245,6 +282,8 @@ pub fn xberg_chunks(
                 line_start: None,
                 line_end: None,
                 section: chunk.metadata.heading_path.clone(),
+                page_start: pages.map(|pages| pages.0),
+                page_end: pages.map(|pages| pages.1),
             }
         })
         .collect();

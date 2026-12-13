@@ -144,6 +144,17 @@ dependency keeps a caret requirement. Revisit it whenever ty or rust-analyzer mo
 `scripts/check_salsa_lockstep.py` runs in CI and fails when `Cargo.lock` holds more than one salsa
 version or the `ruff_*` and `ty_*` versions differ.
 
+## oxc versions
+
+The `oxc_*` parser, AST and semantic crates (`code-intel-js`) release together and change their API
+between 0.x minors. Every one is required with the same bare caret requirement in
+`crates/basemind-engine/Cargo.toml` (a caret on 0.x takes patch releases only, so `cargo update`
+never moves a minor), `oxc_resolver` and `oxc_index` version on their own. Bump the set in a
+dedicated change that runs the golden suite (`cargo nextest run -p basemind-engine js_golden`): a bump
+that moves a golden edge or a fact the resolution blob stores takes the next `RESOLVE_EPOCH`.
+`scripts/check_oxc_lockstep.py` runs in CI and fails when `Cargo.lock` holds the oxc crates at more
+than one version or the engine requires them with different requirements.
+
 ## Changelog
 
 User-visible changes get an entry under `## [Unreleased]` in `CHANGELOG.md`, grouped under `### Added`,

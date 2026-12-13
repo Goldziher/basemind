@@ -211,6 +211,7 @@ impl ResolveState {
             cfg!(feature = "code-intel-js"),
             cfg!(feature = "code-intel-stack"),
             cfg!(feature = "code-intel-python"),
+            cfg!(feature = "code-intel-php"),
             cfg!(feature = "code-intel-ty"),
         ];
         let build = features

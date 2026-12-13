@@ -1,7 +1,7 @@
 //! The component's own answers: which files it covers, what text it extracts, and how one batch's
 //! outcomes line up with its files.
 
-use basemind_component_documents::{COMPONENT, DocumentsComponent, Format, extract};
+use basemind_component_documents::{COMPONENT, DocumentsComponent, Format, covers, extract};
 use basemind_component_protocol::{
     BasemindComponent, BatchFile, Configure, ExtractBatch, ExtractOutcome, Request, Response, decode_describe,
     decode_response, encode_request, sidecar::pack_call,
@@ -16,13 +16,39 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 #[test]
-fn should_cover_markdown_text_and_notebooks() {
-    assert_eq!(Format::of("docs/guide.md"), Some(Format::Markdown));
-    assert_eq!(Format::of("GUIDE.MD"), Some(Format::Markdown));
-    assert_eq!(Format::of("notes.txt"), Some(Format::Text));
-    assert_eq!(Format::of("analysis.ipynb"), Some(Format::Notebook));
-    assert_eq!(Format::of("photo.png"), None);
-    assert_eq!(Format::of("no-extension"), None);
+fn should_render_markdown_text_and_notebooks_itself_and_hand_the_rest_to_xberg() {
+    assert_eq!(Format::of("docs/guide.md"), Format::Markdown);
+    assert_eq!(Format::of("GUIDE.MD"), Format::Markdown);
+    assert_eq!(Format::of("notes.txt"), Format::Text);
+    assert_eq!(Format::of("analysis.ipynb"), Format::Notebook);
+    assert_eq!(Format::of("report.docx"), Format::Document);
+    assert_eq!(Format::of("no-extension"), Format::Document);
+}
+
+/// The pure-Rust formats this build links are covered; the ones whose feature carries a native
+/// library are declined per file so the core's own extractor answers them (#855).
+#[test]
+fn should_cover_every_pure_rust_document_format() {
+    for mime in [
+        "text/markdown",
+        "text/plain",
+        "text/html",
+        "text/mdx",
+        "application/xml",
+        "application/xhtml+xml",
+        "application/x-ipynb+json",
+        "message/rfc822",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.oasis.opendocument.text",
+        "application/rtf",
+        "application/msword",
+    ] {
+        assert!(covers(mime), "{mime} should be covered");
+    }
+    for mime in ["application/pdf", "image/png", "image/heic", "application/octet-stream"] {
+        assert!(!covers(mime), "{mime} needs a native library this build does not carry");
+    }
 }
 
 #[test]

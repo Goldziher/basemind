@@ -3,6 +3,8 @@
 //!
 //! - **JS/TS/JSX/TSX** (feature `code-intel-js`) → oxc: full scope + import/export resolution
 //!   with precise use/def spans. Needs no tree-sitter grammar.
+//! - **PHP** (feature `code-intel-php`) → mago's names tier: fully-qualified names joined across
+//!   files through composer's PSR-4 roots.
 //! - **everything else** → tree-sitter `locals`: intra-file scope binding across ~80+ grammars.
 //!
 //! This is the compute half of the scanner's second pass; the pass itself (caching + index
@@ -33,6 +35,10 @@ pub fn supports(language: &str) -> bool {
     if is_js_ts(lang) {
         return true;
     }
+    #[cfg(feature = "code-intel-php")]
+    if lang == "php" {
+        return true;
+    }
     #[cfg(feature = "code-intel-stack")]
     if crate::intel::stackgraph::has_tsg_ruleset(lang) {
         return true;
@@ -58,6 +64,27 @@ pub fn resolve_file(lang: LangId, path: &Path, source: &[u8], precise: bool) -> 
     }
     #[cfg(all(feature = "code-intel-stack", not(feature = "code-intel-js")))]
     let _ = path;
+    #[cfg(feature = "code-intel-starlark")]
+    if precise && lang == "starlark" && crate::intel::starlark_facts::engine_selected() {
+        match crate::intel::starlark_facts::resolve(source) {
+            Ok(refs) => return refs,
+            Err(reason) => return degraded_stackgraph(lang, source, reason),
+        }
+    }
+    #[cfg(feature = "code-intel-proto")]
+    if precise && lang == "proto" {
+        return match crate::intel::proto_facts::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_proto_fallback(source), reason),
+        };
+    }
+    #[cfg(feature = "code-intel-php")]
+    if precise && lang == "php" && crate::intel::php_mago::enabled() {
+        return match crate::intel::php_mago::resolve(source) {
+            Ok(refs) => refs,
+            Err(reason) => degraded(resolve_via_locals(lang, source), reason),
+        };
+    }
     #[cfg(feature = "code-intel-ty")]
     if precise && lang == "python" {
         let mode = crate::intel::python_resolver::active();
@@ -92,6 +119,38 @@ fn tag_graphql(mut facts: FileResolvedRefs, source: &[u8], precise: bool) -> Fil
         }
         Err(reason) => degraded(facts, reason),
     }
+}
+
+/// The stack-graph facts of a file the preferred engine could not parse, marked degraded with the
+/// reason; `locals` facts when the stack graph gives up too.
+#[cfg(feature = "code-intel-starlark")]
+fn degraded_stackgraph(lang: LangId, source: &[u8], reason: DegradedReason) -> FileResolvedRefs {
+    match crate::intel::stackgraph::resolve_stackgraph_detailed(lang, source) {
+        Ok(refs) => degraded(refs, reason),
+        Err(_) => degraded(resolve_via_locals(lang, source), reason),
+    }
+}
+
+/// Select the engine that resolves Starlark files, from `[code_intel] starlark_resolver`. Call
+/// before the resolve pass fans out.
+pub fn configure_starlark_resolver(resolver: crate::config::StarlarkResolver) {
+    #[cfg(feature = "code-intel-starlark")]
+    crate::intel::starlark_facts::select_engine(resolver);
+    #[cfg(not(feature = "code-intel-starlark"))]
+    let _ = resolver;
+}
+
+/// The stack-graph facts of a `.proto` file `protox-parse` gave up on, else the `locals` facts.
+#[cfg(feature = "code-intel-proto")]
+fn resolve_proto_fallback(source: &[u8]) -> FileResolvedRefs {
+    crate::intel::stackgraph::resolve_stackgraph("proto", source).unwrap_or_else(|| resolve_via_locals("proto", source))
+}
+
+/// Select the engine that resolves PHP files for the rest of the process, from `[code_intel]
+/// php_resolver`. Call before the resolve pass fans out.
+#[cfg(feature = "code-intel-php")]
+pub fn configure_php_resolver(resolver: crate::config::PhpResolver) {
+    crate::intel::php_mago::configure(resolver);
 }
 
 /// Record that a precise engine gave up on the file and `facts` are the fallback's.

@@ -584,8 +584,11 @@ pub(crate) fn scan_with_observer_capped_with_sink(
     let mut report = ScanReport::default();
     report.stats.skipped_non_utf8 = skipped_non_utf8;
     let file_map_before = store.file_map_bytes_written();
+    crate::intel::resolve::configure_starlark_resolver(config.code_intel.starlark_resolver);
     crate::intel::python_resolver::configure(config.code_intel.python_resolver);
     // Resolves each re-extracted file while the drive runs; the resolve pass below finds them cached. ~keep
+    #[cfg(feature = "code-intel-php")]
+    crate::intel::resolve::configure_php_resolver(config.code_intel.php_resolver);
     let warmer = if resolve_inputs.is_some() {
         let scan_workers = scan_pool(config.resources.scan_threads)?.current_num_threads();
         crate::intel::resolve_stream::ResolveWarmer::start(

@@ -28,6 +28,8 @@ fn answer(text: &str) -> ExtractedDocument {
             line_start: Some(1),
             line_end: Some(1),
             section: vec!["Guide".to_string()],
+            page_start: None,
+            page_end: None,
         }],
         text: text.to_owned(),
         keywords: Vec::new(),

@@ -1,0 +1,9 @@
+edition = "2023";
+
+package ed;
+
+message Holder {
+  Item item = 1;
+}
+
+message Item {}

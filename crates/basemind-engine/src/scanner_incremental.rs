@@ -468,7 +468,10 @@ fn scan_paths_inner(
         return Ok(report);
     }
 
+    crate::intel::resolve::configure_starlark_resolver(config.code_intel.starlark_resolver);
     let precise = config.code_intel.precise_resolution;
+    #[cfg(feature = "code-intel-php")]
+    crate::intel::resolve::configure_php_resolver(config.code_intel.php_resolver);
     crate::intel::python_resolver::configure(config.code_intel.python_resolver);
     let pool = scan_pool(config.resources.scan_threads)?;
     let resolve_pools = std::sync::Arc::clone(&filter.filters().pools);
