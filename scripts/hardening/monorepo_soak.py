@@ -128,6 +128,9 @@ STORE_MARKERS = (
 
 
 def store_of(path: str) -> str:
+    # A Windows runner reports backslashes; the markers are written with the separator the data home
+    # uses on every platform, so normalize before matching.
+    path = path.replace("\\", "/")
     for name, marker in STORE_MARKERS:
         if marker in path:
             return name
