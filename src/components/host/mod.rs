@@ -55,9 +55,13 @@ pub use documents::DocumentHelperProxy;
 #[cfg(all(feature = "comms", any(unix, windows)))]
 pub(crate) use proxy::component_in_reason;
 pub use proxy::{HelperProxy, ModuleHelperProxy};
+#[cfg(feature = "intelligence")]
+pub use semantic::RerankHelperProxy;
 pub use semantic::SemanticHelperProxy;
 pub use sidecar::{AlefOpener, HelperOpener, OpenRequest, Sidecar};
-pub use supervisor::{BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, Supervisor, SupervisorOptions};
+pub use supervisor::{
+    BatchInput, BatchReply, DocumentInput, EmbedReply, ExtractReply, RerankReply, Supervisor, SupervisorOptions,
+};
 
 /// Most files one helper call carries.
 pub const MAX_BATCH_FILES: usize = 256;

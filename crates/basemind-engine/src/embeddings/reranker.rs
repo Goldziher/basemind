@@ -2,6 +2,8 @@
 //! engine's searches take one instead of calling xberg, so a host can supply another model, a
 //! remote one, or none. No signature here names an xberg type.
 
+use std::sync::Arc;
+
 use crate::scan_retrieval::RetrievalError;
 
 /// What stops one rerank call: the caller's cancellation check. A reranker that runs long polls
@@ -54,6 +56,25 @@ impl std::fmt::Debug for RerankControl<'_> {
             .field("cancelled", &self.is_cancelled())
             .finish()
     }
+}
+
+/// A host's factory for the reranker an installed component backs, keyed by the workspace root (the
+/// repository whose `[components]` decides it) and the preset the search's configuration selected.
+pub type RerankerFactory = dyn Fn(&std::path::Path, &str) -> Option<Arc<dyn Reranker>> + Send + Sync;
+
+static HOST: std::sync::OnceLock<Arc<RerankerFactory>> = std::sync::OnceLock::new();
+
+/// Install the process-global reranker host. Called once by the binary; later calls are ignored, and
+/// a library embedder that installs none keeps the reranker compiled into the core.
+pub fn install_host(factory: Arc<RerankerFactory>) {
+    let _ = HOST.set(factory);
+}
+
+/// The reranker `root`'s installed component backs for `preset`, when a host was installed and
+/// answers.
+#[must_use]
+pub fn host_reranker(root: &std::path::Path, preset: &str) -> Option<Arc<dyn Reranker>> {
+    HOST.get()?.as_ref()(root, preset)
 }
 
 /// Scores `docs` against `query` for a search's rerank stage.
@@ -154,6 +175,34 @@ impl Reranker for XbergReranker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The host factory is keyed by both the workspace root and the preset: a repository that
+    /// installs the helper answers for the preset its configuration selected and nothing else.
+    #[test]
+    fn a_host_factory_answers_for_its_root_and_preset() {
+        #[derive(Debug)]
+        struct Fake;
+
+        impl Reranker for Fake {
+            fn rerank(
+                &self,
+                _query: &str,
+                _docs: &[&str],
+                _top: usize,
+                _control: &RerankControl<'_>,
+            ) -> Result<Vec<(usize, f32)>, RetrievalError> {
+                Ok(Vec::new())
+            }
+        }
+
+        install_host(Arc::new(|root: &std::path::Path, preset: &str| {
+            (root == std::path::Path::new("/served") && preset == "balanced")
+                .then(|| Arc::new(Fake) as Arc<dyn Reranker>)
+        }));
+        assert!(host_reranker(std::path::Path::new("/served"), "balanced").is_some());
+        assert!(host_reranker(std::path::Path::new("/served"), "fast").is_none());
+        assert!(host_reranker(std::path::Path::new("/other"), "balanced").is_none());
+    }
 
     #[test]
     fn no_reranker_reports_the_stage_as_skipped() {

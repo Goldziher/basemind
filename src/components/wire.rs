@@ -17,6 +17,8 @@ use ahash::AHashMap;
 use basemind_component_protocol::Configure;
 use basemind_engine::config::{ComponentInstall, ComponentOnMissing, ConfigV1};
 use basemind_engine::embed_seam::{Embedder, install_host as install_embed_host};
+#[cfg(feature = "intelligence")]
+use basemind_engine::embeddings::{Reranker, install_host as install_rerank_host};
 use basemind_engine::extract::doc_seam::{DocumentExtractor, install_host as install_document_host};
 use basemind_engine::intel::module_seam::{ModuleAnswer, ModuleResolver, install_host as install_module_host};
 #[cfg(all(
@@ -35,6 +37,8 @@ use basemind_engine::vector_seam::{VectorHostRequest, install_host as install_ve
 ))]
 use basemind_engine::workspace_id::GroupId;
 
+#[cfg(feature = "intelligence")]
+use super::host::RerankHelperProxy;
 use super::host::{DocumentHelperProxy, SemanticHelperProxy};
 use super::host::{Limits, ModuleHelperProxy, Supervisor, SupervisorOptions};
 use super::{InstallPolicy, Registry, RegistryOptions};
@@ -95,6 +99,10 @@ pub fn install() {
     // The embedding seam is carried by every build (ADR-0064 slice 3): a build without the
     // in-core embedding stack still vectorises text through the helper when one is installed.
     install_embed_host(Arc::new(semantic_for));
+    // The reranker a `semantic` helper answers for, when the search's configuration enables the
+    // stage: a miss keeps xberg's cross-encoder in process (#854).
+    #[cfg(feature = "intelligence")]
+    install_rerank_host(Arc::new(rerank_for));
     // The vector store a `semantic` helper owns (ADR-0065): a workspace whose `[components]` names
     // the helper writes and ranks through it instead of this build's LanceDB store.
     #[cfg(all(
@@ -195,6 +203,23 @@ fn namespace_of(
         model: ModelId(model),
         dim,
     })
+}
+
+/// The reranker a `semantic` helper backs for `root` at `preset`, when the repository's
+/// `[components]` allows it. `None` keeps xberg's cross-encoder in process.
+#[cfg(feature = "intelligence")]
+fn rerank_for(root: &Path, preset: &str) -> Option<Arc<dyn Reranker>> {
+    let config = crate::config::load(root).unwrap_or_else(|_| ConfigV1::with_defaults());
+    if !config.components.allows(SEMANTIC_COMPONENT) {
+        return None;
+    }
+    let supervisor = supervisor_for(root, &config)?;
+    Some(Arc::new(RerankHelperProxy::new(
+        supervisor,
+        SEMANTIC_COMPONENT,
+        SEMANTIC_ENGINE,
+        preset,
+    )))
 }
 
 /// The vector backend a `semantic` helper backs for `request`'s workspace, when `[components]`

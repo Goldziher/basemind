@@ -8,8 +8,12 @@
 use std::sync::Arc;
 
 use basemind_engine::embed_seam::Embedder;
+#[cfg(feature = "intelligence")]
+use basemind_engine::embeddings::{RerankControl, Reranker};
 
 use super::supervisor::Supervisor;
+#[cfg(feature = "intelligence")]
+use crate::scan_retrieval::RetrievalError;
 
 /// A `semantic` helper as an [`Embedder`].
 pub struct SemanticHelperProxy {
@@ -39,6 +43,78 @@ impl SemanticHelperProxy {
     #[must_use]
     pub fn engine(&self) -> &str {
         &self.engine
+    }
+}
+
+/// A `semantic` helper as the engine's [`Reranker`] for one preset: the cross-encoder stage a
+/// search asks for instead of loading the model in process (#854).
+#[cfg(feature = "intelligence")]
+pub struct RerankHelperProxy {
+    supervisor: Arc<Supervisor>,
+    component: String,
+    engine: String,
+    preset: String,
+}
+
+#[cfg(feature = "intelligence")]
+impl RerankHelperProxy {
+    /// Score through `component`'s helper with `preset`, expecting `engine`'s scores.
+    #[must_use]
+    pub fn new(
+        supervisor: Arc<Supervisor>,
+        component: impl Into<String>,
+        engine: impl Into<String>,
+        preset: impl Into<String>,
+    ) -> Self {
+        Self {
+            supervisor,
+            component: component.into(),
+            engine: engine.into(),
+            preset: preset.into(),
+        }
+    }
+}
+
+#[cfg(feature = "intelligence")]
+impl std::fmt::Debug for RerankHelperProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RerankHelperProxy")
+            .field("component", &self.component)
+            .field("engine", &self.engine)
+            .field("preset", &self.preset)
+            .finish()
+    }
+}
+
+#[cfg(feature = "intelligence")]
+impl Reranker for RerankHelperProxy {
+    fn rerank(
+        &self,
+        query: &str,
+        docs: &[&str],
+        top: usize,
+        control: &RerankControl<'_>,
+    ) -> Result<Vec<(usize, f32)>, RetrievalError> {
+        control.check()?;
+        let reply = self
+            .supervisor
+            .rerank(&self.component, &self.engine, &self.preset, query, docs, top)
+            .map_err(|error| {
+                RetrievalError::Embed(Box::new(std::io::Error::other(format!("the reranker failed: {error}"))))
+            })?;
+        // The helper cannot be interrupted mid-call, so the cancellation is rechecked once it
+        // answers: a caller that gave up does not get its scores used.
+        control.check()?;
+        let mut hits: Vec<(usize, f32)> = reply
+            .hits
+            .into_iter()
+            .filter_map(|hit| {
+                let index = usize::try_from(hit.index).ok()?;
+                (index < docs.len()).then_some((index, hit.score))
+            })
+            .collect();
+        hits.truncate(top);
+        Ok(hits)
     }
 }
 

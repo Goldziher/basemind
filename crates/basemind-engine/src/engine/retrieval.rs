@@ -52,15 +52,18 @@ impl Workspace {
         self.reranker.set(reranker).is_ok()
     }
 
-    /// The reranker a search runs: the host's, or xberg's `preset` with the configured acceleration.
+    /// The reranker a search runs: the host's engine-wide one, the installed component's for this
+    /// workspace, or xberg's `preset` with the configured acceleration.
     #[cfg(any(feature = "documents", feature = "code-search"))]
     pub(crate) fn reranker_for(&self, preset: &str) -> Arc<dyn crate::embeddings::Reranker> {
         self.reranker.get().map_or_else(
             || {
-                Arc::new(crate::embeddings::XbergReranker::new(
-                    preset,
-                    crate::embeddings::acceleration(self.config.resources.onnx_provider),
-                )) as Arc<dyn crate::embeddings::Reranker>
+                crate::embeddings::host_reranker(&self.root, preset).unwrap_or_else(|| {
+                    Arc::new(crate::embeddings::XbergReranker::new(
+                        preset,
+                        crate::embeddings::acceleration(self.config.resources.onnx_provider),
+                    )) as Arc<dyn crate::embeddings::Reranker>
+                })
             },
             Arc::clone,
         )

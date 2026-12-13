@@ -668,6 +668,11 @@ impl BasemindComponent for DocumentsComponent {
                     "documents answers document text, not embedding batches",
                 ));
             }
+            Request::Rerank(_) => {
+                return Err(ComponentCallError::new(
+                    "documents answers document text, not rerank batches",
+                ));
+            }
             Request::VectorUpsert(_)
             | Request::VectorSearch(_)
             | Request::VectorDelete(_)
